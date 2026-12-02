@@ -33,6 +33,7 @@ namespace WhaleLauncher.Views
         private readonly string _version;
         private PluginInfo[] _catalog = [];
         private Dictionary<int, PluginFeedback> _feedback = new();
+        private Dictionary<string, MarketFavorite> _favorites = new();
         private string _category = "";
         private bool _showInstalled;
         private bool _busy;
@@ -536,7 +537,9 @@ namespace WhaleLauncher.Views
             _catalog = await PluginCatalog.CatalogAsync();
             Render();
             var feedback = OptionalMarketData(() => PluginCatalog.FeedbackAsync());
+            var favorites = OptionalMarketData(() => _market.FavoritesAsync(_catalog.Select(plugin => plugin.Id)));
             _feedback = await feedback ?? _feedback;
+            _favorites = await favorites ?? _favorites;
             return $"市场收录 {_catalog.Length} 个插件";
         });
 
@@ -689,7 +692,7 @@ namespace WhaleLauncher.Views
             catch (Exception ex) { Status.Text = "读取插件失败：" + ex.Message; }
         }
 
-        /// <summary>四行卡片：标题、作者+版本、简介（≤20 个文本元素）、底行评论/安装。</summary>
+        /// <summary>四行卡片：标题、作者+版本、简介（≤20 个文本元素）、底行评论/收藏/安装。</summary>
         private Border BuildCard(PluginInfo info, IReadOnlyDictionary<string, PluginInfo> local)
         {
             var card = new Border
@@ -777,6 +780,14 @@ namespace WhaleLauncher.Views
                 AddCardButton(panel, "评论 " + CompactCount(stats?.Comments), () => OpenFeedback(issue), false);
             }
 
+            _favorites.TryGetValue(listing.Id, out var favorite);
+            var favorited = favorite?.Favorited == true;
+            AddCardButton(panel, (favorited ? "♥ 已收藏 " : "♡ 收藏 ") + CompactCount(favorite?.Count), async () =>
+            {
+                var saved = await _market.SetFavoriteAsync(listing.Id, !favorited);
+                _favorites[listing.Id] = saved;
+                return saved.Favorited ? "已收藏" : "已取消收藏";
+            }, false);
         }
 
         /// <summary>底行右侧只放安装状态；启用、设置、卸载等管理动作走详情，避免把四行撑乱。</summary>
@@ -1037,18 +1048,9 @@ namespace WhaleLauncher.Views
             metadata.Child = metadataBody;
             content.Children.Add(metadata);
 
-            PermissionChooser permissions = null;
-            if (info.IsUnified)
-            {
-                var approved = enabled ? _market.ApprovedGrant(info.Id) : null;
-                permissions = CreatePermissionChooser(info, approved, editable: !enabled,
-                    enabled ? "当前已批准权限" : "启用权限（逐项确认，空选也可启用）");
-                content.Children.Add(permissions.Root);
-            }
-
             var actions = new WrapPanel { Margin = new Thickness(0, 10, 0, 4) };
             content.Children.Add(actions);
-            AddDetailActions(actions, info, installed, enabled, permissions);
+            AddDetailActions(actions, info, installed, enabled);
 
             var readmeHost = new StackPanel();
             readmeHost.Children.Add(new TextBlock
@@ -1103,18 +1105,25 @@ namespace WhaleLauncher.Views
             }
         }
 
-        private void AddDetailActions(Panel actions, PluginInfo info, PluginInfo installed, bool enabled,
-            PermissionChooser permissions)
+        private void AddDetailActions(Panel actions, PluginInfo info, PluginInfo installed, bool enabled)
         {
             var compatible = PluginMarket.Compatible(info, _version, UpdateManifestService.LocalEpoch(_sup.BaseDir));
             var newer = installed != null && Version.TryParse(info.Version, out var directory)
                 && Version.TryParse(installed.Version, out var current) && directory > current;
-            if (installed == null || newer)
+            var authorMismatch = installed != null && !PluginMarket.SameAuthor(installed.Author, info.Author);
+            if (!compatible)
             {
-                if (!compatible) actions.Children.Add(Small("此版本与你的鲸鲸不兼容"));
-                else if (installed != null && !PluginMarket.SameAuthor(installed.Author, info.Author))
-                    actions.Children.Add(Small("作者与已安装版本不一致，请先卸载旧版本再安装"));
-                else AddButton(actions, installed == null ? "安装" : "更新", async () =>
+                AddButton(actions, installed == null ? "安装" : "更新",
+                    () => Task.FromResult(""), true, false);
+            }
+            else if (authorMismatch)
+            {
+                AddButton(actions, installed == null ? "安装" : "更新",
+                    () => Task.FromResult(""), true, false);
+            }
+            else if (installed == null || newer)
+            {
+                AddButton(actions, installed == null ? "安装" : "更新", async () =>
                 {
                     await _market.InstallAsync(info);
                     if (info.IsPersona) _sup.NotifyPersonaChanged();
@@ -1122,31 +1131,33 @@ namespace WhaleLauncher.Views
                     return "已安装 v" + info.Version;
                 });
             }
-            else actions.Children.Add(Small("已安装目录版本"));
-
-            if (installed != null)
+            else
             {
-                if (!info.IsTheme && (info.IsUnified || (enabled && info.IsPersona)) && compatible)
+                AddButton(actions, "已安装", () => Task.FromResult(""), true, false);
+            }
+
+            var settingsEnabled = installed != null && compatible && !info.IsTheme;
+            AddButton(actions, "设置", async () =>
+            {
+                await ShowSettings(installed);
+                return "";
+            }, false, settingsEnabled);
+
+            AddButton(actions, enabled ? "停用" : "启用",
+                () => installed != null && !enabled && info.IsUnified
+                    ? OpenSettingsForEnable(installed)
+                    : ToggleDetailPlugin(info, installed, enabled),
+                false, installed != null && compatible);
+
+            AddButton(actions, "卸载", async () =>
                 {
-                    var settings = new Button
-                    {
-                        Content = "设置", Style = (Style)FindResource("Ghost"),
-                        Margin = new Thickness(0, 0, 8, 0),
-                    };
-                    settings.Click += async (_, _) => await ShowSettings(installed);
-                    actions.Children.Add(settings);
-                }
-                AddButton(actions, enabled ? "停用" : "启用",
-                    () => ToggleDetailPlugin(info, installed, enabled, permissions?.Selected()), false);
-                AddButton(actions, "卸载", async () =>
-                {
+                    if (installed == null) return "";
                     if (info.IsTheme && ThemeActive(installed) && !Appearance.ClearThemePackage(out var error))
                         throw new InvalidOperationException(error);
                     _market.Uninstall(installed.Id);
                     OnBack(this, new RoutedEventArgs());
                     return "已卸载";
-                }, false);
-            }
+                }, false, installed != null);
 
             var afdian = PluginMarket.AfdianPersonalPage(info.Display?.Donation?.Afdian);
             if (afdian != null)
@@ -1174,7 +1185,7 @@ namespace WhaleLauncher.Views
         }
 
         private async Task<string> ToggleDetailPlugin(PluginInfo info, PluginInfo installed, bool enabled,
-            PluginPermissionSelection selected)
+            PluginPermissionSelection selected = null)
         {
             if (info.IsTheme)
             {
@@ -1209,6 +1220,12 @@ namespace WhaleLauncher.Views
             _market.SetEnabled(info.Id, !enabled, full, chat,
                 selected?.Providers, selected?.Calls, selected?.DataAccess);
             return enabled ? "已停用" : "已启用。";
+        }
+
+        private Task<string> OpenSettingsForEnable(PluginInfo installed)
+        {
+            ShowMessageSettings(installed);
+            return Task.FromResult("请在设置中确认权限并启用。");
         }
 
         private void CloseDetailReadme()
@@ -1312,20 +1329,56 @@ namespace WhaleLauncher.Views
             var body = new StackPanel { Margin = new Thickness(12) };
             body.Children.Add(new TextBlock
             {
-                Text = PluginMarket.SafeText(info.Name, 80) + " · 插件详情",
+                Text = PluginMarket.SafeText(info.Name, 80) + " · 设置",
                 Style = (Style)FindResource("H1"), TextWrapping = TextWrapping.Wrap,
             });
             body.Children.Add(Small(PluginMarket.SafeText(info.Id, 64) + " · v" + info.Version + " · " + PermissionLabel(info)));
             body.Children.Add(Small(PluginMarket.SafeText(info.Author, 80) + " · " + info.CompatibilityLabel));
-            body.Children.Add(Small("清单声明（不等于当前已批准）：\n" + CapabilityDetails(info)));
+
+            var enabled = _market.Enabled(info.Id);
+            var approved = enabled ? _market.ApprovedGrant(info.Id) : null;
+            PermissionChooser permissions = null;
+            var permissionStatus = Small("");
             if (info.IsUnified)
             {
-                var approved = _market.ApprovedGrant(info.Id);
-                body.Children.Add(CreatePermissionChooser(info,
-                    approved ?? new PluginGrantSummary(Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
-                    editable: false,
-                    approved == null ? "当前无有效授权（保存设置不会新增权限）" : "当前已批准权限（保存设置不会改变）").Root);
+                permissions = CreatePermissionChooser(info,
+                    approved,
+                    editable: true,
+                    enabled ? "权限（当前已启用；修改后需点下方按钮保存）" : "权限（勾选后保存并启用）");
+                body.Children.Add(permissions.Root);
+                var permissionActions = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
+                var savePermissions = new Button
+                {
+                    Content = enabled ? "更新权限" : "保存权限并启用",
+                    Style = (Style)FindResource("Primary"),
+                    Margin = new Thickness(0, 0, 8, 0),
+                };
+                savePermissions.Click += async (_, _) =>
+                {
+                    if (_busy) return;
+                    _busy = true;
+                    permissionStatus.Text = "正在保存权限…";
+                    try
+                    {
+                        permissionStatus.Text = await SavePermissionSelection(info, permissions.Selected(), enabled);
+                        ShowMessageSettings(info);
+                    }
+                    catch (Exception ex)
+                    {
+                        permissionStatus.Text = "权限保存失败：" + PluginMarket.SafeText(ex.Message, 200);
+                    }
+                    finally
+                    {
+                        _busy = false;
+                        Render();
+                    }
+                };
+                permissionActions.Children.Add(savePermissions);
+                body.Children.Add(permissionActions);
+                body.Children.Add(permissionStatus);
             }
+
+            body.Children.Add(Small("清单声明（不等于当前已批准）：\n" + CapabilityDetails(info)));
             var settings = _market.MessageSettings(info.Id);
             try
             {
@@ -1350,6 +1403,41 @@ namespace WhaleLauncher.Views
                 AddRawMessageSettings(body, info, settings);
             }
             ShowDetail(body);
+        }
+
+        private Task<string> SavePermissionSelection(PluginInfo info, PluginPermissionSelection selected, bool alreadyEnabled)
+        {
+            var full = false;
+            var chat = false;
+            var approved = _market.ApprovedGrant(info.Id);
+            var previouslyChat = approved != null && PluginMarket.DeclaresChatContent(approved.Providers);
+            var wantsChat = selected != null && PluginMarket.DeclaresChatContent(selected.Providers);
+            if (!alreadyEnabled && info.RequiresFullAccess)
+            {
+                full = AppDialog.Confirm(Window.GetWindow(this),
+                    "此插件以当前 Windows 用户权限执行，不是沙箱。它可以访问网络、文件和系统命令。声明的调用仅约束宿主 SDK，不限制代码本身。停用权限不能撤销既有副作用。\n\n"
+                    + CapabilityDetails(info), "授权 4 级插件", danger: true, okText: "确认完整系统权限并启用");
+                if (!full) return Task.FromResult("已取消启用");
+            }
+            else if (alreadyEnabled && info.RequiresFullAccess)
+            {
+                // 已启用插件的 grant 只能来自此前一次完整权限确认；更新子集不要求重复确认。
+                full = true;
+            }
+            if (wantsChat && !previouslyChat)
+            {
+                chat = AppDialog.Confirm(Window.GetWindow(this),
+                    "此插件在受限 Wasm 环境运行，会读取当前会话消息；按声明还可能读取本轮系统提示词或最近 12 条会话历史，并可能在发送前改写回复、或在生成前参与是否回复的判断。它不能直接联网、读写文件或执行系统命令。\n\n"
+                    + CapabilityDetails(info), "授权 3 级插件", okText: "允许访问当前聊天并启用", critical: true);
+                if (!chat) return Task.FromResult("已取消启用");
+            }
+            else if (wantsChat)
+            {
+                chat = true;
+            }
+            _market.SetEnabled(info.Id, true, full, chat,
+                selected?.Providers, selected?.Calls, selected?.DataAccess);
+            return Task.FromResult(alreadyEnabled ? "权限已更新。" : "权限已保存并启用。");
         }
 
         /// <summary>唯一的手动运行路径：仍走原来的 /api/plugins/run + tool.run@1，不新增权限或入口。</summary>
@@ -1421,11 +1509,12 @@ namespace WhaleLauncher.Views
             Margin = new Thickness(0, 6, 0, 0)
         };
 
-        private void AddButton(Panel panel, string title, Func<Task<string>> action, bool primary = true)
+        private void AddButton(Panel panel, string title, Func<Task<string>> action, bool primary = true,
+            bool enabled = true, string toolTip = null)
         {
             var button = new Button { Content = title, Style = (Style)FindResource(primary ? "Primary" : "Ghost"),
-                Margin = new Thickness(0, 0, 8, 0) };
-            button.Click += async (_, _) => await WithStatus(action);
+                Margin = new Thickness(0, 0, 8, 0), IsEnabled = enabled, ToolTip = toolTip };
+            if (enabled) button.Click += async (_, _) => await WithStatus(action);
             panel.Children.Add(button);
         }
     }
