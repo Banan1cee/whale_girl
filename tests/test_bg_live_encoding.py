@@ -79,7 +79,7 @@ class LiveEncodingTests(unittest.TestCase):
                 value = ''
             if state['modes'] and state['replace_while_reading']:
                 state['text'] += '手动输入'
-            return dict(nodes=[1] * state['node_count'], edit=object(), value=value, send_xy=(1, 2),
+            return dict(nodes=[1] * state['node_count'], edit=state.get('draft_control') or object(), value=value, send_xy=(1, 2),
                         send_button=state['send_button'], chat=state['chat'])
 
         def clear(*args):
@@ -365,6 +365,55 @@ class LiveEncodingTests(unittest.TestCase):
         self.assertEqual(self.state['clears'], 0)
         self.assertEqual(self.state['text'], '用户正在编辑的草稿')
 
+    def draft_control(self, children=()):
+        state = self.state
+
+        class ValuePattern:
+            IsReadOnly = False
+
+            @property
+            def Value(self):
+                return state['text']
+
+            def SetValue(self, value):
+                state['clears'] += 1
+                state['text'] = value
+
+        document = SimpleNamespace(GetText=lambda: state['text'] + '\n', GetChildren=lambda: children)
+        self.state['draft_control'] = SimpleNamespace(GetValuePattern=ValuePattern,
+            GetTextPattern=lambda: SimpleNamespace(DocumentRange=document))
+
+    def test_explicit_draft_clear_sends_only_own_reply(self):
+        self.state.update(text='手打两字', actual='utf16', uia_ok=True)
+        self.draft_control()
+        self.assertEqual(self.send(may_clear_draft=lambda: True), (True, 'sent'))
+        self.assertEqual(self.state['clears'], 1)
+        self.assertEqual(self.state['sent'], ['鲸鲸测试'])
+        self.assertEqual(self.state['clicks'], 1)
+
+    def test_opt_in_preserves_attachments(self):
+        for text, children in (('手打\ufffc', ()), ('手打', (object(),))):
+            with self.subTest(text=text, has_children=bool(children)):
+                self.state['text'] = text
+                self.draft_control(children)
+                self.assertEqual(self.send(may_clear_draft=lambda: True), (False, 'input_not_empty'))
+                self.assertEqual(self.state['text'], text)
+                self.assertEqual(self.state['clears'], 0)
+                self.assertEqual(self.state['sent'], [])
+
+    def test_opt_in_stops_if_target_or_draft_changes_before_clear(self):
+        self.state['text'] = '手打两字'
+        self.draft_control()
+
+        def user_switch():
+            self.state.update(chat='另一个群', text='另一个草稿')
+            return True
+
+        self.assertEqual(self.send(may_clear_draft=user_switch), (False, 'input_not_empty'))
+        self.assertEqual(self.state['text'], '另一个草稿')
+        self.assertEqual(self.state['clears'], 0)
+        self.assertEqual(self.state['sent'], [])
+
     def test_clear_failure_stops_without_appending_another_encoding(self):
         self.state['clear_ok'] = False
         self.assertEqual(self.send(), (False, 'input_dirty'))
@@ -420,6 +469,38 @@ class PausedChatTests(unittest.TestCase):
 
 
 class DirtyDraftPipelineTests(unittest.TestCase):
+    def test_foreground_clears_opted_in_text_before_one_send(self):
+        from bridge_ast import load_function
+        from send_attempt import logical_operation
+        state = SimpleNamespace(Value='用户手打', IsReadOnly=False)
+        state.SetValue = Mock(side_effect=lambda value: setattr(state, 'Value', value))
+        document = SimpleNamespace(GetText=lambda: state.Value, GetChildren=lambda: ())
+        control = SimpleNamespace(GetValuePattern=lambda: state,
+            GetTextPattern=lambda: SimpleNamespace(DocumentRange=document))
+
+        def send(text):
+            self.assertEqual(state.Value, '')
+            self.assertEqual(text, '鲸鲸回复')
+            return True
+
+        uia = SimpleNamespace(hwnd=4242, current_chat=lambda: '朋友', _chat_input=lambda: control,
+                              send_text=Mock(side_effect=send))
+        env = dict(CURRENT_CONFIG={'wechat': {'clearTextDraftBeforeSend': True}}, BACKGROUND_SEND=False,
+                   MOMENTS_FORCE_FOREGROUND=True, db=SimpleNamespace(account='fixture', wxid='fixture-id'),
+                   ACCOUNT={'verified': True, 'hwnd': 4242}, _bg_hwnd=lambda: 4242,
+                   account_send_allowed=lambda *_: True, send_policy_allows=lambda *_: True,
+                   sticker_quarantine_allows=lambda *_: True, gui=None, gui_lock=nullcontext(),
+                   UIA_CACHE={'u': uia}, wechat_window_alive=lambda: True,
+                   aliases_for=lambda *_: ['朋友'], _require_chat_identity=Mock(return_value='朋友'),
+                   snapshot_win_state=lambda: {'hwnd': 4242, 'fg': 4242}, log=Mock())
+        load_function('_may_clear_text_draft', env)
+        load_function('_clear_uia_text_draft', env)
+        forward = load_function('uia_send', env)
+        with logical_operation():
+            self.assertTrue(forward('鲸鲸回复', '朋友', 'fixture-peer'))
+        state.SetValue.assert_called_once_with('')
+        uia.send_text.assert_called_once_with('鲸鲸回复')
+
     def test_bridge_does_not_fall_back_or_disable_chat_after_dirty_draft(self):
         # 只提取发送闭包，避开 main 的真实微信连接；执行的仍是实际桥接代码。
         from bridge_ast import init, load_chat_name_helpers, load_function

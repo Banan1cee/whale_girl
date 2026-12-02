@@ -1434,7 +1434,7 @@ _MODE_LOGGED = set()
 
 def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
          strip_unencodable=True, verify=True, unhide=True, char_mode="auto",
-         *, allow_legacy_invoke=True):
+         *, allow_legacy_invoke=True, may_clear_draft=None):
     """一步发完：物化 → 切会话 → 伪焦点打字 → 点发送 → 回读确认。
 
     返回 `(ok, reason)`。`reason` 是稳定枚举：
@@ -1528,9 +1528,26 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             # 空框 UIA 读出来是 '\n'，按真值判会误报 input_not_empty（M1）；
             # 读不到（None）时无法核验空框。
             if info["value"] is not None and not _is_blank(info["value"]):
-                if _composer_text(info["value"]) in _PROBE_TEXTS:
-                    log("后台通道：输入框内容与编码探测相同，无法确认来源，保留草稿")
-                return False, "input_not_empty"
+                if not chat or may_clear_draft is None:
+                    if _composer_text(info["value"]) in _PROBE_TEXTS:
+                        log("后台通道：输入框内容与编码探测相同，无法确认来源，保留草稿")
+                    return False, "input_not_empty"
+                try:
+                    from send_input import clear_text_draft
+                except ImportError:
+                    from .send_input import clear_text_draft
+                before = _input_snapshot()
+
+                def still_current():
+                    return (may_clear_draft() and _target_composer(read_ui(hwnd), chat)
+                            and not _draft_may_have_changed(hwnd, before))
+
+                if not clear_text_draft(info["edit"], info["value"], still_current):
+                    return False, "input_not_empty"
+                log("后台通道：已按设置清空目标会话的纯文字草稿")
+                info = read_ui(hwnd)
+                if not _target_composer(info, chat) or not _is_blank(info.get("value")):
+                    return False, "input_dirty"
             if info["value"] is None:
                 # 还没输入时可以安全退回 Unicode 剪贴板通道；输入之后则不能盲目重发。
                 return False, "input_unreadable"
@@ -1685,7 +1702,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
 
 def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
          strip_unencodable=True, verify=True, unhide=True, char_mode="auto",
-         *, allow_legacy_invoke=True):
+         *, allow_legacy_invoke=True, may_clear_draft=None):
     """Compatible tuple entry; share the caller's logical preparation budget."""
     try:
         from send_attempt import logical_operation, SendPreparationStopped
@@ -1696,7 +1713,7 @@ def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             return False, 'error:SendPreparationStopped'
         try:
             outcome = _send_once(text, chat, hwnd, log, char_gap, strip_unencodable, verify, unhide, char_mode,
-                                 allow_legacy_invoke=allow_legacy_invoke)
+                                 allow_legacy_invoke=allow_legacy_invoke, may_clear_draft=may_clear_draft)
         except SendPreparationStopped:
             return False, 'error:SendPreparationStopped'
         ok, reason = outcome

@@ -105,13 +105,28 @@
                     <TextBlock Text="文字发送方式" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,8,0" />
                     <ComboBox x:Name="CmbSend" Width="210" FontSize="12" VerticalAlignment="Center"
                               SelectionChanged="OnSendModeChanged" />
+                    <CheckBox x:Name="ChkClearTextDraft" Content="发送前清空文字草稿"
+                              Foreground="{DynamicResource Text}" FontSize="12" Margin="12,0,0,0"
+                              VerticalAlignment="Center" IsEnabled="False" Click="OnToggleClearTextDraft"
+                              ToolTip="自动丢弃目标会话里未发送的纯文字草稿，包括手打文字。丢弃后无法恢复。清理时部分微信版本可能切换焦点。" />
                 </WrapPanel>
                 <TextBlock Text="发表情包、录制语音及发表朋友圈会切到微信前台并占用焦点。开启朋友圈发表后，微信消息统一前台发送。"
                            Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,6,0,0" />
                 <TextBlock x:Name="ForegroundLockHint" Text="朋友圈已开启，微信强制前台发送。"
                            Style="{StaticResource Small}" Margin="0,6,0,0" Visibility="Collapsed" />
+                <WrapPanel Margin="0,8,0,0">
+                    <TextBlock Text="图片取图方式" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <ComboBox x:Name="CmbImageFetch" Width="210" FontSize="12"
+                              VerticalAlignment="Center" AutomationProperties.Name="图片取图方式"
+                              IsEnabled="False" SelectedValuePath="Tag" SelectionChanged="OnImageFetchChanged">
+                        <ComboBoxItem Content="本地清晰取图（默认）" Tag="clear" />
+                        <ComboBoxItem Content="允许窗口截图（实验性）" Tag="window" />
+                    </ComboBox>
+                </WrapPanel>
+                <TextBlock Text="默认读取本地图片缓存。选用窗口截图后，缓存取不到时才可能打开当前微信会话的图片预览。"
+                           Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,6,0,0" />
                 <TextBlock x:Name="SwitchHint" Style="{StaticResource Small}" Margin="0,6,0,0"
-                           Text="文字发送方式改了会立刻写回配置。" />
+                           Text="更改后自动保存。" />
 
                 <WrapPanel Margin="0,8,0,0">
                     <TextBlock Text="拍一拍" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,10,0" />
