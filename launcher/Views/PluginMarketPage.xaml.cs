@@ -36,6 +36,7 @@ namespace WhaleLauncher.Views
         private Dictionary<string, MarketFavorite> _favorites = new();
         private string _category = "";
         private bool _showInstalled;
+        private bool _pluginsEnabled;
         private bool _busy;
         private PluginReadmeView _detailReadme;
         private double _listScrollOffset;
@@ -113,8 +114,9 @@ namespace WhaleLauncher.Views
                 var config = await _sup.ReadConfigurationAsync("/api/features");
                 if (token != _visitToken) return;
                 if (config.Ok && config.Prop("features").ValueKind == JsonValueKind.Array)
-                    PluginsEnabled.IsChecked = config.Prop("features").EnumerateArray()
+                    _pluginsEnabled = config.Prop("features").EnumerateArray()
                         .Any(f => f.GetProperty("key").GetString() == "plugins" && f.GetProperty("value").ValueKind == JsonValueKind.True);
+                UpdatePluginsToggle();
             }
             catch { /* 读取失败不阻塞免责声明门禁 */ }
         }
@@ -529,15 +531,32 @@ namespace WhaleLauncher.Views
 
         private async void OnPluginsEnabled(object sender, RoutedEventArgs e)
         {
-            PluginsEnabled.IsEnabled = false;
+            var target = !_pluginsEnabled;
+            PluginsEnabledButton.IsEnabled = false;
             try
             {
-                var result = await _sup.SaveConfigurationAsync("/api/features", new { key = "plugins", value = PluginsEnabled.IsChecked == true });
-                if (!result.Ok) { PluginsEnabled.IsChecked = PluginsEnabled.IsChecked != true; Status.Text = Api.Message(result); }
-                else Status.Text = PluginsEnabled.IsChecked == true ? "总开关已开，仍需逐个确认插件权限。" : "已关闭统一协议插件。";
+                var result = await _sup.SaveConfigurationAsync("/api/features", new { key = "plugins", value = target });
+                if (!result.Ok) Status.Text = Api.Message(result);
+                else
+                {
+                    _pluginsEnabled = target;
+                    Status.Text = _pluginsEnabled ? "总开关已开，仍需逐个确认权限。" : "已关闭插件、人设与主题总开关。";
+                }
             }
-            catch (Exception ex) { PluginsEnabled.IsChecked = PluginsEnabled.IsChecked != true; Status.Text = Api.FriendlyError(ex); }
-            finally { PluginsEnabled.IsEnabled = true; }
+            catch (Exception ex) { Status.Text = Api.FriendlyError(ex); }
+            finally
+            {
+                PluginsEnabledButton.IsEnabled = true;
+                UpdatePluginsToggle();
+            }
+        }
+
+        private void UpdatePluginsToggle()
+        {
+            if (PluginsEnabledButton == null) return;
+            PluginsEnabledButton.Content = _pluginsEnabled ? "停用插件、人设与主题" : "启用插件、人设与主题";
+            PluginsEnabledButton.Style = (Style)FindResource(_pluginsEnabled ? "Primary" : "Ghost");
+            AutomationProperties.SetItemStatus(PluginsEnabledButton, _pluginsEnabled ? "已启用" : "已停用");
         }
 
         private async void OnRefresh(object sender, RoutedEventArgs e) => await RefreshCatalog();

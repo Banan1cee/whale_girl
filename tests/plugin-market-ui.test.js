@@ -60,7 +60,7 @@ test('本地安装提示来源和替换版本，启用须确认完整权限', ()
   assert.match(market, /将替换已安装/);
   assert.match(market, /作者已变化/);
   assert.doesNotMatch(market, /作者与已安装版本不一致，请先卸载旧版本再安装/);
-  assert.match(market, /统一协议插件/);
+  assert.match(market, /启用插件、人设与主题|插件、人设与主题/);
   assert.match(market, /确认完整系统权限并启用/);
   assert.match(persona, /StartsWith\("market-", StringComparison\.Ordinal\)[\s\S]*AppDialog\.Confirm\([\s\S]*\) return;\s+var res/);
 });
@@ -142,12 +142,15 @@ test('市场首页不再有开发者分类与免责声明横幅，分类与已�
   assert.doesNotMatch(xaml, /第三方插件免责声明/);
   assert.match(xaml, /Content="免责声明"[\s\S]{0,120}?Click="OnDisclaimer"/);
   // 分类与发现/已安装同排：标签和已安装按钮在左列，分类在右邻列。
-  assert.match(xaml, /<Button x:Name="Installed"[\s\S]{0,400}?<TextBlock Text="分类"/);
+  assert.match(xaml, /<Button x:Name="Installed"[\s\S]{0,800}?<TextBlock Text="分类"/);
   assert.match(xaml, /<WrapPanel x:Name="Categories" Grid\.Column="1"/);
   // 文档由横向卡片改为按钮下拉菜单，不再撑高列表。
   assert.match(xaml, /<Popup x:Name="DocumentsMenu"[\s\S]*?StaysOpen="False"/);
   assert.doesNotMatch(xaml, /x:Name="DocumentsPanel"/);
   assert.match(page, /DocumentsMenu\.IsOpen = expanded/);
+  assert.match(xaml, /x:Name="PluginsEnabledButton"[\s\S]{0,120}?Content="启用插件、人设与主题"/);
+  assert.doesNotMatch(xaml, /<CheckBox x:Name="PluginsEnabled"/);
+  assert.doesNotMatch(xaml, /默认关闭。1–3 级使用受限 Wasm/);
 });
 
 test('首次进入插件页必须读完免责声明，确认状态按正文摘要落盘', () => {
