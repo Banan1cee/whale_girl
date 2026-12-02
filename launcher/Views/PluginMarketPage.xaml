@@ -13,7 +13,7 @@
                         Click="OnRefresh" Margin="8,0,0,0" />
                 <TextBlock Text="插件市场" Style="{StaticResource H1}" VerticalAlignment="Center" />
             </DockPanel>
-            <Grid DockPanel.Dock="Top">
+            <Grid x:Name="MarketToolbar" DockPanel.Dock="Top">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />

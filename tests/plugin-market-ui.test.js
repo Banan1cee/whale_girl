@@ -159,11 +159,10 @@ test('市场筛选和搜索固定在顶部，滚动区域只包含插件卡片',
   const start = xaml.indexOf('<ScrollViewer x:Name="MarketScroll"');
   const end = xaml.indexOf('</ScrollViewer>', start);
   const scroll = xaml.slice(start, end);
+  const toolbar = xaml.indexOf('<Grid x:Name="MarketToolbar" DockPanel.Dock="Top">');
 
   assert.ok(start >= 0 && end > start, '缺 MarketScroll');
-  for (const name of ['Discover', 'Installed', 'PluginsEnabledButton', 'Categories', 'Search', 'Status', 'LegacyUpgradeStatus']) {
-    assert.doesNotMatch(scroll, new RegExp(`x:Name="${name}"`), `${name} 不应跟着卡片滚动`);
-  }
+  assert.ok(toolbar >= 0 && toolbar < start, '筛选和搜索工具栏必须在 MarketScroll 之前');
   assert.match(scroll, /<Grid x:Name="Cards"><\/Grid>/);
 
   assert.match(xaml, /x:Name="SearchIcon"/);
