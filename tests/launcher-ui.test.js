@@ -465,3 +465,13 @@ test('图标接好了：csproj 的 exe 图标 + 窗口图标 + 安装包图标',
   const iss = read('installer/whale.iss');
   assert.match(iss, /SetupIconFile=\{#SrcDir\}\\launcher\\Assets\\app\.ico/, '安装包没有 SetupIconFile');
 });
+
+test('微信桥接页可选择图片取图方式并自动保存', () => {
+  const xaml = readLauncher('Views/BridgePage.xaml');
+  const code = readLauncher('Views/BridgePage.xaml.cs');
+  assert.match(xaml, /SelectionChanged="OnImageFetchChanged"/);
+  assert.match(xaml, /本地清晰取图（默认）" Tag="clear"/);
+  assert.match(xaml, /允许窗口截图（实验性）" Tag="window"/);
+  assert.match(code, /\["imageFetchMode"\] = mode/);
+  assert.match(code, /JsonRead\.Str\(wx, "imageFetchMode"\) == "window" \? "window" : "clear"/);
+});

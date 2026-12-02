@@ -31,6 +31,7 @@ namespace WhaleLauncher.Views
         private string _nodeVersion = "";
         private string _pythonVersion = "";
         private bool _versionsLoaded;
+        private bool _refreshing;
 
         // 路径卡的目录求大小要递归整个安装目录（数万文件），缓存一下别每次都算（H9）
         private DateTime _lastPaths = DateTime.MinValue;
@@ -57,15 +58,24 @@ namespace WhaleLauncher.Views
 
         public async Task RefreshAsync()
         {
-            var s = await _sup.ProbeAsync();
-            await CheckAsync(s);
-            await RenderPathsAsync();      // 内部 ≥5 秒节流 + 后台求大小（H9）
-            await LoadVersionsAsync();
+            if (_refreshing) return;
+            _refreshing = true;
+            try
+            {
+                var s = await _sup.ProbeAsync();
+                await CheckAsync(s);
+                await RenderPathsAsync();      // 内部 ≥5 秒节流 + 后台求大小（H9）
+                await LoadVersionsAsync();
 
-            RuntimeInfo.Text =
-                $"内核 node {_nodeVersion}（{(s.NodeUp ? "运行中" : "未运行")}）\n" +
-                $"桥接 python {_pythonVersion}（{(s.BrOnline ? "在线" : "离线")}）\n" +
-                $"端口 {s.Port} · 数据目录 {_sup.DataDir}";
+                RuntimeInfo.Text =
+                    $"内核 node {_nodeVersion}（{(s.NodeUp ? "运行中" : "未运行")}）\n" +
+                    $"桥接 python {_pythonVersion}（{(s.BrOnline ? "在线" : "离线")}）\n" +
+                    $"端口 {s.Port} · 数据目录 {_sup.DataDir}";
+            }
+            finally
+            {
+                _refreshing = false;
+            }
 
             // 日志统一由本页 1.5 秒定时器驱动，这里不再重复 RenderLogs（L16：双通道驱动整表重建）
         }
@@ -73,6 +83,15 @@ namespace WhaleLauncher.Views
         // ── 自检 ────────────────────────────────────────────────
         private async Task CheckAsync(Snapshot s)
         {
+            var launcherElevated = IsAdmin();
+            // 桥接有多个候选账号时，仅信任它验证过的窗口。离线时可用唯一窗口预检。
+            var wechatElevated = s.BrOnline && (!s.BrAccountOk || s.BrWechatPid == 0)
+                ? null
+                : await Task.Run(() => WechatPermission.ReadWechatElevation(s.BrWechatPid));
+            var (permissionOk, permissionDetail) = WechatPermission.Describe(
+                launcherElevated, s.BrOnline ? s.BrElevated : launcherElevated, wechatElevated);
+            if (!s.BrOnline) permissionDetail += "（按启动器权限预检）";
+
             CheckHost.Children.Clear();
             var data = _sup.DataDir;
 
@@ -88,10 +107,7 @@ namespace WhaleLauncher.Views
             try { if (Directory.Exists(sp)) pkgCount = Directory.GetDirectories(sp).Length; } catch { }
             AddCheck("Python 依赖", pkgCount >= 20, pkgCount + " 个包已预装");
 
-            var admin = IsAdmin();
-            AddCheck("管理员权限", admin, admin
-                ? "当前是管理员，和微信同级，零焦点发送可用"
-                : "不是管理员。微信若是管理员运行的，零焦点发送会被 UIPI 挡掉");
+            AddCheck("微信桥接权限", permissionOk, permissionDetail);
 
             AddCheck("UIA 可用", s.BrUia, s.BrUia ? "能读到微信窗口树" : "读不到：微信可能最小化，或桥接没起");
             // 微信窗口现场：缩托盘 / 被自更新回收 / 双开钉错号，是「能心跳但发不出去」的头号原因
@@ -123,8 +139,14 @@ namespace WhaleLauncher.Views
             AddCheck("运行时清单", missing.Count == 0, detail);
         }
 
-        private void AddCheck(string name, bool ok, string detail)
+        private void AddCheck(string name, bool? ok, string detail)
         {
+            var (symbol, color) = ok switch
+            {
+                true => ("✓", "Ok"),
+                false => ("✕", "Bad"),
+                null => ("ℹ", "Muted")
+            };
             // 两行式：第一行 ✓ + 名称，第二行灰字说明。项数少了，一屏放得下，不需要滚动区。
             var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
@@ -132,8 +154,8 @@ namespace WhaleLauncher.Views
 
             var mark = new TextBlock
             {
-                Text = ok ? "✓" : "✕",
-                Foreground = ok ? (Brush)FindResource("Ok") : (Brush)FindResource("Bad"),
+                Text = symbol,
+                Foreground = (Brush)FindResource(color),
                 FontSize = 13,
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Top

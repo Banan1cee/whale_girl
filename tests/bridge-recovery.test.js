@@ -19,6 +19,22 @@ const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const bridge = require('./helpers/bridge-source');
 
+test('微信权限诊断只使用在线心跳上的有效 PID 和明确的权限', () => {
+  const { Gateway } = require('../src/adapters/gateway');
+  const gateway = new Gateway({ platform: 'wechat', bot: { config: {} }, options: {} });
+  const status = () => gateway.status().bridge;
+  gateway.heartbeat({ account_ok: true, wechat_pid: 1234, bridge_elevated: false });
+  assert.equal(status().wechatPid, 1234);
+  assert.equal(status().bridgeElevated, false);
+  gateway.heartbeat({ account_ok: false, wechat_pid: 1234, bridge_elevated: 'true' });
+  assert.equal(status().wechatPid, null);
+  assert.equal(status().bridgeElevated, null);
+  gateway.heartbeat({ account_ok: true, wechat_pid: 1234, bridge_elevated: true });
+  gateway.bridge.lastSeen = 0;
+  assert.equal(status().wechatPid, null);
+  assert.equal(status().bridgeElevated, null);
+});
+
 test('每次发送都会问一次 UIA 引擎，让它有机会自愈', () => {
   const fn = bridge.slice(bridge.indexOf('def uia_send'), bridge.indexOf('def recover_uia'));
   assert.match(fn, /gui\._get_uia\(\)/, 'uia_send 里要重新获取引擎，而不是只用缓存');
@@ -108,20 +124,20 @@ test('图片识别不会把整个会话卡死：密钥扫描和识别都有时�
  * 这时不能只留一条“这条不回话”：先记清能不能离线派生、图来自哪个账号目录，
  * 再退到限时的微信预览取图。
  */
-test('密钥取不到时有诊断日志和界面兜底，不是静默不理人', () => {
+test('按取图方式读取微信预览和本地缓存，两条路径都有诊断', () => {
   assert.match(bridge, /def image_key_note/, '要记录 cfgDword 能不能离线派生');
   assert.match(bridge, /def image_dir_note/, '要记录图来自当前账号目录还是别处');
   assert.match(bridge, /图片密钥状态：%s；消息id=/, '失败日志要带密钥状态和消息 id');
-  assert.match(bridge, /def image_ui_fallback/, '磁盘解不开时要有界面兜底');
-  assert.match(bridge, /from image_ui_fallback import [^\n]*read_image_via_ui/, '兜底要接到界面子进程');
+  assert.match(bridge, /def image_ui_fallback/, '要支持微信预览取图');
+  assert.match(bridge, /from image_ui_fallback import [^\n]*read_image_via_ui/, '预览要接到界面子进程');
   assert.match(bridge, /def read_image_via_ui/, '预览操作要在限时子进程执行');
   assert.match(bridge, /def capture_preview_image/, '要有截预览窗的实现');
   assert.match(bridge, /def skipped\(reason\)/, '没处理的消息也要留痕');
   assert.match(bridge, /消息未处理：%s；会话=%s 消息id=/, '跳过日志要带原因和消息 id');
-  assert.match(bridge, /图片预览兜底未取到图 reason=/, '兜底失败要写清卡在哪一步');
+  assert.match(bridge, /图片预览兜底未取到图 reason=/, '预览失败要写清卡在哪一步');
   const fn = bridge.slice(bridge.indexOf('def describe_image'));
   const body = fn.slice(0, fn.indexOf('\n    def ', 10));
-  assert.match(body, /image_ui_fallback/, '本地取不到图时必须尝试界面兜底');
+  assert.match(body, /if not raw and allow_window_capture:\s+raw = read_preview\(\)/, '只有显式允许且缓存取不到时才截图');
   assert.ok(body.indexOf('image_dir_note') > 0, '取到图时要记录来源目录');
 });
 

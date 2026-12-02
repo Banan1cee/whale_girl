@@ -13,6 +13,41 @@ PAT_FAIL_BACKOFF = 20.0    # 秒：失败后同一会话的退避，避免连续
 
 class SenderMixin:
 
+    def _may_clear_text_draft(self, operation, username, who, hwnd):
+        from send_input import draft_cleanup_enabled
+        if not draft_cleanup_enabled(getattr(G, 'CURRENT_CONFIG', None)):
+            return False
+        account = self.ACCOUNT
+        return bool(username and hwnd and account.get('verified') and account.get('hwnd') == hwnd
+                    and operation.target_username == username and operation.account_identity
+                    and operation.can_continue()
+                    and self.send_policy_allows(username, who)
+                    and self.sticker_quarantine_allows(username, who))
+
+    def _clear_uia_text_draft(self, u, value, operation, username, who, keys):
+        from send_attempt import bind_runtime_identity
+        from send_input import clear_text_draft, input_value, is_blank
+        from send_state import chat_identity_fact
+        from sticker_transport import _uia_bound_to
+        if not isinstance(value, str):
+            return False
+        hwnd = self._bg_hwnd()
+
+        def still_current():
+            return (self._may_clear_text_draft(operation, username, who, hwnd)
+                    and _uia_bound_to(u, hwnd)
+                    and bind_runtime_identity(operation, self, username)
+                    and chat_identity_fact(u.current_chat(), keys, username, operation.known_chats)['level'] is not None)
+
+        try:
+            control = u._chat_input()
+        except Exception:
+            return False
+        if clear_text_draft(control, value, still_current) and is_blank(input_value(u)):
+            G.log('已按设置清空目标会话的纯文字草稿')
+            return True
+        return False
+
     def bg_send(self, text, chat_display_name, chat_username=''):
         """零焦点通道：用窗口消息打字 + 点发送，全程不抢前台。
 
@@ -21,6 +56,7 @@ class SenderMixin:
         所以即使 wechatauto 的 UIA 引擎挂了这条也能用。
         """
         from send_attempt import operation_for_call, bind_runtime_identity
+        from send_input import draft_cleanup_enabled
         import time as elapsed_time
         operation = operation_for_call(len(text))
         if not bind_runtime_identity(operation, self, chat_username):
@@ -57,13 +93,18 @@ class SenderMixin:
         else:
             keys = [chat_display_name]
         t0 = clock()
+        draft_options = {}
+        if draft_cleanup_enabled(getattr(G, 'CURRENT_CONFIG', None)):
+            draft_options['may_clear_draft'] = lambda: (
+                self._may_clear_text_draft(operation, chat_username, chat_display_name, hwnd)
+                and bind_runtime_identity(operation, self, chat_username))
         try:
             ok, why = bg_sender.send(text, chat=keys, hwnd=hwnd, log=G.log,
                                      char_gap=G.BG_SEND.get('charGap', 0.04),
                                      strip_unencodable=G.BG_SEND.get('strip', True),
                                      verify=G.BG_SEND.get('verify', True), unhide=G.BG_SEND.get('unhide', True),
                                      char_mode=G.BG_SEND.get('charMode') or 'auto',
-                                     allow_legacy_invoke=not allow_foreground)
+                                     allow_legacy_invoke=not allow_foreground, **draft_options)
         except Exception as e:
             ok, why = (False, 'exception:' + type(e).__name__)
             G.log_warn('后台通道异常：', repr(e))
@@ -129,7 +170,7 @@ class SenderMixin:
     def uia_send(self, text, who, username='', *, require_foreground=False):
         """UIA 单次不透明调用；True 表示已处理，不等于确认送达。"""
         from send_attempt import operation_for_call, bind_runtime_identity
-        from send_input import is_blank, input_value
+        from send_input import draft_cleanup_enabled, is_blank, input_value
         operation = operation_for_call(len(text))
         if not operation.reserve('uia'):
             return operation.result.handled
@@ -185,13 +226,15 @@ class SenderMixin:
                     or not self.sticker_quarantine_allows(username, who)):
                 operation.record('cancelled', 'uia_gate_changed')
                 return False
-            if not is_blank(input_value(u)):
-                raise G.DraftDirtyError('UIA 输入框有草稿或不可读，本条不输入')
             if require_foreground or getattr(G, 'MOMENTS_FORCE_FOREGROUND', False):
                 window = self.snapshot_win_state()
                 if not window['hwnd'] or window['fg'] != window['hwnd']:
                     operation.record('cancelled', 'uia_foreground_lost')
                     return False
+            value = input_value(u)
+            if not is_blank(value) and not (draft_cleanup_enabled(getattr(G, 'CURRENT_CONFIG', None))
+                    and self._clear_uia_text_draft(u, value, operation, username, who, keys)):
+                raise G.DraftDirtyError('UIA 输入框有草稿或不可读，本条不输入')
             handled = operation.opaque('uia_send_text', lambda: u.send_text(text))
             if operation.result.status == 'submitted' and not is_blank(input_value(u)):
                 operation.record('uncertain', 'uia_composer_unverified_after_submit')
@@ -239,7 +282,7 @@ class SenderMixin:
         代价：会抢前台、慢一些，所以只在 UIA 真的发不出去时用。
         """
         from send_attempt import operation_for_call, bind_runtime_identity
-        from send_input import is_blank, input_value
+        from send_input import draft_cleanup_enabled, is_blank, input_value
         operation = operation_for_call(len(text))
         if not operation.reserve('keyboard'):
             return operation.result.handled
@@ -344,7 +387,7 @@ class SenderMixin:
             except Exception:
                 cur = None
             if not cur:
-                return (None, None)
+                return (None, None, None, ())
             cands = {chat_display_name}
             try:
                 if chat_username:
@@ -356,9 +399,7 @@ class SenderMixin:
                 pass
             self._require_chat_identity(u, chat_display_name, cands, '键盘')
             matched = G._chat_identity_level(cur, cands) is not None
-            if matched and not is_blank(input_value(u)):
-                raise G.DraftDirtyError('键盘通道输入框有草稿或不可读')
-            return (matched, cur)
+            return (matched, cur, u, cands)
         t_start = G.time.time()
         from sticker_transport import db_identity, _outgoing
         try:
@@ -374,7 +415,7 @@ class SenderMixin:
             G.time.sleep(0.8)
             tap(win32con.VK_RETURN)
             G.time.sleep(0.9)
-            matched, cur = confirmed_target()
+            matched, cur, u, keys = confirmed_target()
             if matched is None:
                 G.log('键盘通道：读不到当前会话名，为防发错人这次不发')
                 raise G.ChatIdentityError('键盘通道读不到当前会话名')
@@ -387,6 +428,10 @@ class SenderMixin:
                     or not self.sticker_quarantine_allows(chat_username, chat_display_name)):
                 operation.record('cancelled', 'keyboard_gate_changed')
                 return False
+            value = input_value(u)
+            if not is_blank(value) and not (draft_cleanup_enabled(getattr(G, 'CURRENT_CONFIG', None))
+                    and self._clear_uia_text_draft(u, value, operation, chat_username, chat_display_name, keys)):
+                raise G.DraftDirtyError('键盘通道输入框有草稿或不可读')
             def paste_and_confirm():
                 set_clip(text)
                 tap(ord('V'), (win32con.VK_CONTROL,))
@@ -1261,7 +1306,7 @@ class SenderMixin:
             if not uia_available:
                 G.SEND_STATE['start'] = G.time.time()
                 try:
-                    from send_input import is_blank, input_value
+                    from send_input import draft_cleanup_enabled, is_blank, input_value
                     if not operation.reserve('ocr'):
                         return operation.result.handled
                     with self.gui_lock:
@@ -1274,15 +1319,18 @@ class SenderMixin:
                     u = target_gui._get_uia()
                     if u is None:
                         raise G.ChatIdentityError('OCR 准备后仍读不到当前会话，本条不输入')
-                    self._require_chat_identity(u, chat_display_name, self.aliases_for(chat_username, chat_display_name), 'OCR')
-                    if not is_blank(input_value(u)):
-                        raise G.DraftDirtyError('OCR 输入框有草稿或不可读')
+                    keys = self.aliases_for(chat_username, chat_display_name)
+                    self._require_chat_identity(u, chat_display_name, keys, 'OCR')
                     if not bind_runtime_identity(operation, self, chat_username):
                         raise G.ChatIdentityError('OCR 准备期间账号或目标改变')
                     if (not self.account_send_allowed('OCR 复核') or not self.send_policy_allows(chat_username, chat_display_name)
                             or not self.sticker_quarantine_allows(chat_username, chat_display_name)):
                         operation.record('cancelled', 'ocr_gate_changed')
                         return False
+                    value = input_value(u)
+                    if not is_blank(value) and not (draft_cleanup_enabled(getattr(G, 'CURRENT_CONFIG', None))
+                            and self._clear_uia_text_draft(u, value, operation, chat_username, chat_display_name, keys)):
+                        raise G.DraftDirtyError('OCR 输入框有草稿或不可读')
                     _box = {}
                     _ocr_cancel = G.threading.Event()
 

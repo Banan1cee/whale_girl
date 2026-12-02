@@ -152,6 +152,8 @@ const FIELDS = {
 
   // ---- 微信桥接（bridge/engine.py 直接读这几个）----
   'wechat.backgroundSend': { type: 'bool' },
+  'wechat.imageFetchMode': { type: 'enum', values: ['clear', 'window'] },
+  'wechat.clearTextDraftBeforeSend': { type: 'bool' },
   'wechat.keyboardFallback': { type: 'bool' },
   'wechat.whitelistOnly': { type: 'bool' },
   'wechat.accountGuard': { type: 'bool' },
