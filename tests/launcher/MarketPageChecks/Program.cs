@@ -45,6 +45,7 @@ internal static class Program
             var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.InitializeComponent();
             BuildPage();
+            CatalogCacheRoundTrip();
 
             FourRowStructure();
             CardShowsRequestedSummaryActions();
@@ -151,6 +152,18 @@ internal static class Program
         Check(labels.Any(label => label.Contains("收藏", StringComparison.Ordinal)), "卡片恢复收藏按钮",
             string.Join("|", labels));
         Check(labels.Contains("安装"), "卡片保留安装按钮", string.Join("|", labels));
+    }
+
+    private static void CatalogCacheRoundTrip()
+    {
+        BuildPage();
+        SetCatalog(2);
+        var catalog = _pageType.GetField("_catalog", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(_page);
+        PrivateMethod("SaveCatalogCache", 1).Invoke(_page, new[] { catalog });
+        _pageType.GetField("_catalog", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(_page, null);
+        var loaded = (Array)PrivateMethod("LoadCatalogCache", 0).Invoke(_page, null);
+        Check(loaded.Length == 2, "插件目录缓存可快速回读", loaded.Length);
+        Check(loaded.GetValue(0) is not null, "缓存条目保持有效清单");
     }
 
     private static void ResponsiveColumns()
@@ -763,6 +776,10 @@ internal static class Program
             var description = descriptions.Length > i ? descriptions[i]
                 : "第 " + i + " 个演示插件简介，用来验证卡片四行布局不会因为长文本撑高。";
             var provides = Activator.CreateInstance(dictType);
+            var provider = Activator.CreateInstance(providerType,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null,
+                new object[] { "tool", "manual", null }, null);
+            dictType.GetProperty("Item").SetValue(provides, provider, new object[] { "tool.run@1" });
             // 按参数名绑定而不是按位置：PluginInfo 是位置记录，宿主每加一个字段都会让位置对齐失效，
             // 这里再按位置传就会变成「参数个数不符」的伪装失败，看不出是夹具停在旧签名上。
             var values = new Dictionary<string, object>(StringComparer.Ordinal)
@@ -775,6 +792,8 @@ internal static class Program
                 ["Description"] = description,
                 ["Api"] = 5,
                 ["Kind"] = "plugin",
+                ["Download"] = "https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/packages/demo-" + i + ".zip",
+                ["Sha256"] = new string('a', 64),
                 ["DiscussionIssue"] = 7,
                 ["ExecutionTimeoutMs"] = 30000,
                 ["IntervalSeconds"] = 60,

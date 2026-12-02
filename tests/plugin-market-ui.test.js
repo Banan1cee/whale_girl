@@ -38,6 +38,8 @@ test('市场卡片保留摘要、评论、收藏和安装，详情把权限放�
   assert.match(page, /"版本：v" \+ info\.Version \+ "（当前版本："/);
   assert.match(page, /_detailReadme\.UseOuterScroll\(\)/);
   assert.match(page, /保存权限并启用/);
+  assert.match(page, /LoadCatalogCache\(\)/);
+  assert.match(page, /RefreshMarketDataAsync/);
   const detail = page.slice(page.indexOf('private async void ShowPluginDetail'), page.indexOf('private void AddDetailActions'));
   assert.doesNotMatch(detail, /CreatePermissionChooser/);
 
@@ -252,7 +254,7 @@ test('启动和市场刷新都会替换旧协议插件并显示可重试的结�
   const main = read('launcher/MainWindow.xaml.cs');
   const page = read('launcher/Views/PluginMarketPage.xaml.cs');
   assert.ok(main.includes('await _pluginMarket.UpgradeLegacyAsync()'));
-  assert.ok(page.includes('await _market.UpgradeLegacyAsync()'));
+  assert.ok(page.includes('_market.UpgradeLegacyAsync()'));
   assert.ok(page.includes('LegacyUpgradeStatus.Text = _market.LegacyUpgradeStatus'));
   assert.match(read('launcher/Views/PluginMarketPage.xaml'), /x:Name="LegacyUpgradeStatus"/);
 });

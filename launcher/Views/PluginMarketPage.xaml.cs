@@ -103,7 +103,7 @@ namespace WhaleLauncher.Views
 
         private async Task InitializePageAsync(int token)
         {
-            await Task.WhenAll(LoadFeatureStateAsync(token), EnsureDisclaimerAsync(token));
+            await Task.WhenAll(LoadFeatureStateAsync(token), EnsureDisclaimerAsync(token), LoadMarketAsync(token));
         }
 
         private async Task LoadFeatureStateAsync(int token)
@@ -115,9 +115,22 @@ namespace WhaleLauncher.Views
                 if (config.Ok && config.Prop("features").ValueKind == JsonValueKind.Array)
                     PluginsEnabled.IsChecked = config.Prop("features").EnumerateArray()
                         .Any(f => f.GetProperty("key").GetString() == "plugins" && f.GetProperty("value").ValueKind == JsonValueKind.True);
-                if (_catalog.Length == 0) await RefreshCatalog();
             }
             catch { /* 读取失败不阻塞免责声明门禁 */ }
+        }
+
+        private async Task LoadMarketAsync(int token)
+        {
+            if (_catalog.Length == 0)
+            {
+                var cached = LoadCatalogCache();
+                if (cached.Length > 0 && token == _visitToken)
+                {
+                    _catalog = cached;
+                    Render();
+                }
+            }
+            if (token == _visitToken) await RefreshCatalog();
         }
 
         private async Task EnsureDisclaimerAsync(int token)
@@ -531,17 +544,64 @@ namespace WhaleLauncher.Views
 
         private Task RefreshCatalog() => WithStatus(async () =>
         {
-            await _market.UpgradeLegacyAsync();
-            LegacyUpgradeStatus.Text = _market.LegacyUpgradeStatus;
-            LegacyUpgradeStatus.Visibility = string.IsNullOrEmpty(LegacyUpgradeStatus.Text) ? Visibility.Collapsed : Visibility.Visible;
             _catalog = await PluginCatalog.CatalogAsync();
             Render();
-            var feedback = OptionalMarketData(() => PluginCatalog.FeedbackAsync());
-            var favorites = OptionalMarketData(() => _market.FavoritesAsync(_catalog.Select(plugin => plugin.Id)));
-            _feedback = await feedback ?? _feedback;
-            _favorites = await favorites ?? _favorites;
+            SaveCatalogCache(_catalog);
+            _ = RefreshMarketDataAsync(_catalog);
             return $"市场收录 {_catalog.Length} 个插件";
         });
+
+        private async Task RefreshMarketDataAsync(PluginInfo[] catalog)
+        {
+            var feedbackTask = OptionalMarketData(() => PluginCatalog.FeedbackAsync());
+            var favoritesTask = OptionalMarketData(() => _market.FavoritesAsync(catalog.Select(plugin => plugin.Id)));
+            var upgradeTask = _market.UpgradeLegacyAsync();
+            try
+            {
+                var feedback = await feedbackTask;
+                var favorites = await favoritesTask;
+                await upgradeTask;
+                if (!IsLoaded) return;
+                _feedback = feedback ?? _feedback;
+                _favorites = favorites ?? _favorites;
+                LegacyUpgradeStatus.Text = _market.LegacyUpgradeStatus;
+                LegacyUpgradeStatus.Visibility = string.IsNullOrEmpty(LegacyUpgradeStatus.Text)
+                    ? Visibility.Collapsed : Visibility.Visible;
+                Render();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException
+                or JsonException or OperationCanceledException or InvalidOperationException or KeyNotFoundException)
+            {
+            }
+        }
+
+        private string CatalogCachePath => Path.Combine(_sup.BaseDir, "data", "plugins", "market-catalog.cache.json");
+
+        private PluginInfo[] LoadCatalogCache()
+        {
+            try
+            {
+                if (!File.Exists(CatalogCachePath)) return Array.Empty<PluginInfo>();
+                var cached = JsonSerializer.Deserialize<PluginInfo[]>(File.ReadAllBytes(CatalogCachePath));
+                return (cached ?? Array.Empty<PluginInfo>())
+                    .Where(info => info != null && (info.IsPersona ? PluginMarket.Valid(info) : PluginMarket.ValidCatalog(info)))
+                    .ToArray();
+            }
+            catch { return Array.Empty<PluginInfo>(); }
+        }
+
+        private void SaveCatalogCache(PluginInfo[] catalog)
+        {
+            try
+            {
+                var path = CatalogCachePath;
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                var temp = path + ".tmp";
+                File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(catalog));
+                File.Move(temp, path, true);
+            }
+            catch { /* 缓存失败不影响在线目录 */ }
+        }
 
         private static async Task<T> OptionalMarketData<T>(Func<Task<T>> load) where T : class
         {
