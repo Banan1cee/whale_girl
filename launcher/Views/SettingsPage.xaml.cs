@@ -101,15 +101,12 @@ namespace WhaleLauncher.Views
         {
             new SectionSpec { Title = "群聊", Fields =
             {
-                new FieldSpec { Path = "group.requireAt", Label = "必须 @ 她才回", Kind = "bool", Hint = "关掉 = 群里不 @ 也会接，但按下面的插话概率抽，不是每条都回" },
-                new FieldSpec { Path = "group.freeChat", Label = "允许她自己插话", Kind = "bool", Hint = "开着时没点名的消息也按概率抽一句；@ 她的不受影响" },
                 new FieldSpec { Path = "group.freeChatChance", Label = "插话概率", Kind = "num", Min = 0, Max = 1, IsInt = false, Hint = "没点名的消息按这个概率接一句；0.06 = 百分之六，约 16 条回 1 条；填 1 = 每条都回，仍受冷却和每分钟上限约束" },
                 new FieldSpec { Path = "group.cooldownSec", Label = "两次回复冷却(秒)", Kind = "num", Min = 0, Max = 3600 },
                 new FieldSpec { Path = "group.maxRepliesPerMinute", Label = "每分钟最多回几条", Kind = "slider", Min = 5, Max = 30, Unit = " 条/分钟", Hint = "推荐 10–20 条" },
                 new FieldSpec { Path = "group.masterAlwaysReply", Label = "主人在群里说话永远回", Kind = "bool" },
                 new FieldSpec { Path = "group.engagedMinutes", Label = "接话后保持参与(分钟)", Kind = "num", Min = 1, Max = 1440 },
                 new FieldSpec { Path = "group.silentMinutes", Label = "冷场多久算结束(分钟)", Kind = "num", Min = 1, Max = 10080 },
-                new FieldSpec { Path = "group.muteDefaultMinutes", Label = "免打扰默认时长(分钟)", Kind = "num", Min = 1, Max = 1440 },
                 new FieldSpec { Path = "chat.messageSettleMs", Label = "连续消息等待(毫秒)", Kind = "num", Min = 0, Max = 10000, Hint = "私信和群聊共用：最后一条消息后安静这么久再统一处理；默认 1500" },
                 new FieldSpec { Path = "chat.groupMaxBatchWaitMs", Label = "群聊最多等待(毫秒)", Kind = "num", Min = 0, Max = 60000, Hint = "群聊从批次第一条开始计时，到点强制处理；不能被后续消息无限重置；默认 5000" },
             }},
@@ -284,7 +281,10 @@ namespace WhaleLauncher.Views
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(0, 0, 0, 8),
                     });
-                foreach (var f in spec.Fields) panel.Children.Add(BuildField(f));
+                var group = spec.Title == "群聊";
+                if (group) BuildGroupReplyMode(panel, spec.Fields.Single(f => f.Path == "group.freeChatChance"));
+                foreach (var f in spec.Fields.Where(f => !group || f.Path != "group.freeChatChance"))
+                    panel.Children.Add(BuildField(f));
                 // 高级 → 记忆：旧版（3.x）记忆的一键入账，放在「高级」这一组最后。
                 // 启动时其实已经自动迁移，这里是给「服务已经在跑、用户又拖了一份 data 进来」补的入口。
                 if (spec.Title == "高级") panel.Children.Add(BuildMemoryImportBlock());
@@ -292,7 +292,9 @@ namespace WhaleLauncher.Views
                 // 这一组「恢复默认」：只写回这个页签里的字段，默认值由内核给
                 var foot = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
                 var resetTab = new Button { Content = "这一组恢复默认", Style = (Style)FindResource("Ghost") };
-                resetTab.Click += async (s, e) => await ResetFieldsAsync(spec.Title, spec.Fields.Select(f => f.Path));
+                var resetPaths = spec.Fields.Select(f => f.Path);
+                if (group) resetPaths = resetPaths.Concat(new[] { "group.requireAt", "group.freeChat" });
+                resetTab.Click += async (s, e) => await ResetFieldsAsync(spec.Title, resetPaths);
                 foot.Children.Add(resetTab);
                 panel.Children.Add(foot);
                 tabs[i] = tab;
@@ -304,6 +306,68 @@ namespace WhaleLauncher.Views
             }
 
             return card;
+        }
+
+        private static bool ReadGroupFlag(JsonElement group, string name, bool fallback)
+        {
+            var value = JsonRead.Prop(group, name);
+            return value.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                JsonValueKind.Number => value.TryGetDouble(out var number) ? number != 0 : fallback,
+                JsonValueKind.String => value.GetString().Trim().ToLowerInvariant() switch
+                {
+                    "true" or "1" or "yes" or "on" or "开" => true,
+                    "false" or "0" or "no" or "off" or "关" or "" => false,
+                    _ => fallback,
+                },
+                _ => fallback,
+            };
+        }
+
+        private void BuildGroupReplyMode(StackPanel panel, FieldSpec chance)
+        {
+            var selector = new ComboBox
+            {
+                ItemsSource = new[] { "被点名时回复", "允许偶尔插话" },
+                MinWidth = 150,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                IsEnabled = false,
+            };
+            System.Windows.Automation.AutomationProperties.SetName(selector, "群聊回复方式");
+            var probability = BuildField(chance);
+            probability.Visibility = Visibility.Collapsed;
+            var savedIndex = -1;
+            _loaders["group"] = value =>
+            {
+                if (!selector.IsEnabled && savedIndex >= 0) return;
+                savedIndex = !ReadGroupFlag(value, "requireAt", true) || ReadGroupFlag(value, "freeChat", false) ? 1 : 0;
+                selector.SelectedIndex = savedIndex;
+                probability.Visibility = savedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+                selector.IsEnabled = true;
+            };
+            selector.SelectionChanged += async (_, _) =>
+            {
+                if (_loading || !selector.IsEnabled || selector.SelectedIndex < 0 || selector.SelectedIndex == savedIndex) return;
+                var next = selector.SelectedIndex;
+                var generation = _pageLifetime.Capture();
+                _configurationRevision++;
+                selector.IsEnabled = false;
+                var result = await _saver.SaveAsync(() => new Dictionary<string, object>
+                {
+                    ["group.requireAt"] = true,
+                    ["group.freeChat"] = next == 1,
+                });
+                if (result.Ok) savedIndex = next;
+                selector.SelectedIndex = savedIndex;
+                probability.Visibility = savedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+                selector.IsEnabled = true;
+                if (_pageLifetime.IsCurrent(generation))
+                    StatusText.Text = result.Ok ? "群聊回复方式已保存" : "群聊回复方式保存失败：" + Api.Message(result);
+            };
+            panel.Children.Add(Row("群聊回复方式", selector, "主人和发言范围仍按各自的设置判断。", false, 150));
+            panel.Children.Add(probability);
         }
 
         // ── 外观：深浅色 + 背景图（只影响启动器）────────────────

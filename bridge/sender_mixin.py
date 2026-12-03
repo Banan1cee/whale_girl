@@ -220,8 +220,12 @@ class SenderMixin:
                 G.log('UIA 重新热激活跳过（微信主窗当前不存在）')
                 return False
             with self.gui_lock:
+                self.UIA_CACHE['u'] = None
                 u = self.gui._get_uia(refresh=True)
-            self.UIA_CACHE['u'] = u
+                if self.uia_driver_ready(u):
+                    self.UIA_CACHE['u'] = u
+                else:
+                    u = None
             if u is not None:
                 G.log('UIA 已重新热激活%s' % ('（' + reason + '）' if reason else ''))
                 return True

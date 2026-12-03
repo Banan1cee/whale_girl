@@ -65,9 +65,18 @@
         <DropShadowEffect x:Key="TextHalo" Color="#FF000000" ShadowDepth="0"
                           BlurRadius="0.9" Opacity="0.7" RenderingBias="Performance" />
 
+        <!-- 跟随 Windows 当前系统 UI 字体；中文缺字由 WPF 自动回退到系统字体。 -->
+        <Style TargetType="{x:Type Window}">
+            <Setter Property="FontFamily" Value="{x:Static SystemFonts.MessageFontFamily}" />
+        </Style>
+        <Style TargetType="{x:Type UserControl}">
+            <Setter Property="FontFamily" Value="{x:Static SystemFonts.MessageFontFamily}" />
+        </Style>
+
         <!-- 基础文字 -->
         <Style TargetType="TextBlock">
             <Setter Property="Effect" Value="{DynamicResource TextHalo}" />
+            <Setter Property="FontFamily" Value="{x:Static SystemFonts.MessageFontFamily}" />
         </Style>
         <Style TargetType="TextBlock" x:Key="H1">
             <Setter Property="Foreground" Value="{DynamicResource Text}" />
@@ -238,6 +247,56 @@
             </Setter>
         </Style>
 
+        <Style x:Key="DetailsExpander" TargetType="Expander">
+            <Setter Property="Foreground" Value="{DynamicResource Text}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Expander">
+                        <StackPanel>
+                            <ToggleButton x:Name="HeaderSite" Content="{TemplateBinding Header}"
+                                          Foreground="{TemplateBinding Foreground}"
+                                          Cursor="Hand" FocusVisualStyle="{x:Null}"
+                                          IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="HeaderBorder" Background="Transparent" Padding="3,1" CornerRadius="4">
+                                            <DockPanel MinHeight="21" LastChildFill="True">
+                                                <Path x:Name="Arrow" DockPanel.Dock="Right" Data="M0 0L4 4L8 0"
+                                                      Stroke="{DynamicResource Muted}" StrokeThickness="1.5"
+                                                      VerticalAlignment="Center" Margin="10,0,2,0"
+                                                      RenderTransformOrigin="0.5,0.5" />
+                                                <ContentPresenter VerticalAlignment="Center"
+                                                                  TextElement.Foreground="{TemplateBinding Foreground}" />
+                                            </DockPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Arrow" Property="RenderTransform">
+                                                    <Setter.Value><RotateTransform Angle="180" /></Setter.Value>
+                                                </Setter>
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="HeaderBorder" Property="Background" Value="{DynamicResource Hover}" />
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                <Setter TargetName="HeaderBorder" Property="Background" Value="{DynamicResource AccentSoft}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="ExpandSite" Visibility="Collapsed" />
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="True">
+                                <Setter TargetName="ExpandSite" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- 卡片 -->
         <Style TargetType="Border" x:Key="Card">
             <Setter Property="Background" Value="{DynamicResource CardBg}" />
@@ -385,6 +444,8 @@
             <Setter Property="Padding" Value="10,4" />
             <Setter Property="MinHeight" Value="32" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="TextAlignment" Value="Left" />
             <Setter Property="FontSize" Value="{DynamicResource FontSizeField}" />
             <Setter Property="SelectionBrush" Value="{DynamicResource Accent}" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -397,6 +458,9 @@
                                  文本行高缩成一条，聚焦边框一加粗就把字裁掉。 -->
                             <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
                                           Margin="{TemplateBinding Padding}"
+                                          HorizontalAlignment="Stretch"
+                                          HorizontalContentAlignment="Left"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
                                           HorizontalScrollBarVisibility="{TemplateBinding HorizontalScrollBarVisibility}"
                                           VerticalScrollBarVisibility="{TemplateBinding VerticalScrollBarVisibility}" />
                         </Border>

@@ -53,11 +53,13 @@ async function main() {
     assert.match(guide, /plugin-pre-protocol/);
     assert.match(guide, /href="https:\/\/bot\.zyyc\.cc\/guide\/"/);
     assert.match(guide, /href="\.\.\/guide\/" aria-current="page"/);
-    const topics = ['install', 'model', 'wechat-bridge', 'first-reply', 'troubleshooting', 'phone-control', 'plugins', 'data', 'recovery'];
+    const topics = ['install', 'model', 'wechat-bridge', 'first-reply', 'workbench-43', 'troubleshooting', 'phone-control', 'plugins', 'data', 'recovery'];
     for (const topic of topics) {
       assert.ok(guide.includes(`href="#${topic}"`), `目录缺少 ${topic}`);
       assert.ok(guide.includes(`id="${topic}"`), `教程缺少章节锚点 ${topic}`);
     }
+    for (const feature of ['wechat-options', 'personas', 'stickers', 'voice-send', 'moments', 'reminders'])
+      assert.ok(guide.includes(`id="${feature}"`), `功能教程缺少章节 ${feature}`);
     assert.match(home, /id="phone-control" href="\.\/guide\/#phone-control"/);
     assert.match(archive, /href="\.\.\/guide\/#install"/);
     assert.match(read('sitemap.xml'), /<loc>https:\/\/bot\.zyyc\.cc\/guide\/<\/loc>/);

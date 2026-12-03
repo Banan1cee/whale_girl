@@ -21,6 +21,7 @@ namespace WhaleLauncher.Views
         }
 
         public string Sub => Wxid + (IsGroup ? " · 群聊" : " · 私聊");
+        public string OwnerIds => "内部 ID " + Wxid + (string.IsNullOrEmpty(WechatId) ? "" : " · 微信号 " + WechatId);
         public Visibility GroupBadgeVisibility => IsGroup ? Visibility.Visible : Visibility.Collapsed;
     }
 

@@ -27,6 +27,7 @@ namespace WhaleLauncher.Views
         private const string DisclaimerResource = "WhaleLauncher.PluginDisclaimer.md";
         private const string DisclaimerAckPath = "plugins.disclaimer.acknowledged";
         private const string DisclaimerHashPath = "plugins.disclaimer.documentHash";
+        private static readonly TimeSpan CatalogCacheTtl = TimeSpan.FromMinutes(15);
 
         private readonly PluginMarket _market;
         private readonly RuntimeSupervisor _sup;
@@ -51,6 +52,8 @@ namespace WhaleLauncher.Views
         private readonly List<GateOverride> _gateOverrides = new();
         private int _visitToken;
         private bool _contentBlocked;
+        private DateTime _catalogCacheStampUtc = DateTime.MinValue;
+        private bool _catalogRefreshInFlight;
 
         private sealed record GateOverride(FrameworkElement Element, bool Enabled, Effect Effect);
         private sealed record PluginPermissionSelection(string[] Providers, string[] Calls, string[] DataAccess);
@@ -158,7 +161,16 @@ namespace WhaleLauncher.Views
                     Render();
                 }
             }
-            if (token == _visitToken) await RefreshCatalog();
+            if (token != _visitToken) return;
+            if (_catalog.Length > 0 && HasPluginCatalogEntries(_catalog)
+                && DateTime.UtcNow - _catalogCacheStampUtc <= CatalogCacheTtl)
+            {
+                _ = RefreshMarketDataAsync(_catalog);
+                return;
+            }
+            // 有旧缓存时先展示，再后台更新；只有首次没有任何目录时才让页面等待网络。
+            if (_catalog.Length == 0) await RefreshCatalog();
+            else _ = RefreshCatalog(background: true);
         }
 
         private async Task EnsureDisclaimerAsync(int token)
@@ -646,7 +658,42 @@ namespace WhaleLauncher.Views
 
         private async void OnRefresh(object sender, RoutedEventArgs e) => await RefreshCatalog();
 
-        private Task RefreshCatalog() => WithStatus(async () =>
+        private async Task RefreshCatalog(bool background = false)
+        {
+            if (_catalogRefreshInFlight)
+            {
+                if (!background) Status.Text = "市场正在后台更新，请稍候。";
+                return;
+            }
+            _catalogRefreshInFlight = true;
+            try
+            {
+                if (background)
+                {
+                    try
+                    {
+                        var status = await RefreshCatalogCore();
+                        if (IsLoaded && !_busy) Status.Text = status;
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException
+                        or JsonException or OperationCanceledException or InvalidOperationException or KeyNotFoundException)
+                    {
+                        if (IsLoaded && !_busy && _catalog.Length > 0)
+                            Status.Text = "市场后台更新失败，继续使用本地缓存。";
+                    }
+                }
+                else
+                {
+                    await WithStatus(RefreshCatalogCore);
+                }
+            }
+            finally
+            {
+                _catalogRefreshInFlight = false;
+            }
+        }
+
+        private async Task<string> RefreshCatalogCore()
         {
             _catalog = await PluginCatalog.CatalogAsync();
             Render();
@@ -654,13 +701,13 @@ namespace WhaleLauncher.Views
             PluginCatalog.PruneReadmeCache(_sup.BaseDir, _catalog);
             _ = RefreshMarketDataAsync(_catalog);
             return $"市场收录 {_catalog.Length} 个插件";
-        });
+        }
 
         private async Task RefreshMarketDataAsync(PluginInfo[] catalog)
         {
             var feedbackTask = OptionalMarketData(() => PluginCatalog.FeedbackAsync());
             var favoritesTask = OptionalMarketData(() => _market.FavoritesAsync(catalog.Select(plugin => plugin.Id)));
-            var upgradeTask = _market.UpgradeLegacyAsync();
+            var upgradeTask = _market.UpgradeLegacyAsync(() => Task.FromResult(catalog));
             try
             {
                 var feedback = await feedbackTask;
@@ -688,9 +735,12 @@ namespace WhaleLauncher.Views
             {
                 if (!File.Exists(CatalogCachePath)) return Array.Empty<PluginInfo>();
                 var cached = JsonSerializer.Deserialize<PluginInfo[]>(File.ReadAllBytes(CatalogCachePath));
-                return (cached ?? Array.Empty<PluginInfo>())
+                var valid = (cached ?? Array.Empty<PluginInfo>())
                     .Where(info => info != null && (info.IsPersona ? PluginMarket.Valid(info) : PluginMarket.ValidCatalog(info)))
+                    .Select(info => info.IsUnified ? info with { IsOfficial = OfficialPlugins.Cached(info) } : info)
                     .ToArray();
+                if (valid.Length > 0) _catalogCacheStampUtc = File.GetLastWriteTimeUtc(CatalogCachePath);
+                return valid;
             }
             catch { return Array.Empty<PluginInfo>(); }
         }
@@ -704,9 +754,13 @@ namespace WhaleLauncher.Views
                 var temp = path + ".tmp";
                 File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(catalog));
                 File.Move(temp, path, true);
+                _catalogCacheStampUtc = DateTime.UtcNow;
             }
             catch { /* 缓存失败不影响在线目录 */ }
         }
+
+        private static bool HasPluginCatalogEntries(IEnumerable<PluginInfo> catalog) =>
+            catalog.Any(info => info.IsUnified || info.IsTheme);
 
         private static async Task<T> OptionalMarketData<T>(Func<Task<T>> load) where T : class
         {
@@ -872,10 +926,20 @@ namespace WhaleLauncher.Views
             try
             {
                 var local = _market.Installed().ToDictionary(p => p.Id);
+                var catalog = _catalog.Where(p => p.IsUnified)
+                    .GroupBy(p => p.Id, StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
                 var query = Search.Text.Trim();
-                var entries = (_showInstalled ? local.Values.AsEnumerable() : _catalog.AsEnumerable()).Where(p => p.IsUnified || p.IsPersona || p.IsTheme);
-                foreach (var info in entries.Where(p => (_category.Length == 0 || (_category == "tool" ? (p.IsUnified && p.Provides?.ContainsKey("tool.run@1") == true) : _category == "message" ? (p.IsUnified && p.Provides?.Keys.Any(k => k.StartsWith("chat.", StringComparison.Ordinal)) == true) : p.Kind == _category))
-                    && (p.Name + " " + p.Author + " " + p.Description).Contains(query, StringComparison.OrdinalIgnoreCase)))
+                var installed = local.Values.Select(info =>
+                    catalog.TryGetValue(info.Id, out var listing) && PluginMarket.SameAuthor(info.Author, listing.Author)
+                        ? info with { DiscussionIssue = listing.DiscussionIssue }
+                        : info);
+                var entries = (_showInstalled ? installed : _catalog.AsEnumerable()).Where(p => p.IsUnified || p.IsPersona || p.IsTheme);
+                var filtered = entries.Where(p => MatchesCategory(p, _category)
+                    && (p.Name + " " + p.Author + " " + p.Description).Contains(query, StringComparison.OrdinalIgnoreCase));
+                // 只在“全部”中把官方插件提前；按等级筛选时保持市场目录原本顺序。
+                if (_category.Length == 0) filtered = filtered.OrderByDescending(p => p.IsOfficial);
+                foreach (var info in filtered)
                 {
                     var card = BuildCard(info, local);
                     _cards.Add(card);
@@ -889,6 +953,15 @@ namespace WhaleLauncher.Views
                 ApplyCardGrid(MarketScroll.ViewportWidth > 0 ? MarketScroll.ViewportWidth : Cards.ActualWidth);
             }
             catch (Exception ex) { Status.Text = "读取插件失败：" + ex.Message; }
+        }
+
+        private static bool MatchesCategory(PluginInfo info, string category)
+        {
+            if (string.IsNullOrEmpty(category)) return true;
+            if (!category.StartsWith("level:", StringComparison.Ordinal)
+                || !int.TryParse(category[6..], out var level)) return false;
+            var actual = info.IsPersona || info.IsTheme ? 0 : info.Level;
+            return actual == level;
         }
 
         /// <summary>四行卡片：标题、作者+版本+等级、30 字简介、底行评论/收藏/安装。</summary>
@@ -1075,6 +1148,13 @@ namespace WhaleLauncher.Views
             {
                 var note = Small("作者不一致，请先卸载");
                 note.ToolTip = "目录作者与已安装版本不一致，不能直接覆盖安装。";
+                panel.Children.Add(note);
+                return;
+            }
+            if (PluginMarket.InstallConflict(info, local.Values) is string conflict)
+            {
+                var note = Small("与已安装插件冲突");
+                note.ToolTip = conflict;
                 panel.Children.Add(note);
                 return;
             }
@@ -1282,7 +1362,8 @@ namespace WhaleLauncher.Views
         private async void ShowPluginDetail(PluginInfo info)
         {
             _detailInfo = info;
-            var installed = _market.Installed().FirstOrDefault(item => item.Id == info.Id);
+            var allInstalled = _market.Installed();
+            var installed = allInstalled.FirstOrDefault(item => item.Id == info.Id);
             var enabled = installed != null && (info.IsTheme ? ThemeActive(installed) : _market.Enabled(info.Id));
             var currentVersion = installed == null ? "未安装" : "v" + installed.Version;
             var versionLine = "版本：v" + info.Version + "（当前版本：" + currentVersion + "）";
@@ -1318,7 +1399,7 @@ namespace WhaleLauncher.Views
 
             var actions = new WrapPanel { Margin = new Thickness(0, 10, 0, 4) };
             content.Children.Add(actions);
-            AddDetailActions(actions, info, installed, enabled);
+            AddDetailActions(actions, info, installed, enabled, PluginMarket.InstallConflict(info, allInstalled));
 
             var readmeHost = new StackPanel();
             readmeHost.Children.Add(new TextBlock
@@ -1402,7 +1483,7 @@ namespace WhaleLauncher.Views
             await LoadReadmeAsync();
         }
 
-        private void AddDetailActions(Panel actions, PluginInfo info, PluginInfo installed, bool enabled)
+        private void AddDetailActions(Panel actions, PluginInfo info, PluginInfo installed, bool enabled, string installConflict)
         {
             var compatible = PluginMarket.Compatible(info, _version, UpdateManifestService.LocalEpoch(_sup.BaseDir));
             var newer = installed != null && Version.TryParse(info.Version, out var directory)
@@ -1420,13 +1501,15 @@ namespace WhaleLauncher.Views
             }
             else if (installed == null || newer)
             {
+                if (installConflict != null) actions.Children.Add(Small(installConflict));
                 AddButton(actions, installed == null ? "安装" : "更新", async () =>
                 {
                     await _market.InstallAsync(info);
                     if (info.IsPersona) _sup.NotifyPersonaChanged();
                     ShowPluginDetail(info);
                     return "已安装 v" + info.Version;
-                }, true, _pluginsEnabled, _pluginsEnabled ? null : "请先启用插件总开关。");
+                }, true, _pluginsEnabled && installConflict == null,
+                    installConflict ?? (_pluginsEnabled ? null : "请先启用插件总开关。"));
             }
             else
             {
@@ -1588,11 +1671,10 @@ namespace WhaleLauncher.Views
             var tutorial = new Button { Content = "使用教程" };
             tabs.Children.Add(readme);
             tabs.Children.Add(tutorial);
-            var viewer = new TextBox
-            {
-                IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12)
-            };
+            var loading = Small("正在读取文档…");
+            body.Children.Add(loading);
+            var viewer = new PluginReadmeView();
+            viewer.UseOuterScroll();
             body.Children.Add(viewer);
 
             var request = 0;
@@ -1601,7 +1683,9 @@ namespace WhaleLauncher.Views
                 var current = ++request;
                 readme.Style = (Style)FindResource(showTutorial ? "Ghost" : "Primary");
                 tutorial.Style = (Style)FindResource(showTutorial ? "Primary" : "Ghost");
-                viewer.Text = "正在读取文档…";
+                loading.Text = "正在读取文档…";
+                loading.Visibility = Visibility.Visible;
+                viewer.Visibility = Visibility.Collapsed;
                 string content;
                 try
                 {
@@ -1615,8 +1699,15 @@ namespace WhaleLauncher.Views
                     content = "文档暂时无法读取，请检查网络后点选重试。";
                 }
                 if (current != request || !ReferenceEquals(DetailContent.Content, body)) return;
-                viewer.Text = content;
-                viewer.ScrollToHome();
+                await viewer.ShowAsync(new PluginReadmeContent
+                {
+                    Markdown = content,
+                    SourceLabel = showTutorial ? "GUIDE.md（目录）" : "README.md（目录）",
+                    OpenLink = OpenHttpsLink,
+                });
+                if (current != request || !ReferenceEquals(DetailContent.Content, body)) return;
+                loading.Visibility = Visibility.Collapsed;
+                viewer.Visibility = Visibility.Visible;
             }
 
             readme.Click += async (_, _) => await LoadAsync(false);
@@ -1798,17 +1889,28 @@ namespace WhaleLauncher.Views
         private void OnAuthorGuide(object sender, RoutedEventArgs e) => ShowGuide("PluginAuthorGuide");
 
 
-        private void ShowGuide(string resource)
+        private async void ShowGuide(string resource)
         {
-            using var stream = typeof(PluginMarketPage).Assembly.GetManifestResourceStream("WhaleLauncher." + resource + ".md");
-            using var reader = new StreamReader(stream);
-            var text = Regex.Replace(reader.ReadToEnd(), @"(?m)^#{1,6} |^```.*$|\*\*|`", "");
-            text = Regex.Replace(text, @"\[([^\]]+)\]\((https://[^)]+)\)", "$1（$2）");
-            ShowDetail(new TextBox
+            try
             {
-                Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12)
-            });
+                using var stream = typeof(PluginMarketPage).Assembly.GetManifestResourceStream("WhaleLauncher." + resource + ".md")
+                    ?? throw new InvalidOperationException("缺少内置文档：" + resource);
+                using var reader = new StreamReader(stream);
+                var view = new PluginReadmeView();
+                view.UseOuterScroll();
+                ShowDetail(view);
+                _detailReadme = view;
+                await view.ShowAsync(new PluginReadmeContent
+                {
+                    Markdown = reader.ReadToEnd(),
+                    SourceLabel = resource + ".md",
+                    OpenLink = OpenHttpsLink,
+                });
+            }
+            catch (Exception ex)
+            {
+                ShowDetail(Small("文档无法显示：" + PluginMarket.SafeText(ex.Message, 160)));
+            }
         }
 
         private TextBlock Small(string text) => new()

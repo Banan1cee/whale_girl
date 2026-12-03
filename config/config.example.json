@@ -55,7 +55,8 @@
     "master": {
       "_说明": "主人名单：names 填微信昵称，wxids 填 wxid_xxx —— 微信内部 id，不是你设置的微信号。微信里只认 wxid；wxids 全空时才退回按昵称认。谁填谁就是主人，留空则没有主人。不知道自己的 wxid 就开调试台 /debug 看「最近说过话的人」",
       "names": [],
-      "wxids": []
+      "wxids": [],
+      "ownerContacts": { "entries": [] }
     },
     "masterRoast": false
   },
@@ -72,7 +73,7 @@
     "turnTimeoutMs": 120000
   },
   "group": {
-    "_说明": "群聊行为：requireAt=只有 @ 她/叫她名字才回；freeChat=允许她偶尔主动接话（概率 freeChatChance）；cooldownSec 两次回复最少隔几秒；silentMinutes 冷场多久算这个话题结束；engagedMinutes 接话后保持参与多少分钟；muteDefaultMinutes 免打扰默认时长",
+    "_说明": "群聊行为：requireAt=只有 @ 她/叫她名字才回；freeChat=允许她偶尔主动接话（概率 freeChatChance）；cooldownSec 两次回复最少隔几秒；silentMinutes 冷场多久算这个话题结束；engagedMinutes 接话后保持参与多少分钟",
     "requireAt": true,
     "freeChat": false,
     "freeChatChance": 0.06,
@@ -80,8 +81,7 @@
     "masterAlwaysReply": true,
     "engagedMinutes": 6,
     "silentMinutes": 10,
-    "maxRepliesPerMinute": 15,
-    "muteDefaultMinutes": 30
+    "maxRepliesPerMinute": 15
   },
   "memory": {
     "_说明": "记忆规模：最多记几个会话、每个会话多少条消息、每人多少条笔记。dialogueBudget=对话预算（不含 system prompt），默认 5500 = 记忆 900 + 摘要 900 + 原文 3200 + 预留 500，可在启动器「高级模式 → 高级」里调；maxSessions 等旧键运行时已忽略",

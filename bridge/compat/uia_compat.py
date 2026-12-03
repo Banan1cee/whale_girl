@@ -762,6 +762,7 @@ def apply(verbose: bool = True) -> bool:
     cls._has_chat_ui = _has_chat_ui
     cls._session_list = _session_list
     cls._session_rows_of = _session_rows_of
+    cls._chat_page_visible = _chat_page_visible
     cls.ensure_chat_page = ensure_chat_page
     # 方便单独测「这句话该点哪一行」，不碰任何窗口
     cls._row_score = staticmethod(_row_score)

@@ -53,7 +53,7 @@ namespace WhaleLauncher
         internal PluginAppRange[] AppRanges => AppCompatibility
             ?? [new(EffectiveAppEpoch, MinAppVersion, MaxAppVersion)];
         internal string CompatibilityLabel => string.Join("；", AppRanges.Select(range =>
-            (range.AppEpoch == 2 ? "正式版 · " : "旧版 · ")
+            (range.AppEpoch == 2 ? "正式版 · " : "4.x · ")
             + (string.IsNullOrEmpty(range.MaxAppVersion)
                 ? $"鲸鲸 {range.MinAppVersion} 及以上" : $"鲸鲸 {range.MinAppVersion} – {range.MaxAppVersion}")));
     }
@@ -351,11 +351,21 @@ namespace WhaleLauncher
             foreach (var field in declared.EnumerateObject())
             {
                 if (!Contains(levelPolicy.GetProperty("providers"), field.Name)
-                    || !providers.TryGetProperty(field.Name, out var rule)
-                    || !Fields(field.Value, ["mode", "scope", "intervalSeconds"])) throw failure;
+                    || !providers.TryGetProperty(field.Name, out var rule)) throw failure;
+                var descriptorFields = new List<string> { "mode", "scope" };
+                if (rule.TryGetProperty("intervalSeconds", out _)) descriptorFields.Add("intervalSeconds");
+                if (rule.TryGetProperty("priority", out _)) descriptorFields.Add("priority");
+                if (!Fields(field.Value, descriptorFields)) throw failure;
                 var mode = Text(field.Value, "mode");
                 var scope = Text(field.Value, "scope");
                 if (!Contains(rule.GetProperty("modes"), mode) || !Contains(rule.GetProperty("scopes"), scope)) throw failure;
+                if (field.Value.TryGetProperty("priority", out var priorityValue))
+                {
+                    if (mode != "route" || !rule.TryGetProperty("priority", out var priorityRule)
+                        || priorityValue.ValueKind != JsonValueKind.Number || !priorityValue.TryGetInt32(out var priority)
+                        || priority < priorityRule.GetProperty("minimum").GetInt32()
+                        || priority > priorityRule.GetProperty("maximum").GetInt32()) throw failure;
+                }
                 int? interval = null;
                 var requiresInterval = rule.TryGetProperty("intervalSeconds", out var range);
                 var hasInterval = field.Value.TryGetProperty("intervalSeconds", out var value);
@@ -455,8 +465,24 @@ namespace WhaleLauncher
             var rule = Registry.GetProperty("agentTools");
             var declared = providers.ContainsKey(Text(rule, "capability"));
             if (!manifest.TryGetProperty("agentTools", out var tools)) return !declared;
+            var policy = rule.GetProperty("levelPolicies").TryGetProperty(level.ToString(), out var levelPolicy)
+                ? levelPolicy : default;
             if (!declared || !rule.GetProperty("levels").EnumerateArray().Any(item => item.GetInt32() == level) || tools.ValueKind != JsonValueKind.Object
-                || manifest.TryGetProperty("compat", out _) || manifest.TryGetProperty("dataAccess", out _) || manifest.GetProperty("calls").GetArrayLength() != 0) return false;
+                || manifest.TryGetProperty("compat", out _)) return false;
+            var allowsCalls = policy.ValueKind == JsonValueKind.Object
+                && policy.TryGetProperty("calls", out var callsAllowed) && callsAllowed.ValueKind == JsonValueKind.True;
+            var allowsData = policy.ValueKind == JsonValueKind.Object
+                && policy.TryGetProperty("dataAccess", out var dataAllowed) && dataAllowed.ValueKind == JsonValueKind.True;
+            if (!allowsCalls && manifest.GetProperty("calls").GetArrayLength() != 0) return false;
+            if (!allowsData && manifest.TryGetProperty("dataAccess", out _)) return false;
+            if (level == 4)
+            {
+                var properties = manifest.TryGetProperty("settingsSchema", out var schema)
+                    && schema.TryGetProperty("properties", out var props) ? props : default;
+                if (properties.ValueKind != JsonValueKind.Object
+                    || !properties.TryGetProperty(Text(rule, "nodeConsentSetting"), out var consent)
+                    || Text(consent, "type") != "boolean") return false;
+            }
             var rows = tools.EnumerateObject().ToArray();
             if (rows.Length == 0 || rows.Length > rule.GetProperty("maxPerPlugin").GetInt32()) return false;
             foreach (var row in rows)
@@ -1245,7 +1271,24 @@ namespace WhaleLauncher
             return Install(bytes, ReadPackage(bytes).Info, confirm);
         }
 
-        private bool Install(byte[] bytes, PluginInfo info, Func<PluginInfo, PluginInfo, bool> confirm = null, bool replaceLegacy = false)
+        private static readonly object InstallGate = new();
+
+        internal static string InstallConflict(PluginInfo candidate, IEnumerable<PluginInfo> installed)
+        {
+            if (!candidate.IsUnified || candidate.Provides == null) return null;
+            foreach (var (capability, provider) in candidate.Provides)
+            {
+                if (provider.Mode != "replace") continue;
+                var conflict = installed.FirstOrDefault(existing => existing.IsUnified && existing.Id != candidate.Id
+                    && existing.Provides != null && existing.Provides.TryGetValue(capability, out var other)
+                    && other.Mode == "replace" && other.Scope == provider.Scope);
+                if (conflict != null)
+                    return $"与已安装的「{SafeText(conflict.Name, 48)}」（{conflict.Id}）冲突：两个插件都要替换 {capability}。";
+            }
+            return null;
+        }
+
+        private PluginInfo CheckInstall(PluginInfo info, bool replaceLegacy)
         {
             if (!Compatible(info, UpdateManifestService.LocalVersion(_baseDir), UpdateManifestService.LocalEpoch(_baseDir)))
                 throw new InvalidDataException("插件适用的鲸鲸版本体系或版本范围与当前客户端不兼容");
@@ -1264,7 +1307,30 @@ namespace WhaleLauncher
                 if (!SameAuthor(current.Author, info.Author))
                     throw new InvalidDataException("插件 ID 已被其他作者使用，请先卸载旧版本");
             }
-            if (confirm != null && !confirm(info, current)) return false;
+            if (info.IsUnified && info.Provides?.Values.Any(provider => provider.Mode == "replace") == true && Directory.Exists(_root))
+            {
+                var conflict = InstallConflict(info, Installed());
+                if (conflict != null) throw new InvalidDataException(conflict);
+            }
+            return current;
+        }
+
+        private bool Install(byte[] bytes, PluginInfo info, Func<PluginInfo, PluginInfo, bool> confirm = null, bool replaceLegacy = false)
+        {
+            var confirmed = confirm != null ? CheckInstall(info, replaceLegacy) : null;
+            if (confirm != null && !confirm(info, confirmed)) return false;
+            lock (InstallGate)
+            {
+                var current = CheckInstall(info, replaceLegacy);
+                if (confirm != null && current?.Version != confirmed?.Version)
+                    throw new InvalidDataException("已安装版本在确认期间发生变化，请重新安装。");
+                WriteInstall(bytes, info, current);
+                return true;
+            }
+        }
+
+        private void WriteInstall(byte[] bytes, PluginInfo info, PluginInfo current)
+        {
             EnsureRoot();
             // 更新永远先撤权；安装与保存配置不会新建授权。
             Revoke(info.Id);
@@ -1281,8 +1347,7 @@ namespace WhaleLauncher
                 WriteAtomically(InstallFile(info.Id, ProtocolFile("manifest")), package.RawManifest);
                 WriteAtomically(InstallFile(info.Id, entry), package.Module);
             }
-            WriteAtomically(target, bytes);
-            return true;
+            WriteAtomically(FileFor(info.Id, ".zip"), bytes);
         }
 
         /// <summary>读取已安装主题插件的 theme.json 原始字节；执行/校验交给 Appearance。</summary>

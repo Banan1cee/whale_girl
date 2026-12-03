@@ -175,18 +175,17 @@ class LoopMixin:
         G.log('发送通道预热：' + msg)
         return self._UIA_READY
 
-    def explain_uia_failure(self):
-        """UIA 拿不到时把原因说清楚（先用 uia_boot 的真判据，再退老的分支分析）。"""
-        if G.uia_boot is not None:
-            try:
-                r = self.ensure_uia_ready(force=True)
-                if r.get('ok'):
-                    return
-            except Exception:
-                pass
-        return self._explain_uia_failure_detail()
+    def uia_driver_ready(self, driver, expected_hwnd=0):
+        """候选主窗的类名不足以证明控件树可用，且结果必须属于同一窗口。"""
+        if driver is None or G.uia_boot is None:
+            return False
+        hwnd = int(getattr(driver, 'hwnd', 0) or getattr(getattr(driver, '_win', None), 'NativeWindowHandle', 0) or 0)
+        account_hwnd = int(self.ACCOUNT.get('hwnd') or 0) if self.ACCOUNT.get('verified') else 0
+        if not hwnd or (account_hwnd and hwnd != account_hwnd) or (expected_hwnd and hwnd != expected_hwnd):
+            return False
+        return G.uia_boot.tree_state(hwnd, timeout=0.6, account_window=True) == 'ok'
 
-    def _explain_uia_failure_detail(self):
+    def explain_uia_failure(self):
         """UIA 拿不到时把原因说清楚。
 
         「热激活 UIA 失败」有三种完全不同的原因，光看那一句没法修：
@@ -240,12 +239,18 @@ class LoopMixin:
             if not self.selected_window_ready():
                 G.log('发送通道预热：等待确认已选微信账号，请打开该账号的微信主窗口')
                 return
-            self.ensure_uia_ready(force=True)
+            ready = self.ensure_uia_ready(force=True)
             with self.gui_lock:
+                if not ready.get('ok'):
+                    self.UIA_CACHE['u'] = None
+                    return
                 if self.gui is None:
                     self.gui = self.new_window_driver()
-            u = self.gui._get_uia()
-            self.UIA_CACHE['u'] = u
+                u = self.gui._get_uia()
+                expected_hwnd = (ready.get('res') or {}).get('hwnd') or 0
+                if not self.uia_driver_ready(u, expected_hwnd):
+                    u = None
+                self.UIA_CACHE['u'] = u
             if u is None:
                 G.log('发送通道预热：UIA 不可用（只剩 OCR 兜底，先跑 bridge/tools/uia_selftest.py，它会往文件传输助手发一条）')
                 self.explain_uia_failure()

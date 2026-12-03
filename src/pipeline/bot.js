@@ -272,6 +272,9 @@ class Bot {
     }
     const cancellation = reminderCore.parseReminderCancellation(text);
     if (cancellation) {
+      if (cancellation.needsClarification) {
+        return { action: 'reply', key, msg, atMe, canned: '你是想取消提醒吗？如果要取消，请直接说「取消某某的提醒」。', reason: 'reminder_cancel_clarify' };
+      }
       if (isGroup && !isVerifiedOwner(this.config, msg)) {
         return { action: 'reply', key, msg, atMe, canned: '群里的提醒统一由已绑定 ID 的主人取消，避免误删其他人的提醒。', reason: 'not_owner' };
       }
@@ -809,7 +812,7 @@ class Bot {
           message, system: String(decision.system || ''),
           webText: String(decision.msg?.webText || '').slice(0, 32000),
           turns: (Array.isArray(decision.turns) ? decision.turns : []).slice(-100).map(({ role, content }) => ({ role, content })),
-        }, { key: decision.key, signal, builtin: async () => {
+        }, { key: decision.key, signal, fallbackOnOwnerConflict: true, builtin: async () => {
           builtinExecuted = true;
           return { text: await this.completeChat(decision, { signal }) };
         } });
@@ -1083,7 +1086,7 @@ class Bot {
     // 主人被静音时也发不出管理命令 —— 那是旧行为，2026-11 的回归就出在这里。
     if (!muted) await this.observeReceived(msg, { localWechat });
 
-    // 识别「唯一的主人」（配置里 master.names / master.wxids）
+    // 主人名单以绑定的内部 ID 为准，旧昵称配置只用于兼容称呼。
     // 规则只写在 src/core/master.js，启动器的提示词预览用的是同一个函数，不会出现
     //「预览说认了、微信里却当陌生人」这种两边打架的情况。
     const masterHit = matchMaster(this.config, msg);

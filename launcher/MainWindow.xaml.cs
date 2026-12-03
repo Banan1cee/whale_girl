@@ -964,7 +964,7 @@ namespace WhaleLauncher
 
         private void OnSettings(object sender, RoutedEventArgs e) => GoTo("设置");
 
-        private void OnOpenWebsite(object sender, RoutedEventArgs e) => OpenExternal(OfficialSite, "打开官网失败");
+        private void OnOpenWebsite(object sender, RoutedEventArgs e) => OpenExternal(OfficialSite + "guide/", "打开官网教程失败");
 
         private void OnOpenSponsor(object sender, RoutedEventArgs e) => OpenExternal(SponsorPage, "打开赞助页面失败");
 
@@ -1060,6 +1060,65 @@ namespace WhaleLauncher
             }
         }
 
+        private void OnWorkspaceSizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (Nav == null || !e.WidthChanged) return;
+            var compact = e.NewSize.Width < 1040;
+            if (Nav.Tag is bool previous && previous == compact) return;
+
+            Nav.Tag = compact;
+            NavColumn.Width = new GridLength(compact ? 68 : 186);
+            NavHeading.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            NavFooter.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            BtnNavMore.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OnOpenNavMore(object sender, RoutedEventArgs e)
+        {
+            CompactUpdateItem.Header = BtnUpdate.Content;
+            CompactUpdateItem.IsEnabled = BtnUpdate.IsEnabled;
+            BtnNavMore.ContextMenu.PlacementTarget = BtnNavMore;
+            BtnNavMore.ContextMenu.IsOpen = true;
+        }
+
+        private void OnOpenRuntimeStatus(object sender, RoutedEventArgs e)
+        {
+            RuntimeStatusPopup.IsOpen = true;
+            if (RuntimeStatusButton.IsKeyboardFocused) RuntimeStatusDiagnostics.Focus();
+        }
+
+        private void OnRuntimeStatusKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape) return;
+            RuntimeStatusPopup.IsOpen = false;
+            RuntimeStatusButton.Focus();
+            e.Handled = true;
+        }
+
+        private void OnRuntimeStatusDiagnostics(object sender, RoutedEventArgs e)
+        {
+            RuntimeStatusPopup.IsOpen = false;
+            GoTo("诊断");
+        }
+
+        private void UpdateRuntimeStatus(Snapshot s)
+        {
+            var (label, color) = s switch
+            {
+                { NodeUp: false } => ("内核未启动", "Idle"),
+                { NodeReady: false } => ("内核等待就绪", "Warn"),
+                { NeedsKey: true, HasKey: false } => ("待配置模型 Key", "Warn"),
+                { BrOnline: false, BridgeUp: true } => ("桥接连接中", "Warn"),
+                { BrOnline: false } => ("桥接离线", "Warn"),
+                { BrAccountOk: false } => ("微信账号待确认", "Warn"),
+                { BrListener: false } => ("微信接收已暂停", "Warn"),
+                { BrUia: false } => ("微信窗口待确认", "Warn"),
+                _ => ("运行正常", "Ok"),
+            };
+            RuntimeStatusText.Text = label;
+            RuntimeStatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, color);
+        }
+
         // ── 刷新 ────────────────────────────────────────────────
         private async Task RefreshAsync()
         {
@@ -1083,7 +1142,8 @@ namespace WhaleLauncher
                 DotWechat.Fill = s.BrOnline && s.BrAccountOk ? (Brush)FindResource("Ok")
                     : (s.BrOnline ? (Brush)FindResource("Warn") : (Brush)FindResource("Idle"));
 
-                NodeStateText.Text = s.NodeUp ? "端口 " + s.Port : "内核未启动";
+                UpdateRuntimeStatus(s);
+                NodeStateText.Text = s.NodeUp ? "端口 " + s.Port : "未启动";
                 BridgeStateText.Text = s.BrOnline ? "在线" : (s.BridgeUp ? "连接中" : s.NodeUp ? "离线" : "未启动");
 
                 var who = s.BrOnline ? (string.IsNullOrEmpty(s.BrAccountNick) ? s.BrAccount : s.BrAccountNick) : "";
@@ -1097,7 +1157,7 @@ namespace WhaleLauncher
                 BtnRestart.IsEnabled = !_busy && !s.ExternalNode;
                 BtnRestart.ToolTip = s.ExternalNode ? externalTip : "先停内核与桥接，再按固定顺序重启";
 
-                // 内核与端口已经并进顶栏的内核胶囊；这里只说桥接和需要处理的状态
+                // 顶栏显示整体状态，底栏保留心跳和实际发送失败计数。
                 var parts = new List<string>();
                 if (s.ExternalNode) parts.Add("内核由后台启动");
                 if (s.NodeUp)

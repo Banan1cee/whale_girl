@@ -46,6 +46,9 @@ internal static class Program
             app.InitializeComponent();
             BuildPage();
             CatalogCacheRoundTrip();
+            LevelCategoriesPinOfficialsOnlyInAll();
+            InstalledViewKeepsCatalogComments();
+            SearchTextIsLeftAligned();
 
             FourRowStructure();
             OfficialBadgePreservesLayout();
@@ -215,6 +218,108 @@ internal static class Program
         var loaded = (Array)PrivateMethod("LoadCatalogCache", 0).Invoke(_page, null);
         Check(loaded.Length == 2, "插件目录缓存可快速回读", loaded.Length);
         Check(loaded.GetValue(0) is not null, "缓存条目保持有效清单");
+        var stamp = (DateTime)_pageType.GetField("_catalogCacheStampUtc", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(_page);
+        Check(stamp > DateTime.MinValue, "缓存回读记录更新时间");
+    }
+
+    private static void LevelCategoriesPinOfficialsOnlyInAll()
+    {
+        BuildPage();
+        SetCatalog(4);
+        var catalog = (Array)_pageType.GetField("_catalog", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(_page);
+        void SetValue(int index, string name, int api, string kind, int level, bool official)
+        {
+            var info = catalog.GetValue(index);
+            var type = info.GetType();
+            type.GetProperty("Name", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(info, name);
+            type.GetProperty("Api", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(info, api);
+            type.GetProperty("Kind", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(info, kind);
+            type.GetProperty("Level", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(info, level);
+            type.GetProperty("IsOfficial", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(info, official);
+        }
+        SetValue(0, "普通一级", 5, "plugin", 1, false);
+        SetValue(1, "普通二级", 5, "plugin", 2, false);
+        SetValue(2, "官方插件", 5, "plugin", 2, true);
+        SetValue(3, "人设插件", 1, "persona", 0, false);
+        PrivateMethod("Render", 0).Invoke(_page, null);
+        Layout(1044, 800);
+
+        var categories = (WrapPanel)_pageElement.FindName("Categories");
+        var labels = Descendants(categories).OfType<Button>().Select(button => button.Content?.ToString()).ToArray();
+        Check(labels.SequenceEqual(new[] { "全部", "LV.0", "LV.1", "LV.2", "LV.3", "LV.4" }),
+            "分类按钮按 LV.0-LV.4 排列", string.Join("|", labels));
+
+        string[] Titles() => CardBorders().Select(card => Descendants(card).OfType<TextBlock>()
+            .First(text => Grid.GetRow(text) == 0).Text).ToArray();
+        Check(Titles().SequenceEqual(new[] { "官方插件", "普通一级", "普通二级", "人设插件" }),
+            "全部视图把官方插件置顶", string.Join("|", Titles()));
+
+        _pageType.GetField("_category", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_page, "level:2");
+        PrivateMethod("Render", 0).Invoke(_page, null);
+        Layout(1044, 800);
+        Check(Titles().SequenceEqual(new[] { "普通二级", "官方插件" }),
+            "等级分类不做官方置顶，保持目录顺序", string.Join("|", Titles()));
+
+        _pageType.GetField("_category", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_page, "level:0");
+        PrivateMethod("Render", 0).Invoke(_page, null);
+        Layout(1044, 800);
+        Check(Titles().SequenceEqual(new[] { "人设插件" }),
+            "人设归入 LV.0", string.Join("|", Titles()));
+        _pageType.GetField("_category", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_page, "");
+    }
+
+    private static void InstalledViewKeepsCatalogComments()
+    {
+        BuildPage();
+        var id = "comment-demo";
+        var zip = Path.Combine(_baseDir, id + ".zip");
+        using (var output = File.Create(zip))
+        using (var archive = new ZipArchive(output, ZipArchiveMode.Create))
+        {
+            var manifest = Encoding.UTF8.GetBytes("""
+                {"format":"whale-plugin/1","level":4,"id":"comment-demo","name":"评论演示","author":"测试",
+                 "version":"1.0.0","minAppVersion":"4.3.0","description":"测试","runtime":"node-full","entry":"plugin.js",
+                 "provides":{"tool.run@1":{"mode":"tool","scope":"manual"}},"calls":[]}
+                """);
+            using (var entry = archive.CreateEntry("plugin.json").Open()) entry.Write(manifest);
+            using (var entry = archive.CreateEntry("plugin.js").Open())
+                entry.Write(Encoding.UTF8.GetBytes("exports.providers = {'tool.run@1': input => input};"));
+        }
+        var market = _market.GetType();
+        Check((bool)market.GetMethod("InstallLocal", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(_market, new object[] { zip, null }), "评论夹具安装");
+        var installed = ((Array)market.GetMethod("Installed", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(_market, null)!).GetValue(0)!;
+        installed.GetType().GetProperty("DiscussionIssue", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+            .SetValue(installed, 77);
+        var catalog = Array.CreateInstance(installed.GetType(), 1);
+        catalog.SetValue(installed, 0);
+        _pageType.GetField("_catalog", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_page, catalog);
+        _pageType.GetField("_showInstalled", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_page, true);
+        _pageType.GetField("_category", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_page, "");
+        PrivateMethod("Render", 0).Invoke(_page, null);
+        Layout(1044, 500);
+
+        var labels = Descendants(CardBorders().Single()).OfType<Button>()
+            .Select(button => button.Content?.ToString() ?? "").ToList();
+        Check(labels.Any(label => label.StartsWith("评论", StringComparison.Ordinal)),
+            "已安装卡片合并市场评论元数据", string.Join("|", labels));
+        _pageType.GetField("_showInstalled", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_page, false);
+    }
+
+    private static void SearchTextIsLeftAligned()
+    {
+        BuildPage();
+        Layout(1044, 500);
+        var search = (TextBox)_pageElement.FindName("Search");
+        search.Text = "1235";
+        search.UpdateLayout();
+        var first = search.GetRectFromCharacterIndex(0);
+        Check(search.TextAlignment == TextAlignment.Left, "搜索框声明左对齐");
+        Check(first.Left < search.ActualWidth / 3, "搜索字符实际位于输入框左侧",
+            $"{first.Left:0.0}/{search.ActualWidth:0.0}");
+        search.Clear();
     }
 
     private static void ResponsiveColumns()

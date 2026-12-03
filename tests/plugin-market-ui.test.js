@@ -29,6 +29,28 @@ test('市场右侧可打开随启动器打包的规范', () => {
   assert.match(rules, /不是沙箱/);
 });
 
+test('内置文章和插件文档使用 Markdown 视图，搜索框文字左对齐', () => {
+  const app = read('launcher/App.xaml');
+  const xaml = read('launcher/Views/PluginMarketPage.xaml');
+  const page = read('launcher/Views/PluginMarketPage.xaml.cs');
+  const readme = read('launcher/PluginReadmeFlowView.cs');
+  assert.match(app, /SystemFonts\.MessageFontFamily/);
+  assert.match(app, /TextAlignment" Value="Left"/);
+  assert.match(app, /HorizontalContentAlignment" Value="Left"/);
+  assert.match(readme, /new RichTextBox\(_document\)/);
+  assert.match(readme, /IsReadOnly = true/);
+  assert.doesNotMatch(readme, /复制全文|Clipboard\.SetText/);
+  assert.match(xaml, /x:Name="Search" Style="\{x:Null\}"[^>]*TextAlignment="Left"[^>]*HorizontalContentAlignment="Left"/);
+  const showGuide = page.slice(page.indexOf('private async void ShowGuide'), page.indexOf('private TextBlock Small'));
+  assert.match(showGuide, /new PluginReadmeView\(\)/);
+  assert.match(showGuide, /view\.ShowAsync\(new PluginReadmeContent/);
+  assert.doesNotMatch(showGuide, /new TextBox/);
+  const documents = page.slice(page.indexOf('private void ShowPluginDocuments'), page.indexOf('private void ShowMessageSettings'));
+  assert.match(documents, /new PluginReadmeView\(\)/);
+  assert.match(documents, /await viewer\.ShowAsync\(new PluginReadmeContent/);
+  assert.doesNotMatch(documents, /var viewer = new TextBox/);
+});
+
 test('市场卡片保留摘要、评论、收藏和安装，详情把权限放进设置页', () => {
   const page = read('launcher/Views/PluginMarketPage.xaml.cs');
   assert.match(page, /AddCardActivity[\s\S]*?AddCardButton\(panel, "评论 "/);
@@ -50,6 +72,14 @@ test('市场卡片保留摘要、评论、收藏和安装，详情把权限放�
   const donation = page.indexOf('Content = "捐赠（爱发电）"');
   assert.ok(install >= 0 && settings > install && toggle > settings && uninstall > toggle && donation > uninstall,
     '详情按钮顺序应为安装/更新、设置、停用、卸载、捐赠');
+});
+
+test('市场目录缓存新鲜时先展示，后台再更新', () => {
+  const page = read('launcher/Views/PluginMarketPage.xaml.cs');
+  assert.match(page, /CatalogCacheTtl = TimeSpan\.FromMinutes\(15\)/);
+  assert.match(page, /_catalogCacheStampUtc/);
+  assert.match(page, /RefreshCatalog\(background: true\)/);
+  assert.match(page, /UpgradeLegacyAsync\(\(\) => Task\.FromResult\(catalog\)\)/);
 });
 
 test('本地安装提示来源和替换版本，启用须确认完整权限', () => {
@@ -132,7 +162,7 @@ test('开发者入口链接官方材料并提供只读 ZIP 校验', () => {
   assert.match(links, /\/pulls/);
 });
 
-test('市场首页不再有开发者分类与免责声明横幅，分类与已安装同排，文档收起为下拉菜单', () => {
+test('市场分类独占一行，文档收起为下拉菜单', () => {
   const xaml = read('launcher/Views/PluginMarketPage.xaml');
   const page = read('launcher/Views/PluginMarketPage.xaml.cs');
   // 开发者入口已并入文档，市场里不再留独立分类。
@@ -141,9 +171,12 @@ test('市场首页不再有开发者分类与免责声明横幅，分类与已�
   // 免责声明横幅删除，但文档下拉里的免责声明条目仍在。
   assert.doesNotMatch(xaml, /第三方插件免责声明/);
   assert.match(xaml, /Content="免责声明"[\s\S]{0,120}?Click="OnDisclaimer"/);
-  // 分类与发现/已安装同排：标签和已安装按钮在左列，分类在右邻列。
-  assert.match(xaml, /<Button x:Name="Installed"[\s\S]{0,800}?<TextBlock Text="分类"/);
-  assert.match(xaml, /<WrapPanel x:Name="Categories" Grid\.Column="1"/);
+  // 窄窗口里分类也要完整显示，并保留左侧的发现与已安装入口。
+  assert.match(xaml, /<Button x:Name="Installed"[\s\S]{0,800}?<WrapPanel x:Name="Categories"/);
+  assert.match(xaml, /<WrapPanel x:Name="Categories" Grid\.Row="1" Grid\.ColumnSpan="2"/);
+  for (const level of [0, 1, 2, 3, 4])
+    assert.match(xaml, new RegExp(`Content="LV\\.${level}" Tag="level:${level}"`));
+  assert.doesNotMatch(xaml, /Tag="persona"|Tag="message"|Tag="tool"/);
   // 文档由横向卡片改为按钮下拉菜单，不再撑高列表。
   assert.match(xaml, /<Popup x:Name="DocumentsMenu"[\s\S]*?StaysOpen="False"/);
   assert.doesNotMatch(xaml, /x:Name="DocumentsPanel"/);
@@ -278,7 +311,7 @@ test('启动和市场刷新都会替换旧协议插件并显示可重试的结�
   const main = read('launcher/MainWindow.xaml.cs');
   const page = read('launcher/Views/PluginMarketPage.xaml.cs');
   assert.ok(main.includes('await _pluginMarket.UpgradeLegacyAsync()'));
-  assert.ok(page.includes('_market.UpgradeLegacyAsync()'));
+  assert.match(page, /_market\.UpgradeLegacyAsync\(\(\) => Task\.FromResult\(catalog\)\)/);
   assert.ok(page.includes('LegacyUpgradeStatus.Text = _market.LegacyUpgradeStatus'));
   assert.match(read('launcher/Views/PluginMarketPage.xaml'), /x:Name="LegacyUpgradeStatus"/);
 });

@@ -39,7 +39,6 @@ const configGroups = [
     ['group.masterAlwaysReply', '主人在群里说话永远回', 'bool'],
     ['group.engagedMinutes', '接话后保持参与（分钟）', 1, 1440, 1],
     ['group.silentMinutes', '冷场多久算结束（分钟）', 1, 10080, 1],
-    ['group.muteDefaultMinutes', '免打扰默认时长（分钟）', 1, 1440, 1],
     ['chat.messageSettleMs', '连续消息等待（毫秒）', 0, 10000, 1],
     ['chat.groupMaxBatchWaitMs', '群聊最多等待（毫秒）', 0, 60000, 1],
   ]],

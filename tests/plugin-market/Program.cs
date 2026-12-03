@@ -105,6 +105,45 @@ try
     Check(scheduled.Info.Provides["task.tick@1"].IntervalSeconds == 30, "读取合法的定时周期");
     Reject(() => PluginMarket.ReadPackage(Pack(ScheduledManifest("""{"mode":"schedule","scope":"all"}"""), "plugin.js", scheduledEntry)), "定时周期必填");
     Reject(() => PluginMarket.ReadPackage(Pack(ScheduledManifest("""{"mode":"schedule","scope":"all","intervalSeconds":86401}"""), "plugin.js", scheduledEntry)), "拒绝越界周期");
+
+    byte[] RouteManifest(string descriptor) => Encoding.UTF8.GetBytes("""
+        {"format":"whale-plugin/1","level":4,"id":"route-demo","name":"路由","author":"测试","version":"1.0.0",
+         "minAppVersion":"4.3.0","description":"测试","runtime":"node-full","entry":"plugin.js",
+         "provides":{"chat.generate@1":__DESCRIPTOR__},"calls":[]}
+        """.Replace("__DESCRIPTOR__", descriptor));
+    var route = PluginMarket.ReadPackage(Pack(RouteManifest("""{"mode":"route","scope":"all","priority":200}"""), "plugin.js", script));
+    Check(route.Info.Provides["chat.generate@1"].Mode == "route", "读取 route provider");
+    Reject(() => PluginMarket.ReadPackage(Pack(RouteManifest("""{"mode":"route","scope":"all","priority":1001}"""), "plugin.js", script)), "拒绝越界 route priority");
+    Reject(() => PluginMarket.ReadPackage(Pack(RouteManifest("""{"mode":"replace","scope":"all","priority":1}"""), "plugin.js", script)), "非 route 不允许 priority");
+
+    var conflictRoot = Directory.CreateDirectory(Path.Combine(temp, "legacy-flow-conflict")).FullName;
+    var conflictMarket = new PluginMarket(conflictRoot);
+    string WriteGenerator(string pluginId, string version)
+    {
+        var metadata = Encoding.UTF8.GetString(RouteManifest("""{"mode":"replace","scope":"all"}"""))
+            .Replace("route-demo", pluginId, StringComparison.Ordinal)
+            .Replace("1.0.0", version, StringComparison.Ordinal);
+        var file = Path.Combine(conflictRoot, pluginId + ".zip");
+        File.WriteAllBytes(file, Pack(Encoding.UTF8.GetBytes(metadata), "plugin.js", script));
+        return file;
+    }
+    Check(conflictMarket.InstallLocal(WriteGenerator("first-generator", "1.0.0")), "安装第一个聊天生成插件");
+    RejectBecause(() => conflictMarket.InstallLocal(WriteGenerator("second-generator", "1.0.0")),
+        "冲突", "拒绝安装同一能力的第二个替换插件");
+    Check(conflictMarket.Installed().Single().Id == "first-generator", "冲突未写入插件目录");
+    Check(conflictMarket.InstallLocal(WriteGenerator("first-generator", "1.0.1")), "同一插件升级不算冲突");
+
+    var agentNode = Encoding.UTF8.GetBytes("""
+        {"format":"whale-plugin/1","level":4,"id":"agent-node-demo","name":"Agent","author":"测试","version":"1.0.0",
+         "minAppVersion":"4.3.0","description":"测试","runtime":"node-full","entry":"plugin.js",
+         "provides":{"agent.tool@1":{"mode":"tool","scope":"agent"}},
+         "calls":["status.read@1"],
+         "settingsSchema":{"type":"object","properties":{"allowAgentQueries":{"type":"boolean"}},"additionalProperties":false},
+         "agentTools":{"lookup":{"description":"Lookup","parameters":{"type":"object","properties":{"q":{"type":"string","maxLength":20}},
+           "required":["q"],"additionalProperties":false}}}}
+        """);
+    var agentPackage = PluginMarket.ReadPackage(Pack(agentNode, "plugin.js", script));
+    Check(agentPackage.Info.Calls.SequenceEqual(["status.read@1"]), "4 级 Agent 工具允许声明已开放 calls");
     Reject(() => PluginMarket.ReadPackage(Pack(manifest, "../plugin.js", script)), "禁止 ZIP 路径穿越");
     Reject(() => PluginMarket.ReadPackage(Pack(manifest, "plugin.js", [0xff, 0xfe])), "入口必须是 UTF-8");
     Check(PluginMarket.DocumentUrl("context-notes", tutorial: false) ==
@@ -653,6 +692,10 @@ try
     var officialZip = Resource("OfficialGengwiki.zip");
     var official = PluginMarket.ReadPackage(officialZip);
     Check(official.Info.IsOfficial && official.Info.Author == "鲸鲸", "已登记官方包");
+    var cachedOfficial = official.Info with { Sha256 = Sha(officialZip) };
+    Check(OfficialPlugins.Cached(cachedOfficial), "目录缓存按登记摘要恢复官方身份");
+    Check(!OfficialPlugins.Cached(cachedOfficial with { Sha256 = new string('0', 64) }),
+        "目录缓存摘要变化后不继承官方身份");
     var officialManifest = JsonNode.Parse(official.RawManifest);
     byte[] OfficialCatalog(JsonNode data, string manifestHash, string packageHash) => Encoding.UTF8.GetBytes(new JsonArray(new JsonObject
     {

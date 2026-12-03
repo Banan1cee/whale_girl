@@ -34,6 +34,10 @@ test('统一提示、确认、输入和文本弹层不创建独立窗口', () =>
   assert.match(dialog, /KeyboardNavigationMode\.Cycle/);
   assert.match(dialog, /Keyboard\.FocusedElement == input/);
   assert.match(dialog, /SetName\(close, "关闭弹窗"\)/);
+  assert.match(dialog, /Text = "运行输出"/);
+  assert.match(dialog, /Content = "复制内容"/);
+  assert.match(dialog, /CornerRadius = new CornerRadius\(10\)/);
+  assert.match(dialog, /new DropShadowEffect/);
   for (const file of ['Views/SettingsPage.xaml.cs', 'Views/StickerPage.xaml.cs',
     'Views/PersonaPage.xaml.cs', 'Views/PluginMarketPage.xaml.cs', 'Views/DiagPage.xaml.cs',
     'Views/BridgePage.xaml.cs', 'Views/ReminderPage.xaml.cs', 'ColorPickerWindow.cs']) {
@@ -166,7 +170,7 @@ test('启动器移除历史版本入口，恢复说明转到官网', () => {
 
 test('表情包、发送方式与语音开关提示前台焦点占用', () => {
   assert.match(readLauncher('Views/StickerPage.xaml'), /发表情包会切到微信前台并占用键盘焦点/);
-  assert.match(readLauncher('Views/BridgePage.xaml'), /发表情包、录制语音及发表朋友圈会切到微信前台并占用焦点/);
+  assert.match(readLauncher('Views/BridgePage.xaml'), /表情包、语音和朋友圈会切到微信前台/);
   assert.match(readLauncher('Views/VoiceSendPage.cs'), /录制并发送语音时，微信需要保持在前台/);
 });
 
@@ -418,10 +422,12 @@ test('开启朋友圈发表后桥接显示仅前台并锁定，关闭后恢复�
   const bridge = readLauncher('Views/BridgePage.xaml.cs');
   const view = readLauncher('Views/BridgePage.xaml');
   assert.match(moments, /启用朋友圈发表（强制前台）/);
-  assert.match(view, /朋友圈已开启，微信强制前台发送/);
+  assert.match(view, /前台发送（朋友圈发表已开启）/);
   assert.match(bridge, /JsonRead\.Bool\(JsonRead\.Prop\(cfg, "moments"\), "publishFeatureEnabled"\)/);
-  assert.match(bridge, /CmbSend\.SelectedIndex = momentsForeground \|\| !enabled \? 1 : \(fallback \? 0 : 2\)/);
+  assert.match(bridge, /CmbSend\.SelectedIndex = !background \? 1 : \(fallback \? 0 : 2\)/);
   assert.match(bridge, /CmbSend\.IsEnabled = !momentsForeground/);
+  assert.match(bridge, /CmbSend\.Visibility = momentsForeground \? Visibility\.Collapsed : Visibility\.Visible/);
+  assert.match(bridge, /ForegroundLockHint\.Visibility = momentsForeground \? Visibility\.Visible : Visibility\.Collapsed/);
   assert.match(bridge, /await LoadConfigAsync\(forceRefresh: true\)/);
   assert.match(bridge, /if \(_loading \|\| !CmbSend\.IsEnabled \|\| CmbSend\.SelectedIndex < 0\) return/);
 });

@@ -40,15 +40,10 @@ function stripAccountHash(value) {
   return String(value == null ? '' : value).trim().replace(ACCOUNT_HASH_RE, '');
 }
 
-/**
- * 两个 id 是不是同一个人。
- * 启动器的账号列表显示的是目录名 `wxid_xxx_c248`，用户复制到主人 wxid 里也常常带哈希；
- * 消息里的 senderId 却是真 wxid `wxid_xxx`。以前按字符串全等比较，
- * 填了目录名就等于「不是主人」，日志里会反复出现「→ 非主人」。
- */
+/** 微信内部 ID 的每一段都是身份的一部分；仅兼容旧配置的空格和大小写。 */
 function sameWxid(a, b) {
-  const x = stripAccountHash(a).toLowerCase();
-  const y = stripAccountHash(b).toLowerCase();
+  const x = String(a ?? '').trim().toLowerCase();
+  const y = String(b ?? '').trim().toLowerCase();
   return Boolean(x) && x === y;
 }
 
@@ -68,11 +63,15 @@ function matchMaster(config, msg = {}) {
   const senderName = String((msg && msg.senderName) || '').trim();
   const platform = String((msg && msg.platform) || '').trim().toLowerCase();
 
-  const idHit = Boolean(senderId) && wxids.some((w) => sameWxid(w, senderId));
+  const idHit = Boolean(senderId) && !/^(unknown|filehelper)$|@chatroom$/i.test(senderId)
+    && wxids.some((w) => sameWxid(w, senderId));
   const nameHit = Boolean(senderName) && names.some((n) => n.toLowerCase() === senderName.toLowerCase());
   const hardIds = wxids.filter(looksLikeWxid);
   // 微信里只信 senderId；网页这类渠道没有稳定 id，才允许昵称兜底
-  const nameFallback = platform !== 'wechat' || hardIds.length === 0;
+  const bindings = config?.persona?.master?.ownerContacts?.entries;
+  const hasSelectedOwner = !hardIds.length && Array.isArray(bindings) && bindings.some((entry) =>
+    wxids.some((wxid) => entry?.wxid && sameWxid(wxid, entry.wxid)));
+  const nameFallback = platform !== 'wechat' || (!hardIds.length && !hasSelectedOwner);
   const isMaster = idHit || (nameFallback && nameHit);
 
   let reason = '';
@@ -91,7 +90,9 @@ function masterWarnings(config) {
     out.push('还没设置主人：persona.master.names / wxids 都是空的，谁都不算主人');
     return out;
   }
-  const bad = wxids.filter((w) => !looksLikeWxid(w));
+  const bindings = config?.persona?.master?.ownerContacts?.entries;
+  const bad = wxids.filter((w) => !looksLikeWxid(w)
+    && !(Array.isArray(bindings) && bindings.some((entry) => sameWxid(w, entry?.wxid))));
   if (bad.length) {
     out.push(
       '「' + bad.join('、') + '」不是 wxid（微信内部 id 形如 wxid_xxxxxxxx，不是你设置的微信号），' +
@@ -103,8 +104,9 @@ function masterWarnings(config) {
   }
   // 账号列表显示的是目录名，复制到主人 wxid 里很容易复制成机器人自己。
   // 那样既认不出主人，主动搭话也没法「发给自己」（微信没有这个会话）。
-  const accountId = stripAccountHash(config && config.wechat && config.wechat.account);
-  if (accountId && wxids.some((w) => sameWxid(w, accountId))) {
+  const accountDirectory = config?.wechat?.account;
+  const accountId = stripAccountHash(accountDirectory);
+  if (accountId && wxids.some((w) => sameWxid(w, accountId) || sameWxid(w, accountDirectory))) {
     out.push(
       'master.wxids 里填的是机器人当前登录的账号（' + accountId + '），不是你自己；' +
       '微信里没法给自己发消息，主动搭话会改发文件传输助手。请换成你自己的 wxid'
@@ -116,7 +118,7 @@ function masterWarnings(config) {
 // 称呼可以按昵称兜底，管理权限必须绑定已配置的发送者 ID。
 function isVerifiedOwner(config, msg) {
   const hit = matchMaster(config, msg);
-  return hit.reason === 'wxid' && hit.senderId !== 'unknown';
+  return hit.reason === 'wxid';
 }
 
 const contactLabels = item => [item?.name, item?.remark, item?.label]

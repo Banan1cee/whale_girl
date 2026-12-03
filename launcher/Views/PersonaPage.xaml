@@ -90,13 +90,13 @@
                             <TextBlock Text="称呼不等于权限。微信主人按不可修改的账号 ID 认证，昵称或自称不能授予权限。" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,6,0,12" />
                             <Label Content="她怎么叫你" Target="{Binding ElementName=TxtOwner}" />
                             <TextBox x:Name="TxtOwner" LostFocus="OnFieldLostFocus" AutomationProperties.Name="对主人的称呼" />
-                            <Label Content="主人账号" Target="{Binding ElementName=TxtMasterSearch}" Margin="0,10,0,0" />
+                            <Label Content="主人账号（可添加多位）" Target="{Binding ElementName=TxtMasterSearch}" Margin="0,10,0,0" />
                             <WrapPanel x:Name="MasterChips" />
                             <TextBox x:Name="TxtMasterSearch" Margin="0,6,0,0" TextChanged="OnMasterSearchChanged" AutomationProperties.Name="搜索主人联系人" />
-                            <TextBlock x:Name="MasterHint" Text="搜索名字、备注或账号 ID，选择匹配联系人。" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                            <TextBlock x:Name="MasterHint" Text="搜索名字、备注、微信号或内部 ID，逐个添加主人。" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,6,0,0" />
                             <TextBlock x:Name="MasterWarn" Style="{StaticResource Small}" TextWrapping="Wrap" Foreground="{DynamicResource Warn}" Visibility="Collapsed" Margin="0,6,0,0" />
                             <ListBox x:Name="MasterSuggest" MaxHeight="170" Margin="0,6,0,0" Visibility="Collapsed" SelectionChanged="OnMasterSuggestionPicked" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="匹配的主人联系人">
-                                <ListBox.ItemTemplate><DataTemplate><StackPanel Margin="2,3"><TextBlock Text="{Binding Display}" /><TextBlock Text="{Binding Sub}" Style="{StaticResource Small}" /></StackPanel></DataTemplate></ListBox.ItemTemplate>
+                                <ListBox.ItemTemplate><DataTemplate><StackPanel Margin="2,3"><TextBlock Text="{Binding Display}" /><TextBlock Text="{Binding OwnerIds}" Style="{StaticResource Small}" /></StackPanel></DataTemplate></ListBox.ItemTemplate>
                             </ListBox>
                             <Label Content="她的别名 / 外号（一行一个）" Target="{Binding ElementName=TxtAliases}" Margin="0,10,0,0" />
                             <TextBox x:Name="TxtAliases" MinHeight="60" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" LostFocus="OnFieldLostFocus" AutomationProperties.Name="角色别名，一行一个" />
@@ -104,10 +104,7 @@
                     </Border>
                     <Border x:Name="SecExpression" Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,12">
                         <StackPanel>
-                            <TextBlock Text="表达偏好" Style="{StaticResource H2}" />
-                            <CheckBox x:Name="ChkRoast" Content="主动顶嘴" Click="OnToggleField" Margin="0,16,0,12" />
-                            <CheckBox x:Name="ChkProactive" Content="主动延伸话题" Click="OnToggleField" Margin="0,0,0,12" />
-                            <CheckBox x:Name="ChkOpinions" Content="主动表达观点" Click="OnToggleField" Margin="0,0,0,16" />
+                            <TextBlock Text="聊天篇幅" Style="{StaticResource H2}" Margin="0,0,0,10" />
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,12,0"><Label Content="私聊字数上限" Target="{Binding ElementName=TxtPrivate}" /><ui:NumberField x:Name="TxtPrivate" Minimum="40" Maximum="800" Fallback="100" Label="私聊字数上限" LostFocus="OnFieldLostFocus" /><TextBlock x:Name="HintPrivate" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,6,0,0" /></StackPanel>

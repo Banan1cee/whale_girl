@@ -9,6 +9,7 @@ namespace WhaleLauncher
     public class ContactInfo : ObservableItem
     {
         public string Wxid { get; set; } = "";
+        public string WechatId { get; set; } = "";
         public string Name { get; set; } = "";
         public string Remark { get; set; } = "";
         public bool IsGroup { get; set; }
@@ -67,7 +68,7 @@ namespace WhaleLauncher
 
         private async Task<ContactSnapshot> FetchAsync()
         {
-            var res = await Api.Get(_sup.Url, "/api/wechat/contacts?type=all");
+            var res = await Api.Get(_sup.Url, "/api/wechat/contacts?type=all&includeWechatId=1");
             if (!res.Ok)
             {
                 lock (_gate)
@@ -90,6 +91,7 @@ namespace WhaleLauncher
                     items.Add(new ContactInfo
                     {
                         Wxid = wxid,
+                        WechatId = JsonRead.Str(it, "wechatId"),
                         Name = JsonRead.Str(it, "name"),
                         Remark = JsonRead.Str(it, "remark"),
                         IsGroup = JsonRead.Bool(it, "isGroup")
@@ -124,7 +126,8 @@ namespace WhaleLauncher
             if (item == null) return false;
             var key = (q ?? "").Trim();
             if (key.Length == 0) return true;
-            return Contains(item.Wxid, key) || Contains(item.Name, key) || Contains(item.Remark, key);
+            return Contains(item.Wxid, key) || Contains(item.WechatId, key)
+                || Contains(item.Name, key) || Contains(item.Remark, key);
         }
 
         private static bool Contains(string value, string q)

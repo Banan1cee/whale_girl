@@ -39,7 +39,7 @@ test('双开认窗：已锁定的窗口失效就重新认，不顺手换成大�
 });
 
 test('UIA 预热不会把未确认的窗口写进 ACCOUNT', () => {
-  const warmup = ENGINE.slice(ENGINE.indexOf('def ensure_uia_ready'), ENGINE.indexOf('def explain_uia_failure'));
+  const warmup = ENGINE.slice(ENGINE.indexOf('def ensure_uia_ready'), ENGINE.indexOf('def uia_driver_ready'));
   assert.match(warmup, /strict=bool\(prefer\)/);
   assert.doesNotMatch(warmup, /ACCOUNT\[["']hwnd["']\] =/);
 });
