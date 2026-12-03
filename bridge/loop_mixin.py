@@ -185,7 +185,7 @@ class LoopMixin:
             return False
         return G.uia_boot.tree_state(hwnd, timeout=0.6, account_window=True) == 'ok'
 
-    def _explain_uia_failure_detail(self):
+    def explain_uia_failure(self):
         """UIA 拿不到时把原因说清楚。
 
         「热激活 UIA 失败」有三种完全不同的原因，光看那一句没法修：
@@ -253,7 +253,7 @@ class LoopMixin:
                 self.UIA_CACHE['u'] = u
             if u is None:
                 G.log('发送通道预热：UIA 不可用（只剩 OCR 兜底，先跑 bridge/tools/uia_selftest.py，它会往文件传输助手发一条）')
-                self._explain_uia_failure_detail()
+                self.explain_uia_failure()
             else:
                 win = getattr(u, '_win', None)
                 try:

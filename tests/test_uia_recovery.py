@@ -63,7 +63,7 @@ class RecoveryTests(unittest.TestCase):
                            gui=gui, UIA_CACHE={'u': object()}, time=SimpleNamespace(sleep=Mock()),
                            pick_account_window=Mock(return_value=True), ACCOUNT={'hwnd': 0},
                            uia_boot=SimpleNamespace(tree_state=probe),
-                           log=Mock(), safe_name=Mock(), _explain_uia_failure_detail=Mock())
+                           log=Mock(), safe_name=Mock(), explain_uia_failure=Mock())
                 env['uia_driver_ready'] = load_function('uia_driver_ready', env)
                 load_function('warmup', env)()
                 success = prerequisite and state == 'ok' and hwnd == 123
