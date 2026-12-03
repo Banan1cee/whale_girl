@@ -222,7 +222,7 @@ class SenderMixin:
             with self.gui_lock:
                 self.UIA_CACHE['u'] = None
                 u = self.gui._get_uia(refresh=True)
-                if u is not None and u.is_materialized():
+                if self.uia_driver_ready(u):
                     self.UIA_CACHE['u'] = u
                 else:
                     u = None

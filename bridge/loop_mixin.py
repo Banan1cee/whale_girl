@@ -175,16 +175,15 @@ class LoopMixin:
         G.log('发送通道预热：' + msg)
         return self._UIA_READY
 
-    def explain_uia_failure(self):
-        """UIA 拿不到时把原因说清楚（先用 uia_boot 的真判据，再退老的分支分析）。"""
-        if G.uia_boot is not None:
-            try:
-                r = self.ensure_uia_ready(force=True)
-                if r.get('ok'):
-                    return
-            except Exception:
-                pass
-        return self._explain_uia_failure_detail()
+    def uia_driver_ready(self, driver, expected_hwnd=0):
+        """候选主窗的类名不足以证明控件树可用，且结果必须属于同一窗口。"""
+        if driver is None or G.uia_boot is None:
+            return False
+        hwnd = int(getattr(driver, 'hwnd', 0) or getattr(getattr(driver, '_win', None), 'NativeWindowHandle', 0) or 0)
+        account_hwnd = int(self.ACCOUNT.get('hwnd') or 0) if self.ACCOUNT.get('verified') else 0
+        if not hwnd or (account_hwnd and hwnd != account_hwnd) or (expected_hwnd and hwnd != expected_hwnd):
+            return False
+        return G.uia_boot.tree_state(hwnd, timeout=0.6, account_window=True) == 'ok'
 
     def _explain_uia_failure_detail(self):
         """UIA 拿不到时把原因说清楚。
@@ -248,7 +247,8 @@ class LoopMixin:
                 if self.gui is None:
                     self.gui = self.new_window_driver()
                 u = self.gui._get_uia()
-                if u is not None and not u.is_materialized():
+                expected_hwnd = (ready.get('res') or {}).get('hwnd') or 0
+                if not self.uia_driver_ready(u, expected_hwnd):
                     u = None
                 self.UIA_CACHE['u'] = u
             if u is None:
