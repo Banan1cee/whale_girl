@@ -97,7 +97,8 @@ async function search({ text = '', history = [], llm, config = {}, now = new Dat
     say('decision', { decision: 'skip', reason });
     return finish(result([], { status: 'skipped', reason }));
   };
-  if (config.enabled === false) return skipped('disabled');
+  // 显式的本地取时不是联网权限，关掉搜索后仍应能读宿主时钟。
+  if (config.enabled === false && selectedRoute?.kind !== 'time') return skipped('disabled');
   text = String(text).trim();
   if (!text) return skipped('empty_input');
   if (signal?.aborted) return finish(result([], { status: 'failed', reason: 'aborted' }));

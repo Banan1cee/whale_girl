@@ -112,13 +112,13 @@ for (const stream of [false, true]) test('聊天只读闭环，本地未命中�
 test('兼容路径、关闭联网和中途撤销开关', async t => {
   const bot = fixture(t);
   const tools = catalog(bot); bot.config.agentTools.webSearch = false;
-  assert.deepEqual(catalog(bot).map(t => t.name), ['slang_lookup']);
+  assert.deepEqual(catalog(bot).map(t => t.name), ['slang_lookup', 'context_lookup']);
   await assert.rejects(tools[1].execute({ query: 'test' }, {}), /disabled/);
   assert.equal(tools[0].execute({ term: '破防' }, {}).found, true);
   bot.config.agentTools.enabled = false;
   assert.throws(() => tools[0].execute({ term: 'test' }, {}), /disabled/);
   assert.equal(eligible(bot), false); bot.config.agentTools.enabled = true;
-  bot.llm.supportsWebSearch = () => true; assert.equal(eligible(bot), false);
+  bot.llm.supportsWebSearch = () => true; assert.equal(eligible(bot), true);
   bot.llm.supportsWebSearch = () => false;
   for (const active of ['chat.search@1', 'chat.generate@1']) {
     bot.capabilities.hasProviders = name => name === active; assert.equal(eligible(bot), false);
