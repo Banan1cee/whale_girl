@@ -32,8 +32,11 @@ test('Star 细条挂在状态页最下面一行，默认收起，两个交互都
   assert.match(STATUS_XAML, /x:Name="BtnStarGo"[\s\S]{0,300}Click="OnStarGo"/, '缺少「去点 Star」按钮');
   assert.match(STATUS_XAML, /x:Name="BtnStarClose"[\s\S]{0,300}Click="OnStarDismiss"/, '缺少关闭按钮');
   assert.match(STATUS_XAML, /如果鲸鲸帮到了你[\s\S]{0,40}点个 Star/, '细条文案被改掉了');
-  // 第 6 行必须是 Auto：窗口变矮时先压最近动态，不把细条挤没
-  assert.match(STATUS_XAML, /<RowDefinition Height="\*" \/>\s*<RowDefinition Height="Auto" \/>/, '第 6 行不是 Auto');
+  // 窄窗口通过整页滚动访问底部，Star 不占用固定的视口空间。
+  assert.match(STATUS_XAML, /<ScrollViewer VerticalScrollBarVisibility="Auto"[^>]*>[\s\S]*<Border x:Name="StarStrip"/);
+  const rows = STATUS_XAML.match(/<Grid.RowDefinitions>([\s\S]*?)<\/Grid.RowDefinitions>/)[1];
+  const heights = Array.from(rows.matchAll(/<RowDefinition Height="([^"]+)"/g), row => row[1]);
+  assert.equal(heights[5], 'Auto', '第 6 行不是 Auto');
 });
 
 test('显隐只看 StarPrompt 的判定，界面不自己算天数', () => {
