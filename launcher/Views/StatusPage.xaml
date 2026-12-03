@@ -3,146 +3,153 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:WhaleLauncher.Views"
              Background="Transparent">
-    <Grid Margin="28,20,32,16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
 
-        <!-- 页头 -->
-        <DockPanel x:Name="SectionHeader" Grid.Row="0" LastChildFill="False">
-            <TextBlock DockPanel.Dock="Left" Text="状态" Style="{StaticResource H1}" VerticalAlignment="Center" />
-            <Button DockPanel.Dock="Right" x:Name="BtnRefresh" Content="⟳ 刷新" Style="{StaticResource Ghost}"
-                    Padding="12,5" HorizontalAlignment="Right" Click="OnRefresh" />
-        </DockPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Grid Margin="24,18,24,16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-        <!-- 三卡：结构在 ReadOnlyDisplay.StatusCard 里，这里只给标题和初始值 -->
-        <UniformGrid x:Name="SectionCards" Grid.Row="1" Columns="3" Margin="0,16,0,0">
-            <views:StatusCard x:Name="CardNode" Label="内核" Margin="0,0,10,0" />
-            <views:StatusCard x:Name="CardBridge" Label="桥接" Margin="0,0,10,0" />
-            <views:StatusCard x:Name="CardWechat" Label="微信" MainText="未知" ShowMeta="False" />
-        </UniformGrid>
+            <!-- 页头 -->
+            <DockPanel x:Name="SectionHeader" Grid.Row="0" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left" Text="状态" Style="{StaticResource H1}" VerticalAlignment="Center" />
+                <Button DockPanel.Dock="Right" x:Name="BtnRefresh" Content="⟳ 刷新" Style="{StaticResource Ghost}"
+                        Padding="12,5" HorizontalAlignment="Right" Click="OnRefresh" />
+            </DockPanel>
 
-        <!-- 用量 + 主动搭话 -->
-        <Border x:Name="SectionUsage" Grid.Row="2" Style="{StaticResource Card}" Padding="14,10" Margin="0,12,0,0">
-            <StackPanel>
-                <TextBlock x:Name="UsageLine" Text="本次运行  —" Style="{StaticResource Value}" FontSize="13" />
-                <Grid Margin="0,6,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="RoundUsageLine" Text="本轮用量  —" Style="{StaticResource Small}" TextWrapping="Wrap" />
-                    <TextBlock x:Name="CareLine" Grid.Column="1" Text="主动搭话  —" Style="{StaticResource Small}"
-                               Margin="12,0,0,0" TextWrapping="Wrap" />
-                </Grid>
-            </StackPanel>
-        </Border>
+            <!-- 三卡：结构在 ReadOnlyDisplay.StatusCard 里，这里只给标题和初始值 -->
+            <UniformGrid x:Name="SectionCards" Grid.Row="1" Columns="3" Margin="0,14,0,0">
+                <views:StatusCard x:Name="CardNode" Label="内核" Margin="0,0,10,0" />
+                <views:StatusCard x:Name="CardBridge" Label="桥接" Margin="0,0,10,0" />
+                <views:StatusCard x:Name="CardWechat" Label="微信" MainText="未知" ShowMeta="False" />
+            </UniformGrid>
 
-        <!-- 主机：手机远程操作这台电脑前，先看清它锁没锁、会不会睡着 -->
-        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="14,10" Margin="0,12,0,0">
-            <StackPanel>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="HostLine" Text="会话  —" Style="{StaticResource Value}" FontSize="13"
-                               TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="HostConfigLine" Text="—" Style="{StaticResource Small}" Margin="0,5,0,0"
-                               TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-                <!-- 选项单独一行并允许换行：窗口窄时不会挤在状态文字后面 -->
-                <WrapPanel x:Name="HostOptions" Margin="0,10,0,0">
-                    <StackPanel Orientation="Horizontal" Margin="0,0,14,0" VerticalAlignment="Center">
-                        <TextBlock Text="保活" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <ComboBox x:Name="HostKeepAwake" Width="86" VerticalAlignment="Center"
-                                  ToolTip="保活模式：关 / 防睡眠 / 防关屏" SelectionChanged="OnHostKeepAwakeChanged">
-                            <ComboBoxItem Content="关" />
-                            <ComboBoxItem Content="防睡眠" />
-                            <ComboBoxItem Content="防关屏" />
-                        </ComboBox>
+            <!-- 用量 + 主动搭话 -->
+            <Border x:Name="SectionUsage" Grid.Row="3" Style="{StaticResource Card}" Padding="14,9" Margin="0,10,0,0">
+                <Expander Header="用量与主动搭话" Style="{StaticResource DetailsExpander}">
+                    <StackPanel Margin="0,10,0,3">
+                        <TextBlock x:Name="UsageLine" Text="本次运行  —" Style="{StaticResource Value}" FontSize="13" />
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="RoundUsageLine" Text="本轮用量  —" Style="{StaticResource Small}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="CareLine" Grid.Column="1" Text="主动搭话  —" Style="{StaticResource Small}"
+                                       Margin="12,0,0,0" TextWrapping="Wrap" />
+                        </Grid>
                     </StackPanel>
-                    <Button x:Name="BtnDisplayOff" Content="关闭屏幕" Style="{StaticResource Ghost}"
-                            Margin="0,0,8,0" Click="OnDisplayOff" />
-                    <CheckBox x:Name="ChkRemoteProcess" Content="允许手机启动内核" Margin="0,0,14,0"
-                              VerticalAlignment="Center" ToolTipService.ShowOnDisabled="True" Click="OnRemoteProcessChanged" />
-                    <CheckBox x:Name="ChkAutoStart" Content="开机自启" Margin="0,0,14,0"
-                              VerticalAlignment="Center" Click="OnAutoStartChanged" />
-                    <!-- 远程开关屏幕默认关：勾上之后桌面/手机才出现亮屏与关屏按钮 -->
-                    <CheckBox x:Name="ChkDisplayControl" Content="允许远程开关屏幕" Margin="0,0,10,0"
-                              VerticalAlignment="Center" Click="OnDisplayControlChanged" />
-                    <!-- 教程放在官网；页面没上线前用首页锚点，上线后只需改 HostHelpUrl 一处。
-                         紧挨选项放，用户才知道这个问号解释的是这排设置 -->
-                    <Button x:Name="BtnHostHelp" Content="?" Style="{StaticResource Ghost}"
-                            Width="26" Padding="0" FontSize="12" VerticalAlignment="Center"
-                            ToolTip="查看手机远程控制教程（在浏览器打开官网）" Click="OnHostHelp" />
-                </WrapPanel>
-            </StackPanel>
-        </Border>
+                </Expander>
+            </Border>
 
-        <!-- 最近动态 -->
-        <Border x:Name="SectionRecent" Grid.Row="4" Style="{StaticResource Card}" Padding="14,10" Margin="0,12,0,0">
-            <DockPanel>
-                <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,8">
-                    <TextBlock DockPanel.Dock="Left" Text="最近动态" Style="{StaticResource H2}" />
-                    <TextBlock x:Name="RecentHint" DockPanel.Dock="Right" Style="{StaticResource Small}" />
+            <!-- 主机：手机远程操作这台电脑前，先看清它锁没锁、会不会睡着 -->
+            <Border Grid.Row="4" Style="{StaticResource Card}" Padding="14,9" Margin="0,8,0,0">
+                <Expander x:Name="HostDetails" Header="主机与远程控制" Style="{StaticResource DetailsExpander}">
+                    <StackPanel Margin="0,10,0,3">
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="HostLine" Text="会话  —" Style="{StaticResource Value}" FontSize="13"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="HostConfigLine" Text="—" Style="{StaticResource Small}" Margin="0,5,0,0"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <!-- 选项单独一行并允许换行：窗口窄时不会挤在状态文字后面 -->
+                        <WrapPanel x:Name="HostOptions" Margin="0,10,0,0">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,14,0" VerticalAlignment="Center">
+                                <TextBlock Text="保活" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <ComboBox x:Name="HostKeepAwake" Width="86" VerticalAlignment="Center"
+                                          ToolTip="保活模式：关 / 防睡眠 / 防关屏" SelectionChanged="OnHostKeepAwakeChanged">
+                                    <ComboBoxItem Content="关" />
+                                    <ComboBoxItem Content="防睡眠" />
+                                    <ComboBoxItem Content="防关屏" />
+                                </ComboBox>
+                            </StackPanel>
+                            <Button x:Name="BtnDisplayOff" Content="关闭屏幕" Style="{StaticResource Ghost}"
+                                    Margin="0,0,8,0" Click="OnDisplayOff" />
+                            <CheckBox x:Name="ChkRemoteProcess" Content="允许手机启动内核" Margin="0,0,14,0"
+                                      VerticalAlignment="Center" ToolTipService.ShowOnDisabled="True" Click="OnRemoteProcessChanged" />
+                            <CheckBox x:Name="ChkAutoStart" Content="开机自启" Margin="0,0,14,0"
+                                      VerticalAlignment="Center" Click="OnAutoStartChanged" />
+                            <!-- 远程开关屏幕默认关：勾上之后桌面/手机才出现亮屏与关屏按钮 -->
+                            <CheckBox x:Name="ChkDisplayControl" Content="允许远程开关屏幕" Margin="0,0,10,0"
+                                      VerticalAlignment="Center" Click="OnDisplayControlChanged" />
+                            <!-- 教程放在官网；页面没上线前用首页锚点，上线后只需改 HostHelpUrl 一处。
+                                 紧挨选项放，用户才知道这个问号解释的是这排设置 -->
+                            <Button x:Name="BtnHostHelp" Content="?" Style="{StaticResource Ghost}"
+                                    Width="26" Padding="0" FontSize="12" VerticalAlignment="Center"
+                                    ToolTip="查看手机远程控制教程（在浏览器打开官网）" Click="OnHostHelp" />
+                        </WrapPanel>
+                    </StackPanel>
+                </Expander>
+            </Border>
+
+            <!-- 最近动态 -->
+            <Border x:Name="SectionRecent" Grid.Row="2" Style="{StaticResource Card}" Padding="14,12" Margin="0,12,0,0">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,8">
+                        <TextBlock DockPanel.Dock="Left" Text="最近动态" Style="{StaticResource H2}" />
+                        <TextBlock x:Name="RecentHint" DockPanel.Dock="Right" Style="{StaticResource Small}" />
+                    </DockPanel>
+                    <Grid MinHeight="82">
+                        <ListBox x:Name="Recent" Background="Transparent" BorderThickness="0" MaxHeight="240" VerticalAlignment="Top"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="46" />
+                                            <ColumnDefinition Width="96" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Time}" Style="{StaticResource Small}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Who}" Foreground="{DynamicResource Muted}"
+                                                   FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Text}" Foreground="{DynamicResource Text}"
+                                                   FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="RecentEmpty" Text="还没有消息。先在微信里跟她说一句。"
+                                   Style="{StaticResource Small}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
                 </DockPanel>
-                <Grid VerticalAlignment="Top">
-                    <ListBox x:Name="Recent" Background="Transparent" BorderThickness="0" MaxHeight="380" VerticalAlignment="Top"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="46" />
-                                        <ColumnDefinition Width="96" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{Binding Time}" Style="{StaticResource Small}" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Who}" Foreground="{DynamicResource Muted}"
-                                               FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Grid.Column="2" Text="{Binding Text}" Foreground="{DynamicResource Text}"
-                                               FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                </Grid>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                    <TextBlock x:Name="RecentEmpty" Text="还没有消息。先在微信里跟她说一句。"
-                               Style="{StaticResource Small}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Grid>
-            </DockPanel>
-        </Border>
+            </Border>
 
-        <!-- 求 Star：默认收起，只有真的用起来了（首次三绿满 3 天 + 收到过消息）才出现。
-             点 × 永久消失，不做「过几天再来一次」；关掉之后左栏底部还留着一个常驻入口。 -->
-        <Border x:Name="StarStrip" Grid.Row="5" Margin="0,12,0,0" CornerRadius="12" Padding="12,9"
-                Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource Line}"
-                BorderThickness="1" Visibility="Collapsed">
-            <DockPanel LastChildFill="True">
-                <Button x:Name="BtnStarClose" DockPanel.Dock="Right" Style="{StaticResource Ghost}"
-                        Width="28" Padding="0" FontSize="12" Content="✕" VerticalAlignment="Center"
-                        Click="OnStarDismiss" ToolTip="关闭后不再提示" />
-                <Button x:Name="BtnStarGo" DockPanel.Dock="Right" Style="{StaticResource Ghost}"
-                        Margin="0,0,8,0" Padding="12,4" VerticalAlignment="Center"
-                        Click="OnStarGo" ToolTip="在浏览器打开鲸鲸的 GitHub 仓库">
-                    <StackPanel Orientation="Horizontal">
-                        <Path Data="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3-5.8 3 1.1-6.5L2.6 9.4l6.5-.9z"
-                              Fill="#F2B33D" Width="12" Height="12" Stretch="Uniform"
-                              VerticalAlignment="Center" />
-                        <TextBlock Text="去点 Star" Margin="6,0,0,0" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-                <Path DockPanel.Dock="Left" Margin="2,0,0,0"
-                      Data="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3-5.8 3 1.1-6.5L2.6 9.4l6.5-.9z"
-                      Fill="#F2B33D" Width="16" Height="16" Stretch="Uniform"
-                      VerticalAlignment="Center" />
-                <TextBlock x:Name="StarText" Margin="10,0,4,0" VerticalAlignment="Center" TextWrapping="Wrap"
-                           FontSize="12.5" Foreground="{DynamicResource Text2}"
-                           Text="如果鲸鲸帮到了你，欢迎在 GitHub 点个 Star，这能让更多人遇到她。" />
-            </DockPanel>
-        </Border>
+            <!-- 求 Star：默认收起，只有真的用起来了（首次三绿满 3 天 + 收到过消息）才出现。
+                 点 × 永久消失，不做「过几天再来一次」；关掉之后左栏底部还留着一个常驻入口。 -->
+            <Border x:Name="StarStrip" Grid.Row="5" Margin="0,12,0,0" CornerRadius="12" Padding="12,9"
+                    Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource Line}"
+                    BorderThickness="1" Visibility="Collapsed">
+                <DockPanel LastChildFill="True">
+                    <Button x:Name="BtnStarClose" DockPanel.Dock="Right" Style="{StaticResource Ghost}"
+                            Width="28" Padding="0" FontSize="12" Content="✕" VerticalAlignment="Center"
+                            Click="OnStarDismiss" ToolTip="关闭后不再提示" />
+                    <Button x:Name="BtnStarGo" DockPanel.Dock="Right" Style="{StaticResource Ghost}"
+                            Margin="0,0,8,0" Padding="12,4" VerticalAlignment="Center"
+                            Click="OnStarGo" ToolTip="在浏览器打开鲸鲸的 GitHub 仓库">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3-5.8 3 1.1-6.5L2.6 9.4l6.5-.9z"
+                                  Fill="#F2B33D" Width="12" Height="12" Stretch="Uniform"
+                                  VerticalAlignment="Center" />
+                            <TextBlock Text="去点 Star" Margin="6,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Path DockPanel.Dock="Left" Margin="2,0,0,0"
+                          Data="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3-5.8 3 1.1-6.5L2.6 9.4l6.5-.9z"
+                          Fill="#F2B33D" Width="16" Height="16" Stretch="Uniform"
+                          VerticalAlignment="Center" />
+                    <TextBlock x:Name="StarText" Margin="10,0,4,0" VerticalAlignment="Center" TextWrapping="Wrap"
+                               FontSize="12.5" Foreground="{DynamicResource Text2}"
+                               Text="如果鲸鲸帮到了你，欢迎在 GitHub 点个 Star，这能让更多人遇到她。" />
+                </DockPanel>
+            </Border>
 
-        <!-- 排障动作统一在「诊断」页和底栏，这里不再重复放一遍 -->
-    </Grid>
+            <!-- 排障动作统一在「诊断」页和底栏，这里不再重复放一遍 -->
+        </Grid>
+    </ScrollViewer>
 </UserControl>

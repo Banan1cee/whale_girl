@@ -812,7 +812,7 @@ class Bot {
           message, system: String(decision.system || ''),
           webText: String(decision.msg?.webText || '').slice(0, 32000),
           turns: (Array.isArray(decision.turns) ? decision.turns : []).slice(-100).map(({ role, content }) => ({ role, content })),
-        }, { key: decision.key, signal, builtin: async () => {
+        }, { key: decision.key, signal, fallbackOnOwnerConflict: true, builtin: async () => {
           builtinExecuted = true;
           return { text: await this.completeChat(decision, { signal }) };
         } });

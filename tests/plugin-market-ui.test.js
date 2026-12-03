@@ -162,7 +162,7 @@ test('开发者入口链接官方材料并提供只读 ZIP 校验', () => {
   assert.match(links, /\/pulls/);
 });
 
-test('市场首页不再有开发者分类与免责声明横幅，分类与已安装同排，文档收起为下拉菜单', () => {
+test('市场分类独占一行，文档收起为下拉菜单', () => {
   const xaml = read('launcher/Views/PluginMarketPage.xaml');
   const page = read('launcher/Views/PluginMarketPage.xaml.cs');
   // 开发者入口已并入文档，市场里不再留独立分类。
@@ -171,9 +171,9 @@ test('市场首页不再有开发者分类与免责声明横幅，分类与已�
   // 免责声明横幅删除，但文档下拉里的免责声明条目仍在。
   assert.doesNotMatch(xaml, /第三方插件免责声明/);
   assert.match(xaml, /Content="免责声明"[\s\S]{0,120}?Click="OnDisclaimer"/);
-  // 分类与发现/已安装同排：标签和已安装按钮在左列，分类在右邻列。
-  assert.match(xaml, /<Button x:Name="Installed"[\s\S]{0,800}?<TextBlock Text="分类"/);
-  assert.match(xaml, /<WrapPanel x:Name="Categories" Grid\.Column="1"/);
+  // 窄窗口里分类也要完整显示，并保留左侧的发现与已安装入口。
+  assert.match(xaml, /<Button x:Name="Installed"[\s\S]{0,800}?<WrapPanel x:Name="Categories"/);
+  assert.match(xaml, /<WrapPanel x:Name="Categories" Grid\.Row="1" Grid\.ColumnSpan="2"/);
   for (const level of [0, 1, 2, 3, 4])
     assert.match(xaml, new RegExp(`Content="LV\\.${level}" Tag="level:${level}"`));
   assert.doesNotMatch(xaml, /Tag="persona"|Tag="message"|Tag="tool"/);

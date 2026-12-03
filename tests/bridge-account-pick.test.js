@@ -55,8 +55,9 @@ test('切账号走 /api/wechat/account 校验，失败提示后端原因', () =>
   assert.match(block, /_sup\.RestartBridge\(\)/, '切完要直接重启桥接，别只等它自己发现');
   assert.doesNotMatch(block, /桥接会在几秒内自动重启/, '别再只承诺「几秒内」，要真的重启');
   // 别再用 /api/config 直接改账号，绕过「本机有没有这个号」的校验
-  const saveBlock = code.slice(code.indexOf('private async Task SaveSendSettingsAsync'), code.indexOf('private async void OnSaveSendOpt'));
-  assert.match(saveBlock, /\["account"\]/, '手填输入框仍然要能保存账号（保留高级用法）');
+  assert.match(xaml, /x:Name="TxtAccount"[^>]*LostFocus="OnSaveManualAccount"/, '手填账号仍绑定保存入口');
+  const saveBlock = code.slice(code.indexOf('private async void OnSaveManualAccount'), code.indexOf('private async void OnSaveSendSettings'));
+  assert.match(saveBlock, /\["wechat\.account"\] = TxtAccount\.Text\.Trim\(\)/, '手填输入框仍然要能保存账号（保留高级用法）');
 });
 
 /* ---------------- 后端行为 ---------------- */

@@ -37,6 +37,23 @@ test('no provider keeps the builtin result unchanged', async () => {
     { text: 'draft' });
 });
 
+test('existing conflicting chat generators fall back once when the caller permits it', async () => {
+  const replaces = { 'chat.generate@1': { mode: 'replace', scope: 'all' } };
+  const { dispatcher, calls } = fixture([
+    plugin('generator-one', replaces),
+    plugin('generator-two', replaces),
+  ]);
+  const input = { message: { platform: 'web', chatType: 'private', chatId: 'c', senderId: 's', text: 'hi' }, system: '', turns: [] };
+  let builtinCalls = 0;
+  const result = await dispatcher.invoke('chat.generate@1', input, {
+    fallbackOnOwnerConflict: true,
+    builtin: async () => { builtinCalls++; return { text: 'builtin-model' }; },
+  });
+  assert.deepEqual(result, { text: 'builtin-model' });
+  assert.equal(builtinCalls, 1);
+  assert.deepEqual(calls, []);
+});
+
 test('enhance runs after builtin and receives the previous output; observe cannot change it', async () => {
   const { dispatcher } = fixture([
     plugin('b-observe', { 'chat.reply@1': { mode: 'observe', scope: 'all' } }),
