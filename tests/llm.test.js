@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { DeepSeekClient, LlmError, parseSseLines } = require('../src/llm/client');
+const { resolveModelCapabilities } = require('../src/llm/modelCapabilities');
 
 function startFake(handler) {
   const server = http.createServer(handler);
@@ -289,6 +290,14 @@ test('各家关思考写法：hy / glm-5.3 / minimax / step 各按实测来', ()
   const glm = payloadOf(makeClient('http://127.0.0.1:1', { model: 'glm-5.3', maxTokens: 700 }));
   assert.equal(glm.reasoning_effort, 'low', 'glm-5.3 是 thinking-only，只能降到 low');
 
+  // glm-5.3-flash 同样是 thinking-only（智谱对 thinking:{type:"disabled"} 回 400 / 1210），
+  // 以前被 (?!-flash) 排除在 glm53 族外，落到 glm 族后关思考必失败。
+  assert.equal(resolveModelCapabilities('glm-5.3-flash').thinkingFamily, 'glm53');
+  assert.equal(resolveModelCapabilities('GLM-5.3-Flash').thinkingFamily, 'glm53', '大小写不敏感');
+  const flash = payloadOf(makeClient('http://127.0.0.1:1', { model: 'glm-5.3-flash', maxTokens: 700 }));
+  assert.equal(flash.reasoning_effort, 'low', 'glm-5.3-flash 也只能降到 low');
+  assert.equal('thinking' in flash, false, '不要给 thinking-only 模型发 thinking 对象');
+
   const mini = payloadOf(makeClient('http://127.0.0.1:1', { model: 'minimax-m3.1-flash', maxTokens: 700 }));
   assert.equal(mini.enable_thinking, false);
 
@@ -327,6 +336,40 @@ test('400（错误里含 thinking）：自动降级一档并写入 caps 缓存',
     const entry = caps['deepseek|deepseek-chat'];
     assert.ok(entry, '要写入 caps 缓存：' + JSON.stringify(caps));
     assert.deepEqual(entry.off, {}, '记住这个模型不吃 thinking 参数');
+  } finally {
+    await fake.close();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
+  }
+});
+
+test('400（智谱中文「始终思考」）：也降级一档并记住，不直接抛给用户', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-caps-cn-'));
+  let calls = 0;
+  const bodies = [];
+  const fake = await startFake((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      calls += 1;
+      bodies.push(JSON.parse(body));
+      res.writeHead(calls === 1 ? 400 : 200, { 'content-type': 'application/json' });
+      if (calls === 1) {
+        // 智谱真实响应：没有英文字段名，旧的关键字表一个都匹配不上
+        res.end(JSON.stringify({ error: { code: '1210', message: '该模型始终思考，不支持关闭思考；请使用 low、high 或 max。' } }));
+      } else {
+        res.end(JSON.stringify({ choices: [{ message: { content: '咕噜，我在' }, finish_reason: 'stop' }] }));
+      }
+    });
+  });
+  try {
+    const client = makeClient(fake.url, { model: 'glm-4.6', maxTokens: 700, dataDir: dir });
+    const text = await client.complete({ system: 's', turns: [{ role: 'user', content: '在吗' }] });
+    assert.equal(text, '咕噜，我在');
+    assert.equal(calls, 2, '中文拒绝理由也要能降级一档');
+    assert.deepEqual(bodies[0].thinking, { type: 'disabled' });
+    assert.equal('thinking' in bodies[1], false, '降级到「丢参数」');
+    const caps = JSON.parse(fs.readFileSync(path.join(dir, 'thinking-caps.json'), 'utf8'));
+    assert.deepEqual(caps['deepseek|glm-4.6'].off, {}, '记住这个模型不吃 thinking 参数');
   } finally {
     await fake.close();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
