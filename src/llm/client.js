@@ -552,6 +552,11 @@ class DeepSeekClient {
     return this.supportsNativeProtocol() && ['deepseek-flash', 'deepseek-v4-pro'].includes(this.model);
   }
 
+  supportsTextAgent() {
+    // 文本工具协议复用现有聊天请求，不假定兼容接口支持 function calling。
+    return !this.isMock;
+  }
+
   formatTurns(turns = [], latestReminder) {
     const source = Array.isArray(turns) ? turns.slice() : [];
     if (latestReminder && source.length && source[source.length - 1]?.role === 'user') {

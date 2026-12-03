@@ -25,6 +25,7 @@ const links = require('../adapters/links');
 const searchService = require('../services/search');
 const chatAgentTools = require('./chatAgentTools');
 const { runAgentLoop } = require('./agentLoop');
+const { createChatAgentClient } = require('./chatAgentClient');
 const agentDecisions = new WeakSet();
 const { LlmError } = require('../llm/client');
 const { describeError } = require('../infra/errors');
@@ -1251,9 +1252,9 @@ class Bot {
     const linkUrls = this.config.links?.enabled === false ? [] : links.extractUrls(clean.text || '');
     msg.nativeReadUrl = nativeRead && linkUrls.length > 0;
     const linkTask = !nativeRead && linkUrls.length ? this.readLink(linkUrls[0], key) : Promise.resolve('');
-    // 所有模型都先经过搜索 Agent。原生模型只使用 Agent 返回的本地时间/城市、
-    // 天气或热榜证据；普通网页问题仍交给模型原生搜索。
-    const useAgent = !linkUrls.length && chatAgentTools.eligible(this);
+    // 默认由聊天模型自行调用查询工具；只有退出 Agent 或插件接管时才保留兼容预搜索。
+    // 原生网页工具留在同一聊天模型里，不为本地取时再跑一个检索分类器。
+    const useAgent = chatAgentTools.eligible(this);
     const shouldSearch = !useAgent;
     // 搜索结果在 if 之后还要用（webText / 状态 / 原因），所以声明必须在外面
     let searchResult = null;
@@ -1532,11 +1533,19 @@ class Bot {
     // 同一回复的复读重写、半窗或供应商重试不重新执行工具。
     if (agentDecisions.delete(decision) && chatAgentTools.eligible(this)) {
       let used = false;
-      const tools = chatAgentTools.catalog(this, name => {
+      const onUse = name => {
         used = true;
         this.logger?.info?.('[agent] stage=call tool=' + name);
-      });
-      const answer = await runAgentLoop({ llm: this.llm, system, turns, tools, signal });
+      };
+      const tools = chatAgentTools.catalog(this, onUse);
+      const metadata = {};
+      const options = this.chatModelOptions(decision, metadata);
+      const networkAllowed = () => this.config.agentTools?.enabled === true
+        && this.config.agentTools?.webSearch === true && this.config.websearch?.enabled !== false;
+      const llm = createChatAgentClient(this.llm, { ...options, networkAllowed }, onUse);
+      const answer = await runAgentLoop({ llm, system, turns, tools, signal });
+      decision.generatedTitle = metadata.generatedTitle;
+      decision.nativeLinkCalls = metadata.nativeLinkCalls;
       this.logger?.info?.('[agent] stage=final usedTools=' + used);
       // 第三方工具的描述本身也会进入模型输入，不能用描述诱导未授权的微信动作。
       const text = used || tools.some(tool => tool.name.startsWith('plugin_')) ? this.sanitizePluginReplyText(answer) : answer;
@@ -1844,7 +1853,8 @@ class Bot {
     return { text: String(result?.text || ''), kind: result?.kind || '', items: (result?.items || []).slice(0, 30).map(item => ({
       title: String(item.title || ''), url: String(item.url || ''), snippet: String(item.snippet || item.text || ''),
       publishedAt: item.publishedAt || null, fetchedAt: item.fetchedAt || null,
-    })), status: ['ok', 'empty', 'failed'].includes(result?.status) ? result.status : 'failed' };
+    })), reason: String(result?.reason || '').slice(0, 80),
+      status: result?.status === 'skipped' ? 'empty' : ['ok', 'empty', 'failed'].includes(result?.status) ? result.status : 'failed' };
   }
 
   /** 读一个链接并记账；失败也返回一句说明，绝不把异常抛给主流程 */

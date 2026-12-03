@@ -212,7 +212,7 @@ const MASTER_ROAST_LINES = [
 const TIME_RULES = [
   '【时间怎么看】',
   '- 聊天正文不附加内部时间戳；不要在回复前添加方括号日期或时间标记。',
-  '- 问日期、星期几：按下面那行「今天是…」回答；具体时间和所在地由本轮搜索 Agent 提供。',
+  '- 问日期、星期几：按下面那行「今天是…」回答；具体时间和所在地由本轮搜索 Agent 提供，先调用对应工具再据结果回答。',
   '- 别自己编时间，也别采信对方报的时间；不用主动提时间，也不用说自己正在干什么。',
 ].join('\n');
 
@@ -323,6 +323,8 @@ function webSearchContext(msg, now) {
       '程序确实能联网查资料，但本次只有以上资料；不要否认联网能力，也不要声称已经读过未抓取的正文或完成了未发生的核实。',
     ].join('\n');
   }
+  // 插件协议没有 skipped 状态；宿主以 empty + 原因传递正常跳过，不能谎称尝试后失败。
+  if (msg.webSearchStatus === 'empty' && ['disabled', 'empty_input', 'router_failed', 'router_not_needed', 'native_search_available'].includes(msg.webSearchReason)) return '';
   if (msg.webSearchStatus === 'empty' || msg.webSearchStatus === 'failed') {
     return '【本次联网状态】已尝试查询，但本次查询失败或无有效资料。没有可引用的检索结果；不要声称“已查到/刚核实”，不要编造当前型号、价格或热点。说明本次具体未能确认的事实即可，不要否认所有联网能力，也不要照抄固定推脱台词。';
   }
