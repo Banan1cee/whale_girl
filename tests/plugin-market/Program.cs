@@ -116,6 +116,23 @@ try
     Reject(() => PluginMarket.ReadPackage(Pack(RouteManifest("""{"mode":"route","scope":"all","priority":1001}"""), "plugin.js", script)), "拒绝越界 route priority");
     Reject(() => PluginMarket.ReadPackage(Pack(RouteManifest("""{"mode":"replace","scope":"all","priority":1}"""), "plugin.js", script)), "非 route 不允许 priority");
 
+    var conflictRoot = Directory.CreateDirectory(Path.Combine(temp, "legacy-flow-conflict")).FullName;
+    var conflictMarket = new PluginMarket(conflictRoot);
+    string WriteGenerator(string pluginId, string version)
+    {
+        var metadata = Encoding.UTF8.GetString(RouteManifest("""{"mode":"replace","scope":"all"}"""))
+            .Replace("route-demo", pluginId, StringComparison.Ordinal)
+            .Replace("1.0.0", version, StringComparison.Ordinal);
+        var file = Path.Combine(conflictRoot, pluginId + ".zip");
+        File.WriteAllBytes(file, Pack(Encoding.UTF8.GetBytes(metadata), "plugin.js", script));
+        return file;
+    }
+    Check(conflictMarket.InstallLocal(WriteGenerator("first-generator", "1.0.0")), "安装第一个聊天生成插件");
+    RejectBecause(() => conflictMarket.InstallLocal(WriteGenerator("second-generator", "1.0.0")),
+        "冲突", "拒绝安装同一能力的第二个替换插件");
+    Check(conflictMarket.Installed().Single().Id == "first-generator", "冲突未写入插件目录");
+    Check(conflictMarket.InstallLocal(WriteGenerator("first-generator", "1.0.1")), "同一插件升级不算冲突");
+
     var agentNode = Encoding.UTF8.GetBytes("""
         {"format":"whale-plugin/1","level":4,"id":"agent-node-demo","name":"Agent","author":"测试","version":"1.0.0",
          "minAppVersion":"4.3.0","description":"测试","runtime":"node-full","entry":"plugin.js",

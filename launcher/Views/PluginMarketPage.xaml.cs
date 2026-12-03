@@ -1151,6 +1151,13 @@ namespace WhaleLauncher.Views
                 panel.Children.Add(note);
                 return;
             }
+            if (PluginMarket.InstallConflict(info, local.Values) is string conflict)
+            {
+                var note = Small("与已安装插件冲突");
+                note.ToolTip = conflict;
+                panel.Children.Add(note);
+                return;
+            }
             if (current == null)
             {
                 AddCardButton(panel, "安装", async () =>
@@ -1355,7 +1362,8 @@ namespace WhaleLauncher.Views
         private async void ShowPluginDetail(PluginInfo info)
         {
             _detailInfo = info;
-            var installed = _market.Installed().FirstOrDefault(item => item.Id == info.Id);
+            var allInstalled = _market.Installed();
+            var installed = allInstalled.FirstOrDefault(item => item.Id == info.Id);
             var enabled = installed != null && (info.IsTheme ? ThemeActive(installed) : _market.Enabled(info.Id));
             var currentVersion = installed == null ? "未安装" : "v" + installed.Version;
             var versionLine = "版本：v" + info.Version + "（当前版本：" + currentVersion + "）";
@@ -1391,7 +1399,7 @@ namespace WhaleLauncher.Views
 
             var actions = new WrapPanel { Margin = new Thickness(0, 10, 0, 4) };
             content.Children.Add(actions);
-            AddDetailActions(actions, info, installed, enabled);
+            AddDetailActions(actions, info, installed, enabled, PluginMarket.InstallConflict(info, allInstalled));
 
             var readmeHost = new StackPanel();
             readmeHost.Children.Add(new TextBlock
@@ -1475,7 +1483,7 @@ namespace WhaleLauncher.Views
             await LoadReadmeAsync();
         }
 
-        private void AddDetailActions(Panel actions, PluginInfo info, PluginInfo installed, bool enabled)
+        private void AddDetailActions(Panel actions, PluginInfo info, PluginInfo installed, bool enabled, string installConflict)
         {
             var compatible = PluginMarket.Compatible(info, _version, UpdateManifestService.LocalEpoch(_sup.BaseDir));
             var newer = installed != null && Version.TryParse(info.Version, out var directory)
@@ -1493,13 +1501,15 @@ namespace WhaleLauncher.Views
             }
             else if (installed == null || newer)
             {
+                if (installConflict != null) actions.Children.Add(Small(installConflict));
                 AddButton(actions, installed == null ? "安装" : "更新", async () =>
                 {
                     await _market.InstallAsync(info);
                     if (info.IsPersona) _sup.NotifyPersonaChanged();
                     ShowPluginDetail(info);
                     return "已安装 v" + info.Version;
-                }, true, _pluginsEnabled, _pluginsEnabled ? null : "请先启用插件总开关。");
+                }, true, _pluginsEnabled && installConflict == null,
+                    installConflict ?? (_pluginsEnabled ? null : "请先启用插件总开关。"));
             }
             else
             {

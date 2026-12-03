@@ -315,7 +315,6 @@ const DEFAULT_CONFIG = {
     engagedMinutes: 6,
     silentMinutes: 10,
     maxRepliesPerMinute: 15,
-    muteDefaultMinutes: 30,
   },
   // 记忆参数以 src/memory/constants.js 为准（写死的那些不改）；
   // 唯一可调的是「对话预算」：config.json 的 memory.dialogueBudget，默认 5,500。

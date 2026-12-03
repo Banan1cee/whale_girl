@@ -110,7 +110,8 @@ class UnifiedCapabilityDispatcher {
   }
 
   async invoke(name, input, {
-    scope = 'all', pluginId, signal, deadline, builtin, preflight, key = '', chatId = '',
+    scope = 'all', pluginId, signal, deadline, builtin, preflight, fallbackOnOwnerConflict = false,
+    key = '', chatId = '',
   } = {}) {
     const contract = this.contracts.get(name);
     if (!contract) throw failure('unknown_capability');
@@ -136,7 +137,8 @@ class UnifiedCapabilityDispatcher {
       const providers = this.providers(name, scope, pluginId);
       const owners = providers.filter(plugin => plugin.provides[name].mode === 'replace');
       const direct = providers.filter(plugin => ['tool', 'schedule'].includes(plugin.provides[name].mode));
-      if (owners.length > 1 || direct.length > 1) throw failure('capability_owner_conflict');
+      const ownerConflict = owners.length > 1;
+      if ((ownerConflict && !fallbackOnOwnerConflict) || direct.length > 1) throw failure('capability_owner_conflict');
       if (name === 'tool.run@1' && (direct.length !== 1 || !pluginId)) throw failure('plugin_not_enabled');
       if (name === 'task.tick@1' && (direct.length !== 1 || !pluginId)) throw failure('plugin_not_enabled');
 
@@ -202,12 +204,13 @@ class UnifiedCapabilityDispatcher {
         output = routed;
       } else if (directProvider) {
         output = await run(directProvider, structuredClone(input));
-      } else if (owners.length) {
+      } else if (owners.length === 1) {
         output = await run(owners[0], structuredClone(input));
       } else {
+        if (ownerConflict) this.logger?.warn(`[plugin] capability=${name} code=capability_owner_conflict fallback=builtin plugins=${owners.map(plugin => plugin.id).join(',')}`);
         output = await (builtin || contract.builtin)(structuredClone(input), { signal, deadline });
       }
-      if (owners.length && routed === undefined && !directProvider && output?.action === 'pass' && contract.spec.passSchema) {
+      if (owners.length === 1 && routed === undefined && !directProvider && output?.action === 'pass' && contract.spec.passSchema) {
         output = await (builtin || contract.builtin)(structuredClone(input), { signal, deadline });
       }
       // 放行标记仅供路由控制，绝不能作为最终结果或增强器的 previous。

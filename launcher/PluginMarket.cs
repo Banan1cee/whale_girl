@@ -1271,7 +1271,24 @@ namespace WhaleLauncher
             return Install(bytes, ReadPackage(bytes).Info, confirm);
         }
 
-        private bool Install(byte[] bytes, PluginInfo info, Func<PluginInfo, PluginInfo, bool> confirm = null, bool replaceLegacy = false)
+        private static readonly object InstallGate = new();
+
+        internal static string InstallConflict(PluginInfo candidate, IEnumerable<PluginInfo> installed)
+        {
+            if (!candidate.IsUnified || candidate.Provides == null) return null;
+            foreach (var (capability, provider) in candidate.Provides)
+            {
+                if (provider.Mode != "replace") continue;
+                var conflict = installed.FirstOrDefault(existing => existing.IsUnified && existing.Id != candidate.Id
+                    && existing.Provides != null && existing.Provides.TryGetValue(capability, out var other)
+                    && other.Mode == "replace" && other.Scope == provider.Scope);
+                if (conflict != null)
+                    return $"与已安装的「{SafeText(conflict.Name, 48)}」（{conflict.Id}）冲突：两个插件都要替换 {capability}。";
+            }
+            return null;
+        }
+
+        private PluginInfo CheckInstall(PluginInfo info, bool replaceLegacy)
         {
             if (!Compatible(info, UpdateManifestService.LocalVersion(_baseDir), UpdateManifestService.LocalEpoch(_baseDir)))
                 throw new InvalidDataException("插件适用的鲸鲸版本体系或版本范围与当前客户端不兼容");
@@ -1290,7 +1307,30 @@ namespace WhaleLauncher
                 if (!SameAuthor(current.Author, info.Author))
                     throw new InvalidDataException("插件 ID 已被其他作者使用，请先卸载旧版本");
             }
-            if (confirm != null && !confirm(info, current)) return false;
+            if (info.IsUnified && info.Provides?.Values.Any(provider => provider.Mode == "replace") == true && Directory.Exists(_root))
+            {
+                var conflict = InstallConflict(info, Installed());
+                if (conflict != null) throw new InvalidDataException(conflict);
+            }
+            return current;
+        }
+
+        private bool Install(byte[] bytes, PluginInfo info, Func<PluginInfo, PluginInfo, bool> confirm = null, bool replaceLegacy = false)
+        {
+            var confirmed = confirm != null ? CheckInstall(info, replaceLegacy) : null;
+            if (confirm != null && !confirm(info, confirmed)) return false;
+            lock (InstallGate)
+            {
+                var current = CheckInstall(info, replaceLegacy);
+                if (confirm != null && current?.Version != confirmed?.Version)
+                    throw new InvalidDataException("已安装版本在确认期间发生变化，请重新安装。");
+                WriteInstall(bytes, info, current);
+                return true;
+            }
+        }
+
+        private void WriteInstall(byte[] bytes, PluginInfo info, PluginInfo current)
+        {
             EnsureRoot();
             // 更新永远先撤权；安装与保存配置不会新建授权。
             Revoke(info.Id);
@@ -1307,8 +1347,7 @@ namespace WhaleLauncher
                 WriteAtomically(InstallFile(info.Id, ProtocolFile("manifest")), package.RawManifest);
                 WriteAtomically(InstallFile(info.Id, entry), package.Module);
             }
-            WriteAtomically(target, bytes);
-            return true;
+            WriteAtomically(FileFor(info.Id, ".zip"), bytes);
         }
 
         /// <summary>读取已安装主题插件的 theme.json 原始字节；执行/校验交给 Appearance。</summary>

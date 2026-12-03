@@ -484,12 +484,16 @@ namespace WhaleLauncher.Views
                 CmbSend.Items.Clear();
                 CmbSend.Items.Add("自动：后台优先，失败回前台");
                 CmbSend.Items.Add("仅前台：剪贴板粘贴");
-                CmbSend.Items.Add("后台严格：不回退前台");
-                CmbSend.SelectedIndex = momentsForeground || !enabled ? 1 : (fallback ? 0 : 2);
+                var background = enabled && JsonRead.Prop(wx, "backgroundSend").ValueKind != JsonValueKind.False;
+                if (background && !fallback) CmbSend.Items.Add("后台严格（原有设置）");
+                CmbSend.SelectedIndex = !background ? 1 : (fallback ? 0 : 2);
                 CmbSend.IsEnabled = !momentsForeground;
+                CmbSend.Visibility = momentsForeground ? Visibility.Collapsed : Visibility.Visible;
                 ForegroundLockHint.Visibility = momentsForeground ? Visibility.Visible : Visibility.Collapsed;
+                UpdateBackgroundOptions();
                 // 拍一拍：开关在 features.pat，概率与频率在 pat.*；配置里存 0~1，界面显示 0~100。
                 ChkPat.IsChecked = JsonRead.Bool(JsonRead.Prop(cfg, "features"), "pat");
+                PatOptions.Visibility = ChkPat.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
                 var pat = JsonRead.Prop(cfg, "pat");
                 // 旧配置快照缺少 pat 字段时也要显示内核使用的默认值。
                 if (!TxtPatReply.IsKeyboardFocusWithin)
@@ -540,18 +544,23 @@ namespace WhaleLauncher.Views
         private async void OnTogglePat(object sender, RoutedEventArgs e)
         {
             if (_loading) return;
-            await PatchAsync(new Dictionary<string, object>
+            var enabled = ChkPat.IsChecked == true;
+            ChkPat.IsEnabled = false;
+            var saved = await PatchAsync(new Dictionary<string, object>
             {
                 ["features"] = new Dictionary<string, object>
                 {
-                    ["pat"] = ChkPat.IsChecked == true
+                    ["pat"] = enabled
                 }
             });
+            ChkPat.IsChecked = saved ? enabled : !enabled;
+            PatOptions.Visibility = ChkPat.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            ChkPat.IsEnabled = true;
         }
 
         private async void OnSavePat(object sender, RoutedEventArgs e)
         {
-            if (_loading) return;
+            if (_loading || ChkPat.IsChecked != true) return;
             if (!TxtPatReply.TryRead(out var reply))
             {
                 PatHint.Text = TxtPatReply.ErrorText;
@@ -590,17 +599,27 @@ namespace WhaleLauncher.Views
         {
             if (_loading || !CmbSend.IsEnabled || CmbSend.SelectedIndex < 0) return;
             var idx = CmbSend.SelectedIndex;
-            await PatchAsync(new Dictionary<string, object>
+            CmbSend.IsEnabled = false;
+            var patch = new Dictionary<string, object>
             {
-                ["wechat"] = new Dictionary<string, object>
-                {
-                    ["bgSend"] = new Dictionary<string, object>
-                    {
-                        ["enabled"] = idx != 1,
-                        ["fallbackToForeground"] = idx == 0
-                    }
-                }
-            });
+                ["wechat.bgSend.enabled"] = idx != 1,
+                ["wechat.bgSend.fallbackToForeground"] = idx == 0
+            };
+            if (idx != 1) patch["wechat.backgroundSend"] = true;
+            var saved = await PatchAsync(patch);
+            if (!saved && e.RemovedItems.Count > 0) CmbSend.SelectedItem = e.RemovedItems[0];
+            if (saved && idx != 2 && CmbSend.Items.Count > 2) CmbSend.Items.RemoveAt(2);
+            CmbSend.IsEnabled = ForegroundLockHint.Visibility != Visibility.Visible;
+            UpdateBackgroundOptions();
+        }
+
+        private void UpdateBackgroundOptions()
+        {
+            BackgroundOptions.Visibility = CmbSend.Visibility == Visibility.Visible &&
+                (CmbSend.SelectedIndex == 0 || CmbSend.SelectedIndex == 2) ? Visibility.Visible : Visibility.Collapsed;
+            var index = CmbCharMode.SelectedIndex;
+            ChkStrip.Visibility = index >= 0 && CharModeValues[index] == "utf16"
+                ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private async void OnImageFetchChanged(object sender, SelectionChangedEventArgs e)
@@ -622,6 +641,12 @@ namespace WhaleLauncher.Views
         }
 
         // ── 账号与发送（原「设置 → 微信 · 账号与发送」，归位到本页）────
+        private async void OnSaveManualAccount(object sender, RoutedEventArgs e)
+        {
+            if (_loading || !_configLoaded) return;
+            await PatchAsync(new Dictionary<string, object> { ["wechat.account"] = TxtAccount.Text.Trim() });
+        }
+
         private async void OnSaveSendSettings(object sender, RoutedEventArgs e)
         {
             if (_loading) return;
@@ -631,6 +656,7 @@ namespace WhaleLauncher.Views
         private async void OnCharModeChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_loading) return;
+            UpdateBackgroundOptions();
             await SaveSendSettingsAsync();
         }
 
@@ -647,7 +673,6 @@ namespace WhaleLauncher.Views
             {
                 ["wechat"] = new Dictionary<string, object>
                 {
-                    ["account"] = TxtAccount.Text.Trim(),
                     ["bgSend"] = new Dictionary<string, object>
                     {
                         ["charMode"] = mode,

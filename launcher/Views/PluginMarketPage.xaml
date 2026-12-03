@@ -15,19 +15,22 @@
             </DockPanel>
             <Grid x:Name="MarketToolbar" DockPanel.Dock="Top">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="Discover" Content="发现" Style="{StaticResource Primary}" Click="OnDiscover" MinWidth="80" />
                     <Button x:Name="Installed" Content="已安装" Style="{StaticResource Ghost}" Click="OnInstalled" Margin="8,0,0,0" MinWidth="80" />
                     <Button x:Name="PluginsEnabledButton" Content="启用插件、人设与主题"
                             Style="{StaticResource Ghost}" Click="OnPluginsEnabled" Margin="8,0,0,0"
                             AutomationProperties.Name="启用插件、人设与主题" />
-                    <TextBlock Text="分类" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="16,0,10,0" />
                 </StackPanel>
-                <WrapPanel x:Name="Categories" Grid.Column="1" VerticalAlignment="Center">
+                <WrapPanel x:Name="Categories" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,8,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="分类" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,10,4" />
                     <Button Content="全部" Tag="" Style="{StaticResource Primary}" Click="OnCategory" Padding="12,6" Margin="0,0,6,4" />
                     <Button Content="LV.0" Tag="level:0" Style="{StaticResource Ghost}" Click="OnCategory" Padding="12,6" Margin="0,0,6,4" />
                     <Button Content="LV.1" Tag="level:1" Style="{StaticResource Ghost}" Click="OnCategory" Padding="12,6" Margin="0,0,6,4" />
@@ -35,7 +38,7 @@
                     <Button Content="LV.3" Tag="level:3" Style="{StaticResource Ghost}" Click="OnCategory" Padding="12,6" Margin="0,0,6,4" />
                     <Button Content="LV.4" Tag="level:4" Style="{StaticResource Ghost}" Click="OnCategory" Padding="12,6" Margin="0,0,6,4" />
                 </WrapPanel>
-                <Border Grid.Column="2" Width="250" Margin="10,0,0,0" VerticalAlignment="Center"
+                <Border Grid.Column="1" Width="228" Margin="10,0,0,0" VerticalAlignment="Center"
                         BorderThickness="1" CornerRadius="{DynamicResource RadiusField}">
                     <Border.Style>
                         <Style TargetType="Border">

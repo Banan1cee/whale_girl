@@ -52,7 +52,7 @@ namespace WhaleLauncher.Views
         {
             new PageSectionDescriptor("preset", "人设与预设", canHide: false, canMove: true),
             new PageSectionDescriptor("relation", "身份关系", canHide: false, canMove: true),
-            new PageSectionDescriptor("expression", "表达偏好", canHide: true, canMove: true),
+            new PageSectionDescriptor("expression", "聊天篇幅", canHide: true, canMove: true),
             new PageSectionDescriptor("memory", "上下文与记忆", canHide: true, canMove: true),
         };
 
@@ -151,9 +151,6 @@ namespace WhaleLauncher.Views
                     SldEmoji.Value = EmojiPercent(cfg, _loadedEmoji);
                     UpdateEmojiHint();
 
-                    ChkProactive.IsChecked = B(p, "proactive");
-                    ChkOpinions.IsChecked = B(p, "opinions");
-
                     var src = S(p, "sourcePreset");
                     _currentPresetId = src;
                     CurrentPreset.Text = string.IsNullOrEmpty(src) ? "人设：手写/默认" : "人设：来自 " + src;
@@ -165,7 +162,6 @@ namespace WhaleLauncher.Views
                     cfg.Prop("config").TryGetProperty("persona", out var pcfg) && pcfg.ValueKind == JsonValueKind.Object)
                 {
                     TxtAliases.Text = JsonRead.Lines(pcfg, "aliases");
-                    ChkRoast.IsChecked = B(pcfg, "masterRoast");
                     if (pcfg.TryGetProperty("master", out var m) && m.ValueKind == JsonValueKind.Object)
                     {
                         LoadMasterEntries(m);
@@ -605,11 +601,6 @@ namespace WhaleLauncher.Views
             ScheduleSave();
         }
 
-        private void OnToggleField(object sender, RoutedEventArgs e)
-        {
-            ScheduleSave();
-        }
-
         private void OnEmojiChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             UpdateEmojiHint();
@@ -685,7 +676,6 @@ namespace WhaleLauncher.Views
             var owner = TxtOwner.Text.Trim();
             var extraPatch = new Dictionary<string, object>
             {
-                ["persona.masterRoast"] = ChkRoast.IsChecked == true,
                 ["persona.aliases"] = LineList(TxtAliases),
                 ["persona.master.names"] = MasterList(e => e.Name),
                 ["persona.master.wxids"] = MasterList(e => e.Wxid),
@@ -714,11 +704,8 @@ namespace WhaleLauncher.Views
                 historyTurns = turns,
                 groupHistoryTurns = gturns,
                 emoji,
-                proactive = ChkProactive.IsChecked == true,
-                opinions = ChkOpinions.IsChecked == true,
                 ownerName = owner,
                 aliases = LineList(TxtAliases),
-                masterRoast = ChkRoast.IsChecked == true,
                 emojiChance
             });
             if (!res.Ok)
