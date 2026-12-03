@@ -178,7 +178,7 @@ const RULE = {
   deepseek: { off: [{ thinking: { type: 'disabled' } }], on: [{ reasoning_effort: 'low' }], canDisable: true },
   qwen: { off: [{ enable_thinking: false }, { thinking: { type: 'disabled' } }], on: [{ reasoning_effort: 'low' }], canDisable: true },
   glm: { off: [{ thinking: { type: 'disabled' } }], on: [{ reasoning_effort: 'low' }], canDisable: true },
-  // glm-5.3（非 flash）是 thinking-only：发 thinking/eefort:none 会 400，只能降到 low
+  // glm-5.3 / glm-5.3-flash 都是 thinking-only：发 thinking 或 reasoning_effort:none 会 400，只能降到 low
   glm53: { off: [{ reasoning_effort: 'low' }], on: [{ reasoning_effort: 'low' }], canDisable: true },
   hunyuan: { off: [{ reasoning_effort: 'none' }], on: [{ reasoning_effort: 'low' }], canDisable: true },
   kimi: { off: [{ reasoning_effort: 'none' }], on: [{ reasoning_effort: 'low' }], canDisable: true },
@@ -990,10 +990,12 @@ class DeepSeekClient {
         lastErr = err;
         const llmErr = err instanceof LlmError ? err : new LlmError(FRIENDLY.default, { detail: String(err && err.message) });
         // 参数被拒（400/422 且提示里带 max_tokens / thinking / temperature…）：
-        // 换下一档候选（先换字段名，再丢参数），这不算一次「重试」，但要有上限
+        // 换下一档候选（先换字段名，再丢参数），这不算一次「重试」，但要有上限。
+        // 智谱等国内服务商的拒绝理由是中文（「该模型始终思考，不支持关闭思考」），
+        // 不带任何英文字段名，所以这里同时认中文字样，否则 thinking-only 模型永远卡在第一档。
         if (
           (llmErr.status === 400 || llmErr.status === 422)
-          && /max_tokens|max_completion_tokens|unsupported_parameter|unsupported_value|temperature|thinking|reasoning_effort|enable_thinking|budget_tokens/i.test(String(llmErr.detail || ''))
+          && /max_tokens|max_completion_tokens|unsupported_parameter|unsupported_value|temperature|thinking|reasoning_effort|enable_thinking|budget_tokens|始终思考|不支持关闭思考|不支持开启思考/i.test(String(llmErr.detail || ''))
           && candIdx + 1 < candidates.length
           && degradations < 8
         ) {
