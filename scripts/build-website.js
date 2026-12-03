@@ -365,15 +365,16 @@ function pluginCards(plugins, prefix = './') {
 }
 
 function pluginAuthorEntry() {
-  const prompt = "从 Banan1cee/whale-girl-plugins 的 scripts/skills/whale-plugin-author 安装鲸鲸插件作者 skill。\n先解析 main 的完整提交并记录，优先使用现有 skill-installer，不覆盖已有版本，不安装或启用任何插件。\n安装后用 $whale-plugin-author 帮我制作：【填写你的需求】。\n先明确制作范围，优先 0–3 级，必要能力确实不足才用 4 级；4 级仍不足时才定向调查源码，不擅自修改宿主。\n交付源码、构建方式、测试、安装 ZIP、权限说明和未验证事项，不自动真实发送或投稿。";
+  const command = 'npx skills add Banan1cee/whale-girl-plugins --skill whale-plugin-author --agent codex --global';
   return `<section id="author-skill" class="page-section author-skill" aria-labelledby="author-skill-title">
-    <div><h2 id="author-skill-title">让 AI 帮你制作插件。</h2><p>把需求交给编码 AI，用官方 whale-plugin-author 从模板开始，完成构建、测试和打包。默认不需要下载鲸鲸宿主源码。</p>
-    <p>优先 0–3 级，必要能力不足才用 4 级；4 级仍不足，先列缺口再定向调查，不擅自修改宿主。</p>
+    <div><h2 id="author-skill-title">让 AI 帮你制作插件。</h2><p>给编码 AI 安装官方 whale-plugin-author，从模板开始，完成插件构建、测试与打包。</p>
+    <p>Skill 安装到编码 AI，不是安装到鲸鲸的插件；不会自动启用插件或发送消息。</p>
     <div class="inline-links">${link('https://github.com/Banan1cee/whale-girl-plugins/tree/main/scripts/skills/whale-plugin-author', '查看官方 Skill')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '阅读作者入门')}</div></div>
-    <div class="author-skill-start"><h3>复制提示词，填写你的需求。</h3><p>Skill 是编码 AI 的作者工具，不是安装到鲸鲸的插件。需支持文件和构建工具的编码 AI；不是给聊天机器人发消息。</p>
-    <details open><summary>安装与制作提示词</summary><pre id="author-skill-prompt">${e(prompt)}</pre></details>
-    <button type="button" class="button secondary" data-copy-prompt="author-skill-prompt" hidden>复制安装与制作提示词</button><p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
-    <p>只制作，不自动启用、真实发送或投稿。whale-plugin/1 需 4.3.0 及兼容客户端，正式发行以<a href="../downloads/">下载中心</a>为准。</p></div>
+    <div class="author-skill-start"><h3>一条命令安装到 Codex</h3>
+    <pre id="author-skill-command"><code>${command.split(' ').map(token => `<span>${e(token)}</span>`).join(' ')}</code></pre>
+    <button type="button" class="button secondary" data-copy-prompt="author-skill-command" hidden>复制安装命令</button>
+    <p>需要 Node.js 22.20.0+ 和 Git；已有同名 Skill 请先备份。</p>
+    <p class="copy-status" data-copy-status role="status" aria-live="polite"></p></div>
   </section><script src="../author-skill.js" defer></script>`;
 }
 
