@@ -20,13 +20,22 @@ function page(value) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+function publicContact(item) {
+  if (!item) return null;
+  const { wechatId, ...contact } = item;
+  return contact;
+}
+
 function create(runtime) {
   const cache = () => (runtime.contacts ? runtime.contacts : null);
 
   return {
-    'contacts.search@1': input => runtime.contacts.payload({
-      q: text(input.q, 80), type: oneOf(input.type, ['all', 'friend', 'group'], 'all'),
-    }),
+    'contacts.search@1': input => {
+      const payload = runtime.contacts.payload({
+        q: text(input.q, 80), type: oneOf(input.type, ['all', 'friend', 'group'], 'all'),
+      });
+      return { ...payload, items: payload.items.map(publicContact) };
+    },
 
     // 桥接定期把 wxid 清单推上来：写的是缓存，属于通讯录域，跟读接口放一起。
     'contacts.sync@1': input => {
@@ -45,7 +54,7 @@ function create(runtime) {
       const body = bodyOf(input);
       const wxid = text(body.wxid ?? body.id, 120).trim();
       if (!wxid) throw error('invalid_host_capability_input');
-      return { ok: true, contact: runtime.contacts?.get(wxid) || null };
+      return { ok: true, contact: publicContact(runtime.contacts?.get(wxid)) };
     },
 
     'contacts.list@1': input => {
@@ -59,7 +68,7 @@ function create(runtime) {
       const limit = Math.min(2000, page(body.limit));
       const offset = Math.min(2000, page(body.offset));
       const items = (limit ? payload.items.slice(offset, offset + limit) : payload.items.slice(offset))
-        .map(item => ({ ...item }));
+        .map(publicContact);
       return { ok: true, account: payload.account, updatedAt: payload.updatedAt, total: payload.total, items };
     },
   };

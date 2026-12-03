@@ -25,11 +25,13 @@ function normalizeItem(item) {
   const isGroup = item.isGroup === true || /@chatroom$/i.test(wxid);
   const name = clean(item.name || item.nick_name || item.nickName || wxid, 80);
   const remark = clean(item.remark, 80);
+  const wechatId = isGroup ? '' : clean(item.wechatId, 120);
   return {
     wxid,
     name: name || wxid,
     remark,
     isGroup,
+    ...(wechatId ? { wechatId } : {}),
     // 显示用：有备注先显示备注
     label: remark || name || wxid,
   };

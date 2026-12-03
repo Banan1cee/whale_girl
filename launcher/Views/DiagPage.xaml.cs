@@ -463,7 +463,7 @@ namespace WhaleLauncher.Views
         // 这些不是「密钥」，但一样是隐私：主人的名字、她认的别名、忽略名单、
         // 主动搭话白名单、测试用的会话名。排查 bug 用不到这些字面值，但用户很在意。
         private static readonly Regex PrivacyKey =
-            new Regex("^(ownerName|userName|aliases|names|wxids|ignoreSenders|whitelist|mutedGroups|testChat|chatTitle|account|accountNick|accountWhy|dbDir|location|city|dataDir|configFile)$",
+            new Regex("^(ownerName|userName|aliases|names|wxids|ownerContacts|wechatId|ignoreSenders|whitelist|mutedGroups|testChat|chatTitle|account|accountNick|accountWhy|dbDir|location|city|dataDir|configFile)$",
                 RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // 日志正文兜底：日志里没有做结构化脱敏（正文本来就可能带 Key 片段/微信号/手机号）

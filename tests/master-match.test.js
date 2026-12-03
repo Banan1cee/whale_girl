@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { matchMaster, masterWarnings, looksLikeWxid } = require('../src/core/master');
+const { matchMaster, masterWarnings, looksLikeWxid, isVerifiedOwner } = require('../src/core/master');
 
 const cfg = (names, wxids) => ({ persona: { master: { names, wxids } } });
 const wechat = (senderId, senderName) => ({ platform: 'wechat', senderId, senderName });
@@ -87,12 +87,25 @@ test('选择式配置的名字和 wxid 成对时没有告警', () => {
   assert.deepEqual(masterWarnings(cfg(['阿鲸'], ['wxid_master_test'])), []);
 });
 
-test('主人 wxid 填成账号目录名（多 4 位哈希）也认', () => {
-  // 启动器账号列表显示的就是 wxid_xxx_c248，用户复制进去很常见；
-  // 消息里的 senderId 却是真 wxid_xxx，不归一化就永远「非主人」。
-  const r = matchMaster(cfg([], ['wxid_master_test_c248']), wechat('wxid_master_test', '阿鲸'));
-  assert.equal(r.isMaster, true);
-  assert.equal(r.reason, 'wxid');
+test('选中的多个联系人分别按各自完整 ID 生效，显示微信号不参与授权', () => {
+  const config = cfg(['联系人甲', '联系人乙'], ['wxid_test_selected', 'legacy_db_username']);
+  config.persona.master.ownerContacts = { entries: [
+    { name: '联系人甲', wxid: 'wxid_test_selected', wechatId: 'display_account_one' },
+    { name: '联系人乙', wxid: 'legacy_db_username', wechatId: 'display_account_two' },
+  ] };
+  for (const id of config.persona.master.wxids) {
+    assert.equal(isVerifiedOwner(config, wechat(id, '新昵称')), true);
+  }
+  assert.equal(isVerifiedOwner(config, wechat('display_account_two', '联系人乙')), false);
+  config.persona.master.wxids.shift();
+  assert.equal(matchMaster(config, wechat('another_account', '联系人乙')).isMaster, false);
+  assert.deepEqual(masterWarnings(config), []);
+});
+
+test('含有合法后缀的内部 ID 保留全部字符，旧目录值需要重新选择联系人', () => {
+  const config = cfg([], ['wxid_test_selected_c248']);
+  assert.equal(isVerifiedOwner(config, wechat('wxid_test_selected_c248', '联系人')), true);
+  assert.equal(isVerifiedOwner(config, wechat('wxid_test_selected', '联系人')), false);
 });
 
 test('looksLikeWxid 认得清 wxid 和微信号', () => {

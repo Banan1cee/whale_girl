@@ -34,8 +34,8 @@ test('T05/F13: upper-case configured hard IDs also block nickname impersonation'
   assert.deepEqual(care.careTargets(cfg, { contacts: cache }), []);
 });
 
-test('T05/F13: bound IDs stay verified despite changed names and account-directory suffixes', () => {
-  for (const id of [OWNER, `${OWNER}_c248`, OWNER.toUpperCase()]) {
+test('T05/F13: bound IDs stay verified despite changed names and configuration case', () => {
+  for (const id of [OWNER, OWNER.toUpperCase()]) {
     const cfg = config([id]);
     const cache = contacts({ wxid: OWNER, name: 'Changed fixture name' });
     const facts = master.masterTargetFacts(cfg, OWNER, cache);
@@ -106,11 +106,11 @@ test('T05/F13: separate configured owner names can each have one unique candidat
   assert.deepEqual(care.careTargets(cfg, { contacts: cache }).map(item => item.wxid), [OWNER, OTHER]);
 });
 
-test('T05/F13: account-directory aliases do not make a single legacy owner ambiguous or duplicated', () => {
+test('T05/F13: same-name contacts with different complete IDs require an explicit selection', () => {
   const cfg = config([]);
   const cache = contacts({ wxid: OWNER, name: NAME }, { wxid: `${OWNER}_c248`, name: NAME });
-  assert.equal(master.masterTargetFacts(cfg, OWNER, cache).ambiguous, false);
-  assert.deepEqual(care.careTargets(cfg, { contacts: cache }).map(item => item.wxid), [OWNER]);
+  assert.equal(master.masterTargetFacts(cfg, OWNER, cache).ambiguous, true);
+  assert.deepEqual(care.careTargets(cfg, { contacts: cache }), []);
 });
 
 test('T05/F13: legacy get-only contact adapters keep their known single-name behavior', () => {

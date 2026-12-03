@@ -1,4 +1,5 @@
 """UIA 周期检查不能另启微信实例，也不能抢前台。"""
+from contextlib import nullcontext
 import os
 import sys
 import unittest
@@ -13,6 +14,7 @@ def load_function(name, environment):
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bridge import uia_boot as boot
+from bridge.compat import uia_compat
 
 
 class RecoveryTests(unittest.TestCase):
@@ -48,6 +50,61 @@ class RecoveryTests(unittest.TestCase):
 
     def setUp(self):
         boot._LAST_RESTORE[0] = 0
+
+    def test_warmup_keeps_shell_out_of_ready_cache(self):
+        for prerequisite, state, hwnd in [(False, 'ok', 123), (True, 'shell', 123),
+                                             (True, 'ok', 456), (True, 'ok', 123)]:
+            with self.subTest(prerequisite=prerequisite, state=state, hwnd=hwnd):
+                uia = SimpleNamespace(hwnd=hwnd, is_materialized=Mock(return_value=True))
+                gui = SimpleNamespace(_get_uia=Mock(return_value=uia))
+                probe = Mock(return_value=state)
+                env = dict(selected_window_ready=Mock(return_value=True), gui_lock=nullcontext(),
+                           ensure_uia_ready=Mock(return_value={'ok': prerequisite, 'res': {'hwnd': 123}}),
+                           gui=gui, UIA_CACHE={'u': object()}, time=SimpleNamespace(sleep=Mock()),
+                           pick_account_window=Mock(return_value=True), ACCOUNT={'hwnd': 0},
+                           uia_boot=SimpleNamespace(tree_state=probe),
+                           log=Mock(), safe_name=Mock(), explain_uia_failure=Mock())
+                env['uia_driver_ready'] = load_function('uia_driver_ready', env)
+                load_function('warmup', env)()
+                success = prerequisite and state == 'ok' and hwnd == 123
+                self.assertIs(env['UIA_CACHE']['u'], uia if success else None)
+                self.assertEqual(gui._get_uia.call_count, int(prerequisite))
+                if prerequisite and hwnd == 123:
+                    probe.assert_called_once_with(123, timeout=0.6, account_window=True)
+                else:
+                    probe.assert_not_called()
+
+    def test_compat_installs_chat_page_detection_on_driver(self):
+        class Driver:
+            _win = SimpleNamespace(ClassName='fixture-main')
+            _chat_input = Mock(return_value=None)
+            _chat_page_ready = Mock(return_value=True)
+            back_to_chat_tab = Mock()
+            open_chat = Mock()
+
+        package = SimpleNamespace(uia_driver=SimpleNamespace(WeChatUIA=Driver, _title_is_main=Mock()))
+        with patch.dict(sys.modules, {'wechatauto': package}), patch.object(uia_compat, '_APPLIED', False):
+            self.assertTrue(uia_compat.apply(verbose=False))
+            self.assertTrue(Driver().ensure_chat_page())
+            Driver.back_to_chat_tab.assert_not_called()
+
+    def test_recovery_requires_materialized_driver(self):
+        uia = SimpleNamespace(hwnd=123, is_materialized=Mock(return_value=True))
+        probe = Mock(side_effect=['shell', 'ok'])
+        env = dict(gui=SimpleNamespace(_get_uia=Mock(return_value=uia)), gui_lock=nullcontext(),
+                   wechat_window_alive=Mock(return_value=True), UIA_CACHE={'u': object()},
+                   ACCOUNT={'verified': True, 'hwnd': 456}, uia_boot=SimpleNamespace(tree_state=probe),
+                   log=Mock(), log_warn=Mock())
+        env['uia_driver_ready'] = load_function('uia_driver_ready', env)
+        recover = load_function('recover_uia', env)
+        self.assertFalse(recover())
+        probe.assert_not_called()
+        self.assertIsNone(env['UIA_CACHE']['u'])
+        env['ACCOUNT']['hwnd'] = 123
+        self.assertFalse(recover())
+        self.assertIsNone(env['UIA_CACHE']['u'])
+        self.assertTrue(recover())
+        self.assertIs(env['UIA_CACHE']['u'], uia)
 
     def test_repeated_checks_without_main_window_never_launch_wechat(self):
         with patch.object(boot, 'pick_window', return_value=None), \

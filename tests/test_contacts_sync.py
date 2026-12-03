@@ -1,5 +1,6 @@
 """联系人同步（桥接侧）：只验取数与整理，不连微信、不联网。"""
 import importlib.util
+import sqlite3
 from pathlib import Path
 import sys
 import unittest
@@ -88,6 +89,20 @@ class CollectTests(unittest.TestCase):
         db = HalfBroken(groups=[{'username': '9@chatroom', 'name': '群九'}])
         items = cs.collect(db)
         self.assertEqual([i['wxid'] for i in items], ['9@chatroom'], '联系人读不到时群仍要同步')
+
+    def test_collects_optional_wechat_id_without_losing_legacy_contacts(self):
+        for with_alias in (False, True):
+            with self.subTest(with_alias=with_alias):
+                conn = sqlite3.connect(':memory:')
+                extra_column = ', alias TEXT' if with_alias else ''
+                conn.execute('CREATE TABLE contact (username TEXT, nick_name TEXT, remark TEXT' + extra_column + ')')
+                fields = ('wxid_a', '示例联系人', '') + (('example_alias',) if with_alias else ())
+                conn.execute('INSERT INTO contact VALUES (' + ','.join('?' for _ in fields) + ')', fields)
+                db = FakeDB()
+                db._contact_conn = lambda: conn
+                result = cs.collect(db)
+                self.assertEqual([row['wxid'] for row in result], ['wxid_a'])
+                self.assertEqual(result[0].get('wechatId'), 'example_alias' if with_alias else None)
 
     def test_payload_carries_account_and_timestamp(self):
         db = FakeDB(contacts=[{'username': 'wxid_a', 'nick_name': 'A', 'remark': ''}])
