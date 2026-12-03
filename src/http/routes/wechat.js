@@ -75,9 +75,18 @@ module.exports = function register(router) {
   router.get('/api/wechat/contacts', async (runtime, req, res, info) => {
     const q = info.url.searchParams.get('q') || '';
     const type = String(info.url.searchParams.get('type') || 'all');
-    return json(res, 200, await hostCall(runtime, 'contacts.list@1', {
+    const payload = await hostCall(runtime, 'contacts.list@1', {
       q, type: ['user', 'group'].includes(type) ? type : 'all',
-    }));
+    });
+    if (isLoopbackRequest(req) && info.url.searchParams.get('includeWechatId') === '1') {
+      // 自定义微信号只在启动器明确读取时提供，插件通讯录能力保留原数据范围。
+      const aliases = new Map((runtime.contacts?.items || []).map(item => [item.wxid, item.wechatId]));
+      payload.items = payload.items.map(item => {
+        const wechatId = aliases.get(item.wxid);
+        return wechatId ? { ...item, wechatId } : item;
+      });
+    }
+    return json(res, 200, payload);
   });
 
   router.post('/api/wechat/contacts/sync', async (runtime, req, res) => {

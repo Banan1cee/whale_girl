@@ -1,4 +1,5 @@
 """UIA 周期检查不能另启微信实例，也不能抢前台。"""
+from contextlib import nullcontext
 import os
 import sys
 import unittest
@@ -13,6 +14,7 @@ def load_function(name, environment):
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bridge import uia_boot as boot
+from bridge.compat import uia_compat
 
 
 class RecoveryTests(unittest.TestCase):
@@ -48,6 +50,46 @@ class RecoveryTests(unittest.TestCase):
 
     def setUp(self):
         boot._LAST_RESTORE[0] = 0
+
+    def test_warmup_keeps_shell_out_of_ready_cache(self):
+        for prerequisite, materialized in [(False, True), (True, False), (True, True)]:
+            with self.subTest(prerequisite=prerequisite, materialized=materialized):
+                uia = Mock()
+                uia.is_materialized.return_value = materialized
+                gui = SimpleNamespace(_get_uia=Mock(return_value=uia))
+                env = dict(selected_window_ready=Mock(return_value=True), gui_lock=nullcontext(),
+                           ensure_uia_ready=Mock(return_value={'ok': prerequisite}),
+                           gui=gui, UIA_CACHE={'u': object()}, time=SimpleNamespace(sleep=Mock()),
+                           pick_account_window=Mock(return_value=True), ACCOUNT={'hwnd': 0},
+                           log=Mock(), safe_name=Mock(), _explain_uia_failure_detail=Mock())
+                load_function('warmup', env)()
+                self.assertIs(env['UIA_CACHE']['u'], uia if prerequisite and materialized else None)
+                self.assertEqual(gui._get_uia.call_count, int(prerequisite))
+
+    def test_compat_installs_chat_page_detection_on_driver(self):
+        class Driver:
+            _win = SimpleNamespace(ClassName='fixture-main')
+            _chat_input = Mock(return_value=None)
+            _chat_page_ready = Mock(return_value=True)
+            back_to_chat_tab = Mock()
+            open_chat = Mock()
+
+        package = SimpleNamespace(uia_driver=SimpleNamespace(WeChatUIA=Driver, _title_is_main=Mock()))
+        with patch.dict(sys.modules, {'wechatauto': package}), patch.object(uia_compat, '_APPLIED', False):
+            self.assertTrue(uia_compat.apply(verbose=False))
+            self.assertTrue(Driver().ensure_chat_page())
+            Driver.back_to_chat_tab.assert_not_called()
+
+    def test_recovery_requires_materialized_driver(self):
+        uia = SimpleNamespace(is_materialized=Mock(side_effect=[False, True]))
+        env = dict(gui=SimpleNamespace(_get_uia=Mock(return_value=uia)), gui_lock=nullcontext(),
+                   wechat_window_alive=Mock(return_value=True), UIA_CACHE={'u': object()},
+                   log=Mock(), log_warn=Mock())
+        recover = load_function('recover_uia', env)
+        self.assertFalse(recover())
+        self.assertIsNone(env['UIA_CACHE']['u'])
+        self.assertTrue(recover())
+        self.assertIs(env['UIA_CACHE']['u'], uia)
 
     def test_repeated_checks_without_main_window_never_launch_wechat(self):
         with patch.object(boot, 'pick_window', return_value=None), \

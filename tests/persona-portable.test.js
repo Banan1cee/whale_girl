@@ -50,6 +50,34 @@ test('单文件完整保存表达设置，导出白名单不包含账号与运�
   assert.doesNotMatch(JSON.stringify(exported), /private-owner|wxid_test_owner|apiKey|permissions|mutedGroups/);
 });
 
+test('主人资料在线离线成对保存，联系人自定义微信号只在详细读取中返回', async t => {
+  const app = await fixture(t);
+  const entries = [
+    { name: '联系人甲', wxid: 'wxid_test_owner', wechatId: 'example_account_a' },
+    { name: '联系人乙', wxid: 'wxid_test_other', wechatId: '' },
+  ];
+  const accountPatch = rows => ({
+    'persona.master.names': rows.map(row => row.name),
+    'persona.master.wxids': rows.map(row => row.wxid),
+    'persona.master.ownerContacts': { entries: rows },
+  });
+  await post(app, '/api/config', { patch: accountPatch(entries) });
+  assert.deepEqual(readSnapshot(app.root, {})['/api/config'].config.persona.master.ownerContacts.entries, entries);
+
+  app.runtime.contacts.sync({ items: entries });
+  const simple = await (await fetch(app.url + '/api/wechat/contacts')).json();
+  const detailed = await (await fetch(app.url + '/api/wechat/contacts?includeWechatId=1')).json();
+  assert.equal(simple.items[0].wechatId, undefined);
+  assert.equal(detailed.items[0].wechatId, entries[0].wechatId);
+  assert.equal(detailed.items[1].wechatId, undefined);
+  const exported = (await post(app, '/api/persona/export', {})).persona;
+  assert.doesNotMatch(JSON.stringify(exported), /wechatId|ownerContacts|example_account_a/);
+
+  const local = await saveLocalConfiguration(app.root, { path: '/api/config', body: { patch: accountPatch(entries.slice(1)) } }, {});
+  assert.deepEqual(local.config.persona.master.wxids, [entries[1].wxid]);
+  assert.deepEqual(local.config.persona.master.ownerContacts.entries, entries.slice(1));
+});
+
 test('启用包直接可见，应用设置并编辑本地副本，切换和离线重载保留', async t => {
   const app = await fixture(t);
   const dir = path.join(app.root, 'data/plugins');

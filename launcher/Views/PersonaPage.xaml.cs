@@ -372,7 +372,29 @@ namespace WhaleLauncher.Views
             var names = JsonRead.Strings(master, "names");
             var wxids = JsonRead.Strings(master, "wxids");
             _masterEntries.Clear();
-            // 旧配置按行号配对：保存时也是这个顺序，所以来回切换不会把已有值弄丢。
+            var rows = JsonRead.Prop(JsonRead.Prop(master, "ownerContacts"), "entries");
+            if (rows.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var row in rows.EnumerateArray())
+                {
+                    var entry = new ContactInfo
+                    {
+                        Name = JsonRead.Str(row, "name").Trim(),
+                        Wxid = JsonRead.Str(row, "wxid").Trim(),
+                        WechatId = JsonRead.Str(row, "wechatId").Trim(),
+                    };
+                    if (entry.Name.Length > 0 || entry.Wxid.Length > 0) _masterEntries.Add(entry);
+                }
+                // 旧客户端或配置编辑器仍可改两列；只在两列和所保存的联系人一致时使用成对数据。
+                if (MasterList(e => e.Name).SequenceEqual(names) && MasterList(e => e.Wxid).SequenceEqual(wxids))
+                {
+                    RenderMasterChips();
+                    return;
+                }
+                _masterEntries.Clear();
+            }
+
+            // 从升级前的名单回填；手动填过账号目录名的用户可以从联系人里重新选择。
             var count = Math.Max(names.Count, wxids.Count);
             for (var i = 0; i < count; i++)
             {
@@ -394,6 +416,8 @@ namespace WhaleLauncher.Views
                 if (!string.IsNullOrWhiteSpace(entry.Name) && !string.IsNullOrWhiteSpace(entry.Wxid)
                     && !string.Equals(entry.Name, entry.Wxid, StringComparison.Ordinal))
                     label = entry.Name + " · " + entry.Wxid;
+                if (entry.WechatId.Length > 0 && !SameMasterId(entry.WechatId, entry.Wxid))
+                    label += " · 微信号 " + entry.WechatId;
 
                 var row = new StackPanel { Orientation = Orientation.Horizontal };
                 row.Children.Add(new TextBlock
@@ -425,26 +449,29 @@ namespace WhaleLauncher.Views
             }
 
             var incomplete = _masterEntries.Any((e) =>
-                string.IsNullOrWhiteSpace(e.Name) || string.IsNullOrWhiteSpace(e.Wxid));
+                string.IsNullOrWhiteSpace(e.Wxid));
             MasterWarn.Text = incomplete
-                ? "有主人只填了昵称或只填了 wxid。微信只按 wxid 认主人，请重新搜索选择一次，避免名字和 id 不是同一个人。"
+                ? "有旧条目尚未绑定内部 ID，不能使用主人管理指令。请搜索并选择对应联系人。"
                 : "";
             MasterWarn.Visibility = incomplete ? Visibility.Visible : Visibility.Collapsed;
             MasterHint.Text = _sup.NodeRunning
-                ? "搜索名字或 wxid，选中后自动填好昵称和 wxid。"
+                ? "搜索名字、备注、微信号或内部 ID，可连续添加多位主人。"
                 : "启动内核后可以搜索联系人；当前显示的是已保存的配置。";
         }
 
-        private async void OnMasterSearchChanged(object sender, TextChangedEventArgs e)
+        private static bool SameMasterId(string first, string second)
+            => string.Equals(first, second, StringComparison.OrdinalIgnoreCase);
+
+        private void OnMasterSearchChanged(object sender, TextChangedEventArgs e)
         {
             if (_loading || _masterRendering) return;
             _masterSearchTimer.Stop();
+            _masterSearchSeq++;
+            MasterSuggest.ItemsSource = null;
+            MasterSuggest.Visibility = Visibility.Collapsed;
             var q = TxtMasterSearch.Text.Trim();
             if (q.Length == 0)
             {
-                _masterSearchSeq++;
-                MasterSuggest.ItemsSource = null;
-                MasterSuggest.Visibility = Visibility.Collapsed;
                 RenderMasterChips();
                 return;
             }
@@ -476,12 +503,14 @@ namespace WhaleLauncher.Views
             var items = new List<ContactItem>();
             foreach (var info in snap.Items)
             {
-                if (info.IsGroup) continue;
-                if (_masterEntries.Any((m) => m.Wxid == info.Wxid)) continue;
+                if (info.IsGroup || SameMasterId(info.Wxid, "filehelper") || SameMasterId(info.Wxid, "unknown")) continue;
+                var existing = _masterEntries.FirstOrDefault(m => SameMasterId(m.Wxid, info.Wxid));
+                if (existing != null && existing.Name.Length > 0 && SameMasterId(existing.WechatId, info.WechatId)) continue;
                 if (!ContactDirectory.Matches(info, q)) continue;
                 items.Add(new ContactItem
                 {
                     Wxid = info.Wxid,
+                    WechatId = info.WechatId,
                     Name = info.Name,
                     Remark = info.Remark,
                     IsGroup = false
@@ -497,8 +526,8 @@ namespace WhaleLauncher.Views
             finally { _masterRendering = false; }
 
             MasterHint.Text = items.Count > 0
-                ? "点一个结果加为主人。"
-                : "没有匹配「" + q + "」的联系人；换个名字或直接搜 wxid。";
+                ? "点选联系人后可以继续搜索并添加下一位。"
+                : "没有匹配「" + q + "」的可添加联系人。";
         }
 
         private void OnMasterSuggestionPicked(object sender, SelectionChangedEventArgs e)
@@ -507,27 +536,18 @@ namespace WhaleLauncher.Views
             if (!(MasterSuggest.SelectedItem is ContactItem item)) return;
 
             var display = string.IsNullOrWhiteSpace(item.Display) ? item.Wxid : item.Display;
-            var sameId = _masterEntries.FirstOrDefault((m) => m.Wxid == item.Wxid);
-            if (sameId != null)
+            var entry = _masterEntries.FirstOrDefault(m => SameMasterId(m.Wxid, item.Wxid))
+                ?? _masterEntries.FirstOrDefault(m => m.Wxid.Length == 0 && SameMasterId(m.Name, display));
+            if (entry == null)
             {
-                if (string.IsNullOrWhiteSpace(sameId.Name)) sameId.Name = display;
+                entry = new ContactInfo();
+                _masterEntries.Add(entry);
             }
-            else
-            {
-                // 旧配置里只有昵称、没有 wxid 的那一条，选中同名联系人时直接补上 id，
-                // 而不是再加一条重复的主人。
-                var nameOnly = _masterEntries.FirstOrDefault((m) =>
-                    string.IsNullOrWhiteSpace(m.Wxid)
-                    && string.Equals(m.Name, display, StringComparison.OrdinalIgnoreCase));
-                if (nameOnly != null) nameOnly.Wxid = item.Wxid;
-                else
-                    _masterEntries.Add(new ContactInfo
-                    {
-                        Name = string.Equals(display, item.Wxid, StringComparison.Ordinal) ? "" : display,
-                        Wxid = item.Wxid,
-                    });
-            }
+            if (entry.Name.Length == 0) entry.Name = display;
+            entry.Wxid = item.Wxid;
+            entry.WechatId = item.WechatId;
 
+            _masterSearchSeq++;
             _masterRendering = true;
             try
             {
@@ -669,6 +689,13 @@ namespace WhaleLauncher.Views
                 ["persona.aliases"] = LineList(TxtAliases),
                 ["persona.master.names"] = MasterList(e => e.Name),
                 ["persona.master.wxids"] = MasterList(e => e.Wxid),
+                ["persona.master.ownerContacts"] = new
+                {
+                    entries = _masterEntries.Select(e => new
+                    {
+                        name = e.Name.Trim(), wxid = e.Wxid.Trim(), wechatId = e.WechatId.Trim(),
+                    }).ToArray(),
+                },
                 ["chat.emojiChance"] = emojiChance
             };
 

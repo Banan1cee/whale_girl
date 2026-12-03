@@ -240,15 +240,20 @@ class LoopMixin:
             if not self.selected_window_ready():
                 G.log('发送通道预热：等待确认已选微信账号，请打开该账号的微信主窗口')
                 return
-            self.ensure_uia_ready(force=True)
+            ready = self.ensure_uia_ready(force=True)
             with self.gui_lock:
+                if not ready.get('ok'):
+                    self.UIA_CACHE['u'] = None
+                    return
                 if self.gui is None:
                     self.gui = self.new_window_driver()
-            u = self.gui._get_uia()
-            self.UIA_CACHE['u'] = u
+                u = self.gui._get_uia()
+                if u is not None and not u.is_materialized():
+                    u = None
+                self.UIA_CACHE['u'] = u
             if u is None:
                 G.log('发送通道预热：UIA 不可用（只剩 OCR 兜底，先跑 bridge/tools/uia_selftest.py，它会往文件传输助手发一条）')
-                self.explain_uia_failure()
+                self._explain_uia_failure_detail()
             else:
                 win = getattr(u, '_win', None)
                 try:

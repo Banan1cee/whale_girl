@@ -333,6 +333,24 @@ test('「取消提醒」和「提醒列表」都能用', async (t) => {
   assert.equal(bot.reminders.pendingFor('wxid_a').length, 0);
 });
 
+test('询问取消提醒时先澄清，随后明确指令可取消同一提醒', async (t) => {
+  const { config } = fixture(t);
+  const { bot } = makeBot(t, config);
+  const msg = (text) => ({ platform: 'wechat', chatId: 'wxid_a', chatType: 'private', senderId: 'u1', senderName: '阿螈', text });
+  await bot.decide(msg('明天八点提醒我买菜'));
+  for (const question of ['不用提醒我？', '明天不用提醒我买菜吗', '可以取消明天买菜的提醒吗？']) {
+    const reply = await bot.decide(msg(question));
+    assert.equal(reply.reason, 'reminder_cancel_clarify', question);
+    assert.equal(bot.reminders.pendingFor('wxid_a').length, 1);
+  }
+  const quoted = await bot.decide(msg('他说“取消明天买菜的提醒”'));
+  assert.notEqual(quoted.reason, 'reminder_cancel');
+  assert.equal(bot.reminders.pendingFor('wxid_a').length, 1);
+  const cancel = await bot.decide(msg('取消明天买菜的提醒'));
+  assert.equal(cancel.reason, 'reminder_cancel');
+  assert.equal(bot.reminders.pendingFor('wxid_a').length, 0);
+});
+
 test('明确撤回指定的待办，普通聊天不取消提醒', async (t) => {
   const { config } = fixture(t);
   const now = new Date(NOW);

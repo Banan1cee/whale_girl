@@ -182,10 +182,18 @@ function parseReminderCancellation(text) {
   // 日期和代词只用于定位，不能作为取消提醒的依据。
   const command = raw.replace(/^(?:请\s*)?(?:帮我\s*|麻烦你?\s*)?/, '')
     .replace(/[。.!！~～]+$/, '').trim();
-  const body = command.replace(/^(?:(?:今天|明天|大后天|后天)(?:的)?\s*)?/, '');
+  // 问句只进入澄清；必须在剥掉问号和语气词之前记录语气。
+  const question = /[?？]|(?:吗|么|对吧|对不对|可不可以)$/.test(command);
+  const candidate = question
+    ? command.replace(/^(?:能不能|可不可以|可以|能否)\s*/, '')
+      .replace(/[?？]+$/, '').trim()
+      .replace(/(?:吗|么|对吧|对不对|可不可以)$/, '').trim()
+    : command;
+  const body = candidate.replace(/^(?:(?:今天|明天|大后天|后天)(?:的)?\s*)?/, '');
   const before = /^(?:取消|撤销|删除)(?:掉)?\s*(?:提醒(?:我.*)?|[^，,。！？?；;]+提醒)$/;
   const refusal = /^(?:不用|别|不要)\s*提醒(?:我.*)?$/;
   if (!before.test(body) && !refusal.test(body)) return null;
+  if (question) return { needsClarification: true };
   let query = command.replace(/(?:取消|撤销|删除)(?:掉)?|(?:不用|别|不要)\s*(?=提醒)/, '');
   query = query
     .replace(/第[一二两三四五六七八九十\d]+天(?:的)?(?:事情|事|提醒)?/g, '')
