@@ -33,7 +33,8 @@ async function main() {
   const command = 'npx skills add Banan1cee/whale-girl-plugins --skill whale-plugin-author --agent codex --global';
   assert.ok(guide.includes(command), '入门与官网必须提供相同安装命令');
   assert.match(html, /id="author-skill-command"/);
-  assert.ok(html.replace(/<[^>]*>/g, '').includes(command));
+  const commandMarkup = command.split(' ').map(token => `<span>${token}</span>`).join(' ');
+  assert.ok(html.includes(`<code>${commandMarkup}</code>`), '命令参数必须完整且顺序一致');
   assert.match(html, /Node\.js 22\.20\.0/);
   assert.match(html, /同名.*备份/);
   assert.doesNotMatch(html, /author-skill-prompt|安装与制作提示词|填写你的需求/);
