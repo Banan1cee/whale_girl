@@ -243,6 +243,8 @@ node tools/remote-console/server.js --linux
 - 微信与登录：查看登录状态、按需读取二维码、重启受管微信。
 - 系统与备份：查看 profile、组件状态、创建脱敏备份、预检归档和 systemd 自启动。
   保存 Linux 运行配置后会显示“应用 runtime 配置”，确认后调用同一 `reload` 流程。
+- 插件市场：Linux Web 可枚举、启停和卸载已安装插件；在线市场下载和需要完整系统
+  权限的插件授权仍由本地启动器/CLI 流程完成。
 
 二维码只从当前微信窗口裁剪二维码区域，在内存中返回；不缓存、不写日志。
 若 OpenCV、NumPy 或 GDK 不可用，接口明确返回 `qr_detector_unavailable`。

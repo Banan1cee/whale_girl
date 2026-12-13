@@ -2,10 +2,96 @@
 
 const { createConnection } = require('node:net');
 const { readFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 
 const cleanText = (value, limit = 128) =>
   typeof value === 'string' ? value.slice(0, limit) : '';
+const appRoot = path.resolve(__dirname, '..', '..');
+
+function pluginManagerRequest(request, options = {}) {
+  const result = spawnSync(process.execPath, [
+    path.join(appRoot, 'linux', 'scripts', 'plugin-manager.js'),
+  ], {
+    cwd: appRoot,
+    env: { ...process.env, ...(options.env || {}) },
+    input: JSON.stringify(request),
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (result.error) throw new Error(result.error.message);
+  if (result.status !== 0) {
+    throw new Error(String(result.stderr || 'Linux plugin manager failed').trim().slice(0, 300));
+  }
+  let body;
+  try {
+    body = JSON.parse(String(result.stdout || '').trim().split('\n').pop());
+  } catch {
+    throw new Error('Linux plugin manager returned invalid JSON.');
+  }
+  if (body?.ok !== true) {
+    throw new Error(body?.error?.message || body?.error?.code || 'Linux plugin manager rejected the request.');
+  }
+  return body.result;
+}
+
+function pluginKind(plugin) {
+  const provides = Object.keys(plugin?.provides || {});
+  if (provides.some(name => name.startsWith('chat.'))) return 'message';
+  if (provides.some(name => name.startsWith('persona.'))) return 'persona';
+  return 'tool';
+}
+
+function pluginMarket(pluginList) {
+  return {
+    online: false,
+    items: (pluginList.plugins || []).map(plugin => ({
+      id: cleanText(plugin.id, 120),
+      label: cleanText(plugin.name || plugin.id, 160),
+      author: cleanText(plugin.author, 120),
+      version: cleanText(plugin.version, 40),
+      description: cleanText(plugin.description, 500),
+      kind: pluginKind(plugin),
+      installed: true,
+      enabled: plugin.effectiveEnabled === true,
+      fullAccess: plugin.level === 4,
+      canInstall: false,
+    })),
+  };
+}
+
+function pluginAction(action, payload = {}, options = {}) {
+  const list = () => pluginManagerRequest({ operation: 'list' }, options);
+  if (action === 'market-read') return pluginMarket(list());
+  if (action === 'market-install') {
+    throw new Error('Linux Web market has no online catalog. Install a local ZIP from the launcher or CLI.');
+  }
+  const id = cleanText(payload.id, 120);
+  if (!id) throw new Error('Plugin id is required.');
+  if (action === 'market-remove') {
+    pluginManagerRequest({ operation: 'uninstall', id }, options);
+    return { removed: true, id };
+  }
+  if (action === 'market-enabled') {
+    if (payload.enabled === false) {
+      pluginManagerRequest({ operation: 'disable', id }, options);
+      return pluginMarket(list());
+    }
+    const current = (list().plugins || []).find(item => item.id === id);
+    if (!current) throw new Error('Plugin is not installed.');
+    if (current.level === 4) {
+      throw new Error('Full-system-access plugins must be authorized on the local launcher.');
+    }
+    pluginManagerRequest({
+      operation: 'enable',
+      id,
+      chatAccessApproved: current.level === 3,
+    }, options);
+    return pluginMarket(list());
+  }
+  throw new Error('This plugin action is not available.');
+}
 
 function runtimePaths(env = process.env) {
   const root = env.XDG_RUNTIME_DIR
@@ -131,6 +217,13 @@ function hostProjection(status) {
 }
 
 async function linuxControl(action, payload = {}, options = {}) {
+  if (['market-read', 'market-install', 'market-enabled', 'market-remove'].includes(action)) {
+    try {
+      return { ok: true, ...pluginAction(action, payload, options) };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  }
   const mapped = mapLinuxAction(action, payload);
   if (mapped.error) return { ok: false, error: mapped.error };
   try {
@@ -148,6 +241,8 @@ module.exports = {
   hostProjection,
   linuxControl,
   mapLinuxAction,
+  pluginAction,
+  pluginMarket,
   requestRuntime,
   runtimePaths,
 };

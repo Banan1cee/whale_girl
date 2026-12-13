@@ -2,11 +2,14 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { createConsole } = require('../tools/remote-console/server');
 const {
   hostProjection,
   mapLinuxAction,
+  pluginAction,
   runtimePaths,
 } = require('../tools/remote-console/linux-adapter');
 
@@ -107,4 +110,23 @@ test('expired pairing key is rejected even when the console process stays alive'
   });
   assert.equal(response.status, 401);
   assert.match((await response.json()).error, /过期/);
+});
+
+test('Linux plugin market reads installed plugins through the native manager', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-linux-plugin-market-'));
+  const config = path.join(root, 'config');
+  const data = path.join(root, 'data');
+  fs.mkdirSync(config, { recursive: true });
+  fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(path.join(config, 'config.json'), JSON.stringify({
+    features: { plugins: true },
+  }));
+  const market = pluginAction('market-read', {}, {
+    env: {
+      WHALE_CONFIG_HOME: config,
+      WHALE_DATA_HOME: data,
+    },
+  });
+  assert.equal(market.online, false);
+  assert.deepEqual(market.items, []);
 });
