@@ -1100,6 +1100,43 @@ function systemPanel(system) {
       notice(backup.textContent);
     });
   }));
+  const source = document.createElement('select');
+  source.append(
+    new Option('Windows', 'windows'),
+    new Option('Ubuntu 桌面', 'ubuntu-desktop'),
+    new Option('原生服务器', 'native-server'),
+    new Option('Docker', 'docker'),
+    new Option('Docker 轻量版（往返）', 'docker-headless'),
+    new Option('Docker 可视化版', 'docker-browser'),
+  );
+  source.value = 'windows';
+  featureField(actions, '迁移源', source);
+  const target = document.createElement('select');
+  target.append(
+    new Option('Ubuntu 桌面', 'ubuntu-desktop'),
+    new Option('原生服务器', 'native-server'),
+    new Option('Docker 轻量版', 'docker-headless'),
+    new Option('Docker 可视化版', 'docker-browser'),
+  );
+  target.value = 'docker';
+  featureField(actions, '迁移目标', target);
+  const migration = document.createElement('p');
+  actions.append(featureButton('预检迁移', () => run(async () => {
+    if (!path.value.trim()) throw new Error('请输入备份文件路径。');
+    const result = await runPageCommand('migration-preflight', undefined, {
+      path: path.value.trim(),
+      source: source.value,
+      target: target.value,
+    });
+    migration.textContent = [
+      result.route?.source,
+      result.route?.target,
+      result.requiresReauthorization ? '需要重新授权' : '',
+      result.requiresPluginVerification ? '需要复核插件' : '',
+    ].filter(Boolean).join(' · ');
+    notice('迁移预检完成。');
+  })));
+  actions.append(migration);
   const auto = featureButton(system.autoStart ? '关闭服务自启动' : '开启服务自启动', () => {
     if (!window.confirm('这会更改宿主 systemd 的自启动设置，是否继续？')) return;
     run(async () => {
