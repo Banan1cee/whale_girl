@@ -5,6 +5,7 @@ import 'package:whale_launcher/app/launcher_theme.dart';
 import 'package:whale_launcher/data/config/launcher_ui_config.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
+import 'package:whale_launcher/ui/widgets/launcher_links.dart';
 
 Widget themed(Widget child) => LauncherTheme(
     colors: LauncherColors.dark(),
@@ -12,6 +13,27 @@ Widget themed(Widget child) => LauncherTheme(
     child: MaterialApp(home: Scaffold(body: child)));
 
 void main() {
+  testWidgets('update dialog can close while a slow mirror is pending',
+      (tester) async {
+    final result = Completer<String>();
+    await tester.pumpWidget(themed(Builder(
+        builder: (context) => LauncherButton('检查',
+            onPressed: () => showLauncherFeed(context,
+                title: '检查更新',
+                load: () => result.future,
+                releasePage:
+                    'https://github.com/whalegirl12/whale_girl/releases')))));
+    await tester.tap(find.text('检查'));
+    await tester.pumpAndSettle();
+    expect(find.text('正在获取，请稍候…'), findsOneWidget);
+    expect(find.text('打开发布页'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    result.complete('已完成');
+    await tester.pump();
+    expect(find.text('已完成'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('refresh action uses one shared label and icon', (tester) async {
     var clicked = false;
     await tester

@@ -106,16 +106,18 @@ class _SettingsPageState extends State<SettingsPage> {
       });
     }
     try {
-      if (_schema == null) {
-        final raw = await rootBundle.loadString(
-          'assets/config/windows-settings.json',
-        );
-        _schema = LauncherSettingsSchema.fromJson(
-          jsonDecode(raw) as Map<String, dynamic>,
-        );
-      }
-      final configResult = await c.api.config();
-      final settingsResult = await c.api.settings();
+      final results = await Future.wait([
+        c.api.config(),
+        c.api.settings(),
+        if (_schema == null)
+          rootBundle
+              .loadString('assets/config/windows-settings.json')
+              .then((raw) => jsonDecode(raw) as Map<String, dynamic>),
+      ]);
+      if (!mounted) return;
+      _schema ??= LauncherSettingsSchema.fromJson(results[2]);
+      final configResult = results[0];
+      final settingsResult = results[1];
       final config = configResult['config'];
       _config = config is Map<String, dynamic>
           ? Map<String, dynamic>.from(config)
@@ -182,7 +184,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _status = '设置已读取。修改后 3 秒或失去焦点自动保存。';
+        _status = '设置已读取。停止输入 0.3 秒或离开输入框后自动保存。';
       });
       if (migrateTju) {
         _reportSave(_saveChat);

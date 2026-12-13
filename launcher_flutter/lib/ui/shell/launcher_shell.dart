@@ -8,6 +8,8 @@ import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/api/launcher_announcements.dart';
+import '../../data/api/launcher_update.dart';
+import '../widgets/launcher_links.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../pages/bridge_page.dart';
 import '../pages/diagnostics_page.dart';
@@ -409,25 +411,21 @@ class _TopBar extends StatelessWidget {
                       _TopIcon(
                         icon: Icons.notifications_none_rounded,
                         tooltip: '通知',
-                        onTap: () async {
-                          final notices = await LauncherAnnouncements(
-                            controller.platform.dataDirectory,
-                          ).load();
-                          if (!context.mounted) return;
-                          final body = notices.isEmpty
-                              ? '暂时没有公告。有新消息时会在这里显示。'
-                              : notices
-                                  .map((item) =>
-                                      '${item.title.isEmpty ? '公告' : item.title}\n${item.body}')
-                                  .join('\n\n');
-                          await showAppDialog(
-                            context,
-                            title: '公告',
-                            body: body,
-                            confirm: '知道了',
-                            cancel: '关闭',
-                          );
-                        },
+                        onTap: () => showLauncherFeed(
+                          context,
+                          title: '公告',
+                          load: () async {
+                            final items = await LauncherAnnouncements(
+                              controller.platform.dataDirectory,
+                            ).load();
+                            return items.isEmpty
+                                ? '暂时没有公告。'
+                                : items
+                                    .map((item) =>
+                                        '${item.title.isEmpty ? '公告' : item.title}\n${item.body}')
+                                    .join('\n\n');
+                          },
+                        ),
                       ),
                       _TopIcon(
                         icon: controller.config.isDark
@@ -566,6 +564,14 @@ class _Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void site() => openLauncherLink(context, 'https://wgirl.zyyc.cc/');
+    void sponsor() =>
+        openLauncherLink(context, 'https://afdian.com/a/Banan1ce');
+    void update() => showLauncherFeed(context,
+        title: '检查更新',
+        load: () => LauncherUpdate.check(
+            controller.platform.rootDirectory, controller.version),
+        releasePage: LauncherUpdate.releases);
     final colors = LauncherTheme.of(context).colors;
     final width = compact
         ? LauncherTokens.compactSidebarWidth
@@ -632,31 +638,31 @@ class _Sidebar extends StatelessWidget {
             child: compact
                 ? Column(children: <Widget>[
                     _MiniLink(
-                        icon: Icons.public, tooltip: '官网/教程', onTap: () {}),
+                        icon: Icons.public, tooltip: '官网/教程', onTap: site),
                     const SizedBox(height: 6),
                     _MiniLink(
                         icon: Icons.favorite_border,
                         tooltip: '赞助',
-                        onTap: () {}),
+                        onTap: sponsor),
                     const SizedBox(height: 6),
                     _MiniLink(
                         icon: Icons.system_update_alt,
                         tooltip: '检查更新',
-                        onTap: () {}),
+                        onTap: update),
                   ])
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       Container(height: 1, color: colors.line),
                       const SizedBox(height: 10),
-                      LauncherChip(label: '官网/教程', onTap: () {}),
+                      LauncherChip(label: '官网/教程', onTap: site),
                       const SizedBox(height: 6),
                       Row(children: <Widget>[
                         Expanded(
-                            child: LauncherChip(label: '赞助', onTap: () {})),
+                            child: LauncherChip(label: '赞助', onTap: sponsor)),
                         const SizedBox(width: 6),
                         Expanded(
-                            child: LauncherChip(label: '检查更新', onTap: () {})),
+                            child: LauncherChip(label: '检查更新', onTap: update)),
                       ]),
                     ],
                   ),

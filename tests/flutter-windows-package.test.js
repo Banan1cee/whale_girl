@@ -22,7 +22,7 @@ const coverAudioPython = read('bridge/cover_audio.py');
 const releaseScript = read('scripts/build-release.ps1');
 
 function section(text, name) {
-  const start = text.indexOf(`[${name}]`);
+  const start = text.search(new RegExp(`^\\[${name}\\]\\r?$`, 'm'));
   assert.ok(start >= 0, `missing [${name}]`);
   const rest = text.slice(start + name.length + 2);
   const end = rest.search(/\r?\n\[/);
@@ -125,4 +125,49 @@ test('Flutter Linux packaging keeps its existing data bundle layout', () => {
   const linux = read('launcher_flutter/linux/CMakeLists.txt');
   assert.match(linux, /set\(INSTALL_BUNDLE_DATA_DIR "\$\{CMAKE_INSTALL_PREFIX\}\/data"\)/);
   assert.doesNotMatch(linux, /launcher_runtime/);
+});
+
+test('正式安装包默认高压缩，非标签构建才启用快速分块压缩', () => {
+  const setup = section(iss, 'Setup');
+  const modes = setup.match(/^#ifdef FastBuild\r?\n([\s\S]*?)^#else\r?\n([\s\S]*?)^#endif$/m);
+  assert.ok(modes, '缺少 FastBuild 分支');
+  const directives = (text) => text.match(/^(?:Compression|LZMA\w+)=.+$/gm);
+  assert.deepEqual(directives(modes[1]), ['Compression=lzma2/fast', 'LZMANumBlockThreads=4', 'LZMABlockSize=16384']);
+  assert.deepEqual(directives(modes[2]), ['Compression=lzma2/ultra64', 'LZMADictionarySize=196608', 'LZMANumFastBytes=128']);
+  assert.equal(directives(setup.replace(modes[0], '')), null);
+  assert.match(setup, /^SolidCompression=yes$/m);
+  assert.match(workflow, /if \(\$env:GITHUB_REF_TYPE -ne 'tag'\) \{\s*\$isccArgs \+= '--define=FastBuild=1'\s*\}/);
+  assert.match(workflow, /& \$env:ISCC "installer\\whale\.iss" @isccArgs/);
+});
+
+test('runtime 只排除 PyWin32 帮助文件，保留 Python 标准库和截图组件', () => {
+  const files = section(iss, 'Files');
+  const runtime = files.split(/^Source: /m).find((entry) => entry.startsWith('"..\\runtime\\*"'));
+  const excludes = runtime.match(/Excludes: "([^"]+)"/)[1].split(',');
+  assert.deepEqual(excludes.filter((item) => /python|win32|\.zip|\.pyd|\.chm/i.test(item)), [
+    'python\\Lib\\site-packages\\PyWin32.chm',
+  ]);
+});
+
+test('安装向导保留原目录并允许改装，静默部署沿用命令行路径', () => {
+  assert.match(iss, /^UsePreviousAppDir=yes$/m);
+  assert.match(iss, /^DisableDirPage=no$/m);
+  assert.match(iss, /^AlwaysShowDirOnReadyPage=yes$/m);
+  assert.ok(iss.includes('if WizardSilent or not IsWhaleDir(WizardDirValue) then Exit;'));
+  assert.ok(iss.includes('InstallMode.SelectedValueIndex := 0;'));
+  assert.ok(iss.includes('WizardForm.DirEdit.Text := PreviousDir;'));
+  assert.ok(iss.includes('Result := InstallMode.SelectedValueIndex = 0;'));
+  assert.ok(iss.includes('请选择其他文件夹'));
+  assert.ok(iss.includes('不自动迁移'));
+});
+
+test('离线图库随包安装，完成页先启动鲸鲸且额外工具默认不选', () => {
+  const scanner = 'launcher_flutter/scripts/local-stickers.cjs';
+  assert.ok(platform.includes(scanner));
+  assert.ok(section(iss, 'Files').replaceAll('\\', '/').includes(
+    `Source: "../${scanner}"; DestDir: "{app}/launcher_flutter/scripts"`));
+  const actions = section(iss, 'Run').split(/\r?\n/).filter(line => line.startsWith('Filename:'));
+  assert.equal(actions.length, 3);
+  assert.match(actions[0], /启动.*postinstall nowait skipifsilent runasoriginaluser/);
+  for (const line of actions.slice(1)) assert.match(line, /skipifsilent unchecked/);
 });

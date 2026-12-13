@@ -345,7 +345,11 @@ jobs:
           # Inno 7 的命令行定义是 --define=（6 时代的 /D 已经不在选项表里）
           node scripts/release-resources.js verify-tree installer . .
           if ($LASTEXITCODE -ne 0) { throw '安装器输入程序资源不完整' }
-          & $env:ISCC "installer\whale.iss" "--define=AppVersion=$env:version"
+          $isccArgs = @("--define=AppVersion=$env:version")
+          if ($env:GITHUB_REF_TYPE -ne 'tag') {
+            $isccArgs += '--define=FastBuild=1'
+          }
+          & $env:ISCC "installer\whale.iss" @isccArgs
           if ($LASTEXITCODE -ne 0) { Write-Output '::error title=安装包编译失败::ISCC 退出码非 0，看上面的编译日志'; exit 1 }
           Get-ChildItem artifacts/setup | Select-Object Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } } | Format-Table -AutoSize
 

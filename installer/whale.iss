@@ -10,7 +10,7 @@
 ;      Flutter DLL 放在 EXE 同级，Flutter 资源放在 launcher_runtime\；
 ;      用户配置、主题和插件仍只在 data\。
 ;
-; 本文件由 GitHub Actions（.github/workflows/installer.yml）编译，本机不再出安装包。
+; 正式发布由 GitHub Actions（.github/workflows/installer.yml）编译和签名。
 ; 版本号从命令行传入：ISCC.exe --define=AppVersion=4.0.0 installer\whale.iss
 ; 签名由 CI 在编译前后调用 scripts/sign-windows.ps1 完成（见 docs/打包与签名.md）。
 
@@ -33,6 +33,10 @@ PrivilegesRequired=admin
 ; 覆盖安装：升级时由 Restart Manager 检测占用，弹窗让用户关掉正在运行的鲸鲸再继续。
 ; RestartApplications 必须 No —— 装完 [Run] 段已经会拉起启动器，让 Inno 再拉一次会开两个。
 UsePreviousAppDir=yes
+DisableDirPage=no
+DisableReadyPage=no
+DisableWelcomePage=yes
+AlwaysShowDirOnReadyPage=yes
 CloseApplications=yes
 RestartApplications=no
 ; 版本资源：CI 里 ISCC --define=AppVersion=4.0.0 打进来，安装包右键属性里能看到，
@@ -45,9 +49,16 @@ VersionInfoDescription={#AppName} 安装程序
 VersionInfoCopyright=Copyright (C) 2026 鲸鲸
 OutputDir=..\artifacts\setup
 OutputBaseFilename=whale-girl-{#AppVersion}-setup
+; 测试构建用分块压缩缩短等待，正式包用大字典提高跨文件压缩率。
+#ifdef FastBuild
 Compression=lzma2/fast
 LZMANumBlockThreads=4
 LZMABlockSize=16384
+#else
+Compression=lzma2/ultra64
+LZMADictionarySize=196608
+LZMANumFastBytes=128
+#endif
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
@@ -61,8 +72,80 @@ SetupLogging=yes
 [Languages]
 Name: "chinese"; MessagesFile: "compiler:Default.isl"
 
+[LangOptions]
+LanguageName=简体中文
+LanguageID=$0804
+DialogFontName=Microsoft YaHei UI
+WelcomeFontName=Microsoft YaHei UI
+
+[Messages]
+SetupAppTitle=安装程序
+SetupWindowTitle=%1 安装向导
+ButtonBack=上一步(&B)
+ButtonNext=下一步(&N)
+ButtonInstall=安装(&I)
+ButtonCancel=取消
+ButtonFinish=完成(&F)
+ButtonBrowse=浏览(&B)…
+ButtonWizardBrowse=浏览(&R)…
+ButtonNewFolder=新建文件夹(&M)
+ButtonOK=确定
+ButtonYes=是(&Y)
+ButtonNo=否(&N)
+ConfirmTitle=确认
+ExitSetupTitle=退出安装
+ExitSetupMessage=安装尚未完成。现在退出将取消本次安装。%n%n确定要退出吗？
+WizardSelectDir=选择安装位置
+SelectDirDesc=请选择鲸鲸的安装文件夹。
+SelectDirLabel3=安装目录
+SelectDirBrowseLabel=点击“浏览”更换位置，或直接输入完整路径。请为鲸鲸使用单独的文件夹。
+BrowseDialogTitle=选择安装文件夹
+BrowseDialogLabel=请选择文件夹，然后点击“确定”。
+NewFolderName=新建文件夹
+DiskSpaceGBLabel=安装至少需要 [gb] GB 可用空间。
+DiskSpaceMBLabel=安装至少需要 [mb] MB 可用空间。
+DirExistsTitle=文件夹已存在
+DirExists=文件夹已存在：%n%n%1%n%n要安装到此文件夹吗？
+DirDoesntExistTitle=新建文件夹
+DirDoesntExist=文件夹不存在：%n%n%1%n%n要创建此文件夹吗？
+InvalidDrive=所选驱动器不存在或无法访问，请选择其他位置。
+InvalidDirName=文件夹名称无效，请重新输入。
+DirNameTooLong=路径过长，请选择较短的安装路径。
+WizardSelectTasks=安装选项
+SelectTasksDesc=选择需要的快捷方式。
+SelectTasksLabel2=安装程序会在开始菜单中添加鲸鲸。你还可以选择以下选项。
+WizardReady=确认安装
+ReadyLabel1=即将安装 [name/ver]。
+ReadyLabel2a=确认安装位置和选项后点击“安装”。如需修改，请点击“上一步”。
+ReadyLabel2b=点击“安装”开始安装。
+ReadyMemoDir=安装位置
+ReadyMemoGroup=开始菜单
+ReadyMemoTasks=安装选项
+WizardPreparing=正在准备安装
+PreparingDesc=正在检查安装环境。
+WizardInstalling=正在安装鲸鲸
+InstallingLabel=正在将程序和运行环境安装到你的电脑，请稍候。
+StatusClosingApplications=正在关闭应用…
+StatusCreateDirs=正在创建文件夹…
+StatusExtractFiles=正在解压文件…
+StatusCreateIcons=正在创建快捷方式…
+StatusCreateRegistryEntries=正在保存安装信息…
+StatusSavingUninstall=正在保存卸载信息…
+StatusRunProgram=正在完成安装…
+StatusRollback=正在撤销更改…
+FinishedHeadingLabel=鲸鲸安装完成
+FinishedLabel=现在可以从开始菜单启动鲸鲸。下方的可选工具可按需安装。
+FinishedLabelNoIcons=鲸鲸已安装。点击“完成”退出安装向导。
+ClickFinish=点击“完成”退出安装向导。
+UninstallAppTitle=卸载
+UninstallAppFullTitle=卸载 %1
+ConfirmUninstall=确定要卸载 %1 吗？个人数据是否保留将在下一步询问。
+WizardUninstalling=正在卸载
+UninstallStatusLabel=正在卸载 %1，请稍候。
+UninstalledAll=%1 已卸载。
+
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"; Flags: checkedonce
 
 [Dirs]
 ; ProgramData 的安装目录由管理员保护；只有用户数据目录需要运行期写入。
@@ -106,6 +189,7 @@ Source: "..\launcher_flutter\build\windows\x64\runner\Release\*.dll"; DestDir: "
 ; Flutter 资源、AOT 库、ICU 数据和语音适配器属于程序运行时，不进入用户 data\。
 Source: "..\launcher_flutter\build\windows\x64\runner\Release\launcher_runtime\*"; DestDir: "{app}\launcher_runtime"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\launcher_flutter\scripts\local-stickers.cjs"; DestDir: "{app}\launcher_flutter\scripts"; Flags: ignoreversion
 Source: "..\server.js"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 ; 诊断页入口会继续调用 uia-diag.py，两个脚本必须一起安装。
 Source: "..\scripts\tools\uia-check.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
@@ -135,7 +219,7 @@ Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\p
 ; （它也是 CPython 标准库 python312.zip 所在目录，所以绝不能整体排除 *.zip）
 ; 注意：pythonwin 目录里放着 win32ui.pyd / win32uiole.pyd，wechatauto 截图要用，绝不能整目录排除。
 Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs; \
-    Excludes: "wheelhouse\*,.temp\*,.uv-cache\*,.built,__pycache__\*,vb-cable\*,dotnet\*"
+    Excludes: "python\Lib\site-packages\PyWin32.chm,wheelhouse\*,.temp\*,.uv-cache\*,.built,__pycache__\*,vb-cable\*,dotnet\*"
 ; 虚拟声卡安装包放在安装目录根部：用户反馈在 runtime 深处根本找不到。
 ; 官方 Pack45 内文件必须同目录，所以整文件夹搬，不拆散。
 Source: "..\runtime\vb-cable\*"; DestDir: "{app}\VB-CABLE虚拟声卡"; \
@@ -147,9 +231,9 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Name: "{group}\手机远程控制"; Filename: "{app}\手机远程控制"
 
 [Run]
-Filename: "{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe"; Description: "安装 VB-CABLE 虚拟声卡（安装包在「VB-CABLE虚拟声卡」文件夹里；VB-Audio Donationware）"; Verb: "runas"; Flags: shellexec postinstall skipifsilent unchecked; Check: FileExists(ExpandConstant('{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe'))
-Filename: "{app}\{#AppExe}"; Description: "启动{#AppName}"; Flags: postinstall skipifsilent runasoriginaluser
-Filename: "{cmd}"; Parameters: "/c ""{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd"""; Description: "安装手机远程控制（Tailscale，会打开可见窗口，可取消）"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: FileExists(ExpandConstant('{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd'))
+Filename: "{app}\{#AppExe}"; Description: "启动{#AppName}"; Flags: postinstall nowait skipifsilent runasoriginaluser
+Filename: "{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe"; Description: "安装 VB-CABLE 虚拟声卡（语音发送，可选）"; Verb: "runas"; Flags: shellexec postinstall skipifsilent unchecked; Check: FileExists(ExpandConstant('{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe'))
+Filename: "{cmd}"; Parameters: "/c ""{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd"""; Description: "配置 Tailscale（手机远程控制，可选）"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: FileExists(ExpandConstant('{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd'))
 
 [UninstallDelete]
 ; 安装标记只在安装目录存在；卸载时清掉，避免残留目录被误认成安装态。
@@ -181,6 +265,66 @@ Type: filesandordirs; Name: "{app}\data\media-cache"
 
 const
   AppExeName = 'WhaleLauncher.exe';
+
+var
+  InstallMode: TInputOptionWizardPage;
+  PreviousDir: String;
+
+function IsWhaleDir(const Dir: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(Dir) + AppExeName) and
+    (FileExists(AddBackslash(Dir) + '.whale-installed.json') or
+     FileExists(AddBackslash(Dir) + 'server.js'));
+end;
+
+procedure InitializeWizard();
+var
+  DirField: TNewEdit;
+begin
+  { 由 Inno 解析上次安装位置和 /DIR，静默部署不额外改写调用方的目录。 }
+  if WizardSilent or not IsWhaleDir(WizardDirValue) then Exit;
+  PreviousDir := WizardDirValue;
+  InstallMode := CreateInputOptionPage(wpWelcome, '选择安装方式',
+    '检测到已安装的鲸鲸。请选择本次安装的位置。',
+    '当前安装位置' + #13#10 + ' ' + #13#10 + ' ', True, False);
+  DirField := TNewEdit.Create(InstallMode);
+  DirField.Parent := InstallMode.Surface;
+  DirField.SetBounds(0, ScaleY(18), InstallMode.SurfaceWidth, WizardForm.DirEdit.Height);
+  DirField.ReadOnly := True;
+  DirField.Text := PreviousDir;
+  DirField.Hint := PreviousDir;
+  DirField.ShowHint := True;
+  InstallMode.Add('覆盖更新（推荐），保留配置、记忆和插件');
+  InstallMode.Add('安装到其他位置，旧程序和数据留在原目录，不自动迁移');
+  InstallMode.SelectedValueIndex := 0;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if (PageID = wpSelectDir) and (PreviousDir <> '') then
+    Result := InstallMode.SelectedValueIndex = 0;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if PreviousDir = '' then Exit;
+  if CurPageID = InstallMode.ID then
+  begin
+    if InstallMode.SelectedValueIndex = 0 then
+      WizardForm.DirEdit.Text := PreviousDir;
+  end
+  else if CurPageID = wpSelectDir then
+  begin
+    if CompareText(RemoveBackslashUnlessRoot(ExpandFileName(WizardDirValue)),
+                   RemoveBackslashUnlessRoot(ExpandFileName(PreviousDir))) = 0 then
+    begin
+      MsgBox('请选择其他文件夹。如需在原位置更新，请返回上一步选择“覆盖更新”。', mbInformation, MB_OK);
+      Result := False;
+    end;
+  end;
+end;
 
 { tasklist 按镜像名探测：不需要提权就能看到同一用户下提权运行的进程，
   比 Get-Process 的 Path 属性稳（后者对更高完整性级别的进程直接拒绝访问）。 }

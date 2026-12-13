@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 class LauncherApiException implements Exception {
   const LauncherApiException(this.message, {this.code});
@@ -151,7 +152,15 @@ class LauncherApi {
     http.Client? client,
     this.localRead,
     this.localWrite,
-  }) : _client = client ?? http.Client();
+  }) : _client = client ?? _createClient(baseUrl);
+
+  static http.Client _createClient(String baseUrl) {
+    if (Uri.parse(baseUrl).host != '127.0.0.1') return http.Client();
+    // Windows 对未监听的回环端口会重试约两秒。只限制建连，不能截断已送达的保存请求。
+    return IOClient(HttpClient()
+      ..findProxy = ((_) => 'DIRECT')
+      ..connectionTimeout = const Duration(milliseconds: 100));
+  }
 
   final String baseUrl;
   final http.Client _client;
@@ -226,9 +235,10 @@ class LauncherApi {
 
   LauncherApiResult _decode(http.Response response) {
     Map<String, dynamic> json = <String, dynamic>{};
-    if (response.body.trim().isNotEmpty) {
+    final body = response.body;
+    if (body.trim().isNotEmpty) {
       try {
-        final value = jsonDecode(response.body);
+        final value = jsonDecode(body);
         if (value is Map<String, dynamic>) json = value;
       } catch (_) {
         return LauncherApiResult(
