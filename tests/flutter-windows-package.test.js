@@ -22,7 +22,7 @@ const coverAudioPython = read('bridge/cover_audio.py');
 const releaseScript = read('scripts/build-release.ps1');
 
 function section(text, name) {
-  const start = text.indexOf(`[${name}]`);
+  const start = text.search(new RegExp(`^\\[${name}\\]\\r?$`, 'm'));
   assert.ok(start >= 0, `missing [${name}]`);
   const rest = text.slice(start + name.length + 2);
   const end = rest.search(/\r?\n\[/);
@@ -125,4 +125,27 @@ test('Flutter Linux packaging keeps its existing data bundle layout', () => {
   const linux = read('launcher_flutter/linux/CMakeLists.txt');
   assert.match(linux, /set\(INSTALL_BUNDLE_DATA_DIR "\$\{CMAKE_INSTALL_PREFIX\}\/data"\)/);
   assert.doesNotMatch(linux, /launcher_runtime/);
+});
+
+test('安装向导保留原目录并允许改装，静默部署沿用命令行路径', () => {
+  assert.match(iss, /^UsePreviousAppDir=yes$/m);
+  assert.match(iss, /^DisableDirPage=no$/m);
+  assert.match(iss, /^AlwaysShowDirOnReadyPage=yes$/m);
+  assert.ok(iss.includes('if WizardSilent or not IsWhaleDir(WizardDirValue) then Exit;'));
+  assert.ok(iss.includes('InstallMode.SelectedValueIndex := 0;'));
+  assert.ok(iss.includes('WizardForm.DirEdit.Text := PreviousDir;'));
+  assert.ok(iss.includes('Result := InstallMode.SelectedValueIndex = 0;'));
+  assert.ok(iss.includes('请选择其他文件夹'));
+  assert.ok(iss.includes('不自动迁移'));
+});
+
+test('离线图库随包安装，完成页先启动鲸鲸且额外工具默认不选', () => {
+  const scanner = 'launcher_flutter/scripts/local-stickers.cjs';
+  assert.ok(platform.includes(scanner));
+  assert.ok(section(iss, 'Files').replaceAll('\\', '/').includes(
+    `Source: "../${scanner}"; DestDir: "{app}/launcher_flutter/scripts"`));
+  const actions = section(iss, 'Run').split(/\r?\n/).filter(line => line.startsWith('Filename:'));
+  assert.equal(actions.length, 3);
+  assert.match(actions[0], /启动.*postinstall nowait skipifsilent runasoriginaluser/);
+  for (const line of actions.slice(1)) assert.match(line, /skipifsilent unchecked/);
 });
