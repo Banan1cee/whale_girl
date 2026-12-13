@@ -3,29 +3,29 @@
 本文件是进入这个仓库时的默认约定。任务书 / 用户当次指令与这里冲突时，以任务书 / 当次指令为准；
 它们没写到的部分，按下面来，不要每次再问。
 
-## 1. UI 改动的默认落点：**EXE，不是 WebUI**
+## 1. UI 改动的默认落点：Flutter 启动器
 
-本项目说「UI / 界面 / 设置项 / 加个开关 / 加个按钮 / 改个文案」，**默认指启动器 EXE**。
+本项目说「UI / 界面 / 设置项 / 加个开关 / 加个按钮 / 改个文案」，**默认指 `launcher_flutter/` 中的 Flutter 启动器**，Windows 入口仍叫 `WhaleLauncher.exe`。
 
-- 默认改 `launcher/`（WPF：`launcher/Views/*.xaml` + `*.xaml.cs`），成品是仓库根目录的 `WhaleLauncher.exe`。
-- 内核**不再提供网页界面**（4.0.2 删除了 `web/` 与 `src/http/static.js`；浏览器打开 `127.0.0.1:8787` 只会拿到 404 JSON）。
-  启动器与桥接只走 HTTP API（`/api/*`），这些接口一个都不能删。
-- 不要顺手往仓库里加 `web/` 或静态文件服务；确实要恢复网页界面，等任务书明确写。
-- 安全闸（CSRF / Origin / 远程 token）与 `web/` 是两回事：网页没了，这些闸更要留着。
+- 页面在 `launcher_flutter/lib/ui/`，状态与操作编排在 `lib/app/`，进程和平台能力在 `lib/platform/`。
+- `launcher/` 的 WPF 源码只保留作历史视觉与行为参考，停止功能维护；不要把新功能默认写到 WPF。
+- 内核不提供网页界面，`GET /` 返回 404 JSON；启动器与桥接使用的 `/api/*` 及 CSRF / Origin / 远程 token 安全校验必须保留。
+- 手机远程控制台在 `tools/remote-console/`，使用独立回环端口。调整手机设置时核对桌面入口与共用配置接口，不要在内核恢复静态网页服务。
 
-### 改完 launcher 必须重新发布 EXE
+### 启动器验证与构建
 
-只改源码不重发 EXE，用户是看不到的。发布命令：
+在 `launcher_flutter/` 运行 `flutter analyze`、`flutter test`；Windows 发布构建从仓库根目录运行：
 
 ```powershell
-dotnet publish launcher/WhaleLauncher.csproj -c Release -o launcher/publish `
-  -p:PublishSingleFile=true -p:SelfContained=false
-Copy-Item launcher/publish/WhaleLauncher.exe .\WhaleLauncher.exe -Force
+$launcherVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launcherVersion
 ```
 
-- 本机没有 .NET SDK 时：只提交源码，并在回复里明确写「EXE 待发布」，**不要**假装 EXE 已更新。
-- CI 的 `tests.yml` 会 `dotnet build` 校验 launcher 编译；`installer.yml` 在 `test/**` 分支构建安装包（不含正式发布）。
-- 详细打包 / 签名流程见 `CONTRIBUTING.md` 第四节和 `docs/打包与签名.md`。
+- Flutter SDK 放入 PATH，或给脚本传 `-Flutter <flutter.bat 的路径>`；Windows 编译还需要 Visual Studio C++ 桌面构建工具、Windows SDK 和可在 PATH 找到的 `nuget.exe`。
+- 产物位于 `launcher_flutter/build/windows/x64/runner/Release/`。运行时需要完整目录中的 DLL 和 `launcher_runtime/`，不能只复制 EXE；用户数据保留在 `data/`。
+- 未实际构建时明确写「启动器待构建」，未做客户端安装自测时明确说明范围，不把源码检查写成客户端验证通过。
+- 安装包由 `.github/workflows/installer.yml` 构建，内置 Node、Python 和 Flutter 运行库；不再安装 .NET 桌面运行时。现有 WPF 回归仍由 `tests.yml` 保留。
+- 详细步骤见 `CONTRIBUTING.md` 第五节、`launcher_flutter/README.md` 和 `docs/打包与签名.md`。
 
 ## 2. 代码与测试
 

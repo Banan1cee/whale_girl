@@ -2,7 +2,7 @@
 
 # 🐋 鲸鲸 Whale Girl
 
-[![GitHub release](https://img.shields.io/github/v/release/whalegirl12/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99)
+[![GitHub release](https://img.shields.io/github/v/release/whalegirl12/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](../LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933)](https://nodejs.org/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
@@ -18,11 +18,11 @@
 
 ---
 
-## 项目近况 · 2026 年 12 月 7 日
+## 当前源码 · 2026 年 12 月 13 日
 
-开发者原 GitHub 账号 Banan1cee 被暂停，旧仓库因此暂时无法访问。我们已向 GitHub 提交申诉，具体原因仍待官方确认。目前没有证据表明此事与微信或腾讯有关。
+本地源码版本为 **4.4.0**，以 `package.json` 为准。Windows 使用 Flutter 启动器，WPF 仅保留作历史参考。旧 Rust/GTK Linux 启动器及其打包工作流已移除，源码仍保留 Flutter Linux 平台工程和 `bridge_linux/`，不据此宣称 Linux 发行包已经通过实机验证。
 
-鲸鲸会继续开发，主仓库已迁至 [whalegirl12/whale_girl](https://github.com/whalegirl12/whale_girl)。这里保留了恢复后的 4.3.0 源码，[4.99.99 Windows 预览版](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99)可下载安装程序和 SHA-256 校验文件。旧插件市场可能暂时无法访问，已有兼容 ZIP 的用户可在「插件市场 → 从本地安装」导入。
+已发布安装包以 [Releases](https://github.com/whalegirl12/whale_girl/releases) 的实际附件为准，源码版本不代表已经发版。已有兼容 ZIP 可在「插件市场 → 从本地安装」导入。
 
 ---
 
@@ -54,6 +54,10 @@
 5. 等「状态」页显示内核和桥接都在运行即可。
 
 安装包自带 Node.js 运行时、Python 3.12、`wechatauto` 和 Flutter 运行库。语音发送改用包内 Python/WinRT，不再依赖 .NET 桌面运行时；不需要执行 `npm install`。
+
+升级时可再次运行安装包，向导会带出原安装目录，也允许更换位置。先备份 `data/` 和 `config.json`；更换目录后需自行迁移配置与数据。启动器 EXE、同级 DLL 和 `launcher_runtime/` 必须保持完整。
+
+手机远程控制台使用独立端口，安装与配对步骤见 [`tools/remote-console/README.md`](../tools/remote-console/README.md)；内核 `127.0.0.1:8787` 只提供 HTTP API。
 
 ## 主要功能
 
@@ -142,7 +146,8 @@ whale-girl/                        # 与仓库一致，运行数据不入库
 │  ├─ pipeline/                    # 消息编排
 │  └─ services/                    # 状态型服务
 ├─ bridge/                         # Python 桥接
-├─ launcher/                       # WPF 回退启动器源码
+├─ bridge_linux/                   # Linux 桥接源码
+├─ launcher/                       # WPF 历史参考源码
 ├─ launcher_flutter/               # Flutter 启动器源码
 ├─ installer/                      # Inno Setup（自带编译器）
 ├─ scripts/                        # 构建与维护脚本

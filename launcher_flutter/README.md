@@ -1,6 +1,6 @@
 # 鲸鲸 Flutter 启动器
 
-Windows 安装包入口已切换到 Flutter；WPF 源码保留为回退参考。旧的 Rust/GTK
+Windows 安装包入口已切换到 Flutter；WPF 源码停止功能维护，仅保留为历史参考。旧的 Rust/GTK
 Linux 启动器已移除，Flutter 的 Linux 平台工程继续保留。Windows 运行包保留
 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，
 Flutter 资源放在 `launcher_runtime/`，用户数据仍只在 `data/`。语音设置与发送使用
@@ -27,24 +27,25 @@ Flutter 资源放在 `launcher_runtime/`，用户数据仍只在 `data/`。语�
 
 ## 验证
 
+在本目录运行静态检查和测试：
+
 ```powershell
-& 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' analyze
-& 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' test
-& 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' build bundle
-$env:PATH = 'C:\BuildTools;' + $env:PATH
-pwsh -NoProfile -File scripts\build-windows.ps1 `
-  -Version 4.4.0 `
-  -Flutter 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat'
+flutter analyze
+flutter test
+node scripts/test-local-configuration.cjs
 ```
 
-当前机器使用最小化 Visual Studio Build Tools：
+从仓库根目录构建 Windows 启动器，版本读取本地 `package.json`：
 
-```text
-C:\BuildTools\VS2022
-MSVC 14.44
-Windows SDK 10.0.22621.0
-NuGet 8.0.1（C:\BuildTools\nuget.exe）
+```powershell
+$launcherVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launcherVersion
+# Flutter 不在 PATH 时，另传 -Flutter 'C:\path\to\flutter.bat'
 ```
+
+需要 Flutter SDK、Visual Studio C++ 桌面构建工具、Windows SDK 和 PATH 中的 `nuget.exe`。脚本临时设置 `pubspec.yaml` 的构建版本，结束后恢复原文件，并检查产物版本和运行资源。
+
+产物目录为 `build/windows/x64/runner/Release/`。运行或分发时保留完整目录，包括 EXE、同级 DLL 与 `launcher_runtime/`，不要只把 EXE 复制到别处。安装包由仓库的 GitHub Actions 构建，步骤见 [打包与签名](../docs/打包与签名.md)。
 
 可执行主题需要动态 Flutter Widget，Windows 发布构建使用
 `--no-tree-shake-icons`；WebView 插件还要求 PATH 中能找到 `nuget.exe`。
@@ -53,7 +54,7 @@ NuGet 8.0.1（C:\BuildTools\nuget.exe）
 
 ```powershell
 $env:WHALE_LIVE_MARKET = '1'
-& 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' test test\plugin_market_live_test.dart
+flutter test test\plugin_market_live_test.dart
 ```
 
 WPF 参考截图保存在 `.preview/wpf/`，后续用于 golden 和人工对照。
@@ -62,29 +63,13 @@ WPF 参考截图保存在 `.preview/wpf/`，后续用于 golden 和人工对照�
 本轮 WPF 差距与测试证据见 [docs/parity-repairs.md](docs/parity-repairs.md)。
 
 
-## 本地回归验证（2026-12-10）
+## 当前实现与验证边界（2026-12-13）
 
-修复分支 `fix/flutter-launcher-regressions`，不推送。WPF 源码保留，Windows 安装包改用 Flutter。
+本地源码版本为 `4.4.0`。目前入口已接入内核与桥接启停、在线和离线配置、人设、表情包、语音、朋友圈、提醒与主动搭话、插件市场、诊断和更新检查。状态页的官网、教程、公告与手机控制操作也已接线；具体平台能力以 `lib/platform/` 的实现为准。
 
-- 后台轮询与启动/停止操作状态分离；进程退出后不再继续显示为自有运行进程。
-- 离线配置复用宿主 `launcherSnapshot.js`，串行保存，保留宿主校验与配置优先级。
-- 人设使用 `/api/persona`；表情包使用 `sticker.*`；提醒使用 `reminder.*`。
-- 通用表单支持停止输入三秒/失焦保存，复选框与下拉立即保存。
-- 桥接账号刷新、切换、重启分别走对应真实动作；兼容项恢复读取和保存。
-- 插件市场增加页面内强制免责声明、五份本地文档菜单和独立纯数据人设目录。
-- 诊断日志高度与桌面滚动控制器已修复；窄屏工具栏换行。
+- 离线配置复用宿主 `launcherSnapshot.js`，串行保存，保留宿主校验与配置优先级；内核不可用时限制探测等待并短暂复用状态缓存。
+- 插件设置保存失败时保留输入，成功后关闭；弹窗支持正文滚动与窄屏按钮换行。
+- 更新检查优先读取正式 Release 的清单，并短暂复用成功结果；启动器显示的应用版本读取安装目录 `package.json`。
+- 退出时取消轮询并清理自有进程；检测到外部内核时只连接，不在普通停止时将其终止。
 
-验证命令：
-
-```powershell
-flutter analyze --no-pub
-flutter test --no-pub
-node scripts/test-local-configuration.cjs
-flutter test integration_test/launcher_smoke_test.dart -d windows --no-pub
-flutter build windows --release --no-pub
-```
-
-验收仍待完成：状态页主机/远程控制原生能力与用量明细、人设预设管理全部动作、
-表情分类管理全部动作、语音与朋友圈旧有占位接口、设置页所有服务商切换联动、
-插件本地人设包导入及全部授权流程、真实微信联调、WPF 并排截图和 Linux/macOS 实机。
-这些项目不能计入已完成；当前回归用假 API 和隔离数据目录，不发送真实微信消息。
+实现存在不等于本轮完成验收。自动回归、Windows 构建、安装烟测、真实微信联调和 Linux/macOS 实机验证需分别记录结果；假 API 和隔离数据目录的测试不能当作真实微信发送验证。历史专项检查见本目录 `docs/`，不能直接当作当前全量验收报告。

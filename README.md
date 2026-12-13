@@ -2,7 +2,7 @@
 
 # 🐋 Whale Girl
 
-[![GitHub release](https://img.shields.io/github/v/release/whalegirl12/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99)
+[![GitHub release](https://img.shields.io/github/v/release/whalegirl12/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933)](https://nodejs.org/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
@@ -11,18 +11,18 @@
 
 A local-first AI companion for WeChat. She replies in group chats, remembers what people tell her, and can also send stickers, voice messages, and daily diary entries.
 
-Everything is controlled from the Flutter launcher. There is no browser UI; `127.0.0.1:8787` only serves the local HTTP API.
+Everything is controlled from the Flutter launcher. The kernel at `127.0.0.1:8787` only serves the local HTTP API. The optional phone console runs separately; see [its setup guide](tools/remote-console/README.md).
 
 > **Just want to run it?** Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/latest).
 > The installer includes Node.js, Python 3.12 and the Flutter runtime, so no extra downloads are needed.
 
 ---
 
-## Project status · December 7, 2026
+## Current source · December 13, 2026
 
-The maintainer's original GitHub account, Banan1cee, was suspended, and the old repository became unavailable. An appeal has been submitted to GitHub. The reason for the suspension is still unconfirmed, and there is no evidence linking it to WeChat or Tencent.
+The local source version is **4.4.0** (`package.json`). Windows uses the Flutter launcher; WPF remains as a historical reference. The old Rust/GTK Linux launcher and its packaging workflows have been removed; the Flutter Linux project and `bridge_linux/` remain in the source tree. Their presence does not establish a tested Linux release.
 
-Development continues at [whalegirl12/whale_girl](https://github.com/whalegirl12/whale_girl). The recovered 4.3.0 source is available here, and the [4.99.99 Windows preview](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99) provides the installer and its SHA-256 checksum. The old plugin marketplace may be unavailable. Compatible plugin ZIP files can still be imported from **Plugin Market → Install from local file**.
+Use [Releases](https://github.com/whalegirl12/whale_girl/releases) for published installers; the source version alone does not mean an installer has been released. Existing compatible plugin ZIP files can be imported from **Plugin Market → Install from local file**.
 
 ---
 
@@ -52,6 +52,8 @@ Development continues at [whalegirl12/whale_girl](https://github.com/whalegirl12
 5. Wait until the Status page shows both the kernel and the bridge as running.
 
 The installer bundles the Node.js runtime, Python 3.12, `wechatauto`, and the Flutter launcher runtime. Voice sending uses the bundled Python/WinRT path, so the .NET desktop runtime is no longer required. No `npm install` is required.
+
+For an upgrade, run the installer again. It offers the previous installation directory and lets you choose another location. Back up `data/` and `config.json` first; if you change directories, move your configuration and data yourself. Keep the launcher EXE, DLLs, and `launcher_runtime/` together.
 
 The optional mobile console is installed under `手机远程控制`. Follow its [setup guide](tools/remote-console/README.md) to connect over Tailscale.
 
@@ -146,7 +148,8 @@ whale-girl/                        # repository layout; runtime data is never co
 │  ├─ pipeline/                    # message orchestration
 │  └─ services/                    # stateful services
 ├─ bridge/                         # Python bridge
-├─ launcher/                       # WPF fallback launcher source
+├─ bridge_linux/                   # Linux bridge source
+├─ launcher/                       # historical WPF reference
 ├─ launcher_flutter/               # Flutter launcher source
 ├─ installer/                      # Inno Setup (bundled compiler)
 ├─ scripts/                        # build and maintenance scripts
