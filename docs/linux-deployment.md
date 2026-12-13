@@ -126,6 +126,10 @@ systemctl --user start whale-girl.service
 - `stop-runtime`：通过控制 socket 停止 runtime。
 - `ask`：保留给后续界面确认流程。
 
+Linux Flutter 的 data 目录由 `WHALE_DATA_HOME`、`XDG_DATA_HOME` 或
+`$HOME/.local/share/whale-girl` 决定；内核端口从同一份 `config.json` 的
+`linux.ports.kernel` 读取，不再固定使用 8787。
+
 ## 4. 原生服务器
 
 安装：

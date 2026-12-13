@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 import 'package:whale_launcher/platform/linux_runtime_client.dart';
 
 void main() {
@@ -47,6 +48,40 @@ void main() {
         {'HOME': '/home/test', 'WHALE_DATA_HOME': '/data/whale'},
       ).replaceAll('\\', '/'),
       '/data/whale/runtime/runtime.token',
+    );
+  });
+
+  test('kernel port follows config and environment overrides', () {
+    expect(
+      linuxKernelPortFromConfig({
+        'linux': {
+          'ports': {'kernel': 19000},
+        },
+      }),
+      19000,
+    );
+    expect(
+      linuxKernelPortFromConfig(
+        {
+          'linux': {
+            'ports': {'kernel': 19000},
+          },
+        },
+        environment: {'WHALE_KERNEL_PORT': '19001'},
+      ),
+      19001,
+    );
+    expect(linuxKernelPortFromConfig({}), 8787);
+  });
+
+  test('plugin market accepts an XDG data directory', () {
+    final service = PluginMarketService(
+      rootDirectory: '/opt/whale-girl',
+      dataDirectory: '/var/lib/whale-girl',
+    );
+    expect(
+      service.preferredPluginsRoot.replaceAll('\\', '/'),
+      '/var/lib/whale-girl/plugins',
     );
   });
 }

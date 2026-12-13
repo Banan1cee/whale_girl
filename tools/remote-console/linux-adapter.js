@@ -1,7 +1,7 @@
 'use strict';
 
 const { createConnection } = require('node:net');
-const { readFileSync } = require('node:fs');
+const { mkdirSync, readFileSync, renameSync, writeFileSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 
@@ -101,6 +101,43 @@ function runtimePaths(env = process.env) {
     socket: env.WHALE_RUNTIME_SOCKET || path.join(root, 'runtime.sock'),
     token: env.WHALE_RUNTIME_TOKEN_FILE || path.join(root, 'runtime.token'),
   };
+}
+
+function linuxDataHome(env = process.env) {
+  if (env.WHALE_DATA_HOME) return env.WHALE_DATA_HOME;
+  if (env.XDG_DATA_HOME) return path.join(env.XDG_DATA_HOME, 'whale-girl');
+  return path.join(env.HOME || '.', '.local', 'share', 'whale-girl');
+}
+
+function appearanceAction(action, payload = {}, options = {}) {
+  const env = options.env || process.env;
+  const target = path.join(linuxDataHome(env), 'launcher-ui.json');
+  let current = {};
+  try {
+    current = JSON.parse(readFileSync(target, 'utf8'));
+    if (!current || typeof current !== 'object' || Array.isArray(current)) current = {};
+  } catch {
+    current = {};
+  }
+  if (action === 'appearance-read') {
+    return {
+      dark: current.theme !== 'light',
+      monet: current.monet !== false,
+      halo: current.textHalo !== false,
+    };
+  }
+  const setting = payload.setting;
+  if (!['dark', 'monet', 'halo'].includes(setting) || typeof payload.enabled !== 'boolean') {
+    throw new Error('Invalid Linux appearance setting.');
+  }
+  if (setting === 'dark') current.theme = payload.enabled ? 'dark' : 'light';
+  if (setting === 'monet') current.monet = payload.enabled;
+  if (setting === 'halo') current.textHalo = payload.enabled;
+  mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  const temporary = `${target}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(current, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temporary, target);
+  return { message: '桌面外观已保存。' };
 }
 
 function mapLinuxAction(action, payload = {}) {
@@ -217,6 +254,13 @@ function hostProjection(status) {
 }
 
 async function linuxControl(action, payload = {}, options = {}) {
+  if (action === 'appearance-read' || action === 'appearance-save') {
+    try {
+      return { ok: true, ...appearanceAction(action, payload, options) };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  }
   if (['market-read', 'market-install', 'market-enabled', 'market-remove'].includes(action)) {
     try {
       return { ok: true, ...pluginAction(action, payload, options) };
@@ -239,6 +283,7 @@ async function linuxControl(action, payload = {}, options = {}) {
 
 module.exports = {
   hostProjection,
+  appearanceAction,
   linuxControl,
   mapLinuxAction,
   pluginAction,

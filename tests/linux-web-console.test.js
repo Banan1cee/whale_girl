@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createConsole } = require('../tools/remote-console/server');
 const {
+  appearanceAction,
   hostProjection,
   mapLinuxAction,
   pluginAction,
@@ -129,4 +130,22 @@ test('Linux plugin market reads installed plugins through the native manager', (
   });
   assert.equal(market.online, false);
   assert.deepEqual(market.items, []);
+});
+
+test('Linux appearance settings write the shared launcher-ui JSON', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-linux-appearance-'));
+  const env = { WHALE_DATA_HOME: root };
+  assert.deepEqual(appearanceAction('appearance-read', {}, { env }), {
+    dark: true,
+    monet: true,
+    halo: true,
+  });
+  appearanceAction('appearance-save', { setting: 'dark', enabled: false }, { env });
+  appearanceAction('appearance-save', { setting: 'monet', enabled: false }, { env });
+  assert.deepEqual(appearanceAction('appearance-read', {}, { env }), {
+    dark: false,
+    monet: false,
+    halo: true,
+  });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'launcher-ui.json'), 'utf8')).theme, 'light');
 });

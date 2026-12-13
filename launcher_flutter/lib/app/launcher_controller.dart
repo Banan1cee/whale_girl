@@ -38,12 +38,16 @@ class LauncherAppController extends ChangeNotifier {
     String initialVersion = '',
   })  : api = api ??
             LauncherApi(
+              baseUrl: platform.kernelBaseUrl,
               localRead: (path) => platform.localConfiguration(path),
               localWrite: (path, body) =>
                   platform.localConfiguration(path, body),
             ),
         pluginMarket = pluginMarket ??
-            PluginMarketService(rootDirectory: platform.rootDirectory),
+            PluginMarketService(
+              rootDirectory: platform.rootDirectory,
+              dataDirectory: platform.dataDirectory,
+            ),
         _config = initialConfig ?? const LauncherUiConfig(),
         version = initialVersion;
 

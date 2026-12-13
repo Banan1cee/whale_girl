@@ -8,6 +8,7 @@ Dockerfile* text eol=lf
 *.socket text eol=lf
 linux/bin/* text eol=lf
 *.js    text eol=lf
+*.dart  text eol=lf
 *.py    text eol=lf
 *.md    text eol=lf
 *.json  text eol=lf

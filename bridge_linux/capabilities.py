@@ -11,11 +11,11 @@ CAPABILITIES = (
     ("start-stop", "implemented", ""),
     ("model-settings", "implemented", ""),
     ("persona", "implemented", ""),
-    ("plugins", "backend-only", "Node plugin runtime is shared; Linux desktop flow is pending certification."),
+    ("plugins", "certification-required", "Installed plugin list, enable/disable, and uninstall are wired; full Linux acceptance is pending."),
     ("stickers", "certification-required", "Native image path exists; sticker database readback is pending."),
     ("moments", "backend-only", "Linux native Moments navigation is not certified."),
     ("voice", "certification-required", "PulseAudio press-and-hold adapter exists; real-client timing and readback are pending."),
-    ("reminders", "backend-only", "Kernel scheduling is shared; Linux UI delivery is pending certification."),
+    ("reminders", "certification-required", "Linux reminder queue claim, one-submit delivery, readback, and acknowledgement are wired; real-client evidence is pending."),
     ("diagnostics", "implemented", ""),
     ("settings", "implemented", ""),
     ("text-send", "certification-required", "Single-submit and DB readback are implemented; real client evidence is pending."),
@@ -25,7 +25,7 @@ CAPABILITIES = (
     ("sticker-send", "certification-required", "Image clipboard path is reusable; native sticker panel is pending."),
     ("voice-send", "certification-required", "Private sink playback and voice-button hold are implemented; real-client evidence is pending."),
     ("contacts-sync", "certification-required", "Read-only contact projection exists; account-specific coverage is pending."),
-    ("account-switch", "backend-only", "Managed session restart exists; multi-account switching requires real-client acceptance."),
+    ("account-switch", "certification-required", "Managed session restart and Web account save are wired; multi-account acceptance is pending."),
 )
 
 

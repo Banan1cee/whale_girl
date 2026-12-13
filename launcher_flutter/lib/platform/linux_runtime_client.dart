@@ -56,6 +56,23 @@ String? linuxCloseActionFromConfig(Object? value) {
   return action is String ? action : null;
 }
 
+int linuxKernelPortFromConfig(
+  Object? value, {
+  Map<String, String> environment = const <String, String>{},
+}) {
+  final override = int.tryParse(environment['WHALE_KERNEL_PORT'] ?? '');
+  if (override != null && override >= 1 && override <= 65535) return override;
+  if (value is Map && value['linux'] is Map) {
+    final linux = value['linux'] as Map;
+    final ports = linux['ports'];
+    if (ports is Map) {
+      final port = int.tryParse('${ports['kernel'] ?? ''}');
+      if (port != null && port >= 1 && port <= 65535) return port;
+    }
+  }
+  return 8787;
+}
+
 String expandLinuxControlPath(String value, Map<String, String> environment) {
   final home = environment['HOME'] ?? '';
   final xdg = environment['XDG_RUNTIME_DIR'];
@@ -129,6 +146,21 @@ class LinuxRuntimeClient {
     } on FormatException {
       return 'keep-running';
     }
+  }
+
+  String get kernelBaseUrl {
+    var value = <String, dynamic>{};
+    try {
+      final decoded = jsonDecode(
+          File(p.join(_configHome, 'config.json')).readAsStringSync());
+      if (decoded is Map<String, dynamic>) value = decoded;
+    } on FileSystemException {
+      // Defaults are safe when the runtime has not initialized yet.
+    } on FormatException {
+      // Defaults are safe when the config is being edited.
+    }
+    final port = linuxKernelPortFromConfig(value, environment: environment);
+    return 'http://127.0.0.1:$port';
   }
 
   Future<(String, String)> _controlPaths() async {

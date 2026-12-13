@@ -518,11 +518,14 @@ class MarketFavorite {
 class PluginMarketService {
   PluginMarketService({
     required this.rootDirectory,
+    String? dataDirectory,
     this.catalogUrl = pluginCatalogUrl,
     http.Client? client,
-  }) : _client = client ?? http.Client();
+  })  : dataDirectory = dataDirectory ?? p.join(rootDirectory, 'data'),
+        _client = client ?? http.Client();
 
   final String rootDirectory;
+  final String dataDirectory;
   final String catalogUrl;
   final http.Client _client;
   final Map<String, Future<Uint8List>> _displayRequests = {};
@@ -536,7 +539,7 @@ class PluginMarketService {
   List<PersonaCatalogEntry>? _personaCatalogMemory;
   DateTime? _personaCatalogMemoryAt;
 
-  String get preferredPluginsRoot => p.join(rootDirectory, 'data', 'plugins');
+  String get preferredPluginsRoot => p.join(dataDirectory, 'plugins');
 
   String get pluginsRoot => _pluginsRoot ?? preferredPluginsRoot;
   String get _catalogCachePath => p.join(pluginsRoot, 'market-index-v5.json');
@@ -1668,7 +1671,7 @@ class PluginMarketService {
 
   Future<void> _resolvePluginsRoot() async {
     if (_pluginsRootResolved) return;
-    final preferred = p.join(rootDirectory, 'data', 'plugins');
+    final preferred = preferredPluginsRoot;
     try {
       await _prepareWritableRoot(preferred);
       _pluginsRoot = preferred;
@@ -1677,6 +1680,12 @@ class PluginMarketService {
     } on FileSystemException {
       final local = Platform.environment['LOCALAPPDATA'];
       final candidates = <String>[
+        if (Platform.environment['WHALE_DATA_HOME'] case final value?
+            when value.isNotEmpty)
+          p.join(value, 'plugins'),
+        if (Platform.environment['XDG_DATA_HOME'] case final value?
+            when value.isNotEmpty)
+          p.join(value, 'whale-girl', 'plugins'),
         if (local != null && local.isNotEmpty)
           p.join(local, 'WhaleGirlLauncher', 'data', 'plugins'),
         p.join(

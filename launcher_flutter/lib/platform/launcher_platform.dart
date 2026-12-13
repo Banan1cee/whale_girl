@@ -39,9 +39,23 @@ class LauncherPlatform {
   bool get isMacOS => Platform.isMacOS;
   bool get linuxRuntimeManaged => isLinux;
 
-  String get dataDirectory => p.join(rootDirectory, 'data');
+  String get dataDirectory {
+    if (!isLinux) return p.join(rootDirectory, 'data');
+    final configured = Platform.environment['WHALE_DATA_HOME'];
+    if (configured != null && configured.isNotEmpty) return configured;
+    final xdg = Platform.environment['XDG_DATA_HOME'];
+    if (xdg != null && xdg.isNotEmpty) return p.join(xdg, 'whale-girl');
+    final home = Platform.environment['HOME'];
+    if (home != null && home.isNotEmpty) {
+      return p.join(home, '.local', 'share', 'whale-girl');
+    }
+    return p.join(rootDirectory, 'data');
+  }
+
   String get uiConfigPath => p.join(dataDirectory, 'launcher-ui.json');
   String get logPath => p.join(dataDirectory, 'launcher.log');
+  String get kernelBaseUrl =>
+      isLinux ? linuxRuntime.kernelBaseUrl : 'http://127.0.0.1:8787';
 
   bool get bridgeSupported => isWindows || isLinux;
   String get bridgeEntry => isWindows
