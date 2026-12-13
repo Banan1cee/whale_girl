@@ -7,6 +7,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 145 | 群里引用鲸鲸自己的消息再回复时，内核收到的 payload 没有引用者身份，不能判断「回复的是不是自己」 | 内核已消费 `reply_to_bot` / `reply_to_user_id` / `reply_to_name`，但桥接解析引用时只取昵称、原文、新回复和图片 ID，没有把 `<refermsg>` 里的发送者带到 payload | 引用解析在提交内核时额外读取 `chatusr` / `fromusr`，排除群号后作为 `reply_to_user_id`，与自身 ID 比对得到 `reply_to_bot`，并显示名作为 `reply_to_name`；字段缺失保持空值，不猜身份 | 4.3.2 | `tests/test_refactor_t14_upstream_guards.py` |
 | 144 | 官方登记明明存在，重启后梗 Wiki 又暂时没有官方标识，必须等市场后台刷新 | 市场缓存只序列化 `PluginInfo`，官方身份是 `JsonIgnore` 的运行时字段，读缓存后一律变成 false | 缓存加载时按 ID、版本和 ZIP SHA-256 从内嵌官方登记重新匹配；登记表压缩为每插件一行摘要，不保存整份 manifest | 4.3.0 | `tests/plugin-market/Program.cs`、`tests/plugin-catalog-v5.test.js` |
 | 143 | 每次进入插件市场都要等十几秒，断网或镜像慢时缓存只留下人设，功能插件整批消失 | 功能插件目录和人设目录串行下载；raw 快速失败后仍会顺序等待 jsDelivr 超时，再轮到代理；页面每次进入都同步刷新网络目录 | 功能插件与人设并行读取，所有下载候选同时竞速；功能插件目录失败时不再用空列表覆盖缓存；新鲜缓存 15 分钟内先展示，过期后后台更新 | 4.3.0 | `tests/plugin-market-ui.test.js`、`tests/plugin-catalog-v5.test.js` |
 | 142 | 当前 4.3.0 的所有插件兼容 Tooltip 都提示“旧版 · 鲸鲸 4.3.0 及以上” | `appEpoch=1` 被固定显示成“旧版”，即使它正是当前客户端使用的兼容代次 | 改为中性的 `4.x · 鲸鲸 4.3.0 及以上`，仅 `appEpoch=2` 显示“正式版” | 4.3.0 | `tests/plugin-catalog-v5.test.js` |

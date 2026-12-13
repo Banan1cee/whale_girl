@@ -4,7 +4,9 @@ import 'package:path/path.dart' as p;
 import 'remote_feed.dart';
 
 class LauncherUpdate {
-  const LauncherUpdate(this.version, this.epoch, this.notes);
+  const LauncherUpdate(this.version, this.epoch, this.notes,
+      [this.details = '']);
+  final String details;
   final String version;
   final int epoch;
   final String notes;
@@ -28,7 +30,10 @@ class LauncherUpdate {
       return null;
     }
     return LauncherUpdate(
-        version, epoch, '${data['release_notes'] ?? ''}'.trim());
+        version,
+        epoch,
+        '${data['release_notes'] ?? ''}'.trim(),
+        '${data['release_details'] ?? ''}'.trim());
   }
 
   bool newerThan(String current, int localEpoch) {
@@ -47,6 +52,7 @@ class LauncherUpdate {
   // main 上的副本可能落后于 Releases，不能按两个来源的响应速度判定最新版。
   static Future<LauncherUpdate?> fetch(
       {List<String> sources = _sources}) async {
+    if (sources.isEmpty) return null;
     final primary =
         firstValidFeed([sources.first], parse, const Duration(seconds: 4));
     final backup = firstValidFeed(
@@ -76,14 +82,13 @@ class LauncherUpdate {
     }
   }
 
-  static Future<String> check(String root, String current) async {
+  static Future<LauncherUpdate?> check(String root, String current) async {
     final (manifest, metadata) = await (
       _load(),
       File(p.join(root, 'package.json')).readAsString(),
     ).wait;
     if (manifest == null) throw const FormatException('无法读取更新清单');
     final epoch = jsonDecode(metadata)['updateEpoch'] as int? ?? 0;
-    if (!manifest.newerThan(current, epoch)) return '当前版本 $current，暂无可用更新。';
-    return '发现新版本 ${manifest.version}（当前 $current）\n\n${manifest.notes}\n\n请在发布页下载安装包，运行后可选择覆盖更新或更换目录。';
+    return manifest.newerThan(current, epoch) ? manifest : null;
   }
 }
