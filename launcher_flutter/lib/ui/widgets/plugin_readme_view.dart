@@ -112,6 +112,7 @@ class _PluginReadmeViewState extends State<PluginReadmeView> {
         final theme =
             context.dependOnInheritedWidgetOfExactType<LauncherTheme>();
         final colors = theme?.colors;
+        final tokens = theme?.tokens;
         final base = TextStyle(
             fontFamily: theme?.tokens.fontFamily ?? 'Microsoft YaHei UI',
             fontFamilyFallback: const [
@@ -121,17 +122,30 @@ class _PluginReadmeViewState extends State<PluginReadmeView> {
             ],
             color: colors?.text2);
         final style = MarkdownStyleSheet(
-          p: base.copyWith(fontSize: 12, height: 1.6, color: colors?.text2),
+          p: base.copyWith(
+              fontSize: tokens?.font('body', 12, 'size') ?? 12,
+              height: tokens?.font('body', 1.6, 'lineHeight') ?? 1.6,
+              letterSpacing: tokens?.font('body', 0, 'letterSpacing') ?? 0,
+              color: colors?.text2),
           h1: base.copyWith(
-              fontSize: 24, fontWeight: FontWeight.w600, color: colors?.text),
+              fontSize: tokens?.font('title', 24, 'size') ?? 24,
+              fontWeight: tokens?.fontWeight('title', 600) ?? FontWeight.w600,
+              color: colors?.text),
           h2: base.copyWith(
-              fontSize: 19, fontWeight: FontWeight.w600, color: colors?.text),
+              fontSize: tokens?.font('title', 19, 'size') ?? 19,
+              fontWeight: tokens?.fontWeight('title', 600) ?? FontWeight.w600,
+              color: colors?.text),
           h3: base.copyWith(
-              fontSize: 16, fontWeight: FontWeight.w600, color: colors?.text),
+              fontSize: tokens?.font('title', 16, 'size') ?? 16,
+              fontWeight: tokens?.fontWeight('title', 600) ?? FontWeight.w600,
+              color: colors?.text),
           a: base.copyWith(
               color: colors?.accent, decoration: TextDecoration.underline),
           code: base.copyWith(
-              fontFamily: 'Consolas', fontSize: 12, color: colors?.text),
+              fontFamily: 'Consolas',
+              fontSize: tokens?.font('code', 12, 'size') ?? 12,
+              fontWeight: tokens?.fontWeight('code', 400) ?? FontWeight.w400,
+              color: colors?.text),
           codeblockDecoration: BoxDecoration(
               color: colors?.fieldBg,
               border: Border.all(color: colors?.line ?? Colors.grey),
@@ -141,8 +155,13 @@ class _PluginReadmeViewState extends State<PluginReadmeView> {
           em: base.copyWith(fontStyle: FontStyle.italic),
           listBullet: base.copyWith(color: colors?.text2, fontSize: 12),
           tableHead: base.copyWith(
-              color: colors?.text, fontSize: 12, fontWeight: FontWeight.w600),
-          tableBody: base.copyWith(color: colors?.text2, fontSize: 12),
+              color: colors?.text,
+              fontSize: tokens?.font('table', 12, 'size') ?? 12,
+              fontWeight: tokens?.fontWeight('table', 600) ?? FontWeight.w600),
+          tableBody: base.copyWith(
+              color: colors?.text2,
+              fontSize: tokens?.font('table', 12, 'size') ?? 12,
+              fontWeight: tokens?.fontWeight('table', 400) ?? FontWeight.w400),
           tableBorder: TableBorder.all(color: colors?.line ?? Colors.grey),
           blockSpacing: 10,
           tableCellsPadding:
