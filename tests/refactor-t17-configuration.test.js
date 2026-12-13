@@ -107,11 +107,11 @@ function wiringErrors({ workflow, metadata, plan, projectText, testSource }) {
     const probe = sdkChecks[0].text.match(/-match\s+'([^']+)'/);
     if (!probe || probe[1] !== '^10\\.0\\.') errors.push('the SDK probe must detect the .NET 10 version line');
   }
-  if (dotnetSetup.length !== 1 || !dotnetSetup[0].text.includes("if: steps.sdk.outputs.has10 != 'true'")
+  if (dotnetSetup.length !== 1 || !dotnetSetup[0].text.includes("if: matrix.suite != 'python' && steps.sdk.outputs.has10 != 'true'")
       || !dotnetSetup[0].text.includes("dotnet-version: '10.0.x'"))
     errors.push('conditional .NET 10 SDK installation step is missing or duplicated');
   if (nodeSteps.length !== 1) errors.push('the shared node-tests CI task must be invoked exactly once');
-  if (nodeSteps.length === 1 && !nodeSteps[0].text.includes('if: always()'))
+  if (nodeSteps.length === 1 && !nodeSteps[0].text.includes("if: always() && matrix.suite == 'node'"))
     errors.push('the shared node-tests task must not be silently skipped after a previous CI failure');
   if (sdkChecks.length === 1 && dotnetSetup.length === 1 && nodeSteps.length === 1
       && !(sdkChecks[0].start < dotnetSetup[0].start && dotnetSetup[0].start < nodeSteps[0].start))
@@ -211,7 +211,7 @@ test('CI wiring negative controls reject missing setup, wrong order, missing ent
   const noNodeEntry = removeWorkflowStep(workflow, step => step.text.includes('--task node-tests '));
   assert.ok(inspect(noNodeEntry).some(error => error.includes('shared-task discovery/order')));
   const silentlySkippedNode = workflow.replace(
-    '      - name: Node 单元测试（零 npm 依赖，含 Python 桥接回归）\n        if: always()\n',
+    "      - name: Node 单元测试（零 npm 依赖，含 Python 桥接回归）\n        if: always() && matrix.suite == 'node'\n",
     '      - name: Node 单元测试（零 npm 依赖，含 Python 桥接回归）\n');
   assert.ok(inspect(silentlySkippedNode).some(error => error.includes('silently skipped')));
 

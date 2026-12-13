@@ -1,7 +1,0 @@
-{
-  "name": "whale-girl-linux",
-  "version": "0.2.0",
-  "private": true,
-  "description": "鲸鲸 Linux GTK4 桌面控制台与原生微信桥",
-  "license": "AGPL-3.0-only"
-}

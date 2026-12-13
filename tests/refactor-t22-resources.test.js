@@ -81,6 +81,14 @@ for (const role of ['full', 'installer']) test(`${role} checks runtime images/pr
   f.put(f.stage, 'runtime/python/Lib/site-packages/wechatauto/module.py', 'prepared runtime may differ');
   assert.equal(verifyTree(f.stage, { role, catalogRoot: f.catalog }).checked, 28);
   if (role === 'installer') {
+    const data = path.join(f.stage, 'data');
+    fs.mkdirSync(data);
+    assert.throws(() => verifyTree(f.stage, { role, catalogRoot: f.catalog }), /禁止发行内容：data/);
+    const installed = () => verifyTree(f.stage, { role, catalogRoot: f.catalog, payload: true });
+    assert.doesNotThrow(installed);
+    f.put(f.stage, 'data/.private', 'fixture');
+    assert.throws(installed, /禁止发行内容：data/);
+    fs.unlinkSync(path.join(data, '.private'));
     fs.unlinkSync(path.join(f.stage, 'runtime/.built'));
     assert.equal(verifyTree(f.stage, { role, catalogRoot: f.catalog, payload: true }).metadataChecked, 1);
     assert.throws(() => verifyTree(f.stage, { role, catalogRoot: f.catalog }), /\.built/);

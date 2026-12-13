@@ -1,9 +1,0 @@
-[Desktop Entry]
-Name=鲸鲸
-Comment=鲸鲸 Linux 控制台
-Exec=whale-girl
-Icon=whale-girl
-Terminal=false
-Type=Application
-Categories=Utility;Chat;
-StartupNotify=true

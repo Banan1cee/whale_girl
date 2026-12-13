@@ -471,7 +471,7 @@ test('新版 exe 都在仓库里', () => {
   }
 });
 
-test('图标接好了：csproj 的 exe 图标 + 窗口图标 + 安装包图标', () => {
+test('图标接好了：Flutter 启动器与安装包图标', () => {
   const csproj = readLauncher('WhaleLauncher.csproj');
   assert.match(csproj, /<ApplicationIcon>Assets\\app\.ico<\/ApplicationIcon>/, 'csproj 没有 ApplicationIcon');
   assert.match(csproj, /<Resource Include="Assets\\app\.ico"\s*\/>/, 'app.ico 没当 WPF 资源，窗口 Icon 会找不到');
@@ -486,7 +486,15 @@ test('图标接好了：csproj 的 exe 图标 + 窗口图标 + 安装包图标',
   assert.ok(fs.statSync(ico).size > 20000, 'app.ico 太小，多半只有单尺寸');
 
   const iss = read('installer/whale.iss');
-  assert.match(iss, /SetupIconFile=\{#SrcDir\}\\launcher\\Assets\\app\.ico/, '安装包没有 SetupIconFile');
+  const flutterIco = path.join(root, 'launcher_flutter', 'windows', 'runner', 'resources', 'app_icon.ico');
+  assert.ok(fs.existsSync(flutterIco), '缺少 launcher_flutter/windows/runner/resources/app_icon.ico');
+  const flutterHead = fs.readFileSync(flutterIco).subarray(0, 4);
+  assert.deepEqual([...flutterHead], [0x00, 0x00, 0x01, 0x00], 'Flutter app_icon.ico 不是 ICO 文件');
+  assert.match(
+    iss,
+    /SetupIconFile=\{#SrcDir\}\\launcher_flutter\\windows\\runner\\resources\\app_icon\.ico/,
+    '安装包没有使用 Flutter 启动器图标',
+  );
 });
 
 test('启动按钮自动检查/转换旧记忆，失败即时可见且 durable 收据后才删 runner', () => {

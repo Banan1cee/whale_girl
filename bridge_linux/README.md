@@ -31,7 +31,7 @@
 - daemon 默认 `WHALE_LINUX_BRIDGE_SEND=0`，不会自动点击发送。只有显式设为 `1`
   且 AT-SPI 结构、标题、草稿、前台窗口和缩放坐标全部通过时才进入发送。
 - AT-SPI 消息项没有可靠的发送者/方向元数据时只做诊断 baseline，不自动回帖。
-- 未生成 `linux/bridge-certification.json` 时，内核状态接口和 Linux 控制台都显示“未认证”，Stable 发布会被阻断。
+- 未生成 `linux/bridge-certification.json` 时，内核状态接口显示“未认证”；Linux 图形启动器已移除，桥接仅保留源码、命令行自检和状态集成。
 
 ## 本地自检
 

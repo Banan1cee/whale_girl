@@ -1,0 +1,188 @@
+import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
+import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
+
+void main() {
+  test('final contrast checks inherited text against custom dialog surface',
+      () {
+    final package = LauncherThemePackage.parse(utf8.encode(jsonEncode({
+      'schema': 1,
+      'id': 'dialog-only',
+      'name': 'Dialog',
+      'dialog': {'surface': '#FFFFFF'}
+    })));
+    expect(() => validateThemeAgainstPalette(package),
+        throwsA(isA<LauncherThemeException>()));
+  });
+  test('executable theme persistence keeps background and UI resources',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('theme-runtime-');
+    try {
+      final package = LauncherThemePackage.parse(
+        utf8.encode(jsonEncode(<String, dynamic>{
+          'schema': 1,
+          'id': 'runtime-theme',
+          'name': 'Runtime',
+          'colors': <String, dynamic>{'accent': '#39D98A'},
+          'background': <String, dynamic>{
+            'image': 'background.png',
+            'fit': 'contain',
+            'blur': 5,
+            'opacity': 0.7,
+          },
+          'ui': <String, dynamic>{
+            'surfaces': <Object>[
+              <String, dynamic>{
+                'page': 'status',
+                'engine': 'widget',
+                'entry': 'ui/page.json',
+              },
+            ],
+          },
+        })),
+        allowExecutable: true,
+      );
+      final store = LauncherThemeStore(directory.path);
+      await store.save(package, pluginId: package.id);
+      final reopened = LauncherThemeStore(directory.path).loadSelection()!;
+      expect(reopened.package.backgroundImage, 'background.png');
+      expect(reopened.package.backgroundFit, 'contain');
+      expect(reopened.package.backgroundBlur, 5);
+      expect(reopened.package.backgroundOpacity, 0.7);
+      expect(reopened.package.runtime, package.runtime);
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  });
+  test('restart rejects a theme selection owned by another plugin', () async {
+    final directory = await Directory.systemTemp.createTemp('theme-owner-');
+    try {
+      final store = LauncherThemeStore(directory.path);
+      final theme = {
+        'schema': 1,
+        'id': 'actual-theme',
+        'name': 'Test',
+        'colors': {'accent': '#86ADFF'}
+      };
+      final file = File(store.path);
+      await file.writeAsString(
+          jsonEncode({'pluginId': 'other-theme', 'theme': theme}));
+      expect(store.loadSelection(), isNull);
+      await file.writeAsString(
+          jsonEncode({'pluginId': 'actual-theme', 'theme': theme}));
+      expect(store.loadSelection()?.pluginId, 'actual-theme');
+      final package = store.loadSelection()!.package;
+      await expectLater(store.save(package, pluginId: 'other-theme'),
+          throwsA(isA<LauncherThemeException>()));
+      expect(store.loadSelection()?.pluginId, 'actual-theme');
+      await store.save(package, pluginId: 'actual-theme');
+      final reopened = LauncherThemeStore(directory.path);
+      expect(reopened.loadSelection()?.package.visualDigest(),
+          package.visualDigest());
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  });
+  test('parses a compatible level-0 theme package', () {
+    final bytes = Uint8List.fromList(
+      utf8.encode(
+        jsonEncode(<String, dynamic>{
+          'schema': 1,
+          'id': 'night-glass',
+          'name': '夜玻璃',
+          'author': 'test',
+          'version': '1.2.0',
+          'colors': <String, dynamic>{
+            'accent': '#86ADFF',
+            'background': '#080C12',
+            'surface': '#0F151E',
+            'text': '#F4F7FA',
+            'muted': '#98A6B8',
+            'border': '#243140',
+            'field': '#141C27',
+          },
+          'font': <String, dynamic>{
+            'family': 'Microsoft YaHei UI',
+            'scale': 1.05,
+          },
+          'metrics': <String, dynamic>{
+            'corner': 16,
+            'spacing': 1.03,
+          },
+          'dialog': <String, dynamic>{
+            'surface': '#131B26',
+            'border': '#243140',
+            'corner': 14,
+          },
+        }),
+      ),
+    );
+
+    final package = LauncherThemePackage.parse(bytes);
+    expect(package.id, 'night-glass');
+    expect(package.name, '夜玻璃');
+    expect(package.colors['accent'], const Color(0xFF86ADFF));
+    expect(package.fontFamily, 'Microsoft YaHei UI');
+    expect(package.fontScale, 1.05);
+    expect(package.corner, 16);
+    expect(package.spacing, 1.03);
+    expect(package.dialogCorner, 14);
+
+    final tokens = LauncherChromeTokens.fromPackage(package);
+    expect(tokens.radius(LauncherTokens.radiusCard), 16);
+    expect(tokens.dialogCornerBase, 14);
+
+    final base = LauncherColors.dark();
+    final applied = applyThemePackage(base, package);
+    expect(applied.accent, package.colors['accent']);
+    expect(applied.ok, base.ok);
+    expect(applied.warn, base.warn);
+    expect(applied.bad, base.bad);
+  });
+
+  test('rejects unknown theme fields', () {
+    final bytes = Uint8List.fromList(
+      utf8.encode(
+        jsonEncode(<String, dynamic>{
+          'schema': 1,
+          'id': 'bad-theme',
+          'name': 'Bad',
+          'colors': <String, dynamic>{'accent': '#FFFFFF'},
+          'dangerous': true,
+        }),
+      ),
+    );
+
+    expect(
+      () => LauncherThemePackage.parse(bytes),
+      throwsA(isA<LauncherThemeException>()),
+    );
+  });
+
+  test('rejects final palettes that fail contrast', () {
+    expect(
+      () => LauncherThemePackage.parse(
+        Uint8List.fromList(
+          utf8.encode(
+            jsonEncode(<String, dynamic>{
+              'schema': 1,
+              'id': 'low-contrast',
+              'name': 'Low',
+              'colors': <String, dynamic>{
+                'background': '#EEEEEE',
+                'surface': '#FFFFFF',
+                'text': '#DDDDDD',
+              },
+            }),
+          ),
+        ),
+      ),
+      throwsA(isA<LauncherThemeException>()),
+    );
+  });
+}

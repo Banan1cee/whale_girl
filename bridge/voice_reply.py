@@ -4,6 +4,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import time
 import uuid
 import threading
@@ -137,7 +138,8 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
             if isinstance(turn, dict) and isinstance(turn.get('instructions'), str):
                 job['Instructions'] = turn['instructions'][:8000]
             json.dump(job, f, ensure_ascii=False)
-        process = subprocess.Popen([os.path.join(root, "WhaleLauncher.exe"), "--voice-reply-job", path],
+        worker = os.path.join(root, "bridge", "voice_worker.py")
+        process = subprocess.Popen([sys.executable, "-u", worker, path],
                                    cwd=root, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         limit = synth_timeout(settings(root))
         deadline = time.monotonic() + limit

@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { resolveRuntimePaths } = require('./platform');
 const { readJson } = require('./jsonFile');
+const { replaceFileAtomicSync } = require('./atomicFile');
 
 /**
  * 模型服务预设。needsKey 表示必须填 API Key；本地地址（localhost/内网）会自动免 Key。
@@ -28,12 +29,12 @@ const PROVIDERS = {
     visionModels: ['deepseek-flash'],
   },
   zhipu: {
-    label: '智谱 GLM（含免费文本 / 免费视觉）',
+    label: '智谱 GLM（免费文本 glm-4.7-flash / 免费视觉 glm-4.6v-flash）',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     model: 'glm-4.7-flash',
     needsKey: true,
-    hint: 'bigmodel.cn 注册拿 Key。默认免费文本 glm-4.7-flash，旗舰 glm-5.3（只收文本）；免费视觉 glm-4.6v-flash，原生多模态的 glm-5.3-flash 也能当聊天模型',
-    models: ['glm-4.7-flash', 'glm-5.3', 'glm-4.7', 'glm-4.5-air', 'glm-4.6v-flash', 'glm-5.3-flash'],
+    hint: 'bigmodel.cn 注册拿 Key。新款 GLM-5.4；免费文本 glm-4.7-flash / glm-4.5-flash，免费视觉 glm-4.6v-flash / glm-4.1v-thinking-flash。免费额度以平台当前规则为准。',
+    models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-4.7-flash', 'glm-4.5-flash', 'glm-4.7', 'glm-4.5-air', 'glm-4.6v-flash', 'glm-4.1v-thinking-flash'],
     // 这些模型本身就能收图片：选中它们当聊天模型时，看图模型自动同步成同一个，
     // 不用再手动去「看图」里改一遍（启动器会显示当前跟随的是哪个）。
     // glm-4.6v-flash 是免费视觉；glm-5.3-flash 是 GLM-5 系列首个原生多模态模型。
@@ -44,7 +45,7 @@ const PROVIDERS = {
     baseUrl: 'https://api.siliconflow.cn/v1',
     model: 'deepseek-ai/DeepSeek-V4.1-Flash',
     needsKey: true,
-    hint: '注册送额度，模型名里带斜杠；例如 deepseek-ai/DeepSeek-V4.1-Flash',
+    hint: '注册赠送额度；可用免费模型和额度随账号、地域及平台策略变化，以 SiliconFlow 模型广场标注为准。模型名里带斜杠，例如 deepseek-ai/DeepSeek-V4.1-Flash。',
     models: [
       'deepseek-ai/DeepSeek-V4.1-Flash',
       'deepseek-ai/DeepSeek-V4-Pro',
@@ -61,10 +62,10 @@ const PROVIDERS = {
     // 默认用免费额度最稳的 flash 档；plus / max 作为能力升级项。
     model: 'qwen3.8-flash',
     needsKey: true,
-    hint: '阿里云百炼开通后拿 Key（sk- 开头）。qwen3.7 / qwen3.8 支持官方搜索；qwen4.0 系列可在模型框直接填写。语音转写使用专用 qwen3-asr-flash。报 429 请检查额度和限流',
-    models: ['qwen3.8-flash', 'qwen3.7-flash', 'qwen3.7-plus', 'qwen3.8-max'],
+    hint: '阿里云百炼开通后拿 Key（sk- 开头）。新款 qwen4-max；低成本/免费试用额度以百炼控制台当前账号为准，常用低成本模型 qwen3.8-flash。语音转写使用专用 qwen3-asr-flash。报 429 请检查额度和限流。',
+    models: ['qwen4-max', 'qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3.7-flash'],
     // 百炼当前图文模型均走多模态能力，不能把 Flash 系列误标为仅文本。
-    visionModels: ['qwen3.8-flash', 'qwen3.7-flash', 'qwen3.7-plus', 'qwen3.8-max'],
+    visionModels: ['qwen4-max', 'qwen3.8-flash', 'qwen3.7-flash', 'qwen3.7-plus', 'qwen3.8-max'],
   },
   doubao: {
     label: '豆包 Doubao（火山方舟）',
@@ -598,9 +599,7 @@ function saveSettings(cfg, patch) {
   // settings.json 存所有服务商 Key；直接 writeFileSync 中途崩溃会留下半截
   // JSON，loadSettings 静默回落 {}，表现为所有 Key 突然消失。
   const file = cfg.paths.settingsFile;
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  replaceFileAtomicSync(file, JSON.stringify(next, null, 2), 'utf8');
   return next;
 }
 

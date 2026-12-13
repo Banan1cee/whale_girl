@@ -76,7 +76,7 @@ function Fail($msg) { Write-Host "  [x] $msg" -ForegroundColor Red; exit 1 }
 function Get-File($url, $out) {
   if ((Test-Path $out) -and ((Get-Item $out).Length -gt 0)) { Info "已存在，跳过下载：$(Split-Path -Leaf $out)"; return }
   Info "下载 $url"
-  & curl.exe -L --fail --retry 3 --retry-delay 2 -o $out $url
+  & curl.exe -L --fail --silent --show-error --retry 3 --retry-delay 2 -o $out $url
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path $out)) { Fail "下载失败：$url" }
 }
 

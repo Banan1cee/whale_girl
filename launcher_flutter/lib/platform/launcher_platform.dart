@@ -1,0 +1,276 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'host_control.dart';
+
+class LauncherProcessInfo {
+  LauncherProcessInfo({required this.process, required this.label}) {
+    process.exitCode.then((value) => exitCode = value);
+  }
+
+  final Process process;
+  final String label;
+  final List<String> logLines = <String>[];
+  bool stopping = false;
+  int? exitCode;
+}
+
+class LauncherPlatform {
+  LauncherPlatform(this.rootDirectory);
+
+  final String rootDirectory;
+  late final HostControl hostControl = HostControl(rootDirectory);
+
+  bool get isWindows => Platform.isWindows;
+  bool get isLinux => Platform.isLinux;
+  bool get isMacOS => Platform.isMacOS;
+
+  String get dataDirectory => p.join(rootDirectory, 'data');
+  String get uiConfigPath => p.join(dataDirectory, 'launcher-ui.json');
+  String get logPath => p.join(dataDirectory, 'launcher.log');
+
+  bool get bridgeSupported => isWindows || isLinux;
+  String get bridgeEntry => isWindows
+      ? p.join(rootDirectory, 'bridge', '__main__.py')
+      : p.join(rootDirectory, 'bridge_linux', '__main__.py');
+
+  String get bridgeRuntime {
+    if (isWindows) {
+      return p.join(rootDirectory, 'runtime', 'python', 'python.exe');
+    }
+    return 'python3';
+  }
+
+  String get nodeRuntime {
+    final bundled =
+        p.join(rootDirectory, 'runtime', isWindows ? 'node.exe' : 'node');
+    return File(bundled).existsSync() ? bundled : 'node';
+  }
+
+  bool get kernelAvailable =>
+      File(p.join(rootDirectory, 'server.js')).existsSync();
+
+  Future<void> _localTail = Future<void>.value();
+  Map<String, dynamic>? _localSnapshot;
+  DateTime _localSnapshotAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Future<Map<String, dynamic>?> localConfiguration(String path,
+      [Object? body]) {
+    final result = _localTail.then((_) => _runLocalConfiguration(path, body));
+    _localTail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<Map<String, dynamic>?> _runLocalConfiguration(
+      String path, Object? body) async {
+    const reads = {
+      '/api/config',
+      '/api/settings',
+      '/api/persona',
+      '/api/persona/presets',
+      '/api/features',
+      '/api/reminders',
+      '/api/diary',
+      '/api/moments/settings',
+      '/api/moments/publish-settings',
+      '/api/stickers/status'
+    };
+    const writes = {
+      '/api/config',
+      '/api/config/reset',
+      '/api/config/clear-secrets',
+      '/api/settings',
+      '/api/persona',
+      '/api/persona/preset/save',
+      '/api/persona/preset/delete',
+      '/api/persona/preset/rename',
+      '/api/persona/preset/reset-market',
+      '/api/persona/export',
+      '/api/persona/preset',
+      '/api/features',
+      '/api/moments/settings',
+      '/api/moments/publish-settings'
+    };
+    if (!(body == null ? reads : writes).contains(path)) return null;
+    if (body == null && path != '/api/stickers/status') {
+      final cached = _localSnapshot;
+      if (cached != null &&
+          DateTime.now().difference(_localSnapshotAt) <
+              const Duration(seconds: 10)) {
+        return cached[path] is Map<String, dynamic>
+            ? Map<String, dynamic>.from(cached[path] as Map<String, dynamic>)
+            : null;
+      }
+    }
+    final process = await Process.start(
+        nodeRuntime,
+        [
+          path == '/api/stickers/status'
+              ? 'launcher_flutter/scripts/local-stickers.cjs'
+              : 'src/services/launcherSnapshot.js',
+          if (body != null) '--save'
+        ],
+        workingDirectory: rootDirectory);
+    final output = process.stdout.transform(utf8.decoder).join();
+    final errors = process.stderr.transform(utf8.decoder).join();
+    if (body != null) {
+      process.stdin.write(jsonEncode({'path': path, 'body': body}));
+    }
+    await process.stdin.close();
+    final code = await process.exitCode.timeout(const Duration(seconds: 10),
+        onTimeout: () {
+      process.kill();
+      throw TimeoutException('读取本地配置超时');
+    });
+    if (code != 0) {
+      await errors;
+      throw StateError('本地配置读取失败，请检查 JSON 格式、Node 运行时及目录权限。');
+    }
+    await errors;
+    final data = jsonDecode(await output) as Map<String, dynamic>;
+    if (body != null && data['ok'] == true) {
+      _localSnapshot = null;
+    } else if (body == null && path != '/api/stickers/status') {
+      _localSnapshot = data;
+      _localSnapshotAt = DateTime.now();
+    }
+    return body != null || path == '/api/stickers/status'
+        ? data
+        : data[path] as Map<String, dynamic>?;
+  }
+
+  Future<LauncherProcessInfo> startKernel() async {
+    if (!kernelAvailable) {
+      throw StateError('安装目录缺少 server.js，请使用完整启动器目录。');
+    }
+    final process = await Process.start(
+      nodeRuntime,
+      const <String>['server.js', '--no-browser'],
+      workingDirectory: rootDirectory,
+      runInShell: false,
+    );
+    final info = LauncherProcessInfo(process: process, label: '内核');
+    _pipe(process.stdout, info, 'I');
+    _pipe(process.stderr, info, 'E');
+    return info;
+  }
+
+  Future<Map<String, dynamic>> runAutoMemoryUpgrade() async {
+    final script = p.join(rootDirectory, 'scripts', 'migrate-memory.js');
+    if (!File(script).existsSync()) {
+      throw StateError('安装目录缺少记忆转换工具，请重新安装完整版本。');
+    }
+    final process = await Process.start(
+      nodeRuntime,
+      <String>[
+        script,
+        '--auto-upgrade',
+        '--json',
+        '--data',
+        dataDirectory,
+      ],
+      workingDirectory: rootDirectory,
+      runInShell: false,
+    );
+    final output = process.stdout.transform(utf8.decoder).join();
+    final errors = process.stderr.transform(utf8.decoder).join();
+    final code = await process.exitCode.timeout(
+      const Duration(minutes: 10),
+      onTimeout: () {
+        process.kill();
+        throw TimeoutException('记忆转换超过 10 分钟，已终止，请检查备份后重试。');
+      },
+    );
+    final stderrText = await errors;
+    if (code != 0) {
+      throw StateError(
+        stderrText.trim().isEmpty
+            ? '记忆转换工具失败，请检查数据目录权限和备份。'
+            : '记忆转换工具失败：${stderrText.trim()}',
+      );
+    }
+    final raw = (await output).trim();
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('记忆转换工具返回无效结果。');
+    }
+    return decoded;
+  }
+
+  Future<LauncherProcessInfo> startBridge() async {
+    if (isMacOS) {
+      throw StateError('macOS 暂无成熟的微信桥接实现，未伪造可用状态。');
+    }
+    if (!File(bridgeEntry).existsSync()) {
+      throw StateError(
+          '安装目录缺少 ${isWindows ? 'bridge' : 'bridge_linux'}，桥接无法启动。');
+    }
+    final process = await Process.start(
+      bridgeRuntime,
+      <String>['-u', bridgeEntry],
+      environment: const {'PYTHONIOENCODING': 'utf-8', 'PYTHONUTF8': '1'},
+      workingDirectory: rootDirectory,
+      runInShell: false,
+    );
+    final info = LauncherProcessInfo(process: process, label: '桥接');
+    _pipe(process.stdout, info, 'B');
+    _pipe(process.stderr, info, 'E');
+    return info;
+  }
+
+  void _pipe(Stream<List<int>> stream, LauncherProcessInfo info, String level) {
+    stream
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .listen((line) {
+      final stamp = DateTime.now().toIso8601String().substring(11, 19);
+      info.logLines.add('$stamp  $level  $line');
+      if (info.logLines.length > 2000) info.logLines.removeAt(0);
+    });
+  }
+
+  Future<void> openPath(String path) async {
+    if (isWindows) {
+      await Process.start('explorer.exe', <String>[path],
+          mode: ProcessStartMode.detached);
+    } else if (isMacOS) {
+      await Process.start('open', <String>[path],
+          mode: ProcessStartMode.detached);
+    } else {
+      await Process.start('xdg-open', <String>[path],
+          mode: ProcessStartMode.detached);
+    }
+  }
+
+  static Future<String> findRoot({String? start}) async {
+    final candidates = <String>{
+      if (start != null) start,
+      if (!Platform.environment.containsKey('FLUTTER_TEST'))
+        p.dirname(Platform.resolvedExecutable),
+      Directory.current.path,
+    };
+    for (final candidate in candidates) {
+      var current = Directory(p.normalize(candidate));
+      for (var depth = 0; depth < 10; depth++) {
+        final server = File(p.join(current.path, 'server.js')).existsSync();
+        final installed =
+            File(p.join(current.path, '.whale-installed.json')).existsSync();
+        final checkout = Directory(p.join(current.path, 'launcher'))
+                .existsSync() ||
+            Directory(p.join(current.path, 'launcher_flutter')).existsSync();
+        if (server && (installed || checkout)) {
+          return current.path;
+        }
+        if (File(p.join(current.path, 'data', 'launcher-ui.json'))
+            .existsSync()) {
+          return current.path;
+        }
+        final parent = current.parent;
+        if (parent.path == current.path) break;
+        current = parent;
+      }
+    }
+    return p.normalize(start ?? Directory.current.path);
+  }
+}

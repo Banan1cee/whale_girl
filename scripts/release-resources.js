@@ -58,7 +58,16 @@ function verifyTree(root, { role, catalogRoot, payload = false } = {}) {
   const plan = resourcePlan(catalogRoot || root, role), errors = [];
   const metadata = plan.metadata.filter((item) => !(payload && item.stageOnly));
   // installer输入是源码+已准备runtime；vendor不在Inno文件列表，.built也不安装。
-  for (const relative of plan.forbiddenRoots) if (!(role === 'installer' && !payload && relative === 'vendor') && fs.existsSync(path.join(root, relative))) errors.push('禁止发行内容：' + relative);
+  for (const relative of plan.forbiddenRoots) {
+    if (role === 'installer' && !payload && relative === 'vendor') continue;
+    const target = path.join(root, relative);
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!stat) continue;
+    // Inno 创建可写空目录，发行包仍不得携带用户数据。
+    if (role === 'installer' && payload && relative === 'data' &&
+        stat.isDirectory() && fs.readdirSync(target).length === 0) continue;
+    errors.push('禁止发行内容：' + relative);
+  }
   for (const item of [...plan.files, ...metadata]) {
     try {
       const bytes = fs.readFileSync(safePath(root, item.path));

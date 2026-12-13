@@ -18,7 +18,7 @@ const path = require('node:path');
 
 const SKIP_DIRS = new Set([
   'node_modules', '.git', 'data', 'runtime', 'backup', '__pycache__',
-  'wechatauto_db', 'wechatauto_logs',
+  'wechatauto_db', 'wechatauto_logs', '.dart_tool',
 ]);
 // 构建缓存与审查产物：launcher/obj 里的 FileListAbsolute.txt 本来就记本机路径，
 // 不跳过会把「刚编译完」误报成泄露。这里只跳中间产物，launcher/publish 的成品要扫。
@@ -30,6 +30,9 @@ const SKIP_PREFIX = [
   'tests/legacy-wasm-mapper/bin/', 'tests/legacy-wasm-mapper/obj/',
   'tests/plugin-market/bin/', 'tests/plugin-market/obj/',
   'tests/voice-send/bin/', 'tests/voice-send/obj/',
+  'launcher_flutter/build/',
+  'launcher_flutter/platform/windows/voice_host/bin/',
+  'launcher_flutter/platform/windows/voice_host/obj/',
   '.venv/', 'venv/',
 ];
 const SKIP_FILES = /(^|\/)(config\.json|settings\.json|.*\.log|.*\.bak.*|.*\.zip)$/;
@@ -174,7 +177,8 @@ function walk(root, result, dir = root) {
         continue;
       }
       // 中间产物整棵跳过：artifacts/ 下常有正在删的临时目录，walk 进去会 EPERM
-      if (SKIP_PREFIX.some((p) => (rel + '/').startsWith(p))) {
+      if (SKIP_PREFIX.some((p) => (rel + '/').startsWith(p)) ||
+          /^tests\/launcher\/[^/]+\/(bin|obj)\/$/.test(rel + '/')) {
         result.skipped.push({ file: rel, reason: 'excluded-prefix' });
         continue;
       }
@@ -204,7 +208,9 @@ function scan(root, { strict = false } = {}) {
   for (const rel of walk(root, result)) {
     const full = path.join(root, rel);
     const norm = rel.split(path.sep).join('/');
-    if (SKIP_PREFIX.some((p) => norm.startsWith(p))) {
+    if (SKIP_PREFIX.some((p) => norm.startsWith(p)) ||
+        /^tests\/launcher\/[^/]+\/(bin|obj)\//.test(norm) ||
+        /^launcher_flutter\/platform\/windows\/voice_host\/(bin|obj)\//.test(norm)) {
       result.skipped.push({ file: rel, reason: 'excluded-prefix' });
       continue;
     }

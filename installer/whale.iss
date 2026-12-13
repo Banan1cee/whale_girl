@@ -1,14 +1,16 @@
 ; 鲸鲸 4.0 — 安装脚本（Inno Setup 7）
 ;
 ; 设计要点：
-;   1. 装到 %LOCALAPPDATA%\Programs\鲸鲸，**安装过程零 UAC**；
-;   2. 启动器（WhaleLauncher.exe）默认以当前用户权限运行，和常规启动的微信同级；
+;   1. 新安装默认装到 C:\ProgramData\WhaleGirl，安装器需要管理员权限；
+;   2. 仅 data\ 授予普通用户修改权限，程序文件保持管理员保护；
 ;   3. runtime\wheelhouse 只是构建缓存，不进包（省 117MB）；
 ;   4. 安装目录仅保留运行所需文件，包括内核与离线记忆转换工具；
-;   5. 运行环境全在包里：runtime\node.exe、runtime\python\（CPython 3.12 + 依赖）、
-;      runtime\dotnet\windowsdesktop-runtime-10-win-x64.exe（缺 .NET 10 时由 [Code] 提权装）。
+;   5. 运行环境全在包里：runtime\node.exe、runtime\python\（CPython 3.12 + 依赖）。
+;      语音适配器由包内 Python + WinRT 实现，不再安装 .NET 桌面运行时。
+;      Flutter DLL 放在 EXE 同级，Flutter 资源放在 launcher_runtime\；
+;      用户配置、主题和插件仍只在 data\。
 ;
-; 本文件由 GitHub Actions（.github/workflows/installer.yml）编译，本机不再出安装包。
+; 正式发布由 GitHub Actions（.github/workflows/installer.yml）编译和签名。
 ; 版本号从命令行传入：ISCC.exe --define=AppVersion=4.0.0 installer\whale.iss
 ; 签名由 CI 在编译前后调用 scripts/sign-windows.ps1 完成（见 docs/打包与签名.md）。
 
@@ -24,13 +26,17 @@ AppId={{7C1E2A54-9B3D-4E88-9A21-5D6F0C4B1A77}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=鲸鲸
-DefaultDirName={localappdata}\Programs\WhaleGirl
+DefaultDirName={commonappdata}\WhaleGirl
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 ; 覆盖安装：升级时由 Restart Manager 检测占用，弹窗让用户关掉正在运行的鲸鲸再继续。
 ; RestartApplications 必须 No —— 装完 [Run] 段已经会拉起启动器，让 Inno 再拉一次会开两个。
 UsePreviousAppDir=yes
+DisableDirPage=no
+DisableReadyPage=no
+DisableWelcomePage=yes
+AlwaysShowDirOnReadyPage=yes
 CloseApplications=yes
 RestartApplications=no
 ; 版本资源：CI 里 ISCC --define=AppVersion=4.0.0 打进来，安装包右键属性里能看到，
@@ -43,7 +49,16 @@ VersionInfoDescription={#AppName} 安装程序
 VersionInfoCopyright=Copyright (C) 2026 鲸鲸
 OutputDir=..\artifacts\setup
 OutputBaseFilename=whale-girl-{#AppVersion}-setup
+; 测试构建用分块压缩缩短等待，正式包用大字典提高跨文件压缩率。
+#ifdef FastBuild
+Compression=lzma2/fast
+LZMANumBlockThreads=4
+LZMABlockSize=16384
+#else
 Compression=lzma2/ultra64
+LZMADictionarySize=196608
+LZMANumFastBytes=128
+#endif
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
@@ -51,20 +66,103 @@ ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
 ; 安装包自己的图标：编译期读，不进包（所以 launcher 源码不进包也不影响）
-SetupIconFile={#SrcDir}\launcher\Assets\app.ico
+SetupIconFile={#SrcDir}\launcher_flutter\windows\runner\resources\app_icon.ico
 SetupLogging=yes
 
 [Languages]
 Name: "chinese"; MessagesFile: "compiler:Default.isl"
 
+[LangOptions]
+LanguageName=简体中文
+LanguageID=$0804
+DialogFontName=Microsoft YaHei UI
+WelcomeFontName=Microsoft YaHei UI
+
+[Messages]
+SetupAppTitle=安装程序
+SetupWindowTitle=%1 安装向导
+ButtonBack=上一步(&B)
+ButtonNext=下一步(&N)
+ButtonInstall=安装(&I)
+ButtonCancel=取消
+ButtonFinish=完成(&F)
+ButtonBrowse=浏览(&B)…
+ButtonWizardBrowse=浏览(&R)…
+ButtonNewFolder=新建文件夹(&M)
+ButtonOK=确定
+ButtonYes=是(&Y)
+ButtonNo=否(&N)
+ConfirmTitle=确认
+ExitSetupTitle=退出安装
+ExitSetupMessage=安装尚未完成。现在退出将取消本次安装。%n%n确定要退出吗？
+WizardSelectDir=选择安装位置
+SelectDirDesc=请选择鲸鲸的安装文件夹。
+SelectDirLabel3=安装目录
+SelectDirBrowseLabel=点击“浏览”更换位置，或直接输入完整路径。请为鲸鲸使用单独的文件夹。
+BrowseDialogTitle=选择安装文件夹
+BrowseDialogLabel=请选择文件夹，然后点击“确定”。
+NewFolderName=新建文件夹
+DiskSpaceGBLabel=安装至少需要 [gb] GB 可用空间。
+DiskSpaceMBLabel=安装至少需要 [mb] MB 可用空间。
+DirExistsTitle=文件夹已存在
+DirExists=文件夹已存在：%n%n%1%n%n要安装到此文件夹吗？
+DirDoesntExistTitle=新建文件夹
+DirDoesntExist=文件夹不存在：%n%n%1%n%n要创建此文件夹吗？
+InvalidDrive=所选驱动器不存在或无法访问，请选择其他位置。
+InvalidDirName=文件夹名称无效，请重新输入。
+DirNameTooLong=路径过长，请选择较短的安装路径。
+WizardSelectTasks=安装选项
+SelectTasksDesc=选择需要的快捷方式。
+SelectTasksLabel2=安装程序会在开始菜单中添加鲸鲸。你还可以选择以下选项。
+WizardReady=确认安装
+ReadyLabel1=即将安装 [name/ver]。
+ReadyLabel2a=确认安装位置和选项后点击“安装”。如需修改，请点击“上一步”。
+ReadyLabel2b=点击“安装”开始安装。
+ReadyMemoDir=安装位置
+ReadyMemoGroup=开始菜单
+ReadyMemoTasks=安装选项
+WizardPreparing=正在准备安装
+PreparingDesc=正在检查安装环境。
+WizardInstalling=正在安装鲸鲸
+InstallingLabel=正在将程序和运行环境安装到你的电脑，请稍候。
+StatusClosingApplications=正在关闭应用…
+StatusCreateDirs=正在创建文件夹…
+StatusExtractFiles=正在解压文件…
+StatusCreateIcons=正在创建快捷方式…
+StatusCreateRegistryEntries=正在保存安装信息…
+StatusSavingUninstall=正在保存卸载信息…
+StatusRunProgram=正在完成安装…
+StatusRollback=正在撤销更改…
+FinishedHeadingLabel=鲸鲸安装完成
+FinishedLabel=现在可以从开始菜单启动鲸鲸。下方的可选工具可按需安装。
+FinishedLabelNoIcons=鲸鲸已安装。点击“完成”退出安装向导。
+ClickFinish=点击“完成”退出安装向导。
+UninstallAppTitle=卸载
+UninstallAppFullTitle=卸载 %1
+ConfirmUninstall=确定要卸载 %1 吗？个人数据是否保留将在下一步询问。
+WizardUninstalling=正在卸载
+UninstallStatusLabel=正在卸载 %1，请稍候。
+UninstalledAll=%1 已卸载。
+
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
-Name: "phoneconsole"; Description: "预装手机远程控制"; GroupDescription: "附加任务："
-Name: "phoneconsole\tailscale"; Description: "从官网下载并安装 Tailscale（需要联网）"
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"; Flags: checkedonce
+
+[Dirs]
+; ProgramData 的安装目录由管理员保护；只有用户数据目录需要运行期写入。
+Name: "{app}\data"; Permissions: users-modify
 
 ; 覆盖安装前先清掉「只有旧版本才有」的东西。Inno 在装文件之前统一处理这一段。
 ; 绝不能在这里放用户数据或运行期库：删不掉（进程占用）会让整次安装失败。
 [InstallDelete]
+; Flutter 测试包曾把引擎资源写进 data\，与用户数据混放。只清这三个已确认的运行时文件，
+; 不得整目录删除 data\。
+Type: filesandordirs; Name: "{app}\data\flutter_assets"
+Type: files; Name: "{app}\data\icudtl.dat"
+Type: files; Name: "{app}\data\app.so"
+; 启动器运行时由安装包完整提供，覆盖升级时清掉旧的 Flutter 资源和语音适配器。
+Type: filesandordirs; Name: "{app}\launcher_runtime"
+; 旧版为 WPF/语音适配器安装过 .NET 10；Flutter 依赖已移除，升级时一并清掉。
+Type: filesandordirs; Name: "{app}\runtime\dotnet"
 ; 4.0.1 及更早：资源和人格放在 personas\ 与 resources\，4.0 起搬到 assets\。
 ; 整目录删 —— 这两个目录完全由安装包提供，聊天记忆与配置不在其中。
 Type: filesandordirs; Name: "{app}\personas"
@@ -75,7 +173,7 @@ Type: files; Name: "{app}\src\adapters\bilibili.js"
 ; 虚拟声卡安装包从 runtime\vb-cable 挪到安装目录根部
 Type: filesandordirs; Name: "{app}\runtime\vb-cable"
 ; 旧测试版把 Key 放在独立的第 3 步，新版在第 2 步显示 Key。
-Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"; Tasks: phoneconsole
+Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"
 
 ; 注意：这里绝不能写 *.zip。CPython embeddable 的标准库就是
 ; runtime\python\python312.zip，排掉它用户装完 python 直接报
@@ -85,8 +183,14 @@ Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"; Tasks: p
 ; Inno 的通配符会跨路径分隔符匹配，按目录名写的通配符会把 site-packages 里
 ; comtypes\tools、pywin\tools 这类**任意层级**的 tools 目录整片吃掉
 ; （4.0 的 CI 烟测就是这么发现 comtypes.tools 缺文件的）。
-Source: "..\launcher\publish\WhaleLauncher.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\server.js"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\launcher_flutter\build\windows\x64\runner\Release\WhaleLauncher.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Flutter 引擎和插件 DLL 必须和 EXE 同级，否则 Windows 在进入 wWinMain 前就找不到入口依赖。
+Source: "..\launcher_flutter\build\windows\x64\runner\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
+; Flutter 资源、AOT 库、ICU 数据和语音适配器属于程序运行时，不进入用户 data\。
+Source: "..\launcher_flutter\build\windows\x64\runner\Release\launcher_runtime\*"; DestDir: "{app}\launcher_runtime"; \
+    Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\launcher_flutter\scripts\local-stickers.cjs"; DestDir: "{app}\launcher_flutter\scripts"; Flags: ignoreversion
+Source: "..\server.js"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 ; 诊断页入口会继续调用 uia-diag.py，两个脚本必须一起安装。
 Source: "..\scripts\tools\uia-check.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
 Source: "..\scripts\tools\uia-diag.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
@@ -94,29 +198,28 @@ Source: "..\scripts\migrate-memory.js"; DestDir: "{app}\scripts"; Flags: ignorev
 Source: "..\scripts\migrate\import-4.0.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion
 Source: "..\scripts\migrate\archive.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion
 Source: "..\scripts\migrate\upgrade-maintenance.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion
-Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 Source: "..\config\config.example.json"; DestDir: "{app}\config"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\docs\NOTICE.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}\docs"; DestName: "LICENSE"; Flags: ignoreversion
+Source: "..\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
 Source: "..\bridge\*"; DestDir: "{app}\bridge"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
 Source: "..\assets\personas\*"; DestDir: "{app}\assets\personas"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "persona-fight.json,persona-tieba.json"
       Source: "..\assets\*.txt"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\stickers\*"; DestDir: "{app}\assets\stickers"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\tools\remote-console\1 - 下载或安装 Tailscale.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\2 - 一键打开控制台.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\3 - 一键复制手机访问地址.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\windows-setup.ps1"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\server.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\launcher-control.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\README.md"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\public"; Flags: ignoreversion recursesubdirs createallsubdirs; Tasks: phoneconsole
-Source: "..\scripts\install-tailscale.ps1"; Flags: dontcopy
-; runtime：内置 node.exe + CPython + .NET 运行时安装包；wheelhouse 是构建缓存，不进包
+Source: "..\tools\remote-console\1 - 下载或安装 Tailscale.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\2 - 一键打开控制台.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\3 - 一键复制手机访问地址.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\windows-setup.ps1"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\server.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\launcher-control.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\README.md"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\public"; Flags: ignoreversion recursesubdirs createallsubdirs
+; runtime：内置 node.exe + CPython；wheelhouse 是构建缓存，旧的 dotnet/ 不进包
 ; （它也是 CPython 标准库 python312.zip 所在目录，所以绝不能整体排除 *.zip）
 ; 注意：pythonwin 目录里放着 win32ui.pyd / win32uiole.pyd，wechatauto 截图要用，绝不能整目录排除。
 Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs; \
-    Excludes: "wheelhouse\*,.temp\*,.uv-cache\*,.built,__pycache__\*,vb-cable\*"
+    Excludes: "python\Lib\site-packages\PyWin32.chm,wheelhouse\*,.temp\*,.uv-cache\*,.built,__pycache__\*,vb-cable\*,dotnet\*"
 ; 虚拟声卡安装包放在安装目录根部：用户反馈在 runtime 深处根本找不到。
 ; 官方 Pack45 内文件必须同目录，所以整文件夹搬，不拆散。
 Source: "..\runtime\vb-cable\*"; DestDir: "{app}\VB-CABLE虚拟声卡"; \
@@ -125,11 +228,12 @@ Source: "..\runtime\vb-cable\*"; DestDir: "{app}\VB-CABLE虚拟声卡"; \
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
-Name: "{group}\手机远程控制"; Filename: "{app}\手机远程控制"; Tasks: phoneconsole
+Name: "{group}\手机远程控制"; Filename: "{app}\手机远程控制"
 
 [Run]
-Filename: "{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe"; Description: "安装 VB-CABLE 虚拟声卡（安装包在「VB-CABLE虚拟声卡」文件夹里；VB-Audio Donationware）"; Verb: "runas"; Flags: shellexec postinstall skipifsilent unchecked; Check: FileExists(ExpandConstant('{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe'))
-Filename: "{app}\{#AppExe}"; Description: "启动{#AppName}"; Flags: postinstall skipifsilent runasoriginaluser
+Filename: "{app}\{#AppExe}"; Description: "启动{#AppName}"; Flags: postinstall nowait skipifsilent runasoriginaluser
+Filename: "{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe"; Description: "安装 VB-CABLE 虚拟声卡（语音发送，可选）"; Verb: "runas"; Flags: shellexec postinstall skipifsilent unchecked; Check: FileExists(ExpandConstant('{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe'))
+Filename: "{cmd}"; Parameters: "/c ""{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd"""; Description: "配置 Tailscale（手机远程控制，可选）"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: FileExists(ExpandConstant('{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd'))
 
 [UninstallDelete]
 ; 安装标记只在安装目录存在；卸载时清掉，避免残留目录被误认成安装态。
@@ -141,115 +245,13 @@ Type: filesandordirs; Name: "{app}\bridge"
 Type: filesandordirs; Name: "{app}\examples"
 Type: filesandordirs; Name: "{app}\src"
 Type: filesandordirs; Name: "{app}\assets"
+Type: filesandordirs; Name: "{app}\launcher_runtime"
+Type: filesandordirs; Name: "{app}\docs"
 ; 安装目录内的 data 属于用户数据：卸载时保留，只清运行时垃圾
 Type: filesandordirs; Name: "{app}\data\media-cache"
-; .NET 运行时安装包（约 60MB）在安装目录里留着，用户重装/修复时还能手动再跑；
-; 只有卸载时才清掉它。
-Type: files; Name: "{app}\runtime\dotnet\*.exe"
 ; 用户备份默认保留，重装时仍可恢复。
 
 [Code]
-{ ── .NET 10 桌面运行时：随包安装 ──────────────────────────────────
-  启动器是框架依赖的 .NET 10 WPF 程序。用户机器没有这个运行时，
-  双击只会看到 Windows 的英文报错，所以安装时必须一起装上。
-
-  设计：应用本身仍然 PrivilegesRequired=lowest（零 UAC 安装）；
-  只有「检测到缺运行时」时，才用 ShellExec runas 单独提权跑随包的
-  安装包 —— 已装运行时的用户完全无感，缺的机器只多弹一次 UAC。
-}
-
-const
-  DotnetMajor = '10';
-  DotnetInstallerName = 'windowsdesktop-runtime-10-win-x64.exe';
-
-var
-  TailscaleNeedsRestart: Boolean;
-
-{ 目录名必须是纯版本号（10.0.14）。10.0.14.bak 这类改名残留不算。 }
-function IsRuntimeVersionName(const Name: String): Boolean;
-var
-  I, Dots: Integer;
-begin
-  Result := False;
-  if Length(Name) <= Length(DotnetMajor) + 1 then Exit;
-  if Copy(Name, 1, Length(DotnetMajor) + 1) <> DotnetMajor + '.' then Exit;
-  Dots := 0;
-  for I := Length(DotnetMajor) + 2 to Length(Name) do
-  begin
-    if Name[I] = '.' then
-      Inc(Dots)
-    else if (Name[I] < '0') or (Name[I] > '9') then
-      Exit;
-  end;
-  { 10.0.14：major 之后还剩 "0.14"，恰好一个点 }
-  Result := (Dots = 1);
-end;
-
-function HasRuntimeUnder(const Root: String): Boolean;
-var
-  FindRec: TFindRec;
-begin
-  Result := False;
-  if not FindFirst(Root + '\' + DotnetMajor + '.*', FindRec) then Exit;
-  try
-    repeat
-      if IsRuntimeVersionName(FindRec.Name) then
-      begin
-        Result := True;
-        Exit;
-      end;
-    until not FindNext(FindRec);
-  finally
-    FindClose(FindRec);
-  end;
-end;
-
-function IsDesktopRuntimeInstalled(): Boolean;
-begin
-  { 只认 x64 位置：启动器是 x64 程序，Program Files (x86) 下那份 32 位运行时
-    用不上，算进去会导致“检测通过但启动器还是打不开”。 }
-  Result := HasRuntimeUnder(ExpandConstant('{commonpf}\dotnet\shared\Microsoft.WindowsDesktop.App'));
-end;
-
-function InstallDotnetRuntime(): Boolean;
-var
-  Installer, Params: String;
-  ExitCode: Integer;
-begin
-  Result := False;
-  Installer := ExpandConstant('{app}\runtime\dotnet\' + DotnetInstallerName);
-
-  if not FileExists(Installer) then
-  begin
-    { 用 SuppressibleMsgBox 而不是 MsgBox：MsgBox 不认 /SUPPRESSMSGBOXES，
-      静默安装（/VERYSILENT）会卡在这个对话框上永远不返回。 }
-    SuppressibleMsgBox('安装包里没有找到 .NET 10 运行时安装包，启动器可能打不开。' + #13#10#13#10 +
-           '请手动下载安装：' + #13#10 +
-           'https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe',
-           mbError, MB_OK, IDOK);
-    Exit;
-  end;
-
-  Params := '/install /quiet /norestart';
-
-  { runas = 单独提权；UAC 被取消时返回 False }
-  Log('ShellExec runas: ' + Installer);
-  if not ShellExec('runas', Installer, Params, '', SW_SHOW, ewWaitUntilTerminated, ExitCode) then
-  begin
-    Log('ShellExec 失败（提权被拒或无法启动）');
-    SuppressibleMsgBox('没能启动 .NET 运行时安装（可能取消了 UAC）。' + #13#10#13#10 +
-           '可以手动运行：' + Installer, mbError, MB_OK, IDOK);
-    Exit;
-  end;
-
-  Log('ShellExec 完成，ExitCode=' + IntToStr(ExitCode));
-
-  { 0 = 成功；3010 = 成功但需要重启 }
-  Result := (ExitCode = 0) or (ExitCode = 3010);
-  if not Result then
-    SuppressibleMsgBox('运行时安装返回 ' + IntToStr(ExitCode) + '，可能没装成功。' + #13#10 +
-           '启动器如果打不开，请手动运行：' + Installer, mbInformation, MB_OK, IDOK);
-end;
 
 { ── 升级 / 卸载前关掉正在运行的鲸鲸 ──────────────────────────────
   Setup 段的 CloseApplications=yes 走的是 Restart Manager。旧版启动器默认提权，
@@ -263,6 +265,66 @@ end;
 
 const
   AppExeName = 'WhaleLauncher.exe';
+
+var
+  InstallMode: TInputOptionWizardPage;
+  PreviousDir: String;
+
+function IsWhaleDir(const Dir: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(Dir) + AppExeName) and
+    (FileExists(AddBackslash(Dir) + '.whale-installed.json') or
+     FileExists(AddBackslash(Dir) + 'server.js'));
+end;
+
+procedure InitializeWizard();
+var
+  DirField: TNewEdit;
+begin
+  { 由 Inno 解析上次安装位置和 /DIR，静默部署不额外改写调用方的目录。 }
+  if WizardSilent or not IsWhaleDir(WizardDirValue) then Exit;
+  PreviousDir := WizardDirValue;
+  InstallMode := CreateInputOptionPage(wpWelcome, '选择安装方式',
+    '检测到已安装的鲸鲸。请选择本次安装的位置。',
+    '当前安装位置' + #13#10 + ' ' + #13#10 + ' ', True, False);
+  DirField := TNewEdit.Create(InstallMode);
+  DirField.Parent := InstallMode.Surface;
+  DirField.SetBounds(0, ScaleY(18), InstallMode.SurfaceWidth, WizardForm.DirEdit.Height);
+  DirField.ReadOnly := True;
+  DirField.Text := PreviousDir;
+  DirField.Hint := PreviousDir;
+  DirField.ShowHint := True;
+  InstallMode.Add('覆盖更新（推荐），保留配置、记忆和插件');
+  InstallMode.Add('安装到其他位置，旧程序和数据留在原目录，不自动迁移');
+  InstallMode.SelectedValueIndex := 0;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if (PageID = wpSelectDir) and (PreviousDir <> '') then
+    Result := InstallMode.SelectedValueIndex = 0;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if PreviousDir = '' then Exit;
+  if CurPageID = InstallMode.ID then
+  begin
+    if InstallMode.SelectedValueIndex = 0 then
+      WizardForm.DirEdit.Text := PreviousDir;
+  end
+  else if CurPageID = wpSelectDir then
+  begin
+    if CompareText(RemoveBackslashUnlessRoot(ExpandFileName(WizardDirValue)),
+                   RemoveBackslashUnlessRoot(ExpandFileName(PreviousDir))) = 0 then
+    begin
+      MsgBox('请选择其他文件夹。如需在原位置更新，请返回上一步选择“覆盖更新”。', mbInformation, MB_OK);
+      Result := False;
+    end;
+  end;
+end;
 
 { tasklist 按镜像名探测：不需要提权就能看到同一用户下提权运行的进程，
   比 Get-Process 的 Path 属性稳（后者对更高完整性级别的进程直接拒绝访问）。 }
@@ -352,52 +414,9 @@ begin
               '请手动退出鲸鲸（任务管理器结束 WhaleLauncher.exe）后重试。';
 end;
 
-procedure InstallTailscale;
-var
-  Architecture, Parameters: String;
-  ExitCode: Integer;
-begin
-  if RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\Tailscale') then
-    Exit;
-
-  if IsArm64 then
-    Architecture := 'arm64'
-  else
-    Architecture := 'amd64';
-
-  try
-    ExtractTemporaryFile('install-tailscale.ps1');
-    Parameters := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
-      ExpandConstant('{tmp}\install-tailscale.ps1') + '" -Architecture ' + Architecture;
-    if ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      Parameters, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode, nil) then
-    begin
-      Log('Tailscale 安装返回：' + IntToStr(ExitCode));
-      if (ExitCode = 0) or (ExitCode = 3010) then
-      begin
-        TailscaleNeedsRestart := ExitCode = 3010;
-        Exit;
-      end;
-    end
-    else
-      Log('无法启动 Tailscale 安装脚本：' + IntToStr(ExitCode));
-  except
-    Log('Tailscale 安装出错：' + GetExceptionMessage);
-  end;
-
-  SuppressibleMsgBox('鲸鲸已安装。Tailscale 未装好，若要使用手机远程控制，请联网后双击' + #13#10 +
-    ExpandConstant('{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd') + '。', mbInformation, MB_OK, IDOK);
-end;
-
-function NeedRestart: Boolean;
-begin
-  Result := TailscaleNeedsRestart;
-end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   Log('CurStepChanged 触发，CurStep=' + IntToStr(Ord(CurStep)));
-  { 文件复制完之后再装：这时应用目录下的 runtime\dotnet 才真的存在 }
   if CurStep = ssPostInstall then
   begin
     { 空目录残留：Inno 会按源树把 runtime\wheelhouse 建出来（里面的文件已经被
@@ -410,42 +429,15 @@ begin
       不然升级完目录里会留一个空的 runtime\vb-cable，用户看着像个坏掉的旧版本。 }
     DelTree(ExpandConstant('{app}\runtime\vb-cable'), True, True, True);
 
+    { runtime 条目带 createallsubdirs，会把已排除的旧 dotnet\ 再建出来；
+      新版不再需要它，装完明确删掉。 }
+    DelTree(ExpandConstant('{app}\runtime\dotnet'), True, True, True);
+
     { 安装标记：启动器只读它来区分“安装目录”和源码 checkout，不据此判断版本。 }
     if not SaveStringToFile(ExpandConstant('{app}\.whale-installed.json'),
       '{"schemaVersion":1,"installer":"whale-girl"}', False) then
       Log('写入 .whale-installed.json 失败');
 
-    if IsDesktopRuntimeInstalled() then
-      Log('.NET 10 桌面运行时已存在，跳过')
-    else
-    begin
-      Log('.NET 10 桌面运行时缺失，开始安装');
-      InstallDotnetRuntime();
-      { 安装程序自己会根据注册表判断“已装”，可能直接返回 0 而什么都没做。
-        所以装完必须再查一次目录——不一致时明确告诉用户，别静默放过去。 }
-      if not IsDesktopRuntimeInstalled() then
-      begin
-        Log('安装后复检：仍然检测不到 .NET 10 桌面运行时');
-        SuppressibleMsgBox('已经尝试安装 .NET 10 运行时，但系统里仍然检测不到。' + #13#10#13#10 +
-               '启动器可能打不开。请手动运行安装包：' + #13#10 +
-               ExpandConstant('{app}\runtime\dotnet\' + DotnetInstallerName),
-               mbError, MB_OK, IDOK);
-      end;
-    end;
-
-    { 确认运行时可用后，随包的 57MB 安装包就没用了：删掉，用户的程序目录里不该留着它。
-      没装上就保留，用户还能照提示手动跑一次。 }
-    if IsDesktopRuntimeInstalled() then
-    begin
-      if DeleteFile(ExpandConstant('{app}\runtime\dotnet\' + DotnetInstallerName)) then
-        Log('已删除随包的 .NET 运行时安装包')
-      else
-        Log('删除 .NET 运行时安装包失败，已忽略');
-      RemoveDir(ExpandConstant('{app}\runtime\dotnet'));
-    end;
-
-    if WizardIsTaskSelected('phoneconsole\tailscale') then
-      InstallTailscale();
   end;
 end;
 

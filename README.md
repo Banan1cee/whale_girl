@@ -7,18 +7,14 @@
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933)](https://nodejs.org/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
 [![Wechatauto](https://img.shields.io/badge/wechatauto-1.2.10-4B8BBE)](https://pypi.org/project/wechatauto-replica/)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%2F%20Ubuntu%2024.04-0078D4)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 
 A local-first AI companion for WeChat. She replies in group chats, remembers what people tell her, and can also send stickers, voice messages, and daily diary entries.
 
-Everything is controlled from one Windows launcher. There is no browser UI; `127.0.0.1:8787` only serves the local HTTP API.
-
-Ubuntu 24.04 x86_64 has an independent GTK4 console (`whale-girl`) and native
-AT-SPI/SQLCipher bridge. Linux versions and releases are tracked separately in
-[`docs/CHANGELOG-LINUX.md`](docs/CHANGELOG-LINUX.md).
+Everything is controlled from the Flutter launcher. There is no browser UI; `127.0.0.1:8787` only serves the local HTTP API.
 
 > **Just want to run it?** Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/latest).
-> The installer includes Node.js, Python 3.12 and the .NET 10 desktop runtime, so no extra downloads are needed.
+> The installer includes Node.js, Python 3.12 and the Flutter runtime, so no extra downloads are needed.
 
 ---
 
@@ -55,7 +51,7 @@ Development continues at [whalegirl12/whale_girl](https://github.com/whalegirl12
 4. Open **WeChat bridge**, select the account, then press **Start**.
 5. Wait until the Status page shows both the kernel and the bridge as running.
 
-The installer bundles the Node.js runtime, Python 3.12, `wechatauto`, and the .NET 10 desktop runtime. The launcher prefers bundled runtimes and falls back to `PATH` only when needed. No `npm install` is required.
+The installer bundles the Node.js runtime, Python 3.12, `wechatauto`, and the Flutter launcher runtime. Voice sending uses the bundled Python/WinRT path, so the .NET desktop runtime is no longer required. No `npm install` is required.
 
 The optional mobile console is installed under `手机远程控制`. Follow its [setup guide](tools/remote-console/README.md) to connect over Tailscale.
 
@@ -150,7 +146,8 @@ whale-girl/                        # repository layout; runtime data is never co
 │  ├─ pipeline/                    # message orchestration
 │  └─ services/                    # stateful services
 ├─ bridge/                         # Python bridge
-├─ launcher/                       # WPF launcher source
+├─ launcher/                       # WPF fallback launcher source
+├─ launcher_flutter/               # Flutter launcher source
 ├─ installer/                      # Inno Setup (bundled compiler)
 ├─ scripts/                        # build and maintenance scripts
 ├─ assets/                         # persona presets and lexicons

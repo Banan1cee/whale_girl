@@ -3,10 +3,8 @@ name: tests
 # 只跑测试与编译，不需要任何密钥、微信或网络：
 # 所有联网、发消息、看图、API Key 相关用例在 tests/ 里都是 mock 的。
 #
-# 只留一个 Windows job：GitHub 的 windows-latest 并发槽很紧，每个 PR 开两个
-# Windows 任务时经常排队 15 分钟被取消。Node/Python 自检和启动器回归合成一个
-# job 顺序跑（约 4 分钟），换取「能真正排上队」。gate 仍只做汇总，名字还是
-# 「测试 / 分层 / 编译」，main 的必需检查引用的是它。
+# 独立回归并行运行；单个套件失败也不取消其他套件，最后统一汇总。
+# 保留 Windows 路径、WinRT 和 WPF 回归语义，不以 Linux 结果替代。
 on:
   push:
     branches: [main]
@@ -28,15 +26,19 @@ env:
 
 jobs:
   checks:
-    name: 单元与启动器回归
+    name: 回归 (${{ matrix.suite }})
     # 必须是 Windows：Node 回归会启动 Python 并按 Windows 语义探测路径，
     # 启动器还是 WPF net10.0-windows。
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [node, python, launcher]
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - name: 判断 PR 受影响模块
         id: changed
@@ -44,7 +46,10 @@ jobs:
         shell: pwsh
         run: |
           $files = @(git diff --name-only ${{ github.event.pull_request.base.sha }} HEAD)
+          if ($LASTEXITCODE -ne 0) { throw '无法判断 PR 改动' }
+          $ciChanged = $files -match '^(\.github/workflows/tests\.yml|scripts/test-tasks\.(js|json))$'
           function Matches([string[]]$patterns) {
+            if ($ciChanged) { return 'true' }
             foreach ($file in $files) {
               foreach ($pattern in $patterns) {
                 if ($file -match $pattern) { return 'true' }
@@ -76,6 +81,7 @@ jobs:
           node-version: 24
 
       - uses: actions/setup-python@v5
+        if: matrix.suite != 'launcher'
         with:
           python-version: '3.12'
 
@@ -83,6 +89,7 @@ jobs:
       # 所以先看本机有没有，缺了才装。版本线仍是 10.0.x。
       - name: 检查 .NET 10 SDK
         id: sdk
+        if: matrix.suite != 'python'
         shell: pwsh
         run: |
           $found = @()
@@ -92,17 +99,17 @@ jobs:
           "has10=$has" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-dotnet@v4
-        if: steps.sdk.outputs.has10 != 'true'
+        if: matrix.suite != 'python' && steps.sdk.outputs.has10 != 'true'
         with:
           dotnet-version: '10.0.x'
 
       # 安装只发生在临时 CI 镜像；本地 runner 只核验依赖，不擅自安装。
       - name: Python 依赖（Node / Python 桥接回归）
-        if: always()
+        if: always() && matrix.suite != 'launcher'
         shell: pwsh
-        run: python -m pip install --disable-pip-version-check --quiet pillow cryptography requests
+        run: python -m pip install --disable-pip-version-check --quiet pillow cryptography requests winsdk==1.0.0b10
       - name: 准备 actionlint（检查由共用任务执行）
-        if: always()
+        if: always() && matrix.suite == 'node'
         shell: pwsh
         run: |
           $ver = '1.7.12'
@@ -142,98 +149,98 @@ jobs:
           "ACTIONLINT_PATH=$actionlint" >> $env:GITHUB_ENV
 
       - name: 环境版本
-        if: always()
+        if: always() && matrix.suite == 'node'
         shell: pwsh
         run: node scripts/test-tasks.js --task environment --report artifacts/test-tasks/environment.json
 
       - name: workflow 静态检查（actionlint）
-        if: always()
+        if: always() && matrix.suite == 'node'
         shell: pwsh
         run: node scripts/test-tasks.js --task actionlint --report artifacts/test-tasks/actionlint.json
 
       - name: 分层依赖（谁可以 require 谁）
-        if: always()
+        if: always() && matrix.suite == 'node'
         shell: pwsh
         run: node scripts/test-tasks.js --task layers --report artifacts/test-tasks/layers.json
 
       - name: 发布自检
-        if: always()
+        if: always() && matrix.suite == 'node'
         shell: pwsh
         run: node scripts/test-tasks.js --task release-check --report artifacts/test-tasks/release-check.json
 
       - name: 隐私扫描（文本 + 二进制）
-        if: always()
+        if: always() && matrix.suite == 'node'
         shell: pwsh
         run: node scripts/test-tasks.js --task privacy --report artifacts/test-tasks/privacy.json
 
       - name: Python 测试依赖核验
-        if: always()
+        if: always() && matrix.suite != 'launcher'
         shell: pwsh
         run: node scripts/test-tasks.js --task python-dependencies --report artifacts/test-tasks/python-dependencies.json
 
       - name: Node 单元测试（零 npm 依赖，含 Python 桥接回归）
-        if: always()
+        if: always() && matrix.suite == 'node'
         shell: pwsh
         run: node scripts/test-tasks.js --task node-tests --report artifacts/test-tasks/node-tests.json
 
       - name: Python 单元测试
-        if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.python == 'true')
+        if: always() && matrix.suite == 'python' && (github.event_name != 'pull_request' || steps.changed.outputs.python == 'true')
         shell: pwsh
         run: node scripts/test-tasks.js --task python-tests --report artifacts/test-tasks/python-tests.json
 
       - name: 桥接自检（零焦点发送 / 消息调度）
-        if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.python == 'true')
+        if: always() && matrix.suite == 'python' && (github.event_name != 'pull_request' || steps.changed.outputs.python == 'true')
         shell: pwsh
         run: node scripts/test-tasks.js --task bridge-selftests --report artifacts/test-tasks/bridge-selftests.json
 
       - name: 启动冒烟（--doctor）
-        if: always()
+        if: always() && matrix.suite == 'node'
         shell: pwsh
         run: node scripts/test-tasks.js --task doctor --report artifacts/test-tasks/doctor.json
 
       - name: 启动器编译
-        if: always()
+        if: always() && matrix.suite == 'launcher'
         shell: pwsh
         run: node scripts/test-tasks.js --task launcher-build --report artifacts/test-tasks/launcher-build.json
 
       - name: 更新摘要解析与兼容回归
-        if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.update == 'true')
+        if: always() && matrix.suite == 'launcher' && (github.event_name != 'pull_request' || steps.changed.outputs.update == 'true')
         shell: pwsh
         run: node scripts/test-tasks.js --task update-checks --report artifacts/test-tasks/update-checks.json
 
       - name: 语音实验开关与发送回归（模拟接口，不发消息）
-        if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.voice == 'true')
+        if: always() && matrix.suite == 'launcher' && (github.event_name != 'pull_request' || steps.changed.outputs.voice == 'true')
         shell: pwsh
         timeout-minutes: 3
         run: node scripts/test-tasks.js --task voice-send --report artifacts/test-tasks/voice-send.json
 
       - name: 插件安装与运行回归
-        if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.plugin == 'true')
+        if: always() && matrix.suite == 'launcher' && (github.event_name != 'pull_request' || steps.changed.outputs.plugin == 'true')
         shell: pwsh
         run: node scripts/test-tasks.js --task plugin-market --report artifacts/test-tasks/plugin-market.json
 
       - name: 旧版 Wasm 插件兼容映射回归
-        if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.legacy-wasm == 'true')
+        if: always() && matrix.suite == 'launcher' && (github.event_name != 'pull_request' || steps.changed.outputs.legacy-wasm == 'true')
         shell: pwsh
         run: node scripts/test-tasks.js --task legacy-wasm-mapper --report artifacts/test-tasks/legacy-wasm-mapper.json
 
       - name: 启动器进程生命周期回归（模拟桥接）
-        if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.lifecycle == 'true')
+        if: always() && matrix.suite == 'launcher' && (github.event_name != 'pull_request' || steps.changed.outputs.lifecycle == 'true')
         shell: pwsh
         run: node scripts/test-tasks.js --task launcher-lifecycle --report artifacts/test-tasks/launcher-lifecycle.json
 
       - name: 启动器群聊开话题回归
-        if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.group-idle == 'true')
+        if: always() && matrix.suite == 'launcher' && (github.event_name != 'pull_request' || steps.changed.outputs.group-idle == 'true')
         shell: pwsh
         run: node scripts/test-tasks.js --task launcher-group-idle --report artifacts/test-tasks/launcher-group-idle.json
 
       - name: 启动器诊断页与维护安全回归
-        if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.diagnostics == 'true')
+        if: always() && matrix.suite == 'launcher' && (github.event_name != 'pull_request' || steps.changed.outputs.diagnostics == 'true')
         shell: pwsh
         run: node scripts/test-tasks.js --task launcher-diagnostics-page --report artifacts/test-tasks/launcher-diagnostics-page.json
 
       - name: 配置路径迁移回归（legacy → data/config.json）
-        if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.config == 'true')
+        if: always() && matrix.suite == 'launcher' && (github.event_name != 'pull_request' || steps.changed.outputs.config == 'true')
         shell: pwsh
         run: node scripts/test-tasks.js --task config-path --report artifacts/test-tasks/config-path.json
 

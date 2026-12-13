@@ -1,6 +1,6 @@
 {
   "name": "whale-girl-bot",
-  "version": "4.3.2",
+  "version": "4.4.0",
   "updateEpoch": 1,
   "private": false,
   "description": "鲸鲸 —— 模块化重构版（CommonJS，零 npm 依赖）",
@@ -42,4 +42,3 @@
     "url": "https://github.com/whalegirl12/whale_girl.git"
   }
 }
-

@@ -471,7 +471,8 @@ function validateZipBytes(bytes) {
       maxEntryBytes: value.maxEntryBytes,
     }])),
   };
-  const result = spawnSync('python3', ['-I', '-B', '-c', PYTHON_ZIP_VALIDATOR, JSON.stringify(policy)], {
+  const python = process.env.WHALE_PLUGIN_PYTHON || 'python3';
+  const result = spawnSync(python, ['-I', '-B', '-c', PYTHON_ZIP_VALIDATOR, JSON.stringify(policy)], {
     input: bytes,
     encoding: 'utf8',
     windowsHide: true,

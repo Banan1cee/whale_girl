@@ -1,0 +1,339 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_eval/flutter_eval.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/launcher_theme.dart';
+import '../../data/theme/launcher_executable_theme.dart';
+import 'launcher_widgets.dart';
+
+class LauncherThemeSurfaceHost extends StatelessWidget {
+  const LauncherThemeSurfaceHost({
+    super.key,
+    required this.theme,
+    required this.surface,
+    required this.page,
+    required this.onNavigate,
+  });
+
+  final LauncherExecutableTheme theme;
+  final LauncherThemeSurface surface;
+  final String page;
+  final ValueChanged<String> onNavigate;
+
+  @override
+  Widget build(BuildContext context) {
+    return switch (surface.engine) {
+      LauncherThemeSurfaceEngine.dart => _DartSurface(
+          theme: theme,
+          surface: surface,
+          page: page,
+        ),
+      LauncherThemeSurfaceEngine.html => _HtmlSurface(
+          theme: theme,
+          surface: surface,
+        ),
+      LauncherThemeSurfaceEngine.widget => _WidgetSpecSurface(
+          theme: theme,
+          surface: surface,
+          onNavigate: onNavigate,
+        ),
+    };
+  }
+}
+
+class _DartSurface extends StatelessWidget {
+  const _DartSurface({
+    required this.theme,
+    required this.surface,
+    required this.page,
+  });
+
+  final LauncherExecutableTheme theme;
+  final LauncherThemeSurface surface;
+  final String page;
+
+  @override
+  Widget build(BuildContext context) {
+    final source = File(theme.absolutePath(surface.entry)).readAsStringSync();
+    return CompilerWidget(
+      key: ValueKey('${surface.entry}:$page'),
+      packages: <String, Map<String, String>>{
+        'theme': <String, String>{'main.dart': source},
+      },
+      library: 'package:theme/main.dart',
+      function: '${surface.className}.',
+      args: <String, Object?>{'page': page},
+      onError: (errorContext, error, stackTrace) => LauncherCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const H2('主题界面运行失败'),
+            const SizedBox(height: 8),
+            SelectableText(
+              '$error',
+              style: TextStyle(
+                color: LauncherTheme.of(errorContext).colors.bad,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HtmlSurface extends StatefulWidget {
+  const _HtmlSurface({required this.theme, required this.surface});
+
+  final LauncherExecutableTheme theme;
+  final LauncherThemeSurface surface;
+
+  @override
+  State<_HtmlSurface> createState() => _HtmlSurfaceState();
+}
+
+class _HtmlSurfaceState extends State<_HtmlSurface> {
+  String? _script;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.surface.script.isNotEmpty) {
+      try {
+        _script = File(widget.theme.absolutePath(widget.surface.script))
+            .readAsStringSync();
+      } catch (error) {
+        _error = '$error';
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) {
+      return LauncherCard(child: SelectableText('主题脚本读取失败：$_error'));
+    }
+    return InAppWebView(
+      initialFile: widget.theme.absolutePath(widget.surface.entry),
+      initialSettings: InAppWebViewSettings(
+        javaScriptEnabled: true,
+        allowFileAccess: true,
+        allowFileAccessFromFileURLs: true,
+        allowUniversalAccessFromFileURLs: false,
+        cacheEnabled: false,
+        incognito: true,
+        transparentBackground: false,
+        useShouldInterceptRequest: true,
+      ),
+      shouldInterceptRequest: (controller, request) async {
+        final scheme = request.url.scheme.toLowerCase();
+        if (scheme == 'file' || scheme == 'data' || scheme == 'about') {
+          return null;
+        }
+        return WebResourceResponse(
+          data: Uint8List(0),
+          contentType: 'text/plain',
+          statusCode: 403,
+          reasonPhrase: 'Blocked by launcher',
+          headers: const <String, String>{'content-type': 'text/plain'},
+        );
+      },
+      onLoadStop: (controller, url) async {
+        final script = _script;
+        if (script != null && script.trim().isNotEmpty) {
+          await controller.evaluateJavascript(source: script);
+        }
+      },
+      onReceivedError: (controller, request, error) {
+        if (request.isForMainFrame ?? false) {
+          setState(() => _error = '${error.description} (${error.type})');
+        }
+      },
+    );
+  }
+}
+
+class _WidgetSpecSurface extends StatelessWidget {
+  const _WidgetSpecSurface({
+    required this.theme,
+    required this.surface,
+    required this.onNavigate,
+  });
+
+  final LauncherExecutableTheme theme;
+  final LauncherThemeSurface surface;
+  final ValueChanged<String> onNavigate;
+
+  @override
+  Widget build(BuildContext context) {
+    final decoded = jsonDecode(
+      File(theme.absolutePath(surface.entry)).readAsStringSync(),
+    );
+    return _ThemeNode(
+      value: decoded,
+      theme: theme,
+      onNavigate: onNavigate,
+    );
+  }
+}
+
+class _ThemeNode extends StatelessWidget {
+  const _ThemeNode({
+    required this.value,
+    required this.theme,
+    required this.onNavigate,
+  });
+
+  final Object? value;
+  final LauncherExecutableTheme theme;
+  final ValueChanged<String> onNavigate;
+
+  @override
+  Widget build(BuildContext context) {
+    if (value is List) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (final child in value as List)
+            _ThemeNode(value: child, theme: theme, onNavigate: onNavigate),
+        ],
+      );
+    }
+    if (value is! Map<String, dynamic>) {
+      return const SizedBox.shrink();
+    }
+    final data = value as Map<String, dynamic>;
+    final children = data['children'] is List
+        ? (data['children'] as List)
+            .map<Widget>((child) => _ThemeNode(
+                  value: child,
+                  theme: theme,
+                  onNavigate: onNavigate,
+                ))
+            .toList(growable: false)
+        : const <Widget>[];
+    final node = switch (data['type']) {
+      'column' => Column(
+          crossAxisAlignment: _crossAxis(data['crossAxis']),
+          mainAxisSize: MainAxisSize.min,
+          children: _spaced(children, data['gap']),
+        ),
+      'row' => Row(
+          crossAxisAlignment: _crossAxis(data['crossAxis']),
+          mainAxisSize: MainAxisSize.min,
+          children: _spaced(children, data['gap']),
+        ),
+      'stack' => Stack(children: children),
+      'center' => Center(child: children.firstOrNull),
+      'padding' => Padding(
+          padding: _edgeInsets(data['padding']),
+          child: children.firstOrNull,
+        ),
+      'container' => Container(
+          width: _number(data['width']),
+          height: _number(data['height']),
+          padding: _edgeInsets(data['padding']),
+          decoration: BoxDecoration(
+            color: _color(data['background']),
+            borderRadius: BorderRadius.circular(_number(data['radius']) ?? 0),
+            border: data['border'] == null
+                ? null
+                : Border.all(color: _color(data['border'])!),
+          ),
+          child: children.firstOrNull,
+        ),
+      'text' => Text(
+          '${data['text'] ?? ''}',
+          textAlign: _textAlign(data['align']),
+          style: TextStyle(
+            color: _color(data['color']),
+            fontSize: _number(data['size']),
+            fontWeight: data['bold'] == true ? FontWeight.w600 : null,
+          ),
+        ),
+      'spacer' => const Spacer(),
+      'divider' => const Divider(height: 1),
+      'image' => Image.file(
+          File(theme.absolutePath('${data['src'] ?? ''}')),
+          fit: _fit(data['fit']),
+          width: _number(data['width']),
+          height: _number(data['height']),
+          errorBuilder: (_, __, ___) => const Small('主题图片无法读取'),
+        ),
+      'button' => LauncherButton(
+          '${data['text'] ?? '按钮'}',
+          onPressed: data['page'] is String
+              ? () => onNavigate(data['page'] as String)
+              : null,
+        ),
+      _ => const Small('未知主题节点'),
+    };
+    final width = _number(data['width']);
+    final height = _number(data['height']);
+    final margin = _edgeInsets(data['margin']);
+    return Padding(
+      padding: margin,
+      child: SizedBox(width: width, height: height, child: node),
+    );
+  }
+
+  static List<Widget> _spaced(List<Widget> children, Object? rawGap) {
+    final gap = _number(rawGap) ?? 0;
+    if (gap <= 0 || children.length < 2) return children;
+    return <Widget>[
+      for (var i = 0; i < children.length; i++) ...<Widget>[
+        if (i > 0) SizedBox(width: gap, height: gap),
+        children[i],
+      ],
+    ];
+  }
+
+  static CrossAxisAlignment _crossAxis(Object? value) => switch (value) {
+        'start' => CrossAxisAlignment.start,
+        'end' => CrossAxisAlignment.end,
+        'center' => CrossAxisAlignment.center,
+        'stretch' => CrossAxisAlignment.stretch,
+        _ => CrossAxisAlignment.start,
+      };
+
+  static TextAlign _textAlign(Object? value) => switch (value) {
+        'center' => TextAlign.center,
+        'end' => TextAlign.end,
+        _ => TextAlign.start,
+      };
+
+  static BoxFit _fit(Object? value) => switch (value) {
+        'contain' => BoxFit.contain,
+        'stretch' => BoxFit.fill,
+        'none' => BoxFit.none,
+        _ => BoxFit.cover,
+      };
+
+  static EdgeInsets _edgeInsets(Object? value) {
+    if (value is num) return EdgeInsets.all(value.toDouble());
+    if (value is! Map) return EdgeInsets.zero;
+    return EdgeInsets.fromLTRB(
+      _number(value['left']) ?? 0,
+      _number(value['top']) ?? 0,
+      _number(value['right']) ?? 0,
+      _number(value['bottom']) ?? 0,
+    );
+  }
+
+  static double? _number(Object? value) =>
+      value is num && value.isFinite ? value.toDouble() : null;
+
+  static Color? _color(Object? value) {
+    if (value is! String ||
+        !RegExp(r'^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$').hasMatch(value)) {
+      return null;
+    }
+    final raw = value.substring(1);
+    return Color(int.parse(raw.length == 6 ? 'FF$raw' : raw, radix: 16));
+  }
+}

@@ -76,6 +76,7 @@ test('errorMessage：只回第一行且限长，不把异常对象交给 String(
   // 没有 message 的对象不能被 String() 展开成 "[object Object]"
   assert.equal(errorMessage({ statusCode: 500 }, '操作失败'), '操作失败');
   assert.equal(errorMessage('纯字符串错误'), '纯字符串错误');
+  assert.match(errorMessage(Object.assign(new Error('open denied'), { code: 'EPERM' })), /受控文件夹访问/);
   assert.equal(errorMessage(new Error('x'.repeat(500))).length, 200);
 });
 

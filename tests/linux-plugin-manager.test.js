@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
+const { selectTestPython } = require('./helpers/test-python');
 const { UnifiedPluginRuntime } = require('../src/services/unifiedPluginRuntime');
 const registry = require('../src/services/pluginProtocolRegistry.json');
 const packageVersion = require('../package.json').version;
@@ -14,6 +15,7 @@ const packageVersion = require('../package.json').version;
 const ROOT = path.resolve(__dirname, '..');
 const MANAGER = path.join(ROOT, 'linux', 'scripts', 'plugin-manager.js');
 const MAX_OUTPUT = 32 * 1024 * 1024;
+const TEST_PYTHON = selectTestPython() || (process.platform === 'win32' ? 'python' : 'python3');
 const sha = value => createHash('sha256').update(value).digest('hex');
 
 const MAKE_ZIP = String.raw`
@@ -55,6 +57,7 @@ function setup(t, { plugins = true, configMode = 'valid' } = {}) {
       ...process.env,
       WHALE_CONFIG_HOME: configDir,
       WHALE_DATA_HOME: dataDir,
+      WHALE_PLUGIN_PYTHON: TEST_PYTHON,
     },
   };
 }
@@ -104,7 +107,7 @@ function zipEntry(name, data, options = {}) {
 
 function makeZip(file, entries) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const result = spawnSync('python3', ['-I', '-B', '-c', MAKE_ZIP, file], {
+  const result = spawnSync(TEST_PYTHON, ['-I', '-B', '-c', MAKE_ZIP, file], {
     input: JSON.stringify({ entries }),
     encoding: 'utf8',
     timeout: 15000,
@@ -480,6 +483,7 @@ test('a missing python3 ZIP validator fails before plugin paths are created', t 
   const response = runManager(context, { operation: 'install', zipPath }, {
     ...context.env,
     PATH: path.join(context.root, 'empty-bin'),
+    WHALE_PLUGIN_PYTHON: 'python3',
   });
   assert.equal(response.ok, false);
   assert.equal(response.error.code, 'zip_validator_unavailable');

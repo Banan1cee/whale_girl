@@ -1,0 +1,681 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/launcher_controller.dart';
+import '../../app/launcher_theme.dart';
+import '../../data/api/launcher_api.dart';
+import '../../ui/widgets/launcher_widgets.dart';
+
+class BridgePage extends StatefulWidget {
+  const BridgePage({super.key, required this.controller});
+  final LauncherAppController controller;
+
+  @override
+  State<BridgePage> createState() => _BridgePageState();
+}
+
+class _BridgePageState extends State<BridgePage> {
+  List<Map<String, dynamic>> _accounts = const <Map<String, dynamic>>[];
+  final Set<String> _selectedContacts = <String>{};
+  String _sendMethod = '自动：后台优先，失败回前台';
+  bool _guard = false;
+  String _imageMode = '本地清晰取图（默认）';
+  final _account = TextEditingController();
+  bool _configLoaded = false;
+  final _replyChance = TextEditingController();
+  final _backChance = TextEditingController();
+  final _patCooldown = TextEditingController();
+  final _patMax = TextEditingController();
+  final _charGap = TextEditingController();
+  String _charMode = 'auto';
+  bool _unhide = true, _verify = true, _strip = true;
+
+  bool _snap = false;
+  bool _onlyErrors = false;
+  bool _follow = true;
+  String _logQuery = '';
+  String _scopeKind = 'care.whitelist';
+  bool _whitelistOnly = false;
+  bool _loadingAccounts = false;
+  String? _accountError;
+
+  LauncherAppController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAccounts();
+    _loadConfig();
+  }
+
+  @override
+  void dispose() {
+    for (final field in [
+      _account,
+      _replyChance,
+      _backChance,
+      _patCooldown,
+      _patMax,
+      _charGap
+    ]) {
+      field.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _loadConfig() async {
+    try {
+      final response = await c.api.config();
+      if (!mounted) return;
+      final config = response['config'] as Map<String, dynamic>? ?? {};
+      final wx = config['wechat'] as Map<String, dynamic>? ?? {};
+      final bg = wx['bgSend'] as Map<String, dynamic>? ?? {};
+      final pat = config['pat'] as Map<String, dynamic>? ?? {};
+      setState(() {
+        _guard = wx['accountGuard'] == true;
+        _account.text = '${wx['account'] ?? ''}';
+        _snap = (config['features'] as Map?)?['pat'] == true;
+        _imageMode = wx['imageFetchMode'] == 'window' ? '窗口截图' : '本地清晰取图（默认）';
+        _sendMethod = bg['enabled'] == false || wx['backgroundSend'] == false
+            ? '仅前台：剪贴板粘贴'
+            : bg['fallbackToForeground'] == false
+                ? '后台严格（原有设置）'
+                : '自动：后台优先，失败回前台';
+        _replyChance.text =
+            '${((pat['replyChance'] as num? ?? 1) * 100).round()}';
+        _backChance.text =
+            '${((pat['backChance'] as num? ?? 1) * 100).round()}';
+        _patCooldown.text = '${pat['cooldownSec'] ?? 8}';
+        _patMax.text = '${pat['maxPerHour'] ?? 0}';
+        _charGap.text = '${bg['charGapMs'] ?? 40}';
+        _charMode = '${bg['charMode'] ?? 'auto'}';
+        _unhide = bg['unhideWindow'] != false;
+        _verify = bg['verify'] != false;
+        _strip = bg['stripUnencodable'] != false;
+        _configLoaded = true;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _accountError = '$error');
+    }
+  }
+
+  Future<void> _saveCompatibility() async {
+    if (!_configLoaded) return;
+    final ok = await c.savePatch({
+      'wechat.accountGuard': _guard,
+      'wechat.account': _account.text.trim(),
+      'wechat.imageFetchMode': _imageMode == '窗口截图' ? 'window' : 'clear',
+      'features.pat': _snap,
+      'pat.replyChance': (double.tryParse(_replyChance.text) ?? 100) / 100,
+      'pat.backChance': (double.tryParse(_backChance.text) ?? 100) / 100,
+      'pat.cooldownSec': int.tryParse(_patCooldown.text) ?? 8,
+      'pat.maxPerHour': int.tryParse(_patMax.text) ?? 0,
+      'wechat.bgSend.charMode': _charMode,
+      'wechat.bgSend.charGapMs': int.tryParse(_charGap.text) ?? 40,
+      'wechat.bgSend.unhideWindow': _unhide,
+      'wechat.bgSend.verify': _verify,
+      'wechat.bgSend.stripUnencodable': _strip,
+      'wechat.bgSend.enabled': _sendMethod != '仅前台：剪贴板粘贴',
+      'wechat.bgSend.fallbackToForeground': _sendMethod == '自动：后台优先，失败回前台',
+      if (_sendMethod != '仅前台：剪贴板粘贴') 'wechat.backgroundSend': true,
+    }, done: '桥接兼容选项已保存');
+    if (!ok) throw LauncherApiException(c.statusText);
+  }
+
+  Future<void> _refreshAccounts() async {
+    try {
+      final result = await c.api.post('/api/wechat/accounts/refresh', {});
+      if (!result.ok || result.data['refreshed'] == false) {
+        throw StateError('${result.error ?? result.data['error'] ?? '扫描失败'}');
+      }
+      await _loadAccounts();
+    } catch (error) {
+      if (mounted) setState(() => _accountError = '$error');
+    }
+  }
+
+  Future<void> _loadAccounts() async {
+    setState(() {
+      _loadingAccounts = true;
+      _accountError = null;
+    });
+    try {
+      final accounts = await c.api.accounts();
+      if (!mounted) return;
+      setState(() {
+        _accounts = accounts;
+        _loadingAccounts = false;
+      });
+    } on LauncherApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _accounts = const <Map<String, dynamic>>[];
+        _loadingAccounts = false;
+        _accountError = error.message;
+      });
+    }
+  }
+
+  Future<void> _selectAccount(Map<String, dynamic> account) async {
+    final accountId =
+        '${account['account'] ?? account['wxid'] ?? account['id'] ?? ''}';
+    if (accountId.isEmpty) return;
+    try {
+      final result =
+          await c.api.post('/api/wechat/account', {'account': accountId});
+      if (!result.ok) throw StateError(result.error ?? '切换失败');
+      await c.restartBridge();
+    } catch (error) {
+      if (mounted) setState(() => _accountError = '$error');
+    }
+    await _loadAccounts();
+  }
+
+  Future<void> _openContacts() async {
+    try {
+      final response = await c.api.config();
+      final config = response['config'] as Map<String, dynamic>? ?? {};
+      _whitelistOnly = (config['wechat'] as Map?)?['whitelistOnly'] == true;
+      if (!mounted) return;
+      final kind = await showDialog<String>(
+          context: context,
+          builder: (dialogContext) => LauncherDialog(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const H2('发言范围 · 黑白名单'),
+                    const SizedBox(height: 12),
+                    StatefulBuilder(
+                        builder: (context, update) => LauncherCheckbox(
+                            value: _whitelistOnly,
+                            label: '仅白名单可发言',
+                            onChanged: (value) async {
+                              final ok = await c
+                                  .savePatch({'wechat.whitelistOnly': value});
+                              if (ok && dialogContext.mounted) {
+                                update(() => _whitelistOnly = value);
+                              }
+                            })),
+                    const SizedBox(height: 12),
+                    Wrap(spacing: 8, runSpacing: 8, children: [
+                      LauncherButton('黑名单（群聊）',
+                          onPressed: () => Navigator.pop(
+                              dialogContext, 'group.mutedGroups')),
+                      LauncherButton('白名单',
+                          onPressed: () =>
+                              Navigator.pop(dialogContext, 'care.whitelist')),
+                      LauncherButton('关闭',
+                          onPressed: () => Navigator.pop(dialogContext)),
+                    ]),
+                  ],
+                ),
+              ));
+      if (kind == null) return;
+      _scopeKind = kind;
+      final parts = kind.split('.');
+      final values = (config[parts.first] as Map?)?[parts.last];
+      _selectedContacts
+        ..clear()
+        ..addAll(values is List ? values.whereType<String>() : <String>[]);
+      final contacts = await c.api.contacts();
+      if (!mounted) return;
+      final saved = await showDialog<bool>(
+        context: context,
+        barrierColor: Colors.black.withValues(alpha: 0.6),
+        builder: (context) => _ContactsDialog(
+          contacts: contacts,
+          selected: _selectedContacts,
+        ),
+      );
+      if (saved == true) {
+        await c.savePatch(
+            <String, dynamic>{_scopeKind: _selectedContacts.toList()},
+            done: '发言范围已保存');
+      }
+    } on LauncherApiException catch (error) {
+      if (!mounted) return;
+      await showAppDialog(context,
+          title: '读取联系人失败', body: error.message, confirm: '知道了', cancel: '关闭');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LauncherTheme.of(context).colors;
+    final logs = c.logs
+        .where((line) =>
+            (!_onlyErrors || line.contains(' E ')) &&
+            (_logQuery.isEmpty ||
+                line.toLowerCase().contains(_logQuery.toLowerCase())))
+        .toList();
+    return AutoSaveForm(
+        save: _saveCompatibility,
+        child: PageScroll(
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                PageHeader(
+                  title: '微信 · 桥接',
+                  subtitle: '账号：点一下卡片就切换到这个号\n桥接没连上，读不到账号。先确认微信已登录、桥接在跑。',
+                  actions: <Widget>[
+                    LauncherButton('发言范围·黑白名单', onPressed: _openContacts),
+                    RefreshButton(onPressed: _refreshAccounts),
+                    LauncherButton('↻ 重启桥接',
+                        onPressed: c.isBusy ? null : c.restartBridge),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      const SizedBox(width: 92, child: Label('文字发送方式')),
+                      SizedBox(
+                          width: 250,
+                          child: LauncherCombo(
+                            value: _sendMethod,
+                            items: const <String>[
+                              '自动：后台优先，失败回前台',
+                              '仅前台：剪贴板粘贴',
+                              '后台严格（原有设置）'
+                            ],
+                            onChanged: (value) => setState(
+                                () => _sendMethod = value ?? _sendMethod),
+                          )),
+                    ]),
+                const SizedBox(height: 7),
+                const Small('表情包、语音和朋友圈会切到微信前台。'),
+                const SizedBox(height: 12),
+                if (_loadingAccounts)
+                  const LinearProgressIndicator(minHeight: 2)
+                else if (_accountError != null)
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                        color: colors.surface3,
+                        borderRadius: BorderRadius.circular(8)),
+                    child: Row(children: <Widget>[
+                      Icon(Icons.link_off_rounded,
+                          size: 17, color: colors.warn),
+                      const SizedBox(width: 8),
+                      Expanded(child: Small(_accountError!)),
+                      LauncherButton('重试', onPressed: _loadAccounts),
+                    ]),
+                  )
+                else if (_accounts.isEmpty)
+                  const Small('没有读到微信账号。确认微信已登录并启动桥接。')
+                else
+                  Wrap(spacing: 10, runSpacing: 10, children: <Widget>[
+                    for (var i = 0; i < _accounts.length; i++)
+                      SizedBox(
+                        width: 180,
+                        child: InkWell(
+                          onTap: () => _selectAccount(_accounts[i]),
+                          borderRadius: BorderRadius.circular(10),
+                          child: LauncherCard(
+                            radius: 10,
+                            padding: const EdgeInsets.all(10),
+                            color: _accounts[i]['active'] == true
+                                ? colors.accentDim
+                                : null,
+                            child: Row(children: <Widget>[
+                              CircleAvatar(
+                                radius: 18,
+                                backgroundColor: colors.surface3,
+                                child: Text(
+                                    (_accounts[i]['name'] ??
+                                            _accounts[i]['nickname'] ??
+                                            '微')
+                                        .toString()
+                                        .characters
+                                        .first,
+                                    style: TextStyle(
+                                        color: colors.text, fontSize: 14)),
+                              ),
+                              const SizedBox(width: 9),
+                              Expanded(
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                    ValueText(
+                                        '${_accounts[i]['name'] ?? _accounts[i]['nickname'] ?? '微信账号'}',
+                                        bold: true),
+                                    const SizedBox(height: 2),
+                                    Small(
+                                        '${_accounts[i]['wxid'] ?? _accounts[i]['id'] ?? ''}',
+                                        maxLines: 1),
+                                    Small(
+                                        _accounts[i]['active'] == true
+                                            ? '当前账号'
+                                            : '点击切换',
+                                        color: _accounts[i]['active'] == true
+                                            ? colors.accent
+                                            : colors.muted),
+                                  ])),
+                            ]),
+                          ),
+                        ),
+                      ),
+                  ]),
+                const SizedBox(height: 12),
+                LauncherCard(
+                    padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+                    child: LauncherExpander(
+                      title: '账号与图片兼容',
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Wrap(spacing: 16, runSpacing: 8, children: [
+                              LauncherCheckbox(
+                                  value: _guard,
+                                  label: '双开守卫',
+                                  onChanged: (v) => setState(() => _guard = v)),
+                              SizedBox(
+                                  width: 220,
+                                  child: LauncherField(
+                                      label: '手动绑定账号', controller: _account)),
+                            ]),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                                width: 280,
+                                child: LauncherCombo(
+                                    value: _imageMode,
+                                    items: const ['本地清晰取图（默认）', '窗口截图'],
+                                    onChanged: (v) => setState(
+                                        () => _imageMode = v ?? _imageMode))),
+                            const SizedBox(height: 10),
+                            LauncherCheckbox(
+                                value: _snap,
+                                label: '启用拍一拍',
+                                onChanged: (value) =>
+                                    setState(() => _snap = value)),
+                            const SizedBox(height: 12),
+                            Wrap(spacing: 12, runSpacing: 8, children: [
+                              for (final entry in {
+                                '回话概率（%）': _replyChance,
+                                '回拍概率（%）': _backChance,
+                                '间隔（秒）': _patCooldown,
+                                '每小时次数（0=不限）': _patMax
+                              }.entries)
+                                SizedBox(
+                                    width: 150,
+                                    child: LauncherField(
+                                        label: entry.key,
+                                        controller: entry.value,
+                                        keyboardType: TextInputType.number)),
+                            ]),
+                            const SizedBox(height: 12),
+                            LauncherExpander(
+                                title: '后台发送兼容',
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Wrap(spacing: 12, runSpacing: 8, children: [
+                                      SizedBox(
+                                          width: 180,
+                                          child: LauncherCombo(
+                                              value: _charMode,
+                                              items: const [
+                                                'auto',
+                                                'gbk',
+                                                'utf16'
+                                              ],
+                                              onChanged: (v) => setState(() =>
+                                                  _charMode = v ?? 'auto'))),
+                                      SizedBox(
+                                          width: 150,
+                                          child: LauncherField(
+                                              label: '打字间隔（20–80 ms）',
+                                              controller: _charGap,
+                                              keyboardType:
+                                                  TextInputType.number)),
+                                    ]),
+                                    const SizedBox(height: 8),
+                                    LauncherCheckbox(
+                                        value: _unhide,
+                                        label: '微信最小化时允许恢复窗口',
+                                        onChanged: (v) =>
+                                            setState(() => _unhide = v)),
+                                    LauncherCheckbox(
+                                        value: _verify,
+                                        label: '发送后回读确认',
+                                        onChanged: (v) =>
+                                            setState(() => _verify = v)),
+                                    LauncherCheckbox(
+                                        value: _strip,
+                                        label: '过滤无法编码字符',
+                                        onChanged: (v) =>
+                                            setState(() => _strip = v)),
+                                  ],
+                                )),
+                            const SizedBox(height: 12),
+                            const Label('权限与窗口'),
+                            const SizedBox(height: 6),
+                            const Small(
+                                '桥接需要读取微信窗口控件并操作键盘。Windows 版使用 UIA，Linux 版使用 AT-SPI；macOS 暂无成熟桥接会显示不可用。'),
+                            const SizedBox(height: 10),
+                            Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
+                              LauncherButton('保存兼容选项',
+                                  onPressed: _saveCompatibility),
+                              LauncherButton('打开桥接数据',
+                                  onPressed: c.openDataDirectory),
+                            ]),
+                          ]),
+                    )),
+                const SizedBox(height: 12),
+                AutoSaveForm(
+                    save: () async {},
+                    child: LauncherCard(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: <Widget>[
+                                  const H2('桥接控制台'),
+                                  const SizedBox(width: 14),
+                                  LauncherCheckbox(
+                                      value: _follow,
+                                      label: '跟随',
+                                      onChanged: (value) =>
+                                          setState(() => _follow = value)),
+                                  const SizedBox(width: 12),
+                                  LauncherCheckbox(
+                                      value: _onlyErrors,
+                                      label: '仅错误',
+                                      onChanged: (value) =>
+                                          setState(() => _onlyErrors = value)),
+                                  const SizedBox(width: 12),
+                                  SizedBox(
+                                      width: 210,
+                                      child: LauncherField(
+                                          hint: '筛选日志',
+                                          onChanged: (value) => setState(
+                                              () => _logQuery = value))),
+                                  LauncherButton(c.logPaused ? '继续' : '暂停',
+                                      onPressed: () =>
+                                          c.setLogPaused(!c.logPaused)),
+                                  const SizedBox(width: 8),
+                                  LauncherButton('清屏', onPressed: c.clearLogs),
+                                  const SizedBox(width: 8),
+                                  LauncherButton('复制',
+                                      onPressed: () => Clipboard.setData(
+                                          ClipboardData(
+                                              text: logs.join('\n')))),
+                                ]),
+                            const SizedBox(height: 8),
+                            Container(
+                              height: 265,
+                              decoration: BoxDecoration(
+                                  color: colors.bgDeep,
+                                  borderRadius: BorderRadius.circular(6)),
+                              padding: const EdgeInsets.all(8),
+                              child: logs.isEmpty
+                                  ? const Center(child: Small('暂无桥接日志'))
+                                  : ListView.builder(
+                                      itemCount: logs.length,
+                                      itemBuilder: (context, index) => Text(
+                                        logs[index],
+                                        style: TextStyle(
+                                          color: logs[index].contains(' E ')
+                                              ? colors.bad
+                                              : colors.text2,
+                                          fontFamily: 'Consolas',
+                                          fontSize: 10.5,
+                                          height: 1.55,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                            const SizedBox(height: 7),
+                            Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: <Widget>[
+                                  Small(
+                                      '共 ${logs.length} 行 · 缓冲 1/3000 · 内核${c.snapshot.nodeUp ? '运行中' : '未启动'} · 错误 ${logs.where((l) => l.contains(' E ')).length} 条'),
+                                  LauncherButton('打开日志文件',
+                                      onPressed: () => c.platform
+                                          .openPath(c.platform.logPath)),
+                                ]),
+                          ]),
+                    )),
+              ]),
+        ));
+  }
+}
+
+class _ContactsDialog extends StatefulWidget {
+  const _ContactsDialog({required this.contacts, required this.selected});
+  final List<Map<String, dynamic>> contacts;
+  final Set<String> selected;
+
+  @override
+  State<_ContactsDialog> createState() => _ContactsDialogState();
+}
+
+class _ContactsDialogState extends State<_ContactsDialog> {
+  final _search = TextEditingController();
+  final Set<String> _selected = <String>{};
+  String _filter = '全部';
+  bool _groups = true;
+  bool _friends = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected.addAll(widget.selected);
+    _search.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LauncherTheme.of(context).colors;
+    final query = _search.text.trim().toLowerCase();
+    final items = widget.contacts.where((item) {
+      final type = '${item['type'] ?? ''}';
+      final group = type.contains('group') || type.contains('群');
+      if (_filter == '群聊' && !group) return false;
+      if (_filter == '联系人' && group) return false;
+      if (group && !_groups) return false;
+      if (!group && !_friends) return false;
+      if (query.isEmpty) return true;
+      return '${item['name'] ?? item['nickname'] ?? item['wxid'] ?? ''}'
+          .toLowerCase()
+          .contains(query);
+    }).toList();
+    return LauncherDialog(
+        width: 590,
+        title: Row(children: [
+          const Expanded(child: H2('发言范围 · 黑白名单')),
+          IconButton(
+              onPressed: () => Navigator.pop(context, false),
+              icon: const Icon(Icons.close, size: 18)),
+        ]),
+        actions: [
+          Small('已选 ${_selected.length} 个'),
+          LauncherButton('取消', onPressed: () => Navigator.pop(context, false)),
+          LauncherButton('保存范围', kind: LauncherButtonKind.primary,
+              onPressed: () {
+            widget.selected
+              ..clear()
+              ..addAll(_selected);
+            Navigator.pop(context, true);
+          }),
+        ],
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Small('未选表示沿用所有可发言群；点名或 @ 回复不受此名单限制。'),
+              const SizedBox(height: 12),
+              LauncherField(controller: _search, hint: '搜索联系人或群聊'),
+              const SizedBox(height: 10),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final filter in const ['全部', '群聊', '联系人'])
+                  LauncherChip(
+                      label: filter,
+                      selected: _filter == filter,
+                      onTap: () => setState(() => _filter = filter)),
+                LauncherCheckbox(
+                    value: _groups,
+                    label: '群聊',
+                    onChanged: (value) => setState(() => _groups = value)),
+                LauncherCheckbox(
+                    value: _friends,
+                    label: '联系人',
+                    onChanged: (value) => setState(() => _friends = value)),
+              ]),
+              const SizedBox(height: 10),
+              SizedBox(
+                  height: 240,
+                  child: DecoratedBox(
+                      decoration: BoxDecoration(
+                          color: colors.fieldBg,
+                          border: Border.all(color: colors.fieldBorder),
+                          borderRadius: BorderRadius.circular(8)),
+                      child: items.isEmpty
+                          ? const Center(child: Small('没有匹配的联系人'))
+                          : ListView.builder(
+                              primary: false,
+                              itemCount: items.length,
+                              itemBuilder: (context, index) {
+                                final item = items[index];
+                                final id =
+                                    '${item['wxid'] ?? item['id'] ?? item['name'] ?? index}';
+                                final selected = _selected.contains(id);
+                                void toggle() => setState(() => selected
+                                    ? _selected.remove(id)
+                                    : _selected.add(id));
+                                return InkWell(
+                                    onTap: toggle,
+                                    child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 8),
+                                        child: Row(children: [
+                                          Checkbox(
+                                              value: selected,
+                                              onChanged: (_) => toggle()),
+                                          Expanded(
+                                              child: Small(
+                                                  '${item['name'] ?? item['nickname'] ?? id}',
+                                                  color: colors.text2)),
+                                          Small('${item['type'] ?? ''}'),
+                                        ])));
+                              }))),
+            ]));
+  }
+}

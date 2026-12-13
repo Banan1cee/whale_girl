@@ -90,7 +90,8 @@ test('whale.iss：[InstallDelete] 清掉 4.0.1 才有的文件', () => {
 
 test('whale.iss：[InstallDelete] 不碰用户数据与运行期库', () => {
   const del = section('InstallDelete').toLowerCase();
-  for (const bad of ['data', 'config.json', 'backup', 'wechatauto_db', 'wechatauto_logs']) {
+  assert.doesNotMatch(del, /name:\s*"\{app\}\\data"/, '[InstallDelete] 整目录删了 data，升级会删用户数据');
+  for (const bad of ['config.json', 'backup', 'wechatauto_db', 'wechatauto_logs']) {
     assert.ok(!del.includes(bad), `[InstallDelete] 里出现了 ${bad}，升级会删用户数据`);
   }
   // 整目录删 src / bridge / runtime 会让安装器删不掉正在使用的文件，直接失败
@@ -105,7 +106,7 @@ test('whale.iss：覆盖安装三件套（占用检测 / 沿用原目录 / 不�
   assert.match(iss, /^UsePreviousAppDir=yes$/m, '缺 UsePreviousAppDir=yes，改过目录的老用户会多装一份');
   // 这三样是「认作同一个程序」的依据，动了就变成并行安装两份
   assert.match(iss, /^AppId=\{\{7C1E2A54-9B3D-4E88-9A21-5D6F0C4B1A77\}$/m, 'AppId 被改了');
-  assert.match(iss, /^PrivilegesRequired=lowest$/m, 'PrivilegesRequired 被改了（会变成要 UAC 的另一种安装）');
+  assert.match(iss, /^PrivilegesRequired=admin$/m, 'ProgramData 安装需要管理员权限');
 });
 
 test('启动器：先找新位置，再兜底旧安装位置', () => {
@@ -161,7 +162,7 @@ test('下载脚本：官方地址与 SHA256 原样未动', () => {
 
 /**
  * 覆盖安装时 WhaleLauncher.exe 被占用：CloseApplications=yes 走 Restart Manager，
- * 但旧版启动器默认提权、安装器是 PrivilegesRequired=lowest，RM 停不掉
+ * 但旧版启动器默认提权、旧安装器是 PrivilegesRequired=lowest，RM 停不掉
  * 完整性级别更高的进程，用户就停在「DeleteFile failed; code 5 拒绝访问」上。
  * 所以安装器必须自己 taskkill（必要时提权），光靠 [Setup] 那三个开关不够。
  */
@@ -200,5 +201,5 @@ test('启动器从桌面或安装向导打开时使用原用户权限，兼容�
   const postInstall = iss.split(/\r?\n/).find(line => line.startsWith('Filename: "{app}\\{#AppExe}"; Description:'));
   assert.match(postInstall, /runasoriginaluser/);
   assert.doesNotMatch(postInstall, /Verb:/);
-  assert.match(iss, /^PrivilegesRequired=lowest$/m, '安装器不再是非提权安装，意味着 UAC 取舍变了');
+  assert.match(iss, /^Name: "\{app\}\\data"; Permissions: users-modify$/m);
 });

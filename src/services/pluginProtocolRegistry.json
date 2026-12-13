@@ -3,7 +3,7 @@
   "runtime": "node-full",
   "levelNames": {
     "0": "0 级 · 纯数据主题（无执行体、无权限）",
-    "1": "1 级 · 受限 Wasm（整数工具）",
+    "1": "1 级 · 受限 Wasm（整数工具）或可执行主题",
     "2": "2 级 · 受限 Wasm（文本工具）",
     "3": "3 级 · 受限 Wasm（回复草稿）",
     "4": "4 级 · Node.js（完整系统权限）"
@@ -19,6 +19,18 @@
     "1": {
       "runtime": "wasm-restricted",
       "entry": "plugin.wasm",
+      "runtimeVariants": [
+        {
+          "runtime": "wasm-restricted",
+          "entry": "plugin.wasm",
+          "maxEntryBytes": 524288
+        },
+        {
+          "runtime": "theme-runtime",
+          "entry": "theme.json",
+          "maxEntryBytes": 65536
+        }
+      ],
       "providers": [
         "tool.run@1"
       ],

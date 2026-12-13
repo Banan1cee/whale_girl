@@ -2,7 +2,7 @@
 
 // 离线配置复用内核的验证和保存规则，不启动聊天服务。
 const { loadConfig } = require('../infra/config');
-const { publicConfig, applyConfigPatch, resetConfig } = require('../infra/configPatch');
+const { publicConfig, applyConfigPatch, resetConfig, clearSecrets } = require('../infra/configPatch');
 const { DeepSeekClient } = require('../llm/client');
 const { getSettings, applySettings } = require('./settings');
 const persona = require('../persona/store');
@@ -31,6 +31,10 @@ async function saveLocalConfiguration(root, { path, body }, env = process.env) {
   const save = patch => { applyConfigPatch(runtime, patch); return { ok: true, ...publicConfig(config) }; };
   switch (path) {
     case '/api/config': return save(body.patch);
+    case '/api/config/clear-secrets': {
+      const result = clearSecrets(runtime, body.paths);
+      return { ok: true, ...result, ...publicConfig(config) };
+    }
     case '/api/config/reset': {
       const result = resetConfig(runtime, body.paths);
       return { ok: true, ...result, ...publicConfig(config) };

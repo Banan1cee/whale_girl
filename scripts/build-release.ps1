@@ -54,11 +54,18 @@ $presetSource = Join-Path $root 'assets\stickers'
 if (-not (Test-Path -LiteralPath (Join-Path $presetSource 'manifest.json'))) { Pop-Location; throw '缺少程序预设资源清单' }
 # 下方restore-source按声明逐项复制，避免通配符把用户放入该目录的图片一起带出。
 
-# 使用已发布的启动器，避免根目录正在运行的旧 exe 被打入新包。
-$publishedLauncher = Join-Path $root 'launcher\publish\WhaleLauncher.exe'
-if (Test-Path $publishedLauncher) {
-  Copy-Item -LiteralPath $publishedLauncher -Destination (Join-Path $stage 'WhaleLauncher.exe') -Force
+# 使用当前 Flutter Release 产物。WPF 只保留源码作回退，不再进入默认发行包。
+$flutterRelease = Join-Path $root 'launcher_flutter\build\windows\x64\runner\Release'
+$publishedLauncher = Join-Path $flutterRelease 'WhaleLauncher.exe'
+if (-not (Test-Path -LiteralPath $publishedLauncher)) {
+  Pop-Location
+  throw '缺少 Flutter Release 产物，请先运行 launcher_flutter/scripts/build-windows.ps1'
 }
+Copy-Item -LiteralPath $publishedLauncher -Destination (Join-Path $stage 'WhaleLauncher.exe') -Force
+Get-ChildItem -LiteralPath $flutterRelease -Filter '*.dll' -File |
+  Copy-Item -Destination $stage -Force
+Copy-Item -LiteralPath (Join-Path $flutterRelease 'launcher_runtime') `
+  -Destination (Join-Path $stage 'launcher_runtime') -Recurse -Force
 
 # 本地活动用的东西不进包：吵架大赛预设（避免别人一下载就拿去开骂）
 $localOnly = @('assets\personas\persona-fight.json', 'assets\personas\persona-tieba.json')

@@ -45,6 +45,7 @@ internal static class Program
             var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.InitializeComponent();
             BuildPage();
+            if (CaptureReferenceIfRequested()) return 0;
             CatalogCacheRoundTrip();
             LevelCategoriesPinOfficialsOnlyInAll();
             InstalledViewKeepsCatalogComments();
@@ -104,6 +105,49 @@ internal static class Program
         _marketScroll = (ScrollViewer)_pageElement.FindName("MarketScroll");
         if (_cards == null || _listPanel == null || _detailPanel == null || _detailScroll == null || _marketScroll == null)
             throw new InvalidOperationException("市场页缺少预期的 XAML 元素");
+    }
+
+    // 显式开启时导出真实 WPF 控件，供 Flutter 复刻对照；默认仍运行完整回归。
+    private static bool CaptureReferenceIfRequested()
+    {
+        var output = Environment.GetEnvironmentVariable("WHALE_MARKET_CAPTURE_DIR");
+        if (string.IsNullOrEmpty(output)) return false;
+        Directory.CreateDirectory(output);
+        _pageElement.SetValue(Control.FontFamilyProperty, new System.Windows.Media.FontFamily("Microsoft YaHei UI"));
+        _pageType.GetField("_pluginsEnabled", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(_page, true);
+        var names = new[] { "自动消息整理", "会话工具箱", "这是用于测试超长标题也不会挤压官方与等级标识的插件", "新版本功能" };
+        foreach (var width in new[] { 580, 960, 1240 })
+        {
+            PrivateMethod("OnBack", 2).Invoke(_page, new object[] { null, new RoutedEventArgs() });
+            SetCatalog(4, Enumerable.Repeat("这是插件的完整介绍，用于检查卡片的文字截断、元数据对齐与详情页面展示。", 4).ToArray());
+            var catalog = (Array)_pageType.GetField("_catalog", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(_page);
+            for (var i = 0; i < catalog.Length; i++)
+            {
+                var info = catalog.GetValue(i);
+                var flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+                info.GetType().GetProperty("Name", flags).SetValue(info, names[i]);
+                info.GetType().GetProperty("Author", flags).SetValue(info, "鲸鲸插件作者");
+                info.GetType().GetProperty("MinAppVersion", flags).SetValue(info, i == 3 ? "99.0.0" : "4.3.0");
+            }
+            PrivateMethod("Render", 0).Invoke(_page, null);
+            Layout(width, 800);
+            Save("wpf-discover-" + width);
+            PrivateMethod("ShowPluginDetail", 1).Invoke(_page, new[] { catalog.GetValue(0) });
+            Layout(width, 800);
+            Save("wpf-detail-" + width);
+        }
+        return true;
+
+        void Save(string name)
+        {
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)_pageElement.Width, 800, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            bitmap.Render(_pageElement);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+            using var file = File.Create(Path.Combine(output, name + ".png"));
+            encoder.Save(file);
+            Console.WriteLine("Captured " + name);
+        }
     }
 
     private static void FourRowStructure()

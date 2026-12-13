@@ -27,8 +27,8 @@ test('bump arithmetic preserves legacy ordinary style and gives hotfix an explic
     ['4.1.3.2', 'patch', '4.1.4'], ['4.1.3', 'major', '5.0.0']]) assert.equal(bumpVersion(v, level), expected);
   assert.throws(() => bumpVersion('4.1.3', 'unknown'));
 });
-test('both artifact workflows use the shared values and fail mismatched actual properties', () => {
-  for (const file of ['.github/workflows/build.yml', '.github/workflows/installer.yml']) {
+test('the WPF fallback workflow uses the shared values and fails mismatched actual properties', () => {
+  for (const file of ['.github/workflows/build.yml']) {
     const text = fs.readFileSync(path.join(root, file), 'utf8');
     assert.match(text, /scripts\/platform-version\.js/);
     assert.match(text, /"-p:Version=\$\(\$meta\.version\)"/);
@@ -38,14 +38,14 @@ test('both artifact workflows use the shared values and fail mismatched actual p
     assert.doesNotMatch(text, /-p:FileVersion=\$env:version\.0/);
   }
 });
-test('actual PowerShell-to-native argv renders metadata fields as four exact property arguments', () => {
+test('actual PowerShell-to-native argv renders WPF metadata fields as four exact property arguments', () => {
   const { spawnSync } = require('node:child_process');
   const currentVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
   const expectedFileVersion = [...currentVersion.split('.'), '0', '0'].slice(0, 4).join('.');
   const meta = require('../scripts/platform-version').resolvePlatform('windows');
   assert.deepEqual([meta.version, meta.fileVersion, meta.productVersion], [currentVersion, expectedFileVersion, currentVersion]);
   const q = (text) => "'" + text.replace(/'/g, "''") + "'";
-  for (const file of ['.github/workflows/build.yml', '.github/workflows/installer.yml']) {
+  for (const file of ['.github/workflows/build.yml']) {
     const text = fs.readFileSync(path.join(root, file), 'utf8');
     const args = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^"?-p:(Version|FileVersion|AssemblyVersion|ProductVersion)=/.test(line)).map((line) => line.replace(/\s*`$/, ''));
     assert.equal(args.length, 4);

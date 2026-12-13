@@ -1,0 +1,112 @@
+import hashlib
+import importlib.util
+import json
+import os
+import struct
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from unittest import mock
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("voice_media", ROOT / "bridge" / "voice_media.py")
+media = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(media)
+
+WORKER_SPEC = importlib.util.spec_from_file_location("voice_worker", ROOT / "bridge" / "voice_worker.py")
+worker = importlib.util.module_from_spec(WORKER_SPEC)
+WORKER_SPEC.loader.exec_module(worker)
+
+HOST_SPEC = importlib.util.spec_from_file_location("voice_host", ROOT / "bridge" / "voice_host.py")
+host = importlib.util.module_from_spec(HOST_SPEC)
+HOST_SPEC.loader.exec_module(host)
+
+
+class VoiceMediaTest(unittest.TestCase):
+    def test_shortcut_round_trip_and_validation(self):
+        self.assertEqual(media.shortcut_label("ctrl + alt"), "Ctrl+Alt")
+        self.assertEqual(media.parse_shortcut("Ctrl+Shift+F8")[1], ["Ctrl", "Shift", "F8"])
+        with self.assertRaises(ValueError):
+            media.parse_shortcut("Ctrl+Ctrl")
+        with self.assertRaises(ValueError):
+            media.parse_shortcut("Ctrl+A+B")
+
+    def test_settings_keep_user_keys_and_profiles(self):
+        with tempfile.TemporaryDirectory() as root:
+            settings = {
+                **media.DEFAULT_SETTINGS,
+                "Enabled": True,
+                "Provider": "deepseek",
+                "Model": "deepseek-tts",
+                "Voice": "stella",
+                "Device": "fixture-device",
+                "RecordingHotkey": "ctrl+alt",
+            }
+            with (
+                mock.patch.object(media, "save_key"),
+                mock.patch.object(
+                    media,
+                    "list_audio_devices",
+                    return_value=[{"id": "fixture-device", "name": "fixture"}],
+                ),
+                mock.patch.object(media, "load_key", return_value="fixture-key"),
+            ):
+                media.save_settings(root, settings, "")
+            saved = json.loads((Path(root) / "data" / "voice-send.json").read_text(encoding="utf-8"))
+            self.assertTrue(saved["Enabled"])
+            self.assertEqual(saved["RecordingHotkey"], "Ctrl+Alt")
+            self.assertIn("deepseek", saved["Profiles"])
+
+    def test_streaming_wave_header_is_finalized(self):
+        payload = bytearray(b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVE")
+        payload += b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
+        payload += b"data" + struct.pack("<I", 0xFFFFFFFF) + (b"\0\0" * 16000)
+        fixed = media.finalize_wave(bytes(payload))
+        self.assertEqual(struct.unpack("<I", fixed[4:8])[0], len(fixed) - 8)
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "voice.wav"
+            path.write_bytes(fixed)
+            self.assertAlmostEqual(media.validate_wave(path), 1.0, places=2)
+
+    def test_worker_path_and_cover_verification(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root) / "data" / "voice-send-jobs"
+            directory.mkdir(parents=True)
+            job = directory / ("a" * 32 + ".json")
+            job.write_text("{}", encoding="utf-8")
+            self.assertTrue(worker._valid_path(root, str(job)))
+            audio = Path(str(job) + ".wav")
+            audio.write_bytes(b"RIFF")
+            worker._verify_cover(audio, hashlib.sha256(b"RIFF").hexdigest(), 4)
+            with self.assertRaises(RuntimeError):
+                worker._verify_cover(audio, "0" * 64, 4)
+
+    def test_host_round_trip_and_offline_deepseek_catalog(self):
+        with tempfile.TemporaryDirectory() as root:
+            value = {
+                **media.DEFAULT_SETTINGS,
+                "Provider": "deepseek",
+                "Model": "deepseek-tts",
+                "Voice": "stella",
+                "RecordingHotkey": "ctrl+alt",
+            }
+            self.assertEqual(host.run(root, {"action": "save", "settings": value}), {"ok": True})
+            loaded = host.run(root, {"action": "load"})
+            self.assertEqual(loaded["settings"]["RecordingHotkey"], "Ctrl+Alt")
+            choices = host.run(
+                root,
+                {"action": "voices", "provider": "deepseek", "key": "fixture"},
+            )
+            self.assertEqual(choices["choices"][0]["Id"], "stella")
+
+    def test_bridge_no_longer_launches_dotnet_launcher_for_voice(self):
+        for rel in ("bridge/voice_reply.py", "bridge/cover_audio.py"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotIn("WhaleLauncher.exe", text)
+            self.assertIn("voice_worker.py", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

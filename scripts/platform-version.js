@@ -7,7 +7,6 @@ const { versionMetadata } = require('./version-policy');
 const ROOT = path.resolve(__dirname, '..');
 const PLATFORMS = {
   windows: { prefix: 'windows-v', file: 'package.json' },
-  linux: { prefix: 'linux-v', file: 'linux/package.json' },
 };
 
 function source(platform, root = ROOT) {
@@ -32,7 +31,7 @@ function main(argv) {
   const [platform, ...args] = argv;
   let tag;
   if (args.length) {
-    if (args.length !== 2 || args[0] !== '--tag') throw new Error('用法：platform-version.js windows|linux [--tag tag]');
+    if (args.length !== 2 || args[0] !== '--tag') throw new Error('用法：platform-version.js windows [--tag tag]');
     tag = args[1];
   }
   console.log(JSON.stringify(resolvePlatform(platform, { tag })));

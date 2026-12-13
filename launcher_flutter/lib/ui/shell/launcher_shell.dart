@@ -1,0 +1,827 @@
+import 'dart:io';
+import 'dart:ui';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../../app/launcher_controller.dart';
+import '../../app/launcher_theme.dart';
+import '../../data/theme/launcher_executable_theme.dart';
+import '../../data/api/launcher_announcements.dart';
+import '../../data/api/launcher_update.dart';
+import '../widgets/launcher_links.dart';
+import '../../ui/tokens/launcher_tokens.dart';
+import '../pages/bridge_page.dart';
+import '../pages/diagnostics_page.dart';
+import '../pages/moments_page.dart';
+import '../pages/persona_page.dart';
+import '../pages/plugins_page.dart';
+import '../pages/reminders_page.dart';
+import '../pages/settings_page.dart';
+import '../pages/status_page.dart';
+import '../pages/stickers_page.dart';
+import '../pages/voice_page.dart';
+import '../widgets/launcher_widgets.dart';
+import '../widgets/launcher_theme_surface.dart';
+
+class LauncherShell extends StatefulWidget {
+  const LauncherShell({super.key, required this.controller});
+  final LauncherAppController controller;
+
+  @override
+  State<LauncherShell> createState() => _LauncherShellState();
+}
+
+class _LauncherShellState extends State<LauncherShell> with WindowListener {
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+  }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    super.dispose();
+  }
+
+  @override
+  void onWindowClose() {
+    if (_closing) return;
+    _closing = true;
+    controller.shutdownForExit();
+    exit(0);
+  }
+
+  LauncherAppController get controller => widget.controller;
+  final Map<LauncherPage, Widget> _pages = {};
+  String _themePageKey = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final nextThemePageKey = '${controller.activeThemePluginId}:'
+        '${controller.activeTheme?.visualDigest() ?? ''}:'
+        '${controller.activeExecutableTheme?.surfaces.length ?? 0}';
+    if (_themePageKey != nextThemePageKey) {
+      _themePageKey = nextThemePageKey;
+      _pages.clear();
+    }
+    _pages.putIfAbsent(controller.page, () => _pageFor(controller.page));
+    final colors = LauncherTheme.of(context).colors;
+    return Scaffold(
+      backgroundColor: colors.bg,
+      body: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: LauncherThemeBackdrop(
+              executableTheme: controller.activeExecutableTheme,
+            ),
+          ),
+          Column(
+            children: <Widget>[
+              _TopBar(controller: controller),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final compact =
+                        constraints.maxWidth < LauncherTokens.compactBreakpoint;
+                    if (compact != controller.compactSidebar) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        controller.setCompact(compact);
+                      });
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        _Sidebar(controller: controller, compact: compact),
+                        Container(width: 1, color: colors.line),
+                        Expanded(
+                            child: IndexedStack(
+                          index: LauncherPage.values.indexOf(controller.page),
+                          children: [
+                            for (final page in LauncherPage.values)
+                              TickerMode(
+                                  enabled: page == controller.page,
+                                  child:
+                                      _pages[page] ?? const SizedBox.shrink())
+                          ],
+                        )),
+                      ],
+                    );
+                  },
+                ),
+              ),
+              _Footer(controller: controller),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pageFor(LauncherPage page) {
+    final builtIn = switch (page) {
+      LauncherPage.status => StatusPage(controller: controller),
+      LauncherPage.persona => PersonaPage(controller: controller),
+      LauncherPage.stickers => StickersPage(controller: controller),
+      LauncherPage.voice => VoicePage(controller: controller),
+      LauncherPage.moments => MomentsPage(controller: controller),
+      LauncherPage.reminders => RemindersPage(controller: controller),
+      LauncherPage.bridge => BridgePage(controller: controller),
+      LauncherPage.diagnostics => DiagnosticsPage(controller: controller),
+      LauncherPage.plugins => PluginsPage(controller: controller),
+      LauncherPage.settings => SettingsPage(controller: controller),
+    };
+    final executable = controller.activeExecutableTheme;
+    final surface = executable?.surfaceFor(page.name);
+    if (executable == null || surface == null) return builtIn;
+    final themed = LauncherThemeSurfaceHost(
+      key: ValueKey('theme:${executable.package.id}:${page.name}'),
+      theme: executable,
+      surface: surface,
+      page: page.name,
+      onNavigate: (name) {
+        for (final target in LauncherPage.values) {
+          if (target.name == name) {
+            controller.selectPage(target);
+            return;
+          }
+        }
+      },
+    );
+    if (surface.mode == 'overlay') {
+      return Stack(
+        fit: StackFit.expand,
+        children: <Widget>[builtIn, themed],
+      );
+    }
+    return themed;
+  }
+}
+
+class LauncherThemeBackdrop extends StatelessWidget {
+  const LauncherThemeBackdrop({
+    super.key,
+    required this.executableTheme,
+    this.imageProviderForPath,
+  });
+
+  final LauncherExecutableTheme? executableTheme;
+  final ImageProvider<Object> Function(String path)? imageProviderForPath;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = LauncherTheme.of(context);
+    final config = theme.config;
+    final colors = theme.colors;
+    final executable = executableTheme;
+    final path = executable?.backgroundPath ?? config.backdrop as String;
+    final image = path.isNotEmpty && File(path).existsSync()
+        ? (imageProviderForPath?.call(path) ??
+            FileImage(File(path)) as ImageProvider<Object>)
+        : null;
+    if (image == null) return ColoredBox(color: colors.bg);
+    final fit = switch (config.backdropFit as String) {
+      'fill' => BoxFit.cover,
+      'stretch' => BoxFit.fill,
+      'uniform' => BoxFit.contain,
+      'contain' => BoxFit.contain,
+      'cover' => BoxFit.cover,
+      'none' => BoxFit.none,
+      _ => BoxFit.cover,
+    };
+    final themedFit = switch (executable?.package.backgroundFit) {
+      'fill' => BoxFit.cover,
+      'stretch' => BoxFit.fill,
+      'uniform' || 'contain' => BoxFit.contain,
+      'none' => BoxFit.none,
+      'cover' || null || '' => fit,
+      _ => fit,
+    };
+    final themeOpacity = executable?.package.backgroundOpacity ?? 1.0;
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        Opacity(
+          opacity: themeOpacity,
+          child: Transform.scale(
+            scale: 1.06,
+            child: ImageFiltered(
+              imageFilter: ImageFilter.blur(
+                sigmaX: (config.backdropBlur as num).toDouble() +
+                    (executable?.package.backgroundBlur ?? 0),
+                sigmaY: (config.backdropBlur as num).toDouble() +
+                    (executable?.package.backgroundBlur ?? 0),
+              ),
+              child: Image(image: image, fit: themedFit),
+            ),
+          ),
+        ),
+        ColoredBox(color: colors.backdropTint),
+      ],
+    );
+  }
+}
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({required this.controller});
+  final LauncherAppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LauncherTheme.of(context).colors;
+    final snap = controller.snapshot;
+    final running = snap.nodeUp || controller.kernelOwned;
+    final dense = MediaQuery.sizeOf(context).width < 1120;
+    return Container(
+      height: LauncherTokens.topBarHeight,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      decoration: BoxDecoration(
+        color: colors.bgTop,
+        border: Border(bottom: BorderSide(color: colors.line)),
+      ),
+      child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                  width:
+                      constraints.maxWidth < 480 ? 480 : constraints.maxWidth,
+                  child: Row(
+                    children: <Widget>[
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(11),
+                          gradient: const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color(0xFF3B6EF6),
+                              Color(0xFF6D8CFF),
+                              Color(0xFF16B8A6)
+                            ],
+                          ),
+                        ),
+                        child: const Icon(Icons.water_rounded,
+                            color: Colors.white, size: 22),
+                      ),
+                      const SizedBox(width: 11),
+                      const H2('鲸鲸'),
+                      if (!dense) ...<Widget>[
+                        const SizedBox(width: 9),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: colors.surface3,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Small(
+                            controller.version.isEmpty
+                                ? '版本未知'
+                                : 'v${controller.version}',
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 16),
+                      Container(width: 1, height: 20, color: colors.line),
+                      const SizedBox(width: 16),
+                      PopupMenuButton<String>(
+                        tooltip: '查看内核、桥接与微信状态',
+                        offset: const Offset(0, 42),
+                        color: colors.popupBg,
+                        surfaceTintColor: Colors.transparent,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                              LauncherTokens.radiusDialog),
+                          side: BorderSide(color: colors.cardBorder),
+                        ),
+                        onSelected: (value) {
+                          if (value == 'bridge') {
+                            controller.selectPage(LauncherPage.bridge);
+                          }
+                          if (value == 'diag') {
+                            controller.selectPage(LauncherPage.diagnostics);
+                          }
+                        },
+                        itemBuilder: (context) => <PopupMenuEntry<String>>[
+                          PopupMenuItem<String>(
+                            enabled: false,
+                            child: SizedBox(
+                              width: 286,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  _PopupStatusRow(
+                                    color: snap.nodeReady
+                                        ? colors.ok
+                                        : snap.nodeUp
+                                            ? colors.warn
+                                            : colors.idle,
+                                    title: '内核',
+                                    value: snap.nodeLabel,
+                                    detail: snap.nodeUp
+                                        ? '${snap.externalNode ? '外部进程 · ' : ''}端口 ${snap.port}${snap.provider.isEmpty ? '' : ' · ${snap.provider}/${snap.model}'}'
+                                        : '点顶栏「启动」',
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _PopupStatusRow(
+                                    color: snap.bridgeOnline
+                                        ? colors.ok
+                                        : snap.nodeUp
+                                            ? colors.warn
+                                            : colors.idle,
+                                    title: '桥接',
+                                    value: snap.bridgeLabel,
+                                    detail: snap.bridgeOnline
+                                        ? '${snap.bridgeUia ? 'UIA 正常' : 'UIA 拿不到'} · ${snap.bridgeListener ? '收消息正常' : '收消息停了'}'
+                                        : controller.platform.bridgeSupported
+                                            ? '启动内核后会尝试连接'
+                                            : '当前平台暂无成熟桥接',
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _PopupStatusRow(
+                                    color: snap.wechatOnline
+                                        ? colors.ok
+                                        : colors.idle,
+                                    title: '微信',
+                                    value: snap.wechatLabel,
+                                    detail: snap.wechatOnline
+                                        ? '桥接已识别微信'
+                                        : '等待桥接识别登录窗口',
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const PopupMenuDivider(),
+                          const PopupMenuItem<String>(
+                              value: 'bridge', child: Small('打开微信桥接')),
+                          const PopupMenuItem<String>(
+                              value: 'diag', child: Small('打开诊断')),
+                        ],
+                        child: Container(
+                          height: 32,
+                          padding: const EdgeInsets.symmetric(horizontal: 11),
+                          decoration: BoxDecoration(
+                            color: colors.ghostBg,
+                            border: Border.all(color: colors.line),
+                            borderRadius: BorderRadius.circular(
+                                LauncherTokens.radiusButton),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: snap.nodeReady
+                                      ? colors.ok
+                                      : snap.nodeUp
+                                          ? colors.warn
+                                          : colors.idle,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                dense
+                                    ? running
+                                        ? '运行中'
+                                        : '未启动'
+                                    : running
+                                        ? '内核运行中'
+                                        : '内核未启动',
+                                style: TextStyle(
+                                    color: colors.text2,
+                                    fontSize: LauncherTokens.body,
+                                    fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(width: 8),
+                              Icon(Icons.keyboard_arrow_down,
+                                  size: 14, color: colors.muted),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      _TopIcon(
+                        icon: Icons.notifications_none_rounded,
+                        tooltip: '通知',
+                        onTap: () => showLauncherFeed(
+                          context,
+                          title: '公告',
+                          load: () async {
+                            final items = await LauncherAnnouncements(
+                              controller.platform.dataDirectory,
+                            ).load();
+                            return items.isEmpty
+                                ? '暂时没有公告。'
+                                : items
+                                    .map((item) =>
+                                        '${item.title.isEmpty ? '公告' : item.title}\n${item.body}')
+                                    .join('\n\n');
+                          },
+                        ),
+                      ),
+                      _TopIcon(
+                        icon: controller.config.isDark
+                            ? Icons.dark_mode_outlined
+                            : Icons.light_mode_outlined,
+                        tooltip: controller.config.isDark ? '切换浅色' : '切换深色',
+                        onTap: controller.toggleTheme,
+                      ),
+                      _TopIcon(
+                        icon: Icons.settings_outlined,
+                        tooltip: '设置',
+                        onTap: () =>
+                            controller.selectPage(LauncherPage.settings),
+                      ),
+                      _TopIcon(
+                        icon: Icons.restart_alt_rounded,
+                        tooltip: '重启',
+                        label: dense ? null : '重启',
+                        onTap: controller.isBusy
+                            ? null
+                            : () async {
+                                final ok = await showAppDialog(
+                                  context,
+                                  title: '重启内核与桥接',
+                                  body:
+                                      '只会重启由 Flutter 启动器接管的进程；外部启动的内核不会被强行终止。',
+                                  confirm: '重启',
+                                );
+                                if (ok) await controller.restartAll();
+                              },
+                      ),
+                      const SizedBox(width: 8),
+                      LauncherButton(
+                        running ? '停止' : '启动',
+                        icon: Icons.power_settings_new_rounded,
+                        kind: LauncherButtonKind.primary,
+                        showLabel: !dense,
+                        onPressed: controller.isBusy
+                            ? null
+                            : () async {
+                                if (running) {
+                                  await controller.stopAll();
+                                } else {
+                                  await controller.startAll();
+                                }
+                              },
+                      ),
+                    ],
+                  )))),
+    );
+  }
+}
+
+class _PopupStatusRow extends StatelessWidget {
+  const _PopupStatusRow({
+    required this.color,
+    required this.title,
+    required this.value,
+    required this.detail,
+  });
+  final Color color;
+  final String title;
+  final String value;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Container(
+          margin: const EdgeInsets.only(top: 5),
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(children: <Widget>[
+                ValueText(title, bold: false),
+                const SizedBox(width: 8),
+                ValueText(value),
+              ]),
+              const SizedBox(height: 3),
+              Small(detail),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TopIcon extends StatelessWidget {
+  const _TopIcon(
+      {required this.icon, required this.tooltip, this.label, this.onTap});
+  final IconData icon;
+  final String tooltip;
+  final String? label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LauncherTheme.of(context).colors;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          child: Row(
+            children: <Widget>[
+              Icon(icon, size: 19, color: colors.text2),
+              if (label != null) ...<Widget>[
+                const SizedBox(width: 5),
+                Text(label!,
+                    style: TextStyle(
+                        color: colors.text2, fontSize: LauncherTokens.body)),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Sidebar extends StatelessWidget {
+  const _Sidebar({required this.controller, required this.compact});
+  final LauncherAppController controller;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    void site() => openLauncherLink(context, 'https://wgirl.zyyc.cc/');
+    void sponsor() =>
+        openLauncherLink(context, 'https://afdian.com/a/Banan1ce');
+    void update() => showLauncherFeed(context,
+        title: '检查更新',
+        load: () => LauncherUpdate.check(
+            controller.platform.rootDirectory, controller.version),
+        releasePage: LauncherUpdate.releases);
+    final colors = LauncherTheme.of(context).colors;
+    final width = compact
+        ? LauncherTokens.compactSidebarWidth
+        : LauncherTokens.sidebarWidth;
+    final denseDesktop = MediaQuery.sizeOf(context).height >= 900;
+    const groups = <String>['工作台', '连接', '系统'];
+    return Container(
+      width: width,
+      color: colors.bgNav,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SizedBox(height: denseDesktop ? 8 : 16),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 13),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (final group in groups) ...<Widget>[
+                    if (!compact)
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                            9,
+                            group == '工作台'
+                                ? 0
+                                : denseDesktop
+                                    ? 9
+                                    : 17,
+                            6,
+                            denseDesktop ? 5 : 7),
+                        child: Text(
+                          group,
+                          style: TextStyle(
+                            color: colors.dim,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: .35,
+                          ),
+                        ),
+                      )
+                    else if (group != '工作台')
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        child: Container(height: 1, color: colors.line),
+                      ),
+                    for (final page
+                        in LauncherPage.values.where((p) => p.group == group))
+                      _NavItem(
+                        page: page,
+                        selected: controller.page == page,
+                        compact: compact,
+                        dense: denseDesktop,
+                        onTap: () => controller.selectPage(page),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(compact ? 9 : 13,
+                denseDesktop ? 6 : 10, compact ? 9 : 13, denseDesktop ? 7 : 12),
+            child: compact
+                ? Column(children: <Widget>[
+                    _MiniLink(
+                        icon: Icons.public, tooltip: '官网/教程', onTap: site),
+                    const SizedBox(height: 6),
+                    _MiniLink(
+                        icon: Icons.favorite_border,
+                        tooltip: '赞助',
+                        onTap: sponsor),
+                    const SizedBox(height: 6),
+                    _MiniLink(
+                        icon: Icons.system_update_alt,
+                        tooltip: '检查更新',
+                        onTap: update),
+                  ])
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Container(height: 1, color: colors.line),
+                      const SizedBox(height: 10),
+                      LauncherChip(label: '官网/教程', onTap: site),
+                      const SizedBox(height: 6),
+                      Row(children: <Widget>[
+                        Expanded(
+                            child: LauncherChip(label: '赞助', onTap: sponsor)),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: LauncherChip(label: '检查更新', onTap: update)),
+                      ]),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.page,
+    required this.selected,
+    required this.compact,
+    required this.dense,
+    required this.onTap,
+  });
+  final LauncherPage page;
+  final bool selected;
+  final bool compact;
+  final bool dense;
+  final VoidCallback onTap;
+
+  IconData get icon => switch (page) {
+        LauncherPage.status => Icons.dashboard_outlined,
+        LauncherPage.persona => Icons.person_outline,
+        LauncherPage.stickers => Icons.photo_library_outlined,
+        LauncherPage.voice => Icons.mic_none_rounded,
+        LauncherPage.moments => Icons.camera_alt_outlined,
+        LauncherPage.reminders => Icons.notifications_active_outlined,
+        LauncherPage.bridge => Icons.chat_bubble_outline_rounded,
+        LauncherPage.diagnostics => Icons.monitor_heart_outlined,
+        LauncherPage.plugins => Icons.extension_outlined,
+        LauncherPage.settings => Icons.settings_outlined,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LauncherTheme.of(context).colors;
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
+    return Padding(
+      padding: EdgeInsets.only(bottom: dense ? 2 : 4),
+      child: Tooltip(
+        message: compact ? page.label : '',
+        child: Material(
+          color: selected ? colors.accentDim : Colors.transparent,
+          shape: shape,
+          child: InkWell(
+            onTap: onTap,
+            customBorder: shape,
+            hoverColor: colors.hover,
+            child: SizedBox(
+              height: compact
+                  ? 46
+                  : dense
+                      ? 38
+                      : 42,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 11),
+                child: Row(
+                  mainAxisAlignment: compact
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.start,
+                  children: <Widget>[
+                    Icon(icon,
+                        size: 19,
+                        color: selected ? colors.accent : colors.muted),
+                    if (!compact) ...<Widget>[
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Text(
+                          page.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: selected ? colors.text : colors.text2,
+                            fontSize: LauncherTokens.body,
+                            fontWeight:
+                                selected ? FontWeight.w600 : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                      if (selected)
+                        Container(
+                          width: 5,
+                          height: 5,
+                          decoration: BoxDecoration(
+                              color: colors.accent, shape: BoxShape.circle),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniLink extends StatelessWidget {
+  const _MiniLink(
+      {required this.icon, required this.tooltip, required this.onTap});
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LauncherTheme.of(context).colors;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(7),
+        child: Container(
+          height: 28,
+          decoration: BoxDecoration(
+            border: Border.all(color: colors.line),
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Icon(icon, size: 14, color: colors.muted),
+        ),
+      ),
+    );
+  }
+}
+
+class _Footer extends StatelessWidget {
+  const _Footer({required this.controller});
+  final LauncherAppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LauncherTheme.of(context).colors;
+    return Container(
+      height: LauncherTokens.bottomBarHeight,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        color: colors.bgFoot,
+        border: Border(top: BorderSide(color: colors.line)),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(child: Small(controller.statusText, maxLines: 1)),
+          if (controller.isBusy) ...<Widget>[
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 11,
+              height: 11,
+              child: CircularProgressIndicator(
+                  strokeWidth: 1.5, color: colors.accent),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

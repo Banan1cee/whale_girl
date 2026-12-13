@@ -14,14 +14,14 @@
 
 | 产物 | 说明 |
 | --- | --- |
-| `WhaleLauncher.exe` | WPF 启动器（`launcher/`），也是安装包里的那个 |
+| `WhaleLauncher.exe` | Flutter 启动器（`launcher_flutter/`），也是安装包里的那个 |
 | `whale-girl-<版本>-setup.exe` | Inno Setup 安装包 |
 
 两个文件都用 Authenticode（SHA-256 + RFC3161 时间戳）签名，签名由 SignPath.io 在
 它的 HSM 里完成，私钥不在本仓库、也不在构建机磁盘上。
 
 **签名顺序不能反**：启动器必须先签，再被 Inno 压进安装包；安装包本身最后签
-（`installer/whale.iss` 里嵌的是 `launcher/publish/WhaleLauncher.exe`，
+（`installer/whale.iss` 里嵌的是 Flutter Release 目录的 `WhaleLauncher.exe`，
 所以 CI 第一步签完会把它回填过去再编包）。
 
 ## 什么时候签
@@ -77,6 +77,6 @@ Get-FileHash .\whale-girl-4.0.7-setup.exe -Algorithm SHA256
 ## 构建可复现性说明
 
 - 流水线只跑在本仓库的 GitHub-hosted runner 上
-- 启动器由 `dotnet publish` 从 `launcher/` 源码编译（`Deterministic=true`，不带 PDB）
+- 启动器由 `flutter build windows` 从 `launcher_flutter/` 源码编译
 - 安装包由仓库自带的 Inno Setup 7.1.1（`installer/innosetup/`）编译，版本号从 tag / `package.json` 取
 - 签名前后的校验值都写在运行摘要里

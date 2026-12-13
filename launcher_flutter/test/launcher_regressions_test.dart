@@ -1,0 +1,238 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:whale_launcher/app/launcher_controller.dart';
+import 'package:whale_launcher/app/launcher_theme.dart';
+import 'package:whale_launcher/data/api/launcher_api.dart';
+import 'package:whale_launcher/data/config/launcher_ui_config.dart';
+import 'package:whale_launcher/platform/launcher_platform.dart';
+import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
+import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
+import 'package:whale_launcher/ui/pages/diagnostics_page.dart';
+import 'package:whale_launcher/ui/pages/reminders_page.dart';
+import 'package:whale_launcher/ui/pages/settings_page.dart';
+import 'package:whale_launcher/ui/pages/bridge_page.dart';
+import 'package:whale_launcher/ui/pages/stickers_page.dart';
+import 'package:whale_launcher/ui/pages/persona_page.dart';
+import 'package:whale_launcher/ui/pages/plugins_page.dart';
+import 'package:whale_launcher/ui/pages/status_page.dart';
+import 'package:whale_launcher/ui/pages/voice_page.dart';
+import 'package:whale_launcher/ui/pages/moments_page.dart';
+import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
+
+Widget themed(Widget child) => LauncherTheme(
+    colors: LauncherColors.dark(),
+    config: const LauncherUiConfig(),
+    child: MaterialApp(home: Scaffold(body: child)));
+
+void main() {
+  test(
+      'connection refusal uses offline config but server validation never falls back',
+      () async {
+    var writes = 0;
+    final api = LauncherApi(
+        client: MockClient((_) async => throw http.ClientException('refused')),
+        localRead: (path) async => {
+              'ok': true,
+              'config': {
+                'persona': {'name': 'local'}
+              }
+            },
+        localWrite: (path, body) async {
+          writes++;
+          return {'ok': true};
+        });
+    expect((await api.config())['config']['persona']['name'], 'local');
+    await api.patchConfig({'persona.name': 'new'});
+    expect(writes, 1);
+    api.close();
+    final invalid = LauncherApi(
+        client: MockClient(
+            (_) async => http.Response('{"ok":false,"error":"invalid"}', 400)),
+        localWrite: (_, __) async {
+          writes++;
+          return {'ok': true};
+        });
+    await expectLater(invalid.patchConfig({'bad': true}),
+        throwsA(isA<LauncherApiException>()));
+    expect(writes, 1);
+    invalid.close();
+  });
+
+  test('polling does not disable user operations', () async {
+    final c = LauncherAppController(
+        platform: LauncherPlatform(Directory.systemTemp.path),
+        api: LauncherApi(
+            client:
+                MockClient((_) async => http.Response('{"ok":false}', 200))));
+    c.loadingStatus = true;
+    expect(c.isBusy, false);
+    c.starting = true;
+    expect(c.isBusy, true);
+    c.dispose();
+  });
+
+  testWidgets('header keeps actions beside title at portrait widths',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(themed(PageHeader(title: '插件市场', actions: [
+      LauncherButton('文档', onPressed: () {}),
+      LauncherButton('安装', onPressed: () {}),
+      LauncherButton('刷新', onPressed: () {}),
+    ])));
+    expect(tester.getTopLeft(find.text('刷新')).dy, lessThan(40));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'typing is debounced for 300ms; focus loss flushes; loading never saves',
+      (tester) async {
+    var saves = 0;
+    final field = TextEditingController(text: 'loaded');
+    await tester.pumpWidget(themed(AutoSaveForm(
+        save: () async {
+          saves++;
+        },
+        child: Column(children: [
+          LauncherField(controller: field),
+          const TextField(),
+        ]))));
+    await tester.pump(const Duration(seconds: 4));
+    expect(saves, 0);
+    await tester.enterText(find.byType(TextField).first, 'first');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.enterText(find.byType(TextField).first, 'first edit');
+    await tester.pump(const Duration(milliseconds: 299));
+    expect(saves, 0);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(saves, 1);
+    await tester.enterText(find.byType(TextField).first, 'second');
+    await tester.tap(find.byType(TextField).last);
+    await tester.pump();
+    expect(saves, 2);
+    await tester.pumpWidget(const SizedBox());
+    field.dispose();
+  });
+
+  testWidgets(
+      'plugin disclaimer blocks only page; outside tap cannot dismiss it',
+      (tester) async {
+    final dir = Directory.systemTemp.createTempSync('whale-disclaimer-');
+    final market = PluginMarketService(
+        rootDirectory: dir.path,
+        client: MockClient((_) async => http.Response('[]', 200)));
+    final c = LauncherAppController(
+        platform: LauncherPlatform(dir.path), pluginMarket: market);
+    var navigation = 0;
+    await tester.pumpWidget(themed(Row(children: [
+      SizedBox(
+          width: 80,
+          child: LauncherButton('侧栏', onPressed: () {
+            navigation++;
+          })),
+      Expanded(child: PluginsPage(controller: c)),
+    ])));
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pump();
+    expect(find.text('阅读完整免责声明'), findsOneWidget);
+    await tester.tap(find.text('侧栏'));
+    await tester.pump();
+    expect(navigation, 1);
+    await tester.tapAt(const Offset(790, 20));
+    await tester.pump();
+    expect(find.text('阅读完整免责声明'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    c.dispose();
+    await tester.runAsync(() async {
+      await dir.delete(recursive: true);
+    });
+  });
+
+  for (final size in const <Size>[
+    Size(1920, 1080),
+    Size(1240, 800),
+    Size(880, 800),
+    Size(880, 508),
+    Size(600, 800),
+    Size(390, 800),
+  ]) {
+    for (final page in [
+      'status',
+      'persona',
+      'stickers',
+      'voice',
+      'moments',
+      'reminders',
+      'bridge',
+      'diagnostics',
+      'plugins',
+      'settings',
+    ]) {
+      testWidgets(
+          '$page scrolls without layout exceptions at ${size.width}x${size.height}',
+          (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final c = LauncherAppController(
+            platform: LauncherPlatform(Directory.systemTemp.path),
+            api: LauncherApi(
+                client: MockClient((request) async => http.Response(
+                    jsonEncode({
+                      'ok': true,
+                      'config': <String, dynamic>{},
+                      'items': <dynamic>[],
+                      'emotions': <dynamic>[],
+                      'presets': <dynamic>[],
+                      'persona': <String, dynamic>{},
+                      'accounts': <dynamic>[],
+                    }),
+                    200))));
+        final child = switch (page) {
+          'status' => StatusPage(controller: c),
+          'diagnostics' => DiagnosticsPage(controller: c),
+          'reminders' => RemindersPage(controller: c),
+          'settings' => SettingsPage(controller: c),
+          'bridge' => BridgePage(controller: c),
+          'stickers' => StickersPage(controller: c),
+          'persona' => PersonaPage(controller: c),
+          'voice' => VoicePage(controller: c),
+          'moments' => MomentsPage(controller: c),
+          'plugins' => PluginsPage(controller: c),
+          _ => const SizedBox.shrink(),
+        };
+        final fitPage = size == const Size(1920, 1080) &&
+            ['status', 'bridge', 'diagnostics', 'stickers'].contains(page);
+        await tester.pumpWidget(
+            themed(fitPage ? SizedBox(height: 992, child: child) : child));
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 80)));
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.takeException(), isNull);
+        if (fitPage) {
+          final scrollable =
+              tester.state<ScrollableState>(find.byType(Scrollable).first);
+          expect(scrollable.position.maxScrollExtent, 0,
+              reason: '$page should fit in the 1920×1080 app content area');
+        }
+        await tester.drag(
+          find.byType(SingleChildScrollView).first,
+          const Offset(0, -1200),
+          warnIfMissed: false,
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        c.dispose();
+      });
+    }
+  }
+}

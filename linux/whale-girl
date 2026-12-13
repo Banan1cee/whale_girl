@@ -1,4 +1,0 @@
-#!/usr/bin/env python3
-from whale_gtk.__main__ import main
-
-raise SystemExit(main())
