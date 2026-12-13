@@ -31,10 +31,12 @@ void main() {
           .toList();
       if (themeBundles.isEmpty) {
         expect(
-          bundles.every((bundle) => bundle.manifest.isTheme || (bundle.manifest.level ?? 0) >= 1),
+          bundles.every((bundle) =>
+              bundle.manifest.isTheme ||
+              (bundle.manifest.level != null && bundle.manifest.level! >= 1)),
           isTrue,
-          reason: 'no level-0 theme is currently published; all existing '
-              'archives still passed manifest and ZIP validation',
+          reason: 'no standalone theme is currently published; all existing '
+              'archives still passed current manifest and ZIP validation',
         );
         return;
       }

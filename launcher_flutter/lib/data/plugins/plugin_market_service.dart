@@ -40,6 +40,23 @@ class PluginMarketException implements Exception {
   String toString() => message;
 }
 
+int _compareNumericVersions(String left, String right) {
+  List<int> parts(String value) => value
+      .split(RegExp(r'[-+]'))
+      .first
+      .split('.')
+      .map((part) => int.tryParse(part) ?? 0)
+      .toList(growable: false);
+  final a = parts(left);
+  final b = parts(right);
+  for (var index = 0; index < 3; index++) {
+    final av = index < a.length ? a[index] : 0;
+    final bv = index < b.length ? b[index] : 0;
+    if (av != bv) return av.compareTo(bv);
+  }
+  return 0;
+}
+
 class PluginManifest {
   const PluginManifest({
     required this.raw,
@@ -113,7 +130,7 @@ class PluginManifest {
     final description = _text(raw['description']);
     final isTheme = raw['kind'] == 'theme';
     final levelValue = raw['level'];
-    final int? level = isTheme ? null : (levelValue is num ? levelValue.toInt() : -1);
+    final int? level = isTheme ? null : (levelValue is int ? levelValue : -1);
     if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(id)) {
       throw const PluginMarketException('插件 ID 无效。');
     }
@@ -162,13 +179,29 @@ class PluginManifest {
             .hasMatch(minAppVersion)) {
       throw const PluginMarketException('minAppVersion 无效。');
     }
+    if (isTheme && _compareNumericVersions(minAppVersion, '4.5.0') < 0) {
+      throw const PluginMarketException('独立主题要求鲸鲸 4.5.0 或更新版本。');
+    }
     final provides = _stringMap(raw['provides'], 'provides');
     final calls = _stringList(raw['calls'], 'calls');
     final dataAccess =
         _stringList(raw['dataAccess'] ?? <Object?>[], 'dataAccess');
     if (isTheme &&
-        (provides.isNotEmpty || calls.isNotEmpty)) {
-      throw const PluginMarketException('主题不能声明 provides 或 calls。');
+        (!raw.containsKey('provides') ||
+            !raw.containsKey('calls') ||
+            provides.isNotEmpty ||
+            calls.isNotEmpty)) {
+      throw const PluginMarketException('主题必须声明空 provides 与 calls。');
+    }
+    if (isTheme &&
+        const <String>{
+          'dataAccess',
+          'settingsSchema',
+          'agentTools',
+          'compat',
+          'executionTimeoutMs',
+        }.any(raw.containsKey)) {
+      throw const PluginMarketException('主题不得声明插件权限或执行设置。');
     }
     if ((level == 1 || level == 2) && calls.isNotEmpty) {
       throw const PluginMarketException('1–2 级插件不能声明 calls。');

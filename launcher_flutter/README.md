@@ -20,8 +20,8 @@ Flutter 资源放在 `launcher_runtime/`，用户数据仍只在 `data/`。语�
 - 插件市场读取真实 `index-v5.json`，支持镜像下载、大小和 SHA-256 校验
 - 普通插件 ZIP 只允许 `plugin.json` 与该等级入口；1 级可执行主题可带已声明的 `ui/` 与 `background/` 资源
 - 插件安装、设置、启用、停用和卸载会在本地保留可回滚快照
-- 0 级主题插件源码与 ZIP 原样兼容：`theme.json` 白名单、主题 ID 一致性、明暗合成、对比度门槛和安全色保护
-- 1 级可执行主题支持包内背景、声明式 Flutter Widget、Dart Flutter Widget、HTML 和脚本运行时
+- 独立 `kind: "theme"` 主题：全局颜色/字体/尺寸 token、HTML/动态壁纸、声明式 Widget/Dart/HTML 页面 surface；清单不带数字等级
+- 主题支持覆盖全部 10 个页面（`pages: ["*"]`），包括包内静态/GIF/HTML 壁纸、声明式 Flutter Widget、Dart Flutter Widget、HTML 与本地脚本
 - 主题可覆盖字体、字号缩放、圆角、间距、弹窗底色/描边；`Ok/Warn/Bad` 状态色不可覆盖
 - 系统拒绝写入原 `data/plugins` 时，会自动回退到用户可写目录，原配置目录仍优先读取
 

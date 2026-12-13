@@ -114,13 +114,52 @@ void main() {
     expect(bundle.manifest.raw['kind'], 'theme');
   });
 
-  test('rejects numeric level-based theme manifests', () {
-    final legacy =
-        jsonDecode(_executableThemeManifestJson()) as Map<String, dynamic>
-          ..remove('kind')
-          ..['level'] = 0;
+  test('rejects old and level-disguised theme manifests', () {
+    for (final level in <int>[0, 1]) {
+      final legacy =
+          jsonDecode(_executableThemeManifestJson()) as Map<String, dynamic>
+            ..remove('kind')
+            ..['level'] = level;
+      expect(
+        () => PluginManifest.parse(legacy),
+        throwsA(isA<PluginMarketException>()),
+      );
+    }
+    final disguised = jsonDecode(_executableThemeManifestJson())
+        as Map<String, dynamic>
+      ..['level'] = 1;
     expect(
-      () => PluginManifest.parse(legacy),
+      () => PluginManifest.parse(disguised),
+      throwsA(isA<PluginMarketException>()),
+    );
+    for (final field in <String>[
+      'settingsSchema',
+      'dataAccess',
+      'agentTools',
+      'compat'
+    ]) {
+      final privileged = jsonDecode(_executableThemeManifestJson())
+          as Map<String, dynamic>
+        ..[field] = field == 'settingsSchema'
+            ? <String, dynamic>{'type': 'object'}
+            : <String>[];
+      expect(
+        () => PluginManifest.parse(privileged),
+        throwsA(isA<PluginMarketException>()),
+        reason: 'theme manifest must reject $field',
+      );
+    }
+    final tooOld = jsonDecode(_executableThemeManifestJson())
+        as Map<String, dynamic>
+      ..['minAppVersion'] = '4.4.2';
+    expect(
+      () => PluginManifest.parse(tooOld),
+      throwsA(isA<PluginMarketException>()),
+    );
+    final fractional = jsonDecode(_manifestJson()) as Map<String, dynamic>
+      ..['level'] = 1.5;
+    expect(
+      () => PluginManifest.parse(fractional),
       throwsA(isA<PluginMarketException>()),
     );
   });
@@ -239,7 +278,7 @@ String _executableThemeManifestJson() => jsonEncode(<String, dynamic>{
       'name': '测试可执行主题',
       'author': 'Codex',
       'version': '1.0.0',
-      'minAppVersion': '4.3.0',
+      'minAppVersion': '4.5.0',
       'description': '测试可执行主题。',
       'entry': 'theme.json',
       'runtime': 'theme-runtime',

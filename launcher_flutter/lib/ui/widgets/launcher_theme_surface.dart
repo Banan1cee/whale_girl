@@ -149,7 +149,13 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       return LauncherCard(child: SelectableText('主题脚本读取失败：$_error'));
     }
     return InAppWebView(
-      initialFile: widget.theme.absolutePath(widget.surface.entry),
+      initialData: InAppWebViewInitialData(
+        data: _html,
+        baseUrl: WebUri(Uri.directory(
+          p.normalize(Directory(widget.theme.installDirectory).absolute.path),
+          windows: Platform.isWindows,
+        ).toString()),
+      ),
       initialSettings: InAppWebViewSettings(
         javaScriptEnabled: true,
         allowFileAccess: true,

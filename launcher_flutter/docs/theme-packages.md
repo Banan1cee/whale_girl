@@ -16,7 +16,7 @@ Flutter 启动器的主题是 `whale-plugin/1` 中独立的 `kind: "theme"` 类�
 }
 ```
 
-`background` 可用 `image` 或 `html` 二选一，也可为动态 HTML 壁纸指定 `script`。HTML/JS 在隔离 WebView 中运行：网络和外部导航被阻断，文件请求仅限主题安装目录；不注入宿主 method channel。HTML/JS 是可执行内容，市场只做静态解析，绝不执行候选代码；安装和启用前须由用户明确确认。
+`background` 可用 `image` 或 `html` 二选一，也可为动态 HTML 壁纸指定 `script`。HTML/JS 在隔离 WebView 中运行：宿主注入 CSP（禁用网络连接、远程内容、表单、iframe 和对象），外部导航被阻断，`file://` 页面跨文件读取关闭，文件请求仅限主题安装目录；不注入宿主 method channel。动态壁纸应使用包内动画/脚本，不支持联网取数。HTML/JS 是可执行内容，市场只做静态解析，绝不执行候选代码；安装和启用前须由用户明确确认。
 
 ## 资源限制
 
@@ -29,4 +29,4 @@ Flutter 启动器的主题是 `whale-plugin/1` 中独立的 `kind: "theme"` 类�
 
 `widget` 使用声明式安全 Flutter Widget；`dart` 由受限 Flutter evaluator 编译；`html` 使用 WebView。`replace` 替换页面主体，`overlay` 在主体上叠加；顶栏、侧栏、导航、底栏和危险操作确认由宿主控制，但主题 token 与全局壁纸作用于整套启动器。
 
-验证：`test/launcher_theme_package_test.dart`、`test/launcher_theme_surface_test.dart`、`test/plugin_market_service_test.dart`。
+验证：`test/launcher_theme_html_test.dart`、`test/launcher_theme_package_test.dart`、`test/launcher_theme_surface_test.dart`、`test/plugin_market_service_test.dart`。
