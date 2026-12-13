@@ -8,7 +8,7 @@ import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/api/launcher_announcements.dart';
-import '../../data/api/launcher_update.dart';
+import '../widgets/update_dialog.dart';
 import '../widgets/launcher_links.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../pages/bridge_page.dart';
@@ -39,6 +39,12 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   void initState() {
     super.initState();
     windowManager.addListener(this);
+    if (Platform.isWindows &&
+        !Platform.environment.containsKey('FLUTTER_TEST')) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showUpdateDialog(context, controller, automatic: true);
+      });
+    }
   }
 
   @override
@@ -567,11 +573,7 @@ class _Sidebar extends StatelessWidget {
     void site() => openLauncherLink(context, 'https://wgirl.zyyc.cc/');
     void sponsor() =>
         openLauncherLink(context, 'https://afdian.com/a/Banan1ce');
-    void update() => showLauncherFeed(context,
-        title: '检查更新',
-        load: () => LauncherUpdate.check(
-            controller.platform.rootDirectory, controller.version),
-        releasePage: LauncherUpdate.releases);
+    void update() => showUpdateDialog(context, controller);
     final colors = LauncherTheme.of(context).colors;
     final width = compact
         ? LauncherTokens.compactSidebarWidth

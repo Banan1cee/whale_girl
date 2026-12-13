@@ -77,6 +77,7 @@ class LauncherPlatform {
       '/api/stickers/status'
     };
     const writes = {
+      '/api/wechat/account',
       '/api/config',
       '/api/config/reset',
       '/api/config/clear-secrets',
