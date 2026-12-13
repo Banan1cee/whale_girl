@@ -31,7 +31,7 @@ test('目录写法的回归入口能归约到目录里 CI 执行的项目（#86 
 });
 
 test('JS / Python / C# 三种既有写法都认（不能因为改规则把历史行判红）', () => {
-  for (const ref of ['tests/bug-ledger.test.js', 'tests/test_parent_watch.py', 'tests/voice-send/VbCableChecks.cs']) {
+  for (const ref of ['tests/announcements.test.js', 'tests/test_parent_watch.py', 'tests/voice-send/VbCableChecks.cs']) {
     const r = inv.resolveRef(ref, inventory, ROOT);
     assert.equal(r.ok, true, `${ref}：${r.reason}`);
   }
