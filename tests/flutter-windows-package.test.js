@@ -127,6 +127,28 @@ test('Flutter Linux packaging keeps its existing data bundle layout', () => {
   assert.doesNotMatch(linux, /launcher_runtime/);
 });
 
+test('正式安装包默认高压缩，非标签构建才启用快速分块压缩', () => {
+  const setup = section(iss, 'Setup');
+  const modes = setup.match(/^#ifdef FastBuild\r?\n([\s\S]*?)^#else\r?\n([\s\S]*?)^#endif$/m);
+  assert.ok(modes, '缺少 FastBuild 分支');
+  const directives = (text) => text.match(/^(?:Compression|LZMA\w+)=.+$/gm);
+  assert.deepEqual(directives(modes[1]), ['Compression=lzma2/fast', 'LZMANumBlockThreads=4', 'LZMABlockSize=16384']);
+  assert.deepEqual(directives(modes[2]), ['Compression=lzma2/ultra64', 'LZMADictionarySize=196608', 'LZMANumFastBytes=128']);
+  assert.equal(directives(setup.replace(modes[0], '')), null);
+  assert.match(setup, /^SolidCompression=yes$/m);
+  assert.match(workflow, /if \(\$env:GITHUB_REF_TYPE -ne 'tag'\) \{\s*\$isccArgs \+= '--define=FastBuild=1'\s*\}/);
+  assert.match(workflow, /& \$env:ISCC "installer\\whale\.iss" @isccArgs/);
+});
+
+test('runtime 只排除 PyWin32 帮助文件，保留 Python 标准库和截图组件', () => {
+  const files = section(iss, 'Files');
+  const runtime = files.split(/^Source: /m).find((entry) => entry.startsWith('"..\\runtime\\*"'));
+  const excludes = runtime.match(/Excludes: "([^"]+)"/)[1].split(',');
+  assert.deepEqual(excludes.filter((item) => /python|win32|\.zip|\.pyd|\.chm/i.test(item)), [
+    'python\\Lib\\site-packages\\PyWin32.chm',
+  ]);
+});
+
 test('安装向导保留原目录并允许改装，静默部署沿用命令行路径', () => {
   assert.match(iss, /^UsePreviousAppDir=yes$/m);
   assert.match(iss, /^DisableDirPage=no$/m);
