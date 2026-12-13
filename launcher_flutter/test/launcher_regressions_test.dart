@@ -91,7 +91,7 @@ void main() {
   });
 
   testWidgets(
-      'typing waits three seconds; focus loss flushes; loading never saves',
+      'typing is debounced for 300ms; focus loss flushes; loading never saves',
       (tester) async {
     var saves = 0;
     final field = TextEditingController(text: 'loaded');
@@ -106,9 +106,11 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     expect(saves, 0);
     await tester.enterText(find.byType(TextField).first, 'first');
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.enterText(find.byType(TextField).first, 'first edit');
+    await tester.pump(const Duration(milliseconds: 299));
     expect(saves, 0);
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 1));
     expect(saves, 1);
     await tester.enterText(find.byType(TextField).first, 'second');
     await tester.tap(find.byType(TextField).last);

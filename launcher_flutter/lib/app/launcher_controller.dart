@@ -57,6 +57,8 @@ class LauncherAppController extends ChangeNotifier {
   LauncherRuntimeSnapshot snapshot = const LauncherRuntimeSnapshot();
   LauncherPage page = LauncherPage.status;
   bool compactSidebar = false;
+  Future<void>? _initialStatus;
+  bool _disposed = false;
   bool loadingStatus = false;
   bool shuttingDown = false;
   bool starting = false;
@@ -77,13 +79,17 @@ class LauncherAppController extends ChangeNotifier {
   bool get isBusy => starting || shuttingDown;
 
   Future<void> initialize() async {
-    version = await readLauncherVersion(platform.rootDirectory);
+    final (installedVersion, savedConfig) = await (
+      readLauncherVersion(platform.rootDirectory),
+      LauncherUiConfigStore(platform.uiConfigPath).load(),
+    ).wait;
+    version = installedVersion;
+    _config = savedConfig;
     try {
       await platform.hostControl.restore();
     } catch (error) {
       _appendLog('W', '主机电源配置恢复失败：$error');
     }
-    _config = await LauncherUiConfigStore(platform.uiConfigPath).load();
     final theme = LauncherThemeStore(platform.dataDirectory).loadSelection();
     activeTheme = null;
     activeThemePluginId = '';
@@ -129,7 +135,7 @@ class LauncherAppController extends ChangeNotifier {
     }
     _appendLog('I', '启动器就绪 · ${platform.rootDirectory}');
     notifyListeners();
-    await refreshStatus();
+    _initialStatus = refreshStatus();
     _pollTimer =
         Timer.periodic(const Duration(seconds: 2), (_) => refreshStatus());
     _logTimer =
@@ -289,7 +295,7 @@ class LauncherAppController extends ChangeNotifier {
       );
     } finally {
       loadingStatus = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -298,6 +304,7 @@ class LauncherAppController extends ChangeNotifier {
     starting = true;
     notifyListeners();
     try {
+      await _initialStatus;
       if (!snapshot.nodeUp) {
         statusText = '正在启动内核…';
         notifyListeners();
@@ -542,6 +549,7 @@ class LauncherAppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _pollTimer?.cancel();
     _logTimer?.cancel();
     unawaited(_phoneControl?.dispose() ?? Future<void>.value());

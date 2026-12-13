@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'remote_feed.dart';
 
 class LauncherAnnouncement {
   const LauncherAnnouncement(
@@ -36,51 +37,28 @@ class LauncherAnnouncements {
       if (cached == null && await cacheFile.exists()) {
         cached = await cacheFile.readAsString();
         final info = await cacheFile.stat();
-        if (DateTime.now().difference(info.modified) <
-            const Duration(hours: 6)) {
+        if (_validFeed(cached) &&
+            DateTime.now().difference(info.modified) <
+                const Duration(hours: 6)) {
           return _parse(cached);
         }
       }
     } catch (_) {}
     if (localOverride && cached != null) return _parse(cached);
 
-    final client = HttpClient()..connectionTimeout = timeout;
-    try {
-      final downloads = await Future.wait(
-        _sources.map((source) => _download(client, source, timeout)),
-        eagerError: false,
-      ).timeout(timeout + const Duration(milliseconds: 250));
-      for (final raw in downloads.whereType<String>()) {
-        final parsed = _parse(raw);
-        if (parsed.isEmpty && !_validFeed(raw)) continue;
-        try {
-          await cacheFile.parent.create(recursive: true);
-          await cacheFile.writeAsString(raw, flush: true);
-        } catch (_) {
-          // An unwritable cache must not hide a successfully fetched notice.
-        }
-        return parsed;
-      }
-    } catch (_) {
-      // Use cache below when every mirror is unavailable or slow.
-    } finally {
-      client.close(force: true);
+    final raw = await firstValidFeed(
+        _sources, (raw) => _validFeed(raw) ? raw : null, timeout);
+    if (raw == null) {
+      if (cached != null && _validFeed(cached)) return _parse(cached);
+      throw const HttpException('无法获取公告');
     }
-    return cached == null ? const <LauncherAnnouncement>[] : _parse(cached);
-  }
-
-  Future<String?> _download(
-      HttpClient client, String source, Duration timeout) async {
     try {
-      final request = await client.getUrl(Uri.parse(source)).timeout(timeout);
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      final response = await request.close().timeout(timeout);
-      if (response.statusCode < 200 || response.statusCode >= 300) return null;
-      final raw = await utf8.decodeStream(response).timeout(timeout);
-      return _validFeed(raw) ? raw : null;
+      await cacheFile.parent.create(recursive: true);
+      await cacheFile.writeAsString(raw, flush: true);
     } catch (_) {
-      return null;
+      // 缓存目录只读时仍应展示已经获取的公告。
     }
+    return _parse(raw);
   }
 
   bool _validFeed(String raw) {

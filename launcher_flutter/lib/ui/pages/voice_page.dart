@@ -72,7 +72,7 @@ class _VoicePageState extends State<VoicePage> {
         _timeout.text = '${_settings['SynthTimeoutSec'] ?? 85}';
         _probability.text = '${_settings['Probability'] ?? 25}';
         _loading = false;
-        _status = '配置已读取。修改后三秒或失去焦点自动保存。';
+        _status = '配置已读取。停止输入 0.3 秒或离开输入框后自动保存。';
       });
     } catch (error) {
       if (mounted) {

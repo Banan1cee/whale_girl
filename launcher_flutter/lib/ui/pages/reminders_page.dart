@@ -62,8 +62,7 @@ class _RemindersPageState extends State<RemindersPage> {
 
   Future<void> _load() async {
     try {
-      final response = await c.api.config();
-      final items = await c.api.reminders();
+      final (response, items) = await (c.api.config(), c.api.reminders()).wait;
       if (!mounted) return;
       final config = response['config'] as Map<String, dynamic>? ?? {};
       final diary = config['diary'] as Map<String, dynamic>? ?? {};

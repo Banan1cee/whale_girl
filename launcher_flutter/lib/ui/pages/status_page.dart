@@ -9,6 +9,7 @@ import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
 import '../../ui/tokens/launcher_tokens.dart';
+import '../widgets/launcher_links.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
 class StatusPage extends StatefulWidget {
@@ -181,8 +182,8 @@ class _StatusPageState extends State<StatusPage> {
                 enabled: supported && c.phoneControlReady && block.isEmpty,
                 onChanged: (value) => _hostUpdate('displayControl', value)),
             LauncherButton('?',
-                onPressed: () =>
-                    c.platform.openPath('https://bot.zyyc.cc/#phone-control')),
+                onPressed: () => openLauncherLink(
+                    context, 'https://wgirl.zyyc.cc/guide/#phone-control')),
           ]),
       const SizedBox(height: 6),
       if (!c.phoneControlReady) const Small('手机控制通道未就绪，远程选项暂不可修改。'),
@@ -221,8 +222,7 @@ class _StatusPageState extends State<StatusPage> {
             title: '状态',
             actions: <Widget>[
               RefreshButton(onPressed: () async {
-                await c.refreshStatus();
-                await _refreshRecent();
+                await Future.wait([c.refreshStatus(), _refreshRecent()]);
               }),
             ],
           ),

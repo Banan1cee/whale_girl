@@ -54,8 +54,8 @@ class AutoSaveFormState extends State<AutoSaveForm> {
   void changed({bool immediate = false}) {
     _revision++;
     _timer?.cancel();
-    _timer =
-        Timer(immediate ? Duration.zero : const Duration(seconds: 3), flush);
+    _timer = Timer(
+        immediate ? Duration.zero : const Duration(milliseconds: 300), flush);
   }
 
   Future<void> flush() {
