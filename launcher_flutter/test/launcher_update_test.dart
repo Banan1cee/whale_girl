@@ -26,6 +26,29 @@ void main() {
             ['$base/bad'], LauncherUpdate.parse, const Duration(seconds: 1)),
         isNull);
   });
+  test('a fast but stale repository copy cannot mask a published update',
+      () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final base = 'http://127.0.0.1:${server.port}';
+    server.listen((request) async {
+      if (request.uri.path == '/release') {
+        await Future<void>.delayed(const Duration(milliseconds: 90));
+        request.response.write('{"latest":"4.5.0","epoch":1}');
+      } else if (request.uri.path == '/main') {
+        request.response.write('{"latest":"4.2.2","epoch":1}');
+      } else {
+        request.response.statusCode = 503;
+      }
+      await request.response.close();
+    });
+    final current =
+        await LauncherUpdate.fetch(sources: ['$base/release', '$base/main']);
+    expect(current?.version, '4.5.0');
+    final fallback =
+        await LauncherUpdate.fetch(sources: ['$base/down', '$base/main']);
+    expect(fallback?.version, '4.2.2');
+  });
   test('update track and selected target must match', () {
     expect(LauncherUpdate.parse('{"latest":"9.1","target":"4.2"}'), isNull);
     expect(LauncherUpdate.parse('{"latest":"4.5","channel":"dev"}'), isNull);

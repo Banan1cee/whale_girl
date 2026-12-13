@@ -44,9 +44,41 @@ class LauncherUpdate {
     return false;
   }
 
+  // main 上的副本可能落后于 Releases，不能按两个来源的响应速度判定最新版。
+  static Future<LauncherUpdate?> fetch(
+      {List<String> sources = _sources}) async {
+    final primary =
+        firstValidFeed([sources.first], parse, const Duration(seconds: 4));
+    final backup = firstValidFeed(
+        sources.skip(1).toList(), parse, const Duration(seconds: 4));
+    return await primary ?? await backup;
+  }
+
+  static Future<LauncherUpdate?>? _pending;
+  static LauncherUpdate? _recent;
+  static final _age = Stopwatch();
+
+  static Future<LauncherUpdate?> _load() async {
+    if (_recent != null && _age.elapsed < const Duration(minutes: 1)) {
+      return _recent;
+    }
+    try {
+      final result = await (_pending ??= fetch());
+      if (result != null) {
+        _recent = result;
+        _age
+          ..reset()
+          ..start();
+      }
+      return result;
+    } finally {
+      _pending = null;
+    }
+  }
+
   static Future<String> check(String root, String current) async {
     final (manifest, metadata) = await (
-      firstValidFeed(_sources, parse, const Duration(seconds: 4)),
+      _load(),
       File(p.join(root, 'package.json')).readAsString(),
     ).wait;
     if (manifest == null) throw const FormatException('无法读取更新清单');
