@@ -13,6 +13,8 @@ import urllib.request
 from pathlib import Path
 
 from .atspi import AtspiBridgeError, AtspiWechat, is_filehelper_title
+from .catalog import CatalogError, ChatCatalog, contacts_from_workdir
+from .contracts import control_paths
 from .db import (
     Account,
     bridge_snapshot_keys,
@@ -24,8 +26,26 @@ from .db import (
     scan_process_memory,
     message_database_paths,
 )
-from .paths import bridge_outbox_file, bridge_state_file, kernel_base_url, secure_dir
+from .navigator import AtspiNavigationAdapter, Navigator
+from .messages import friendly_message_text, parse_group_content
+from .mentions import format_group_reply
+from .media import ImageClipboardSender, MediaError
+from .paths import (
+    bridge_outbox_file,
+    bridge_ready_file,
+    bridge_state_file,
+    kernel_base_url,
+    secure_dir,
+)
+from .readback import (
+    SendBaseline,
+    baseline as message_baseline,
+    confirm_media_send,
+    confirm_send,
+)
+from .runtime_control import ControlLease
 from .settings import inbound_token, load_config, sending_enabled
+from .ui_jobs import UiJobError, UiJobStore
 from .version_gate import check_client_version
 
 STOP = False
@@ -162,13 +182,19 @@ def put_outbox(
     target: str,
     result: dict,
     status: str = "pending",
+    target_id: str = "",
+    target_title: str = "",
+    baseline: dict | None = None,
 ) -> str:
     key = outbox_key(source, msg_id)
     outbox.setdefault("items", {})[key] = {
         "source": str(source),
         "target": str(target or ""),
+        "targetId": str(target_id or ""),
+        "targetTitle": str(target_title or target or ""),
         "status": str(status),
         "reply": outbox_reply(result),
+        "baseline": dict(baseline or {}),
     }
     return key
 
@@ -195,6 +221,32 @@ def _post(path: str, body: dict, token: str = "", base_url: str | None = None, t
         headers["x-bot-token"] = token
     base = str(base_url or kernel_base_url()).rstrip("/")
     request = urllib.request.Request(base + path, data=data, headers=headers, method="POST")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            status = int(getattr(response, "status", 0))
+            body_bytes = response.read()
+    except urllib.error.HTTPError as exc:
+        raise KernelHttpError(int(exc.code), path) from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise RuntimeError(f"内核请求失败：{type(exc).__name__}") from exc
+    if status < 200 or status >= 300:
+        raise KernelHttpError(status, path)
+    try:
+        result = json.loads(body_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError("内核返回无效 JSON") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("内核返回非对象 JSON")
+    return result
+
+
+def _get(path: str, token: str = "", base_url: str | None = None, timeout: float = 12):
+    headers = {"x-whale-bridge": "1"}
+    if token:
+        headers["x-bot-token"] = token
+    base = str(base_url or kernel_base_url()).rstrip("/")
+    request = urllib.request.Request(base + path, headers=headers, method="GET")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(request, timeout=timeout) as response:
@@ -519,21 +571,373 @@ def _send_reply(sender: AtspiWechat, title: str, result: dict) -> str:
     return "sent"
 
 
+def _split_text(text: str, limit: int = 1800) -> list[str]:
+    value = str(text or "")
+    if not value:
+        return []
+    return [value[offset:offset + limit] for offset in range(0, len(value), limit)]
+
+
+def _resolve_kernel_target(catalog: ChatCatalog | None, wxid: str, name: str = ""):
+    if catalog is None:
+        return None
+    try:
+        return catalog.resolve_username(str(wxid or ""))
+    except CatalogError:
+        try:
+            return catalog.resolve_title(str(name or ""))
+        except CatalogError:
+            return None
+
+
+def sync_contacts(
+    workdir: Path,
+    account: str,
+    token: str,
+    *,
+    refresh_request: int = 0,
+) -> dict:
+    items = []
+    for row in contacts_from_workdir(workdir):
+        username = str(row.get("username") or "")
+        if not username:
+            continue
+        items.append({
+            "wxid": username,
+            "name": str(row.get("title") or username),
+            "remark": str(row.get("alias") or ""),
+            "isGroup": username.endswith("@chatroom"),
+        })
+    items.append({"wxid": "filehelper", "name": "文件传输助手", "remark": "", "isGroup": False})
+    return _post("/api/wechat/contacts/sync", {
+        "account": account,
+        "items": items,
+        "at": time.time(),
+        "complete": True,
+        "refreshRequest": int(refresh_request or 0),
+    }, token=token)
+
+
+def process_due_reminders(
+    *,
+    atspi: AtspiWechat,
+    navigator: Navigator,
+    catalog: ChatCatalog,
+    workdir: Path,
+    account: Account,
+    keys: dict[str, bytes],
+    token: str,
+    jobs: UiJobStore,
+    control: ControlLease,
+) -> bool:
+    """Claim, submit once, read back, and acknowledge due kernel tasks."""
+    if not control.auto_allowed():
+        return False
+    try:
+        response = _get("/api/reminders/due", token=token)
+    except KernelHttpError as exc:
+        if int(exc.status) in {403, 404}:
+            return False
+        raise
+    items = response.get("items")
+    if not isinstance(items, list):
+        return False
+    changed = False
+    owner = f"bridge-reminder:{os.getpid()}"
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        item_id = str(item.get("id") or "")
+        if not item_id:
+            continue
+        if str(item.get("delivery") or "text") != "text":
+            _post("/api/reminders/ack", {
+                "id": item_id,
+                "ok": False,
+                "error": "linux_delivery_requires_native_adapter",
+            }, token=token)
+            changed = True
+            continue
+        target = _resolve_kernel_target(
+            catalog,
+            str(item.get("wxid") or ""),
+            str(item.get("name") or ""),
+        )
+        if target is None:
+            _post("/api/reminders/ack", {
+                "id": item_id,
+                "ok": False,
+                "error": "target_not_in_authorized_catalog",
+            }, token=token)
+            changed = True
+            continue
+        content = str(item.get("text") or "")
+        if item.get("chatType") == "group" and item.get("atName"):
+            try:
+                content = format_group_reply(str(item["atName"]), content)
+            except ValueError:
+                pass
+        bubbles = _split_text(content)
+        before_rows = read_messages(workdir, target.username, limit=100, strict=True)
+        before = message_baseline(before_rows)
+        job = jobs.create(
+            target_id=target.stable_id,
+            target_title=target.title,
+            bubbles=bubbles,
+            baseline={"cursor": list(before.cursor), "messageKeys": sorted(before.message_keys)},
+            idempotency_key="reminder:" + item_id,
+        )
+        try:
+            claimed = jobs.claim(str(job["id"]), owner, ttl_seconds=30)
+            jobs.mark_sending(str(claimed["id"]), owner, submit_method="atspi")
+            navigator.select(target.stable_id)
+            submitted_result = _send_reply(
+                atspi,
+                target.title,
+                {"reply": content, "bubbles": bubbles},
+            )
+            submitted = submitted_result in {"sent", "uncertain"}
+            evidence = {}
+            if submitted:
+                deadline = time.monotonic() + 6.0
+                while True:
+                    refresh_account(account, keys, workdir)
+                    after_rows = read_messages(workdir, target.username, limit=100, strict=True)
+                    evidence = confirm_send(
+                        before,
+                        after_rows,
+                        own_username=account.account.rsplit("_", 1)[0],
+                        bubbles=bubbles,
+                        submitted=True,
+                        target_username=target.username,
+                    )
+                    if evidence.get("status") == "confirmed" or time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.4)
+            if submitted and evidence.get("status") == "confirmed":
+                jobs.complete(
+                    str(claimed["id"]),
+                    owner,
+                    status="confirmed",
+                    reason="new_self_message",
+                    evidence=evidence,
+                )
+                _post("/api/reminders/ack", {
+                    "id": item_id,
+                    "ok": True,
+                    "error": "",
+                }, token=token)
+            elif submitted:
+                jobs.complete(
+                    str(claimed["id"]),
+                    owner,
+                    status="uncertain",
+                    reason=str(evidence.get("reason") or "readback_uncertain"),
+                    evidence=evidence,
+                )
+                _post("/api/reminders/ack", {
+                    "id": item_id,
+                    "ok": False,
+                    "uncertain": True,
+                    "error": str(evidence.get("reason") or "readback_uncertain"),
+                }, token=token)
+            else:
+                jobs.complete(
+                    str(claimed["id"]),
+                    owner,
+                    status="failed",
+                    reason=str(submitted_result),
+                )
+                _post("/api/reminders/ack", {
+                    "id": item_id,
+                    "ok": False,
+                    "error": str(submitted_result),
+                }, token=token)
+        except (AtspiBridgeError, CatalogError, UiJobError, OSError, ValueError) as exc:
+            try:
+                _post("/api/reminders/ack", {
+                    "id": item_id,
+                    "ok": False,
+                    "error": str(getattr(exc, "code", type(exc).__name__)),
+                }, token=token)
+            except Exception:
+                pass
+        changed = True
+    return changed
+
+
+def process_sticker_queue(
+    *,
+    atspi: AtspiWechat,
+    navigator: Navigator,
+    catalog: ChatCatalog,
+    workdir: Path,
+    account: Account,
+    keys: dict[str, bytes],
+    token: str,
+    jobs: UiJobStore,
+    control: ControlLease,
+) -> bool:
+    """Claim queued image/sticker jobs one at a time with database evidence."""
+    if not control.auto_allowed():
+        return False
+    try:
+        response = _get("/api/stickers/pending", token=token)
+    except KernelHttpError as exc:
+        if int(exc.status) in {403, 404}:
+            return False
+        raise
+    items = response.get("items")
+    if not isinstance(items, list):
+        return False
+    changed = False
+    owner = f"bridge-sticker:{os.getpid()}"
+    sender = ImageClipboardSender(atspi)
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        job_id = str(item.get("id") or "")
+        if not job_id:
+            continue
+        target = _resolve_kernel_target(
+            catalog,
+            str(item.get("chat") or ""),
+            str(item.get("chatName") or ""),
+        )
+        if target is None:
+            continue
+        try:
+            navigator.select(target.stable_id)
+        except (AtspiBridgeError, CatalogError):
+            continue
+        before_rows = read_messages(workdir, target.username, limit=100, strict=True)
+        before = message_baseline(before_rows)
+        claimed_response = _post("/api/stickers/claim", {"id": job_id}, token=token)
+        claimed = claimed_response.get("item")
+        if not isinstance(claimed, dict):
+            changed = True
+            continue
+        job = jobs.create(
+            target_id=target.stable_id,
+            target_title=target.title,
+            bubbles=["media"],
+            baseline={"cursor": list(before.cursor), "messageKeys": sorted(before.message_keys)},
+            idempotency_key="sticker:" + job_id,
+        )
+        submitted = False
+        try:
+            claim = jobs.claim(str(job["id"]), owner, ttl_seconds=30)
+            jobs.mark_sending(str(claim["id"]), owner, submit_method="clipboard")
+            media_path = Path(str(claimed.get("path") or ""))
+            submitted_result = sender.send(media_path, target.title)
+            submitted = submitted_result.get("status") == "submitted"
+            evidence = {}
+            if submitted:
+                deadline = time.monotonic() + 6.0
+                while True:
+                    refresh_account(account, keys, workdir)
+                    after_rows = read_messages(workdir, target.username, limit=100, strict=True)
+                    evidence = confirm_media_send(
+                        before,
+                        after_rows,
+                        own_username=account.account.rsplit("_", 1)[0],
+                        kinds=("图片", "动画表情"),
+                        submitted=True,
+                        target_username=target.username,
+                    )
+                    if evidence.get("status") == "confirmed" or time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.4)
+            if submitted and evidence.get("status") == "confirmed":
+                jobs.complete(
+                    str(claim["id"]),
+                    owner,
+                    status="confirmed",
+                    reason="new_self_media_message",
+                    evidence=evidence,
+                )
+                _post("/api/stickers/ack", {
+                    "id": job_id,
+                    "status": "confirmed",
+                    "error": "",
+                }, token=token)
+            elif submitted:
+                jobs.complete(
+                    str(claim["id"]),
+                    owner,
+                    status="uncertain",
+                    reason=str(evidence.get("reason") or "readback_uncertain"),
+                    evidence=evidence,
+                )
+                _post("/api/stickers/ack", {
+                    "id": job_id,
+                    "status": "unconfirmed",
+                    "error": str(evidence.get("reason") or "readback_uncertain"),
+                }, token=token)
+            else:
+                jobs.complete(
+                    str(claim["id"]),
+                    owner,
+                    status="failed",
+                    reason="media_not_submitted",
+                )
+                _post("/api/stickers/ack", {
+                    "id": job_id,
+                    "status": "failed",
+                    "error": "media_not_submitted",
+                }, token=token)
+        except (MediaError, AtspiBridgeError, UiJobError, OSError, ValueError) as exc:
+            try:
+                _post("/api/stickers/ack", {
+                    "id": job_id,
+                    "status": "unconfirmed" if submitted else "failed",
+                    "error": str(getattr(exc, "code", type(exc).__name__)),
+                }, token=token)
+            except Exception:
+                pass
+        changed = True
+    return changed
+
+
+def wait_for_account(config: dict) -> tuple[int, Account]:
+    """Keep the bridge alive while the managed client waits for login."""
+    last_reason = "wechat_not_running"
+    while not STOP:
+        pids = _wechat_pids()
+        if len(pids) == 1:
+            accounts = []
+            try:
+                accounts = find_accounts(configured_db_root(config))
+                account = select_account_for_process(accounts, config, pids[0])
+            except (OSError, RuntimeError):
+                account = None
+                last_reason = "account_probe_failed"
+            if account is not None:
+                return pids[0], account
+            last_reason = "account_not_ready" if accounts else "wechat_login_required"
+        elif len(pids) > 1:
+            last_reason = "multiple_wechat_processes"
+        else:
+            last_reason = "wechat_not_running"
+        _write_private_json(bridge_ready_file(), {
+            "ready": True,
+            "state": "waiting-login",
+            "bridgeReady": False,
+            "pid": os.getpid(),
+            "at": time.time(),
+            "reason": last_reason,
+            "bodyLogged": False,
+        })
+        time.sleep(2)
+    raise RuntimeError("bridge stopped while waiting for login")
+
+
 def run() -> int:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     client = check_client_version()
-    pids = _wechat_pids()
-    if not pids:
-        raise RuntimeError("没有检测到已登录的 Linux 微信；桥接不会启动、退出或重启微信")
-    if len(pids) > 1:
-        raise RuntimeError("检测到多个微信主进程，拒绝猜测账号")
-    pid = pids[0]
     config = load_config()
-    accounts = find_accounts(configured_db_root(config))
-    account = select_account_for_process(accounts, config, pid)
-    if account is None:
-        raise RuntimeError("没有可用的 Linux 微信账号目录，或配置账号无法唯一匹配")
+    pid, account = wait_for_account(config)
     token = inbound_token(config)
     if not token:
         raise RuntimeError("gateway_wechat_inbound_token_empty：显式空 token，拒绝调用本地 webhook")
@@ -542,9 +946,17 @@ def run() -> int:
     outbox_path = bridge_outbox_file()
     outbox = load_outbox(outbox_path)
     atspi = AtspiWechat()
+    control_socket, _control_token = control_paths(
+        config.get("linux") if isinstance(config.get("linux"), dict) else {},
+        environ=os.environ,
+    )
+    control = ControlLease(control_socket.with_name("control-lease.json"))
+    jobs = UiJobStore()
     sender_enabled = sending_enabled(config)
     keys: dict[str, bytes] = {}
     workdir: Path | None = None
+    catalog: ChatCatalog | None = None
+    navigator: Navigator | None = None
     permission_code = ""
     try:
         keys = bridge_snapshot_keys(scan_process_memory(pid, account, marker_only=True))
@@ -554,12 +966,28 @@ def run() -> int:
             workdir = decrypt_account(account, keys)
     except RuntimeError as exc:
         permission_code = "memory_permission_denied" if "Permission" in str(exc) or "权限" in str(exc) else "database_key_unavailable"
+    if workdir is not None:
+        try:
+            catalog = ChatCatalog.from_workdir(workdir, account=account.account)
+            navigator = Navigator(
+                catalog,
+                adapter=AtspiNavigationAdapter(atspi),
+                jobs=jobs,
+                control=control,
+            )
+        except (CatalogError, OSError, ValueError) as exc:
+            print(
+                f"[bridge] catalog unavailable type={type(exc).__name__} "
+                f"reason={getattr(exc, 'code', 'error')}",
+                flush=True,
+            )
     print(
         f"[bridge] started pid={pid} account={_safe_label(account.account)} "
         f"db={'ready' if workdir else permission_code or 'unavailable'} send={'enabled' if sender_enabled else 'disabled'}",
         flush=True,
     )
     outbox_cleanup: list[str] = []
+    contacts_synced = False
     while not STOP:
         if not _pid_is_wechat(pid):
             raise RuntimeError("微信进程已退出或 PID 已变化；桥接停止，不会重启微信")
@@ -574,8 +1002,9 @@ def run() -> int:
             state_code = "database_ready"
         elif not atspi_ready:
             state_code = str(atspi_state.get("reason") or "atspi_unavailable")
+        heartbeat_result = {}
         try:
-            _heartbeat(
+            heartbeat_result = _heartbeat(
                 account,
                 pid,
                 token=token,
@@ -583,10 +1012,44 @@ def run() -> int:
                 db_ready=bool(workdir),
                 state_code=state_code,
             )
+            _write_private_json(bridge_ready_file(), {
+                "ready": True,
+                "state": "running",
+                "bridgeReady": True,
+                "pid": os.getpid(),
+                "at": time.time(),
+                "account": _safe_label(account.account),
+                "atspi": atspi_ready,
+                "database": bool(workdir),
+                "sendEnabled": sender_enabled,
+                "controlAutoAllowed": control.auto_allowed(),
+                "bodyLogged": False,
+            })
+            if not control.auto_allowed():
+                jobs.pause("manual_control_or_recovery")
+            else:
+                jobs.resume()
         except Exception as exc:
             code, api_path = failure_diagnostic(exc)
             suffix = f" path={api_path}" if api_path else ""
             print(f"[bridge] heartbeat failed code={code}{suffix}", flush=True)
+
+        if workdir is not None and (
+            not contacts_synced
+            or heartbeat_result.get("contactsRefresh")
+        ):
+            try:
+                sync_contacts(
+                    workdir,
+                    account.account,
+                    token,
+                    refresh_request=int(heartbeat_result.get("contactsRefresh") or 0),
+                )
+                contacts_synced = True
+            except Exception as exc:
+                code, api_path = failure_diagnostic(exc)
+                suffix = f" path={api_path}" if api_path else ""
+                print(f"[bridge] contacts sync failed code={code}{suffix}", flush=True)
 
         changed = False
         atspi_owns_filehelper = (
@@ -627,6 +1090,12 @@ def run() -> int:
                     username = str(session.get("username") or "")
                     if not username:
                         continue
+                    if catalog is None:
+                        continue
+                    try:
+                        target = catalog.resolve_username(username)
+                    except CatalogError:
+                        continue
                     if db_chat_owned_by_atspi(username, atspi_owns_filehelper):
                         continue
                     messages = read_messages(workdir, username, limit=50, strict=True)
@@ -664,18 +1133,27 @@ def run() -> int:
                             changed = True
                             continue
                         if record_decision == "new":
-                            title = ATSPI_TEST_CHAT if username == "filehelper" else ""
+                            title = target.title
+                            parsed = parse_group_content(
+                                message.get("content"),
+                                str(message.get("sender_username") or ""),
+                            )
+                            sender = (
+                                str(message.get("sender_username") or "")
+                                or parsed.sender_username
+                                or "unknown"
+                            )
                             payload = {
                                 "chat_id": username,
-                                "chat_type": "group" if username.endswith("@chatroom") else "private",
-                                "user_id": str(message.get("sender_username") or "unknown"),
-                                "senderId": str(message.get("sender_username") or "unknown"),
-                                "sender_id": str(message.get("sender_username") or "unknown"),
-                                "senderName": str(message.get("sender_username") or "微信好友"),
-                                "nickname": str(message.get("sender_username") or "微信好友"),
-                                "text": str(message.get("content") or ""),
+                                "chat_type": target.chat_type,
+                                "user_id": sender,
+                                "senderId": sender,
+                                "sender_id": sender,
+                                "senderName": sender,
+                                "nickname": sender,
+                                "text": friendly_message_text(message),
                                 "msg_id": msg_id,
-                                "chat_title": "",
+                                "chat_title": title,
                                 "local": True,
                             }
                             result = _post("/webhook/wechat", payload, token=token)
@@ -689,6 +1167,8 @@ def run() -> int:
                                     target=title,
                                     result=result,
                                     status="pending",
+                                    target_id=target.stable_id,
+                                    target_title=title,
                                 )
                                 write_outbox(outbox, outbox_path)
                                 record = outbox["items"][key]
@@ -703,19 +1183,132 @@ def run() -> int:
                         if record_decision == "blocked":
                             break
                         if record_decision == "send":
-                            if not is_filehelper_title(str(record.get("target") or "")):
+                            if not control.auto_allowed():
+                                jobs.pause("manual_control_or_recovery")
                                 break
-                            set_outbox_status(outbox, key, "sending")
-                            write_outbox(outbox, outbox_path)
-                            status = _send_reply(atspi, record["target"], record["reply"])
-                            if status == "uncertain":
+                            target_id = str(record.get("targetId") or target.stable_id)
+                            target_title = target.title
+                            if target_id != target.stable_id:
                                 set_outbox_status(outbox, key, "uncertain")
                                 write_outbox(outbox, outbox_path)
                                 break
-                            if status != "sent":
+                            if navigator is None:
+                                break
+                            before_rows = read_messages(workdir, username, limit=100, strict=True)
+                            before = message_baseline(before_rows)
+                            record["targetId"] = target_id
+                            record["targetTitle"] = target_title
+                            record["baseline"] = {
+                                "cursor": list(before.cursor),
+                                "messageKeys": sorted(before.message_keys),
+                            }
+                            owner = f"bridge:{os.getpid()}"
+                            ui_job = jobs.create(
+                                target_id=target_id,
+                                target_title=target_title,
+                                bubbles=outbox_reply(record)["bubbles"],
+                                baseline=record["baseline"],
+                                idempotency_key=msg_id,
+                            )
+                            try:
+                                ui_job = jobs.claim(
+                                    str(ui_job["id"]),
+                                    owner,
+                                    ttl_seconds=30,
+                                )
+                                ui_job = jobs.mark_sending(
+                                    str(ui_job["id"]),
+                                    owner,
+                                    submit_method="atspi",
+                                )
+                            except UiJobError as exc:
+                                if exc.code == "job_uncertain":
+                                    set_outbox_status(outbox, key, "uncertain")
+                                    write_outbox(outbox, outbox_path)
+                                break
+                            set_outbox_status(outbox, key, "sending")
+                            write_outbox(outbox, outbox_path)
+                            try:
+                                navigator.select(target_id)
+                            except (AtspiBridgeError, CatalogError) as exc:
+                                jobs.complete(
+                                    str(ui_job["id"]),
+                                    owner,
+                                    status="failed",
+                                    reason=str(getattr(exc, "code", "navigation_failed")),
+                                )
+                                set_outbox_status(outbox, key, "pending")
+                                write_outbox(outbox, outbox_path)
+                                print(
+                                    f"[bridge] send preflight failed code={getattr(exc, 'code', 'navigation_failed')}",
+                                    flush=True,
+                                )
+                                break
+                            status = _send_reply(atspi, target_title, record["reply"])
+                            submitted = status in {"sent", "uncertain"}
+                            if not submitted:
+                                jobs.complete(
+                                    str(ui_job["id"]),
+                                    owner,
+                                    status="failed",
+                                    reason=str(status),
+                                )
                                 set_outbox_status(outbox, key, "pending")
                                 write_outbox(outbox, outbox_path)
                                 break
+                            deadline = time.monotonic() + 6.0
+                            evidence = {}
+                            while True:
+                                try:
+                                    refresh_account(account, keys, workdir)
+                                    after_rows = read_messages(
+                                        workdir,
+                                        username,
+                                        limit=100,
+                                        strict=True,
+                                    )
+                                    evidence = confirm_send(
+                                        before,
+                                        after_rows,
+                                        own_username=account.account.rsplit("_", 1)[0],
+                                        bubbles=outbox_reply(record)["bubbles"],
+                                        submitted=True,
+                                        target_username=username,
+                                    )
+                                except Exception as exc:
+                                    evidence = {
+                                        "status": "uncertain",
+                                        "reason": f"readback_failed:{type(exc).__name__}",
+                                        "matchedMessageIds": [],
+                                        "bodyLogged": False,
+                                    }
+                                if evidence.get("status") == "confirmed":
+                                    break
+                                if time.monotonic() >= deadline:
+                                    break
+                                time.sleep(0.4)
+                            if evidence.get("status") != "confirmed":
+                                jobs.complete(
+                                    str(ui_job["id"]),
+                                    owner,
+                                    status="uncertain",
+                                    reason=str(evidence.get("reason") or "readback"),
+                                    evidence=evidence,
+                                )
+                                set_outbox_status(outbox, key, "uncertain")
+                                write_outbox(outbox, outbox_path)
+                                print(
+                                    f"[bridge] send uncertain reason={evidence.get('reason', 'readback')}",
+                                    flush=True,
+                                )
+                                break
+                            jobs.complete(
+                                str(ui_job["id"]),
+                                owner,
+                                status="confirmed",
+                                reason=str(evidence.get("reason") or "confirmed"),
+                                evidence=evidence,
+                            )
                             set_outbox_status(outbox, key, "confirmed")
                             write_outbox(outbox, outbox_path)
                         _commit_db_entry(state, username, message)
@@ -726,6 +1319,58 @@ def run() -> int:
                 code, api_path = failure_diagnostic(exc)
                 suffix = f" path={api_path}" if api_path else ""
                 print(f"[bridge] database poll failed code={code}{suffix}", flush=True)
+
+        if (
+            workdir is not None
+            and catalog is not None
+            and navigator is not None
+            and sender_enabled
+            and atspi_ready
+            and control.auto_allowed()
+        ):
+            try:
+                if process_due_reminders(
+                    atspi=atspi,
+                    navigator=navigator,
+                    catalog=catalog,
+                    workdir=workdir,
+                    account=account,
+                    keys=keys,
+                    token=token,
+                    jobs=jobs,
+                    control=control,
+                ):
+                    changed = True
+            except Exception as exc:
+                code, api_path = failure_diagnostic(exc)
+                suffix = f" path={api_path}" if api_path else ""
+                print(f"[bridge] reminder poll failed code={code}{suffix}", flush=True)
+
+        if (
+            workdir is not None
+            and catalog is not None
+            and navigator is not None
+            and sender_enabled
+            and atspi_ready
+            and control.auto_allowed()
+        ):
+            try:
+                if process_sticker_queue(
+                    atspi=atspi,
+                    navigator=navigator,
+                    catalog=catalog,
+                    workdir=workdir,
+                    account=account,
+                    keys=keys,
+                    token=token,
+                    jobs=jobs,
+                    control=control,
+                ):
+                    changed = True
+            except Exception as exc:
+                code, api_path = failure_diagnostic(exc)
+                suffix = f" path={api_path}" if api_path else ""
+                print(f"[bridge] sticker poll failed code={code}{suffix}", flush=True)
 
         if changed:
             try:

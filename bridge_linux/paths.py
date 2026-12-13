@@ -36,6 +36,50 @@ def runtime_home() -> Path:
     return data_home() / "runtime"
 
 
+def runtime_state_file() -> Path:
+    return secure_dir(runtime_home()) / "runtime-state.json"
+
+
+def runtime_socket_file() -> Path:
+    return secure_dir(runtime_home()) / "runtime.sock"
+
+
+def runtime_token_file() -> Path:
+    return secure_dir(runtime_home()) / "runtime.token"
+
+
+def runtime_pairing_file() -> Path:
+    return secure_dir(runtime_home()) / "pairing.json"
+
+
+def runtime_lock_file(name: str = "supervisor.lock") -> Path:
+    safe = "".join(ch for ch in str(name) if ch.isalnum() or ch in ".-_")
+    if not safe or safe in {".", ".."}:
+        raise ValueError("invalid runtime lock name")
+    return secure_dir(runtime_home() / "locks") / safe
+
+
+def control_lease_file() -> Path:
+    return secure_dir(runtime_home()) / "control-lease.json"
+
+
+def ui_jobs_file() -> Path:
+    return secure_dir(data_home()) / "wechat-linux-ui-jobs.json"
+
+
+def bridge_ready_file() -> Path:
+    return secure_dir(runtime_home()) / "bridge-ready.json"
+
+
+def bridge_log_file() -> Path:
+    return secure_dir(data_home() / "logs") / "wechat-linux-bridge.log"
+
+
+def runtime_log_file(component: str = "supervisor") -> Path:
+    clean = "".join(ch for ch in str(component) if ch.isalnum() or ch in ".-_")
+    return secure_dir(data_home() / "logs") / f"linux-{clean or 'runtime'}.log"
+
+
 def secure_dir(path: Path) -> Path:
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True, mode=0o700)

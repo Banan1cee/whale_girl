@@ -2,6 +2,11 @@
 *.ps1   text eol=crlf
 
 # 其余文本按 LF 存，跨平台友好
+*.sh    text eol=lf
+Dockerfile* text eol=lf
+*.service.in text eol=lf
+*.socket text eol=lf
+linux/bin/* text eol=lf
 *.js    text eol=lf
 *.py    text eol=lf
 *.md    text eol=lf

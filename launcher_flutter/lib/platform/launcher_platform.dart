@@ -4,15 +4,25 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'host_control.dart';
+import 'linux_runtime_client.dart';
 
 class LauncherProcessInfo {
-  LauncherProcessInfo({required this.process, required this.label}) {
-    process.exitCode.then((value) => exitCode = value);
+  LauncherProcessInfo({
+    required this.process,
+    required this.label,
+    this.remote = false,
+  }) {
+    process?.exitCode.then((value) => exitCode = value);
   }
 
-  final Process process;
+  LauncherProcessInfo.remote({required this.label})
+      : process = null,
+        remote = true;
+
+  final Process? process;
   final String label;
   final List<String> logLines = <String>[];
+  final bool remote;
   bool stopping = false;
   int? exitCode;
 }
@@ -22,10 +32,12 @@ class LauncherPlatform {
 
   final String rootDirectory;
   late final HostControl hostControl = HostControl(rootDirectory);
+  late final LinuxRuntimeClient linuxRuntime = LinuxRuntimeClient();
 
   bool get isWindows => Platform.isWindows;
   bool get isLinux => Platform.isLinux;
   bool get isMacOS => Platform.isMacOS;
+  bool get linuxRuntimeManaged => isLinux;
 
   String get dataDirectory => p.join(rootDirectory, 'data');
   String get uiConfigPath => p.join(dataDirectory, 'launcher-ui.json');
@@ -94,6 +106,15 @@ class LauncherPlatform {
       '/api/moments/publish-settings'
     };
     if (!(body == null ? reads : writes).contains(path)) return null;
+    if (isLinux) {
+      return linuxRuntime.request(
+        body == null ? 'config-read' : 'config-save',
+        <String, dynamic>{
+          'path': path,
+          if (body != null) 'body': body,
+        },
+      );
+    }
     if (body == null && path != '/api/stickers/status') {
       final cached = _localSnapshot;
       if (cached != null &&
@@ -142,6 +163,10 @@ class LauncherPlatform {
   }
 
   Future<LauncherProcessInfo> startKernel() async {
+    if (isLinux) {
+      throw StateError(
+          'Linux 内核由 Runtime Supervisor 管理，请使用 startLinuxRuntime。');
+    }
     if (!kernelAvailable) {
       throw StateError('安装目录缺少 server.js，请使用完整启动器目录。');
     }
@@ -200,6 +225,10 @@ class LauncherPlatform {
   }
 
   Future<LauncherProcessInfo> startBridge() async {
+    if (isLinux) {
+      throw StateError(
+          'Linux 桥接由 Runtime Supervisor 管理，请使用 startLinuxRuntime。');
+    }
     if (isMacOS) {
       throw StateError('macOS 暂无成熟的微信桥接实现，未伪造可用状态。');
     }
@@ -219,6 +248,27 @@ class LauncherPlatform {
     _pipe(process.stderr, info, 'E');
     return info;
   }
+
+  Future<LauncherProcessInfo> startLinuxRuntime() async {
+    if (!isLinux) throw StateError('当前平台不是 Linux');
+    await linuxRuntime.start();
+    return LauncherProcessInfo.remote(label: 'Linux runtime');
+  }
+
+  Future<Map<String, dynamic>> stopLinuxRuntime() => linuxRuntime.stop();
+  Future<Map<String, dynamic>> restartLinuxKernel() =>
+      linuxRuntime.restartKernel();
+  Future<Map<String, dynamic>> restartLinuxBridge() =>
+      linuxRuntime.restartBridge();
+  Future<Map<String, dynamic>> linuxRuntimeStatus() => linuxRuntime.status();
+  Future<Map<String, dynamic>> linuxRuntimeDiagnostics() =>
+      linuxRuntime.diagnostics();
+  Future<Map<String, dynamic>> linuxRuntimeLogs({
+    String component = 'bridge',
+    int lines = 200,
+  }) =>
+      linuxRuntime.logs(component: component, lines: lines);
+  Future<String> linuxCloseAction() => linuxRuntime.closeAction();
 
   void _pipe(Stream<List<int>> stream, LauncherProcessInfo info, String level) {
     stream

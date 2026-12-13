@@ -6,6 +6,7 @@ const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { actions, appRoot, launcherControl } = require('./launcher-control');
+const { linuxControl } = require('./linux-adapter');
 const consoleInstance = createHash('sha256').update(path.resolve(__dirname).toUpperCase()).digest('hex');
 
 const assets = new Map([
@@ -109,6 +110,13 @@ const configGroups = [
     ['log.level', '日志级别', ['debug', 'info', 'error']],
     ['storage.mediaKeepDays', '媒体缓存保留几天', 0, 90, 1],
     ['storage.mediaMaxMB', '媒体缓存上限（MB）', 0, 10000, 1],
+  ]],
+  ['设置', 'Linux 运行', [
+    ['linux.profile', '运行 profile', ['desktop', 'server-headless', 'server-browser']],
+    ['linux.session', '会话后端', ['host-x11', 'xvfb']],
+    ['linux.web.enabled', '启用 Web 管理控制台', 'bool'],
+    ['linux.desktop.closeAction', '关闭 Flutter 窗口后', ['keep-running', 'stop-runtime', 'ask']],
+    ['linux.restart.maxAttempts', '组件自动重启上限', 1, 20, 1],
   ]],
   ['微信桥接', '发送方式', [
     ['wechat.accountGuard', '双开守卫', 'bool'],
@@ -270,7 +278,7 @@ function project(status, presets, persona, features) {
 }
 
 function createConsole({ token, whalePort = 8787, controlLauncher = launcherControl, managedOffline = false,
-  discoverWhalePort = false }) {
+  discoverWhalePort = false, pairingExpiresAt = 0 }) {
   if (!/^[a-f0-9]{48}$/.test(token)) throw new Error('Invalid console pairing key');
   if (!Number.isInteger(whalePort) || whalePort < 1 || whalePort > 65535) throw new Error('Invalid Whale Girl port');
   const expected = Buffer.from('Bearer ' + token);
@@ -446,6 +454,11 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     return result;
   }
 
+  async function runtimeFeature(action, data) {
+    const result = await launcherFeature(action, data);
+    return result.data && typeof result.data === 'object' ? result.data : {};
+  }
+
   // 锁屏、空闲、保活这些只有启动器问得到；内核状态只做叠加，内核没开时主机卡片仍要能用。
   async function hostReport() {
     const [launcher, status] = await Promise.all([
@@ -518,6 +531,40 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
 
   async function pageReport(page) {
     switch (page) {
+      case 'account': {
+        const [login, hostState] = await Promise.all([
+          runtimeFeature('login-status'),
+          controlLauncher('host-state', {}).catch(() => null),
+        ]);
+        const runtime = hostState?.ok ? hostState.data?.runtime || {} : {};
+        return {
+          title: '微信与登录',
+          rows: [],
+          login: {
+            ...login,
+            profile: cleanText(runtime.profile, 64),
+            sessionMode: cleanText(runtime.sessionMode, 64),
+            wechatOwner: runtime.sessionMode === 'host-x11' ? 'user' : 'supervisor',
+          },
+        };
+      }
+      case 'system': {
+        const hostState = await controlLauncher('host-state', {}).catch(() => null);
+        if (!hostState?.ok || !hostState.data) throw fail(503, 'Linux runtime is not available.');
+        return {
+          title: '系统与备份',
+          rows: [],
+          system: {
+            overall: cleanText(hostState.data.runtime?.overall, 32),
+            profile: cleanText(hostState.data.runtime?.profile, 64),
+            sessionMode: cleanText(hostState.data.runtime?.sessionMode, 64),
+            autoStart: hostState.data.autoStart === true,
+            browserDesktop: hostState.data.runtime?.browserDesktop === true,
+            streamPort: Number(hostState.data.runtime?.streamPort || 0),
+            restoreRequiresStoppedRuntime: true,
+          },
+        };
+      }
       case 'stickers': return stickerReport();
       case 'moments': return momentsReport();
       case 'reminders': {
@@ -686,7 +733,10 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       case 'switch-account':
         if (!cleanId) throw fail(400, '微信账号无效。');
         await whale('/api/wechat/account', { account: value });
-        return { message: '微信账号已保存，等待桥接重新连接。' };
+        if (process.env.WHALE_LINUX_RUNTIME === '1') {
+          await runtimeFeature('restart-wechat', { confirm: true });
+        }
+        return { message: '微信账号已保存，桥接将重新核对目标账号。' };
       case 'refresh-accounts': {
         const result = await whale('/api/wechat/accounts/refresh', {});
         if (result.refreshed === false) throw fail(502, '刷新微信账号失败，请查看诊断。');
@@ -706,6 +756,42 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       case 'market-enabled':
       case 'market-remove':
         return launcherFeature(action, body);
+      case 'login-refresh':
+        return { message: '登录状态已刷新。', ...(await runtimeFeature('login-status')) };
+      case 'login-qr':
+        return { message: '已读取当前登录二维码。', ...(await runtimeFeature('login-qr')) };
+      case 'restart-wechat':
+        if (body?.confirm !== true) throw fail(400, '请确认重新启动受管微信。');
+        return { message: '受管微信已请求重启。', ...(await runtimeFeature('restart-wechat')) };
+      case 'backup-create':
+        return { message: '备份已创建。', ...(await runtimeFeature('backup-create')) };
+      case 'backup-inspect': {
+        const archive = cleanText(body?.path, 1000).trim();
+        if (!archive) throw fail(400, '备份路径不能为空。');
+        return { message: '备份预检完成。', ...(await runtimeFeature('backup-inspect', { path: archive })) };
+      }
+      case 'backup-restore': {
+        const archive = cleanText(body?.path, 1000).trim();
+        if (!archive || body?.confirm !== true) throw fail(400, '恢复需要确认备份路径。');
+        return {
+          message: '备份已恢复，自动发送保持暂停，请完成恢复检查。',
+          ...(await runtimeFeature('backup-restore', { path: archive, confirm: true })),
+        };
+      }
+      case 'migration-preflight': {
+        const archive = cleanText(body?.path, 1000).trim();
+        const source = cleanText(body?.source, 80).trim();
+        const target = cleanText(body?.target, 80).trim();
+        if (!archive || !source || !target) throw fail(400, '迁移路径不完整。');
+        return {
+          message: '迁移预检完成。',
+          ...(await runtimeFeature('migration-preflight', { path: archive, source, target })),
+        };
+      }
+      case 'service-enable':
+      case 'service-disable':
+        if (body?.confirm !== true) throw fail(400, '请确认自启动设置。');
+        return { message: '服务自启动设置已更新。', ...(await runtimeFeature(action)) };
       default: throw fail(400, '未知操作。');
     }
   }
@@ -843,6 +929,10 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       req.resume();
       return json(res, 401, { error: '配对密钥无效。请复制电脑端当前显示的密钥。' });
     }
+    if (Number.isFinite(pairingExpiresAt) && pairingExpiresAt > 0 && Date.now() > pairingExpiresAt) {
+      req.resume();
+      return json(res, 401, { error: '配对密钥已过期。请在电脑端或 CLI 重新生成。' });
+    }
     if (isPairingCheck) {
       res.writeHead(204, { 'X-Whale-Console-Instance': consoleInstance });
       return res.end();
@@ -880,16 +970,23 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
 
 if (require.main === module) {
   const guided = process.platform === 'win32' && process.argv.includes('--windows-guide');
-  const token = guided ? process.env.WHALE_CONSOLE_PAIRING_KEY : randomBytes(24).toString('hex');
+  const linuxRuntime = process.platform === 'linux' || process.argv.includes('--linux');
+  const suppliedToken = Boolean(process.env.WHALE_CONSOLE_PAIRING_KEY);
+  const pairingExpiresAt = Number(process.env.WHALE_CONSOLE_PAIRING_EXPIRES_AT || 0);
+  const token = guided || linuxRuntime
+    ? (process.env.WHALE_CONSOLE_PAIRING_KEY || randomBytes(24).toString('hex'))
+    : randomBytes(24).toString('hex');
   delete process.env.WHALE_CONSOLE_PAIRING_KEY;
+  delete process.env.WHALE_CONSOLE_PAIRING_EXPIRES_AT;
   const port = Number(process.env.WHALE_CONSOLE_PORT || 8790);
   const whalePort = Number(process.env.WHALE_KERNEL_PORT || 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535 || port === whalePort) {
     throw new Error('Invalid console port. The console and kernel must use different ports.');
   }
   if (typeof fetch !== 'function') throw new Error('Use Node.js 18 or later.');
-  const server = createConsole({ token, whalePort, managedOffline: guided,
-    discoverWhalePort: guided && !process.env.WHALE_KERNEL_PORT });
+  const server = createConsole({ token, whalePort, managedOffline: guided || linuxRuntime,
+    controlLauncher: linuxRuntime ? linuxControl : launcherControl,
+    discoverWhalePort: guided && !process.env.WHALE_KERNEL_PORT, pairingExpiresAt });
   server.on('error', error => {
     console.error('Unable to start the console:', error.message);
     process.exitCode = 1;
@@ -900,16 +997,20 @@ if (require.main === module) {
       console.log('鲸鲸远程控制台：' + url);
       console.log('配对 Key：' + token);
       console.log('请把上面的 Key 粘贴到浏览器，并保持本窗口开启。');
-      const browser = spawn('explorer.exe', [url], { detached: true, stdio: 'ignore' });
+      const browser = spawn(
+        process.platform === 'win32' ? 'explorer.exe' : 'xdg-open',
+        [url],
+        { detached: true, stdio: 'ignore' },
+      );
       browser.on('error', () => console.log('请在浏览器打开 ' + url));
       browser.unref();
       return;
     }
     console.log('Whale Girl Remote Console');
     console.log('On this computer: http://127.0.0.1:' + port);
-    console.log('Pairing key: ' + token);
-    console.log('Phone access: tailscale serve ' + port + ' (run in a second terminal)');
-    console.log('Keep this window open. Press Ctrl+C to stop.');
+    if (!suppliedToken) console.log('Pairing key: ' + token);
+    console.log('Phone access: put this console behind your HTTPS reverse proxy.');
+    console.log('Keep the runtime and this console running.');
   });
 }
 

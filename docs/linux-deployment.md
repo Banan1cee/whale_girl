@@ -1,0 +1,293 @@
+# 鲸鲸 Linux 部署与验收
+
+> 当前状态：M1-M10 的代码基线和自动化门禁已建立。Ubuntu 24.04、真实微信
+> `4.1.13.29`、Xvfb/AT-SPI、Docker、Selkies 和七天稳定性仍需在 Linux 实机完成
+> 适配与验收。没有 `linux/bridge-certification.json` 或证据不匹配时，不得发布
+> Linux 正式支持版本。
+
+## 1. Profile
+
+统一使用三种内部模式：
+
+| Profile | 会话 | 微信归属 | Web | 网页桌面 |
+| --- | --- | --- | --- | --- |
+| `desktop` | `host-x11` 或 `xvfb` | attached 或 managed | 可选 | 可选 |
+| `server-headless` | `xvfb` | managed | 必须 | 关闭 |
+| `server-browser` | `xvfb` | managed | 必须 | 开启 |
+
+Linux 配置写在现有 `config.json` 的 `linux` 节中。完整模板见
+[`config/config.example.json`](../config/config.example.json)。
+
+```json
+{
+  "linux": {
+    "schemaVersion": 1,
+    "profile": "server-headless",
+    "session": "xvfb",
+    "wechat": {
+      "mode": "managed",
+      "executable": "/usr/bin/wechat"
+    },
+    "browserDesktop": false,
+    "stream": { "manager": "systemd" },
+    "web": { "enabled": true },
+    "desktop": { "closeAction": "keep-running" },
+    "ports": {
+      "kernel": 8787,
+      "web": 8788,
+      "stream": 3001
+    }
+  }
+}
+```
+
+配置冲突会直接报错，不会自动把虚拟会话改成用户桌面，也不会启动第二个微信。
+
+## 2. 统一 CLI
+
+仓库内入口：
+
+```bash
+./linux/bin/whale-linux status
+```
+
+原生安装会建立 `/usr/local/bin/whale-linux`。
+
+```bash
+whale-linux init
+whale-linux doctor
+whale-linux start
+whale-linux status
+whale-linux logs --component bridge
+whale-linux diagnostics
+whale-linux stop
+```
+
+初始化示例：
+
+```bash
+# Ubuntu 桌面，连接用户当前 X11 会话和已打开的微信
+whale-linux init --profile desktop --session host-x11 --wechat-mode attached
+
+# Ubuntu 桌面，使用独立虚拟微信
+whale-linux init --profile desktop --session xvfb --wechat-mode managed
+
+# 原生服务器或 Docker
+whale-linux init --profile server-headless --force
+whale-linux init --profile server-browser --force
+```
+
+`start` 默认启动一个脱离终端的 Supervisor。排障时可前台运行：
+
+```bash
+whale-linux start --foreground
+```
+
+重复启动不会创建第二个 Supervisor。控制 socket 和 token 位于
+`$XDG_RUNTIME_DIR/whale-girl/`，文件权限为 `0600`。
+
+## 3. Ubuntu 桌面
+
+前置条件：
+
+- Ubuntu 24.04 x86_64。
+- 官方 Linux 微信 `4.1.13.29`；安装包和 `wechat` ELF 都要自行核对 SHA-256，
+  再写入认证记录。
+- `DISPLAY` 和 `DBUS_SESSION_BUS_ADDRESS` 指向当前图形会话。
+- AT-SPI、`xprop`、`xwininfo` 和 Qt accessibility 可用。
+
+`host-x11 + attached` 只附着用户已启动的微信：
+
+- Supervisor 不重启、不终止用户微信。
+- 桥接退出只停止鲸鲸自身。
+- 人工接管、草稿、焦点或标题不一致时暂停自动写入。
+
+需要随图形登录自启动时：
+
+```bash
+installer/linux/desktop/install-user-service.sh
+systemctl --user start whale-girl.service
+```
+
+关闭 Flutter 时读取 `linux.desktop.closeAction`：
+
+- `keep-running`：runtime 留在后台。
+- `stop-runtime`：通过控制 socket 停止 runtime。
+- `ask`：保留给后续界面确认流程。
+
+## 4. 原生服务器
+
+安装：
+
+```bash
+sudo WHALE_SERVICE_USER=whale-girl \
+  installer/linux/server/install.sh
+```
+
+安装器创建专用服务用户、`/opt/whale-girl`、`/etc/whale-girl`、
+`/var/lib/whale-girl` 和 systemd unit。它只修改新建目录和挂载根目录的属主，
+不会递归重写未知微信数据。
+
+首次运行前：
+
+1. 确认服务用户能只读访问授权的微信账号目录。
+2. 运行 `sudo -u whale-girl /opt/whale-girl/linux/bin/whale-linux doctor`。
+3. 启动 `systemctl enable --now whale-girl.service`。
+4. 用 `whale-linux pairing` 取得临时控制台配对 Key。
+5. 打开 `http://127.0.0.1:8788/`；远程访问必须放在 HTTPS 或可信反向代理后。
+
+服务使用 `NoNewPrivileges`、`PrivateTmp`、`ProtectSystem=strict` 和显式
+`ReadWritePaths`。systemd 只管理 Supervisor，内核、桥、Web 和串流仍由
+Supervisor 管理，避免双重重启。
+
+## 5. Docker
+
+轻量版：
+
+```bash
+export WECHAT_DEB_URL="https://official.example/WeChatLinux_x86_64.deb"
+export WECHAT_DEB_SHA256="<64 位 SHA-256>"
+docker compose -f installer/linux/docker/docker-compose.headless.yml up -d --build
+```
+
+可视化版：
+
+```bash
+export WECHAT_DEB_URL="https://official.example/WeChatLinux_x86_64.deb"
+export WECHAT_DEB_SHA256="<64 位 SHA-256>"
+export SELKIES_BASE_IMAGE="ghcr.io/selkies-project/selkies/base@sha256:<digest>"
+export SELKIES_BASIC_AUTH_PASSWORD="<独立密码>"
+docker compose -f installer/linux/docker/docker-compose.browser.yml up -d --build
+```
+
+约束：
+
+- 目前只承诺 `linux/amd64`。
+- 微信 deb 和 Selkies base 未提供固定哈希/digest 时构建失败。
+- 管理控制台和网页桌面端口默认只绑定 `127.0.0.1`。
+- 不挂载宿主 X11 socket、Docker 控制 socket 或个人桌面。
+- `PUID/PGID` 只修正 `/config`、`/data` 挂载根目录，不递归 chown。
+- browser 模式复用 Supervisor 创建的同一个 Xvfb；Selkies 不新开显示服务。
+- 原生 browser 由独立 systemd 单元管理 Selkies；Docker browser 设置
+  `WHALE_STREAM_MANAGER=supervisor`，由容器 Supervisor 管理同一个组件。
+
+## 6. 控制权与发送
+
+Unix socket 只接受白名单动作。人工接管使用带 owner、epoch 和过期时间的租约：
+
+```bash
+whale-linux control-claim --owner web
+whale-linux control-release --owner web
+whale-linux control-recover --owner cli
+```
+
+释放、超时、桥崩溃或服务重启都会进入恢复检查。账号、目标、焦点、草稿、
+队列和控制权全部重新核对前，自动发送保持暂停。
+
+发送状态：
+
+- `pending`：允许在人工确认目标后继续。
+- `sending`：提交边界已写入，禁止第二个写者。
+- `confirmed`：数据库新增本人消息与发送前游标、正文/气泡匹配。
+- `uncertain`：没有唯一回读证据，永不自动重发。
+
+输入框清空、AT-SPI 返回成功或窗口状态变化都不能单独产生 `confirmed`。
+
+## 7. 备份、恢复与迁移
+
+```bash
+whale-linux backup -o /secure/whale-linux.tar.gz
+whale-linux restore /secure/whale-linux.tar.gz --preflight
+whale-linux restore /secure/whale-linux.tar.gz --confirm
+whale-linux migrate /secure/source.tar.gz \
+  --source windows --target docker
+```
+
+默认备份包含配置、人设、记忆、插件、用户资产和运行时恢复记录，不包含：
+
+- API Key、配对令牌、微信登录凭据
+- 二维码
+- socket、PID、运行锁和人工控制租约
+- 日志和递归备份
+
+恢复先校验归档版本、路径、符号链接、条目列表和 SHA-256，再写入目标。
+成功恢复后 `restore-state.json` 要求重新做账号、授权和队列核对，不自动发送。
+
+迁移矩阵覆盖计划中的六条路径，以及 Docker 轻量/可视化往返。目标端重新确认
+模型、账号、插件和权限是强制步骤。
+
+## 8. Web 控制台
+
+Linux 复用 `tools/remote-console/` 页面的鉴权、Origin、CSRF 和设置白名单，
+只把平台适配层替换为 `linux-adapter.js`：
+
+```bash
+WHALE_LINUX_RUNTIME=1 \
+WHALE_CONSOLE_PORT=8788 \
+node tools/remote-console/server.js --linux
+```
+
+新增页面包括：
+
+- 微信与登录：查看登录状态、按需读取二维码、重启受管微信。
+- 系统与备份：查看 profile、组件状态、创建脱敏备份、预检归档和 systemd 自启动。
+
+二维码只从当前微信窗口裁剪二维码区域，在内存中返回；不缓存、不写日志。
+若 OpenCV、NumPy 或 GDK 不可用，接口明确返回 `qr_detector_unavailable`。
+
+## 9. 验证命令
+
+Windows 开发机可运行：
+
+```powershell
+python -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v
+node tests/linux-runtime-supervisor.test.js
+node tests/linux-runtime-control.test.js
+node tests/linux-profile-contract.test.js
+node tests/linux-web-console.test.js
+node tests/linux-deployment.test.js
+node tests/linux-certification.test.js
+cd launcher_flutter
+flutter analyze
+flutter test test/linux_runtime_client_test.dart
+```
+
+Linux 实机还需要：
+
+```bash
+dbus-run-session -- xvfb-run -a \
+  python3 -B -c "from bridge_linux.session import probe_environment; print(probe_environment().as_dict())"
+```
+
+以及真实微信登录、授权私聊、群聊 @、图片、表情、语音、网页桌面双客户端互斥、
+系统重启、Docker 卷迁移和七天稳定性验收。
+
+## 10. 发布认证
+
+发布前在冻结的候选提交上生成 `linux/bridge-certification.json`，至少记录：
+
+- 40 位候选 commit
+- 微信版本 `4.1.13.29`
+- deb 和运行 ELF SHA-256
+- 不少于 168 小时的连续运行时间窗
+- Ubuntu X11、Wayland/XWayland、Ubuntu Xvfb、原生服务器、两种 Docker
+- 故障恢复、六条迁移和环境证据
+- 每个 required 功能的脱敏证据文件 SHA-256
+
+门禁：
+
+```bash
+node linux/scripts/check-bridge-certification.js \
+  --binary /usr/bin/wechat \
+  --package /secure/wechat-4.1.13.29.deb
+```
+
+以下任一情况都失败：
+
+- 功能清单仍是 `backend-only`、`certification-required` 或 `not-implemented`
+- 运行二进制或安装包哈希不一致
+- 时间窗不足七天
+- 环境、迁移或恢复证据缺失
+- 认证 commit 与 HEAD 不一致
+
+当前代码没有伪造认证文件。Linux 正式支持状态必须在实机证据齐备后再标记。

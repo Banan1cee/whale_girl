@@ -31,9 +31,9 @@ Future<void> main() async {
       backgroundColor: Colors.transparent,
       skipTaskbar: false,
     );
-    // Native close must reach the Win32 message loop. The previous intercepted
-    // path could leave a black window and a live process when plugins stalled.
-    await windowManager.setPreventClose(false);
+    // Windows keeps the native close path. Linux intercepts once so the
+    // configured keep-running/stop-runtime choice can be applied before exit.
+    await windowManager.setPreventClose(Platform.isLinux);
     await windowManager.waitUntilReadyToShow(options, () async {
       await windowManager.show();
       await windowManager.focus();

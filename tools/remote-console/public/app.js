@@ -12,11 +12,13 @@ const modelForm = byId('model-form');
 let providers = [];
 const pages = new Map([
   ['status', '状态'], ['persona', '人设'], ['stickers', '表情包'], ['moments', '朋友圈'],
-  ['voice', '语音发送'], ['reminders', '主动与提醒'], ['bridge', '微信桥接'],
-  ['diagnostics', '诊断'], ['plugins', '插件市场'], ['settings', '设置'],
+  ['voice', '语音发送'], ['reminders', '主动与提醒'], ['account', '微信与登录'],
+  ['bridge', '微信桥接'], ['diagnostics', '诊断'], ['plugins', '插件市场'],
+  ['system', '系统与备份'], ['settings', '设置'],
 ]);
 const editablePages = new Set(['persona', 'reminders', 'bridge', 'settings']);
-const reportPages = new Set(['stickers', 'moments', 'voice', 'reminders', 'bridge', 'plugins', 'settings']);
+const reportPages = new Set(['stickers', 'moments', 'voice', 'reminders', 'account', 'bridge',
+  'plugins', 'system', 'settings']);
 let selectedPage = 'status';
 let diagnosticLines = [];
 let stickerCategory = '';
@@ -1016,6 +1018,108 @@ function momentsPanel(moments) {
   return panel;
 }
 
+function loginPanel(login) {
+  const panel = document.createElement('div');
+  panel.className = 'feature-section';
+  const title = document.createElement('h3');
+  title.textContent = '登录状态';
+  const state = document.createElement('p');
+  const labels = {
+    logged_in: '已登录', awaiting_scan: '等待扫码', awaiting_phone: '等待手机确认',
+    verification_required: '需要人工确认', logged_out: '未登录', unavailable: '不可用',
+  };
+  state.textContent = labels[login.status] || login.status || '未知';
+  const meta = document.createElement('p');
+  meta.textContent = [login.profile, login.sessionMode, login.reason].filter(Boolean).join(' · ');
+  const output = document.createElement('div');
+  output.className = 'feature-grid';
+  const refresh = featureButton('刷新登录状态', () => run(async () => {
+    const result = await runPageCommand('login-refresh');
+    notice('登录状态已刷新。');
+    if (result.status) state.textContent = labels[result.status] || result.status;
+  }));
+  const qr = featureButton('显示登录二维码', () => run(async () => {
+    const result = await runPageCommand('login-qr');
+    if (result.mime === 'image/png' && result.data) {
+      const image = document.createElement('img');
+      image.alt = '微信登录二维码';
+      image.src = 'data:image/png;base64,' + result.data;
+      image.className = 'runtime-qr';
+      output.append(image);
+      notice('二维码不会被缓存或写入日志。');
+    } else {
+      throw new Error(result.reason || '当前没有可显示的二维码。');
+    }
+  }));
+  output.append(refresh, qr);
+  panel.append(title, state, meta);
+  if (login.wechatOwner === 'supervisor') {
+    output.append(featureButton('重新启动受管微信', () => {
+      if (!window.confirm('仅重启由鲸鲸管理的微信进程，是否继续？')) return;
+      run(async () => {
+        await runPageCommand('restart-wechat', undefined, { confirm: true });
+        notice('已请求重启受管微信。');
+      });
+    }));
+  }
+  panel.append(output);
+  return panel;
+}
+
+function systemPanel(system) {
+  const panel = document.createElement('div');
+  panel.className = 'feature-section';
+  const title = document.createElement('h3');
+  title.textContent = '运行与备份';
+  const state = document.createElement('p');
+  state.textContent = [system.overall, system.profile, system.sessionMode].filter(Boolean).join(' · ');
+  const actions = document.createElement('div');
+  actions.className = 'feature-grid';
+  const backup = document.createElement('p');
+  actions.append(featureButton('创建脱敏备份', () => run(async () => {
+    const result = await runPageCommand('backup-create');
+    backup.textContent = result.path || '备份已创建。';
+    notice('备份已创建。');
+  })));
+  const path = featureInput(actions, '备份文件路径', '', 'text');
+  actions.append(featureButton('预检备份', () => run(async () => {
+    if (!path.value.trim()) throw new Error('请输入备份文件路径。');
+    const result = await runPageCommand('backup-inspect', undefined, { path: path.value.trim() });
+    backup.textContent = [result.entryCount, result.sha256].filter(Boolean).join(' · ');
+    notice('备份预检完成。');
+  })));
+  actions.append(featureButton('恢复此备份', () => {
+    if (!path.value.trim()) return;
+    if (!window.confirm('恢复会停止内核与桥接，并在完成后保持自动发送暂停。继续？')) return;
+    run(async () => {
+      const result = await runPageCommand('backup-restore', undefined, {
+        path: path.value.trim(),
+        confirm: true,
+      });
+      backup.textContent = result.message || '备份已恢复，自动发送保持暂停。';
+      notice(backup.textContent);
+    });
+  }));
+  const auto = featureButton(system.autoStart ? '关闭服务自启动' : '开启服务自启动', () => {
+    if (!window.confirm('这会更改宿主 systemd 的自启动设置，是否继续？')) return;
+    run(async () => {
+      await runPageCommand(system.autoStart ? 'service-disable' : 'service-enable', undefined, { confirm: true });
+      system.autoStart = !system.autoStart;
+      auto.textContent = system.autoStart ? '关闭服务自启动' : '开启服务自启动';
+      notice('服务自启动设置已更新。');
+    });
+  });
+  actions.append(auto);
+  if (system.browserDesktop) {
+    actions.append(featureButton('打开网页桌面', () => {
+      const port = Number(system.streamPort || 3001);
+      window.open(`${window.location.protocol}//${window.location.hostname}:${port}/`, '_blank', 'noopener');
+    }));
+  }
+  panel.append(title, state, actions, backup);
+  return panel;
+}
+
 async function loadPageSummary(page) {
   const summary = byId('page-summary');
   const result = await request(token, '/console/page', { page }).catch(error => {
@@ -1039,6 +1143,8 @@ async function loadPageSummary(page) {
   }
   if (result.sticker) rows.push(stickerPanel(result.sticker));
   if (result.moments) rows.push(momentsPanel(result.moments));
+  if (result.login) rows.push(loginPanel(result.login));
+  if (result.system) rows.push(systemPanel(result.system));
   if (result.appearance) {
     const appearance = document.createElement('div');
     appearance.className = 'feature-section';

@@ -14,7 +14,9 @@ test('旧的 Rust/GTK Linux 启动器和打包链路已移除', () => {
     'linux/whale-girl',
     'linux/whale-girl.desktop',
     'linux/scripts/build-package.sh',
-    'installer/linux',
+    'installer/linux/rust',
+    'installer/linux/whale-gtk',
+    'installer/linux/build-deb.sh',
     '.github/workflows/linux-installer.yml',
   ]) {
     assert.equal(fs.existsSync(path.join(ROOT, rel)), false, `${rel} should be removed`);
@@ -27,6 +29,9 @@ test('Flutter Linux 启动器工程和 Linux 桥接保留', () => {
     'launcher_flutter/linux/runner/main.cc',
     'bridge_linux/__main__.py',
     'linux/feature-parity.json',
+    'linux/bin/whale-linux',
+    'installer/linux/server/install.sh',
+    'installer/linux/docker/docker-compose.headless.yml',
   ]) {
     assert.equal(fs.existsSync(path.join(ROOT, rel)), true, `${rel} should be retained`);
   }

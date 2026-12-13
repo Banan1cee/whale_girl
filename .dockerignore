@@ -1,0 +1,8 @@
+.git
+.github
+artifacts
+data
+*.log
+wechatauto_logs
+launcher_flutter/build
+tests/plugin-market

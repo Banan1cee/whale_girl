@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Whale Girl Linux bridge certification",
+  "type": "object",
+  "required": ["schemaVersion", "certified", "commit", "wechatVersion", "binary", "package", "evidence"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "certified": { "const": true },
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "wechatVersion": { "const": "4.1.13.29" },
+    "binary": {
+      "type": "object",
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "package": {
+      "type": "object",
+      "required": ["sha256"],
+      "properties": {
+        "url": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": [
+        "candidateCommit",
+        "startedAt",
+        "endedAt",
+        "environments",
+        "recovery",
+        "migrations",
+        "featureEvidence"
+      ]
+    }
+  },
+  "additionalProperties": true
+}

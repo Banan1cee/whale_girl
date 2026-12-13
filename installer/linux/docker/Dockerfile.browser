@@ -1,0 +1,42 @@
+ARG SELKIES_BASE_IMAGE
+FROM ${SELKIES_BASE_IMAGE:-ghcr.io/selkies-project/selkies/base:main-ubuntu24.04}
+
+USER 0
+ARG DEBIAN_FRONTEND=noninteractive
+ARG WECHAT_DEB_URL
+ARG WECHAT_DEB_SHA256
+
+RUN test -n "$WECHAT_DEB_URL" && test -n "$WECHAT_DEB_SHA256" || \
+    (echo "WECHAT_DEB_URL and WECHAT_DEB_SHA256 are required" >&2; exit 1)
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl nodejs python3-gi python3-numpy python3-opencv gir1.2-atspi-2.0 at-spi2-core \
+      xdotool xclip x11-utils fonts-noto-cjk locales pulseaudio ffmpeg \
+    && localedef -i zh_CN -f UTF-8 zh_CN.UTF-8 \
+    && curl -fsSL --retry 3 -o /tmp/wechat.deb "$WECHAT_DEB_URL" \
+    && echo "$WECHAT_DEB_SHA256  /tmp/wechat.deb" | sha256sum -c - \
+    && (dpkg -i /tmp/wechat.deb || (apt-get update && apt-get -f install -y)) \
+    && rm -f /tmp/wechat.deb \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh LC_ALL=zh_CN.UTF-8 \
+    WHALE_LINUX_PROFILE=server-browser WHALE_LINUX_BROWSER_DESKTOP=1 \
+    WHALE_STREAM_MANAGER=supervisor \
+    WHALE_CONFIG_HOME=/config WHALE_DATA_HOME=/data \
+    QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 QT_ACCESSIBILITY=1 NO_AT_BRIDGE=0 \
+    SELKIES_PELORUS=false
+
+WORKDIR /opt/whale-girl
+COPY . /opt/whale-girl
+RUN chmod 0755 /opt/whale-girl/installer/linux/docker/entrypoint.sh \
+      /opt/whale-girl/installer/linux/docker/healthcheck.sh \
+      /opt/whale-girl/installer/linux/selkies/start.sh \
+      /opt/whale-girl/linux/bin/whale-linux \
+    && install -d -m 0755 /etc/xdg/openbox \
+    && cp /opt/whale-girl/linux/openbox/rc.xml /etc/xdg/openbox/rc.xml
+
+VOLUME ["/config", "/data"]
+EXPOSE 8788 3001
+HEALTHCHECK --interval=30s --timeout=8s --start-period=120s --retries=3 \
+  CMD ["/opt/whale-girl/installer/linux/docker/healthcheck.sh"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/whale-girl/installer/linux/docker/entrypoint.sh"]

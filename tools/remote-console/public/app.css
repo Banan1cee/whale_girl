@@ -27,6 +27,7 @@
 .feature-section input[type="checkbox"] { width: 20px; height: 20px; order: -1; }
 .feature-section input[type="file"] { max-width: 100%; }
 .feature-section button { justify-self: start; }
+.runtime-qr { display: block; width: min(100%, 320px); height: auto; border-radius: 8px; background: #fff; }
 .feature-gate label { font-weight: 650; }
 .sticker-row { margin-top: 8px; }
 .sticker-row span { overflow-wrap: anywhere; }

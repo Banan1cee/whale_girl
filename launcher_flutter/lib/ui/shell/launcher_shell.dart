@@ -67,7 +67,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       _closing = false;
       return;
     }
-    controller.shutdownForExit();
+    await controller.shutdownForExit();
     exit(0);
   }
 
