@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +17,14 @@ spec_reminder = importlib.util.spec_from_file_location(
     'reminder_watch', ROOT / 'bridge' / 'reminder_watch.py')
 reminder = importlib.util.module_from_spec(spec_reminder)
 spec_reminder.loader.exec_module(reminder)
+
+
+def make_directory_junction(target, link):
+    """Create a reparse-point directory alias when symlink privileges are absent."""
+    result = subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(target)],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if result.returncode != 0 or not link.exists():
+        raise OSError('无法创建目录 junction 用于等价拒绝验证')
 
 
 def wav(seconds=1, sample=0x20):
@@ -78,7 +87,15 @@ class CoverAudioTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         cover._artifact_path(str(root), value)
             link = root / 'work' / 'link'
-            os.symlink(root / 'work' / 'order', link, target_is_directory=True)
+            target = root / 'work' / 'order'
+            try:
+                os.symlink(target, link, target_is_directory=True)
+            except OSError as exc:
+                # 无 SeCreateSymbolicLink 特权时（WinError 1314），junction 同属 reparse point，
+                # 被测函数对二者的拒绝路径一致，用它验证同等拒绝。
+                if getattr(exc, 'winerror', None) != 1314:
+                    raise
+                make_directory_junction(target, link)
             with self.assertRaisesRegex(ValueError, 'cover_artifact_unsafe'):
                 cover._artifact_path(str(root), 'work/link/cover.wav')
 
