@@ -107,9 +107,18 @@ test('拒绝订单/音频符号链接、越界路径、非 WAV 和超过大小�
   assert.throws(() => cover.resolveCoverArtifact({ cover: { dataRoot: root } }, 'order-a'),
     { code: 'cover_artifact_unsafe' }, '即使绝对路径位于 root 内也拒绝');
 
-  fs.symlinkSync(path.join(root, 'work', 'order-a', 'final.wav'), path.join(root, 'work', 'order-a', 'link.wav'));
+  let audioPath = 'work/order-a/link.wav';
+  try {
+    fs.symlinkSync(path.join(root, 'work', 'order-a', 'final.wav'), path.join(root, 'work', 'order-a', 'link.wav'));
+  } catch (err) {
+    // Windows 缺少 SeCreateSymbolicLink 特权时文件 symlink 抛 EPERM；
+    // junction 同属 reparse point，被测函数对二者的拒绝路径一致。
+    if (process.platform !== 'win32' || err.code !== 'EPERM') throw err;
+    fs.symlinkSync(path.join(root, 'work', 'order-a'), path.join(root, 'work', 'alias'), 'junction');
+    audioPath = 'work/alias/final.wav';
+  }
   fs.writeFileSync(path.join(root, 'orders', 'order-a.json'), JSON.stringify({
-    id: 'order-a', audioPath: 'work/order-a/link.wav',
+    id: 'order-a', audioPath,
   }));
   assert.throws(() => cover.resolveCoverArtifact({ cover: { dataRoot: root } }, 'order-a'),
     { code: 'cover_artifact_unsafe' });
