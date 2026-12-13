@@ -48,9 +48,15 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   }
 
   @override
-  void onWindowClose() {
+  void onWindowClose() async {
     if (_closing) return;
     _closing = true;
+    final saved = await AutoSaveForm.flushAll();
+    if (!saved) {
+      // 保存失败或超时时保留窗口，让用户能看到失败提示并重试。
+      _closing = false;
+      return;
+    }
     controller.shutdownForExit();
     exit(0);
   }
