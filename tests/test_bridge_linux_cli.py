@@ -5,11 +5,15 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from bridge_linux import __main__ as cli
+from bridge_linux.cli import build_parser
 from bridge_linux.atspi import SendResult
 from bridge_linux.version_gate import ClientInfo, VersionGateError
 
 
 class BridgeLinuxCliTests(unittest.TestCase):
+    def test_runtime_cli_has_reload_command(self):
+        self.assertEqual(build_parser().parse_args(["reload"]).command, "reload")
+
     def test_atspi_commands_cannot_bypass_version_gate(self):
         with mock.patch.object(
             cli,

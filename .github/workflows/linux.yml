@@ -94,7 +94,7 @@ jobs:
         run: |
           flutter pub get
           flutter analyze
-          flutter test test/linux_runtime_client_test.dart
+          flutter test
 
   certification:
     if: startsWith(github.ref, 'refs/tags/linux-v')

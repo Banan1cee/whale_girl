@@ -9,6 +9,7 @@ from bridge_linux.contracts import (
     validate_linux_config,
 )
 from bridge_linux.runtime_control import CONTROL_ACTIONS, RECOVERY_CHECKS
+from bridge_linux.supervisor import affects_runtime_config
 
 
 class LinuxProfileContractTests(unittest.TestCase):
@@ -95,6 +96,12 @@ class LinuxProfileContractTests(unittest.TestCase):
         )
         self.assertEqual(socket, Path("/data/whale/runtime/runtime.sock"))
         self.assertEqual(token, Path("/data/whale/runtime/runtime.token"))
+
+    def test_runtime_config_patch_is_detected_without_restarting_other_settings(self):
+        self.assertTrue(affects_runtime_config({"linux": {"profile": "desktop"}}))
+        self.assertTrue(affects_runtime_config({"patch": {"linux.profile": "server-headless"}}))
+        self.assertFalse(affects_runtime_config({"patch": {"chat.maxBubbles": 2}}))
+        self.assertFalse(affects_runtime_config(None))
 
 
 if __name__ == "__main__":

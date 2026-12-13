@@ -182,6 +182,17 @@ def _redact_line(line: str, limit: int = 1000) -> str:
     return text
 
 
+def affects_runtime_config(body: Mapping[str, Any] | None) -> bool:
+    if not isinstance(body, Mapping):
+        return False
+    if isinstance(body.get("linux"), Mapping):
+        return True
+    patch = body.get("patch")
+    if isinstance(patch, Mapping):
+        return any(str(key).startswith("linux.") or str(key) == "linux" for key in patch)
+    return any(str(key).startswith("linux.") for key in body)
+
+
 def _tail(path: Path, lines: int = 200) -> list[str]:
     try:
         content = path.read_text("utf-8", errors="replace").splitlines()
@@ -212,7 +223,7 @@ class Supervisor:
     ):
         self.root = Path(root).resolve()
         self.environ = dict(os.environ if environ is None else environ)
-        self.config_path = Path(config_path or config_file())
+        self.config_path = Path(config_path or config_file(self.environ))
         self.full_config = copy.deepcopy(dict(full_config or {}))
         self.config = validate_linux_config(
             self.full_config.get("linux") if isinstance(self.full_config.get("linux"), dict) else {},
@@ -234,27 +245,30 @@ class Supervisor:
         self._control: ControlServer | None = None
         self._lock: RuntimeLock | None = None
         self._fatal = ""
+        self._reload_pending = False
+        self._reload_error = ""
+        self._configuration_dirty = False
         self._started_at = 0.0
         self._state = self._load_state()
         self.lease = ControlLease(self.control_socket.with_name("control-lease.json"))
         self._pairing: dict[str, Any] = self._load_pairing()
 
     def _load_pairing(self) -> dict[str, Any]:
-        value = read_json(runtime_pairing_file(), {})
+        value = read_json(runtime_pairing_file(self.environ), {})
         if not isinstance(value, dict):
             return {}
         token = str(value.get("token") or "")
         expires = float(value.get("expiresAt") or 0)
         if not re.fullmatch(r"[a-f0-9]{48}", token) or expires <= self.clock():
             try:
-                runtime_pairing_file().unlink()
+                runtime_pairing_file(self.environ).unlink()
             except OSError:
                 pass
             return {}
         return {"token": token, "expiresAt": expires}
 
     def _load_state(self) -> dict[str, Any]:
-        value = read_json(runtime_state_file(), {})
+        value = read_json(runtime_state_file(self.environ), {})
         if not isinstance(value, dict) or value.get("version") != STATE_VERSION:
             return {"version": STATE_VERSION, "pairing": {}}
         value.setdefault("pairing", {})
@@ -266,7 +280,7 @@ class Supervisor:
             "active": bool(self._pairing.get("token")),
             "expiresAt": float(self._pairing.get("expiresAt") or 0),
         }
-        write_json(runtime_state_file(), state)
+        write_json(runtime_state_file(self.environ), state)
 
     def _node_runtime(self) -> str:
         bundled = self.root / "runtime" / "node"
@@ -274,14 +288,14 @@ class Supervisor:
 
     def _component_log_path(self, name: str) -> Path:
         if name == "bridge":
-            return bridge_log_file()
-        return runtime_log_file(name)
+            return bridge_log_file(self.environ)
+        return runtime_log_file(name, self.environ)
 
     def _base_env(self) -> dict[str, str]:
         env = dict(self.environ)
         env.setdefault("PYTHONIOENCODING", "utf-8")
         env.setdefault("PYTHONUTF8", "1")
-        env.setdefault("WHALE_DATA_HOME", str(data_home()))
+        env.setdefault("WHALE_DATA_HOME", str(data_home(self.environ)))
         env.setdefault("WHALE_CONFIG_HOME", str(self.config_path.parent))
         env["WHALE_KERNEL_PORT"] = str(self.config["ports"]["kernel"])
         env["WHALE_CONSOLE_PORT"] = str(self.config["ports"]["web"])
@@ -610,7 +624,7 @@ class Supervisor:
         token = secrets.token_hex(24)
         expires = self.clock() + 7 * 24 * 60 * 60
         self._pairing = {"token": token, "expiresAt": expires}
-        write_json(runtime_pairing_file(), self._pairing)
+        write_json(runtime_pairing_file(self.environ), self._pairing)
         self._save_state()
         return {
             "pairingKey": token,
@@ -682,6 +696,29 @@ class Supervisor:
                 }
             except SessionError as exc:
                 raise ControlError(exc.code, str(exc), 409) from exc
+        if action == "restart-runtime":
+            if payload.get("confirm") is not True:
+                raise ControlError(
+                    "runtime_restart_confirmation_required",
+                    "restart-runtime requires confirm=true",
+                    400,
+                )
+            if self._reload_pending:
+                raise ControlError("runtime_restart_pending", "runtime restart is already pending", 409)
+            self._reload_pending = True
+            self._reload_error = ""
+
+            def schedule_reload():
+                self.sleep(0.35)
+                self._reload_runtime_from_disk()
+
+            worker = threading.Thread(
+                target=schedule_reload,
+                name="whale-linux-reload",
+                daemon=True,
+            )
+            worker.start()
+            return {"scheduled": True, "oldProfile": self.config["profile"]}
         if action == "diagnostics":
             return self.diagnostics()
         if action == "logs":
@@ -705,7 +742,14 @@ class Supervisor:
             body = payload.get("body")
             if path not in CONFIG_WRITE_PATHS or not isinstance(body, dict):
                 raise ControlError("config_path_invalid", "write path or body is not allowed", 400)
-            return self._http_json("POST", path, body)
+            result = self._http_json("POST", path, body)
+            if path == "/api/config" and affects_runtime_config(body):
+                self._configuration_dirty = True
+                result = {
+                    **result,
+                    "linuxRestartRequired": True,
+                }
+            return result
         if action == "pairing-create":
             result = self._pairing_create()
             if "web" in self._components:
@@ -715,7 +759,7 @@ class Supervisor:
         if action == "pairing-revoke":
             self._pairing = {}
             try:
-                runtime_pairing_file().unlink()
+                runtime_pairing_file(self.environ).unlink()
             except OSError:
                 pass
             if "web" in self._components:
@@ -738,20 +782,26 @@ class Supervisor:
                     409,
                 ) from exc
         if action == "backup-create":
-            return BackupManager().create(include_secrets=False)
+            return BackupManager(
+                data_root=data_home(self.environ),
+                config_root=self.config_path.parent,
+            ).create(include_secrets=False)
         if action == "backup-inspect":
             archive = Path(str(payload.get("path") or "")).expanduser().resolve()
-            root = data_home().resolve()
+            root = data_home(self.environ).resolve()
             try:
                 archive.relative_to(root)
             except ValueError as exc:
                 raise ControlError("backup_path_invalid", "backup must be inside WHALE_DATA_HOME", 400) from exc
-            return BackupManager().inspect(archive)
+            return BackupManager(
+                data_root=data_home(self.environ),
+                config_root=self.config_path.parent,
+            ).inspect(archive)
         if action == "backup-restore":
             if payload.get("confirm") is not True:
                 raise ControlError("backup_confirmation_required", "restore requires confirm=true", 400)
             archive = Path(str(payload.get("path") or "")).expanduser().resolve()
-            root = data_home().resolve()
+            root = data_home(self.environ).resolve()
             try:
                 archive.relative_to(root)
             except ValueError as exc:
@@ -759,9 +809,12 @@ class Supervisor:
             old_ports = dict(self.config["ports"])
             self._stop_component("bridge", reason="restore")
             self._stop_component("kernel", reason="restore")
-            result = BackupManager().restore(
+            result = BackupManager(
+                data_root=data_home(self.environ),
+                config_root=self.config_path.parent,
+            ).restore(
                 archive,
-                target_root=data_home(),
+                target_root=data_home(self.environ),
                 target_config_root=self.config_path.parent,
                 confirm=True,
             )
@@ -789,12 +842,15 @@ class Supervisor:
             return result
         if action == "migration-preflight":
             archive = Path(str(payload.get("path") or "")).expanduser().resolve()
-            root = data_home().resolve()
+            root = data_home(self.environ).resolve()
             try:
                 archive.relative_to(root)
             except ValueError as exc:
                 raise ControlError("backup_path_invalid", "backup must be inside WHALE_DATA_HOME", 400) from exc
-            return MigrationManager().preflight(
+            return MigrationManager(BackupManager(
+                data_root=data_home(self.environ),
+                config_root=self.config_path.parent,
+            )).preflight(
                 archive,
                 source=str(payload.get("source") or ""),
                 target=str(payload.get("target") or ""),
@@ -859,10 +915,46 @@ class Supervisor:
             "components": components,
             "control": self.lease.snapshot(),
             "capabilities": capability_report(),
-            "uiJobs": _job_counts(read_json(ui_jobs_file(), {})),
+            "uiJobs": _job_counts(read_json(ui_jobs_file(self.environ), {})),
             "fatal": self._fatal,
+            "restartRequired": self._configuration_dirty,
+            "restartPending": self._reload_pending,
+            "restartError": self._reload_error,
             "bodyLogged": False,
         }
+
+    def _reload_runtime_from_disk(self) -> None:
+        with self._component_lock:
+            try:
+                full = load_project_config(self.config_path)
+                linux = full.get("linux") if isinstance(full.get("linux"), dict) else {}
+                updated = validate_linux_config(linux, environ=self.environ)
+                next_socket, next_token = control_paths(updated, environ=self.environ)
+                if next_socket != self.control_socket or next_token != self.control_token:
+                    raise ControlError(
+                        "runtime_restart_required",
+                        "control socket/token paths changed; restart the service externally",
+                        409,
+                    )
+                self._stop_component("stream", reason="runtime_profile_switch")
+                self._stop_component("web", reason="runtime_profile_switch")
+                self._stop_component("bridge", reason="runtime_profile_switch")
+                self._stop_component("kernel", reason="runtime_profile_switch")
+                if self._session is not None:
+                    self._session.stop()
+                self._session = None
+                self._components = {}
+                self._fatal = ""
+                self.full_config = full
+                self.config = updated
+                self.start_components()
+                self._configuration_dirty = False
+            except Exception as exc:
+                self._reload_error = str(getattr(exc, "code", type(exc).__name__))
+                self._fatal = "runtime_restart_failed"
+            finally:
+                self._reload_pending = False
+                self._save_state()
 
 
 def _job_counts(snapshot: Mapping[str, Any]) -> dict[str, int]:
@@ -891,7 +983,7 @@ def _job_counts(snapshot: Mapping[str, Any]) -> dict[str, int]:
     def run(self) -> int:
         if not sys.platform.startswith("linux"):
             raise SupervisorError("platform_unsupported", "the runtime supervisor requires Linux")
-        self._lock = RuntimeLock().acquire()
+        self._lock = RuntimeLock(runtime_lock_file(environ=self.environ)).acquire()
         try:
             self._started_at = self.clock()
             self._control = self.control_server_factory(
@@ -929,7 +1021,7 @@ def load_supervisor(root: Path, *, environ: Mapping[str, str] | None = None) -> 
     config_path = (
         Path(env["WHALE_CONFIG_HOME"]) / "config.json"
         if env.get("WHALE_CONFIG_HOME")
-        else config_file()
+        else config_file(env)
     )
     full = load_project_config(config_path)
     return Supervisor(root, environ=env, full_config=full, config_path=config_path)

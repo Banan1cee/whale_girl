@@ -6,6 +6,7 @@ import json
 import os
 import stat
 from pathlib import Path
+from typing import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
 
@@ -13,71 +14,80 @@ def _home() -> Path:
     return Path.home()
 
 
-def data_home() -> Path:
-    configured = os.environ.get("WHALE_DATA_HOME")
+def data_home(environ: Mapping[str, str] | None = None) -> Path:
+    env = os.environ if environ is None else environ
+    configured = env.get("WHALE_DATA_HOME")
     if configured:
         return Path(configured).expanduser()
-    xdg = os.environ.get("XDG_DATA_HOME")
+    xdg = env.get("XDG_DATA_HOME")
     return Path(xdg).expanduser() / "whale-girl" if xdg else _home() / ".local" / "share" / "whale-girl"
 
 
-def config_home() -> Path:
-    configured = os.environ.get("WHALE_CONFIG_HOME")
+def config_home(environ: Mapping[str, str] | None = None) -> Path:
+    env = os.environ if environ is None else environ
+    configured = env.get("WHALE_CONFIG_HOME")
     if configured:
         return Path(configured).expanduser()
-    xdg = os.environ.get("XDG_CONFIG_HOME")
+    xdg = env.get("XDG_CONFIG_HOME")
     return Path(xdg).expanduser() / "whale-girl" if xdg else _home() / ".config" / "whale-girl"
 
 
-def runtime_home() -> Path:
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
+def runtime_home(environ: Mapping[str, str] | None = None) -> Path:
+    env = os.environ if environ is None else environ
+    runtime = env.get("XDG_RUNTIME_DIR")
     if runtime:
         return Path(runtime).expanduser() / "whale-girl"
-    return data_home() / "runtime"
+    return data_home(env) / "runtime"
 
 
-def runtime_state_file() -> Path:
-    return secure_dir(runtime_home()) / "runtime-state.json"
+def runtime_state_file(environ: Mapping[str, str] | None = None) -> Path:
+    return secure_dir(runtime_home(environ)) / "runtime-state.json"
 
 
-def runtime_socket_file() -> Path:
-    return secure_dir(runtime_home()) / "runtime.sock"
+def runtime_socket_file(environ: Mapping[str, str] | None = None) -> Path:
+    return secure_dir(runtime_home(environ)) / "runtime.sock"
 
 
-def runtime_token_file() -> Path:
-    return secure_dir(runtime_home()) / "runtime.token"
+def runtime_token_file(environ: Mapping[str, str] | None = None) -> Path:
+    return secure_dir(runtime_home(environ)) / "runtime.token"
 
 
-def runtime_pairing_file() -> Path:
-    return secure_dir(runtime_home()) / "pairing.json"
+def runtime_pairing_file(environ: Mapping[str, str] | None = None) -> Path:
+    return secure_dir(runtime_home(environ)) / "pairing.json"
 
 
-def runtime_lock_file(name: str = "supervisor.lock") -> Path:
+def runtime_lock_file(
+    name: str = "supervisor.lock",
+    environ: Mapping[str, str] | None = None,
+) -> Path:
     safe = "".join(ch for ch in str(name) if ch.isalnum() or ch in ".-_")
     if not safe or safe in {".", ".."}:
         raise ValueError("invalid runtime lock name")
-    return secure_dir(runtime_home() / "locks") / safe
+    return secure_dir(runtime_home(environ) / "locks") / safe
 
 
-def control_lease_file() -> Path:
-    return secure_dir(runtime_home()) / "control-lease.json"
+def control_lease_file(environ: Mapping[str, str] | None = None) -> Path:
+    return secure_dir(runtime_home(environ)) / "control-lease.json"
 
 
-def ui_jobs_file() -> Path:
-    return secure_dir(data_home()) / "wechat-linux-ui-jobs.json"
+def ui_jobs_file(environ: Mapping[str, str] | None = None) -> Path:
+    return secure_dir(data_home(environ)) / "wechat-linux-ui-jobs.json"
 
 
-def bridge_ready_file() -> Path:
-    return secure_dir(runtime_home()) / "bridge-ready.json"
+def bridge_ready_file(environ: Mapping[str, str] | None = None) -> Path:
+    return secure_dir(runtime_home(environ)) / "bridge-ready.json"
 
 
-def bridge_log_file() -> Path:
-    return secure_dir(data_home() / "logs") / "wechat-linux-bridge.log"
+def bridge_log_file(environ: Mapping[str, str] | None = None) -> Path:
+    return secure_dir(data_home(environ) / "logs") / "wechat-linux-bridge.log"
 
 
-def runtime_log_file(component: str = "supervisor") -> Path:
+def runtime_log_file(
+    component: str = "supervisor",
+    environ: Mapping[str, str] | None = None,
+) -> Path:
     clean = "".join(ch for ch in str(component) if ch.isalnum() or ch in ".-_")
-    return secure_dir(data_home() / "logs") / f"linux-{clean or 'runtime'}.log"
+    return secure_dir(data_home(environ) / "logs") / f"linux-{clean or 'runtime'}.log"
 
 
 def secure_dir(path: Path) -> Path:
@@ -102,8 +112,8 @@ def bridge_outbox_file() -> Path:
     return secure_dir(data_home()) / "wechat-linux-bridge-outbox.json"
 
 
-def config_file() -> Path:
-    return config_home() / "config.json"
+def config_file(environ: Mapping[str, str] | None = None) -> Path:
+    return config_home(environ) / "config.json"
 
 
 def _loopback_url(value: str) -> str:

@@ -38,6 +38,7 @@
       "restart-kernel",
       "restart-bridge",
       "restart-wechat",
+      "restart-runtime",
       "diagnostics",
       "logs",
       "config-read",
@@ -63,6 +64,10 @@
   "errorCodes": [
     "runtime_already_running",
     "runtime_unavailable",
+    "runtime_restart_confirmation_required",
+    "runtime_restart_pending",
+    "runtime_restart_required",
+    "runtime_restart_failed",
     "control_unauthorized",
     "control_action_invalid",
     "control_busy",

@@ -21,6 +21,7 @@ function mapLinuxAction(action, payload = {}) {
   const direct = new Set([
     'start', 'stop', 'restart', 'restart-bridge', 'restart-wechat', 'diagnostics',
     'status', 'logs', 'pairing-create', 'pairing-revoke',
+    'restart-runtime',
     'service-enable', 'service-disable',
     'control-status', 'control-claim', 'control-release', 'control-recover',
     'login-status', 'login-qr', 'backup-create', 'backup-inspect', 'backup-restore',
@@ -117,6 +118,9 @@ function hostProjection(status) {
       browserDesktop: status.browserDesktop === true,
       webEnabled: status.webEnabled === true,
       streamPort: Number(status.ports?.stream || 0),
+      restartRequired: status.restartRequired === true,
+      restartPending: status.restartPending === true,
+      restartError: cleanText(status.restartError, 200),
       capabilities: status.capabilities || null,
       uiJobs: status.uiJobs || {},
       fatal: cleanText(status.fatal, 200),

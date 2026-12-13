@@ -1110,6 +1110,18 @@ function systemPanel(system) {
     });
   });
   actions.append(auto);
+  if (system.restartRequired || system.restartPending) {
+    actions.append(featureButton(
+      system.restartPending ? '正在应用 runtime 配置' : '应用 runtime 配置',
+      () => {
+        if (!window.confirm('这会短暂停止当前 Linux session、内核和桥接，是否继续？')) return;
+        run(async () => {
+          await runPageCommand('restart-runtime', undefined, { confirm: true });
+          notice('已安排重新加载 Linux runtime 配置。');
+        });
+      },
+    ));
+  }
   if (system.browserDesktop) {
     actions.append(featureButton('打开网页桌面', () => {
       const port = Number(system.streamPort || 3001);

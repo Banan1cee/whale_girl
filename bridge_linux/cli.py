@@ -177,6 +177,20 @@ def command_restart(_args: argparse.Namespace) -> dict[str, Any]:
     return {"ok": True, "result": _runtime_client().request("restart-kernel")}
 
 
+def command_reload(_args: argparse.Namespace) -> dict[str, Any]:
+    client = _runtime_client(timeout=45)
+    result = client.request("restart-runtime", {"confirm": True})
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        status = client.request("status")
+        if status.get("restartPending") is not True:
+            if status.get("restartError"):
+                raise ControlError(str(status["restartError"]), "runtime reload failed", 500)
+            return {"ok": True, "result": result, "status": status}
+        time.sleep(0.5)
+    raise ControlError("runtime_restart_timeout", "runtime reload did not finish in time", 504)
+
+
 def command_status(_args: argparse.Namespace) -> dict[str, Any]:
     status = _try_status()
     if status is not None:
@@ -279,6 +293,8 @@ def build_parser() -> argparse.ArgumentParser:
     stop.set_defaults(func=command_stop)
     restart = sub.add_parser("restart")
     restart.set_defaults(func=command_restart)
+    reload_parser = sub.add_parser("reload")
+    reload_parser.set_defaults(func=command_reload)
     status = sub.add_parser("status")
     status.set_defaults(func=command_status)
     logs = sub.add_parser("logs")

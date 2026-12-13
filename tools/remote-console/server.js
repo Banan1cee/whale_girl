@@ -561,6 +561,9 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
             autoStart: hostState.data.autoStart === true,
             browserDesktop: hostState.data.runtime?.browserDesktop === true,
             streamPort: Number(hostState.data.runtime?.streamPort || 0),
+            restartRequired: hostState.data.runtime?.restartRequired === true,
+            restartPending: hostState.data.runtime?.restartPending === true,
+            restartError: cleanText(hostState.data.runtime?.restartError, 200),
             restoreRequiresStoppedRuntime: true,
           },
         };
@@ -792,6 +795,12 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       case 'service-disable':
         if (body?.confirm !== true) throw fail(400, '请确认自启动设置。');
         return { message: '服务自启动设置已更新。', ...(await runtimeFeature(action)) };
+      case 'restart-runtime':
+        if (body?.confirm !== true) throw fail(400, '应用 Linux runtime 配置需要确认。');
+        return {
+          message: '已安排重新加载 Linux runtime 配置。',
+          ...(await runtimeFeature('restart-runtime', { confirm: true })),
+        };
       default: throw fail(400, '未知操作。');
     }
   }

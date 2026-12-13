@@ -56,7 +56,14 @@ class AtspiNavigationAdapter:
         return values
 
     def search(self, title: str) -> list[str]:
-        from .atspi import _action, _action_count, _editable, _normalize_title, _walk
+        from .atspi import (
+            _action,
+            _action_count,
+            _click_action_index,
+            _editable,
+            _normalize_title,
+            _walk,
+        )
 
         app = self.client.find_application()
         search = next(
@@ -84,9 +91,10 @@ class AtspiNavigationAdapter:
         if not matches:
             return []
         action = _action(matches[0].node)
-        if action is None or _action_count(matches[0].node) < 1:
+        click_index = _click_action_index(matches[0].node)
+        if action is None or _action_count(matches[0].node) < 1 or click_index is None:
             raise AtspiBridgeError("session_activate_unavailable", "conversation row cannot be activated")
-        action.do_action(0)
+        action.do_action(click_index)
         time.sleep(0.25)
         return [matches[0].name]
 

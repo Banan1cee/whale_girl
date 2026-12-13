@@ -62,3 +62,18 @@ test('attached desktop contract never gives supervisor ownership of WeChat', () 
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('supervisor lifecycle and runtime reload tests pass', () => {
+  const result = spawnSync(PYTHON, [
+    '-B', '-m', 'unittest', 'discover',
+    '-s', 'tests',
+    '-p', 'test_bridge_linux_supervisor.py',
+  ], {
+    cwd: ROOT,
+    env: { ...process.env, PYTHONPATH: ROOT },
+    encoding: 'utf8',
+    timeout: 30000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+});

@@ -26,6 +26,7 @@ CONTROL_ACTIONS = frozenset({
     "restart-kernel",
     "restart-bridge",
     "restart-wechat",
+    "restart-runtime",
     "diagnostics",
     "logs",
     "config-read",

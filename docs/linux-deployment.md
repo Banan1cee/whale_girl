@@ -57,6 +57,7 @@ Linux 配置写在现有 `config.json` 的 `linux` 节中。完整模板见
 whale-linux init
 whale-linux doctor
 whale-linux start
+whale-linux reload
 whale-linux status
 whale-linux logs --component bridge
 whale-linux diagnostics
@@ -82,6 +83,16 @@ whale-linux init --profile server-browser --force
 ```bash
 whale-linux start --foreground
 ```
+
+修改 `linux.profile`、session、端口或 restart 策略后运行：
+
+```bash
+whale-linux reload
+```
+
+`reload` 会短暂停止旧 session、内核、桥接和 Web，重新校验配置后再启动。
+如果控制 socket/token 路径被改变，则拒绝进程内切换，要求从 systemd 或容器外层
+重启，避免控制通道中途失效。
 
 重复启动不会创建第二个 Supervisor。控制 socket 和 token 位于
 `$XDG_RUNTIME_DIR/whale-girl/`，文件权限为 `0600`。
@@ -231,6 +242,7 @@ node tools/remote-console/server.js --linux
 
 - 微信与登录：查看登录状态、按需读取二维码、重启受管微信。
 - 系统与备份：查看 profile、组件状态、创建脱敏备份、预检归档和 systemd 自启动。
+  保存 Linux 运行配置后会显示“应用 runtime 配置”，确认后调用同一 `reload` 流程。
 
 二维码只从当前微信窗口裁剪二维码区域，在内存中返回；不缓存、不写日志。
 若 OpenCV、NumPy 或 GDK 不可用，接口明确返回 `qr_detector_unavailable`。
