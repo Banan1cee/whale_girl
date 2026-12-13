@@ -8,8 +8,6 @@ import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 const _switchKey = Key('theme-switch');
 const _linearKey = Key('theme-linear-progress');
 const _circularKey = Key('theme-circular-progress');
-const _linearBoundaryKey = Key('theme-linear-progress-boundary');
-const _circularBoundaryKey = Key('theme-circular-progress-boundary');
 
 LauncherChromeTokens _tokensFromTheme(Map<String, dynamic> controls) {
   final package = LauncherThemePackage.parse(
