@@ -37,7 +37,8 @@
         "provides",
         "runtime",
         "settingsSchema",
-        "version"
+        "version",
+        "kind"
       ],
       "idPattern": "^[a-z][a-z0-9-]{0,47}$",
       "maxIdLength": 48,
@@ -62,14 +63,6 @@
       }
     },
     "levels": {
-      "0": {
-        "runtime": "theme-data",
-        "entry": "theme.json",
-        "providers": [],
-        "calls": [],
-        "dataAccess": [],
-        "maxEntryBytes": 65536
-      },
       "1": {
         "runtime": "wasm-restricted",
         "entry": "plugin.wasm",
@@ -670,6 +663,18 @@
       "entry": "plugin.js",
       "grant": "grant.json",
       "dataDirectory": "data"
+    },
+    "themes": {
+      "runtime": "theme-runtime",
+      "entry": "theme.json",
+      "minAppVersion": "4.5.0",
+      "maxEntryBytes": 65536,
+      "maxAssetBytes": 2097152,
+      "maxBackgroundBytes": 5242880,
+      "maxAssets": 62,
+      "providers": [],
+      "calls": [],
+      "dataAccess": []
     }
   }
 }

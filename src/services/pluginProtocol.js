@@ -147,17 +147,7 @@ function validateAgentToolManifest(manifest) {
   }
 }
 
-function validateManifestShape(manifest) {
-  if (!isObject(manifest)) throw fail('manifest_must_be_object');
-  const policy = registry.manifest;
-  if (Object.keys(manifest).some(key => !policy.allowed.includes(key))) throw fail('manifest_unknown_field');
-  if (policy.required.some(key => !own(manifest, key))) throw fail('manifest_missing_field');
-  const level = Number.isInteger(manifest.level) && registry.levels[manifest.level];
-  const variants = level ? (level.runtimeVariants || [{ runtime: level.runtime, entry: level.entry }]) : [];
-  const variant = variants.find(item => item.runtime === manifest.runtime && item.entry === manifest.entry);
-  if (!level || manifest.format !== registry.format || !variant) {
-    throw fail('manifest_format_unsupported');
-  }
+function validateCommonMetadata(manifest, policy) {
   if (typeof manifest.id !== 'string' || manifest.id.length > policy.maxIdLength
     || !new RegExp(policy.idPattern).test(manifest.id) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(manifest.id)) {
     throw fail('manifest_id_invalid');
@@ -169,13 +159,6 @@ function validateManifestShape(manifest) {
   if (compareVersion(manifest.version, '0.0.0') === null || compareVersion(manifest.minAppVersion, '0.0.0') === null) throw fail('manifest_version_invalid');
   if (manifest.maxAppVersion !== undefined && compareVersion(manifest.maxAppVersion, manifest.minAppVersion) < 0) throw fail('manifest_app_range_invalid');
   if (manifest.appEpoch !== undefined && ![1, 2].includes(manifest.appEpoch)) throw fail('manifest_app_epoch_invalid');
-  // 兼容格式与适用等级由注册表统一管理，安装与运行不能各抄一份策略。
-  if (manifest.compat !== undefined) {
-    const compatibility = policy.compat;
-    if (!compatibility?.values?.includes(manifest.compat)
-      || !compatibility.levels?.includes(manifest.level)
-      || manifest.runtime !== compatibility.runtime) throw fail('manifest_compat_invalid');
-  }
   if (manifest.appCompatibility !== undefined) {
     if (!Array.isArray(manifest.appCompatibility) || manifest.appCompatibility.length < 1 || manifest.appCompatibility.length > 2) throw fail('manifest_app_compatibility_invalid');
     const epochs = new Set();
@@ -189,11 +172,42 @@ function validateManifestShape(manifest) {
       epochs.add(range.appEpoch);
     }
   }
+}
+
+function validateAppVersion(manifest, { appVersion, appEpoch = 1 } = {}) {
+  const epoch = manifest.appEpoch ?? 1;
+  const app = appVersion || require('../../package.json').version;
+  if (manifest.appCompatibility) {
+    if (!manifest.appCompatibility.some(range => range.appEpoch === appEpoch
+      && compareVersion(app, range.minAppVersion) >= 0
+      && (range.maxAppVersion === undefined || compareVersion(app, range.maxAppVersion) <= 0))) throw fail('app_version_incompatible');
+  } else if (epoch !== appEpoch || compareVersion(app, manifest.minAppVersion) < 0
+    || manifest.maxAppVersion !== undefined && compareVersion(app, manifest.maxAppVersion) > 0) throw fail('app_version_incompatible');
+}
+
+function validateManifestShape(manifest) {
+  if (!isObject(manifest)) throw fail('manifest_must_be_object');
+  const policy = registry.manifest;
+  if (Object.keys(manifest).some(key => !policy.allowed.includes(key))) throw fail('manifest_unknown_field');
+  if (own(manifest, 'kind')) throw fail('manifest_kind_unsupported');
+  if (policy.required.some(key => !own(manifest, key))) throw fail('manifest_missing_field');
+  const level = Number.isInteger(manifest.level) && registry.levels[manifest.level];
+  const variants = level ? (level.runtimeVariants || [{ runtime: level.runtime, entry: level.entry }]) : [];
+  const variant = variants.find(item => item.runtime === manifest.runtime && item.entry === manifest.entry);
+  if (!level || manifest.format !== registry.format || !variant) {
+    throw fail('manifest_format_unsupported');
+  }
+  validateCommonMetadata(manifest, policy);
+  // 兼容格式与适用等级由注册表统一管理，安装与运行不能各抄一份策略。
+  if (manifest.compat !== undefined) {
+    const compatibility = policy.compat;
+    if (!compatibility?.values?.includes(manifest.compat)
+      || !compatibility.levels?.includes(manifest.level)
+      || manifest.runtime !== compatibility.runtime) throw fail('manifest_compat_invalid');
+  }
   if (!isObject(manifest.provides)) throw fail('manifest_provider_invalid');
   const providerNames = Object.keys(manifest.provides);
-  const themeRuntime = manifest.level === 1 && manifest.runtime === 'theme-runtime';
-  // 0 级纯数据主题与 1 级可执行主题都没有宿主 provider。
-  if (manifest.level === 0 || themeRuntime ? providerNames.length !== 0 : providerNames.length === 0) throw fail('manifest_provider_invalid');
+  if (providerNames.length === 0) throw fail('manifest_provider_invalid');
   for (const [name, descriptor] of Object.entries(manifest.provides)) {
     const rule = registry.providers[name];
     if (!own(registry.providers, name) || !level.providers.includes(name) || !isObject(descriptor) || Object.keys(descriptor).some(key => !descriptorKeys(rule).includes(key))
@@ -208,7 +222,6 @@ function validateManifestShape(manifest) {
     const hooks = registry.manifest.compat?.hooks;
     if (!isObject(hooks) || providerNames.some(name => !own(hooks, name))) throw fail('manifest_compat_invalid');
   }
-  if ((manifest.level === 0 || themeRuntime) && manifest.settingsSchema !== undefined) throw fail('manifest_settings_schema_invalid');
   if (!Array.isArray(manifest.calls) || new Set(manifest.calls).size !== manifest.calls.length
     || manifest.calls.some(name => typeof name !== 'string' || !level.calls.includes(name))) throw fail('manifest_calls_invalid');
   const allowedData = level.dataAccess || [];
@@ -223,6 +236,24 @@ function validateManifestShape(manifest) {
     || manifest.executionTimeoutMs < registry.limits.minExecutionTimeoutMs || manifest.executionTimeoutMs > registry.limits.maxExecutionTimeoutMs)) {
     throw fail('manifest_timeout_invalid');
   }
+  return manifest;
+}
+
+function validateThemeManifestShape(manifest) {
+  if (!isObject(manifest)) throw fail('manifest_must_be_object');
+  const policy = registry.manifest;
+  const theme = registry.themes;
+  const required = ['format', 'kind', 'id', 'name', 'author', 'version', 'minAppVersion', 'description', 'entry', 'runtime'];
+  const forbidden = ['level', 'provides', 'calls', 'dataAccess', 'settingsSchema', 'agentTools', 'executionTimeoutMs', 'compat'];
+  if (Object.keys(manifest).some(key => !policy.allowed.includes(key))) throw fail('manifest_unknown_field');
+  if (required.some(key => !own(manifest, key))) throw fail('manifest_missing_field');
+  if (forbidden.some(key => own(manifest, key))) throw fail('manifest_theme_field_invalid');
+  if (manifest.format !== registry.format || manifest.kind !== 'theme'
+    || manifest.runtime !== theme.runtime || manifest.entry !== theme.entry) {
+    throw fail('manifest_theme_format_invalid');
+  }
+  validateCommonMetadata(manifest, policy);
+  if (compareVersion(manifest.minAppVersion, theme.minAppVersion) < 0) throw fail('manifest_theme_version_invalid');
   return manifest;
 }
 
@@ -339,16 +370,19 @@ function validateManifest(raw, { appVersion, appEpoch = 1, entryBytes } = {}) {
     .find(item => item.runtime === manifest.runtime && item.entry === manifest.entry);
   if (entryBytes !== undefined && (!Buffer.isBuffer(entryBytes) || entryBytes.length === 0
     || entryBytes.length > (variant?.maxEntryBytes ?? level.maxEntryBytes))) throw fail('entry_size_invalid');
-  const epoch = manifest.appEpoch ?? 1;
-  const app = appVersion || require('../../package.json').version;
-  if (manifest.appCompatibility) {
-    if (!manifest.appCompatibility.some(range => range.appEpoch === appEpoch
-      && compareVersion(app, range.minAppVersion) >= 0
-      && (range.maxAppVersion === undefined || compareVersion(app, range.maxAppVersion) <= 0))) throw fail('app_version_incompatible');
-  } else if (epoch !== appEpoch || compareVersion(app, manifest.minAppVersion) < 0
-    || manifest.maxAppVersion !== undefined && compareVersion(app, manifest.maxAppVersion) > 0) throw fail('app_version_incompatible');
+  validateAppVersion(manifest, { appVersion, appEpoch });
   return manifest;
 }
 
-module.exports = { registry, parseStrict, validateManifest, validateProviderInterval, validateAgentToolManifest, validateSettings,
+function validateThemeManifest(raw, { appVersion, appEpoch = 1, entryBytes } = {}) {
+  if (!Buffer.isBuffer(raw) || raw.length > registry.limits.maxManifestBytes) throw fail('manifest_size_invalid');
+  const manifest = validateThemeManifestShape(parseStrict(raw));
+  const theme = registry.themes;
+  if (entryBytes !== undefined && (!Buffer.isBuffer(entryBytes) || entryBytes.length === 0
+    || entryBytes.length > theme.maxEntryBytes)) throw fail('entry_size_invalid');
+  validateAppVersion(manifest, { appVersion, appEpoch });
+  return manifest;
+}
+
+module.exports = { registry, parseStrict, validateManifest, validateThemeManifest, validateProviderInterval, validateAgentToolManifest, validateSettings,
   validateSettingsSchema, validateSchemaValue, compareVersion, annotationError, CHAT_DATA_PROVIDERS, declaresChatData };

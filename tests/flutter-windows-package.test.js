@@ -20,6 +20,7 @@ const voiceWorkerPython = read('bridge/voice_worker.py');
 const voiceReplyPython = read('bridge/voice_reply.py');
 const coverAudioPython = read('bridge/cover_audio.py');
 const releaseScript = read('scripts/build-release.ps1');
+const buildWorkflow = read('.github/workflows/build.yml');
 
 function section(text, name) {
   const start = text.search(new RegExp(`^\\[${name}\\]\\r?$`, 'm'));
@@ -104,6 +105,18 @@ test('installer CI builds and signs the Flutter executable before Inno', () => {
     assert.ok(workflow.includes(required), `CI does not verify ${required}`);
   }
   assert.doesNotMatch(workflow, /dotnet publish launcher\/WhaleLauncher\.csproj/);
+});
+
+test('manual Windows build archives the Flutter runner Release bundle', () => {
+  assert.match(buildWorkflow, /FLUTTER_VERSION/);
+  assert.match(buildWorkflow, /setup-windows-ci\.ps1 -Version \$env:FLUTTER_VERSION/);
+  assert.match(buildWorkflow, /build-windows\.ps1[\s\S]{0,200}-Version \$env:version[\s\S]{0,100}-Flutter \$env:FLUTTER_BIN/);
+  const upload = buildWorkflow.slice(buildWorkflow.indexOf('uses: actions/upload-artifact@v4'));
+  assert.ok(upload.includes('launcher_flutter/build/windows/x64/runner/Release'),
+    'CI must upload the complete Flutter runner Release directory');
+  assert.doesNotMatch(buildWorkflow, /actions\/setup-dotnet@v4/);
+  assert.doesNotMatch(buildWorkflow, /dotnet publish/);
+  assert.doesNotMatch(buildWorkflow, /launcher[\\/]WhaleLauncher\.csproj/);
 });
 
 test('Windows build script injects the release version and validates the bundle', () => {

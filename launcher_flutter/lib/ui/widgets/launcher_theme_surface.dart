@@ -2,12 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
+
 import 'package:flutter_eval/flutter_eval.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
+import '../../data/theme/launcher_theme_html.dart';
 import 'launcher_widgets.dart';
 
 class LauncherThemeSurfaceHost extends StatelessWidget {
@@ -98,11 +101,21 @@ class _HtmlSurface extends StatefulWidget {
 
 class _HtmlSurfaceState extends State<_HtmlSurface> {
   String? _script;
+  late final String _html;
   String? _error;
 
   @override
   void initState() {
     super.initState();
+    try {
+      _html = secureLauncherThemeHtml(
+        File(widget.theme.absolutePath(widget.surface.entry))
+            .readAsStringSync(),
+      );
+    } catch (error) {
+      _error = '$error';
+      _html = '';
+    }
     if (widget.surface.script.isNotEmpty) {
       try {
         _script = File(widget.theme.absolutePath(widget.surface.script))
@@ -113,17 +126,40 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
     }
   }
 
+  bool _allowsUri(Uri? uri) {
+    if (uri == null || uri.scheme == 'data') return true;
+    if (uri.scheme != 'file') return false;
+    try {
+      final root =
+          p.normalize(Directory(widget.theme.installDirectory).absolute.path);
+      final candidate = p.normalize(File(uri.toFilePath()).absolute.path);
+      final normalizedRoot = Platform.isWindows ? root.toLowerCase() : root;
+      final normalizedCandidate =
+          Platform.isWindows ? candidate.toLowerCase() : candidate;
+      return normalizedCandidate
+          .startsWith('$normalizedRoot${Platform.pathSeparator}');
+    } on FormatException {
+      return false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_error != null) {
       return LauncherCard(child: SelectableText('主题脚本读取失败：$_error'));
     }
     return InAppWebView(
-      initialFile: widget.theme.absolutePath(widget.surface.entry),
+      initialData: InAppWebViewInitialData(
+        data: _html,
+        baseUrl: WebUri(Uri.directory(
+          p.normalize(Directory(widget.theme.installDirectory).absolute.path),
+          windows: Platform.isWindows,
+        ).toString()),
+      ),
       initialSettings: InAppWebViewSettings(
         javaScriptEnabled: true,
         allowFileAccess: true,
-        allowFileAccessFromFileURLs: true,
+        allowFileAccessFromFileURLs: false,
         allowUniversalAccessFromFileURLs: false,
         cacheEnabled: false,
         incognito: true,
@@ -131,10 +167,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         useShouldInterceptRequest: true,
       ),
       shouldInterceptRequest: (controller, request) async {
-        final scheme = request.url.scheme.toLowerCase();
-        if (scheme == 'file' || scheme == 'data' || scheme == 'about') {
-          return null;
-        }
+        if (_allowsUri(request.url)) return null;
         return WebResourceResponse(
           data: Uint8List(0),
           contentType: 'text/plain',
@@ -142,6 +175,12 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
           reasonPhrase: 'Blocked by launcher',
           headers: const <String, String>{'content-type': 'text/plain'},
         );
+      },
+      shouldOverrideUrlLoading: (controller, action) async {
+        final uri = action.request.url;
+        return uri?.scheme == 'file' && _allowsUri(uri)
+            ? NavigationActionPolicy.ALLOW
+            : NavigationActionPolicy.CANCEL;
       },
       onLoadStop: (controller, url) async {
         final script = _script;

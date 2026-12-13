@@ -15,6 +15,8 @@ import 'package:whale_launcher/ui/pages/diagnostics_page.dart';
 import 'package:whale_launcher/ui/pages/reminders_page.dart';
 import 'package:whale_launcher/ui/pages/settings_page.dart';
 import 'package:whale_launcher/ui/pages/bridge_page.dart';
+import 'package:whale_launcher/data/api/launcher_update.dart';
+import 'package:whale_launcher/ui/widgets/update_dialog.dart';
 import 'package:whale_launcher/ui/pages/stickers_page.dart';
 import 'package:whale_launcher/ui/pages/persona_page.dart';
 import 'package:whale_launcher/ui/pages/plugins_page.dart';
@@ -60,6 +62,79 @@ void main() {
         throwsA(isA<LauncherApiException>()));
     expect(writes, 1);
     invalid.close();
+  });
+
+  testWidgets('switching accounts survives a compatibility autosave',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 980);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var bound = 'a';
+    final patches = <Map<String, dynamic>>[];
+    final api = LauncherApi(client: MockClient((request) async {
+      final result = <String, dynamic>{'ok': true};
+      switch ('${request.method} ${request.url.path}') {
+        case 'GET /api/config':
+          result['config'] = {
+            'wechat': {'account': bound}
+          };
+        case 'GET /api/wechat/accounts':
+          result['accounts'] = [
+            for (final id in ['a', 'b'])
+              {'account': id, 'nick': 'User $id', 'active': bound == id}
+          ];
+        case 'POST /api/wechat/account':
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          bound = body['account'] as String;
+          result['wanted'] = bound;
+        case 'POST /api/config':
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final patch = body['patch'] as Map<String, dynamic>;
+          patches.add(patch);
+          bound = patch['wechat.account'] as String? ?? bound;
+        default:
+          fail('Unexpected request: ${request.url}');
+      }
+      return http.Response(jsonEncode(result), 200);
+    }));
+    final c = LauncherAppController(
+        platform: LauncherPlatform(Directory.systemTemp.path), api: api);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(themed(BridgePage(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('User b'));
+    await tester.pumpAndSettle();
+    expect(bound, 'b');
+    await tester.tap(find.text('账号与图片兼容'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('双开守卫'));
+    await tester.tap(find.text('双开守卫'));
+    await tester.pumpAndSettle();
+    expect(patches.single['wechat.accountGuard'], true);
+    expect(patches.single.containsKey('wechat.account'), false);
+    expect(bound, 'b');
+  });
+
+  testWidgets('update dialog hides the full notes until expanded',
+      (tester) async {
+    final c = LauncherAppController(
+        platform: LauncherPlatform(Directory.systemTemp.path),
+        initialVersion: '4.4.0');
+    addTearDown(c.dispose);
+    await tester.pumpWidget(themed(UpdateDialog(
+        controller: c,
+        request:
+            Future.value(const LauncherUpdate('4.4.1', 1, '简短说明', '完整说明')))));
+    await tester.pumpAndSettle();
+    expect(find.text('简短说明'), findsOneWidget);
+    expect(find.text('完整说明'), findsNothing);
+    await tester.tap(find.text('详细更新'));
+    await tester.pumpAndSettle();
+    expect(find.text('完整说明'), findsOneWidget);
+    await tester.tap(find.text('收起详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('完整说明'), findsNothing);
   });
 
   test('polling does not disable user operations', () async {
@@ -118,6 +193,28 @@ void main() {
     expect(saves, 2);
     await tester.pumpWidget(const SizedBox());
     field.dispose();
+  });
+
+  testWidgets('flushAll waits for pending autosave before a close',
+      (tester) async {
+    var saves = 0;
+    final key = GlobalKey<AutoSaveFormState>();
+    await tester.pumpWidget(themed(AutoSaveForm(
+      key: key,
+      save: () async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        saves++;
+      },
+      child: Builder(
+          builder: (context) => LauncherButton('修改', onPressed: () {
+                AutoSaveForm.of(context)?.changed();
+              })),
+    )));
+    await tester.tap(find.text('修改'));
+    expect(key.currentState!.hasPendingChanges, isTrue);
+    expect(await tester.runAsync(() => AutoSaveForm.flushAll()), isTrue);
+    expect(saves, 1);
+    expect(key.currentState!.hasPendingChanges, isFalse);
   });
 
   testWidgets(

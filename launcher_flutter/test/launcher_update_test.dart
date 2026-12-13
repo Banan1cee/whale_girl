@@ -1,9 +1,53 @@
+import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:whale_launcher/data/api/windows_update.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/api/launcher_update.dart';
 import 'package:whale_launcher/data/api/remote_feed.dart';
 
 void main() {
+  const release = LauncherUpdate('4.4.1', 1, '摘要');
+  const name = 'whale-girl-4.4.1-setup.exe';
+  final bytes = utf8.encode('fake installer');
+  final hash = sha256.convert(bytes).toString();
+
+  test('only verified bytes from a pinned version may be installed', () async {
+    final client = MockClient((request) async {
+      expect(request.url.path, contains('/download/windows-v4.4.1/'));
+      if (request.url.path.endsWith('SHA256SUMS.txt')) {
+        expect(request.url.host, 'github.com');
+        return http.Response('$hash  $name', 200);
+      }
+      if (request.url.host == 'github.com') {
+        return http.Response('corrupt', 200);
+      }
+      return http.Response.bytes(bytes, 200);
+    });
+    final setup = await WindowsUpdate(release, client).download((_) {});
+    addTearDown(() => setup.parent.delete(recursive: true));
+    expect(await setup.readAsBytes(), bytes);
+  });
+
+  test('mismatched, conflicting and missing checksums fail closed', () async {
+    expect(WindowsUpdate.checksum('$hash  other.exe', name), isNull);
+    final other = sha256.convert([0]).toString();
+    expect(WindowsUpdate.checksum('$hash  $name\n$other  $name', name), isNull);
+    final client = MockClient((req) async => http.Response(
+        req.url.path.endsWith('.txt') ? '$hash  $name' : 'broken', 200));
+    await expectLater(
+        WindowsUpdate(release, client).download((_) {}), throwsFormatException);
+  });
+
+  test('popup keeps summary and details separate', () {
+    final parsed = LauncherUpdate.parse(
+        '{"latest":"4.4.1","manifest_version":24,"release_notes":"摘要","release_details":"详细修复"}')!;
+    expect(parsed.notes, '摘要');
+    expect(parsed.details, '详细修复');
+    expect(parsed.manifestVersion, 24);
+  });
   test('first valid result wins even when another mirror never responds',
       () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -26,7 +70,7 @@ void main() {
             ['$base/bad'], LauncherUpdate.parse, const Duration(seconds: 1)),
         isNull);
   });
-  test('a fast but stale repository copy cannot mask a published update',
+  test('the highest manifest version wins regardless of response order',
       () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
@@ -34,9 +78,11 @@ void main() {
     server.listen((request) async {
       if (request.uri.path == '/release') {
         await Future<void>.delayed(const Duration(milliseconds: 90));
-        request.response.write('{"latest":"4.5.0","epoch":1}');
+        request.response
+            .write('{"latest":"4.2.2","manifest_version":22,"epoch":1}');
       } else if (request.uri.path == '/main') {
-        request.response.write('{"latest":"4.2.2","epoch":1}');
+        request.response
+            .write('{"latest":"4.5.0","manifest_version":24,"epoch":1}');
       } else {
         request.response.statusCode = 503;
       }
@@ -47,11 +93,13 @@ void main() {
     expect(current?.version, '4.5.0');
     final fallback =
         await LauncherUpdate.fetch(sources: ['$base/down', '$base/main']);
-    expect(fallback?.version, '4.2.2');
+    expect(fallback?.version, '4.5.0');
   });
   test('update track and selected target must match', () {
     expect(LauncherUpdate.parse('{"latest":"9.1","target":"4.2"}'), isNull);
     expect(LauncherUpdate.parse('{"latest":"4.5","channel":"dev"}'), isNull);
+    expect(LauncherUpdate.parse('{"latest":"4.5","manifest_version":"24"}'),
+        isNull);
     final value = LauncherUpdate.parse(
         '{"latest":"9.1","brand_latest":"4.2.1","epoch":2,"target":"4.2.1"}')!;
     expect(value.newerThan('4.4.0', 1), true);

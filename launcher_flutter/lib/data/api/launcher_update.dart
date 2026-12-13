@@ -4,10 +4,13 @@ import 'package:path/path.dart' as p;
 import 'remote_feed.dart';
 
 class LauncherUpdate {
-  const LauncherUpdate(this.version, this.epoch, this.notes);
+  const LauncherUpdate(this.version, this.epoch, this.notes,
+      [this.details = '', this.manifestVersion = 0]);
+  final String details;
   final String version;
   final int epoch;
   final String notes;
+  final int manifestVersion;
   static const releases = 'https://github.com/whalegirl12/whale_girl/releases';
   static const _sources = [
     '$releases/latest/download/release-manifest.json',
@@ -20,15 +23,22 @@ class LauncherUpdate {
     if (data is! Map || (data['channel'] ?? 'stable') != 'stable') return null;
     final version = data['brand_latest'] ?? data['latest'];
     final epoch = data['epoch'] ?? 0;
+    final manifestVersion = data['manifest_version'] ?? 0;
     if (version is! String ||
         !_version.hasMatch(version) ||
         (data['target'] ?? version) != version ||
         epoch is! int ||
-        epoch < 0) {
+        epoch < 0 ||
+        manifestVersion is! int ||
+        manifestVersion < 0) {
       return null;
     }
     return LauncherUpdate(
-        version, epoch, '${data['release_notes'] ?? ''}'.trim());
+        version,
+        epoch,
+        '${data['release_notes'] ?? ''}'.trim(),
+        '${data['release_details'] ?? ''}'.trim(),
+        manifestVersion);
   }
 
   bool newerThan(String current, int localEpoch) {
@@ -47,11 +57,20 @@ class LauncherUpdate {
   // main 上的副本可能落后于 Releases，不能按两个来源的响应速度判定最新版。
   static Future<LauncherUpdate?> fetch(
       {List<String> sources = _sources}) async {
+    if (sources.isEmpty) return null;
     final primary =
         firstValidFeed([sources.first], parse, const Duration(seconds: 4));
     final backup = firstValidFeed(
         sources.skip(1).toList(), parse, const Duration(seconds: 4));
-    return await primary ?? await backup;
+    final candidates = await Future.wait<LauncherUpdate?>([primary, backup]);
+    LauncherUpdate? best;
+    for (final candidate in candidates) {
+      if (candidate != null &&
+          (best == null || candidate.manifestVersion > best.manifestVersion)) {
+        best = candidate;
+      }
+    }
+    return best;
   }
 
   static Future<LauncherUpdate?>? _pending;
@@ -76,14 +95,13 @@ class LauncherUpdate {
     }
   }
 
-  static Future<String> check(String root, String current) async {
+  static Future<LauncherUpdate?> check(String root, String current) async {
     final (manifest, metadata) = await (
       _load(),
       File(p.join(root, 'package.json')).readAsString(),
     ).wait;
     if (manifest == null) throw const FormatException('无法读取更新清单');
     final epoch = jsonDecode(metadata)['updateEpoch'] as int? ?? 0;
-    if (!manifest.newerThan(current, epoch)) return '当前版本 $current，暂无可用更新。';
-    return '发现新版本 ${manifest.version}（当前 $current）\n\n${manifest.notes}\n\n请在发布页下载安装包，运行后可选择覆盖更新或更换目录。';
+    return manifest.newerThan(current, epoch) ? manifest : null;
   }
 }

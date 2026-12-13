@@ -513,14 +513,14 @@ try
     RejectBecause(() => PluginMarket.ReadPackage(Pack(WithCompat(baseline.TrimEnd(), "\"api3\""), "plugin.js", script)),
         manifestReason, "4 级 Node 插件不能声明 compat");
     var themeManifest = Encoding.UTF8.GetBytes("""
-        {"format":"whale-plugin/1","level":0,"id":"unified-tool","name":"主题","author":"测试","version":"1.0.0",
-         "minAppVersion":"4.3.0","description":"测试","runtime":"theme-data","entry":"theme.json","provides":{},"calls":[]}
+        {"format":"whale-plugin/1","kind":"theme","id":"unified-tool","name":"主题","author":"测试","version":"1.0.0",
+         "minAppVersion":"4.5.0","description":"测试","runtime":"theme-runtime","entry":"theme.json"}
         """);
     var themeBytes = Encoding.UTF8.GetBytes("""{"schema":1,"id":"unified-tool","colors":{"accent":"#6FD6C0"}}""");
     Check(PluginMarket.ReadPackage(Pack(themeManifest, "theme.json", themeBytes)).Info.IsTheme, "主题包基线");
     RejectBecause(() => PluginMarket.ReadPackage(Pack(
             WithCompat(Encoding.UTF8.GetString(themeManifest).TrimEnd(), "\"api3\""), "theme.json", themeBytes)),
-        manifestReason, "0 级主题不能声明 compat");
+        manifestReason, "主题不能声明 compat");
 
     // 安装一致性：市场目录与包内清单的 compat 不同必须被 SameListing 拦下，否则市场描述的运行方式与包不符。
     Check(PluginMarket.SameListing(compatInfo, PluginMarket.ReadPackage(compatZip).Info), "同源清单一致");

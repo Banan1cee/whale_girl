@@ -1,14 +1,18 @@
 import 'dart:io';
 import 'dart:ui';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
+import '../../data/theme/launcher_theme_html.dart';
 import '../../data/api/launcher_announcements.dart';
-import '../../data/api/launcher_update.dart';
+import '../widgets/update_dialog.dart';
 import '../widgets/launcher_links.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../pages/bridge_page.dart';
@@ -39,6 +43,12 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   void initState() {
     super.initState();
     windowManager.addListener(this);
+    if (Platform.isWindows &&
+        !Platform.environment.containsKey('FLUTTER_TEST')) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showUpdateDialog(context, controller, automatic: true);
+      });
+    }
   }
 
   @override
@@ -48,9 +58,15 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   }
 
   @override
-  void onWindowClose() {
+  void onWindowClose() async {
     if (_closing) return;
     _closing = true;
+    final saved = await AutoSaveForm.flushAll();
+    if (!saved) {
+      // 保存失败或超时时保留窗口，让用户能看到失败提示并重试。
+      _closing = false;
+      return;
+    }
     controller.shutdownForExit();
     exit(0);
   }
@@ -177,6 +193,25 @@ class LauncherThemeBackdrop extends StatelessWidget {
     final config = theme.config;
     final colors = theme.colors;
     final executable = executableTheme;
+    final htmlWallpaper = executable?.backgroundHtmlPath;
+    if (htmlWallpaper != null && File(htmlWallpaper).existsSync()) {
+      return Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          IgnorePointer(
+            child: Opacity(
+              opacity: executable!.package.backgroundOpacity,
+              child: _ThemeHtmlWallpaper(
+                theme: executable,
+                htmlPath: htmlWallpaper,
+                scriptPath: executable.backgroundScriptPath,
+              ),
+            ),
+          ),
+          ColoredBox(color: colors.backdropTint),
+        ],
+      );
+    }
     final path = executable?.backgroundPath ?? config.backdrop as String;
     final image = path.isNotEmpty && File(path).existsSync()
         ? (imageProviderForPath?.call(path) ??
@@ -223,6 +258,105 @@ class LauncherThemeBackdrop extends StatelessWidget {
       ],
     );
   }
+}
+
+class _ThemeHtmlWallpaper extends StatefulWidget {
+  const _ThemeHtmlWallpaper({
+    required this.theme,
+    required this.htmlPath,
+    required this.scriptPath,
+  });
+
+  final LauncherExecutableTheme theme;
+  final String htmlPath;
+  final String? scriptPath;
+
+  @override
+  State<_ThemeHtmlWallpaper> createState() => _ThemeHtmlWallpaperState();
+}
+
+class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
+  String? _script;
+  late final String _html;
+
+  @override
+  void initState() {
+    super.initState();
+    _html = secureLauncherThemeHtml(File(widget.htmlPath).readAsStringSync());
+    final path = widget.scriptPath;
+    if (path != null && File(path).existsSync()) {
+      _script = File(path).readAsStringSync();
+    }
+  }
+
+  bool _insideTheme(String path) {
+    final root =
+        p.normalize(Directory(widget.theme.installDirectory).absolute.path);
+    final candidate = p.normalize(File(path).absolute.path);
+    final normalizedRoot = Platform.isWindows ? root.toLowerCase() : root;
+    final normalizedCandidate =
+        Platform.isWindows ? candidate.toLowerCase() : candidate;
+    return normalizedCandidate
+        .startsWith('$normalizedRoot${Platform.pathSeparator}');
+  }
+
+  bool _allowsUri(Uri? uri) {
+    if (uri == null || uri.scheme == 'data') {
+      return true;
+    }
+    if (uri.scheme != 'file') return false;
+    try {
+      return _insideTheme(uri.toFilePath());
+    } on FormatException {
+      return false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => InAppWebView(
+        initialData: InAppWebViewInitialData(
+          data: _html,
+          baseUrl: WebUri(Uri.directory(
+            p.normalize(Directory(widget.theme.installDirectory).absolute.path),
+            windows: Platform.isWindows,
+          ).toString()),
+        ),
+        initialSettings: InAppWebViewSettings(
+          javaScriptEnabled: true,
+          javaScriptCanOpenWindowsAutomatically: false,
+          supportMultipleWindows: false,
+          allowFileAccess: true,
+          allowFileAccessFromFileURLs: false,
+          allowUniversalAccessFromFileURLs: false,
+          disableDefaultErrorPage: true,
+          cacheEnabled: false,
+          incognito: true,
+          transparentBackground: true,
+          useShouldInterceptRequest: true,
+        ),
+        shouldInterceptRequest: (controller, request) async {
+          if (_allowsUri(request.url)) return null;
+          return WebResourceResponse(
+            data: Uint8List(0),
+            contentType: 'text/plain',
+            statusCode: 403,
+            reasonPhrase: 'Blocked by launcher',
+            headers: const <String, String>{'content-type': 'text/plain'},
+          );
+        },
+        shouldOverrideUrlLoading: (controller, action) async {
+          final uri = action.request.url;
+          return uri?.scheme == 'file' && _allowsUri(uri)
+              ? NavigationActionPolicy.ALLOW
+              : NavigationActionPolicy.CANCEL;
+        },
+        onLoadStop: (controller, url) async {
+          final script = _script;
+          if (script != null && script.trim().isNotEmpty) {
+            await controller.evaluateJavascript(source: script);
+          }
+        },
+      );
 }
 
 class _TopBar extends StatelessWidget {
@@ -567,11 +701,7 @@ class _Sidebar extends StatelessWidget {
     void site() => openLauncherLink(context, 'https://wgirl.zyyc.cc/');
     void sponsor() =>
         openLauncherLink(context, 'https://afdian.com/a/Banan1ce');
-    void update() => showLauncherFeed(context,
-        title: '检查更新',
-        load: () => LauncherUpdate.check(
-            controller.platform.rootDirectory, controller.version),
-        releasePage: LauncherUpdate.releases);
+    void update() => showUpdateDialog(context, controller);
     final colors = LauncherTheme.of(context).colors;
     final width = compact
         ? LauncherTokens.compactSidebarWidth

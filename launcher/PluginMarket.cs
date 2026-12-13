@@ -46,7 +46,7 @@ namespace WhaleLauncher
         internal bool IsOfficial { get; init; }
         internal bool IsPersona => Api == 1 && Kind == "persona";
         internal bool IsUnified => Api == 5 && Kind == "plugin" && Level is >= 1 and <= 4;
-        internal bool IsTheme => Api == 5 && Kind == "theme" && Level == 0;
+        internal bool IsTheme => Api == 5 && Kind == "theme";
         internal bool RequiresFullAccess => IsUnified && Level == 4;
         internal bool RequiresChatAccess => IsUnified && Level == 3 && PluginMarket.DeclaresChatContent(Provides?.Keys);
         internal int EffectiveAppEpoch => AppEpoch == 0 ? 1 : AppEpoch;
@@ -125,7 +125,7 @@ namespace WhaleLauncher
             && ranges.All(range => range != null && range.AppEpoch is 1 or 2
                 && Version.TryParse(range.MinAppVersion, out var min)
                 && min >= (range.AppEpoch == 2 ? new Version(1, 0, 0)
-                    : info.IsTheme ? new Version(4, 3, 0)
+                    : info.IsTheme ? new Version(4, 5, 0)
                     : info.IsUnified ? new Version(4, 1, 2) : new Version(0, 0))
                 && (string.IsNullOrEmpty(range.MaxAppVersion)
                     || Version.TryParse(range.MaxAppVersion, out var max) && max >= min))
@@ -174,9 +174,11 @@ namespace WhaleLauncher
         private static int Limit(string key) => Registry.GetProperty("limits").GetProperty(key).GetInt32();
         private static string ProtocolFile(string key) => Registry.GetProperty("files").GetProperty(key).GetString();
         private static JsonElement LevelPolicy(int level) => Registry.GetProperty("levels").GetProperty(level.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        private static JsonElement ThemePolicy() => Registry.GetProperty("themes");
         internal static string LevelName(int level) => Registry.GetProperty("levelNames").TryGetProperty(
             level.ToString(System.Globalization.CultureInfo.InvariantCulture), out var name) ? name.GetString() : null;
-        private static string EntryFile(PluginInfo info) => Text(LevelPolicy(info.Level), "entry");
+        private static JsonElement ProtocolPolicy(PluginInfo info) => info.IsTheme ? ThemePolicy() : LevelPolicy(info.Level);
+        private static string EntryFile(PluginInfo info) => Text(ProtocolPolicy(info), "entry");
         private static bool Fields(JsonElement value, IEnumerable<string> allowed)
         {
             if (value.ValueKind != JsonValueKind.Object) return false;
@@ -335,8 +337,13 @@ namespace WhaleLauncher
             var failure = new InvalidDataException("统一插件清单无效，或声明了未开放的能力、作用域或调用");
             var manifestPolicy = Registry.GetProperty("manifest");
             if (!Fields(manifest, manifestPolicy.GetProperty("allowed").EnumerateArray().Select(item => item.GetString()))
-                || manifestPolicy.GetProperty("required").EnumerateArray().Any(field => !manifest.TryGetProperty(field.GetString(), out _))
-                || Text(manifest, "format") != Registry.GetProperty("format").GetString()
+                || Text(manifest, "format") != Registry.GetProperty("format").GetString()) throw failure;
+            if (manifest.TryGetProperty("kind", out _))
+            {
+                if (Text(manifest, "kind") != "theme") throw failure;
+                return ParseTheme(manifest, failure);
+            }
+            if (manifestPolicy.GetProperty("required").EnumerateArray().Any(field => !manifest.TryGetProperty(field.GetString(), out _))
                 || !manifest.TryGetProperty("level", out var levelValue) || levelValue.ValueKind != JsonValueKind.Number
                 || !levelValue.TryGetInt32(out var level) || level is < 0 or > 4
                 || Text(manifest, "runtime") != Text(LevelPolicy(level), "runtime")
@@ -456,6 +463,27 @@ namespace WhaleLauncher
                 AppEpoch: appEpoch, AppCompatibility: ranges,
                 Provides: provides, Calls: calls.ToArray(), SettingsSchema: schema, Level: level,
                 DataAccess: dataAccess.ToArray(), Compat: compat);
+            if (!Metadata(info)) throw failure;
+            return info;
+        }
+
+        private static PluginInfo ParseTheme(JsonElement manifest, InvalidDataException failure)
+        {
+            var policy = ThemePolicy();
+            var required = new[] { "format", "kind", "id", "name", "author", "version", "minAppVersion", "description", "entry", "runtime" };
+            var forbidden = new[] { "level", "provides", "calls", "dataAccess", "settingsSchema", "agentTools", "executionTimeoutMs", "compat", "appCompatibility" };
+            if (required.Any(field => !manifest.TryGetProperty(field, out _)) || forbidden.Any(field => manifest.TryGetProperty(field, out _))
+                || Text(manifest, "runtime") != Text(policy, "runtime")
+                || Text(manifest, "entry") != Text(policy, "entry")) throw failure;
+            var appEpoch = 0;
+            if (manifest.TryGetProperty("appEpoch", out var epoch) && (epoch.ValueKind != JsonValueKind.Number
+                || !epoch.TryGetInt32(out appEpoch) || appEpoch is not (1 or 2))) throw failure;
+            if (manifest.TryGetProperty("maxAppVersion", out var maximum) && maximum.ValueKind != JsonValueKind.String)
+                throw failure;
+            var info = new PluginInfo(Text(manifest, "id"), Text(manifest, "name"), Text(manifest, "author"),
+                Text(manifest, "version"), Text(manifest, "minAppVersion"), Text(manifest, "description"), null, 5,
+                Kind: "theme", MaxAppVersion: Text(manifest, "maxAppVersion"), AppEpoch: appEpoch, Level: 0,
+                Provides: new Dictionary<string, PluginProvider>(StringComparer.Ordinal), Calls: Array.Empty<string>());
             if (!Metadata(info)) throw failure;
             return info;
         }
@@ -670,7 +698,7 @@ namespace WhaleLauncher
                 var info = ParseUnified(json.RootElement);
                 var filename = EntryFile(info);
                 using var entry = (zip.GetEntry(filename) ?? throw new InvalidDataException($"该等级需要 {filename}")).Open();
-                var source = ReadLimited(entry, LevelPolicy(info.Level).GetProperty("maxEntryBytes").GetInt32());
+                var source = ReadLimited(entry, ProtocolPolicy(info).GetProperty("maxEntryBytes").GetInt32());
                 if (info.IsTheme)
                 {
                     if (ThemeValidator != null)

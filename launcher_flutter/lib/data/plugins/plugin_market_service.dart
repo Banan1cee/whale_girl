@@ -40,6 +40,23 @@ class PluginMarketException implements Exception {
   String toString() => message;
 }
 
+int _compareNumericVersions(String left, String right) {
+  List<int> parts(String value) => value
+      .split(RegExp(r'[-+]'))
+      .first
+      .split('.')
+      .map((part) => int.tryParse(part) ?? 0)
+      .toList(growable: false);
+  final a = parts(left);
+  final b = parts(right);
+  for (var index = 0; index < 3; index++) {
+    final av = index < a.length ? a[index] : 0;
+    final bv = index < b.length ? b[index] : 0;
+    if (av != bv) return av.compareTo(bv);
+  }
+  return 0;
+}
+
 class PluginManifest {
   const PluginManifest({
     required this.raw,
@@ -63,7 +80,7 @@ class PluginManifest {
   final String name;
   final String author;
   final String version;
-  final int level;
+  final int? level;
   final String entry;
   final String runtime;
   final Map<String, dynamic> provides;
@@ -83,18 +100,19 @@ class PluginManifest {
                 key.startsWith('model.') ||
                 key.startsWith('message.'),
           ));
-  bool get isTheme => level == 0 || (level == 1 && runtime == 'theme-runtime');
+  bool get isTheme => raw['kind'] == 'theme';
 
-  bool get isExecutableTheme => level == 1 && runtime == 'theme-runtime';
+  bool get isExecutableTheme => isTheme;
 
-  String get levelLabel => switch (level) {
-        0 => '纯数据主题',
-        1 => isExecutableTheme ? '可执行主题' : '受限 Wasm',
-        2 => '受限 Wasm 工具',
-        3 => '聊天 Wasm',
-        4 => 'Node 完整权限',
-        _ => '未知等级',
-      };
+  String get levelLabel => isTheme
+      ? '主题'
+      : switch (level) {
+          1 => '受限 Wasm',
+          2 => '受限 Wasm 工具',
+          3 => '聊天 Wasm',
+          4 => 'Node 完整权限',
+          _ => '未知等级',
+        };
 
   static PluginManifest parse(Object? value) {
     if (value is! Map) {
@@ -110,8 +128,9 @@ class PluginManifest {
     final runtime = _text(raw['runtime']);
     final minAppVersion = _text(raw['minAppVersion']);
     final description = _text(raw['description']);
+    final isTheme = raw['kind'] == 'theme';
     final levelValue = raw['level'];
-    final level = levelValue is num ? levelValue.toInt() : -1;
+    final int? level = isTheme ? null : (levelValue is int ? levelValue : -1);
     if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(id)) {
       throw const PluginMarketException('插件 ID 无效。');
     }
@@ -121,25 +140,29 @@ class PluginManifest {
     if (format != 'whale-plugin/1') {
       throw const PluginMarketException('插件格式必须为 whale-plugin/1。');
     }
-    if (level < 0 || level > 4) {
-      throw const PluginMarketException('插件等级无效。');
+    if (isTheme && raw.containsKey('level')) {
+      throw const PluginMarketException('主题清单不得包含插件等级。');
     }
-    final allowedRuntimeEntries = switch (level) {
-      0 => const <String, String>{
-          'theme-data': 'theme.json',
-        },
-      1 => const <String, String>{
-          'wasm-restricted': 'plugin.wasm',
-          'theme-runtime': 'theme.json',
-        },
-      2 || 3 => const <String, String>{
-          'wasm-restricted': 'plugin.wasm',
-        },
-      4 => const <String, String>{
-          'node-full': 'plugin.js',
-        },
-      _ => const <String, String>{},
-    };
+    if (!isTheme && raw.containsKey('kind')) {
+      throw const PluginMarketException('普通插件不得声明 kind。');
+    }
+    if (!isTheme && (level == null || level < 1 || level > 4)) {
+      throw const PluginMarketException('插件等级无效；主题请使用 kind=theme。');
+    }
+    final allowedRuntimeEntries = isTheme
+        ? const <String, String>{'theme-runtime': 'theme.json'}
+        : switch (level) {
+            1 => const <String, String>{
+                'wasm-restricted': 'plugin.wasm',
+              },
+            2 || 3 => const <String, String>{
+                'wasm-restricted': 'plugin.wasm',
+              },
+            4 => const <String, String>{
+                'node-full': 'plugin.js',
+              },
+            _ => const <String, String>{},
+          };
     if (allowedRuntimeEntries[runtime] != entry) {
       throw PluginMarketException(
         '等级 $level 的 runtime/entry 组合无效：$runtime / $entry。',
@@ -156,14 +179,29 @@ class PluginManifest {
             .hasMatch(minAppVersion)) {
       throw const PluginMarketException('minAppVersion 无效。');
     }
+    if (isTheme && _compareNumericVersions(minAppVersion, '4.5.0') < 0) {
+      throw const PluginMarketException('独立主题要求鲸鲸 4.5.0 或更新版本。');
+    }
     final provides = _stringMap(raw['provides'], 'provides');
     final calls = _stringList(raw['calls'], 'calls');
     final dataAccess =
         _stringList(raw['dataAccess'] ?? <Object?>[], 'dataAccess');
-    final executableTheme = level == 1 && runtime == 'theme-runtime';
-    if ((level == 0 || executableTheme) &&
-        (provides.isNotEmpty || calls.isNotEmpty)) {
-      throw const PluginMarketException('主题不能声明 provides 或 calls。');
+    if (isTheme &&
+        (!raw.containsKey('provides') ||
+            !raw.containsKey('calls') ||
+            provides.isNotEmpty ||
+            calls.isNotEmpty)) {
+      throw const PluginMarketException('主题必须声明空 provides 与 calls。');
+    }
+    if (isTheme &&
+        const <String>{
+          'dataAccess',
+          'settingsSchema',
+          'agentTools',
+          'compat',
+          'executionTimeoutMs',
+        }.any(raw.containsKey)) {
+      throw const PluginMarketException('主题不得声明插件权限或执行设置。');
     }
     if ((level == 1 || level == 2) && calls.isNotEmpty) {
       throw const PluginMarketException('1–2 级插件不能声明 calls。');
@@ -173,7 +211,7 @@ class PluginManifest {
         throw const PluginMarketException('1–2 级插件不能声明 dataAccess。');
       }
     }
-    if ((level == 0 || executableTheme) && raw.containsKey('settingsSchema')) {
+    if (isTheme && raw.containsKey('settingsSchema')) {
       throw const PluginMarketException('主题不能声明 settingsSchema。');
     }
     Map<String, dynamic>? settingsSchema;
@@ -289,7 +327,7 @@ class PluginCatalogEntry {
   String get name => manifest.name;
   String get author => manifest.author;
   String get version => manifest.version;
-  int get level => manifest.level;
+  int? get level => manifest.level;
 
   bool get isOfficial {
     for (final record in officialPluginRecords) {
@@ -974,13 +1012,13 @@ class PluginMarketService {
     if (entryFile == null) {
       throw PluginMarketException('插件包缺少入口 ${manifest.entry}。');
     }
-    final entryLimit = switch (manifest.level) {
-      0 => pluginThemeLimit,
-      1 => manifest.isExecutableTheme ? pluginThemeLimit : pluginWasmLimit,
-      2 || 3 => pluginWasmLimit,
-      4 => pluginNodeLimit,
-      _ => 0,
-    };
+    final entryLimit = manifest.isTheme
+        ? pluginThemeLimit
+        : switch (manifest.level) {
+            1 || 2 || 3 => pluginWasmLimit,
+            4 => pluginNodeLimit,
+            _ => 0,
+          };
     if (entryFile.size <= 0 || entryFile.size > entryLimit) {
       throw PluginMarketException(
         '${manifest.entry} 大小必须在 1 到 $entryLimit 字节之间。',
@@ -1029,6 +1067,22 @@ class PluginMarketService {
           if (background.size <= 0 ||
               background.size > LauncherExecutableTheme.maxBackgroundBytes) {
             throw PluginMarketException('主题背景图大小无效：${theme.backgroundImage}');
+          }
+        }
+        if (theme.backgroundHtml.isNotEmpty) {
+          expectedFiles.add(theme.backgroundHtml);
+          final wallpaper = files[theme.backgroundHtml]!;
+          if (wallpaper.size <= 0 ||
+              wallpaper.size > LauncherExecutableTheme.maxSurfaceBytes) {
+            throw PluginMarketException('HTML 壁纸大小无效：${theme.backgroundHtml}');
+          }
+        }
+        if (theme.backgroundScript.isNotEmpty) {
+          expectedFiles.add(theme.backgroundScript);
+          final script = files[theme.backgroundScript]!;
+          if (script.size <= 0 ||
+              script.size > LauncherExecutableTheme.maxSurfaceBytes) {
+            throw PluginMarketException('壁纸脚本大小无效：${theme.backgroundScript}');
           }
         }
       }
@@ -1287,7 +1341,7 @@ class PluginMarketService {
     final settings = await readSettings(id);
     final grant = <String, dynamic>{
       'enabled': true,
-      'level': manifest.level,
+      'level': manifest.level!,
       'fullAccess': manifest.requiresFullAccess,
       'nodeFullConfirmed': manifest.requiresFullAccess,
       'chatConfirmed': manifest.requiresChatAccess,
@@ -1495,7 +1549,8 @@ class PluginMarketService {
     }
   }
 
-  Future<Uint8List> _download(String url, int limit, {bool allowApi = false}) async {
+  Future<Uint8List> _download(String url, int limit,
+      {bool allowApi = false}) async {
     final parsed = Uri.tryParse(url);
     final candidates = (allowApi && parsed?.host == 'api.github.com'
             ? <String>[url]
@@ -1595,7 +1650,8 @@ class PluginMarketService {
         'cdn.jsdelivr.net',
         'gh-proxy.com',
         'ghfast.top',
-      }.contains(host) || (allowApi && host == 'api.github.com');
+      }.contains(host) ||
+      (allowApi && host == 'api.github.com');
 
   Future<void> _ensurePluginsRoot() async {
     if (_pluginsRootResolved) return;
