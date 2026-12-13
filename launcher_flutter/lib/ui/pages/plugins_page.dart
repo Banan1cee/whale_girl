@@ -1027,7 +1027,8 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Widget _searchField(LauncherColors colors) {
-    return TextField(
+    return LauncherInputHeight(
+        child: TextField(
       controller: _search,
       style: TextStyle(color: colors.text, fontSize: LauncherTokens.field),
       decoration: InputDecoration(
@@ -1045,7 +1046,7 @@ class _PluginsPageState extends State<PluginsPage> {
               ),
       ),
       onChanged: (_) => setState(() {}),
-    );
+    ));
   }
 
   Future<void> _managePersona(PersonaCatalogEntry entry) async {

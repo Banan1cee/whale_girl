@@ -178,14 +178,15 @@ class _PluginSettingsFormState extends State<PluginSettingsForm> {
                     : type == 'array'
                         ? jsonEncode(value)
                         : '$value'));
-        input = TextField(
+        final maxLines =
+            type == 'array' || {'multiline', 'ranges'}.contains(spec['format'])
+                ? 4
+                : 1;
+        final field = TextField(
             controller: controller,
             enabled: widget.enabled,
             obscureText: spec['format'] == 'secret',
-            maxLines: type == 'array' ||
-                    {'multiline', 'ranges'}.contains(spec['format'])
-                ? 4
-                : 1,
+            maxLines: maxLines,
             decoration: InputDecoration(
                 hintText: parent.containsKey(name) ? null : '未设置（修改后才写入）'),
             onChanged: (text) {
@@ -210,6 +211,7 @@ class _PluginSettingsFormState extends State<PluginSettingsForm> {
               }
               _update(parent, name, parsed);
             });
+        input = maxLines == 1 ? LauncherInputHeight(child: field) : field;
       }
       final slider =
           spec['enum'] == null ? PluginSliderSpec.fromSchema(spec) : null;

@@ -203,6 +203,13 @@ ThemeData buildLauncherTheme(
       isDense: true,
       contentPadding: EdgeInsets.symmetric(
           horizontal: 12, vertical: (tokens.inputHeight - 20) / 2),
+      prefixIconConstraints: BoxConstraints.tightFor(
+          width: tokens.inputHeight, height: tokens.inputHeight),
+      suffixIconConstraints: BoxConstraints(
+        minWidth: tokens.inputHeight,
+        minHeight: tokens.inputHeight,
+        maxHeight: tokens.inputHeight,
+      ),
       hintStyle: TextStyle(
           color: c.dim,
           fontSize: tokens.font('input', LauncherTokens.field, 'size'),

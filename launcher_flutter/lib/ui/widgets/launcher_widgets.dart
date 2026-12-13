@@ -532,6 +532,18 @@ class LauncherButton extends StatelessWidget {
   }
 }
 
+class LauncherInputHeight extends StatelessWidget {
+  const LauncherInputHeight({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: LauncherTheme.of(context).tokens.inputHeight,
+        child: child,
+      );
+}
+
 class LauncherField extends StatelessWidget {
   const LauncherField({
     super.key,
@@ -558,6 +570,27 @@ class LauncherField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = LauncherTheme.of(context).tokens;
+    final field = TextField(
+      controller: controller,
+      obscureText: obscure,
+      maxLines: obscure ? 1 : maxLines,
+      minLines: obscure ? 1 : minLines,
+      onChanged: (value) {
+        onChanged?.call(value);
+        AutoSaveForm.of(context)?.changed();
+      },
+      keyboardType: keyboardType,
+      style: TextStyle(
+        color: LauncherTheme.of(context).colors.text,
+        fontSize: tokens.font('input', LauncherTokens.field, 'size'),
+        fontWeight: tokens.fontWeight('input', 400),
+        height: tokens.font('input', 1, 'lineHeight'),
+        letterSpacing: tokens.font('input', 0, 'letterSpacing'),
+      ),
+      decoration: InputDecoration(hintText: hint, suffixIcon: suffix),
+    );
+    final isSingleLine = obscure || (maxLines == 1 && (minLines ?? 1) == 1);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -567,35 +600,11 @@ class LauncherField extends StatelessWidget {
           const SizedBox(height: 7),
         ],
         Focus(
-            onFocusChange: (focused) {
-              if (!focused) AutoSaveForm.of(context)?.flush();
-            },
-            child: TextField(
-              controller: controller,
-              obscureText: obscure,
-              maxLines: obscure ? 1 : maxLines,
-              minLines: obscure ? 1 : minLines,
-              onChanged: (value) {
-                onChanged?.call(value);
-                AutoSaveForm.of(context)?.changed();
-              },
-              keyboardType: keyboardType,
-              style: TextStyle(
-                color: LauncherTheme.of(context).colors.text,
-                fontSize: LauncherTheme.of(context)
-                    .tokens
-                    .font('input', LauncherTokens.field, 'size'),
-                fontWeight:
-                    LauncherTheme.of(context).tokens.fontWeight('input', 400),
-                height: LauncherTheme.of(context)
-                    .tokens
-                    .font('input', 1, 'lineHeight'),
-                letterSpacing: LauncherTheme.of(context)
-                    .tokens
-                    .font('input', 0, 'letterSpacing'),
-              ),
-              decoration: InputDecoration(hintText: hint, suffixIcon: suffix),
-            )),
+          onFocusChange: (focused) {
+            if (!focused) AutoSaveForm.of(context)?.flush();
+          },
+          child: isSingleLine ? LauncherInputHeight(child: field) : field,
+        ),
       ],
     );
   }
@@ -1313,9 +1322,10 @@ class _AppPromptDialogState extends State<_AppPromptDialog> {
             kind: LauncherButtonKind.primary,
             onPressed: () => Navigator.pop(context, _editor.text.trim())),
       ],
-      child: TextField(
-          controller: _editor,
-          autofocus: true,
-          maxLength: widget.maxLength,
-          decoration: InputDecoration(labelText: widget.label)));
+      child: LauncherInputHeight(
+          child: TextField(
+              controller: _editor,
+              autofocus: true,
+              maxLength: widget.maxLength,
+              decoration: InputDecoration(labelText: widget.label))));
 }
