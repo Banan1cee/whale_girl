@@ -1,21 +1,19 @@
 {
-  "latest": "4.2.2",
-  "released_at": "2026-12-02T06:51:55Z",
+  "latest": "4.3.1",
+  "released_at": "2026-12-08T13:55:19Z",
   "force_after_hours": 12,
-  "force": true,
-  "force_from": "4.1.6",
-  "force_versions": [
-    "4.1.6"
-  ],
+  "force": false,
+  "force_from": null,
+  "force_versions": [],
   "kill_below": null,
-  "message": "鲸鲸 4.2.2 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
-  "manifest_version": 22,
+  "message": "鲸鲸 4.3.1 已发布。旧版用户可从新仓库手动覆盖安装一次。",
+  "manifest_version": 24,
   "channel": "stable",
   "update_warning": "桥接正常且不需要新版插件能力的用户可跳过；桥接异常或需要新版插件接口的用户可更新。",
   "update_warning_version": "4.1.2",
   "epoch": 1,
-  "brand_latest": "4.2.2",
-  "target": "4.2.2",
-  "release_notes": "- 微信图片优先读缓存\n- 看图失败提示更准确\n- 修复公众号正文读取\n- 修正微信权限诊断\n- 可选清理文字草稿",
-  "release_details": "### 修复 · 微信图片识别\n\n- 默认用 WeChat Auto 读取本地图片缓存，优先取原图或清晰缓存。只有主动开启窗口截图并且缓存不可用时，才会尝试打开微信预览。\n- 区分取图失败和视觉模型未返回正文。DeepSeek 官方看图请求关闭思考。\n- 缓存只返回纯白画面时，改试同一条消息的其他缓存档。实验档仍可用微信窗口截图兜底，全部取图失败时提示原因。\n\n### 改进 · 微信桥接\n\n- 诊断页按实际微信与桥接权限显示兼容、受限或待确认。管理员启动器会提示手机控制台需用普通权限运行。\n- 可选在自动发送普通文字前清空目标会话的纯文字草稿。默认关闭，开启会丢弃手打文字。\n\n### 修复 · 微信公众号分享卡片\n\n- 还原卡片链接的查询参数，提取包含嵌套结构的公众号正文，并为公众号页面使用单独的大小上限。"
+  "brand_latest": "4.3.1",
+  "target": "4.3.1",
+  "release_notes": "- 更新改用新仓库\r\n- 官网下载链接恢复",
+  "release_details": "### 修复\r\n\r\n- 启动器从新仓库检查更新，安装包下载支持 Windows 发布标签和历史标签，继续校验 SHA-256。\r\n- 官网读取新仓库的发行记录和下载文件，保留原有教程及插件目录入口。\r\n- 官网和启动器的教程、公告入口统一切换到 `wgirl.zyyc.cc`。\r\n- 安装包工作流能用 Windows 发布标签解析启动器的版本号。"
 }

@@ -56,9 +56,31 @@ test('local keeps every C# project while CI uses the ordered required tasks', ()
   assert.ok(legacyWasm);
   assert.ok(legacyWasm.commands.some((command) =>
     command.includes('tests/legacy-wasm-mapper/Checks.csproj')), 'legacy mapper project must be executed');
+  const taskById = (id) => plan.tasks.find((task) => task.id === id);
+  assert.deepEqual(taskById('flutter-analyze'), {
+    id: 'flutter-analyze',
+    cwd: 'launcher_flutter',
+    commands: [['{flutter}', 'pub', 'get'], ['{flutter}', 'analyze', '--no-pub']],
+  });
+  assert.deepEqual(taskById('flutter-test'), {
+    id: 'flutter-test',
+    cwd: 'launcher_flutter',
+    commands: [['{flutter}', 'test', '--no-pub']],
+  });
+  assert.deepEqual(taskById('launcher-build'), {
+    id: 'launcher-build',
+    cwd: 'launcher_flutter',
+    commands: [[
+      '{flutter}', 'build', 'bundle', '--no-pub', '--target-platform', 'windows-x64'
+    ]],
+  });
   assert.ok(plan.tasks.some((t) => t.id === 'actionlint'));
   assert.ok(plan.tasks.findIndex((t) => t.id === 'python-dependencies') < plan.tasks.findIndex((t) => t.id === 'node-tests'));
   assert.ok(plan.tasks.findIndex((t) => t.id === 'privacy') < plan.tasks.findIndex((t) => t.id === 'launcher-build'));
+  assert.ok(plan.tasks.findIndex((t) => t.id === 'flutter-analyze') <
+    plan.tasks.findIndex((t) => t.id === 'flutter-test'));
+  assert.ok(plan.tasks.findIndex((t) => t.id === 'flutter-test') <
+    plan.tasks.findIndex((t) => t.id === 'launcher-build'));
   assert.match(workflow, /name: 测试 \/ 分层 \/ 编译/);
   assert.match(workflow, /needs: \[checks\]/);
   assert.match(workflow, /if: always\(\)/);
@@ -68,6 +90,47 @@ test('local keeps every C# project while CI uses the ordered required tasks', ()
     const step = workflow.slice(workflow.lastIndexOf('      - name:', offset), offset);
     assert.match(step, /if: always\(\)/, `${task.id} must run after a preceding failure`);
   }
+});
+
+test('shared runner validates cwd, resolves Flutter from the option or environment, and spawns there', () => {
+  const { loadPlan, runTasks, validatePlan } = require(runner);
+  const fullPlan = loadPlan(ROOT);
+  assert.deepEqual(validatePlan(fullPlan, ROOT), []);
+  const invalid = JSON.parse(JSON.stringify(fullPlan));
+  invalid.tasks.find((task) => task.id === 'flutter-test').cwd = '../outside';
+  assert.ok(validatePlan(invalid, ROOT).includes('invalid cwd for flutter-test'));
+
+  const plan = { schemaVersion: 1, tasks: [{
+    id: 'flutter-test',
+    cwd: 'launcher_flutter',
+    commands: [['{flutter}', 'test', '--no-pub']],
+  }] };
+
+  const calls = [];
+  const spawn = (file, args, options) => {
+    calls.push({ file, args, options });
+    return { status: 0 };
+  };
+  const expectedCwd = path.join(ROOT, 'launcher_flutter');
+  const fromOption = runTasks(plan, { root: ROOT, flutter: 'C:\\sdk\\flutter\\bin\\flutter.bat',
+    env: { FLUTTER_BIN: 'C:\\ignored\\flutter.bat' }, spawn });
+  assert.equal(fromOption.exitCode, 0);
+  assert.deepEqual(Array.from(calls[0].args), [
+    '/d', '/s', '/c',
+    '""C:\\sdk\\flutter\\bin\\flutter.bat" "test" "--no-pub""'
+  ]);
+  assert.equal(calls[0].file, process.env.ComSpec || 'cmd.exe');
+  assert.equal(calls[0].options.cwd, expectedCwd);
+  assert.equal(calls[0].options.windowsVerbatimArguments, true);
+  assert.equal(calls[0].options.env.FLUTTER_BIN, 'C:\\sdk\\flutter\\bin\\flutter.bat');
+
+  calls.length = 0;
+  const fromEnvironment = runTasks(plan, { root: ROOT,
+    env: { FLUTTER_BIN: 'C:\\env\\flutter\\bin\\flutter.bat' }, spawn });
+  assert.equal(fromEnvironment.exitCode, 0);
+  assert.equal(calls[0].file, process.env.ComSpec || 'cmd.exe');
+  assert.match(calls[0].args[3], /C:\\env\\flutter\\bin\\flutter\.bat/);
+  assert.equal(calls[0].options.cwd, expectedCwd);
 });
 
 test('missing commands, unsupported hosts and unrequested task IDs fail visibly', () => {

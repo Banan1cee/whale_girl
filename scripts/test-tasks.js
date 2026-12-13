@@ -30,6 +30,14 @@ function validatePlan(plan, root = ROOT) {
       !Array.isArray(command) || !command.length || command.some((part) => typeof part !== 'string' || !part))) {
       errors.push(`invalid commands for ${task.id}`);
     }
+    if ('cwd' in task) {
+      const cwd = typeof task.cwd === 'string' ? path.resolve(root, task.cwd) : '';
+      const relative = cwd && path.relative(root, cwd);
+      if (!cwd || relative.startsWith('..') || path.isAbsolute(relative) || !fs.existsSync(cwd) ||
+        !fs.statSync(cwd).isDirectory()) {
+        errors.push(`invalid cwd for ${task.id}`);
+      }
+    }
     for (const project of [...(task.projects || []), ...(task.buildProjects || [])]) {
       if (!/^tests\/.+\.csproj$/.test(project) || !fs.existsSync(path.join(root, project))) errors.push(`missing project ${project}`);
       listed.add(project);
@@ -86,10 +94,21 @@ function validatePlan(plan, root = ROOT) {
 }
 
 function runTasks(plan, { ids, root = ROOT, platform = process.platform, env = process.env,
-  python = env.PYTHON || 'python', actionlint = env.ACTIONLINT_PATH || 'actionlint', spawn = spawnSync } = {}) {
+  python = env.PYTHON || 'python', actionlint = env.ACTIONLINT_PATH || 'actionlint',
+  flutter = env.FLUTTER_BIN || 'flutter', spawn = spawnSync } = {}) {
   if (ids && ids.some((id) => !plan.tasks.some((task) => task.id === id))) throw new Error('unknown test task ID');
-  const replacements = { node: process.execPath, python, actionlint, powershell: 'powershell' };
-  const expand = (text) => text.replace(/\{(node|python|actionlint|powershell)\}/g, (_, name) => replacements[name]);
+  const replacements = { node: process.execPath, python, actionlint, flutter, powershell: 'powershell' };
+  const expand = (text) => text.replace(/\{(node|python|actionlint|flutter|powershell)\}/g, (_, name) => replacements[name]);
+  const invocation = (file, args) => {
+    if (platform !== 'win32' || !/\.(?:bat|cmd)$/i.test(file)) return { file, args };
+    const quote = (value) => `"${value.replaceAll('"', '""')}"`;
+    const line = [file, ...args].map(quote).join(' ');
+    return {
+      file: env.ComSpec || process.env.ComSpec || 'cmd.exe',
+      args: ['/d', '/s', '/c', `"${line}"`],
+      windowsVerbatimArguments: true,
+    };
+  };
   const tasks = [];
   for (const task of plan.tasks.filter((task) => !ids || ids.includes(task.id))) {
     const row = { id: task.id, status: 'checked', caseExecution: 'not_observed', commands: [] };
@@ -101,11 +120,13 @@ function runTasks(plan, { ids, root = ROOT, platform = process.platform, env = p
     }
     for (const command of task.commands) {
       const [file, ...args] = command.map(expand);
+      const resolved = invocation(file, args);
+      const cwd = task.cwd ? path.resolve(root, task.cwd) : root;
       let result;
-      try { result = spawn(file, args, { cwd: root, env: { ...env, PYTHON: python, PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }, stdio: 'inherit' }); }
+      try { result = spawn(resolved.file, resolved.args, { cwd, env: { ...env, PYTHON: python, FLUTTER_BIN: flutter, PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }, stdio: 'inherit', windowsVerbatimArguments: resolved.windowsVerbatimArguments }); }
       catch (error) { result = { error }; }
       const exitCode = Number.isInteger(result.status) ? result.status : 1;
-      const receipt = { command: [file, ...args], exitCode };
+      const receipt = { command: [resolved.file, ...resolved.args], exitCode };
       if (result.error) receipt.errorCode = result.error.code || 'SPAWN_ERROR';
       if (result.signal) receipt.signal = result.signal;
       row.commands.push(receipt);
@@ -116,19 +137,20 @@ function runTasks(plan, { ids, root = ROOT, platform = process.platform, env = p
 }
 
 function main(argv) {
-  let report, python, actionlint, check = false, list = false;
+  let report, python, actionlint, flutter, check = false, list = false;
   const ids = [];
   for (let i = 0; i < argv.length; i++) {
     const option = argv[i];
     if (option === '--check') check = true;
     else if (option === '--list') list = true;
-    else if (['--task', '--report', '--python', '--actionlint'].includes(option)) {
+    else if (['--task', '--report', '--python', '--actionlint', '--flutter'].includes(option)) {
       if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`missing value for ${option}`);
       const value = argv[++i];
       if (option === '--task') ids.push(value);
       else if (option === '--report') report = value;
       else if (option === '--python') python = value;
-      else actionlint = value;
+      else if (option === '--actionlint') actionlint = value;
+      else flutter = value;
     } else throw new Error(`unknown option ${option}`);
   }
   const plan = loadPlan();
@@ -137,7 +159,7 @@ function main(argv) {
   if (JSON.stringify(ciIds) !== JSON.stringify(ciPlanTaskIds(plan))) errors.push('CI task IDs/order differ from the shared manifest');
   if (errors.length) throw new Error(errors.join('\n'));
   if (check || list) { console.log(JSON.stringify(list ? plan : { status: 'checked', tasks: plan.tasks.map((task) => task.id) }, null, 2)); return 0; }
-  const result = runTasks(plan, { ids: ids.length ? ids : undefined, python, actionlint });
+  const result = runTasks(plan, { ids: ids.length ? ids : undefined, python, actionlint, flutter });
   if (report) {
     const filename = path.resolve(ROOT, report);
     fs.mkdirSync(path.dirname(filename), { recursive: true });

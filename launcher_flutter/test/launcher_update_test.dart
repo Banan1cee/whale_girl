@@ -43,9 +43,10 @@ void main() {
 
   test('popup keeps summary and details separate', () {
     final parsed = LauncherUpdate.parse(
-        '{"latest":"4.4.1","release_notes":"摘要","release_details":"详细修复"}')!;
+        '{"latest":"4.4.1","manifest_version":24,"release_notes":"摘要","release_details":"详细修复"}')!;
     expect(parsed.notes, '摘要');
     expect(parsed.details, '详细修复');
+    expect(parsed.manifestVersion, 24);
   });
   test('first valid result wins even when another mirror never responds',
       () async {
@@ -69,7 +70,7 @@ void main() {
             ['$base/bad'], LauncherUpdate.parse, const Duration(seconds: 1)),
         isNull);
   });
-  test('a fast but stale repository copy cannot mask a published update',
+  test('the highest manifest version wins regardless of response order',
       () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
@@ -77,9 +78,11 @@ void main() {
     server.listen((request) async {
       if (request.uri.path == '/release') {
         await Future<void>.delayed(const Duration(milliseconds: 90));
-        request.response.write('{"latest":"4.5.0","epoch":1}');
+        request.response
+            .write('{"latest":"4.2.2","manifest_version":22,"epoch":1}');
       } else if (request.uri.path == '/main') {
-        request.response.write('{"latest":"4.2.2","epoch":1}');
+        request.response
+            .write('{"latest":"4.5.0","manifest_version":24,"epoch":1}');
       } else {
         request.response.statusCode = 503;
       }
@@ -90,11 +93,13 @@ void main() {
     expect(current?.version, '4.5.0');
     final fallback =
         await LauncherUpdate.fetch(sources: ['$base/down', '$base/main']);
-    expect(fallback?.version, '4.2.2');
+    expect(fallback?.version, '4.5.0');
   });
   test('update track and selected target must match', () {
     expect(LauncherUpdate.parse('{"latest":"9.1","target":"4.2"}'), isNull);
     expect(LauncherUpdate.parse('{"latest":"4.5","channel":"dev"}'), isNull);
+    expect(LauncherUpdate.parse('{"latest":"4.5","manifest_version":"24"}'),
+        isNull);
     final value = LauncherUpdate.parse(
         '{"latest":"9.1","brand_latest":"4.2.1","epoch":2,"target":"4.2.1"}')!;
     expect(value.newerThan('4.4.0', 1), true);

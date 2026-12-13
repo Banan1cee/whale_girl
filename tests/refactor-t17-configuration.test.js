@@ -107,7 +107,8 @@ function wiringErrors({ workflow, metadata, plan, projectText, testSource }) {
     const probe = sdkChecks[0].text.match(/-match\s+'([^']+)'/);
     if (!probe || probe[1] !== '^10\\.0\\.') errors.push('the SDK probe must detect the .NET 10 version line');
   }
-  if (dotnetSetup.length !== 1 || !dotnetSetup[0].text.includes("if: matrix.suite != 'python' && steps.sdk.outputs.has10 != 'true'")
+  if (dotnetSetup.length !== 1 || !dotnetSetup[0].text.includes(
+    "if: (matrix.suite == 'node' || matrix.suite == 'legacy') && steps.sdk.outputs.has10 != 'true'")
       || !dotnetSetup[0].text.includes("dotnet-version: '10.0.x'"))
     errors.push('conditional .NET 10 SDK installation step is missing or duplicated');
   if (nodeSteps.length !== 1) errors.push('the shared node-tests CI task must be invoked exactly once');
