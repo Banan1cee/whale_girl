@@ -20,7 +20,8 @@ class _BridgePageState extends State<BridgePage> {
   String _sendMethod = '自动：后台优先，失败回前台';
   bool _guard = false;
   String _imageMode = '本地清晰取图（默认）';
-  final _account = TextEditingController();
+  bool _switchingAccount = false;
+  String _boundAccount = '';
   bool _configLoaded = false;
   final _replyChance = TextEditingController();
   final _backChance = TextEditingController();
@@ -51,7 +52,6 @@ class _BridgePageState extends State<BridgePage> {
   @override
   void dispose() {
     for (final field in [
-      _account,
       _replyChance,
       _backChance,
       _patCooldown,
@@ -73,7 +73,7 @@ class _BridgePageState extends State<BridgePage> {
       final pat = config['pat'] as Map<String, dynamic>? ?? {};
       setState(() {
         _guard = wx['accountGuard'] == true;
-        _account.text = '${wx['account'] ?? ''}';
+        _boundAccount = '${wx['account'] ?? ''}';
         _snap = (config['features'] as Map?)?['pat'] == true;
         _imageMode = wx['imageFetchMode'] == 'window' ? '窗口截图' : '本地清晰取图（默认）';
         _sendMethod = bg['enabled'] == false || wx['backgroundSend'] == false
@@ -100,10 +100,9 @@ class _BridgePageState extends State<BridgePage> {
   }
 
   Future<void> _saveCompatibility() async {
-    if (!_configLoaded) return;
+    if (!_configLoaded) throw StateError('请先读取桥接设置');
     final ok = await c.savePatch({
       'wechat.accountGuard': _guard,
-      'wechat.account': _account.text.trim(),
       'wechat.imageFetchMode': _imageMode == '窗口截图' ? 'window' : 'clear',
       'features.pat': _snap,
       'pat.replyChance': (double.tryParse(_replyChance.text) ?? 100) / 100,
@@ -124,6 +123,7 @@ class _BridgePageState extends State<BridgePage> {
 
   Future<void> _refreshAccounts() async {
     try {
+      if (!_configLoaded) await _loadConfig();
       final result = await c.api.post('/api/wechat/accounts/refresh', {});
       if (!result.ok || result.data['refreshed'] == false) {
         throw StateError('${result.error ?? result.data['error'] ?? '扫描失败'}');
@@ -156,19 +156,49 @@ class _BridgePageState extends State<BridgePage> {
     }
   }
 
-  Future<void> _selectAccount(Map<String, dynamic> account) async {
-    final accountId =
-        '${account['account'] ?? account['wxid'] ?? account['id'] ?? ''}';
-    if (accountId.isEmpty) return;
+  String _accountName(Map<String, dynamic> item) {
+    for (final key in ['nick', 'name', 'nickname', 'wxid', 'account']) {
+      final value = item[key]?.toString().trim();
+      if (value != null && value.isNotEmpty) return value;
+    }
+    return '微信账号';
+  }
+
+  Future<void> _bindManually() async {
+    final account = await showAppPrompt(context,
+        title: '手动绑定账号', label: '账号目录或微信内部 ID（留空自动选择）', initial: _boundAccount);
+    if (account != null && mounted) await _switchAccount(account);
+  }
+
+  Future<void> _switchAccount(String accountId) async {
+    if (_switchingAccount || !_configLoaded || c.isBusy) return;
+    setState(() {
+      _switchingAccount = true;
+      _accountError = null;
+    });
     try {
+      // 账号只能由专用接口校验、保存，其他选项的延迟写入不能改回旧账号。
       final result =
           await c.api.post('/api/wechat/account', {'account': accountId});
       if (!result.ok) throw StateError(result.error ?? '切换失败');
-      await c.restartBridge();
+      _boundAccount = result.data['wanted'] as String? ?? accountId;
+      if (result.data['offline'] == true) {
+        if (mounted) {
+          setState(() {
+            _accounts =
+                (result.data['accounts'] as List).cast<Map<String, dynamic>>();
+            _accountError = null;
+          });
+        }
+        return;
+      }
+      if (c.snapshot.nodeUp) await c.restartBridge();
+      if (mounted) await _loadAccounts();
     } catch (error) {
       if (mounted) setState(() => _accountError = '$error');
+    } finally {
+      if (mounted) setState(() => _switchingAccount = false);
     }
-    await _loadAccounts();
   }
 
   Future<void> _openContacts() async {
@@ -257,7 +287,7 @@ class _BridgePageState extends State<BridgePage> {
               children: <Widget>[
                 PageHeader(
                   title: '微信 · 桥接',
-                  subtitle: '账号：点一下卡片就切换到这个号\n桥接没连上，读不到账号。先确认微信已登录、桥接在跑。',
+                  subtitle: '点击账号卡片切换微信，也可在下方手动绑定账号。',
                   actions: <Widget>[
                     LauncherButton('发言范围·黑白名单', onPressed: _openContacts),
                     RefreshButton(onPressed: _refreshAccounts),
@@ -301,7 +331,9 @@ class _BridgePageState extends State<BridgePage> {
                           size: 17, color: colors.warn),
                       const SizedBox(width: 8),
                       Expanded(child: Small(_accountError!)),
-                      LauncherButton('重试', onPressed: _loadAccounts),
+                      LauncherButton('重试',
+                          onPressed:
+                              _configLoaded ? _loadAccounts : _refreshAccounts),
                     ]),
                   )
                 else if (_accounts.isEmpty)
@@ -312,7 +344,18 @@ class _BridgePageState extends State<BridgePage> {
                       SizedBox(
                         width: 180,
                         child: InkWell(
-                          onTap: () => _selectAccount(_accounts[i]),
+                          onTap: !_configLoaded ||
+                                  _switchingAccount ||
+                                  c.isBusy ||
+                                  _accounts[i]['active'] == true
+                              ? null
+                              : () {
+                                  final item = _accounts[i];
+                                  final id =
+                                      '${item['account'] ?? item['wxid'] ?? item['id'] ?? ''}'
+                                          .trim();
+                                  if (id.isNotEmpty) _switchAccount(id);
+                                },
                           borderRadius: BorderRadius.circular(10),
                           child: LauncherCard(
                             radius: 10,
@@ -325,12 +368,7 @@ class _BridgePageState extends State<BridgePage> {
                                 radius: 18,
                                 backgroundColor: colors.surface3,
                                 child: Text(
-                                    (_accounts[i]['name'] ??
-                                            _accounts[i]['nickname'] ??
-                                            '微')
-                                        .toString()
-                                        .characters
-                                        .first,
+                                    _accountName(_accounts[i]).characters.first,
                                     style: TextStyle(
                                         color: colors.text, fontSize: 14)),
                               ),
@@ -340,12 +378,11 @@ class _BridgePageState extends State<BridgePage> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: <Widget>[
-                                    ValueText(
-                                        '${_accounts[i]['name'] ?? _accounts[i]['nickname'] ?? '微信账号'}',
+                                    ValueText(_accountName(_accounts[i]),
                                         bold: true),
                                     const SizedBox(height: 2),
                                     Small(
-                                        '${_accounts[i]['wxid'] ?? _accounts[i]['id'] ?? ''}',
+                                        '${_accounts[i]['wxid'] ?? _accounts[i]['account'] ?? _accounts[i]['id'] ?? ''}',
                                         maxLines: 1),
                                     Small(
                                         _accounts[i]['active'] == true
@@ -373,10 +410,14 @@ class _BridgePageState extends State<BridgePage> {
                                   value: _guard,
                                   label: '双开守卫',
                                   onChanged: (v) => setState(() => _guard = v)),
-                              SizedBox(
-                                  width: 220,
-                                  child: LauncherField(
-                                      label: '手动绑定账号', controller: _account)),
+                              LauncherButton('手动绑定账号',
+                                  onPressed: !_configLoaded ||
+                                          _switchingAccount ||
+                                          c.isBusy
+                                      ? null
+                                      : _bindManually),
+                              if (_boundAccount.isNotEmpty)
+                                Small(_boundAccount),
                             ]),
                             const SizedBox(height: 10),
                             SizedBox(
@@ -459,7 +500,9 @@ class _BridgePageState extends State<BridgePage> {
                             const SizedBox(height: 10),
                             Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
                               LauncherButton('保存兼容选项',
-                                  onPressed: _saveCompatibility),
+                                  onPressed: _configLoaded
+                                      ? _saveCompatibility
+                                      : null),
                               LauncherButton('打开桥接数据',
                                   onPressed: c.openDataDirectory),
                             ]),

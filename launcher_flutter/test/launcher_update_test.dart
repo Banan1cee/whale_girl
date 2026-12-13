@@ -1,9 +1,52 @@
+import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:whale_launcher/data/api/windows_update.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/api/launcher_update.dart';
 import 'package:whale_launcher/data/api/remote_feed.dart';
 
 void main() {
+  const release = LauncherUpdate('4.4.1', 1, '摘要');
+  const name = 'whale-girl-4.4.1-setup.exe';
+  final bytes = utf8.encode('fake installer');
+  final hash = sha256.convert(bytes).toString();
+
+  test('only verified bytes from a pinned version may be installed', () async {
+    final client = MockClient((request) async {
+      expect(request.url.path, contains('/download/windows-v4.4.1/'));
+      if (request.url.path.endsWith('SHA256SUMS.txt')) {
+        expect(request.url.host, 'github.com');
+        return http.Response('$hash  $name', 200);
+      }
+      if (request.url.host == 'github.com') {
+        return http.Response('corrupt', 200);
+      }
+      return http.Response.bytes(bytes, 200);
+    });
+    final setup = await WindowsUpdate(release, client).download((_) {});
+    addTearDown(() => setup.parent.delete(recursive: true));
+    expect(await setup.readAsBytes(), bytes);
+  });
+
+  test('mismatched, conflicting and missing checksums fail closed', () async {
+    expect(WindowsUpdate.checksum('$hash  other.exe', name), isNull);
+    final other = sha256.convert([0]).toString();
+    expect(WindowsUpdate.checksum('$hash  $name\n$other  $name', name), isNull);
+    final client = MockClient((req) async => http.Response(
+        req.url.path.endsWith('.txt') ? '$hash  $name' : 'broken', 200));
+    await expectLater(
+        WindowsUpdate(release, client).download((_) {}), throwsFormatException);
+  });
+
+  test('popup keeps summary and details separate', () {
+    final parsed = LauncherUpdate.parse(
+        '{"latest":"4.4.1","release_notes":"摘要","release_details":"详细修复"}')!;
+    expect(parsed.notes, '摘要');
+    expect(parsed.details, '详细修复');
+  });
   test('first valid result wins even when another mirror never responds',
       () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

@@ -7,24 +7,17 @@
 
 本项目说「UI / 界面 / 设置项 / 加个开关 / 加个按钮 / 改个文案」，**默认指启动器 EXE**。
 
-- 默认改 `launcher/`（WPF：`launcher/Views/*.xaml` + `*.xaml.cs`），成品是仓库根目录的 `WhaleLauncher.exe`。
+- 默认改 `launcher_flutter/lib/`（Flutter Windows 启动器）。页面在 `ui/pages/`，公共控件在 `ui/widgets/`。`launcher/` 下的 WPF 源码只保留作历史行为参考。
 - 内核**不再提供网页界面**（4.0.2 删除了 `web/` 与 `src/http/static.js`；浏览器打开 `127.0.0.1:8787` 只会拿到 404 JSON）。
   启动器与桥接只走 HTTP API（`/api/*`），这些接口一个都不能删。
 - 不要顺手往仓库里加 `web/` 或静态文件服务；确实要恢复网页界面，等任务书明确写。
 - 安全闸（CSRF / Origin / 远程 token）与 `web/` 是两回事：网页没了，这些闸更要留着。
 
-### 改完 launcher 必须重新发布 EXE
+### 启动器验证与交付
 
-只改源码不重发 EXE，用户是看不到的。发布命令：
-
-```powershell
-dotnet publish launcher/WhaleLauncher.csproj -c Release -o launcher/publish `
-  -p:PublishSingleFile=true -p:SelfContained=false
-Copy-Item launcher/publish/WhaleLauncher.exe .\WhaleLauncher.exe -Force
-```
-
-- 本机没有 .NET SDK 时：只提交源码，并在回复里明确写「EXE 待发布」，**不要**假装 EXE 已更新。
-- CI 的 `tests.yml` 会 `dotnet build` 校验 launcher 编译；`installer.yml` 在 `test/**` 分支构建安装包（不含正式发布）。
+- 进入 `launcher_flutter/`，使用与 `.github/workflows/installer.yml` 一致的 Flutter SDK，执行 `flutter pub get`、`flutter analyze --no-pub` 和 `flutter test --no-pub`。账号、保存、更新等交互要用 Flutter 回归测试覆盖。
+- 需要 Windows 产物时，在仓库根目录执行 `pwsh -File launcher_flutter/scripts/build-windows.ps1 -Version <package.json 中的版本号>`。交付整个 Release 目录，保留同级 DLL 和 `launcher_runtime/`，配置与记忆在用户的 `data/`。
+- 发布资产由 `installer.yml` 构建。缺少桌面构建工具时说明尚未生成新版程序。运行旧 WPF 测试只能验证历史兼容行为。
 - 详细打包 / 签名流程见 `CONTRIBUTING.md` 第四节和 `docs/打包与签名.md`。
 
 ## 2. 代码与测试

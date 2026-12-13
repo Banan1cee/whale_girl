@@ -30,6 +30,17 @@ async function saveLocalConfiguration(root, { path, body }, env = process.env) {
     gateways: new Map(), store: { summary: () => ({}) }, startedAt: Date.now(), offlineConfiguration: true };
   const save = patch => { applyConfigPatch(runtime, patch); return { ok: true, ...publicConfig(config) }; };
   switch (path) {
+    case '/api/wechat/account': {
+      // 离线手动绑定也只接受本机唯一匹配的账号，留空恢复自动选择。
+      const { wechatAccountsPayload, matchAccountDir } = require('./wechat');
+      const wanted = String(body.account ?? '').trim();
+      const accounts = wechatAccountsPayload(runtime).accounts;
+      if (wanted && !matchAccountDir(accounts, wanted)) {
+        return { ok: false, error: '请填写本机已登录的微信账号目录或内部 ID。' };
+      }
+      applyConfigPatch(runtime, { 'wechat.account': wanted });
+      return { ...wechatAccountsPayload(runtime), offline: true };
+    }
     case '/api/config': return save(body.patch);
     case '/api/config/clear-secrets': {
       const result = clearSecrets(runtime, body.paths);

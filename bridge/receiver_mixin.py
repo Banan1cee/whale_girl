@@ -311,6 +311,8 @@ class ReceiverMixin:
     def describe_image(self, msg):
         try:
             import base64
+            from time import monotonic
+            deadline = monotonic() + 175
             user = msg.get('username') or ''
             lid = msg.get('local_id')
             shard = msg.get('shard')
@@ -322,7 +324,7 @@ class ReceiverMixin:
             preview_failure = None
             cache_failure = None
             cache_read_error = None
-            cache_white_tier = None
+            failed_tier = None
             key_missing = False
             path = None
 
@@ -359,7 +361,7 @@ class ReceiverMixin:
                 return data
 
             def read_cache(tier):
-                nonlocal cache_failure, cache_read_error, cache_white_tier, key_missing, path
+                nonlocal cache_failure, cache_read_error, failed_tier, key_missing, path
                 try:
                     media = self._get_media()
                     candidate = media.download_image(user, int(lid), tier=tier, shard=shard)
@@ -379,7 +381,12 @@ class ReceiverMixin:
                     cache_read_error = type(exc).__name__
                     G.log('图片缓存暂不可读（tier=%s，%s）' % (tier, cache_read_error))
                     return b''
+                # full / best 会自动选档。按实际返回的文件判断下一档，避免重读损坏的原图。
+                stem = G.os.path.splitext(G.os.path.basename(candidate))[0]
+                actual_tier = ('thumb' if tier == 'thumb' or stem.endswith('_thumb')
+                               else 'original' if stem.endswith('_h') else 'mid')
                 if len(data) > max_bytes:
+                    failed_tier = actual_tier
                     cache_failure = '本地图片超过 8 MB'
                     return b''
                 if data[:4] == b'wxgf':
@@ -390,14 +397,12 @@ class ReceiverMixin:
                         G.log('wxgf 转码异常：', repr(exc))
                     if not data:
                         G.log('这张图是 wxgf/HEVC，本机 ffmpeg 没能转出来（请检查桥接启动时的 ffmpeg 状态）')
+                        failed_tier = actual_tier
                         cache_failure = 'wxgf 转码失败'
                         return b''
                 if data and is_white_frame(data):
-                    if cache_white_tier is None:
-                        # full/best 返回的文件后缀标明实际选中的 WeChat Auto 缓存档。
-                        stem = G.os.path.splitext(G.os.path.basename(candidate))[0]
-                        cache_white_tier = ('thumb' if tier == 'thumb' or stem.endswith('_thumb')
-                                            else 'original' if stem.endswith('_h') else 'mid')
+                    failed_tier = actual_tier
+                    cache_failure = '本地图片缓存只读到纯白画面'
                     G.log('图片缓存只读到纯白画面（tier=%s），跳过这份副本' % tier)
                     return b''
                 if data:
@@ -411,16 +416,15 @@ class ReceiverMixin:
             G.log('尝试通过 WeChat Auto 读取本地图片缓存')
             for attempt, pause in enumerate((0.5, 1.0, 2.0, 0), 1):
                 raw = read_cache('full')
-                if raw or key_missing or cache_failure or cache_white_tier or not pause:
+                if raw or key_missing or cache_failure or not pause:
                     break
                 G.log('图片缓存尚未就绪，等待重试（%d/3）' % attempt)
                 G.time.sleep(pause)
-            if not raw and not cache_white_tier:
-                # 清晰档无法解码或超过大小上限时，直接找缩略图。
-                raw = read_cache('thumb' if cache_failure else 'best')
-            if not raw and cache_white_tier == 'original':
+            if not raw and not failed_tier:
+                raw = read_cache('best')
+            if not raw and failed_tier == 'original':
                 raw = read_cache('mid')
-            if not raw and cache_white_tier in ('original', 'mid'):
+            if not raw and failed_tier in ('original', 'mid'):
                 raw = read_cache('thumb')
             if not raw and allow_window_capture:
                 raw = read_preview()
@@ -434,8 +438,7 @@ class ReceiverMixin:
                     key_note = '密钥状态未知'
                 G.log_throttled('img-keys:' + key_note,
                                 '图片密钥状态：%s；消息id=%s' % (key_note, lid))
-                reason = ('本地图片缓存只读到纯白画面' if cache_white_tier
-                          else cache_read_error or cache_failure or '本地缓存未取到图')
+                reason = cache_failure or cache_read_error or '本地缓存未取到图'
                 if allow_window_capture:
                     reason += '，' + (preview_failure or '微信窗口截图也未取到图')
                 msg['_media_fail'] = reason
@@ -474,7 +477,6 @@ class ReceiverMixin:
                         buf = _io.BytesIO()
                         seg.save(buf, format='JPEG', quality=88)
                         parts.append(buf.getvalue())
-                    mime = 'image/jpeg'
                     G.log('长截图 %dx%d，切成 %d 段分别识别' % (w, h, len(parts)))
                     mime = 'image/jpeg'
                 else:
@@ -487,30 +489,51 @@ class ReceiverMixin:
                 G.log('图片预处理跳过（用原图）：', repr(_e))
                 parts = [raw]
             texts = []
-            vision_failure = '图片已取到，视觉模型未返回描述'
+            missing = []
             for idx, part in enumerate(parts):
                 prompt = ''
                 if len(parts) > 1:
                     prompt = '这是一张长截图从上往下的第 %d/%d 段。逐条转写这一段里的文字（分清左边对方/右边本人），不要省略。' % (idx + 1, len(parts))
-                r = G.LOCAL_HTTP.post(base + '/api/vision', json={'image': base64.b64encode(part).decode(), 'mime': mime, 'prompt': prompt}, timeout=120)
-                data = r.json()
-                piece = str(data.get('text') or '').strip()
-                if piece:
-                    texts.append(piece)
-                if not data.get('ok', True):
-                    code = data.get('code')
-                    if code == 'vision_empty_length':
-                        vision_failure = '图片已取到，视觉模型用完输出预算'
-                    elif code != 'vision_empty_content':
-                        vision_failure = '图片已取到，视觉请求失败'
+                payload = {'image': base64.b64encode(part).decode(), 'mime': mime, 'prompt': prompt}
+                for _ in range(2 if len(parts) > 1 else 1):
+                    try:
+                        # 同一张长图共用外层时限，前段超时仍要给后面的段落留出时间。
+                        remaining = deadline - monotonic()
+                        if remaining <= 0:
+                            vision_failure = '图片已取到，视觉请求超时'
+                            continue
+                        timeout = min(120, remaining / (len(parts) - idx))
+                        data = G.LOCAL_HTTP.post(base + '/api/vision', json=payload, timeout=int(timeout) or 1).json()
+                        piece = str(data.get('text') or '').strip()
+                        if piece and data.get('ok', True):
+                            break
+                        code = data.get('code')
+                        if code == 'vision_empty_length':
+                            vision_failure = '图片已取到，视觉模型用完输出预算'
+                        elif data.get('ok', True) or code == 'vision_empty_content':
+                            vision_failure = '图片已取到，视觉模型未返回描述'
+                        else:
+                            vision_failure = '图片已取到，视觉请求失败'
+                    except Exception as exc:
+                        vision_failure = '图片已取到，视觉请求失败（%s）' % type(exc).__name__
+                else:
                     G.log_throttled('img-fail:' + vision_failure, '第 %d 段识别失败：%s' % (idx + 1, vision_failure))
-            text = '\n'.join(texts).strip()
-            if not text:
-                if isinstance(msg, dict):
-                    msg['_media_fail'] = vision_failure
+                    missing.append(idx + 1)
+                    piece = '【第%d/%d段识别失败】' % (idx + 1, len(parts))
+                texts.append(piece)
+            if len(missing) == len(parts):
+                msg['_media_fail'] = vision_failure
                 return ''
-            if len(text) > 1200:
-                text = text[:1200] + '…'
+            if missing:
+                msg['_media_fail'] = '长图部分识别失败，缺少第 %s 段' % '、'.join(map(str, missing))
+            # 先为短段和缺段提示留出位置，避免首段过长把后面的内容全部截掉。
+            budget = 1200 - (len(texts) - 1)
+            for used, idx in enumerate(sorted(range(len(texts)), key=lambda i: len(texts[i]))):
+                limit = budget // (len(texts) - used)
+                if len(texts[idx]) > limit:
+                    texts[idx] = texts[idx][:limit - 1] + '…'
+                budget -= len(texts[idx])
+            text = '\n'.join(texts).strip()
             G.log('图片识别：', G.safe_text(text))
             return text
         except Exception as e:
