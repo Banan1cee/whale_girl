@@ -108,22 +108,44 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                         controller.setCompact(compact);
                       });
                     }
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    final chrome = LauncherTheme.of(context).tokens;
+                    final bottomNavigation =
+                        chrome.navigationLayout == 'bottom';
+                    final sidebar = chrome.navigationLayout == 'rail' ||
+                        chrome.navigationLayout == 'sidebar';
+                    return Column(
                       children: <Widget>[
-                        _Sidebar(controller: controller, compact: compact),
-                        Container(width: 1, color: colors.line),
                         Expanded(
-                            child: IndexedStack(
-                          index: LauncherPage.values.indexOf(controller.page),
-                          children: [
-                            for (final page in LauncherPage.values)
-                              TickerMode(
-                                  enabled: page == controller.page,
-                                  child:
-                                      _pages[page] ?? const SizedBox.shrink())
-                          ],
-                        )),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              if (sidebar)
+                                _Sidebar(
+                                    controller: controller,
+                                    compact:
+                                        chrome.navigationLayout == 'rail' ||
+                                            compact),
+                              if (sidebar)
+                                Container(width: 1, color: colors.line),
+                              Expanded(
+                                child: IndexedStack(
+                                  index: LauncherPage.values
+                                      .indexOf(controller.page),
+                                  children: [
+                                    for (final page in LauncherPage.values)
+                                      TickerMode(
+                                        enabled: page == controller.page,
+                                        child: _pages[page] ??
+                                            const SizedBox.shrink(),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (bottomNavigation)
+                          _BottomNavigation(controller: controller),
                       ],
                     );
                   },
@@ -370,11 +392,21 @@ class _TopBar extends StatelessWidget {
     final running = snap.nodeUp || controller.kernelOwned;
     final dense = MediaQuery.sizeOf(context).width < 1120;
     return Container(
-      height: LauncherTokens.topBarHeight,
+      height: LauncherTheme.of(context).tokens.topBarHeight,
+      margin: LauncherTheme.of(context).tokens.topBarStyle == 'floating'
+          ? const EdgeInsets.fromLTRB(8, 6, 8, 0)
+          : EdgeInsets.zero,
       padding: const EdgeInsets.symmetric(horizontal: 20),
       decoration: BoxDecoration(
-        color: colors.bgTop,
-        border: Border(bottom: BorderSide(color: colors.line)),
+        color: LauncherTheme.of(context).tokens.topBarStyle == 'transparent'
+            ? Colors.transparent
+            : colors.bgTop,
+        border: LauncherTheme.of(context).tokens.topBarStyle == 'floating'
+            ? null
+            : Border(bottom: BorderSide(color: colors.line)),
+        borderRadius: LauncherTheme.of(context).tokens.topBarStyle == 'floating'
+            ? BorderRadius.circular(14)
+            : null,
       ),
       child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
@@ -703,9 +735,9 @@ class _Sidebar extends StatelessWidget {
         openLauncherLink(context, 'https://afdian.com/a/Banan1ce');
     void update() => showUpdateDialog(context, controller);
     final colors = LauncherTheme.of(context).colors;
-    final width = compact
-        ? LauncherTokens.compactSidebarWidth
-        : LauncherTokens.sidebarWidth;
+    final chrome = LauncherTheme.of(context).tokens;
+    final width =
+        compact ? LauncherTokens.compactSidebarWidth : chrome.navigationWidth;
     final denseDesktop = MediaQuery.sizeOf(context).height >= 900;
     const groups = <String>['工作台', '连接', '系统'];
     return Container(
@@ -833,14 +865,22 @@ class _NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
+    final chrome = LauncherTheme.of(context).tokens;
+    final navRadius = chrome.navigationStyle == 'pill'
+        ? 999.0
+        : chrome.navigationStyle == 'tile'
+            ? 2.0
+            : 8.0;
     final shape =
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(navRadius));
     return Padding(
       padding: EdgeInsets.only(bottom: dense ? 2 : 4),
       child: Tooltip(
         message: compact ? page.label : '',
         child: Material(
-          color: selected ? colors.accentDim : Colors.transparent,
+          color: selected && chrome.navigationStyle != 'underline'
+              ? colors.accentDim
+              : Colors.transparent,
           shape: shape,
           child: InkWell(
             onTap: onTap,
@@ -862,7 +902,10 @@ class _NavItem extends StatelessWidget {
                     Icon(icon,
                         size: 19,
                         color: selected ? colors.accent : colors.muted),
-                    if (!compact) ...<Widget>[
+                    if (!compact &&
+                        LauncherTheme.of(context)
+                            .tokens
+                            .navigationLabels) ...<Widget>[
                       const SizedBox(width: 11),
                       Expanded(
                         child: Text(
@@ -871,19 +914,21 @@ class _NavItem extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: selected ? colors.text : colors.text2,
-                            fontSize: LauncherTokens.body,
+                            fontSize: LauncherTheme.of(context).tokens.font(
+                                'navigation', LauncherTokens.body, 'size'),
                             fontWeight:
                                 selected ? FontWeight.w600 : FontWeight.w400,
                           ),
                         ),
                       ),
-                      if (selected)
+                      if (selected && chrome.navigationStyle == 'underline')
+                        Container(width: 3, height: 22, color: colors.accent),
+                      if (selected && chrome.navigationStyle != 'underline')
                         Container(
-                          width: 5,
-                          height: 5,
-                          decoration: BoxDecoration(
-                              color: colors.accent, shape: BoxShape.circle),
-                        ),
+                            width: 5,
+                            height: 5,
+                            decoration: BoxDecoration(
+                                color: colors.accent, shape: BoxShape.circle)),
                     ],
                   ],
                 ),
@@ -892,6 +937,30 @@ class _NavItem extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _BottomNavigation extends StatelessWidget {
+  const _BottomNavigation({required this.controller});
+  final LauncherAppController controller;
+  @override
+  Widget build(BuildContext context) {
+    final c = LauncherTheme.of(context).colors;
+    return Container(
+      height: 58,
+      decoration: BoxDecoration(
+          color: c.bgNav, border: Border(top: BorderSide(color: c.line))),
+      child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+        for (final page in LauncherPage.values)
+          Expanded(
+              child: _NavItem(
+                  page: page,
+                  selected: controller.page == page,
+                  compact: !LauncherTheme.of(context).tokens.navigationLabels,
+                  dense: true,
+                  onTap: () => controller.selectPage(page))),
+      ]),
     );
   }
 }

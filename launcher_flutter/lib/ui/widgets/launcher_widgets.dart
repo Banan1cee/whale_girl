@@ -168,10 +168,20 @@ class H1 extends StatelessWidget {
       overflow: maxLines == null ? null : TextOverflow.ellipsis,
       style: TextStyle(
         color: color ?? c.text,
-        fontSize: LauncherTokens.h1,
-        fontWeight: FontWeight.w700,
-        height: 1.15,
-        letterSpacing: -0.3,
+        fontSize: LauncherTheme.of(context)
+            .tokens
+            .font('title', LauncherTokens.h1, 'size'),
+        fontWeight: FontWeight.values[(LauncherTheme.of(context)
+                    .tokens
+                    .font('title', 700, 'weight')
+                    .round() ~/
+                100)
+            .clamp(1, 9)],
+        height:
+            LauncherTheme.of(context).tokens.font('title', 1.15, 'lineHeight'),
+        letterSpacing: LauncherTheme.of(context)
+            .tokens
+            .font('title', -0.3, 'letterSpacing'),
         shadows: _textHalo(context, color ?? c.text),
       ),
     );
@@ -193,7 +203,9 @@ class H2 extends StatelessWidget {
       overflow: maxLines == null ? null : TextOverflow.ellipsis,
       style: TextStyle(
         color: color ?? c.text,
-        fontSize: LauncherTokens.h2,
+        fontSize: LauncherTheme.of(context)
+            .tokens
+            .font('title', LauncherTokens.h2, 'size'),
         fontWeight: FontWeight.w600,
         shadows: _textHalo(context, color ?? c.text),
       ),
@@ -213,8 +225,15 @@ class Label extends StatelessWidget {
       text,
       style: TextStyle(
         color: color ?? c.text2,
-        fontSize: LauncherTokens.label,
+        fontSize: LauncherTheme.of(context)
+            .tokens
+            .font('control', LauncherTokens.label, 'size'),
         fontWeight: FontWeight.w600,
+        height:
+            LauncherTheme.of(context).tokens.font('control', 1.2, 'lineHeight'),
+        letterSpacing: LauncherTheme.of(context)
+            .tokens
+            .font('control', 0, 'letterSpacing'),
         shadows: _textHalo(context, color ?? c.text2),
       ),
     );
@@ -239,8 +258,13 @@ class Small extends StatelessWidget {
       textAlign: textAlign,
       style: TextStyle(
         color: color ?? c.muted,
-        fontSize: LauncherTokens.small,
-        height: 1.45,
+        fontSize: LauncherTheme.of(context)
+            .tokens
+            .font('body', LauncherTokens.small, 'size'),
+        height:
+            LauncherTheme.of(context).tokens.font('body', 1.45, 'lineHeight'),
+        letterSpacing:
+            LauncherTheme.of(context).tokens.font('body', 0, 'letterSpacing'),
         shadows: _textHalo(context, color ?? c.muted),
       ),
     );
@@ -260,8 +284,14 @@ class ValueText extends StatelessWidget {
       text,
       style: TextStyle(
         color: color ?? c.text,
-        fontSize: LauncherTokens.value,
+        fontSize: LauncherTheme.of(context)
+            .tokens
+            .font('body', LauncherTokens.value, 'size'),
         fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+        height:
+            LauncherTheme.of(context).tokens.font('body', 1.2, 'lineHeight'),
+        letterSpacing:
+            LauncherTheme.of(context).tokens.font('body', 0, 'letterSpacing'),
         shadows: _textHalo(context, color ?? c.text),
       ),
     );
@@ -413,7 +443,22 @@ class LauncherButton extends StatelessWidget {
                 ? LauncherTokens.padPrimary
                 : LauncherTokens.padGhost);
     final scaledEdge = _scalePadding(edge, tokens);
-    final scaledRadius = tokens.radius(radius);
+    final chrome = tokens;
+    final scaledRadius = kind == LauncherButtonKind.top
+        ? tokens.radius(radius)
+        : chrome.buttonRadius;
+    final style = chrome.buttonStyle;
+    if (kind != LauncherButtonKind.top) {
+      if (style == 'text') {
+        bg = Colors.transparent;
+      }
+      if (style == 'outline') {
+        bg = Colors.transparent;
+      }
+      if (style == 'ghost') {
+        bg = c.ghostBg;
+      }
+    }
     return Opacity(
       opacity: enabled ? 1 : 0.43,
       child: Material(
@@ -426,16 +471,16 @@ class LauncherButton extends StatelessWidget {
               ? c.primaryHover
               : c.ghostHover,
           child: Container(
-            constraints: BoxConstraints(minWidth: minWidth ?? 0, minHeight: 31),
+            constraints: BoxConstraints(
+                minWidth: minWidth ?? 0, minHeight: tokens.buttonHeight),
             padding: scaledEdge,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(scaledRadius),
-              border: kind == LauncherButtonKind.top
+              border: kind == LauncherButtonKind.top ||
+                      style == 'text' ||
+                      style == 'ghost'
                   ? null
-                  : Border.all(
-                      color: kind == LauncherButtonKind.primary
-                          ? c.primaryBg
-                          : c.line),
+                  : Border.all(color: style == 'outline' ? c.accent : c.line),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -454,7 +499,9 @@ class LauncherButton extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: fg,
-                        fontSize: LauncherTokens.control,
+                        fontSize: LauncherTheme.of(context)
+                            .tokens
+                            .font('control', LauncherTokens.control, 'size'),
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -518,7 +565,15 @@ class LauncherField extends StatelessWidget {
               keyboardType: keyboardType,
               style: TextStyle(
                 color: LauncherTheme.of(context).colors.text,
-                fontSize: LauncherTokens.field,
+                fontSize: LauncherTheme.of(context)
+                    .tokens
+                    .font('input', LauncherTokens.field, 'size'),
+                height: LauncherTheme.of(context)
+                    .tokens
+                    .font('input', 1, 'lineHeight'),
+                letterSpacing: LauncherTheme.of(context)
+                    .tokens
+                    .font('input', 0, 'letterSpacing'),
               ),
               decoration: InputDecoration(hintText: hint, suffixIcon: suffix),
             )),

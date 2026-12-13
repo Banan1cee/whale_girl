@@ -145,6 +145,77 @@ void main() {
     expect(applied.bad, base.bad);
   });
 
+  test('parses global chrome tokens for navigation, controls and typography',
+      () {
+    final package = LauncherThemePackage.parse(
+        utf8.encode(jsonEncode({
+          'schema': 1,
+          'id': 'chrome-theme',
+          'name': 'Chrome Theme',
+          'ui': {
+            'chrome': {
+              'navigation': {
+                'layout': 'bottom',
+                'itemStyle': 'underline',
+                'showLabels': false,
+                'width': 92
+              },
+              'topBar': {'style': 'floating', 'height': 72},
+              'typography': {
+                'navigation': {'size': 14, 'weight': 700},
+                'input': {'lineHeight': 1.4}
+              },
+              'controls': {
+                'button': {'style': 'outline', 'radius': 16, 'height': 44},
+                'input': {'style': 'underline', 'radius': 5, 'height': 48}
+              },
+            },
+          },
+        })),
+        allowExecutable: true);
+    final tokens = LauncherChromeTokens.fromPackage(package);
+    expect(tokens.navigationLayout, 'bottom');
+    expect(tokens.navigationStyle, 'underline');
+    expect(tokens.navigationLabels, isFalse);
+    expect(tokens.topBarStyle, 'floating');
+    expect(tokens.topBarHeight, 72);
+    expect(tokens.buttonStyle, 'outline');
+    expect(tokens.inputStyle, 'underline');
+    expect(tokens.font('navigation', 12, 'size'), 14);
+  });
+
+  test('rejects unsafe custom chrome values', () {
+    for (final chrome in [
+      {
+        'navigation': {'layout': 'webview'}
+      },
+      {
+        'controls': {
+          'button': {'style': 'execute'}
+        }
+      },
+      {
+        'topBar': {'height': 300}
+      },
+      {
+        'typography': {
+          'navigation': {'size': 100}
+        }
+      },
+    ]) {
+      expect(
+          () => LauncherThemePackage.parse(
+              utf8.encode(jsonEncode({
+                'schema': 1,
+                'id': 'bad-chrome',
+                'name': 'Bad',
+                'ui': {'chrome': chrome},
+              })),
+              allowExecutable: true),
+          throwsA(isA<LauncherThemeException>()));
+    }
+  });
+
   test('rejects unknown theme fields', () {
     final bytes = Uint8List.fromList(
       utf8.encode(

@@ -336,6 +336,7 @@ class LauncherThemePackage {
       runtime = Map<String, dynamic>.unmodifiable(
         jsonDecode(jsonEncode(ui)) as Map<String, dynamic>,
       );
+      _validateChrome(runtime['chrome']);
     }
 
     final package = LauncherThemePackage(
@@ -365,6 +366,118 @@ class LauncherThemePackage {
     }
     package.validateContrast();
     return package;
+  }
+
+  static void _validateChrome(Object? raw) {
+    if (raw == null) return;
+    if (raw is! Map<String, dynamic>) {
+      throw const LauncherThemeException('ui.chrome 必须是对象。');
+    }
+    _rejectUnknown(
+        raw,
+        const <String>{'navigation', 'topBar', 'typography', 'controls'},
+        'ui.chrome');
+    void object(Object? value, String path, Set<String> keys) {
+      if (value == null) return;
+      if (value is! Map<String, dynamic>) {
+        throw LauncherThemeException('$path 必须是对象。');
+      }
+      _rejectUnknown(value, keys, path);
+    }
+
+    final nav = raw['navigation'];
+    object(nav, 'ui.chrome.navigation',
+        const {'layout', 'itemStyle', 'showLabels', 'width'});
+    if (nav is Map<String, dynamic>) {
+      if (nav['layout'] != null &&
+          !const {'sidebar', 'rail', 'bottom'}.contains(nav['layout'])) {
+        throw const LauncherThemeException('navigation.layout 无效。');
+      }
+      if (nav['itemStyle'] != null &&
+          !const {'pill', 'tile', 'underline'}.contains(nav['itemStyle'])) {
+        throw const LauncherThemeException('navigation.itemStyle 无效。');
+      }
+      if (nav['showLabels'] != null && nav['showLabels'] is! bool) {
+        throw const LauncherThemeException('navigation.showLabels 必须是布尔值。');
+      }
+      if (nav['width'] != null) {
+        _boundedNumber(nav['width'], 'navigation.width',
+            minimum: 56, maximum: 280);
+      }
+    }
+    final top = raw['topBar'];
+    object(top, 'ui.chrome.topBar', const {'style', 'height'});
+    if (top is Map<String, dynamic>) {
+      if (top['style'] != null &&
+          !const {'solid', 'transparent', 'floating'}.contains(top['style'])) {
+        throw const LauncherThemeException('topBar.style 无效。');
+      }
+      if (top['height'] != null) {
+        _boundedNumber(top['height'], 'topBar.height',
+            minimum: 40, maximum: 100);
+      }
+    }
+    final typography = raw['typography'];
+    if (typography != null) {
+      if (typography is! Map<String, dynamic>) {
+        throw const LauncherThemeException('typography 必须是对象。');
+      }
+      _rejectUnknown(
+          typography,
+          const {'navigation', 'title', 'body', 'control', 'input'},
+          'typography');
+      for (final entry in typography.entries) {
+        object(entry.value, 'typography.${entry.key}',
+            const {'size', 'weight', 'lineHeight', 'letterSpacing'});
+        final role = entry.value as Map<String, dynamic>;
+        if (role['size'] != null) {
+          _boundedNumber(role['size'], 'typography.${entry.key}.size',
+              minimum: 9, maximum: 40);
+        }
+        if (role['weight'] != null) {
+          final weight =
+              _integer(role['weight'], 'typography.${entry.key}.weight');
+          if (weight < 100 || weight > 900 || weight % 100 != 0) {
+            throw LauncherThemeException(
+                'typography.${entry.key}.weight 必须是 100–900 的百位整数。');
+          }
+        }
+        if (role['lineHeight'] != null) {
+          _boundedNumber(
+              role['lineHeight'], 'typography.${entry.key}.lineHeight',
+              minimum: 0.8, maximum: 2.2);
+        }
+        if (role['letterSpacing'] != null) {
+          _boundedNumber(
+              role['letterSpacing'], 'typography.${entry.key}.letterSpacing',
+              minimum: -2, maximum: 8);
+        }
+      }
+    }
+    final controls = raw['controls'];
+    object(controls, 'ui.chrome.controls', const {'button', 'input'});
+    if (controls is Map<String, dynamic>) {
+      for (final name in const ['button', 'input']) {
+        final item = controls[name];
+        object(item, 'controls.$name', const {'style', 'radius', 'height'});
+        if (item is Map<String, dynamic>) {
+          final styles = name == 'button'
+              ? const {'filled', 'outline', 'ghost', 'text'}
+              : const {'filled', 'outline', 'underline'};
+          if (item['style'] != null && !styles.contains(item['style'])) {
+            throw LauncherThemeException('controls.$name.style 无效。');
+          }
+          if (item['radius'] != null) {
+            _boundedNumber(item['radius'], 'controls.$name.radius',
+                minimum: 0, maximum: 28);
+          }
+          if (item['height'] != null) {
+            _boundedNumber(item['height'], 'controls.$name.height',
+                minimum: 28, maximum: 72);
+          }
+        }
+      }
+    }
   }
 
   bool get isEmpty =>
@@ -584,6 +697,19 @@ class LauncherChromeTokens {
     this.dialogCornerBase = LauncherTokens.radiusDialog,
     this.dialogSurface,
     this.dialogBorder,
+    this.navigationLayout = 'sidebar',
+    this.navigationStyle = 'pill',
+    this.navigationLabels = true,
+    this.navigationWidth = LauncherTokens.sidebarWidth,
+    this.topBarStyle = 'solid',
+    this.topBarHeight = LauncherTokens.topBarHeight,
+    this.buttonStyle = 'filled',
+    this.buttonHeight = 31,
+    this.buttonRadius = LauncherTokens.radiusButton,
+    this.inputStyle = 'filled',
+    this.inputHeight = 40,
+    this.inputRadius = LauncherTokens.radiusField,
+    this.typography = const <String, Map<String, double>>{},
   });
 
   final String fontFamily;
@@ -593,6 +719,22 @@ class LauncherChromeTokens {
   final double dialogCornerBase;
   final Color? dialogSurface;
   final Color? dialogBorder;
+  final String navigationLayout,
+      navigationStyle,
+      topBarStyle,
+      buttonStyle,
+      inputStyle;
+  final bool navigationLabels;
+  final double navigationWidth,
+      topBarHeight,
+      buttonHeight,
+      buttonRadius,
+      inputHeight,
+      inputRadius;
+  final Map<String, Map<String, double>> typography;
+
+  double font(String role, double fallback, String property) =>
+      typography[role]?[property] ?? fallback;
 
   factory LauncherChromeTokens.fromPackage(LauncherThemePackage package) {
     return LauncherChromeTokens(
@@ -609,7 +751,65 @@ class LauncherChromeTokens {
               : LauncherTokens.radiusDialog,
       dialogSurface: package.dialogSurface,
       dialogBorder: package.dialogBorder,
+      navigationLayout: _chrome(package, 'navigation', 'layout', 'sidebar'),
+      navigationStyle: _chrome(package, 'navigation', 'itemStyle', 'pill'),
+      navigationLabels: _chromeBool(package, 'navigation', 'showLabels', true),
+      navigationWidth: _chromeNum(
+          package, 'navigation', 'width', LauncherTokens.sidebarWidth),
+      topBarStyle: _chrome(package, 'topBar', 'style', 'solid'),
+      topBarHeight:
+          _chromeNum(package, 'topBar', 'height', LauncherTokens.topBarHeight),
+      buttonStyle: _chrome(package, 'button', 'style', 'filled'),
+      buttonHeight: _chromeNum(package, 'button', 'height', 31),
+      buttonRadius:
+          _chromeNum(package, 'button', 'radius', LauncherTokens.radiusButton),
+      inputStyle: _chrome(package, 'input', 'style', 'filled'),
+      inputHeight: _chromeNum(package, 'input', 'height', 40),
+      inputRadius:
+          _chromeNum(package, 'input', 'radius', LauncherTokens.radiusField),
+      typography: _typography(package),
     );
+  }
+
+  static Map<String, dynamic> _chromeMap(
+      LauncherThemePackage package, String key) {
+    final ui = package.runtime;
+    final chrome = ui['chrome'];
+    if (chrome is! Map) return const {};
+    if (key == 'navigation' || key == 'topBar' || key == 'typography') {
+      final value = chrome[key];
+      return value is Map<String, dynamic> ? value : const {};
+    }
+    final controls = chrome['controls'];
+    if (controls is! Map) return const {};
+    final value = controls[key];
+    return value is Map<String, dynamic> ? value : const {};
+  }
+
+  static String _chrome(
+          LauncherThemePackage p, String group, String key, String fallback) =>
+      '${_chromeMap(p, group)[key] ?? fallback}';
+  static bool _chromeBool(
+          LauncherThemePackage p, String group, String key, bool fallback) =>
+      _chromeMap(p, group)[key] is bool
+          ? _chromeMap(p, group)[key] as bool
+          : fallback;
+  static double _chromeNum(
+          LauncherThemePackage p, String group, String key, double fallback) =>
+      _chromeMap(p, group)[key] is num
+          ? (_chromeMap(p, group)[key] as num).toDouble()
+          : fallback;
+  static Map<String, Map<String, double>> _typography(LauncherThemePackage p) {
+    final source = _chromeMap(p, 'typography');
+    return Map<String, Map<String, double>>.unmodifiable({
+      for (final entry in source.entries)
+        if (entry.value is Map)
+          entry.key: Map<String, double>.unmodifiable({
+            for (final field in (entry.value as Map).entries)
+              if (field.value is num)
+                field.key.toString(): (field.value as num).toDouble()
+          })
+    });
   }
 
   double radius(double fallback) {

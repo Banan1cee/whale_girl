@@ -53,11 +53,27 @@ ThemeData buildLauncherTheme(
       surface: c.cardBg,
       error: c.bad,
     ),
-    textTheme: base.textTheme.apply(
-      bodyColor: c.text,
-      displayColor: c.text,
-      fontFamily: tokens.fontFamily,
-    ),
+    textTheme: base.textTheme
+        .apply(
+          bodyColor: c.text,
+          displayColor: c.text,
+          fontFamily: tokens.fontFamily,
+        )
+        .copyWith(
+          bodyMedium: base.textTheme.bodyMedium?.copyWith(
+              fontSize: tokens.font('body', LauncherTokens.body, 'size'),
+              height: tokens.font('body', 1.2, 'lineHeight'),
+              letterSpacing: tokens.font('body', 0, 'letterSpacing')),
+          titleLarge: base.textTheme.titleLarge?.copyWith(
+              fontSize: tokens.font('title', 22, 'size'),
+              fontWeight: FontWeight.values[
+                  (tokens.font('title', 700, 'weight').round() ~/ 100)
+                      .clamp(1, 9)],
+              height: tokens.font('title', 1.15, 'lineHeight'),
+              letterSpacing: tokens.font('title', 0, 'letterSpacing')),
+          labelLarge: base.textTheme.labelLarge?.copyWith(
+              fontSize: tokens.font('control', LauncherTokens.control, 'size')),
+        ),
     dividerColor: c.line,
     iconTheme: IconThemeData(color: c.muted, size: 17),
     splashFactory: NoSplash.splashFactory,
@@ -86,31 +102,59 @@ ThemeData buildLauncherTheme(
       ),
       textStyle: TextStyle(color: c.text, fontSize: LauncherTokens.small),
     ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+      backgroundColor: c.primaryBg,
+      foregroundColor: c.primaryFg,
+      minimumSize: Size(0, tokens.buttonHeight),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(tokens.buttonRadius)),
+    )),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+      foregroundColor: c.text2,
+      minimumSize: Size(0, tokens.buttonHeight),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(tokens.buttonRadius)),
+      side: BorderSide(color: c.line),
+    )),
+    textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+      foregroundColor: c.accent,
+      minimumSize: Size(0, tokens.buttonHeight),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(tokens.buttonRadius)),
+    )),
     inputDecorationTheme: InputDecorationTheme(
-      filled: true,
+      filled: tokens.inputStyle == 'filled',
       fillColor: c.fieldBg,
       isDense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      hintStyle: TextStyle(color: c.dim, fontSize: LauncherTokens.field),
-      labelStyle: TextStyle(color: c.muted, fontSize: LauncherTokens.label),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(
-          tokens.radius(LauncherTokens.radiusField),
-        ),
-        borderSide: BorderSide(color: c.fieldBorder),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(
-          tokens.radius(LauncherTokens.radiusField),
-        ),
-        borderSide: BorderSide(color: c.fieldBorder),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(
-          tokens.radius(LauncherTokens.radiusField),
-        ),
-        borderSide: BorderSide(color: c.accent),
-      ),
+      contentPadding: EdgeInsets.symmetric(
+          horizontal: 12, vertical: (tokens.inputHeight - 20) / 2),
+      hintStyle: TextStyle(
+          color: c.dim,
+          fontSize: tokens.font('input', LauncherTokens.field, 'size'),
+          height: tokens.font('input', 1, 'lineHeight'),
+          letterSpacing: tokens.font('input', 0, 'letterSpacing')),
+      labelStyle: TextStyle(
+          color: c.muted,
+          fontSize: tokens.font('input', LauncherTokens.label, 'size')),
+      border: tokens.inputStyle == 'underline'
+          ? UnderlineInputBorder(borderSide: BorderSide(color: c.fieldBorder))
+          : OutlineInputBorder(
+              borderRadius: BorderRadius.circular(tokens.inputRadius),
+              borderSide: BorderSide(color: c.fieldBorder)),
+      enabledBorder: tokens.inputStyle == 'underline'
+          ? UnderlineInputBorder(borderSide: BorderSide(color: c.fieldBorder))
+          : OutlineInputBorder(
+              borderRadius: BorderRadius.circular(tokens.inputRadius),
+              borderSide: BorderSide(color: c.fieldBorder)),
+      focusedBorder: tokens.inputStyle == 'underline'
+          ? UnderlineInputBorder(
+              borderSide: BorderSide(color: c.accent, width: 2))
+          : OutlineInputBorder(
+              borderRadius: BorderRadius.circular(tokens.inputRadius),
+              borderSide: BorderSide(color: c.accent)),
     ),
   );
 }

@@ -85,15 +85,17 @@ class LauncherExecutableTheme {
   }) {
     final hasBackground =
         package.backgroundImage.isNotEmpty || package.backgroundHtml.isNotEmpty;
+    final hasChrome = package.runtime['chrome'] is Map &&
+        (package.runtime['chrome'] as Map).isNotEmpty;
     if (package.runtime.isEmpty && !hasBackground) {
       throw const LauncherThemeException('主题必须声明全局壁纸或至少一个页面界面。');
     }
     final ui = package.runtime;
-    _rejectUnknown(ui, const <String>{'surfaces'}, 'ui');
+    _rejectUnknown(ui, const <String>{'surfaces', 'chrome'}, 'ui');
     final rawSurfaces = ui['surfaces'] ?? const <Object?>[];
     if (rawSurfaces is! List ||
         rawSurfaces.length > 12 ||
-        (rawSurfaces.isEmpty && !hasBackground)) {
+        (rawSurfaces.isEmpty && !hasBackground && !hasChrome)) {
       throw const LauncherThemeException('ui.surfaces 必须包含 1–12 个界面，除非主题声明壁纸。');
     }
     final seenPages = <String>{};
@@ -227,7 +229,7 @@ class LauncherExecutableTheme {
         }
       }
     }
-    if (surfaces.isEmpty && !hasBackground) {
+    if (surfaces.isEmpty && !hasBackground && !hasChrome) {
       throw const LauncherThemeException('主题必须声明全局壁纸或页面界面。');
     }
     return LauncherExecutableTheme(
