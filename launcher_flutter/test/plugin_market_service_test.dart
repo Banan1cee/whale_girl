@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
-import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 
 void main() {
   late Directory directory;
@@ -107,51 +106,29 @@ void main() {
     expect(entries.single.packageBytes, 1024);
   });
 
-  test('validates level-0 theme id against plugin manifest', () {
-    final valid = service.validatePackage(_themeZip());
-    expect(valid.manifest.level, 0);
-    expect(valid.manifest.id, 'test-theme');
-
-    final mismatch = _themeZip(themeId: 'other-theme');
-    expect(
-      () => service.validatePackage(mismatch),
-      throwsA(isA<PluginMarketException>()),
-    );
+  test('accepts standalone theme kind without a numeric level', () {
+    final bundle = service.validatePackage(_executableThemeZip());
+    expect(bundle.manifest.isTheme, isTrue);
+    expect(bundle.manifest.levelLabel, '主题');
+    expect(bundle.manifest.raw.containsKey('level'), isFalse);
+    expect(bundle.manifest.raw['kind'], 'theme');
   });
 
-  test(
-      'legacy level-0 theme applies, restores after restart, disables and uninstalls',
-      () async {
-    final bundle = service.validatePackage(_themeZip());
-    final installed = await service.install(bundle);
-    final theme = LauncherThemePackage.parse(bundle.entryBytes);
-    final store = LauncherThemeStore(
-      '${directory.path}/data',
-    );
-    await store.save(theme, pluginId: bundle.manifest.id);
-    final reopenedStore = LauncherThemeStore('${directory.path}/data');
-    expect(reopenedStore.loadSelection()?.pluginId, bundle.manifest.id);
+  test('rejects numeric level-based theme manifests', () {
+    final legacy =
+        jsonDecode(_executableThemeManifestJson()) as Map<String, dynamic>
+          ..remove('kind')
+          ..['level'] = 0;
     expect(
-      reopenedStore.loadSelection()?.package.visualDigest(),
-      theme.visualDigest(),
+      () => PluginManifest.parse(legacy),
+      throwsA(isA<PluginMarketException>()),
     );
-    await service.disable(installed.id);
-    await service.uninstall(installed.id);
-    expect(
-      Directory(installed.installDirectory).existsSync(),
-      isTrue,
-      reason: 'theme data is retained while only executable assets are removed',
-    );
-    expect(await service.listInstalled(), isEmpty);
-    await store.clear();
-    expect(
-        LauncherThemeStore('${directory.path}/data').loadSelection(), isNull);
   });
 
   test('executable theme installs assets and survives restart lifecycle',
       () async {
     final bundle = service.validatePackage(_executableThemeZip());
-    expect(bundle.manifest.level, 1);
+    expect(bundle.manifest.level, isNull);
     expect(bundle.manifest.isExecutableTheme, isTrue);
     expect(
         bundle.files.keys,
@@ -169,6 +146,7 @@ void main() {
       expect(listed, isNotEmpty);
       final installed = listed.single;
       expect(installed.manifest.isExecutableTheme, isTrue);
+      expect(installed.manifest.level, isNull);
       expect(
         File('${installed.installDirectory}/ui/dashboard.json').existsSync(),
         isTrue,
@@ -241,44 +219,6 @@ String _manifestJson() => const JsonEncoder.withIndent('  ').convert(
       },
     );
 
-Uint8List _themeZip({String themeId = 'test-theme'}) {
-  final archive = Archive()
-    ..addFile(ArchiveFile.string('plugin.json', _themeManifestJson()))
-    ..addFile(
-      ArchiveFile.string(
-        'theme.json',
-        jsonEncode(<String, dynamic>{
-          'schema': 1,
-          'id': themeId,
-          'name': '测试主题',
-          'colors': <String, dynamic>{
-            'accent': '#86ADFF',
-            'background': '#080C12',
-            'surface': '#0F151E',
-            'text': '#F4F7FA',
-          },
-          'metrics': <String, dynamic>{'corner': 14},
-        }),
-      ),
-    );
-  return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
-}
-
-String _themeManifestJson() => jsonEncode(<String, dynamic>{
-      'format': 'whale-plugin/1',
-      'level': 0,
-      'id': 'test-theme',
-      'name': '测试主题',
-      'author': 'Codex',
-      'version': '1.0.0',
-      'minAppVersion': '4.3.0',
-      'description': '测试主题。',
-      'entry': 'theme.json',
-      'runtime': 'theme-data',
-      'provides': <String, dynamic>{},
-      'calls': <String>[],
-    });
-
 Uint8List _executableThemeZip() {
   final archive = Archive()
     ..addFile(
@@ -294,7 +234,7 @@ Uint8List _executableThemeZip() {
 
 String _executableThemeManifestJson() => jsonEncode(<String, dynamic>{
       'format': 'whale-plugin/1',
-      'level': 1,
+      'kind': 'theme',
       'id': 'test-exec-theme',
       'name': '测试可执行主题',
       'author': 'Codex',

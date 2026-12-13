@@ -32,6 +32,8 @@ class LauncherThemePackage {
     required this.dialogBorder,
     required this.dialogCorner,
     this.backgroundImage = '',
+    this.backgroundHtml = '',
+    this.backgroundScript = '',
     this.backgroundFit = 'cover',
     this.backgroundBlur = 0,
     this.backgroundOpacity = 1,
@@ -76,6 +78,8 @@ class LauncherThemePackage {
   final Color? dialogBorder;
   final int dialogCorner;
   final String backgroundImage;
+  final String backgroundHtml;
+  final String backgroundScript;
   final String backgroundFit;
   final double backgroundBlur;
   final double backgroundOpacity;
@@ -110,9 +114,11 @@ class LauncherThemePackage {
             if (dialogBorder != null) 'border': toHex(dialogBorder!),
             if (dialogCorner >= 0) 'corner': dialogCorner,
           },
-        if (backgroundImage.isNotEmpty)
+        if (backgroundImage.isNotEmpty || backgroundHtml.isNotEmpty)
           'background': <String, dynamic>{
-            'image': backgroundImage,
+            if (backgroundImage.isNotEmpty) 'image': backgroundImage,
+            if (backgroundHtml.isNotEmpty) 'html': backgroundHtml,
+            if (backgroundScript.isNotEmpty) 'script': backgroundScript,
             if (backgroundFit != 'cover') 'fit': backgroundFit,
             if (backgroundBlur > 0) 'blur': backgroundBlur,
             if ((backgroundOpacity - 1).abs() > 0.001)
@@ -252,6 +258,8 @@ class LauncherThemePackage {
     }
 
     var backgroundImage = '';
+    var backgroundHtml = '';
+    var backgroundScript = '';
     var backgroundFit = 'cover';
     var backgroundBlur = 0.0;
     var backgroundOpacity = 1.0;
@@ -262,11 +270,34 @@ class LauncherThemePackage {
       }
       _rejectUnknown(
         background,
-        const <String>{'image', 'fit', 'blur', 'opacity'},
+        const <String>{
+          'image',
+          'html',
+          'script',
+          'type',
+          'fit',
+          'blur',
+          'opacity'
+        },
         'background',
       );
-      backgroundImage =
-          _themeAssetPath(background['image'], 'background.image');
+      if (background.containsKey('image') == background.containsKey('html')) {
+        throw const LauncherThemeException('background 必须且只能指定 image 或 html。');
+      }
+      if (background.containsKey('image')) {
+        backgroundImage =
+            _themeAssetPath(background['image'], 'background.image');
+      } else {
+        backgroundHtml = _themeAssetPath(background['html'], 'background.html');
+        if (!RegExp(r'\.html?$', caseSensitive: false)
+            .hasMatch(backgroundHtml)) {
+          throw const LauncherThemeException('background.html 必须是 HTML 文件。');
+        }
+        if (background.containsKey('script')) {
+          backgroundScript =
+              _themeAssetPath(background['script'], 'background.script');
+        }
+      }
       if (background.containsKey('fit')) {
         backgroundFit = _string(background['fit'], 'background.fit');
         if (!const <String>{
@@ -322,6 +353,8 @@ class LauncherThemePackage {
       dialogBorder: dialogBorder,
       dialogCorner: dialogCorner,
       backgroundImage: backgroundImage,
+      backgroundHtml: backgroundHtml,
+      backgroundScript: backgroundScript,
       backgroundFit: backgroundFit,
       backgroundBlur: backgroundBlur,
       backgroundOpacity: backgroundOpacity,
@@ -344,6 +377,7 @@ class LauncherThemePackage {
       (fontScale - 1).abs() < 0.001 &&
       (spacing - 1).abs() < 0.001 &&
       backgroundImage.isEmpty &&
+      backgroundHtml.isEmpty &&
       runtime.isEmpty;
 
   void validateContrast() {
@@ -387,7 +421,7 @@ class LauncherThemePackage {
         'dialog=${toHexOrEmpty(dialogSurface)}',
         'dialogBorder=${toHexOrEmpty(dialogBorder)}',
         'dialogCorner=$dialogCorner',
-        'background=$backgroundImage',
+        'background=$backgroundImage|$backgroundHtml|$backgroundScript',
         'backgroundFit=$backgroundFit',
         'backgroundBlur=$backgroundBlur',
         'backgroundOpacity=$backgroundOpacity',

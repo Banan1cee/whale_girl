@@ -31,7 +31,7 @@ void main() {
           .toList();
       if (themeBundles.isEmpty) {
         expect(
-          bundles.every((bundle) => bundle.manifest.level >= 0),
+          bundles.every((bundle) => bundle.manifest.isTheme || (bundle.manifest.level ?? 0) >= 1),
           isTrue,
           reason: 'no level-0 theme is currently published; all existing '
               'archives still passed manifest and ZIP validation',

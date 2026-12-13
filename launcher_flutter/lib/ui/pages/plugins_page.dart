@@ -265,7 +265,12 @@ class _PluginsPageState extends State<PluginsPage> {
   List<PluginCatalogEntry> get _visibleCatalog {
     final query = _search.text.trim().toLowerCase();
     final result = _catalog.where((entry) {
-      if (_level >= 0 && entry.level != _level) return false;
+      if (_level == -2 && !entry.manifest.isTheme) {
+        return false;
+      }
+      if (_level >= 1 && (entry.manifest.isTheme || entry.level != _level)) {
+        return false;
+      }
       if (query.isEmpty) return true;
       return <String>[
         entry.manifest.name,
@@ -274,7 +279,7 @@ class _PluginsPageState extends State<PluginsPage> {
         entry.manifest.description,
       ].join(' ').toLowerCase().contains(query);
     }).toList(growable: false);
-    if (_level < 0) {
+    if (_level == -1) {
       return [
         ...result.where((entry) => entry.isOfficial),
         ...result.where((entry) => !entry.isOfficial),
@@ -286,7 +291,13 @@ class _PluginsPageState extends State<PluginsPage> {
   List<InstalledPlugin> get _visibleInstalled {
     final query = _search.text.trim().toLowerCase();
     final result = _installed.where((item) {
-      if (_level >= 0 && item.manifest.level != _level) return false;
+      if (_level == -2 && !item.manifest.isTheme) {
+        return false;
+      }
+      if (_level >= 1 &&
+          (item.manifest.isTheme || item.manifest.level != _level)) {
+        return false;
+      }
       if (query.isEmpty) return true;
       return <String>[
         item.manifest.name,
@@ -885,8 +896,13 @@ class _PluginsPageState extends State<PluginsPage> {
                           const Padding(
                               padding: EdgeInsets.only(right: 4),
                               child: Label('分类')),
-                          for (var level = -1; level <= 4; level++)
-                            LauncherButton(level < 0 ? '全部' : 'LV.$level',
+                          for (final level in const <int>[-1, -2, 1, 2, 3, 4])
+                            LauncherButton(
+                                level == -1
+                                    ? '全部'
+                                    : level == -2
+                                        ? '主题'
+                                        : 'LV.$level',
                                 kind: _level == level
                                     ? LauncherButtonKind.primary
                                     : LauncherButtonKind.ghost,
@@ -1338,20 +1354,24 @@ class _LevelBadge extends StatelessWidget {
   final PluginManifest manifest;
   @override
   Widget build(BuildContext context) {
-    final foreground = const [
-      0xff86adff,
-      0xff98a6b8,
-      0xff48e3a1,
-      0xffffc266,
-      0xffff7b7b
-    ][manifest.level.clamp(0, 4)];
-    final background = const [
-      0xff1a2a47,
-      0xff1a2431,
-      0xff123126,
-      0xff3a2a12,
-      0xff3a171a
-    ][manifest.level.clamp(0, 4)];
+    final foreground = manifest.isTheme
+        ? 0xff86adff
+        : const [
+            0xff86adff,
+            0xff98a6b8,
+            0xff48e3a1,
+            0xffffc266,
+            0xffff7b7b
+          ][(manifest.level ?? 0).clamp(0, 4)];
+    final background = manifest.isTheme
+        ? 0xff1a2a47
+        : const [
+            0xff1a2a47,
+            0xff1a2431,
+            0xff123126,
+            0xff3a2a12,
+            0xff3a171a
+          ][(manifest.level ?? 0).clamp(0, 4)];
     return Align(
         alignment: Alignment.centerLeft,
         child: Tooltip(
@@ -1362,7 +1382,7 @@ class _LevelBadge extends StatelessWidget {
                   color: Color(background),
                   borderRadius: BorderRadius.circular(5),
                   border: Border.all(color: Color(foreground))),
-              child: Text('LV.${manifest.level}',
+              child: Text(manifest.isTheme ? '主题' : 'LV.${manifest.level}',
                   style: TextStyle(color: Color(foreground), fontSize: 11))),
         ));
   }

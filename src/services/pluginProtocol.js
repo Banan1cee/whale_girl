@@ -151,6 +151,7 @@ function validateManifestShape(manifest) {
   if (!isObject(manifest)) throw fail('manifest_must_be_object');
   const policy = registry.manifest;
   if (Object.keys(manifest).some(key => !policy.allowed.includes(key))) throw fail('manifest_unknown_field');
+  if (own(manifest, 'kind')) throw fail('manifest_kind_unsupported');
   if (policy.required.some(key => !own(manifest, key))) throw fail('manifest_missing_field');
   const level = Number.isInteger(manifest.level) && registry.levels[manifest.level];
   const variants = level ? (level.runtimeVariants || [{ runtime: level.runtime, entry: level.entry }]) : [];
@@ -191,9 +192,7 @@ function validateManifestShape(manifest) {
   }
   if (!isObject(manifest.provides)) throw fail('manifest_provider_invalid');
   const providerNames = Object.keys(manifest.provides);
-  const themeRuntime = manifest.level === 1 && manifest.runtime === 'theme-runtime';
-  // 0 级纯数据主题与 1 级可执行主题都没有宿主 provider。
-  if (manifest.level === 0 || themeRuntime ? providerNames.length !== 0 : providerNames.length === 0) throw fail('manifest_provider_invalid');
+  if (providerNames.length === 0) throw fail('manifest_provider_invalid');
   for (const [name, descriptor] of Object.entries(manifest.provides)) {
     const rule = registry.providers[name];
     if (!own(registry.providers, name) || !level.providers.includes(name) || !isObject(descriptor) || Object.keys(descriptor).some(key => !descriptorKeys(rule).includes(key))
@@ -208,7 +207,6 @@ function validateManifestShape(manifest) {
     const hooks = registry.manifest.compat?.hooks;
     if (!isObject(hooks) || providerNames.some(name => !own(hooks, name))) throw fail('manifest_compat_invalid');
   }
-  if ((manifest.level === 0 || themeRuntime) && manifest.settingsSchema !== undefined) throw fail('manifest_settings_schema_invalid');
   if (!Array.isArray(manifest.calls) || new Set(manifest.calls).size !== manifest.calls.length
     || manifest.calls.some(name => typeof name !== 'string' || !level.calls.includes(name))) throw fail('manifest_calls_invalid');
   const allowedData = level.dataAccess || [];

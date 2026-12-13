@@ -88,7 +88,7 @@ void main() {
       await directory.delete(recursive: true);
     }
   });
-  test('parses a compatible level-0 theme package', () {
+  test('parses a theme data document (independent from plugin levels)', () {
     final bytes = Uint8List.fromList(
       utf8.encode(
         jsonEncode(<String, dynamic>{
