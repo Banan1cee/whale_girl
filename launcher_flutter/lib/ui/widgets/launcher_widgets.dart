@@ -171,12 +171,7 @@ class H1 extends StatelessWidget {
         fontSize: LauncherTheme.of(context)
             .tokens
             .font('title', LauncherTokens.h1, 'size'),
-        fontWeight: FontWeight.values[(LauncherTheme.of(context)
-                    .tokens
-                    .font('title', 700, 'weight')
-                    .round() ~/
-                100)
-            .clamp(1, 9)],
+        fontWeight: LauncherTheme.of(context).tokens.fontWeight('title', 700),
         height:
             LauncherTheme.of(context).tokens.font('title', 1.15, 'lineHeight'),
         letterSpacing: LauncherTheme.of(context)
@@ -189,10 +184,12 @@ class H1 extends StatelessWidget {
 }
 
 class H2 extends StatelessWidget {
-  const H2(this.text, {super.key, this.color, this.maxLines});
+  const H2(this.text,
+      {super.key, this.color, this.maxLines, this.role = 'title'});
   final String text;
   final Color? color;
   final int? maxLines;
+  final String role;
 
   @override
   Widget build(BuildContext context) {
@@ -205,8 +202,11 @@ class H2 extends StatelessWidget {
         color: color ?? c.text,
         fontSize: LauncherTheme.of(context)
             .tokens
-            .font('title', LauncherTokens.h2, 'size'),
-        fontWeight: FontWeight.w600,
+            .font(role, LauncherTokens.h2, 'size'),
+        fontWeight: LauncherTheme.of(context).tokens.fontWeight(role, 600),
+        height: LauncherTheme.of(context).tokens.font(role, 1.2, 'lineHeight'),
+        letterSpacing:
+            LauncherTheme.of(context).tokens.font(role, 0, 'letterSpacing'),
         shadows: _textHalo(context, color ?? c.text),
       ),
     );
@@ -227,13 +227,12 @@ class Label extends StatelessWidget {
         color: color ?? c.text2,
         fontSize: LauncherTheme.of(context)
             .tokens
-            .font('control', LauncherTokens.label, 'size'),
-        fontWeight: FontWeight.w600,
+            .font('label', LauncherTokens.label, 'size'),
+        fontWeight: LauncherTheme.of(context).tokens.fontWeight('label', 600),
         height:
-            LauncherTheme.of(context).tokens.font('control', 1.2, 'lineHeight'),
-        letterSpacing: LauncherTheme.of(context)
-            .tokens
-            .font('control', 0, 'letterSpacing'),
+            LauncherTheme.of(context).tokens.font('label', 1.2, 'lineHeight'),
+        letterSpacing:
+            LauncherTheme.of(context).tokens.font('label', 0, 'letterSpacing'),
         shadows: _textHalo(context, color ?? c.text2),
       ),
     );
@@ -260,11 +259,14 @@ class Small extends StatelessWidget {
         color: color ?? c.muted,
         fontSize: LauncherTheme.of(context)
             .tokens
-            .font('body', LauncherTokens.small, 'size'),
-        height:
-            LauncherTheme.of(context).tokens.font('body', 1.45, 'lineHeight'),
-        letterSpacing:
-            LauncherTheme.of(context).tokens.font('body', 0, 'letterSpacing'),
+            .font('caption', LauncherTokens.small, 'size'),
+        fontWeight: LauncherTheme.of(context).tokens.fontWeight('caption', 400),
+        height: LauncherTheme.of(context)
+            .tokens
+            .font('caption', 1.45, 'lineHeight'),
+        letterSpacing: LauncherTheme.of(context)
+            .tokens
+            .font('caption', 0, 'letterSpacing'),
         shadows: _textHalo(context, color ?? c.muted),
       ),
     );
@@ -286,12 +288,14 @@ class ValueText extends StatelessWidget {
         color: color ?? c.text,
         fontSize: LauncherTheme.of(context)
             .tokens
-            .font('body', LauncherTokens.value, 'size'),
-        fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+            .font('value', LauncherTokens.value, 'size'),
+        fontWeight: LauncherTheme.of(context)
+            .tokens
+            .fontWeight('value', bold ? 600 : 400),
         height:
-            LauncherTheme.of(context).tokens.font('body', 1.2, 'lineHeight'),
+            LauncherTheme.of(context).tokens.font('value', 1.2, 'lineHeight'),
         letterSpacing:
-            LauncherTheme.of(context).tokens.font('body', 0, 'letterSpacing'),
+            LauncherTheme.of(context).tokens.font('value', 0, 'letterSpacing'),
         shadows: _textHalo(context, color ?? c.text),
       ),
     );
@@ -357,18 +361,19 @@ class LauncherChip extends StatelessWidget {
     return Material(
       color: selected ? c.accentDim : c.chipBg,
       borderRadius: BorderRadius.circular(
-        tokens.radius(LauncherTokens.radiusChip),
+        tokens.chipRadius,
       ),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(
-          tokens.radius(LauncherTokens.radiusChip),
+          tokens.chipRadius,
         ),
         child: Container(
+          constraints: BoxConstraints(minHeight: tokens.chipHeight),
           padding: _scalePadding(padding, tokens),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(
-              tokens.radius(LauncherTokens.radiusChip),
+              tokens.chipRadius,
             ),
             border: Border.all(
                 color: selected ? c.accent.withValues(alpha: 0.55) : c.line),
@@ -377,11 +382,15 @@ class LauncherChip extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               if (icon != null) ...<Widget>[
-                Icon(icon, size: 14, color: fg),
+                Icon(icon, size: tokens.font('icon', 14, 'size'), color: fg),
                 const SizedBox(width: 6),
               ],
               Text(label,
-                  style: TextStyle(color: fg, fontSize: LauncherTokens.body)),
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: tokens.font('label', LauncherTokens.body, 'size'),
+                    fontWeight: tokens.fontWeight('label', 500),
+                  )),
             ],
           ),
         ),
@@ -502,7 +511,15 @@ class LauncherButton extends StatelessWidget {
                         fontSize: LauncherTheme.of(context)
                             .tokens
                             .font('control', LauncherTokens.control, 'size'),
-                        fontWeight: FontWeight.w600,
+                        fontWeight: LauncherTheme.of(context)
+                            .tokens
+                            .fontWeight('control', 600),
+                        height: LauncherTheme.of(context)
+                            .tokens
+                            .font('control', 1.2, 'lineHeight'),
+                        letterSpacing: LauncherTheme.of(context)
+                            .tokens
+                            .font('control', 0, 'letterSpacing'),
                       ),
                     ),
                   ),
@@ -513,6 +530,18 @@ class LauncherButton extends StatelessWidget {
       ),
     );
   }
+}
+
+class LauncherInputHeight extends StatelessWidget {
+  const LauncherInputHeight({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: LauncherTheme.of(context).tokens.inputHeight,
+        child: child,
+      );
 }
 
 class LauncherField extends StatelessWidget {
@@ -541,6 +570,27 @@ class LauncherField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = LauncherTheme.of(context).tokens;
+    final field = TextField(
+      controller: controller,
+      obscureText: obscure,
+      maxLines: obscure ? 1 : maxLines,
+      minLines: obscure ? 1 : minLines,
+      onChanged: (value) {
+        onChanged?.call(value);
+        AutoSaveForm.of(context)?.changed();
+      },
+      keyboardType: keyboardType,
+      style: TextStyle(
+        color: LauncherTheme.of(context).colors.text,
+        fontSize: tokens.font('input', LauncherTokens.field, 'size'),
+        fontWeight: tokens.fontWeight('input', 400),
+        height: tokens.font('input', 1, 'lineHeight'),
+        letterSpacing: tokens.font('input', 0, 'letterSpacing'),
+      ),
+      decoration: InputDecoration(hintText: hint, suffixIcon: suffix),
+    );
+    final isSingleLine = obscure || (maxLines == 1 && (minLines ?? 1) == 1);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -550,33 +600,11 @@ class LauncherField extends StatelessWidget {
           const SizedBox(height: 7),
         ],
         Focus(
-            onFocusChange: (focused) {
-              if (!focused) AutoSaveForm.of(context)?.flush();
-            },
-            child: TextField(
-              controller: controller,
-              obscureText: obscure,
-              maxLines: obscure ? 1 : maxLines,
-              minLines: obscure ? 1 : minLines,
-              onChanged: (value) {
-                onChanged?.call(value);
-                AutoSaveForm.of(context)?.changed();
-              },
-              keyboardType: keyboardType,
-              style: TextStyle(
-                color: LauncherTheme.of(context).colors.text,
-                fontSize: LauncherTheme.of(context)
-                    .tokens
-                    .font('input', LauncherTokens.field, 'size'),
-                height: LauncherTheme.of(context)
-                    .tokens
-                    .font('input', 1, 'lineHeight'),
-                letterSpacing: LauncherTheme.of(context)
-                    .tokens
-                    .font('input', 0, 'letterSpacing'),
-              ),
-              decoration: InputDecoration(hintText: hint, suffixIcon: suffix),
-            )),
+          onFocusChange: (focused) {
+            if (!focused) AutoSaveForm.of(context)?.flush();
+          },
+          child: isSingleLine ? LauncherInputHeight(child: field) : field,
+        ),
       ],
     );
   }
@@ -630,7 +658,9 @@ class LauncherCheckbox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = LauncherTheme.of(context).colors;
+    final theme = LauncherTheme.of(context);
+    final c = theme.colors;
+    final tokens = theme.tokens;
     return Opacity(
       opacity: enabled ? 1 : 0.45,
       child: InkWell(
@@ -640,7 +670,7 @@ class LauncherCheckbox extends StatelessWidget {
                 AutoSaveForm.of(context)?.changed(immediate: true);
               }
             : null,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(tokens.checkboxRadius),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Row(
@@ -648,16 +678,19 @@ class LauncherCheckbox extends StatelessWidget {
             children: <Widget>[
               AnimatedContainer(
                 duration: const Duration(milliseconds: 120),
-                width: 16,
-                height: 16,
+                width: tokens.checkboxSize,
+                height: tokens.checkboxSize,
                 decoration: BoxDecoration(
                   color: value ? c.accent : Colors.transparent,
                   border: Border.all(color: value ? c.accent : c.idle),
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(tokens.checkboxRadius),
                 ),
-                child: value ? Icon(Icons.check, size: 12, color: c.bg) : null,
+                child: value
+                    ? Icon(Icons.check,
+                        size: tokens.checkboxSize * .75, color: c.bg)
+                    : null,
               ),
-              const SizedBox(width: 7),
+              SizedBox(width: tokens.checkboxGap),
               Flexible(child: Small(label, color: c.text2)),
             ],
           ),
@@ -689,21 +722,29 @@ class LauncherCombo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = LauncherTheme.of(context).colors;
+    final theme = LauncherTheme.of(context);
+    final c = theme.colors;
+    final tokens = theme.tokens;
     return SizedBox(
       width: width,
-      height: 32,
+      height: tokens.dropdownHeight,
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
           value: items.contains(value) ? value : null,
           hint: Text('请选择',
-              style: TextStyle(color: c.dim, fontSize: LauncherTokens.body)),
+              style: TextStyle(
+                  color: c.dim,
+                  fontSize: tokens.font('input', LauncherTokens.body, 'size'))),
           isExpanded: true,
           dropdownColor: c.popupBg,
-          borderRadius: BorderRadius.circular(LauncherTokens.radiusField),
-          padding: const EdgeInsets.symmetric(horizontal: 11),
-          icon: Icon(Icons.keyboard_arrow_down, size: 16, color: c.muted),
-          style: TextStyle(color: c.text, fontSize: LauncherTokens.body),
+          borderRadius: BorderRadius.circular(tokens.dropdownRadius),
+          padding: EdgeInsets.symmetric(horizontal: tokens.dropdownPadding),
+          icon: Icon(Icons.keyboard_arrow_down,
+              size: tokens.font('icon', 16, 'size'), color: c.muted),
+          style: TextStyle(
+              color: c.text,
+              fontSize: tokens.font('menu', LauncherTokens.body, 'size'),
+              fontWeight: tokens.fontWeight('menu', 400)),
           items: items
               .map((item) => DropdownMenuItem<String>(
                     value: item,
@@ -1152,7 +1193,7 @@ Future<bool> showAppDialog(
         child: LauncherDialog(
             width: 460,
             danger: danger,
-            title: H2(title),
+            title: H2(title, role: 'dialog'),
             actions: [
               LauncherButton(cancel,
                   onPressed: () => Navigator.pop(dialogContext, false)),
@@ -1164,8 +1205,18 @@ Future<bool> showAppDialog(
             child: SelectableText(body,
                 style: TextStyle(
                     color: c.text2,
-                    fontSize: LauncherTokens.body,
-                    height: 1.55)))),
+                    fontSize: LauncherTheme.of(context)
+                        .tokens
+                        .font('dialog', LauncherTokens.body, 'size'),
+                    fontWeight: LauncherTheme.of(context)
+                        .tokens
+                        .fontWeight('dialog', 400),
+                    height: LauncherTheme.of(context)
+                        .tokens
+                        .font('dialog', 1.55, 'lineHeight'),
+                    letterSpacing: LauncherTheme.of(context)
+                        .tokens
+                        .font('dialog', 0, 'letterSpacing'))))),
   );
   return result ?? false;
 }
@@ -1271,9 +1322,10 @@ class _AppPromptDialogState extends State<_AppPromptDialog> {
             kind: LauncherButtonKind.primary,
             onPressed: () => Navigator.pop(context, _editor.text.trim())),
       ],
-      child: TextField(
-          controller: _editor,
-          autofocus: true,
-          maxLength: widget.maxLength,
-          decoration: InputDecoration(labelText: widget.label)));
+      child: LauncherInputHeight(
+          child: TextField(
+              controller: _editor,
+              autofocus: true,
+              maxLength: widget.maxLength,
+              decoration: InputDecoration(labelText: widget.label))));
 }

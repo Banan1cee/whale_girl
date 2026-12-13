@@ -1,6 +1,4 @@
-[English](README.md) | [中文](docs/README.zh-CN.md)
-
-# 🐋 Whale Girl
+# 鲸鲸 Whale Girl
 
 [![GitHub release](https://img.shields.io/github/v/release/whalegirl12/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
@@ -9,198 +7,173 @@
 [![Wechatauto](https://img.shields.io/badge/wechatauto-1.2.10-4B8BBE)](https://pypi.org/project/wechatauto-replica/)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 
-A local-first AI companion for WeChat. She replies in group chats, remembers what people tell her, and can also send stickers, voice messages, and daily diary entries.
+![GitHub Stars](https://img.shields.io/github/stars/whalegirl12/whale_girl?style=flat-square&label=Stars)<br>
+![GitHub Commits](https://img.shields.io/github/commit-activity/total/whalegirl12/whale_girl?style=flat-square&label=Commits)
 
-Everything is controlled from the Flutter launcher. The kernel at `127.0.0.1:8787` only serves the local HTTP API. The optional phone console runs separately; see [its setup guide](tools/remote-console/README.md).
+[English](docs/README.en.md)
 
-> **Just want to run it?** Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/latest).
-> The installer includes Node.js, Python 3.12 and the Flutter runtime, so no extra downloads are needed.
+鲸鲸是一个运行在本机的 AI 微信伙伴。她能在群聊里接话，记住聊过的事情，也能发送表情包、语音和每日日记。启动、设置、插件管理和诊断都集中在 Flutter 启动器中。
 
----
+> 想直接使用，请到 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
 
-## Current source · December 13, 2026
+## 主要能力
 
-The local source version is **4.4.0** (`package.json`). Windows uses the Flutter launcher; WPF remains as a historical reference. The old Rust/GTK Linux launcher and its packaging workflows have been removed; the Flutter Linux project and `bridge_linux/` remain in the source tree. Their presence does not establish a tested Linux release.
+- **微信群聊**：响应 @ 和名字，能顺着话题继续交流，也能在话题结束后停止接话。
+- **长期记忆**：记录私聊中主人提到的事实，压缩较早的群聊内容，并在图片或表情包无法识别时保持安静。
+- **自然表达**：把回复拆成多条短消息，减少重复和模板化表达。
+- **多媒体互动**：支持表情包、朋友圈读取与手动互动、Markdown 日记、语音识别与语音回复。
+- **联网能力**：支持模型原生搜索、DeepSeek/知乎搜索接口、本地 Bing/360 回退、热榜和链接正文读取。
+- **插件与主题**：插件市场支持安装和管理 `whale-plugin/1` 插件；独立主题可以调整启动器页面、组件样式和壁纸。
+- **统一控制台**：内核、微信桥接、人设、模型、提醒、主动搭话、插件和诊断都在启动器中管理。
 
-Use [Releases](https://github.com/whalegirl12/whale_girl/releases) for published installers; the source version alone does not mean an installer has been released. Existing compatible plugin ZIP files can be imported from **Plugin Market → Install from local file**.
+## 运行环境
 
----
+- Windows 10 或 Windows 11
+- 已登录的微信 4.x 账号，建议使用小号
+- 一个可用的大模型服务：DeepSeek、智谱 GLM、硅基流动、通义千问、豆包、OpenCode，或兼容 OpenAI 的接口
+- 可选：Ollama 或其他本地 OpenAI 兼容服务
+- 微信与鲸鲸应使用相同权限级别运行
+- 建议安装到纯 ASCII 路径，例如 `D:\whale-girl`。路径中的中文字符可能导致微信自动化失败
 
-## What it does
+## 快速开始
 
-- **WeChat replies** — answers @-mentions and her name in groups, keeps a conversation going while it is alive, and stays quiet when the topic ends.
-- **Memory** — records facts from private chats, compresses older group history, and stays silent when an image or sticker cannot be read.
-- **Human-like delivery** — splits a reply into short bubbles, avoids trailing punctuation, and rewrites repeated or parroted replies once.
-- **Extras** — stickers, Moments reading and manual interaction, Markdown diary, voice replies, web search, hot lists, and basic group admin.
-- **One control panel** — start, stop, configure, and diagnose everything from `WhaleLauncher.exe`.
+1. 从 [Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载并运行 Windows 安装包。
+2. 打开桌面上的「鲸鲸」快捷方式。
+3. 在「设置」中选择模型服务商并填写所需的 API Key。Ollama 等本地接口不要求鉴权时可留空。
+4. 打开「微信桥接」，选择账号后点击「启动」。
+5. 在「状态」页确认内核和桥接均已运行，再发一条私聊消息验证回复。
 
-## Requirements
+安装包自带 Node.js 运行时、Python 3.12、`wechatauto` 和 Flutter 运行库。语音发送使用包内的 Python/WinRT 链路，不依赖 .NET 桌面运行时，也不需要额外执行 `npm install`。
 
-- Windows 10 or 11
-- A logged-in WeChat 4.x account (a secondary account is recommended)
-- One model API key: DeepSeek, Zhipu GLM, SiliconFlow, Qwen, Doubao, OpenCode, or any OpenAI-compatible endpoint
-- Optional: Ollama or another local OpenAI-compatible server
-- Run WeChat and Whale Girl at the same privilege level. Use ordinary Windows permissions for mobile control.
-- Install into an **ASCII-only path** such as `D:\whale-girl`; Chinese characters in the path can break WeChat automation
+升级时可以直接再次运行安装包。向导会沿用原安装目录，也允许更换位置。升级或迁移前请备份 `data/` 和 `config.json`；更换安装目录后，需要自行迁移配置与数据。`WhaleLauncher.exe`、同级 DLL 和 `launcher_runtime/` 必须一起保留。
 
-## Install and first run
+手机远程控制台使用独立端口，安装与配对步骤见 [远程控制说明](tools/remote-console/README.md)。手机和电脑需加入同一个 Tailscale 网络；使用手机控制时，以普通 Windows 权限打开微信和鲸鲸。`127.0.0.1:8787` 是内核本地 API，不是浏览器控制台。
 
-1. Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/latest) and run it.
-2. Open the **Whale Girl** desktop shortcut.
-3. In the launcher, open **Settings**, choose a model provider, and fill in the API key.
-4. Open **WeChat bridge**, select the account, then press **Start**.
-5. Wait until the Status page shows both the kernel and the bridge as running.
+## 功能说明
 
-The installer bundles the Node.js runtime, Python 3.12, `wechatauto`, and the Flutter launcher runtime. Voice sending uses the bundled Python/WinRT path, so the .NET desktop runtime is no longer required. No `npm install` is required.
-
-For an upgrade, run the installer again. It offers the previous installation directory and lets you choose another location. Back up `data/` and `config.json` first; if you change directories, move your configuration and data yourself. Keep the launcher EXE, DLLs, and `launcher_runtime/` together.
-
-The optional mobile console is installed under `手机远程控制`. Follow its [setup guide](tools/remote-console/README.md) to connect over Tailscale.
-
-## Main features
-
-| Feature | What it does |
+| 功能 | 行为 |
 | --- | --- |
-| WeChat group replies | Replies to @-mentions and her name; ignores unrelated arguments |
-| Memory | Remembers owner facts and compresses old group conversations |
-| Stickers | 27 built-in images plus custom categories; sending is off by default |
-| Moments | Reads the selected account's local cache; manual like, comment, and copy-draft |
-| Diary | Writes at most one Markdown entry per day to `data/diary/YYYY/MM-DD.md` |
-| Voice | Transcribes incoming voice (DeepSeek ASR or Alibaba Cloud); optional voice replies through BreezeBlue, MiniMax, or SiliconFlow |
-| Search | Model-driven search agent: official `deepseek-flash` uses native search, DeepSeek Pro follows the DeepSeek search API, Qwen 3.7/3.8/4.0 use Qwen server-side search, and other models use saved DS/Qwen search backends or local Bing/360 |
-| Group admin | Mute/unmute, switch model, change tone, clear memory, and low-battery good-night |
-| Diagnostics | Built-in logs, account checks, UIA self-test, and update checks |
+| 微信群回复 | 响应 @ 和名字；别人互相争论时不会主动插话 |
+| 记忆 | 保存主人相关事实，压缩旧群聊，并在识别失败时避免猜测 |
+| 表情包 | 内置图片与自定义分类；自动发送默认关闭 |
+| 朋友圈 | 读取当前账号的本地缓存；支持手动点赞、评论和复制文案 |
+| 日记 | 每天最多生成一篇，保存到 `data/diary/YYYY/MM-DD.md` |
+| 语音 | 把收到的语音转成文字；可选 BreezeBlue、MiniMax 或硅基流动发送语音 |
+| 联网搜索 | 支持多个模型与搜索后端，遇到失败时按配置回退 |
+| 群管理 | 绑定微信 ID 的主人在私聊验证口令后，可禁言、解禁或切换模型 |
+| 人设、提醒与主动搭话 | 自定义人设和提示词，按需设置提醒和主动搭话 |
+| 诊断 | 提供日志、账号检查、UIA 自检和更新检查 |
 
-Detailed behavior and configuration are documented under [`docs/`](docs/).
+## 更新、停止与恢复
 
-## Updates and stopping
+- **旧版迁移**：仓库迁移前安装的版本仍会检查旧仓库。备份 `data/` 和 `config.json` 后，从官方 Releases 下载安装包并手动覆盖一次。
+- **检查更新**：在启动器中点击「检查更新」。程序会读取 `release-manifest.json`，下载官方安装包，校验 SHA-256 后覆盖安装；`data/` 和 `config.json` 默认保留。
+- **正常停止**：点击「停止」，然后关闭启动器。内核与桥接会一起退出。
+- **清理残留进程**：关闭启动器后如仍有进程，可运行 `powershell -File scripts\stop-all.ps1`。脚本会写入 `data\PAUSED`，阻止服务自动重启。
+- **恢复运行**：重新打开 `WhaleLauncher.exe` 并点击「启动」，暂停标记会被清除。
 
-- **Update**: open **Check for updates** in the launcher. It reads `release-manifest.json`, downloads the official installer, verifies SHA256, and installs over the old version. `data/` and `config.json` are preserved.
-- **Stop**: press **Stop** in the launcher, then close it. The kernel and bridge stop together.
-- **Optional cleanup**: after closing the launcher, run `powershell -File scripts\stop-all.ps1` if a process is left behind. It writes `data\PAUSED` so nothing restarts automatically.
-- **Resume**: open `WhaleLauncher.exe` and press **Start**; the pause marker is cleared.
+## 配置
 
-## Configuration
+启动器写入 `data/settings.json` 的值优先于 `config.json`。微信管理命令需要先在「设置 → 管理员魔咒」保存口令，再由绑定微信 ID 的主人在私聊验证；不需要 Windows 管理员权限。
 
-Most settings live in the launcher's **Settings** page. Advanced users can edit `config.json` directly. The template is [`config/config.example.json`](config/config.example.json); `config.json` is git-ignored.
+大部分配置可在启动器「设置」页完成。高级用户也可以直接编辑 `config.json`；配置模板见 [config/config.example.json](config/config.example.json)，本地 `config.json` 已被 `.gitignore` 忽略。
 
-| Field | Meaning |
+| 字段 | 用途 |
 | --- | --- |
-| `provider` / `deepseek.apiKey` | Model provider and key |
-| `persona.master.names` / `persona.master.wxids` | Who counts as the owner |
-| `gateway.wechat.inboundToken` | Bridge token; change it from the default |
-| `group.requireAt` | Whether group messages must @ the bot first |
-| `chat.privateMaxChars` | Reply length limit |
-| `diary.enabled` / `diary.time` | Daily diary switch and generation time |
+| `provider` / `deepseek.apiKey` | 模型服务商与 API Key |
+| `persona.master.names` / `persona.master.wxids` | 主人名称与微信号 |
+| `gateway.wechat.inboundToken` | 微信桥接令牌，建议修改默认值 |
+| `group.requireAt` | 群聊中是否必须先 @ 才会触发 |
+| `chat.privateMaxChars` | 私聊回复长度上限 |
+| `diary.enabled` / `diary.time` | 自动日记开关与生成时间 |
 
-The full field list is in [`docs/设置说明.md`](docs/设置说明.md). Owner and admin rules are explained there as well.
+完整字段、默认值和主人/管理员规则见 [设置说明](docs/设置说明.md)。
 
-## Make a plugin with AI
+## 插件与主题
 
-Use the official [whale-plugin-author skill](https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author) with a coding AI. The [download guide](docs/插件作者入门.md) contains a copyable prompt for installing the skill. The skill lives in the coding AI tool, not in Whale Girl.
+插件市场从 [Muzi0336/WG-plugins](https://github.com/Muzi0336/WG-plugins) 获取目录和安装包。已经下载的兼容 ZIP 可以在「插件市场 → 从本地安装」导入。
 
-## Documentation
+普通插件使用 1 至 4 级权限模型。独立主题不参与插件分级，可以覆盖启动器页面样式、导航、控件和壁纸。安装或启用前请确认来源、权限和插件说明。
 
-Current documentation is listed below. Superseded 4.0 plans and audit snapshots have been removed; use Git history for historical source and [CHANGELOG](docs/CHANGELOG.md) for release history.
+使用编码 AI 制作插件时，可以安装官方 [whale-plugin-author skill](https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author)。具体安装命令和提示词见 [插件作者入门](docs/插件作者入门.md)。
 
-| Document | Contents |
+## 文档
+
+| 文档 | 内容 |
 | --- | --- |
-| [`docs/设置说明.md`](docs/设置说明.md) | All configuration fields and admin commands |
-| [`docs/人设打包与分享.md`](docs/人设打包与分享.md) | Persona settings, prompts, and data-only sharing |
-| [`docs/接入微信.md`](docs/接入微信.md) | WeChat bridge, UIA elevation, multi-account notes |
-| [`docs/日记功能.md`](docs/日记功能.md) | Diary behavior and troubleshooting |
-| [`docs/朋友圈实现.md`](docs/朋友圈实现.md) | Moments cache, reading, and manual interaction |
-| [`docs/搜索模块.md`](docs/搜索模块.md) | Search sources and relevance rules |
-| [`docs/维护手册.md`](docs/维护手册.md) | Recovery, logs, backup, and factory reset |
-| [`docs/架构总览.md`](docs/架构总览.md) | Kernel, bridge, launcher, and data flow |
-| [`docs/打包与签名.md`](docs/打包与签名.md) | Build, packaging, signing, and release steps |
-| [`docs/插件作者入门.md`](docs/插件作者入门.md) | Download the official plugin-author skill for a coding AI |
-| [`docs/插件市场规范.md`](docs/插件市场规范.md) | Marketplace install, permissions, source checks, and risk |
-| [`docs/插件安全检测.md`](docs/插件安全检测.md) | What marketplace checks and traceability can prove |
-| [`docs/插件下载指南.md`](docs/插件下载指南.md) | Install, update, enable, and remove plugins |
-| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | Full change history |
+| [设置说明](docs/设置说明.md) | 全部配置项和管理员命令 |
+| [人设打包与分享](docs/人设打包与分享.md) | 人设、提示词设置与纯数据打包分享 |
+| [接入微信](docs/接入微信.md) | 微信桥接、UIA 提权与多账号说明 |
+| [日记功能](docs/日记功能.md) | 日记行为和故障排查 |
+| [朋友圈实现](docs/朋友圈实现.md) | 朋友圈缓存、读取与手动互动 |
+| [搜索模块](docs/搜索模块.md) | 搜索来源与相关性规则 |
+| [维护手册](docs/维护手册.md) | 日志、备份、自救和恢复出厂 |
+| [架构总览](docs/架构总览.md) | 内核、桥接、启动器与数据流 |
+| [打包与签名](docs/打包与签名.md) | 构建、打包、签名和发版步骤 |
+| [插件作者入门](docs/插件作者入门.md) | 下载官方插件作者 skill |
+| [插件市场规范](docs/插件市场规范.md) | 安装、授权、来源校验与风险 |
+| [插件安全检测](docs/插件安全检测.md) | 市场检查与溯源能够证明什么 |
+| [插件下载指南](docs/插件下载指南.md) | 安装、更新、启用与卸载插件 |
+| [更新记录](docs/CHANGELOG.md) | 完整版本变更 |
 
-## Project structure
+## 项目结构
 
-```
-whale-girl/                        # repository layout; runtime data is never committed
-├─ server.js                       # HTTP server and webhooks
-├─ WhaleLauncher.exe               # the only GUI entry point
-├─ package.json
-├─ release-manifest.json
-├─ README.md                       # this file
-├─ CONTRIBUTING.md
-├─ AGENTS.md
-├─ LICENSE
-├─ .gitignore
-├─ .gitattributes
-├─ .github/                        # CI and releases
-├─ config/
-│  └─ config.example.json          # configuration template
-├─ src/                            # Node.js kernel
-│  ├─ adapters/                    # outbound integrations
-│  ├─ core/                        # decisions and parsing
-│  ├─ http/                        # routes and security gates
-│  ├─ infra/                       # configuration and infrastructure
-│  ├─ llm/                         # model client
-│  ├─ memory/                      # memory and token budget
-│  ├─ persona/                     # persona and prompts
-│  ├─ pipeline/                    # message orchestration
-│  └─ services/                    # stateful services
-├─ bridge/                         # Python bridge
-├─ bridge_linux/                   # Linux bridge source
-├─ launcher/                       # historical WPF reference
-├─ launcher_flutter/               # Flutter launcher source
-├─ installer/                      # Inno Setup (bundled compiler)
-├─ scripts/                        # build and maintenance scripts
-├─ assets/                         # persona presets and lexicons
-├─ docs/                           # documentation
-├─ website/                        # static project site
-├─ vendor/                         # pinned wechatauto source
-└─ tests/                          # tests
+```text
+whale-girl/
+├─ server.js                 # HTTP 服务与 webhook
+├─ WhaleLauncher.exe         # 图形入口
+├─ src/                      # Node.js 内核
+├─ bridge/                   # Windows 微信桥接
+├─ bridge_linux/             # Linux 桥接源码
+├─ launcher_flutter/         # Flutter 启动器源码
+├─ launcher/                 # WPF 历史参考实现
+├─ installer/                # Windows 安装器
+├─ config/                   # 配置模板
+├─ assets/                   # 人设预设与词库
+├─ scripts/                  # 构建与维护脚本
+├─ docs/                     # 项目文档
+├─ website/                  # 静态官网
+├─ vendor/                   # 固定版 wechatauto
+└─ tests/                    # 自动化测试
 ```
 
-Not committed; generated at runtime: `data/` (keys, memory, logs), `runtime/` (bundled Node and Python), `artifacts/` (build output), and `config.json` (local configuration).
+运行期生成且不进入仓库的内容包括：`data/`（密钥、记忆与日志）、`runtime/`（随包运行时）、`artifacts/`（构建产物）和 `config.json`（本地配置）。
 
-## Development
+## 开发
 
-Development, tests, packaging, and release steps are in [CONTRIBUTING.md](CONTRIBUTING.md).
-The kernel uses CommonJS and has zero npm runtime dependencies. Tests run with `node tests/<name>.test.js`; see [`docs/回归测试覆盖对照.md`](docs/回归测试覆盖对照.md) for coverage notes.
+开发、测试、打包和发版步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-## Security and privacy
+```powershell
+npm test
+npm run ci
+```
 
-### Third-party plugin disclaimer
+内核使用 CommonJS，运行时没有 npm 依赖。逐项覆盖说明见 [回归测试覆盖对照](docs/回归测试覆盖对照.md)。
 
-Community plugins are developed and maintained by their respective authors. Marketplace listing, checksums, scans or reviews do not guarantee that a plugin is free of malware or vulnerabilities, and do not constitute a security endorsement. Local ZIP packages have not gone through marketplace submission checks.
+## 安全与隐私
 
-Plugins may cause privacy leaks, data loss, crashes, unintended messages, account restrictions or third-party service charges. Check the source, version and permissions, back up important data and test carefully before enabling a plugin. Stop or uninstall suspicious plugins and report the plugin ID and version. Uninstalling cannot undo messages already sent or data already disclosed.
+使用云模型时，生成回复所需的对话上下文会发送给你配置的模型服务商。
 
-To the extent permitted by applicable law, third-party plugins are provided as-is without additional warranties from the Whale Girl project or marketplace maintainers; liability remains subject to applicable law and any express agreement. This notice does not waive users' statutory rights or exclude liabilities that cannot legally be excluded, and does not replace security controls or review. Read the [full plugin disclaimer](docs/插件免责声明.md), also available inside the marketplace.
+- 内核默认只监听 `127.0.0.1:8787`，没有公网登录层，不要暴露到互联网。
+- 不要提交 API Key、微信号、群号、聊天记录或其他个人数据。
+- 微信桥接依赖 UI 自动化和本地微信数据库读取。它不会修改微信客户端或注入代码，但仍可能违反微信使用条款，账号风险由使用者承担。
+- 回复由大模型生成。公开群应谨慎启用自动回复。
+- 第三方插件可能造成隐私泄露、数据损坏、异常发言、账号风险或第三方费用。市场收录与检测不构成安全担保，详见[插件免责声明](docs/插件免责声明.md)。
+- 隐私政策见 [PRIVACY.md](docs/PRIVACY.md)。
 
-- The API binds to `127.0.0.1:8787` by default. **Never expose it to the internet**; there is no login layer.
-- `data/` and `config.json` are git-ignored. Never commit API keys, WeChat IDs, group IDs, or chat history.
-- The bridge uses UI automation and reads the local WeChat database. It does not patch WeChat or inject code, but it may still violate WeChat's terms of service. Use it at your own risk.
-- Replies are generated by a model. Be careful with automatic replies in public groups; all management commands require the admin spell.
-- Privacy policy: [`docs/PRIVACY.md`](docs/PRIVACY.md).
+## 下载与签名
 
-## Download
+只从 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases) 下载安装包。请核对 Release 中的版本、附件和 `SHA256SUMS.txt`，校验命令见 [DOWNLOAD.md](docs/DOWNLOAD.md)。
 
-Only download installers from **GitHub Releases**: <https://github.com/whalegirl12/whale_girl/releases>. Checksums and verification commands are in [`docs/DOWNLOAD.md`](docs/DOWNLOAD.md).
+当前公开发行包尚未完成生产签名，Windows 可能显示「未知发布者」。签名规则见 [CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md)。
 
-## Code signing policy
+## 致谢
 
-The Windows launcher and installer for the 4.2.0 preview passed SignPath test signing and installation checks. Production signing is pending. [GitHub Actions results](https://github.com/Banan1cee/whale_girl/actions/runs/45573742923)
+- **上善无形**：鲸鲸图标的原创角色作者。本项目图标是在其原创角色基础上的二创作品，详见 [NOTICE.md](docs/NOTICE.md)。
+- **[wechatauto-replica](https://github.com/fanyuantaier/wechatauto-replica)**（Apache-2.0）：Windows 微信 4.x 自动化库。固定副本位于 `vendor/wechatauto/`。
+- **[wxauto](https://github.com/cluic/wxauto)**（Apache-2.0）：Windows 微信自动化项目，为 `wechatauto-replica` 提供了思路与接口基础。
+- **[VB-CABLE](https://vb-audio.com/Cable/)**：可选语音发送使用的虚拟声卡。安装包只附带官方安装程序。
 
-Current release builds are **not signed yet**, so Windows may show "Unknown publisher". Verify `SHA256SUMS.txt` from the release before installing. The signing policy is in [`docs/CODE_SIGNING_POLICY.md`](docs/CODE_SIGNING_POLICY.md); the privacy policy is in [`docs/PRIVACY.md`](docs/PRIVACY.md).
+## 许可证
 
-
-## Acknowledgements
-
-- **Character author 上善无形** — the Whale Girl icon is a derivative work based on their original character. See [`docs/NOTICE.md`](docs/NOTICE.md).
-- **[wechatauto-replica](https://github.com/fanyuantaier/wechatauto-replica)** (Apache-2.0) — Windows WeChat 4.x automation library. A pinned copy lives in `vendor/wechatauto/`; build-time and runtime patches are kept outside the upstream source.
-- **[wxauto](https://github.com/cluic/wxauto)** (Apache-2.0) — the original Windows WeChat automation project whose approach inspired `wechatauto-replica`.
-- **[VB-CABLE](https://vb-audio.com/Cable/)** — virtual audio cable used by optional voice sending; the installer only ships the official driver installer.
-
-## License
-
-**AGPL-3.0-only** — see [LICENSE](LICENSE). Commercial use is allowed, but modified versions distributed or offered over a network must provide the complete corresponding source. Keep the attribution in [`docs/NOTICE.md`](docs/NOTICE.md).
+本项目使用 **AGPL-3.0-only**，见 [LICENSE](LICENSE)。允许商业使用；分发修改版或通过网络提供服务时，必须按 AGPL-3.0 提供完整对应源代码，并保留 [NOTICE.md](docs/NOTICE.md) 中的署名。

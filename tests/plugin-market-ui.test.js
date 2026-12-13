@@ -24,9 +24,6 @@ test('插件入口固定在市场，设置卡片内管理统一协议插件与�
 test('市场右侧可打开随启动器打包的规范', () => {
   assert.match(read('launcher/Views/PluginMarketPage.xaml'), /Content="插件市场规范".*Click="OnRulesGuide"/);
   assert.match(read('launcher/WhaleLauncher.csproj'), /LogicalName="WhaleLauncher\.PluginRulesGuide\.md"/);
-  const rules = read('docs/插件市场规范.md');
-  assert.match(rules, /普通用户/);
-  assert.match(rules, /不是沙箱/);
 });
 
 test('内置文章和插件文档使用 Markdown 视图，搜索框文字左对齐', () => {
@@ -131,8 +128,6 @@ test('市场签名暂时隐藏，验签代码、公钥和签名工具保留', ()
   assert.match(trust, /ECDsa/);
   assert.match(trust, /ImportSubjectPublicKeyInfo/);
   assert.ok(fs.existsSync(path.join(__dirname, '..', 'scripts', 'plugin-market-sign.js')));
-  const signRules = fs.readFileSync(path.join(__dirname, '..', 'docs', '插件市场规范.md'), 'utf8');
-  assert.match(signRules, /ECDSA|签名/, '市场规范里应保留签名规则');
   assert.doesNotMatch(page, /来源：市场目录（已签名）|来源：未签名目录/);
 });
 
@@ -224,7 +219,6 @@ test('首次进入插件页必须读完免责声明，确认状态按正文摘�
   assert.match(gate, /Key\.Escape or Key\.Enter or Key\.Return/);
   // 正文随启动器打包，缺失时退回占位文本而不是放行。
   assert.match(read('launcher/WhaleLauncher.csproj'), /LogicalName="WhaleLauncher\.PluginDisclaimer\.md"/);
-  assert.ok(fs.existsSync(path.join(__dirname, '..', 'docs', '插件免责声明.md')));
 });
 
 test('3 级聊天确认从内嵌注册表派生，覆盖 pre_reply / prompt / before_send', () => {

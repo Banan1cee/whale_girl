@@ -570,7 +570,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 ),
                 SizedBox(
                   width: 140,
-                  child: TextField(
+                  child: LauncherInputHeight(
+                      child: TextField(
                     controller: _search,
                     style: TextStyle(
                       color: colors.text,
@@ -578,7 +579,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                     ),
                     decoration: const InputDecoration(hintText: '搜索关键字'),
                     onChanged: (_) => setState(() {}),
-                  ),
+                  )),
                 ),
                 LauncherCombo(
                   value: _tail == 0 ? '全部' : '尾部 $_tail',

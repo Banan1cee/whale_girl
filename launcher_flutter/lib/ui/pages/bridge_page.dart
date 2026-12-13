@@ -700,6 +700,7 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                                 final id =
                                     '${item['wxid'] ?? item['id'] ?? item['name'] ?? index}';
                                 final selected = _selected.contains(id);
+                                final tokens = LauncherTheme.of(context).tokens;
                                 void toggle() => setState(() => selected
                                     ? _selected.remove(id)
                                     : _selected.add(id));
@@ -709,9 +710,35 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                                         padding: const EdgeInsets.symmetric(
                                             horizontal: 10, vertical: 8),
                                         child: Row(children: [
-                                          Checkbox(
-                                              value: selected,
-                                              onChanged: (_) => toggle()),
+                                          Semantics(
+                                            checked: selected,
+                                            child: AnimatedContainer(
+                                              duration: const Duration(
+                                                  milliseconds: 120),
+                                              width: tokens.checkboxSize,
+                                              height: tokens.checkboxSize,
+                                              decoration: BoxDecoration(
+                                                color: selected
+                                                    ? colors.accent
+                                                    : Colors.transparent,
+                                                border: Border.all(
+                                                    color: selected
+                                                        ? colors.accent
+                                                        : colors.idle),
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                        tokens.checkboxRadius),
+                                              ),
+                                              child: selected
+                                                  ? Icon(Icons.check,
+                                                      size:
+                                                          tokens.checkboxSize *
+                                                              .75,
+                                                      color: colors.bg)
+                                                  : null,
+                                            ),
+                                          ),
+                                          SizedBox(width: tokens.checkboxGap),
                                           Expanded(
                                               child: Small(
                                                   '${item['name'] ?? item['nickname'] ?? id}',
