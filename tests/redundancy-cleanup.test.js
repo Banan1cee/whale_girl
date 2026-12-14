@@ -35,14 +35,14 @@ test('表情包状态只读取一次且保持响应结构', () => {
   });
 });
 
-test('表情包频率、模式和必发开关保持默认、限幅和字符串兼容', () => {
-  const defaults = { mode: 'smart', fallback: false, enabled: false };
+test('表情包频率、智能模式和必发开关保持默认、限幅和字符串兼容', () => {
+  const base = { mode: 'smart', fallback: false, enabled: false };
   for (const [sticker, expected] of [
-    [undefined, { ...defaults, demandChance: 0.7, ensureSend: false }],
-    [{ demandChance: 0, ensureSend: 'FALSE' }, { ...defaults, demandChance: 0, ensureSend: false }],
-    [{ demandChance: 2, ensureSend: 'YES' }, { ...defaults, demandChance: 1, ensureSend: true }],
-    [{ demandChance: -1, ensureSend: 1 }, { ...defaults, demandChance: 0, ensureSend: true }],
-    [{ demandChance: 'invalid', ensureSend: 'on' }, { ...defaults, demandChance: 0.7, ensureSend: true }],
+    [undefined, { ...base, demandChance: 0.7, ensureSend: false }],
+    [{ demandChance: 0, ensureSend: 'FALSE' }, { ...base, demandChance: 0, ensureSend: false }],
+    [{ demandChance: 2, ensureSend: 'YES' }, { ...base, demandChance: 1, ensureSend: true }],
+    [{ demandChance: -1, ensureSend: 1 }, { ...base, demandChance: 0, ensureSend: true }],
+    [{ demandChance: 'invalid', ensureSend: 'on' }, { ...base, demandChance: 0.7, ensureSend: true }],
   ]) {
     assert.deepEqual(StickerService.prototype._demandSettings.call({ config: { sticker } }), expected);
   }

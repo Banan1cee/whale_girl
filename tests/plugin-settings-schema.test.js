@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 const {
-  validateManifest, validateSettingsSchema, validateSettings, validateSchemaValue,
+  validateManifest, validateThemeManifest, validateSettingsSchema, validateSettings, validateSchemaValue,
 } = require('../src/services/pluginProtocol');
 const registry = require('../src/services/pluginProtocolRegistry.json');
 
@@ -187,5 +187,15 @@ test('independent themes never enter the numeric plugin runtime', () => {
     entry: 'plugin.wasm', runtime: 'wasm-restricted',
     provides: {'tool.run@1': {mode: 'tool', scope: 'manual'}},
   }), {appVersion: '4.5.0'}).runtime, 'wasm-restricted');
+});
+
+test('independent themes start with the 4.4.3 Flutter launcher line', () => {
+  const theme = (minAppVersion) => Buffer.from(JSON.stringify({
+    format: registry.format, kind: 'theme', id: 'theme-version', name: '主题', author: '测试',
+    version: '1.0.0', minAppVersion, description: '主题', entry: 'theme.json', runtime: 'theme-runtime',
+  }));
+  assert.equal(validateThemeManifest(theme('4.4.3'), { appVersion: '4.4.3' }).kind, 'theme');
+  assert.throws(() => validateThemeManifest(theme('4.4.2'), { appVersion: '4.5.2' }),
+    /manifest_theme_version_invalid/);
 });
 

@@ -201,7 +201,7 @@ void main() {
     );
     final controller = LauncherAppController(
       platform: LauncherPlatform(root.path),
-      initialVersion: '4.6.0',
+      initialVersion: '4.5.2',
       pluginMarket: _StickerPageMarket(root.path, entries: plugins),
       api: api,
     );

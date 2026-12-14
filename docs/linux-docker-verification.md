@@ -19,7 +19,7 @@
 测试以 UID 1000 运行，
 仅为套件预建可写的 `artifacts/bridge-linux-tests` 隔离目录；生产源码权限不变。
 
-原生 server 包 `whale-linux-server-4.6.0.tar.gz` 由 Linux 容器脚本构建，包内包含
+原生 server 包由 Linux 容器脚本按独立 Linux 版本构建，包内包含
 与 Docker 相同的 Supervisor、Xvfb/PulseAudio 会话及 `verify-runtime.py`，并在独立
 Docker 容器中启动包内 runtime、成功返回二维码验收。它证明共享 Linux 包可运行，
 不替代原生发行版的 systemd 开机启动和权限验收。

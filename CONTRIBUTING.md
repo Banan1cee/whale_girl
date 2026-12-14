@@ -22,7 +22,7 @@ python -m pip install -r bridge/requirements.txt
 ## 二、改代码之前
 
 1. 先看 `docs/BUGS.md`：每个 bug 的现象 / 根因 / 修复 / 回归测试都记在里面，别重复踩
-2. 看 `docs/CHANGELOG.md`：确认你要改的东西没人正在做
+2. 看 `docs/CHANGELOG.md` 总索引和对应版本线（`docs/4.4/`、`docs/4.5/`、`docs/linux/`、`docs/docker/`）：确认你要改的东西没人正在做
 3. 按改动范围确认基线：`npm test` 只跑 Node 用例；Python 用例另用 `python -m unittest discover -s tests -p "test_*.py"`。CI 的 Node、Python 和 launcher 三组回归及具体命令见 `.github/workflows/tests.yml`、`scripts/test-tasks.json`。Flutter 改动还需在 `launcher_flutter/` 运行 `flutter analyze` 和 `flutter test`。
 
 ## 三、提交信息格式
@@ -177,7 +177,7 @@ Flutter SDK 需在 PATH 中，也可传 `-Flutter <flutter.bat 的路径>`。产
 - [ ] 提交信息按第三节的四段格式写，每条改动归到正确的类
 - [ ] 新增 / 修改的行为有对应测试，且**修复前会失败、修复后通过**
 - [ ] 提交前跑过 `node scripts/check-layers.js`、`node scripts/release-check.js`、`node scripts/privacy-scan.js .`
-- [ ] 改到用户看得到的行为时，`docs/CHANGELOG.md` 加一段（版本号我们合并时统一提）
+- [ ] 改到用户看得到的行为时，在当前版本线的 `docs/<主版本.次版本>/CHANGELOG.md` 加一段（Linux / Docker 写各自独立 changelog；版本号我们合并时统一提）
 - [ ] 修的是 bug 就在 `docs/BUGS.md` 加一行：现象 / 根因 / 修复 / 版本 / 回归测试
 - [ ] `git status` 里没有 `data/`、`config.json`、`wechatauto_db/`、日志、缓存、安装包产物
 - [ ] 没有提交任何真实 Key 或 wxid
