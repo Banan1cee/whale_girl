@@ -298,5 +298,121 @@ class LinuxStickerDeliveryTests(unittest.TestCase):
         )
 
 
+class ReservedStickerTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.jobs = UiJobStore(self.root / 'jobs.json')
+        self.reservation = dict(id='image-1', generation='generation-1', chatUsername='filehelper')
+        self.claimed = dict(self.reservation, path='/data/stickers/claimed.gif', status='sending')
+        self.control = mock.Mock()
+        self.control.auto_allowed.return_value = True
+        self.posts = []
+        StickerSender.calls = []
+        StickerSender.error = None
+
+    def stored(self, only=True):
+        outbox = daemon._outbox_default()
+        result = dict(reply='synthetic', stickerOnly=only, sticker=dict(
+            self.reservation, status='reserved', path='/never/use/webhook.gif'))
+        key = daemon.put_outbox(outbox, source='db', msg_id='msg', target=target().title,
+                                result=result, target_id=target().stable_id)
+        path = self.root / 'outbox.json'
+        daemon.write_outbox(outbox, path)
+        return daemon.load_outbox(path)['items'][key]
+
+    def deliver(self, record, *, rows=None, expired=False, claim_error=None):
+        def post(path, body, **_):
+            self.posts.append((path, body))
+            if path == '/api/stickers/claim':
+                if claim_error:
+                    raise claim_error
+                return {'item': self.claimed}
+            return {'ok': True}
+
+        active = [] if expired else [dict(self.reservation, status='reserved')]
+        with (
+            mock.patch.object(daemon, '_post', side_effect=post),
+            mock.patch.object(daemon, '_get', return_value={'jobs': active}),
+            mock.patch.object(daemon, 'ImageClipboardSender', StickerSender),
+            mock.patch.object(daemon, 'refresh_account'),
+            mock.patch.object(daemon, 'read_messages', side_effect=rows or [[], [media_row()]]),
+        ):
+            return daemon.process_sticker_queue(
+                atspi=object(), navigator=mock.Mock(), catalog=ChatCatalog([target()]),
+                workdir=self.root, account=account(), keys={}, token='fixture', jobs=self.jobs,
+                control=self.control, reservation=record['reply']['sticker'], target_id=record['targetId'],
+            )
+
+    def test_image_only_never_sends_placeholder_and_only_persists_reference(self):
+        record = self.stored()
+        self.assertEqual(record['reply']['bubbles'], [])
+        self.assertEqual(record['reply']['reply'], '')
+        self.assertEqual(record['reply']['sticker'], self.reservation)
+        self.assertEqual(daemon.outbox_record_decision(record, False), 'defer')
+        self.assertEqual(daemon.outbox_record_decision(record, True), 'sticker')
+        self.assertTrue(self.deliver(record))
+        self.assertEqual(StickerSender.calls, [(Path(self.claimed['path']), target().title)])
+        self.assertEqual(self.posts[-1][1]['status'], 'confirmed')
+        self.deliver(record)
+        self.assertEqual(len(StickerSender.calls), 1)
+
+    def test_mixed_reply_waits_for_text_confirmation_and_never_repeats_text(self):
+        record = self.stored(only=False)
+        self.assertEqual(daemon.outbox_record_decision(record, True), 'send')
+        self.assertEqual(record['reply']['bubbles'], ['synthetic'])
+        self.assertEqual(record['reply']['sticker'], self.reservation)
+        record['status'] = 'uncertain'
+        self.assertEqual(daemon.outbox_record_decision(record, True), 'blocked')
+        record['status'] = 'sticker_pending'
+        self.assertEqual(daemon.outbox_record_decision(record, True), 'sticker')
+        self.assertEqual(daemon.outbox_record_decision(record, False), 'defer')
+
+    def test_never_guess_target_or_submit_mismatched_claim(self):
+        record = self.stored()
+        record['targetId'] = 'wechat:elsewhere'
+        self.deliver(record)
+        self.assertEqual(self.posts, [])
+        for field in ('chatUsername', 'generation', 'id'):
+            with self.subTest(field=field):
+                original = self.claimed[field]
+                self.claimed[field] = 'other'
+                self.deliver(self.stored())
+                self.claimed[field] = original
+                self.assertEqual(StickerSender.calls, [])
+
+    def test_lost_readback_does_not_resubmit(self):
+        record = self.stored()
+        self.deliver(record, rows=[[], OSError('synthetic')])
+        self.assertEqual(self.posts[-1][1]['status'], 'unconfirmed')
+        self.deliver(record)
+        self.assertEqual(len(StickerSender.calls), 1)
+
+    def test_manual_takeover_defers_before_claim(self):
+        self.control.auto_allowed.return_value = False
+        self.assertFalse(self.deliver(self.stored()))
+        self.assertEqual(self.posts, [])
+        self.assertEqual(StickerSender.calls, [])
+
+    def test_expired_image_does_not_block_the_next_inbound_message(self):
+        self.assertTrue(self.deliver(self.stored(), expired=True))
+        self.assertEqual(self.posts, [])
+        self.assertEqual(self.jobs.snapshot()['jobs'], [])
+
+    def test_transient_claim_error_keeps_reference_for_another_gate_check(self):
+        record = self.stored()
+        self.assertFalse(self.deliver(record, claim_error=OSError('offline')))
+        self.assertEqual(StickerSender.calls, [])
+        self.assertTrue(self.deliver(record))
+        self.assertEqual(len(StickerSender.calls), 1)
+
+    def test_takeover_after_claim_cancels_before_paste(self):
+        self.control.auto_allowed.side_effect = [True, False]
+        self.assertTrue(self.deliver(self.stored()))
+        self.assertEqual(self.posts[-1][1]['status'], 'cancelled')
+        self.assertEqual(StickerSender.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
