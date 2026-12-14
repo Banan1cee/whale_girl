@@ -22,11 +22,15 @@ def main(argv=None) -> int:
     parser.add_argument("--pid", type=int)
     parser.add_argument("--wait-seconds", type=float, default=8.0)
     parser.add_argument("--daemon", action="store_true")
+    parser.add_argument("--supervised", action="store_true")
     parser.add_argument("--send", metavar="TEXT")
     parser.add_argument("--atspi-status", action="store_true")
     parser.add_argument("--atspi-visual-status", action="store_true")
     parser.add_argument("--atspi-read-once", action="store_true")
     parser.add_argument("--atspi-send", metavar="TEXT")
+    parser.add_argument("--atspi-image-send", metavar="PATH")
+    parser.add_argument("--atspi-sticker-send", metavar="PATH")
+    parser.add_argument("--atspi-voice-send", metavar="PATH")
     parser.add_argument("--atspi-clear-exact", metavar="TEXT")
     parser.add_argument("--atspi-chat", default="")
     parser.add_argument("--confirm-send", action="store_true")
@@ -79,6 +83,36 @@ def main(argv=None) -> int:
                 "bodyLogged": False,
             }, ensure_ascii=False))
             return 0
+        if (
+            args.atspi_image_send is not None
+            or args.atspi_sticker_send is not None
+            or args.atspi_voice_send is not None
+        ):
+            if not args.atspi_chat.strip():
+                raise AtspiBridgeError("target_required", "媒体发送必须指定当前会话")
+            if args.atspi_voice_send is not None:
+                from .media import VoicePressSender
+
+                media_result = VoicePressSender(atspi).send(
+                    args.atspi_voice_send,
+                    args.atspi_chat,
+                )
+            else:
+                from .media import ImageClipboardSender
+
+                media_result = ImageClipboardSender(atspi).send(
+                    args.atspi_sticker_send or args.atspi_image_send,
+                    args.atspi_chat,
+                )
+            print(json.dumps({
+                "ok": media_result.get("status") == "submitted",
+                "clientVersion": client.version,
+                "versionSupported": True,
+                "target": args.atspi_chat,
+                "bodyLogged": False,
+                **media_result,
+            }, ensure_ascii=False))
+            return 0 if media_result.get("status") == "submitted" else 3
         if args.atspi_send is not None or args.send is not None:
             text = args.atspi_send if args.atspi_send is not None else args.send
             result = atspi.send_text(

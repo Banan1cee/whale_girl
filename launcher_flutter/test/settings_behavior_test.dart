@@ -111,7 +111,7 @@ void main() {
                 'label': 'Visual',
                 'baseUrl': 'https://visual.test/v1',
                 'model': 'see',
-                'models': ['see', 'text'],
+                'models': ['text', 'see'],
                 'visionModels': ['see']
               },
               'text': {

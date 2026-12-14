@@ -118,8 +118,8 @@ function matchAccountDir(accounts, wanted) {
   if (!w) return '';
   const exact = accounts.find((a) => a.account === w);
   if (exact) return exact.account;
-  const byWxid = accounts.find((a) => a.wxid === w);
-  if (byWxid) return byWxid.account;
+  const byWxid = accounts.filter((a) => a.wxid === w);
+  if (byWxid.length) return byWxid.length === 1 ? byWxid[0].account : '';
   const loose = accounts.filter(
     (a) => a.account.toLowerCase().startsWith(w.toLowerCase()) || (a.nick && a.nick === w)
   );

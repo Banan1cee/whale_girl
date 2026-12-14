@@ -291,6 +291,9 @@ class _SettingsPageState extends State<SettingsPage> {
   dynamic _currentFieldValue(SettingsFieldSpec field) {
     if (_isTextLike(field)) {
       final text = _controllerFor(field).text.trim();
+      if (field.kind == 'sliderInput' && field.isInteger) {
+        return int.tryParse(text, radix: 10);
+      }
       if (field.numeric) return num.tryParse(text);
       if (field.kind == 'multiline') {
         return text
@@ -323,11 +326,13 @@ class _SettingsPageState extends State<SettingsPage> {
         throw FormatException(
             '${field.label}必须填写${field.isInteger ? '整数' : '有限数字'}');
       }
+      // 组合控件的 max 只限制滑条，手填值使用单独的 inputMax。
+      final min = field.inputMin ?? field.min;
+      final max = field.kind == 'sliderInput'
+          ? field.inputMax
+          : field.inputMax ?? field.max;
       if (value is num &&
-          ((field.inputMin ?? field.min) != null &&
-                  value < (field.inputMin ?? field.min)! ||
-              (field.inputMax ?? field.max) != null &&
-                  value > (field.inputMax ?? field.max)!)) {
+          ((min != null && value < min) || (max != null && value > max))) {
         if (mounted) setState(() => _busy = false);
         throw FormatException('${field.label}超出允许范围');
       }
@@ -1303,9 +1308,9 @@ class _SettingsPageState extends State<SettingsPage> {
     final info = (_settings['providers'] as Map?)?[provider];
     if (info is! Map) return [];
     return <String>{
-      ...List<String>.from((info['models'] as List?) ?? []),
       if (includeVision)
         ...List<String>.from((info['visionModels'] as List?) ?? []),
+      ...List<String>.from((info['models'] as List?) ?? []),
     }.toList();
   }
 
@@ -1319,7 +1324,87 @@ class _SettingsPageState extends State<SettingsPage> {
     return _read(path);
   }
 
+  Widget _dialogueBudget(SettingsFieldSpec field, BuildContext formContext) {
+    const tiers = {
+      2000: '极简 2,000',
+      5500: '默认 5,500',
+      10000: '标准 10,000',
+      20000: '重度 20,000',
+    };
+    final min = (field.min ?? 2000).toDouble();
+    final max = (field.max ?? 20000).toDouble();
+    final step = field.step ?? 100;
+    final controller = _controllerFor(field);
+    final colors = LauncherTheme.of(context).colors;
+
+    void choose(int next) {
+      final text = '$next';
+      if (text == controller.text) return;
+      controller.value = TextEditingValue(
+          text: text, selection: TextSelection.collapsed(offset: text.length));
+      AutoSaveForm.of(formContext)?.changed();
+    }
+
+    return FieldRow(
+      label: field.label,
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: controller,
+        builder: (context, editing, _) {
+          final number = int.tryParse(editing.text.trim(), radix: 10);
+          // 输入框可以超出常用范围，限制滑块位置时不能改写用户的精确值。
+          final position = (number ?? 5500).toDouble().clamp(min, max);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: Row(children: [
+                  Expanded(
+                      child: Slider(
+                    value: position,
+                    min: min,
+                    max: max,
+                    divisions: ((max - min) / step).round(),
+                    activeColor: colors.accent,
+                    inactiveColor: colors.surface3,
+                    onChanged: (value) => choose(value.round()),
+                  )),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                      width: 104,
+                      child: LauncherField(
+                        controller: controller,
+                        keyboardType: TextInputType.number,
+                      )),
+                ]),
+              ),
+              const SizedBox(height: 4),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final tier in tiers.entries)
+                  LauncherChip(
+                    label: tier.value,
+                    selected: number == tier.key,
+                    onTap: () => choose(tier.key),
+                  ),
+              ]),
+              const SizedBox(height: 6),
+              const Small('每轮带入的聊天记录和记忆。滑条范围 2,000–20,000，手动输入最低 1,000。'),
+              if (number == null || number < (field.inputMin ?? 1000))
+                Small('请填写不低于 1,000 的整数。', color: colors.warn)
+              else if (number > max)
+                Small('单轮输入最多 64,000 token，包含人设和对话。请为人设留出空间。',
+                    color: colors.warn),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _genericField(SettingsFieldSpec field, BuildContext formContext) {
+    if (field.kind == 'sliderInput' && field.path == 'memory.dialogueBudget') {
+      return _dialogueBudget(field, formContext);
+    }
     final colors = LauncherTheme.of(context).colors;
     if (field.kind == 'multiselect') {
       final selected =
@@ -1382,11 +1467,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       _controllerFor(model).text = _model.text;
                     }
                   } else if (preset is Map) {
-                    final list = <String>{
-                      ...List<String>.from((preset['models'] as List?) ?? []),
-                      ...List<String>.from(
-                          (preset['visionModels'] as List?) ?? [])
-                    }.toList();
+                    final list = _modelsFor(key, includeVision: true);
                     _controllerFor(model).text = list.firstOrNull ?? '';
                   }
                 });

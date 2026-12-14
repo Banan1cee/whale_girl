@@ -88,7 +88,7 @@ void main() {
       await directory.delete(recursive: true);
     }
   });
-  test('parses a compatible level-0 theme package', () {
+  test('parses a theme data document (independent from plugin levels)', () {
     final bytes = Uint8List.fromList(
       utf8.encode(
         jsonEncode(<String, dynamic>{
@@ -143,6 +143,136 @@ void main() {
     expect(applied.ok, base.ok);
     expect(applied.warn, base.warn);
     expect(applied.bad, base.bad);
+  });
+
+  test('parses global chrome tokens for navigation, controls and typography',
+      () {
+    final package = LauncherThemePackage.parse(
+        utf8.encode(jsonEncode({
+          'schema': 1,
+          'id': 'chrome-theme',
+          'name': 'Chrome Theme',
+          'ui': {
+            'chrome': {
+              'navigation': {
+                'layout': 'bottom',
+                'itemStyle': 'underline',
+                'showLabels': false,
+                'width': 92,
+                'labels': {'status': '总览'},
+                'icons': {'status': 'dashboard'},
+                'groupLabels': {'workspace': '主菜单'}
+              },
+              'topBar': {
+                'style': 'floating',
+                'height': 72,
+                'brandTitle': 'My Launcher',
+                'brandIcon': 'sparkle',
+                'showVersion': false,
+                'showStatus': false,
+                'actions': ['settings', 'theme']
+              },
+              'typography': {
+                'navigation': {'size': 14, 'weight': 700},
+                'input': {'lineHeight': 1.4, 'weight': 500},
+                'icon': {'size': 23},
+                'caption': {'size': 10, 'weight': 500}
+              },
+              'controls': {
+                'button': {'style': 'outline', 'radius': 16, 'height': 44},
+                'input': {'style': 'underline', 'radius': 5, 'height': 48},
+                'checkbox': {'size': 22, 'radius': 7, 'gap': 12},
+                'dropdown': {'height': 42, 'radius': 10, 'padding': 16},
+                'slider': {'trackHeight': 7, 'thumbRadius': 13},
+                'chip': {'height': 36, 'radius': 14},
+                'switch': {'padding': 4, 'tapTarget': 'shrink'},
+                'progress': {'thickness': 6, 'radius': 3}
+              },
+            },
+          },
+        })),
+        allowExecutable: true);
+    final tokens = LauncherChromeTokens.fromPackage(package);
+    expect(tokens.navigationLayout, 'bottom');
+    expect(tokens.navigationStyle, 'underline');
+    expect(tokens.navigationLabels, isFalse);
+    expect(tokens.topBarStyle, 'floating');
+    expect(tokens.topBarHeight, 72);
+    expect(tokens.topBarBrandTitle, 'My Launcher');
+    expect(tokens.topBarBrandIcon, 'sparkle');
+    expect(tokens.topBarShowVersion, isFalse);
+    expect(tokens.topBarShowStatus, isFalse);
+    expect(tokens.topBarActions, ['settings', 'theme']);
+    expect(tokens.navigationItemLabels['status'], '总览');
+    expect(tokens.navigationItemIcons['status'], 'dashboard');
+    expect(tokens.navigationGroupLabels['workspace'], '主菜单');
+    expect(tokens.buttonStyle, 'outline');
+    expect(tokens.inputStyle, 'underline');
+    expect(tokens.checkboxSize, 22);
+    expect(tokens.dropdownHeight, 42);
+    expect(tokens.sliderTrackHeight, 7);
+    expect(tokens.chipHeight, 36);
+    expect(tokens.switchPadding, 4);
+    expect(tokens.switchTapTarget, 'shrink');
+    expect(tokens.progressThickness, 6);
+    expect(tokens.progressRadius, 3);
+    expect(tokens.fontWeight('input', 400), FontWeight.w500);
+    expect(tokens.font('navigation', 12, 'size'), 14);
+    expect(tokens.font('caption', 12, 'size'), 10);
+    expect(tokens.font('icon', 17, 'size'), 23);
+    expect(tokens.fontWeight('caption', 400), FontWeight.w500);
+  });
+
+  test('rejects unsafe custom chrome values', () {
+    for (final chrome in [
+      {
+        'navigation': {'layout': 'webview'}
+      },
+      {
+        'controls': {
+          'button': {'style': 'execute'}
+        }
+      },
+      {
+        'topBar': {'height': 300}
+      },
+      {
+        'typography': {
+          'navigation': {'size': 100}
+        }
+      },
+      {
+        'topBar': {
+          'actions': ['theme', 'theme']
+        }
+      },
+      {
+        'navigation': {
+          'icons': {'unknown': 'settings'}
+        }
+      },
+      {
+        'controls': {
+          'slider': {'thumbRadius': 30}
+        }
+      },
+      {
+        'controls': {
+          'switch': {'tapTarget': 'huge'}
+        }
+      },
+    ]) {
+      expect(
+          () => LauncherThemePackage.parse(
+              utf8.encode(jsonEncode({
+                'schema': 1,
+                'id': 'bad-chrome',
+                'name': 'Bad',
+                'ui': {'chrome': chrome},
+              })),
+              allowExecutable: true),
+          throwsA(isA<LauncherThemeException>()));
+    }
   });
 
   test('rejects unknown theme fields', () {

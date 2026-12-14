@@ -27,10 +27,12 @@ class PluginMarketCard extends StatelessWidget {
       required this.onOpen,
       required this.primary,
       this.activity,
+      this.preview,
       this.official = false});
   final String name, author, version, description;
   final Widget badge, primary;
   final Widget? activity;
+  final Widget? preview;
   final VoidCallback onOpen;
   final bool official;
   @override
@@ -51,27 +53,46 @@ class PluginMarketCard extends StatelessWidget {
                 child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(children: [
-                  Expanded(
-                      child: Tooltip(
-                          message: name,
-                          child: Text(name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w600,
-                                  color: colors.text)))),
-                  if (official)
-                    const Padding(
-                        padding: EdgeInsets.only(left: 6),
-                        child: OfficialPluginBadge()),
-                ]),
-                const SizedBox(height: 2),
-                Row(children: [
-                  Expanded(child: Small('$author  ·  v$version', maxLines: 1)),
-                  badge
-                ]),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (preview != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: SizedBox(width: 48, height: 48, child: preview),
+                      ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            Expanded(
+                                child: Tooltip(
+                                    message: name,
+                                    child: Text(name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w600,
+                                            color: colors.text)))),
+                            if (official)
+                              const Padding(
+                                  padding: EdgeInsets.only(left: 6),
+                                  child: OfficialPluginBadge()),
+                          ]),
+                          const SizedBox(height: 2),
+                          Row(children: [
+                            Expanded(
+                                child: Small('$author  ·  v$version',
+                                    maxLines: 1)),
+                            badge
+                          ]),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 4),
                 Tooltip(
                     message: description, child: Small(summary, maxLines: 2)),
@@ -130,7 +151,8 @@ class MarketAction extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: primary ? colors.primaryBg : colors.line),
+                border:
+                    Border.all(color: primary ? colors.primaryBg : colors.line),
               ),
               child: Text(label,
                   style: TextStyle(

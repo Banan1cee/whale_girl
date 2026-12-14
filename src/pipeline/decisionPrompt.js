@@ -69,7 +69,8 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     // （心情、说话人、字数、@、梗、联网资料、动作账本……），前缀缓存才不会被每轮打断。
     const promptParts = persona.buildPromptParts({
       config: bot.config,
-      msg: { ...msg, senderName: displayName, chatTitle: msg.chatTitle || session.title, isMaster, atMe, addressedToBot: Boolean(atMe || msg.replyToBot), mentionedNames, groupParticipants, linkText, groupStyleText, voiceRequested, replyToName: msg.replyToName, ts: nowMs },
+      msg: { ...msg, stickerContext: historyForTurns.slice(-4).map(m => String(m.text || '').slice(-160)).join('\n'),
+        senderName: displayName, chatTitle: msg.chatTitle || session.title, isMaster, atMe, addressedToBot: Boolean(atMe || msg.replyToBot), mentionedNames, groupParticipants, linkText, groupStyleText, voiceRequested, replyToName: msg.replyToName, ts: nowMs },
       profile,
       // 记忆不再进 system：人物卡/事件/摘要统一放最后一条 user 消息（mem.block）
       notes: [],
@@ -82,6 +83,8 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
       envBlock,
       toolsBlock,
     });
+    // 编号只在本轮有效。保留实际候选快照，不能用模型返回的文本拼文件路径。
+    const stickerChoices = promptParts.stickerChoices;
     let system = promptParts.system;
     // 日记是「按需读取」的存档，不是每轮都塞全文。只给主人私聊这段工具说明，
     // 模型据此知道可以输出 [[diary:日期]]，由 finalize 替换成文件内容。
@@ -185,9 +188,9 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
         notes,
         rng: bot.rng,
       });
-      return { action: 'reply', key, msg, atMe, system, tail, turns, mock: true, text, reason: triggerResult.reason, turnState, budget: promptBudget };
+      return { action: 'reply', key, msg, atMe, system, tail, turns, stickerChoices, mock: true, text, reason: triggerResult.reason, turnState, budget: promptBudget };
     }
-    return { action: 'reply', key, msg, atMe, system, tail, turns, mock: false, reason: triggerResult.reason, turnState, budget: promptBudget };
+    return { action: 'reply', key, msg, atMe, system, tail, turns, stickerChoices, mock: false, reason: triggerResult.reason, turnState, budget: promptBudget };
   };
 }
 

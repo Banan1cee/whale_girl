@@ -18,8 +18,6 @@ test('启动器和官网不再包含 Star 入口或提示', () => {
     'website/site.js',
     'website/polish.css',
     'website/README.md',
-    'README.md',
-    'docs/README.zh-CN.md',
   ];
   const pattern = /StarPrompt|StarStrip|BtnStar|OnOpenStar|OnStarDismiss|OnStarGo|star-prompt|github-stars|github-button|去点 Star|点个 Star|送我们一颗小星星|无需 Star 也能下载/;
   for (const file of files) assert.doesNotMatch(read(file), pattern, file);

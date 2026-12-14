@@ -11,9 +11,9 @@ const crypto = require('node:crypto');
 const { verifyMarket, formatSummary } = require('../scripts/verify-market-plugins');
 
 const theme = (id, extra = {}) => ({
-  format: 'whale-plugin/1', level: 0, id, name: id, author: 'test', version: '1.0.0',
-  minAppVersion: '4.3.0', description: '复验夹具', entry: 'theme.json', runtime: 'theme-data',
-  provides: {}, calls: [], ...extra,
+  format: 'whale-plugin/1', kind: 'theme', id, name: id, author: 'test', version: '1.0.0',
+  minAppVersion: '4.5.0', description: '复验夹具', entry: 'theme.json', runtime: 'theme-runtime',
+  ...extra,
 });
 
 function market(t) {
@@ -41,13 +41,13 @@ test('能过当前宿主的条目算可用，超版本的条目给出具体原�
     entry(theme('good-theme'), good),
     entry(theme('future-theme', { minAppVersion: '4.9.0' }), future),
   ]));
-  const report = verifyMarket(root, { appVersion: '4.3.0' });
+  const report = verifyMarket(root, { appVersion: '4.5.0' });
   assert.equal(report.checked, 2);
   assert.equal(report.compatible, 1);
   assert.equal(report.incompatible.length, 1);
   assert.equal(report.incompatible[0].id, 'future-theme');
   assert.match(report.incompatible[0].reasons.join('；'), /app_version_incompatible/);
-  assert.equal(report.levels['0'], 2);
+  assert.equal(report.levels.theme, 2);
 });
 
 test('包文件缺失、摘要不符、路径越界都算不可用', (t) => {
@@ -61,7 +61,7 @@ test('包文件缺失、摘要不符、路径越界都算不可用', (t) => {
     entry(theme('escaped-theme'), escaped),
     entry(theme('wrong-name'), pack(root, 'other-name-1.0.0.zip')),
   ]));
-  const report = verifyMarket(root, { appVersion: '4.3.0' });
+  const report = verifyMarket(root, { appVersion: '4.5.0' });
   const reasons = Object.fromEntries(report.incompatible.map((row) => [row.id, row.reasons.join('；')]));
   assert.match(reasons['gone-theme'], /包文件不存在/);
   assert.match(reasons['stale-theme'], /包摘要与目录声明不一致/);
@@ -74,7 +74,7 @@ test('汇总文本写明条目数与失败原因，全绿时不列条目', (t) =
   fs.writeFileSync(path.join(root, 'index-v5.json'), JSON.stringify([
     entry(theme('good-theme'), pack(root, 'good-theme-1.0.0.zip')),
   ]));
-  const report = verifyMarket(root, { appVersion: '4.3.0' });
+  const report = verifyMarket(root, { appVersion: '4.5.0' });
   const summary = formatSummary(report);
   assert.match(summary, /1 个条目/);
   assert.match(summary, /全部条目都能通过当前宿主的清单校验/);
@@ -82,7 +82,7 @@ test('汇总文本写明条目数与失败原因，全绿时不列条目', (t) =
   fs.writeFileSync(path.join(root, 'index-v5.json'), JSON.stringify([
     entry(theme('future-theme', { minAppVersion: '4.9.0' }), pack(root, 'future-theme-1.0.0.zip')),
   ]));
-  const failing = formatSummary(verifyMarket(root, { appVersion: '4.3.0' }));
+  const failing = formatSummary(verifyMarket(root, { appVersion: '4.5.0' }));
   assert.match(failing, /future-theme@1\.0\.0/);
   assert.match(failing, /app_version_incompatible/);
 });

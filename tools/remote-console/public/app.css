@@ -27,6 +27,10 @@
 .feature-section input[type="checkbox"] { width: 20px; height: 20px; order: -1; }
 .feature-section input[type="file"] { max-width: 100%; }
 .feature-section button { justify-self: start; }
+.runtime-qr { display: block; width: min(100%, 320px); height: auto; border-radius: 8px; background: #fff; }
+.desktop-panel { width: 100%; min-width: 0; margin-bottom: 20px; }
+.desktop-panel > .actions { justify-content: space-between; margin-bottom: 10px; }
+.desktop-panel iframe { display: block; width: 100%; height: min(75vh, 720px); min-height: 360px; border: 1px solid var(--border); background: #111; }
 .feature-gate label { font-weight: 650; }
 .sticker-row { margin-top: 8px; }
 .sticker-row span { overflow-wrap: anywhere; }

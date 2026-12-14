@@ -1,0 +1,145 @@
+name: Linux runtime
+
+on:
+  pull_request:
+    paths:
+      - 'bridge_linux/**'
+      - 'linux/**'
+      - 'installer/linux/**'
+      - 'compose.yaml'
+      - 'docker-start.*'
+      - '.dockerignore'
+      - 'launcher_flutter/lib/platform/linux_runtime_client.dart'
+      - 'launcher_flutter/lib/platform/launcher_platform.dart'
+      - 'launcher_flutter/lib/app/launcher_controller.dart'
+      - 'tools/remote-console/**'
+      - 'tests/*linux*'
+      - 'tests/test_bridge_linux*.py'
+      - '.github/workflows/linux.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'bridge_linux/**'
+      - 'linux/**'
+      - 'installer/linux/**'
+      - 'compose.yaml'
+      - 'docker-start.*'
+      - '.dockerignore'
+      - '.github/workflows/linux.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-and-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-cryptography python3-gi gir1.2-atspi-2.0 \
+            at-spi2-core dbus-x11 xvfb openbox x11-utils
+      - name: Python bridge tests
+        run: /usr/bin/python3 -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v
+      - name: Node Linux runtime tests
+        run: |
+          node tests/linux-runtime-supervisor.test.js
+          node tests/linux-runtime-control.test.js
+          node tests/linux-profile-contract.test.js
+          node tests/linux-web-console.test.js
+          node tests/linux-certification.test.js
+          node tests/linux-deployment.test.js
+          node tests/linux-plugin-manager.test.js
+      - name: Bridge policy
+        run: /usr/bin/python3 -B -c "from pathlib import Path; from bridge_linux.policy import assert_safe; assert_safe(Path('bridge_linux'))"
+      - name: Xvfb/DBus capability smoke
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          cat > /tmp/whale-xvfb-smoke.py <<'PY'
+          import json
+          from bridge_linux.contracts import validate_linux_config
+          from bridge_linux.session import probe_environment
+          config = validate_linux_config({'profile': 'server-headless', 'wechat': {'executable': '/usr/bin/true'}})
+          report = probe_environment(config)
+          print(json.dumps(report.as_dict(), ensure_ascii=False))
+          raise SystemExit(0 if report.ok else 1)
+          PY
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 -B /tmp/whale-xvfb-smoke.py
+      - name: Docker Compose contract
+        run: |
+          sh -n docker-start.sh
+          REQUIRE_DOCKER_COMPOSE=1 node tests/linux-docker-install.test.js
+          docker compose -f installer/linux/docker/docker-compose.headless.yml config >/dev/null
+          docker compose -f installer/linux/docker/docker-compose.browser.yml config >/dev/null
+
+  flutter-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install Flutter Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - name: Analyze and test
+        working-directory: launcher_flutter
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+  certification:
+    if: startsWith(github.ref, 'refs/tags/linux-v')
+    needs: [static-and-unit, flutter-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Require certified evidence
+        env:
+          WHALE_WECHAT_BINARY: /usr/bin/wechat
+        run: node linux/scripts/check-bridge-certification.js --package "${WHALE_WECHAT_PACKAGE:?set the certified WeChat deb path}"
+
+  package-server:
+    if: startsWith(github.ref, 'refs/tags/linux-v')
+    needs: certification
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build server archive
+        run: installer/linux/build-server-package.sh
+      - name: Attest server archive
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: artifacts/linux/whale-linux-server-*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whale-linux-server
+          path: |
+            artifacts/linux/whale-linux-server-*.tar.gz
+            artifacts/linux/whale-linux-server-*.sha256

@@ -74,7 +74,9 @@ const FIELDS = {
   // ---- 表情包 ----
   // 只控制“这一轮要不要在尾部提醒她带一张”，不按概率替模型选图；0 = 只靠模型自觉。
   'sticker.demandChance': { type: 'float', min: 0, max: 1 },
-  // 命中提醒的轮次，模型没写标记也由程序补一张（1.0 + 开启才约等于每轮都发）。
+  'sticker.mode': { type: 'enum', values: ['category', 'smart', 'strict'] },
+  // 只有智能模式无候选时可以回退。补图不放宽模式约束。
+  'sticker.fallback': { type: 'bool' },
   'sticker.ensureSend': { type: 'bool' },
   'sticker.collectReceived': { type: 'bool' },
 

@@ -491,7 +491,7 @@ test('a missing python3 ZIP validator fails before plugin paths are created', t 
   assert.equal(fs.existsSync(context.pluginsDir), false);
 });
 
-test('same-version, downgrade, author, type, and corrupt-old updates leave the old install untouched', t => {
+test('same-version, downgrade, author, and corrupt-old updates leave the old install untouched', t => {
   const context = setup(t);
   const id = 'update-demo';
   const settingsSchema = {
@@ -535,20 +535,6 @@ test('same-version, downgrade, author, type, and corrupt-old updates leave the o
   const authorChange = packageFixture(context, 'update-author.zip', { manifest: base('1.2.0', 'Other Author') });
   rejected(context, { operation: 'install', zipPath: authorChange }, 'plugin_author_changed');
   assertOldInstall();
-  const typeChange = packageFixture(context, 'update-theme.zip', {
-    manifest: manifestFor({
-      id,
-      level: 0,
-      version: '1.2.0',
-      author: 'Stable Author',
-      provides: {},
-      calls: [],
-    }),
-    entry: Buffer.from(JSON.stringify({ schema: 1, id })),
-  });
-  rejected(context, { operation: 'install', zipPath: typeChange }, 'plugin_type_changed');
-  assertOldInstall();
-
   const update = packageFixture(context, 'update-1.2.0.zip', { manifest: base('1.2.0') });
   const updated = ok(context, { operation: 'install', zipPath: update });
   assert.equal(updated.version, '1.2.0');
@@ -720,21 +706,28 @@ test('replace provider conflicts reject another plugin while same-id upgrades re
   assert.equal(ok(context, { operation: 'install', zipPath: upgrade }).version, '1.0.1');
 });
 
-test('0-level theme packages install without a grant and activation is explicitly unsupported', t => {
+test('legacy numeric theme packages are rejected before creating plugin paths', t => {
   const context = setup(t);
   const id = 'theme-demo';
   const zipPath = packageFixture(context, 'theme-demo.zip', {
-    manifest: manifestFor({
-      id,
+    manifestRaw: Buffer.from(JSON.stringify({
+      format: registry.format,
       level: 0,
+      id,
+      name: 'Legacy Theme',
+      author: 'Fixture Author',
+      version: '1.0.0',
+      minAppVersion: packageVersion,
+      description: 'Legacy theme fixture',
+      entry: 'theme.json',
+      runtime: 'theme-data',
       provides: {},
       calls: [],
-    }),
+    })),
+    entry: Buffer.from(JSON.stringify({ schema: 1, id })),
+    entryName: 'theme.json',
   });
-  assert.equal(ok(context, { operation: 'install', zipPath }).level, 0);
-  const grantPath = path.join(context.pluginsDir, id, 'grant.json');
-  assert.equal(fs.existsSync(grantPath), false);
-  rejected(context, { operation: 'enable', id }, 'theme_activation_unsupported');
-  assert.equal(fs.existsSync(grantPath), false);
-  assert.equal(ok(context, { operation: 'uninstall', id }).removed, true);
+  rejected(context, { operation: 'install', zipPath }, 'invalid_plugin_manifest');
+  assertMissingInstalledFiles(context, id);
+  assert.equal(fs.existsSync(context.pluginsDir), false);
 });

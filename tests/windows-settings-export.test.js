@@ -26,6 +26,16 @@ test('windows-settings.json is deterministic and generated from the current laun
   assert.deepEqual(resource, generated);
 });
 
+test('numeric inputs accept the same range as config patches', () => {
+  const { FIELDS } = require('../src/infra/configSchema');
+  for (const field of fields) {
+    const rule = FIELDS[field.path];
+    if (field.kind !== 'num' || !rule) continue;
+    assert.deepEqual([field.inputMin ?? field.min, field.inputMax ?? field.max],
+      [rule.min, rule.max], field.path);
+  }
+});
+
 test('the exporter counts every FieldSpec and never silently drops one', () => {
   assert.equal(resource.coverage.fieldSpecTotal, EXPECTED.fieldSpec);
   assert.equal(resource.coverage.fieldSpecStatic, EXPECTED.staticFieldSpec);

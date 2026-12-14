@@ -29,6 +29,15 @@ test('离线手动绑定只接受已识别的微信账号，错误输入保留�
     path: '/api/wechat/account', body: { account: value },
   }, {});
   assert.equal((await bind(account)).current, account);
+  const snapshot = () => JSON.parse(execFileSync(process.execPath,
+    [require.resolve('../src/services/launcherSnapshot'), '--accounts'], { cwd: root }));
+  const cached = snapshot();
+  assert.equal(cached.accounts[0].wxid, 'wxid_aaaa1111');
+  assert.equal(cached.accounts[0].active, true);
+  assert.equal(cached.live, null);
+  fs.mkdirSync(path.join(dbDir, 'wxid_aaaa1111_beef', 'db_storage'), { recursive: true });
+  assert.equal((await bind('wxid_aaaa1111')).ok, false);
+  assert.equal(snapshot().current, account);
   assert.equal((await bind('unknown')).ok, false);
   assert.equal(readSnapshot(root, {})['/api/config'].config.wechat.account, account);
   assert.equal((await bind('')).wanted, '');

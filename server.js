@@ -182,6 +182,7 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
     void runtime.plugins.stop();
     runtime.scheduler?.stopAll();
     runtime.moments?.stopAutoRead();
+    runtime.stickerService?.stop();
     runtime.diary?.stop();
     runtime.stopConfigWatch?.();
     runtime.store.close();

@@ -48,6 +48,7 @@ class LauncherRuntimeSnapshot {
     this.bridgeOwned = false,
     this.wechatOnline = false,
     this.verifiedWechatAccount = '',
+    this.wechatAccountIssue = '',
     this.port = 8787,
     this.uptimeSeconds = 0,
     this.provider = '',
@@ -71,6 +72,7 @@ class LauncherRuntimeSnapshot {
   final bool bridgeOwned;
   final bool wechatOnline;
   final String verifiedWechatAccount;
+  final String wechatAccountIssue;
   final int port;
   final int uptimeSeconds;
   final String provider;
@@ -137,6 +139,9 @@ class LauncherRuntimeSnapshot {
       bridgeOnline: bridgeOnline,
       bridgeOwned: boolOf(json['bridgeOwned']),
       wechatOnline: bridge.containsKey('accountOk') ? verified : legacyOnline,
+      wechatAccountIssue: bridgeOnline && bridge['accountOk'] == false
+          ? '${bridge['accountWhy'] ?? ''}'.trim()
+          : '',
       verifiedWechatAccount:
           verified ? '${bridge['account'] ?? ''}'.trim() : '',
       port: intOf(json['port']) == 0 ? 8787 : intOf(json['port']),

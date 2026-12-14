@@ -1,0 +1,31 @@
+services:
+  whale-girl:
+    build:
+      context: ../../..
+      dockerfile: installer/linux/docker/Dockerfile.headless
+      args:
+        WECHAT_DEB_URL: ${WECHAT_DEB_URL:-https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb}
+        WECHAT_DEB_SHA256: ${WECHAT_DEB_SHA256:-d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b}
+    image: ${WHALE_IMAGE:-whale-girl:headless-local}
+    platform: linux/amd64
+    restart: unless-stopped
+    stop_grace_period: 45s
+    shm_size: ${SHM_SIZE:-1gb}
+    ports:
+      - "127.0.0.1:${WHALE_CONSOLE_PORT:-8788}:8788"
+    volumes:
+      - whale-config:/config
+      - whale-data:/data
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      WHALE_LINUX_PROFILE: server-headless
+      WHALE_LINUX_BROWSER_DESKTOP: "0"
+      WHALE_CONSOLE_HOST: "0.0.0.0"
+      WHALE_CONSOLE_PORT: "8788"
+      WHALE_KERNEL_PORT: "8787"
+      TZ: ${TZ:-Asia/Shanghai}
+
+volumes:
+  whale-config:
+  whale-data:

@@ -133,6 +133,11 @@ function readSnapshot(root, env = process.env) {
 
 if (require.main === module) {
   (async () => {
+    // 账号列表单独读取，避免每次打开普通设置时遍历微信目录。
+    if (process.argv[2] === '--accounts') {
+      const config = loadConfig({ root: process.cwd(), readOnly: true });
+      return { ...require('./wechat').wechatAccountsPayload({ config }), offline: true };
+    }
     if (process.argv[2] === '--preview-preset') {
       const config = loadConfig({ root: process.cwd(), readOnly: true });
       const patch = presets.toPatch(presets.load(config, process.argv[3]));

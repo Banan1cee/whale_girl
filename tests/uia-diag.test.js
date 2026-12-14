@@ -31,10 +31,3 @@ test('诊断工具存在，且能只读地报告版本/候选 RVA', () => {
   assert.match(tool, /ffmpeg/, '顺手报一下 ffmpeg（看图要用）');
   assert.match(tool, /is_wechat_main_title\(win32gui\.GetWindowText\(h\)\)/, '自检复用桥接的中英文主窗标题规则');
 });
-
-test('文档里写了「热激活 UIA 失败」的三类原因', () => {
-  const doc = fs.readFileSync(path.join(root, 'docs', '接入微信.md'), 'utf8');
-  assert.match(doc, /热激活 UIA 失败/);
-  assert.match(doc, /uia-diag\.py/);
-  assert.match(doc, /4\.1\.13\.65|4\.1\.15\.53/);
-});

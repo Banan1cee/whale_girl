@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:archive/archive.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:file_selector/file_selector.dart';
@@ -8,6 +10,8 @@ import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
+import '../../data/api/launcher_api.dart';
+import '../../data/plugins/plugin_market_category.dart';
 import '../../data/plugins/plugin_market_service.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
@@ -16,6 +20,32 @@ import '../../ui/widgets/plugin_readme_view.dart';
 import '../../ui/widgets/plugin_market_layout.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import '../../data/plugins/plugin_settings_validation.dart';
+
+part 'sticker_pack_market.dart';
+
+enum _MarketSection {
+  overview('概览'),
+  plugins('功能插件'),
+  themes('启动器主题'),
+  personas('人设包'),
+  stickers('表情包');
+
+  const _MarketSection(this.label);
+  final String label;
+}
+
+enum _MarketAction { refresh, installLocal, togglePlugins, document }
+
+extension on PluginMarketCategory {
+  String get label => switch (this) {
+        PluginMarketCategory.chat => '聊天与群聊',
+        PluginMarketCategory.models => '模型与检索',
+        PluginMarketCategory.memory => '记忆与记录',
+        PluginMarketCategory.media => '语音与娱乐',
+        PluginMarketCategory.automation => '自动化',
+        PluginMarketCategory.utilities => '实用工具',
+      };
+}
 
 class PluginsPage extends StatefulWidget {
   const PluginsPage({super.key, required this.controller});
@@ -31,28 +61,48 @@ class _PluginsPageState extends State<PluginsPage> {
   List<PluginCatalogEntry> _catalog = const <PluginCatalogEntry>[];
   List<InstalledPlugin> _installed = const <InstalledPlugin>[];
   List<PersonaCatalogEntry> _personas = [];
+  List<_StickerPackCatalogEntry> _stickerCatalog =
+      const <_StickerPackCatalogEntry>[];
+  List<_InstalledStickerPack> _stickerInstalled =
+      const <_InstalledStickerPack>[];
   Map<String, MarketFavorite> _favorites = {};
   Map<int, int> _comments = {};
   final Set<String> _savingFavorites = {};
   PluginCatalogEntry? _detailEntry;
-  int _tab = 0;
-  int _level = -1;
+  bool _installedView = false;
+  _MarketSection _section = _MarketSection.overview;
+  PluginMarketCategory? _pluginCategory;
   InstalledPlugin? _settingsItem;
   Map<String, dynamic> _settingsValue = {};
   final _listScroll = ScrollController();
   final _detailScroll = ScrollController();
   final _settingsKey = GlobalKey<_PluginSettingsDialogState>();
   PersonaCatalogEntry? _detailPersona;
+  _StickerPackManifest? _detailStickerPack;
+  _StickerPackPreview? _stickerPreview;
+  String? _detailStickerPackData;
   String? _documentTitle;
   String _documentText = '';
   bool _refreshing = false;
   String? _busyId;
+  String? _stickerBusyId;
+  int _stickerPreviewRequest = 0;
   bool _loading = true;
   bool _disclaimerAccepted = false;
   bool _disclaimerReadComplete = false;
   bool _pluginsEnabled = false;
+  bool _featuresLoaded = false;
+  bool _stickersEnabled = false;
+  bool _stickerLoading = false;
+  bool _stickerCatalogLoaded = false;
+  bool _stickerInstalledLoaded = false;
+  String? _stickerCatalogError;
+  String? _stickerInstalledError;
+  bool _stickerPreviewLoading = false;
+  String? _stickerPreviewError;
   bool _accepting = false;
   String _status = '正在读取市场目录…';
+  String _stickerStatus = '';
 
   LauncherAppController get c => widget.controller;
   PluginMarketService get market => c.pluginMarket;
@@ -81,13 +131,14 @@ class _PluginsPageState extends State<PluginsPage> {
       _status = '正在刷新市场与已安装插件…';
     });
     final errors = <String>[];
-    Future<void> load<T>(
-        String label, Future<T> task, void Function(T) apply) async {
+    Future<void> load<T>(String label, Future<T> task, void Function(T) apply,
+        {void Function(Object error)? onError}) async {
       try {
         final value = await task;
         if (mounted) setState(() => apply(value));
       } catch (error) {
         errors.add('$label：$error');
+        if (mounted && onError != null) setState(() => onError(error));
       }
     }
 
@@ -117,18 +168,593 @@ class _PluginsPageState extends State<PluginsPage> {
         load('总开关', c.api.get('/api/features'), (value) {
           if (!value.ok) throw StateError(value.error ?? '无法读取总开关');
           final features = value.data['features'];
-          _pluginsEnabled = features is List &&
-              features.any((f) =>
-                  f is Map && f['key'] == 'plugins' && f['value'] == true);
+          bool featureEnabled(String key) =>
+              features is List &&
+              features.any(
+                  (f) => f is Map && f['key'] == key && f['value'] == true);
+          _pluginsEnabled = featureEnabled('plugins');
+          _stickersEnabled = featureEnabled('stickers');
+          _featuresLoaded = true;
         }),
       ]);
       if (mounted) {
-        setState(() => _status =
-            errors.isEmpty ? '' : '${errors.join('；')}。已有内容仍可使用，点刷新重试。');
+        setState(() => _status = errors.isEmpty
+            ? ''
+            : '${errors.join('；')}。已有内容仍可使用，可通过「更多操作」菜单刷新。');
       }
     } finally {
       _refreshing = false;
       if (mounted) setState(() => _loading = false);
+    }
+    if (mounted &&
+        _showStickerPacks &&
+        _stickersEnabled &&
+        (forceCatalog ||
+            !_stickerCatalogLoaded ||
+            !_stickerInstalledLoaded ||
+            _stickerCatalogError != null ||
+            _stickerInstalledError != null)) {
+      _loadStickerMarket();
+    }
+  }
+
+  Future<void> _loadStickerMarket() async {
+    if (_stickerLoading || _loading || !_stickersEnabled) return;
+    setState(() {
+      _stickerLoading = true;
+      _stickerStatus = '正在读取表情包市场…';
+    });
+    final errors = <String>[];
+    Future<void> loadCatalog() async {
+      try {
+        final catalog = await _fetchStickerPackCatalog();
+        if (mounted) {
+          setState(() {
+            _stickerCatalog = catalog;
+            _stickerCatalogLoaded = true;
+            _stickerCatalogError = null;
+          });
+        }
+      } catch (error) {
+        errors.add('表情包目录：${_stickerErrorText(error)}');
+        if (mounted) {
+          setState(() => _stickerCatalogError = _stickerErrorText(error));
+        }
+      }
+    }
+
+    Future<void> loadInstalled() async {
+      try {
+        final installed = await _fetchInstalledStickerPacks();
+        if (mounted) {
+          setState(() {
+            _stickerInstalled = installed;
+            _stickerInstalledLoaded = true;
+            _stickerInstalledError = null;
+          });
+        }
+      } catch (error) {
+        errors.add('已安装表情包：${_stickerErrorText(error)}');
+        if (mounted) {
+          setState(() => _stickerInstalledError = _stickerErrorText(error));
+        }
+      }
+    }
+
+    await Future.wait(<Future<void>>[loadCatalog(), loadInstalled()]);
+    if (!mounted) return;
+    setState(() {
+      _stickerLoading = false;
+      _stickerStatus =
+          errors.isEmpty ? '' : '${errors.join('；')}。已有内容仍可使用，可通过「更多操作」菜单刷新。';
+    });
+  }
+
+  void _resetListScroll() {
+    if (_listScroll.hasClients) _listScroll.jumpTo(0);
+  }
+
+  void _selectMarketSection(_MarketSection section) {
+    if (_section == section) return;
+    _resetListScroll();
+    setState(() => _section = section);
+    if (_showStickerPacks &&
+        !_loading &&
+        _stickersEnabled &&
+        (!_stickerCatalogLoaded ||
+            !_stickerInstalledLoaded ||
+            _stickerCatalogError != null ||
+            _stickerInstalledError != null)) {
+      _loadStickerMarket();
+    }
+  }
+
+  Future<LauncherApiResult> _postStickerPack(
+    String action,
+    Map<String, dynamic> body, {
+    int timeoutSeconds = 20,
+  }) =>
+      c.api.post(
+        '/api/stickers/packs/$action',
+        body,
+        timeoutSeconds: timeoutSeconds,
+      );
+
+  void _requireStickerPackOk(LauncherApiResult result, String action) {
+    if (result.ok) return;
+    throw _StickerPackException(result.error ?? '表情包$action失败，请稍后重试。');
+  }
+
+  Future<List<_StickerPackCatalogEntry>> _fetchStickerPackCatalog() async {
+    final result = await _postStickerPack(
+      'catalog',
+      const <String, dynamic>{},
+    );
+    _requireStickerPackOk(result, '目录读取');
+    final rawItems = result.data['items'];
+    if (rawItems == null) return const <_StickerPackCatalogEntry>[];
+    if (rawItems is! List) {
+      throw const _StickerPackException('表情包目录返回格式无效。');
+    }
+    return rawItems
+        .whereType<Map<dynamic, dynamic>>()
+        .map((raw) =>
+            _StickerPackCatalogEntry.tryParse(Map<String, dynamic>.from(raw)))
+        .whereType<_StickerPackCatalogEntry>()
+        .toList(growable: false);
+  }
+
+  Future<List<_InstalledStickerPack>> _fetchInstalledStickerPacks() async {
+    final result = await _postStickerPack(
+      'list',
+      const <String, dynamic>{},
+    );
+    _requireStickerPackOk(result, '已安装列表读取');
+    final rawItems = result.data['items'];
+    if (rawItems == null) return const <_InstalledStickerPack>[];
+    if (rawItems is! List) {
+      throw const _StickerPackException('已安装表情包列表返回格式无效。');
+    }
+    return rawItems
+        .whereType<Map<dynamic, dynamic>>()
+        .map((raw) =>
+            _InstalledStickerPack.tryParse(Map<String, dynamic>.from(raw)))
+        .whereType<_InstalledStickerPack>()
+        .toList(growable: false);
+  }
+
+  Future<_StickerPackPreview> _fetchStickerPackPreview(
+    Map<String, dynamic> body,
+  ) async {
+    final result = await _postStickerPack(
+      'preview',
+      body,
+      timeoutSeconds: 40,
+    );
+    _requireStickerPackOk(result, '预览');
+    final preview = _StickerPackPreview.tryParse(result.data);
+    if (preview == null) {
+      throw const _StickerPackException('预览返回的数据不完整。');
+    }
+    return preview;
+  }
+
+  Future<List<String>> _reloadStickerPacks() async {
+    try {
+      final installed = await _fetchInstalledStickerPacks();
+      if (mounted) {
+        setState(() {
+          _stickerInstalled = installed;
+          _stickerInstalledLoaded = true;
+          _stickerInstalledError = null;
+        });
+      }
+      return const <String>[];
+    } catch (error) {
+      final message = _stickerErrorText(error);
+      if (mounted) {
+        setState(() => _stickerInstalledError = message);
+      }
+      return <String>['已安装表情包：$message'];
+    }
+  }
+
+  _StickerPackCatalogEntry? _stickerCatalogFor(String id) =>
+      _stickerCatalog.where((entry) => entry.manifest.id == id).firstOrNull;
+
+  _InstalledStickerPack? _installedStickerFor(String id) =>
+      _stickerInstalled.where((item) => item.manifest.id == id).firstOrNull;
+
+  _StickerPackPreview? _previewFor(_StickerPackManifest manifest) {
+    final preview = _stickerPreview;
+    if (preview == null) return null;
+    if (preview.manifest.id != manifest.id ||
+        preview.manifest.version != manifest.version) {
+      return null;
+    }
+    return preview;
+  }
+
+  Future<void> _showStickerPackError(
+    String title,
+    Object error, {
+    String recovery = '请确认表情包总开关已开启、内核正在运行，然后重试。',
+  }) async {
+    final message = _stickerErrorText(error);
+    if (mounted) setState(() => _stickerStatus = '$title：$message');
+    if (!mounted) return;
+    await showAppDialog(
+      context,
+      title: title,
+      body: '$message\n\n$recovery',
+      confirm: '知道了',
+      cancel: '关闭',
+      danger: true,
+    );
+  }
+
+  Future<void> _openStickerPackDetail(
+    _StickerPackManifest manifest, {
+    String? localData,
+  }) async {
+    if (_detailScroll.hasClients) _detailScroll.jumpTo(0);
+    final request = ++_stickerPreviewRequest;
+    setState(() {
+      _detailEntry = null;
+      _detailPersona = null;
+      _documentTitle = null;
+      _detailStickerPack = manifest;
+      _detailStickerPackData = localData;
+      _stickerPreview = null;
+      _stickerPreviewError = null;
+      _stickerPreviewLoading = _stickersEnabled;
+    });
+    if (_stickersEnabled) {
+      await _loadStickerPackPreview(request, manifest, localData: localData);
+    }
+  }
+
+  Future<void> _loadStickerPackPreview(
+    int request,
+    _StickerPackManifest manifest, {
+    String? localData,
+  }) async {
+    try {
+      final preview = await _fetchStickerPackPreview(
+        localData == null
+            ? <String, dynamic>{
+                'id': manifest.id,
+                'version': manifest.version,
+              }
+            : <String, dynamic>{'data': localData},
+      );
+      if (!mounted || request != _stickerPreviewRequest) return;
+      setState(() {
+        _detailStickerPack = preview.manifest;
+        _stickerPreview = preview;
+        _stickerPreviewError = null;
+        _stickerPreviewLoading = false;
+      });
+    } catch (error) {
+      if (!mounted || request != _stickerPreviewRequest) return;
+      setState(() {
+        _stickerPreviewError = _stickerErrorText(error);
+        _stickerPreviewLoading = false;
+      });
+    }
+  }
+
+  Future<void> _retryStickerPackPreview() async {
+    final manifest = _detailStickerPack;
+    if (manifest == null || _stickerPreviewLoading || !_stickersEnabled) {
+      return;
+    }
+    final request = ++_stickerPreviewRequest;
+    setState(() {
+      _stickerPreviewError = null;
+      _stickerPreviewLoading = true;
+    });
+    await _loadStickerPackPreview(
+      request,
+      manifest,
+      localData: _detailStickerPackData,
+    );
+  }
+
+  Future<void> _installStickerPack(
+    _StickerPackManifest requested, {
+    String? localData,
+  }) async {
+    if (!_stickersEnabled) {
+      setState(() => _stickerStatus = '请先在「表情包」页开启表情包总开关，再安装或启用表情包。');
+      return;
+    }
+    if (_stickerBusyId != null) return;
+    if (_stickerLoading ||
+        !_stickerInstalledLoaded ||
+        _stickerInstalledError != null) {
+      await _showStickerPackError(
+        '无法安装表情包',
+        const _StickerPackException('尚未成功读取已安装表情包列表。'),
+        recovery: '请先刷新表情包市场，再决定安装或更新，避免覆盖已损坏或不一致的包。',
+      );
+      return;
+    }
+    final initialInstalled = _installedStickerFor(requested.id);
+    if (initialInstalled?.damaged == true) {
+      await _showStickerPackError(
+        '无法安装表情包',
+        const _StickerPackException('当前已安装的表情包已损坏，只能先卸载。'),
+        recovery: '请卸载已损坏的版本，再从目录重新安装。',
+      );
+      return;
+    }
+
+    var manifest = requested;
+    var preview = _previewFor(manifest);
+    if (preview == null) {
+      final busy = 'pack:${manifest.id}';
+      setState(() {
+        _stickerBusyId = busy;
+        _stickerStatus = '正在核对 ${manifest.name}…';
+      });
+      try {
+        preview = await _fetchStickerPackPreview(
+          localData == null
+              ? <String, dynamic>{
+                  'id': manifest.id,
+                  'version': manifest.version,
+                }
+              : <String, dynamic>{'data': localData},
+        );
+        manifest = preview.manifest;
+        if (mounted) {
+          setState(() {
+            _stickerPreview = preview;
+            _stickerPreviewError = null;
+            _stickerPreviewLoading = false;
+            if (_detailStickerPack?.id == manifest.id) {
+              _detailStickerPack = manifest;
+            }
+          });
+        }
+      } catch (error) {
+        if (mounted) setState(() => _stickerBusyId = null);
+        await _showStickerPackError('安装表情包失败', error);
+        return;
+      }
+      if (mounted) setState(() => _stickerBusyId = null);
+      if (!mounted) return;
+    }
+
+    final installed = _installedStickerFor(manifest.id);
+    if (installed?.damaged == true) {
+      await _showStickerPackError(
+        '无法安装表情包',
+        const _StickerPackException('当前已安装的表情包已损坏，只能先卸载。'),
+        recovery: '请卸载已损坏的版本，再从目录重新安装。',
+      );
+      return;
+    }
+    if (installed != null && installed.manifest.author != manifest.author) {
+      await _showStickerPackError(
+        '无法更新表情包',
+        const _StickerPackException('作者信息与已安装版本不一致。'),
+        recovery: '请先卸载现有版本，再安装这个表情包。',
+      );
+      return;
+    }
+    if (installed != null &&
+        _compareVersions(manifest.version, installed.manifest.version) <= 0) {
+      setState(() => _stickerStatus = '${manifest.name} 已安装，无需更新。');
+      return;
+    }
+
+    final updating = installed != null;
+    final summary = manifest.description.trim().isEmpty
+        ? '作者未提供简介。'
+        : manifest.description.trim();
+    final confirmed = await showAppDialog(
+      context,
+      title: updating ? '更新表情包' : '安装表情包',
+      body: '${manifest.name} · v${manifest.version}\n'
+          '${manifest.author} · ${manifest.category.isEmpty ? '未分类' : manifest.category}\n'
+          '${manifest.imageCount} 张图片'
+          '${manifest.animatedCount > 0 ? '（含 ${manifest.animatedCount} 张动态图）' : ''}\n\n'
+          '$summary\n\n'
+          '许可：${manifest.license}\n\n'
+          '表情包是纯数据 ZIP，不会执行代码。安装时会校验包体、图片和 JSON。',
+      confirm: updating ? '下载并更新' : '下载并安装',
+      cancel: '取消',
+    );
+    if (!confirmed || !mounted) return;
+
+    final body = <String, dynamic>{
+      if (localData == null) ...<String, dynamic>{
+        'id': manifest.id,
+        'version': manifest.version,
+      } else
+        'data': localData,
+      'confirm': true,
+      if (preview.sha256.isNotEmpty) 'sha256': preview.sha256,
+    };
+    setState(() {
+      _stickerBusyId = 'pack:${manifest.id}';
+      _stickerStatus =
+          updating ? '正在更新 ${manifest.name}…' : '正在下载、校验并安装 ${manifest.name}…';
+    });
+    try {
+      final result = await _postStickerPack(
+        'install',
+        body,
+        timeoutSeconds: 90,
+      );
+      _requireStickerPackOk(result, updating ? '更新' : '安装');
+      final rebuilt = _stickerPackInt(result.data['rebuilt']);
+      final reloadErrors = await _reloadStickerPacks();
+      if (!mounted) return;
+      setState(() {
+        _detailStickerPackData = null;
+        final rebuiltText = rebuilt > 0 ? '，已重建 $rebuilt 张图片的检索向量' : '';
+        final reloadText =
+            reloadErrors.isEmpty ? '' : '；列表刷新失败：${reloadErrors.join('；')}';
+        _stickerStatus =
+            '${updating ? '已更新' : '已安装'} ${manifest.name}$rebuiltText$reloadText。';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _stickerBusyId = null);
+      await _showStickerPackError(
+        updating ? '更新表情包失败' : '安装表情包失败',
+        error,
+      );
+    } finally {
+      if (mounted && _stickerBusyId == 'pack:${manifest.id}') {
+        setState(() => _stickerBusyId = null);
+      }
+    }
+  }
+
+  Future<void> _setStickerPackEnabled(
+    _InstalledStickerPack item,
+    bool enabled,
+  ) async {
+    if (item.damaged) {
+      setState(() => _stickerStatus = '表情包已损坏，只能卸载后重新安装。');
+      return;
+    }
+    if (enabled && !_stickersEnabled) {
+      setState(() => _stickerStatus = '请先在「表情包」页开启表情包总开关，再启用表情包。');
+      return;
+    }
+    if (_stickerBusyId != null) return;
+    setState(() {
+      _stickerBusyId = 'pack:${item.manifest.id}';
+      _stickerStatus = '${enabled ? '正在启用' : '正在停用'} ${item.manifest.name}…';
+    });
+    try {
+      final result = await _postStickerPack(
+        'enable',
+        <String, dynamic>{
+          'id': item.manifest.id,
+          'enabled': enabled,
+        },
+      );
+      _requireStickerPackOk(result, enabled ? '启用' : '停用');
+      final reloadErrors = await _reloadStickerPacks();
+      if (!mounted) return;
+      final suffix =
+          reloadErrors.isEmpty ? '' : '；列表刷新失败：${reloadErrors.join('；')}';
+      setState(() {
+        _stickerStatus =
+            '${enabled ? '已启用' : '已停用'} ${item.manifest.name}$suffix。';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _stickerBusyId = null);
+      await _showStickerPackError(
+        enabled ? '启用表情包失败' : '停用表情包失败',
+        error,
+      );
+    } finally {
+      if (mounted && _stickerBusyId == 'pack:${item.manifest.id}') {
+        setState(() => _stickerBusyId = null);
+      }
+    }
+  }
+
+  Future<void> _rebuildStickerPack(_InstalledStickerPack item) async {
+    if (item.damaged) {
+      setState(() => _stickerStatus = '表情包已损坏，只能卸载后重新安装。');
+      return;
+    }
+    if (!_stickersEnabled) {
+      setState(() => _stickerStatus = '请先在「表情包」页开启表情包总开关，再重建向量。');
+      return;
+    }
+    if (_stickerBusyId != null) return;
+    final confirmed = await showAppDialog(
+      context,
+      title: '重建检索向量',
+      body: '重新扫描 ${item.manifest.name} 的图片并生成检索向量？\n\n'
+          '图片与已有含义不会被修改，图片较多时可能需要一些时间。',
+      confirm: '开始重建',
+      cancel: '取消',
+    );
+    if (!confirmed || !mounted) return;
+    setState(() {
+      _stickerBusyId = 'pack:${item.manifest.id}';
+      _stickerStatus = '正在重建 ${item.manifest.name} 的检索向量…';
+    });
+    try {
+      final result = await _postStickerPack(
+        'rebuild',
+        <String, dynamic>{'id': item.manifest.id},
+        timeoutSeconds: 120,
+      );
+      _requireStickerPackOk(result, '向量重建');
+      final rebuilt = _stickerPackInt(result.data['rebuilt']);
+      await _reloadStickerPacks();
+      if (mounted) {
+        setState(() => _stickerStatus =
+            '已重建 ${item.manifest.name}${rebuilt > 0 ? ' 的 $rebuilt 张图片向量' : ' 的检索向量'}。');
+      }
+    } catch (error) {
+      if (mounted) setState(() => _stickerBusyId = null);
+      await _showStickerPackError('重建向量失败', error);
+    } finally {
+      if (mounted && _stickerBusyId == 'pack:${item.manifest.id}') {
+        setState(() => _stickerBusyId = null);
+      }
+    }
+  }
+
+  Future<void> _uninstallStickerPack(_InstalledStickerPack item) async {
+    if (_stickerBusyId != null) return;
+    final confirmed = await showAppDialog(
+      context,
+      title: '卸载表情包',
+      body: '卸载 ${item.manifest.name}？\n\n'
+          '${item.manifest.id} · v${item.manifest.version}\n\n'
+          '图片、含义和检索向量会从本机图库移除。此操作不会删除本地原始 ZIP。',
+      confirm: '卸载',
+      cancel: '取消',
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
+    setState(() {
+      _stickerBusyId = 'pack:${item.manifest.id}';
+      _stickerStatus = '正在卸载 ${item.manifest.name}…';
+    });
+    try {
+      final result = await _postStickerPack(
+        'uninstall',
+        <String, dynamic>{
+          'id': item.manifest.id,
+          'confirm': true,
+        },
+      );
+      _requireStickerPackOk(result, '卸载');
+      final reloadErrors = await _reloadStickerPacks();
+      if (!mounted) return;
+      final suffix =
+          reloadErrors.isEmpty ? '' : '；列表刷新失败：${reloadErrors.join('；')}';
+      setState(() {
+        if (_detailStickerPack?.id == item.manifest.id) {
+          _stickerPreviewRequest++;
+          _detailStickerPack = null;
+          _detailStickerPackData = null;
+          _stickerPreview = null;
+          _stickerPreviewError = null;
+          _stickerPreviewLoading = false;
+        }
+        _stickerStatus = '已卸载 ${item.manifest.name}$suffix。';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _stickerBusyId = null);
+      await _showStickerPackError('卸载表情包失败', error);
+    } finally {
+      if (mounted && _stickerBusyId == 'pack:${item.manifest.id}') {
+        setState(() => _stickerBusyId = null);
+      }
     }
   }
 
@@ -223,7 +849,9 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _togglePlugins() async {
+    if (_busyId != null || !_featuresLoaded) return;
     final target = !_pluginsEnabled;
+    setState(() => _busyId = 'feature-switch');
     try {
       final result = await c.api
           .post('/api/features', {'key': 'plugins', 'value': target});
@@ -237,22 +865,51 @@ class _PluginsPageState extends State<PluginsPage> {
       }
     } catch (error) {
       if (mounted) setState(() => _status = '插件总开关保存失败：$error');
+    } finally {
+      if (mounted) setState(() => _busyId = null);
     }
+  }
+
+  PluginMarketCategory? _categoryFor(
+      PluginManifest manifest, PluginMarketCategory? declared) {
+    if (manifest.isTheme) return null;
+    return declared ?? PluginMarketCategory.infer(manifest.provides.keys);
+  }
+
+  PluginCatalogEntry? _catalogForInstalled(InstalledPlugin item) => _catalog
+      .where((entry) =>
+          entry.id == item.id &&
+          entry.manifest.isTheme == item.manifest.isTheme &&
+          entry.author.trim().toLowerCase() ==
+              item.manifest.author.trim().toLowerCase())
+      .firstOrNull;
+
+  bool _includesPlugin(
+      PluginManifest manifest, PluginMarketCategory? category) {
+    return switch (_section) {
+      _MarketSection.overview => true,
+      _MarketSection.plugins => category != null &&
+          (_pluginCategory == null || _pluginCategory == category),
+      _MarketSection.themes => manifest.isTheme,
+      _MarketSection.personas || _MarketSection.stickers => false,
+    };
   }
 
   List<PluginCatalogEntry> get _visibleCatalog {
     final query = _search.text.trim().toLowerCase();
     final result = _catalog.where((entry) {
-      if (_level >= 0 && entry.level != _level) return false;
+      final category = _categoryFor(entry.manifest, entry.marketCategory);
+      if (!_includesPlugin(entry.manifest, category)) return false;
       if (query.isEmpty) return true;
       return <String>[
         entry.manifest.name,
         entry.manifest.id,
         entry.manifest.author,
         entry.manifest.description,
+        if (category != null) category.label,
       ].join(' ').toLowerCase().contains(query);
     }).toList(growable: false);
-    if (_level < 0) {
+    if (_section == _MarketSection.overview) {
       return [
         ...result.where((entry) => entry.isOfficial),
         ...result.where((entry) => !entry.isOfficial),
@@ -264,13 +921,56 @@ class _PluginsPageState extends State<PluginsPage> {
   List<InstalledPlugin> get _visibleInstalled {
     final query = _search.text.trim().toLowerCase();
     final result = _installed.where((item) {
-      if (_level >= 0 && item.manifest.level != _level) return false;
+      final category = _categoryFor(
+          item.manifest, _catalogForInstalled(item)?.marketCategory);
+      if (!_includesPlugin(item.manifest, category)) return false;
       if (query.isEmpty) return true;
       return <String>[
         item.manifest.name,
         item.manifest.id,
         item.manifest.author,
         item.manifest.description,
+        if (category != null) category.label,
+      ].join(' ').toLowerCase().contains(query);
+    }).toList(growable: false);
+    result.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
+    return result;
+  }
+
+  bool get _showStickerPacks => _section == _MarketSection.stickers;
+
+  List<_StickerPackCatalogEntry> get _visibleStickerCatalog {
+    if (!_showStickerPacks) return const <_StickerPackCatalogEntry>[];
+    final query = _search.text.trim().toLowerCase();
+    final result = _stickerCatalog.where((entry) {
+      if (query.isEmpty) return true;
+      final manifest = entry.manifest;
+      return <String>[
+        manifest.name,
+        manifest.id,
+        manifest.author,
+        manifest.category,
+        manifest.description,
+        manifest.license,
+      ].join(' ').toLowerCase().contains(query);
+    }).toList(growable: false);
+    result.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
+    return result;
+  }
+
+  List<_InstalledStickerPack> get _visibleStickerInstalled {
+    if (!_showStickerPacks) return const <_InstalledStickerPack>[];
+    final query = _search.text.trim().toLowerCase();
+    final result = _stickerInstalled.where((item) {
+      if (query.isEmpty) return true;
+      final manifest = item.manifest;
+      return <String>[
+        manifest.name,
+        manifest.id,
+        manifest.author,
+        manifest.category,
+        manifest.description,
+        manifest.license,
       ].join(' ').toLowerCase().contains(query);
     }).toList(growable: false);
     result.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
@@ -333,8 +1033,10 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _pickLocalPackage() async {
-    if (!_pluginsEnabled) {
-      if (mounted) setState(() => _status = '请先启用插件、人设与主题总开关。');
+    if (!_pluginsEnabled && !_stickersEnabled) {
+      if (mounted) {
+        setState(() => _status = '请先开启插件、人设与主题总开关，或开启表情包总开关。');
+      }
       return;
     }
     if (!_disclaimerAccepted) {
@@ -349,12 +1051,71 @@ class _PluginsPageState extends State<PluginsPage> {
       acceptedTypeGroups: const <XTypeGroup>[typeGroup],
     );
     if (!mounted || file == null) return;
-    setState(() {
-      _busyId = 'local';
-      _status = '正在校验本地插件包…';
-    });
     try {
       final bytes = await file.readAsBytes();
+      if (bytes.length > 16 * 1024 * 1024) {
+        throw const _StickerPackException('安装包超过 16 MiB 限制。');
+      }
+      if (_isStickerPackArchive(bytes)) {
+        if (!_stickersEnabled) {
+          await _showStickerPackError(
+            '无法安装本地表情包',
+            const _StickerPackException('表情包总开关尚未开启。'),
+            recovery: '请先到「表情包」页开启表情包总开关，再重新选择这个 ZIP。',
+          );
+          return;
+        }
+        final encoded = base64Encode(bytes);
+        setState(() {
+          _stickerBusyId = 'local';
+          _stickerStatus = '正在预览本地表情包…';
+        });
+        try {
+          final preview = await _fetchStickerPackPreview(
+              <String, dynamic>{'data': encoded});
+          var installed = _stickerInstalled;
+          var installedLoaded = _stickerInstalledLoaded;
+          String? installedError;
+          try {
+            installed = await _fetchInstalledStickerPacks();
+            installedLoaded = true;
+          } catch (error) {
+            installedLoaded = false;
+            installedError = _stickerErrorText(error);
+          }
+          if (!mounted) return;
+          _stickerPreviewRequest++;
+          setState(() {
+            _detailEntry = null;
+            _detailPersona = null;
+            _documentTitle = null;
+            _detailStickerPack = preview.manifest;
+            _detailStickerPackData = encoded;
+            _stickerPreview = preview;
+            _stickerPreviewError = null;
+            _stickerPreviewLoading = false;
+            _stickerInstalled = installed;
+            _stickerInstalledLoaded = installedLoaded;
+            _stickerInstalledError = installedError;
+            _stickerStatus = '已读取本地表情包预览。';
+          });
+          if (_detailScroll.hasClients) _detailScroll.jumpTo(0);
+        } catch (error) {
+          if (mounted) setState(() => _stickerBusyId = null);
+          await _showStickerPackError('本地表情包预览失败', error);
+        }
+        return;
+      }
+      if (!_pluginsEnabled) {
+        if (mounted) {
+          setState(() => _status = '请先启用插件、人设与主题总开关，再安装本地插件。');
+        }
+        return;
+      }
+      setState(() {
+        _busyId = 'local';
+        _status = '正在校验本地插件包…';
+      });
       final persona = market.localPersona(bytes);
       if (persona != null) {
         if (!mounted ||
@@ -399,7 +1160,12 @@ class _PluginsPageState extends State<PluginsPage> {
         danger: true,
       );
     } finally {
-      if (mounted) setState(() => _busyId = null);
+      if (mounted) {
+        setState(() {
+          if (_busyId == 'local') _busyId = null;
+          if (_stickerBusyId == 'local') _stickerBusyId = null;
+        });
+      }
     }
   }
 
@@ -631,7 +1397,11 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _openDetail(PluginCatalogEntry entry,
       {InstalledPlugin? installed}) async {
     if (_detailScroll.hasClients) _detailScroll.jumpTo(0);
-    setState(() => _detailEntry = entry);
+    setState(() {
+      _detailEntry = entry;
+      _detailStickerPack = null;
+      _detailStickerPackData = null;
+    });
   }
 
   Widget _secondary(Widget content, {VoidCallback? onBack}) => Padding(
@@ -644,6 +1414,12 @@ class _PluginsPageState extends State<PluginsPage> {
                     () => setState(() {
                           _detailEntry = null;
                           _detailPersona = null;
+                          _detailStickerPack = null;
+                          _detailStickerPackData = null;
+                          _stickerPreview = null;
+                          _stickerPreviewError = null;
+                          _stickerPreviewLoading = false;
+                          _stickerPreviewRequest++;
                           _documentTitle = null;
                         }))),
         const SizedBox(height: 10),
@@ -667,6 +1443,7 @@ class _PluginsPageState extends State<PluginsPage> {
           required String updated,
           required String description,
           String? current,
+          String? category,
           bool newer = false}) =>
       Padding(
           padding: const EdgeInsets.only(top: 10, bottom: 12),
@@ -680,6 +1457,7 @@ class _PluginsPageState extends State<PluginsPage> {
                         Small(
                             '版本：v$version（当前版本：${current == null ? '未安装' : 'v$current'}）${newer ? ' · 可更新' : ''}'),
                         Small('作者：$author'),
+                        if (category != null) Small('分类：$category'),
                         Small('上次更新：${updated.isEmpty ? '暂未提供' : updated}'),
                         const SizedBox(height: 10),
                         Small(description),
@@ -700,6 +1478,8 @@ class _PluginsPageState extends State<PluginsPage> {
           author: entry.author,
           updated: entry.updatedAt,
           description: entry.manifest.description,
+          category: _categoryFor(entry.manifest, entry.marketCategory)?.label ??
+              _MarketSection.themes.label,
           current: installed?.manifest.version,
           newer: installed != null &&
               _compareVersions(entry.version, installed.manifest.version) > 0),
@@ -758,8 +1538,125 @@ class _PluginsPageState extends State<PluginsPage> {
         const Small('人设预设 · 纯数据，不执行代码。安装后可在人设页应用。'),
       ]));
 
+  Widget _stickerPackDetail(_StickerPackManifest stored) {
+    final preview = _previewFor(stored);
+    final manifest = preview?.manifest ?? stored;
+    final installed = _installedStickerFor(manifest.id);
+    final catalog = _stickerCatalogFor(manifest.id);
+    final damaged = installed?.damaged == true;
+    final authorMismatch =
+        installed != null && installed.manifest.author != manifest.author;
+    final busy = _stickerBusyId != null;
+    final installStateReady = !_stickerLoading &&
+        _stickerInstalledLoaded &&
+        _stickerInstalledError == null;
+    final hasUpdate = installed != null &&
+        _compareVersions(manifest.version, installed.manifest.version) > 0;
+    final animatedCount = catalog?.animatedCount ??
+        installed?.animatedCount ??
+        manifest.animatedCount;
+    final actions = <Widget>[];
+    if (installed == null) {
+      actions.add(LauncherButton(
+        _detailStickerPackData == null ? '安装' : '安装本地表情包',
+        kind: LauncherButtonKind.primary,
+        onPressed: !_stickersEnabled || busy || !installStateReady
+            ? null
+            : () => _installStickerPack(
+                  manifest,
+                  localData: _detailStickerPackData,
+                ),
+      ));
+    } else if (hasUpdate && !damaged && !authorMismatch) {
+      actions.add(LauncherButton(
+        '更新',
+        kind: LauncherButtonKind.primary,
+        onPressed: !_stickersEnabled || busy || !installStateReady
+            ? null
+            : () => _installStickerPack(manifest),
+      ));
+    }
+    if (installed != null && !damaged) {
+      actions.add(LauncherButton(
+        installed.enabled ? '停用' : '启用',
+        onPressed: busy || (!installed.enabled && !_stickersEnabled)
+            ? null
+            : () => _setStickerPackEnabled(
+                  installed,
+                  !installed.enabled,
+                ),
+      ));
+      actions.add(LauncherButton(
+        '重建向量',
+        onPressed: busy || !_stickersEnabled
+            ? null
+            : () => _rebuildStickerPack(installed),
+      ));
+    }
+    if (installed != null) {
+      actions.add(LauncherButton(
+        '卸载',
+        danger: true,
+        onPressed: busy ? null : () => _uninstallStickerPack(installed),
+      ));
+    }
+    return _secondary(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _detailTitle(manifest.name),
+          _StickerPackMetadataCard(
+            manifest: manifest,
+            installed: installed,
+            animatedCount: animatedCount,
+          ),
+          if (damaged)
+            const _StickerPackNotice(
+              message: '此已安装表情包已损坏或校验失败，当前只能卸载后重新安装。',
+              danger: true,
+            )
+          else if (authorMismatch)
+            const _StickerPackNotice(
+              message: '市场中的作者信息与已安装版本不完全一致，已禁用更新。请先卸载后再安装。',
+              danger: true,
+            )
+          else if (!_stickersEnabled)
+            _StickerPackNotice(
+              message: '表情包总开关尚未开启。开启后才能安装、启用或重建检索向量。',
+              actionLabel: '前往表情包',
+              onAction: () => c.selectPage(LauncherPage.stickers),
+            )
+          else if (!installStateReady)
+            const _StickerPackNotice(
+              message: '尚未成功读取已安装表情包列表，当前不能安装或更新。请返回表情包市场刷新后重试。',
+              danger: true,
+            ),
+          if (actions.isNotEmpty)
+            Wrap(spacing: 8, runSpacing: 8, children: actions),
+          const SizedBox(height: 16),
+          const H2('图片预览'),
+          const SizedBox(height: 8),
+          _StickerPackPreviewGallery(
+            preview: preview,
+            loading: _stickerPreviewLoading,
+            error: _stickerPreviewError,
+            onRetry: _retryStickerPackPreview,
+          ),
+          if (_stickerStatus.contains('失败'))
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Small(
+                _stickerStatus,
+                color: LauncherTheme.of(context).colors.bad,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _openInstalledDetail(InstalledPlugin item) async {
-    final entry = _catalog.where((entry) => entry.id == item.id).firstOrNull;
+    final entry = _catalogForInstalled(item);
     await _openDetail(
         entry ??
             PluginCatalogEntry(
@@ -778,9 +1675,15 @@ class _PluginsPageState extends State<PluginsPage> {
   @override
   Widget build(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
+    final packView = _showStickerPacks;
+    final visibleStatus = packView ? _stickerStatus : _status;
+    final showProgress = packView
+        ? (_loading || _stickerLoading || _stickerBusyId != null)
+        : (_loading || _busyId != null);
     final secondary = _settingsItem != null ||
         _detailEntry != null ||
         _detailPersona != null ||
+        _detailStickerPack != null ||
         _documentTitle != null;
     return Stack(fit: StackFit.expand, children: [
       Offstage(
@@ -790,85 +1693,68 @@ class _PluginsPageState extends State<PluginsPage> {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    PageHeader(title: '插件市场', actions: [
-                      RefreshButton(
-                          onPressed: _loading
-                              ? null
-                              : () => _refresh(forceCatalog: true)),
-                      LauncherButton('从本地安装…',
-                          onPressed:
-                              _busyId == null ? _pickLocalPackage : null),
-                      PopupMenuButton<String>(
-                          tooltip: '文档（必看）',
-                          onSelected: _showDocument,
-                          itemBuilder: (_) => [
-                                for (final name in _documents)
-                                  PopupMenuItem(value: name, child: Text(name))
-                              ],
-                          child: const Padding(
-                              padding: EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 8),
-                              child: Text('文档（必看） ▾'))),
-                    ]),
-                    const SizedBox(height: 6),
+                    PageHeader(title: '插件市场', actions: [_marketMenu()]),
+                    const SizedBox(height: 12),
                     LayoutBuilder(builder: (context, box) {
-                      final tabs = Wrap(spacing: 8, runSpacing: 8, children: [
-                        LauncherButton('发现',
-                            kind: _tab == 0
-                                ? LauncherButtonKind.primary
-                                : LauncherButtonKind.ghost,
-                            minWidth: 80,
-                            onPressed: () => setState(() => _tab = 0)),
-                        LauncherButton('已安装',
-                            kind: _tab == 1
-                                ? LauncherButtonKind.primary
-                                : LauncherButtonKind.ghost,
-                            minWidth: 80,
-                            onPressed: () => setState(() => _tab = 1)),
-                        LauncherButton(
-                            _pluginsEnabled ? '关闭插件、人设与主题' : '启用插件、人设与主题',
-                            onPressed: _busyId == null ? _togglePlugins : null),
+                      final tabs = Wrap(spacing: 8, runSpacing: 6, children: [
+                        _viewButton('发现', installed: false),
+                        _viewButton('已安装', installed: true),
                       ]);
-                      if (box.maxWidth < 740) {
+                      if (box.maxWidth < 470) {
                         return Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               tabs,
                               const SizedBox(height: 8),
-                              _searchField(colors)
+                              _searchField(colors),
                             ]);
                       }
                       return Row(children: [
                         Expanded(child: tabs),
-                        const SizedBox(width: 10),
-                        SizedBox(width: 228, child: _searchField(colors))
+                        const SizedBox(width: 12),
+                        SizedBox(width: 240, child: _searchField(colors)),
                       ]);
                     }),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 12),
                     Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
+                        spacing: 8,
+                        runSpacing: 6,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          const Padding(
-                              padding: EdgeInsets.only(right: 4),
-                              child: Label('分类')),
-                          for (var level = -1; level <= 4; level++)
-                            LauncherButton(level < 0 ? '全部' : 'LV.$level',
-                                kind: _level == level
-                                    ? LauncherButtonKind.primary
-                                    : LauncherButtonKind.ghost,
+                          for (final section in _MarketSection.values)
+                            Semantics(
+                              selected: _section == section,
+                              child: LauncherButton(
+                                section.label,
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 6),
-                                onPressed: () =>
-                                    setState(() => _level = level)),
+                                    horizontal: 8, vertical: 6),
+                                kind: _section == section
+                                    ? LauncherButtonKind.ghost
+                                    : LauncherButtonKind.top,
+                                onPressed: () => _selectMarketSection(section),
+                              ),
+                            ),
+                          if (_section == _MarketSection.plugins)
+                            _pluginCategoryMenu(),
                         ]),
-                    if (_status.isNotEmpty || _loading || _busyId != null)
+                    const SizedBox(height: 6),
+                    Divider(height: 1, color: colors.line),
+                    const SizedBox(height: 10),
+                    if (!packView && _featuresLoaded && !_pluginsEnabled)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: _StickerPackNotice(
+                          message: '插件、人设与启动器主题已暂停。',
+                          actionLabel: '启用插件、人设与主题',
+                          onAction: _busyId == null ? _togglePlugins : null,
+                        ),
+                      ),
+                    if (visibleStatus.isNotEmpty || showProgress)
                       Padding(
                           padding: const EdgeInsets.only(top: 6, bottom: 8),
                           child: Row(children: [
-                            Expanded(child: Small(_status)),
-                            if (_loading || _busyId != null)
+                            Expanded(child: Small(visibleStatus)),
+                            if (showProgress)
                               const SizedBox(
                                   width: 12,
                                   height: 12,
@@ -880,9 +1766,9 @@ class _PluginsPageState extends State<PluginsPage> {
                             controller: _listScroll,
                             child: SingleChildScrollView(
                                 controller: _listScroll,
-                                child: _tab == 0
+                                child: !_installedView
                                     ? _catalogGrid()
-                                    : _installedGrid(colors)))),
+                                    : _installedGrid()))),
                   ]))),
       if (_settingsItem != null)
         Positioned.fill(
@@ -946,6 +1832,12 @@ class _PluginsPageState extends State<PluginsPage> {
           _detailEntry == null &&
           _detailPersona != null)
         Positioned.fill(child: _personaDetail(_detailPersona!)),
+      if (_settingsItem == null &&
+          _documentTitle == null &&
+          _detailEntry == null &&
+          _detailPersona == null &&
+          _detailStickerPack != null)
+        Positioned.fill(child: _stickerPackDetail(_detailStickerPack!)),
       if (!_disclaimerAccepted && _documentTitle == null) ...[
         const Positioned.fill(
             child: ModalBarrier(dismissible: false, color: Color(0x99000000))),
@@ -978,12 +1870,120 @@ class _PluginsPageState extends State<PluginsPage> {
     ]);
   }
 
+  Widget _viewButton(String label, {required bool installed}) {
+    final selected = _installedView == installed;
+    return Semantics(
+      selected: selected,
+      child: LauncherButton(
+        label,
+        kind: selected ? LauncherButtonKind.primary : LauncherButtonKind.ghost,
+        minWidth: 80,
+        onPressed: () {
+          if (selected) return;
+          _resetListScroll();
+          setState(() => _installedView = installed);
+        },
+      ),
+    );
+  }
+
+  Widget _marketMenu() {
+    return PopupMenuButton<(_MarketAction, String?)>(
+      tooltip: '更多操作',
+      onSelected: (selection) {
+        switch (selection.$1) {
+          case _MarketAction.refresh:
+            _refresh(forceCatalog: true);
+          case _MarketAction.installLocal:
+            _pickLocalPackage();
+          case _MarketAction.togglePlugins:
+            _togglePlugins();
+          case _MarketAction.document:
+            _showDocument(selection.$2!);
+        }
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: (_MarketAction.refresh, null),
+          enabled: !_loading && !_stickerLoading && _stickerBusyId == null,
+          child: const Text('刷新目录'),
+        ),
+        PopupMenuItem(
+          value: (_MarketAction.installLocal, null),
+          enabled: _busyId == null && _stickerBusyId == null,
+          child: const Text('从本地安装…'),
+        ),
+        if (!_showStickerPacks)
+          PopupMenuItem(
+            value: (_MarketAction.togglePlugins, null),
+            enabled: _featuresLoaded && _busyId == null,
+            child: Text(
+              _pluginsEnabled ? '暂停插件、人设与主题' : '启用插件、人设与主题',
+            ),
+          ),
+        const PopupMenuDivider(),
+        for (final name in _documents)
+          PopupMenuItem(
+            value: (_MarketAction.document, name),
+            child: Text(name),
+          ),
+      ],
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('更多操作'),
+            SizedBox(width: 4),
+            Icon(Icons.expand_more, size: 18),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pluginCategoryMenu() {
+    return PopupMenuButton<int>(
+      tooltip: '按用途筛选',
+      onSelected: (index) {
+        _resetListScroll();
+        setState(() => _pluginCategory =
+            index < 0 ? null : PluginMarketCategory.values[index]);
+      },
+      itemBuilder: (_) => [
+        CheckedPopupMenuItem(
+          value: -1,
+          checked: _pluginCategory == null,
+          child: const Text('全部用途'),
+        ),
+        for (final category in PluginMarketCategory.values)
+          CheckedPopupMenuItem(
+            value: category.index,
+            checked: _pluginCategory == category,
+            child: Text(category.label),
+          ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_pluginCategory?.label ?? '全部用途'),
+            const SizedBox(width: 4),
+            const Icon(Icons.expand_more, size: 18),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _searchField(LauncherColors colors) {
-    return TextField(
+    return LauncherInputHeight(
+        child: TextField(
       controller: _search,
       style: TextStyle(color: colors.text, fontSize: LauncherTokens.field),
       decoration: InputDecoration(
-        hintText: '搜索名称、作者或简介',
+        hintText: '搜索名称、作者、分类或简介',
         prefixIcon: Icon(Icons.search, size: 18, color: colors.muted),
         suffixIcon: _search.text.isEmpty
             ? null
@@ -991,13 +1991,17 @@ class _PluginsPageState extends State<PluginsPage> {
                 tooltip: '清除搜索',
                 onPressed: () {
                   _search.clear();
+                  _resetListScroll();
                   setState(() {});
                 },
                 icon: Icon(Icons.close, size: 16, color: colors.muted),
               ),
       ),
-      onChanged: (_) => setState(() {}),
-    );
+      onChanged: (_) {
+        _resetListScroll();
+        setState(() {});
+      },
+    ));
   }
 
   Future<void> _managePersona(PersonaCatalogEntry entry) async {
@@ -1025,13 +2029,38 @@ class _PluginsPageState extends State<PluginsPage> {
   Widget _catalogGrid() {
     final entries = _visibleCatalog;
     final personas = _visiblePersonas(false);
-    if (entries.isEmpty && personas.isEmpty) {
+    final packs = _visibleStickerCatalog;
+    if (entries.isEmpty && personas.isEmpty && packs.isEmpty) {
+      if (_showStickerPacks && !_stickersEnabled) {
+        return _StickerPackNotice(
+          message: '表情包总开关尚未开启。请先到「表情包」页开启，再查看表情包市场。',
+          actionLabel: '前往表情包',
+          onAction: () => c.selectPage(LauncherPage.stickers),
+        );
+      }
+      if (_showStickerPacks &&
+          _stickerCatalogError != null &&
+          !_stickerCatalogLoaded) {
+        return _emptyState(
+          icon: Icons.cloud_off_outlined,
+          title: '表情包目录暂不可用',
+          body: '当前无法读取表情包目录。可通过「更多操作」菜单刷新。',
+        );
+      }
       return _emptyState(
-          icon: Icons.storefront_outlined,
-          title: _loading ? '正在读取市场目录…' : '没有符合条件的插件',
-          body: _loading ? '正在加载目录。' : '调整搜索内容或分类后再试。');
+          icon: _showStickerPacks
+              ? Icons.collections_outlined
+              : Icons.storefront_outlined,
+          title: (_showStickerPacks ? (_loading || _stickerLoading) : _loading)
+              ? '正在读取市场目录…'
+              : _showStickerPacks
+                  ? '没有符合条件的表情包'
+                  : '没有符合条件的内容',
+          body: ((_showStickerPacks ? (_loading || _stickerLoading) : _loading))
+              ? '正在加载目录。'
+              : '调整搜索内容或分类后再试。');
     }
-    return PluginMarketGrid(children: [
+    final grid = PluginMarketGrid(children: [
       for (final entry in entries)
         PluginMarketCard(
             key: ValueKey('market-${entry.id}'),
@@ -1040,12 +2069,34 @@ class _PluginsPageState extends State<PluginsPage> {
             version: entry.version,
             description: entry.manifest.description,
             official: entry.isOfficial,
-            badge: _LevelBadge(manifest: entry.manifest),
+            badge: _pluginBadges(entry.manifest, entry.marketCategory),
             activity: _activity(entry),
             onOpen: () => _openDetail(entry),
             primary: _marketPrimary(entry)),
+      for (final entry in packs)
+        _stickerPackCard(
+          manifest: entry.manifest,
+          animatedCount: entry.animatedCount,
+          previewBytes: entry.previewBytes,
+          installedView: false,
+        ),
       for (final entry in personas) _personaCard(entry),
     ]);
+    if (_showStickerPacks && !_stickersEnabled) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _StickerPackNotice(
+            message: '表情包总开关尚未开启，当前不能安装、启用或重建向量。',
+            actionLabel: '前往表情包',
+            onAction: () => c.selectPage(LauncherPage.stickers),
+          ),
+          const SizedBox(height: 10),
+          grid,
+        ],
+      );
+    }
+    return grid;
   }
 
   bool _compatible(PluginManifest manifest) =>
@@ -1076,7 +2127,10 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   List<PersonaCatalogEntry> _visiblePersonas(bool installedOnly) {
-    if (_level > 0) return [];
+    if (_section != _MarketSection.overview &&
+        _section != _MarketSection.personas) {
+      return [];
+    }
     final query = _search.text.trim().toLowerCase();
     return _personas
         .where((entry) =>
@@ -1087,14 +2141,88 @@ class _PluginsPageState extends State<PluginsPage> {
         .toList();
   }
 
+  Widget _stickerPackCard({
+    required _StickerPackManifest manifest,
+    required int animatedCount,
+    required bool installedView,
+    Uint8List? previewBytes,
+  }) {
+    final installed = _installedStickerFor(manifest.id);
+    final damaged = installed?.damaged == true;
+    final busy = _stickerBusyId == 'pack:${manifest.id}';
+    Widget primary;
+    if (busy || _stickerLoading) {
+      primary = const SizedBox(
+        width: 13,
+        height: 13,
+        child: CircularProgressIndicator(strokeWidth: 1.5),
+      );
+    } else if (damaged) {
+      primary = MarketAction(
+        '卸载',
+        primary: true,
+        onPressed: _stickerBusyId == null
+            ? () => _uninstallStickerPack(installed!)
+            : null,
+      );
+    } else if (installedView) {
+      primary = Small(installed?.enabled == true ? '已启用' : '已停用');
+    } else if (!_stickerInstalledLoaded || _stickerInstalledError != null) {
+      primary = const Small('安装状态待刷新');
+    } else if (installed == null) {
+      primary = MarketAction(
+        '安装',
+        primary: true,
+        onPressed: !_stickersEnabled || _stickerBusyId != null
+            ? null
+            : () => _installStickerPack(manifest),
+      );
+    } else if (installed.manifest.author != manifest.author) {
+      primary = const Small('作者不一致，请先卸载');
+    } else if (_compareVersions(manifest.version, installed.manifest.version) <=
+        0) {
+      primary = const Small('已安装');
+    } else {
+      primary = MarketAction(
+        '更新',
+        primary: true,
+        onPressed: !_stickersEnabled || _stickerBusyId != null
+            ? null
+            : () => _installStickerPack(manifest),
+      );
+    }
+    return PluginMarketCard(
+      key: ValueKey(installedView
+          ? 'sticker-installed-${manifest.id}'
+          : 'sticker-market-${manifest.id}'),
+      name: manifest.name,
+      author: manifest.author,
+      version: manifest.version,
+      description: manifest.description,
+      badge: _StickerPackBadge(animatedCount: animatedCount),
+      preview: previewBytes == null
+          ? null
+          : _StickerPackThumbnail(bytes: previewBytes),
+      onOpen: () => _openStickerPackDetail(
+        installedView
+            ? (_stickerCatalogFor(manifest.id)?.manifest ??
+                installed?.manifest ??
+                manifest)
+            : manifest,
+      ),
+      primary: primary,
+    );
+  }
+
   Widget _personaCard(PersonaCatalogEntry entry) => PluginMarketCard(
       name: entry.name,
       author: entry.author,
       version: entry.version,
       description: entry.description,
-      badge: const Tooltip(message: '人设预设 · 纯数据，不执行代码', child: Small('纯数据')),
+      badge: const Tooltip(
+          message: '人设预设 · 纯数据，不执行代码', child: _MarketCategoryBadge('人设包')),
       onOpen: () => setState(() => _detailPersona = entry),
-      primary: _tab == 1 || market.personaInstalled(entry.id)
+      primary: _installedView || market.personaInstalled(entry.id)
           ? const Small('已安装')
           : MarketAction('安装',
               primary: true,
@@ -1106,16 +2234,43 @@ class _PluginsPageState extends State<PluginsPage> {
     return entry == null ? null : _activity(entry);
   }
 
-  Widget _installedGrid(LauncherColors colors) {
+  Widget _installedGrid() {
     final entries = _visibleInstalled;
     final personas = _visiblePersonas(true);
-    if (entries.isEmpty && personas.isEmpty) {
+    final packs = _visibleStickerInstalled;
+    if (entries.isEmpty && personas.isEmpty && packs.isEmpty) {
+      if (_showStickerPacks && !_stickersEnabled) {
+        return _StickerPackNotice(
+          message: '表情包总开关尚未开启。请先到「表情包」页开启，再查看已安装表情包。',
+          actionLabel: '前往表情包',
+          onAction: () => c.selectPage(LauncherPage.stickers),
+        );
+      }
+      if (_showStickerPacks &&
+          _stickerInstalledError != null &&
+          !_stickerInstalledLoaded) {
+        return _emptyState(
+          icon: Icons.cloud_off_outlined,
+          title: '无法读取已安装表情包',
+          body: '当前无法读取已安装内容。可通过「更多操作」菜单刷新。',
+        );
+      }
       return _emptyState(
-          icon: Icons.extension_off_outlined,
-          title: '还没有安装插件',
-          body: '从市场安装后会在这里显示。');
+          icon: _showStickerPacks
+              ? Icons.collections_bookmark_outlined
+              : Icons.extension_off_outlined,
+          title: _showStickerPacks
+              ? ((_loading || _stickerLoading) ? '正在读取已安装表情包…' : '还没有安装表情包')
+              : _search.text.trim().isNotEmpty ||
+                      (_section == _MarketSection.plugins &&
+                          _pluginCategory != null)
+                  ? '没有符合条件的已安装内容'
+                  : '此分类下没有已安装内容',
+          body: _showStickerPacks && (_loading || _stickerLoading)
+              ? '正在加载已安装内容。'
+              : '从市场安装后会在这里显示。');
     }
-    return PluginMarketGrid(children: [
+    final grid = PluginMarketGrid(children: [
       for (final item in entries)
         PluginMarketCard(
             key: ValueKey('installed-${item.id}'),
@@ -1123,14 +2278,48 @@ class _PluginsPageState extends State<PluginsPage> {
             author: item.manifest.author,
             version: item.manifest.version,
             description: item.manifest.description,
-            badge: _LevelBadge(manifest: item.manifest),
+            badge: _pluginBadges(
+                item.manifest, _catalogForInstalled(item)?.marketCategory),
             official: market.isOfficialPackage(item),
             activity: _installedActivity(item.id),
             primary: Small(item.manifest.isTheme
                 ? (_effectiveEnabled(item) ? '已启用' : '已停用')
                 : '已安装'),
             onOpen: () => _openInstalledDetail(item)),
+      for (final item in packs)
+        _stickerPackCard(
+          manifest: item.manifest,
+          animatedCount: item.animatedCount,
+          previewBytes: _stickerCatalogFor(item.manifest.id)?.previewBytes,
+          installedView: true,
+        ),
       for (final entry in personas) _personaCard(entry),
+    ]);
+    if (_showStickerPacks && !_stickersEnabled) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _StickerPackNotice(
+            message: '表情包总开关尚未开启；已安装的表情包仍可停用或卸载。',
+            actionLabel: '前往表情包',
+            onAction: () => c.selectPage(LauncherPage.stickers),
+          ),
+          const SizedBox(height: 10),
+          grid,
+        ],
+      );
+    }
+    return grid;
+  }
+
+  Widget _pluginBadges(
+      PluginManifest manifest, PluginMarketCategory? declared) {
+    final category = _categoryFor(manifest, declared);
+    if (category == null) return _LevelBadge(manifest: manifest);
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      _MarketCategoryBadge(category.label),
+      const SizedBox(width: 4),
+      _LevelBadge(manifest: manifest),
     ]);
   }
 
@@ -1301,25 +2490,50 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
           ]);
 }
 
+class _MarketCategoryBadge extends StatelessWidget {
+  const _MarketCategoryBadge(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LauncherTheme.of(context).colors;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.ghostBg,
+        border: Border.all(color: colors.line),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Text(label, style: TextStyle(color: colors.text2, fontSize: 11)),
+      ),
+    );
+  }
+}
+
 class _LevelBadge extends StatelessWidget {
   const _LevelBadge({required this.manifest});
   final PluginManifest manifest;
   @override
   Widget build(BuildContext context) {
-    final foreground = const [
-      0xff86adff,
-      0xff98a6b8,
-      0xff48e3a1,
-      0xffffc266,
-      0xffff7b7b
-    ][manifest.level.clamp(0, 4)];
-    final background = const [
-      0xff1a2a47,
-      0xff1a2431,
-      0xff123126,
-      0xff3a2a12,
-      0xff3a171a
-    ][manifest.level.clamp(0, 4)];
+    final foreground = manifest.isTheme
+        ? 0xff86adff
+        : const [
+            0xff86adff,
+            0xff98a6b8,
+            0xff48e3a1,
+            0xffffc266,
+            0xffff7b7b
+          ][(manifest.level ?? 0).clamp(0, 4)];
+    final background = manifest.isTheme
+        ? 0xff1a2a47
+        : const [
+            0xff1a2a47,
+            0xff1a2431,
+            0xff123126,
+            0xff3a2a12,
+            0xff3a171a
+          ][(manifest.level ?? 0).clamp(0, 4)];
     return Align(
         alignment: Alignment.centerLeft,
         child: Tooltip(
@@ -1330,7 +2544,7 @@ class _LevelBadge extends StatelessWidget {
                   color: Color(background),
                   borderRadius: BorderRadius.circular(5),
                   border: Border.all(color: Color(foreground))),
-              child: Text('LV.${manifest.level}',
+              child: Text(manifest.isTheme ? '启动器主题' : 'LV.${manifest.level}',
                   style: TextStyle(color: Color(foreground), fontSize: 11))),
         ));
   }

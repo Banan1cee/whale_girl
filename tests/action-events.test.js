@@ -158,6 +158,7 @@ test('表情包从排队到确认只留一行，并写进同一个会话', (t) =
   const config = loadConfig({ root, env: {} });
   config.root = root;
   config.features.stickers = true;
+  config.sticker.mode = 'category';
   config.sticker.chances = { cute: 1, angry: 1, other: 1 };
   stickers.upload(config, root, 'other', [{ name: '动画.gif', data: GIF.toString('base64') }]);
 

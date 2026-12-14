@@ -4,17 +4,27 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'host_control.dart';
+import 'linux_runtime_client.dart';
 import 'voice_host.dart';
 import 'windows_phone_actions.dart';
 
 class LauncherProcessInfo {
-  LauncherProcessInfo({required this.process, required this.label}) {
-    process.exitCode.then((value) => exitCode = value);
+  LauncherProcessInfo({
+    required this.process,
+    required this.label,
+    this.remote = false,
+  }) {
+    process?.exitCode.then((value) => exitCode = value);
   }
 
-  final Process process;
+  LauncherProcessInfo.remote({required this.label})
+      : process = null,
+        remote = true;
+
+  final Process? process;
   final String label;
   final List<String> logLines = <String>[];
+  final bool remote;
   bool stopping = false;
   int? exitCode;
 }
@@ -24,6 +34,7 @@ class LauncherPlatform {
 
   final String rootDirectory;
   late final HostControl hostControl = HostControl(rootDirectory);
+  late final LinuxRuntimeClient linuxRuntime = LinuxRuntimeClient();
 
   late final VoiceHost voiceHost = VoiceHost(rootDirectory);
   Future<void> restartWechat(int pid) =>
@@ -33,8 +44,21 @@ class LauncherPlatform {
   bool get isWindows => Platform.isWindows;
   bool get isLinux => Platform.isLinux;
   bool get isMacOS => Platform.isMacOS;
+  bool get linuxRuntimeManaged => isLinux;
 
-  String get dataDirectory => p.join(rootDirectory, 'data');
+  String get dataDirectory {
+    if (!isLinux) return p.join(rootDirectory, 'data');
+    final configured = Platform.environment['WHALE_DATA_HOME'];
+    if (configured != null && configured.isNotEmpty) return configured;
+    final xdg = Platform.environment['XDG_DATA_HOME'];
+    if (xdg != null && xdg.isNotEmpty) return p.join(xdg, 'whale-girl');
+    final home = Platform.environment['HOME'];
+    if (home != null && home.isNotEmpty) {
+      return p.join(home, '.local', 'share', 'whale-girl');
+    }
+    return p.join(rootDirectory, 'data');
+  }
+
   // 内核启动后写入实际监听端口。未启动时使用安装目录下的配置。
   int kernelPort() {
     int? parsePort(Object? value) {
@@ -77,6 +101,8 @@ class LauncherPlatform {
 
   String get uiConfigPath => p.join(dataDirectory, 'launcher-ui.json');
   String get logPath => p.join(dataDirectory, 'launcher.log');
+  String get kernelBaseUrl =>
+      isLinux ? linuxRuntime.kernelBaseUrl : 'http://127.0.0.1:8787';
 
   bool get bridgeSupported => isWindows || isLinux;
   String get bridgeEntry => isWindows
@@ -112,6 +138,7 @@ class LauncherPlatform {
   Future<Map<String, dynamic>?> _runLocalConfiguration(
       String path, Object? body) async {
     const reads = {
+      '/api/wechat/accounts',
       '/api/config',
       '/api/settings',
       '/api/persona',
@@ -141,7 +168,19 @@ class LauncherPlatform {
       '/api/moments/publish-settings'
     };
     if (!(body == null ? reads : writes).contains(path)) return null;
-    if (body == null && path != '/api/stickers/status') {
+    if (!isWindows && path == '/api/wechat/accounts') return null;
+    if (isLinux) {
+      return linuxRuntime.request(
+        body == null ? 'config-read' : 'config-save',
+        <String, dynamic>{
+          'path': path,
+          if (body != null) 'body': body,
+        },
+      );
+    }
+    final standalone =
+        path == '/api/stickers/status' || path == '/api/wechat/accounts';
+    if (body == null && !standalone) {
       final cached = _localSnapshot;
       if (cached != null &&
           DateTime.now().difference(_localSnapshotAt) <
@@ -157,6 +196,7 @@ class LauncherPlatform {
           path == '/api/stickers/status'
               ? 'launcher_flutter/scripts/local-stickers.cjs'
               : 'src/services/launcherSnapshot.js',
+          if (path == '/api/wechat/accounts') '--accounts',
           if (body != null) '--save'
         ],
         workingDirectory: rootDirectory);
@@ -179,16 +219,20 @@ class LauncherPlatform {
     final data = jsonDecode(await output) as Map<String, dynamic>;
     if (body != null && data['ok'] == true) {
       _localSnapshot = null;
-    } else if (body == null && path != '/api/stickers/status') {
+    } else if (body == null && !standalone) {
       _localSnapshot = data;
       _localSnapshotAt = DateTime.now();
     }
-    return body != null || path == '/api/stickers/status'
+    return body != null || standalone
         ? data
         : data[path] as Map<String, dynamic>?;
   }
 
   Future<LauncherProcessInfo> startKernel() async {
+    if (isLinux) {
+      throw StateError(
+          'Linux 内核由 Runtime Supervisor 管理，请使用 startLinuxRuntime。');
+    }
     if (!kernelAvailable) {
       throw StateError('安装目录缺少 server.js，请使用完整启动器目录。');
     }
@@ -257,6 +301,10 @@ class LauncherPlatform {
   }
 
   Future<LauncherProcessInfo> startBridge() async {
+    if (isLinux) {
+      throw StateError(
+          'Linux 桥接由 Runtime Supervisor 管理，请使用 startLinuxRuntime。');
+    }
     if (isMacOS) {
       throw StateError('macOS 暂无成熟的微信桥接实现，未伪造可用状态。');
     }
@@ -276,6 +324,29 @@ class LauncherPlatform {
     _pipe(process.stderr, info, 'E');
     return info;
   }
+
+  Future<LauncherProcessInfo> startLinuxRuntime() async {
+    if (!isLinux) throw StateError('当前平台不是 Linux');
+    await linuxRuntime.start(root: rootDirectory);
+    return LauncherProcessInfo.remote(label: 'Linux runtime');
+  }
+
+  Future<Map<String, dynamic>> stopLinuxRuntime() => linuxRuntime.stop();
+  Future<Map<String, dynamic>> shutdownLinuxRuntime() =>
+      linuxRuntime.shutdown();
+  Future<Map<String, dynamic>> restartLinuxKernel() =>
+      linuxRuntime.restartKernel();
+  Future<Map<String, dynamic>> restartLinuxBridge() =>
+      linuxRuntime.restartBridge();
+  Future<Map<String, dynamic>> linuxRuntimeStatus() => linuxRuntime.status();
+  Future<Map<String, dynamic>> linuxRuntimeDiagnostics() =>
+      linuxRuntime.diagnostics();
+  Future<Map<String, dynamic>> linuxRuntimeLogs({
+    String component = 'bridge',
+    int lines = 200,
+  }) =>
+      linuxRuntime.logs(component: component, lines: lines);
+  Future<String> linuxCloseAction() => linuxRuntime.closeAction();
 
   void _pipe(Stream<List<int>> stream, LauncherProcessInfo info, String level) {
     stream

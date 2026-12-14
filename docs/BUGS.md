@@ -7,7 +7,9 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
-| 146 | 问她「你有啥工具」时她按人设否认自己能查，或者把能查的说成不能；关掉联网后仍会说「我能搜网页」 | 工具只以接口层的 function 定义下发，system 提示词里没有任何工具清单；人设又写着「普通女生、不是助手」，走文本协议的接口看到的只是一段 JSON，更不会把它当成自己的能力 | 用同一份 `chatAgentTools.catalog()` 生成「你能用的工具」块随 system 下发：只列本轮真正会公布的工具、一句人话用途和每轮调用上限；关开关、撤授权、换模型时清单同步变化，不自述没有的工具 | 4.4.0 | `tests/agent-tool-selfawareness.test.js` |
+| 148 | 问她「你有啥工具」时她按人设否认自己能查，或者把能查的说成不能；关掉联网后仍会说「我能搜网页」 | 工具只以接口层的 function 定义下发，system 提示词里没有任何工具清单；人设又写着「普通女生、不是助手」，走文本协议的接口看到的只是一段 JSON，更不会把它当成自己的能力 | 用同一份 `chatAgentTools.catalog()` 生成「你能用的工具」块随 system 下发：只列本轮真正会公布的工具、一句人话用途和每轮调用上限；关开关、撤授权、换模型时清单同步变化，不自述没有的工具 | 4.4.0 | `tests/agent-tool-selfawareness.test.js` |
+| 147 | Docker 切换版本后已显示扫码页却取不到二维码 | 整窗单次检测容易受重绘时机和码区边距影响 | 限定登录控件区域，补边与放大后重试检测，只返回已定位的原始码区 | Docker 未发布 | `tests/test_bridge_linux_login.py`、`tests/test_bridge_linux_login_actions.py` |
+| 146 | Linux 私聊索图和模型配图只发文字 | 发件箱丢失预留任务，手动队列不列出预留图片 | 保存任务引用并按原会话校验领取，纯图跳过文字，图文分阶段确认 | Linux 未发布 | `tests/test_bridge_linux_sticker_delivery.py` |
 | 145 | 群里引用鲸鲸自己的消息再回复时，内核收到的 payload 没有引用者身份，不能判断「回复的是不是自己」 | 内核已消费 `reply_to_bot` / `reply_to_user_id` / `reply_to_name`，但桥接解析引用时只取昵称、原文、新回复和图片 ID，没有把 `<refermsg>` 里的发送者带到 payload | 引用解析在提交内核时额外读取 `chatusr` / `fromusr`，排除群号后作为 `reply_to_user_id`，与自身 ID 比对得到 `reply_to_bot`，并显示名作为 `reply_to_name`；字段缺失保持空值，不猜身份 | 4.3.2 | `tests/test_refactor_t14_upstream_guards.py` |
 | 144 | 官方登记明明存在，重启后梗 Wiki 又暂时没有官方标识，必须等市场后台刷新 | 市场缓存只序列化 `PluginInfo`，官方身份是 `JsonIgnore` 的运行时字段，读缓存后一律变成 false | 缓存加载时按 ID、版本和 ZIP SHA-256 从内嵌官方登记重新匹配；登记表压缩为每插件一行摘要，不保存整份 manifest | 4.3.0 | `tests/plugin-market/Program.cs`、`tests/plugin-catalog-v5.test.js` |
 | 143 | 每次进入插件市场都要等十几秒，断网或镜像慢时缓存只留下人设，功能插件整批消失 | 功能插件目录和人设目录串行下载；raw 快速失败后仍会顺序等待 jsDelivr 超时，再轮到代理；页面每次进入都同步刷新网络目录 | 功能插件与人设并行读取，所有下载候选同时竞速；功能插件目录失败时不再用空列表覆盖缓存；新鲜缓存 15 分钟内先展示，过期后后台更新 | 4.3.0 | `tests/plugin-market-ui.test.js`、`tests/plugin-catalog-v5.test.js` |

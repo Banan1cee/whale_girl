@@ -125,12 +125,12 @@ var badInfos = PluginCatalog.ParseV5(Encoding.UTF8.GetBytes(badDisplay));
 Check(badInfos.Length == 1 && badInfos[0].Display == null, "全非法 display 应丢弃但不丢条目");
 
 var themeManifest = """
-{"format":"whale-plugin/1","level":0,"id":"demo","name":"主题","author":"测试","version":"1.0.0",
- "minAppVersion":"4.3.0","description":"d","entry":"theme.json","runtime":"theme-data","provides":{},"calls":[]}
+{"format":"whale-plugin/1","kind":"theme","id":"demo","name":"主题","author":"测试","version":"1.0.0",
+ "minAppVersion":"4.5.0","description":"d","entry":"theme.json","runtime":"theme-runtime"}
 """;
 var themeJson = ValidV5(themeManifest, "").Replace("packages/demo-1.0.0.zip", "packages/demo-1.0.0.zip");
 var themes = PluginCatalog.ParseV5(Encoding.UTF8.GetBytes(themeJson));
-Check(themes.Length == 1 && themes[0].Kind == "theme" && themes[0].IsTheme, "0 级主题 Kind");
+Check(themes.Length == 1 && themes[0].Kind == "theme" && themes[0].IsTheme, "独立主题 Kind");
 Check(PluginMarket.ValidCatalog(themes[0]), "主题 ValidCatalog");
 
 Check(!PluginMarket.ValidCatalog(info with { Sha256 = "xyz" }), "非法 SHA 拒绝");

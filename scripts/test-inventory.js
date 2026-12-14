@@ -4,7 +4,7 @@
  * CI 测试入口清单：把「CI 到底会跑哪些测试」从工作流里读出来，而不是在台账自检里写死一份路径白名单。
  *
  * 为什么要有它：
- *   - 台账自检（tests/bug-ledger.test.js）以前只认 `tests/*.test.js` 和 `tests/voice-send/*Checks.cs`，
+ *   - 旧测试入口校验以前只认 `tests/*.test.js` 和 `tests/voice-send/*Checks.cs`，
  *     于是启动器自己的 C# 回归（tests/launcher/Checks）在台账里**没有合法写法**；
  *   - #86 照着 #68 的既有写法填了目录 `tests/launcher/Checks`，被判红；而 #68 里那个目录从来
  *     没被校验过（同行还有 JS 测试兜底），绿得没有意义——白名单会把「合法」和「真的在跑」混为一谈。

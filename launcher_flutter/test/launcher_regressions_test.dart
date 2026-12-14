@@ -25,6 +25,16 @@ import 'package:whale_launcher/ui/pages/voice_page.dart';
 import 'package:whale_launcher/ui/pages/moments_page.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 
+class _SwitchController extends LauncherAppController {
+  _SwitchController({required super.platform, required super.api});
+
+  @override
+  bool get bridgeOwned => true;
+
+  @override
+  Future<void> restartBridge() async {}
+}
+
 Widget themed(Widget child) => LauncherTheme(
     colors: LauncherColors.dark(),
     config: const LauncherUiConfig(),
@@ -191,6 +201,115 @@ void main() {
     expect(find.textContaining('Alice'), findsOneWidget);
   });
 
+  testWidgets('account identity and failure stay visible after a failed scan',
+      (tester) async {
+    const id = 'wxid_personal_long_name_123456';
+    const folder = '${id}_acde';
+    final api = LauncherApi(client: MockClient((req) async {
+      final data = switch (req.url.path) {
+        '/api/config' => {
+            'config': {
+              'wechat': {'account': folder}
+            }
+          },
+        '/api/status' => {
+            'bridge': {
+              'online': true,
+              'account': folder,
+              'accountOk': false,
+              'accountWhy': '窗口归属未确认'
+            }
+          },
+        '/api/wechat/accounts' => {
+            'accounts': [
+              {
+                'account': folder,
+                'wxid': id,
+                'nick': 'Personal',
+                'active': true
+              },
+              {'account': 'second_folder', 'wxid': '', 'nick': ''}
+            ]
+          },
+        '/api/wechat/accounts/refresh' => {
+            'refreshed': false,
+            'error': 'scan failed'
+          },
+        _ => throw StateError(req.url.path),
+      };
+      return http.Response.bytes(
+          utf8.encode(jsonEncode({'ok': true, ...data})), 200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+    final c = LauncherAppController(
+        platform: LauncherPlatform(Directory.systemTemp.path), api: api);
+    addTearDown(c.dispose);
+    await c.refreshStatus();
+    await tester.pumpWidget(themed(BridgePage(controller: c)));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.text(id)).maxLines, isNull);
+    expect(find.text('second_folder'), findsOneWidget);
+    expect(find.textContaining('窗口归属未确认'), findsOneWidget);
+    await tester.tap(find.text('刷新').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('scan failed'), findsOneWidget);
+    expect(find.text('Personal'), findsOneWidget);
+    expect(find.text('当前账号'), findsNothing);
+  });
+
+  testWidgets('repeated clicks stay locked until the chosen account confirms',
+      (tester) async {
+    var bound = 'a';
+    var live = 'a';
+    final requests = <String>[];
+    final api = LauncherApi(client: MockClient((req) async {
+      if (req.url.path == '/api/wechat/account') {
+        bound = jsonDecode(req.body)['account'] as String;
+        requests.add(bound);
+      }
+      final result = {
+        'ok': true,
+        'bridge': {'online': true, 'account': live, 'accountOk': true},
+        'config': {
+          'wechat': {'account': bound}
+        },
+        'wanted': bound,
+        'current': bound,
+        'accounts': [
+          for (final id in ['a', 'b'])
+            {'account': id, 'nick': 'User $id', 'active': id == bound}
+        ]
+      };
+      return http.Response(jsonEncode(result), 200);
+    }));
+    final c = _SwitchController(
+        platform: LauncherPlatform(Directory.systemTemp.path), api: api);
+    addTearDown(c.dispose);
+    await c.refreshStatus();
+    await tester.pumpWidget(themed(BridgePage(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('User b'));
+    await tester.pumpAndSettle();
+    await c.refreshStatus();
+    await tester.pump();
+    expect(find.text('当前账号'), findsNothing);
+    expect(find.text('已选，待确认'), findsOneWidget);
+    await tester.tap(find.text('User a'));
+    await tester.pumpAndSettle();
+    expect(requests, ['b']);
+    live = 'b';
+    await c.refreshStatus();
+    await tester.pumpAndSettle();
+    expect(find.text('当前账号'), findsOneWidget);
+    await tester.tap(find.text('User a'));
+    await tester.pumpAndSettle();
+    expect(requests, ['b', 'a']);
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('正在切换'), findsNothing);
+    expect(find.textContaining('所选账号尚未连接'), findsOneWidget);
+  });
+
   testWidgets('switching accounts survives a compatibility autosave',
       (tester) async {
     tester.view.physicalSize = const Size(1280, 980);
@@ -204,7 +323,8 @@ void main() {
       switch ('${request.method} ${request.url.path}') {
         case 'GET /api/config':
           result['config'] = {
-            'wechat': {'account': bound}
+            'wechat': {'account': bound},
+            'pat': {'replyChance': 0.125, 'backChance': 0}
           };
         case 'GET /api/wechat/accounts':
           result['accounts'] = [
@@ -241,6 +361,31 @@ void main() {
     expect(patches.single['wechat.accountGuard'], true);
     expect(patches.single.containsKey('wechat.account'), false);
     expect(bound, 'b');
+    expect(patches.single['pat.replyChance'], 0.125);
+    expect(patches.single['pat.backChance'], 0);
+    final reply = find.byWidgetPredicate(
+        (widget) => widget is TextField && widget.controller?.text == '12.5');
+    final controller = tester.widget<TextField>(reply).controller;
+    final input = find.byWidgetPredicate(
+        (widget) => widget is TextField && widget.controller == controller);
+    for (final invalid in ['', '101', 'NaN']) {
+      await tester.enterText(input, invalid);
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(patches, hasLength(1));
+      expect(find.textContaining('回话概率请填写'), findsOneWidget);
+      expect(
+          tester
+              .widget<EditableText>(find.descendant(
+                  of: input, matching: find.byType(EditableText)))
+              .focusNode
+              .hasFocus,
+          isTrue);
+    }
+    await tester.enterText(input, '0');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(patches.last['pat.replyChance'], 0);
   });
 
   testWidgets('update dialog hides the full notes until expanded',
@@ -320,6 +465,28 @@ void main() {
     expect(saves, 2);
     await tester.pumpWidget(const SizedBox());
     field.dispose();
+  });
+
+  testWidgets('flushAll waits for pending autosave before a close',
+      (tester) async {
+    var saves = 0;
+    final key = GlobalKey<AutoSaveFormState>();
+    await tester.pumpWidget(themed(AutoSaveForm(
+      key: key,
+      save: () async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        saves++;
+      },
+      child: Builder(
+          builder: (context) => LauncherButton('修改', onPressed: () {
+                AutoSaveForm.of(context)?.changed();
+              })),
+    )));
+    await tester.tap(find.text('修改'));
+    expect(key.currentState!.hasPendingChanges, isTrue);
+    expect(await tester.runAsync(() => AutoSaveForm.flushAll()), isTrue);
+    expect(saves, 1);
+    expect(key.currentState!.hasPendingChanges, isFalse);
   });
 
   testWidgets(
@@ -424,6 +591,10 @@ void main() {
               tester.state<ScrollableState>(find.byType(Scrollable).first);
           expect(scrollable.position.maxScrollExtent, 0,
               reason: '$page should fit in the 1920×1080 app content area');
+        }
+        if (page == 'status') {
+          await tester.tap(find.text('打开插件市场'));
+          expect(c.page, LauncherPage.plugins);
         }
         await tester.drag(
           find.byType(SingleChildScrollView).first,

@@ -17,13 +17,13 @@ python -m pip install -r bridge/requirements.txt
 # wechatauto 由仓库 vendor/wechatauto 提供，pip 不需要装它；源码直跑桥接时把 vendor 加进 PYTHONPATH
 ```
 
-不想装环境：下载 Releases 里的完整包，里面已经带好 Node + Python，解压双击就能跑。
+不想装环境：下载 Releases 里的 Windows 安装包并安装，包内带好 Node、Python 和 Flutter 运行库，通过桌面快捷方式启动。
 
 ## 二、改代码之前
 
 1. 先看 `docs/BUGS.md`：每个 bug 的现象 / 根因 / 修复 / 回归测试都记在里面，别重复踩
-2. 看 `docs/CHANGELOG.md`：确认你要改的东西没人正在做
-3. `npm test` 先跑一遍，确认基线是绿的（Node 全量 `tests/*.test.js` + Python `tests/test_*.py`，CI 实测）
+2. 看 `docs/CHANGELOG.md`（Windows 主线）；Linux 和 Docker 分别看 `docs/linux/CHANGELOG.md`、`docs/docker/CHANGELOG.md`：确认你要改的东西没人正在做
+3. 按改动范围确认基线：`npm test` 只跑 Node 用例；Python 用例另用 `python -m unittest discover -s tests -p "test_*.py"`。CI 的 Node、Python 和 launcher 三组回归及具体命令见 `.github/workflows/tests.yml`、`scripts/test-tasks.json`。Flutter 改动还需在 `launcher_flutter/` 运行 `flutter analyze` 和 `flutter test`。
 
 ## 三、提交信息格式
 
@@ -146,17 +146,28 @@ git push origin fix/一句话说明
 
 ## 五、启动器 / 安装包
 
-### UI 改动默认改哪边？
+### UI 改动与本地验证
 
-说「界面 / UI / 设置项 / 加个开关」时，**默认改启动器 EXE（`launcher/`）**。
-内核的 `GET /` 返回 404 JSON。手机远程控制台位于 `tools/remote-console/`，用独立回环端口读取桌面端配置。新增或调整手机设置时，核对对应的桌面入口和共用配置接口。
-给 AI 协作者的同一约定写在仓库根目录 `AGENTS.md`，不用每次口头交代。
+「界面 / UI / 设置项 / 加个开关」默认改 `launcher_flutter/`，Windows 入口仍叫 `WhaleLauncher.exe`。`launcher/` 的 WPF 源码停止功能维护，仅作历史参考；CI 仍保留其回归检查。
 
-- 改 `launcher/` 之后要重新发布：`dotnet publish launcher/WhaleLauncher.csproj -c Release -o launcher/publish -p:PublishSingleFile=true -p:SelfContained=false`，
-  再把 `launcher/publish/WhaleLauncher.exe` 覆盖到仓库根目录（根目录那份是直接发给用户的成品）。
-- 安装包**只在 GitHub Actions 构建**（`.github/workflows/installer.yml`，手动 `workflow_dispatch` 或推 `v*` tag）；
-  本机不跑 `ISCC`，也不提交 `dist/` 里的安装包。
-- 改了安装脚本 / 打包排除表 / CI，至少跑一次 `installer` 流水线并看烟测结果。
+内核 `GET /` 返回 404 JSON。手机远程控制台位于 `tools/remote-console/`，用独立回环端口读取桌面配置。新增或调整手机设置时，核对桌面入口和共用配置接口。
+
+在 `launcher_flutter/` 执行 `flutter analyze`、`flutter test`。Windows 发布构建从仓库根目录执行：
+
+```powershell
+$launcherVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launcherVersion
+```
+
+Flutter SDK 需在 PATH 中，也可传 `-Flutter <flutter.bat 的路径>`。产物目录是 `launcher_flutter/build/windows/x64/runner/Release/`；分发或运行时保留 EXE、同级 DLL 和 `launcher_runtime/`，不要只复制 EXE。编译依赖和更多命令见 [Flutter 启动器说明](launcher_flutter/README.md)。
+
+### 安装包与发版
+
+- 安装包只在 GitHub Actions 的 `.github/workflows/installer.yml` 构建，本机不跑 ISCC，也不提交安装包。
+- 工作流接受手动 `workflow_dispatch`、`main` 推送、合向 `main` 的 PR 和 `windows-v*` 标签；版本门禁决定分支 / PR 是否实际打包，PR 不上传安装包产物。
+- 标签构建生成待核验的 Release 资产包，由维护者确认后发布，不自动创建公开 Release。
+- 改了安装脚本、打包排除表或工作流，至少验证一次 installer 流水线与烟测；仅改文档时不据此宣称安装测试通过。
+- 详细流程见 [打包与签名](docs/打包与签名.md)。
 
 ## 六、PR 检查清单
 
@@ -166,7 +177,7 @@ git push origin fix/一句话说明
 - [ ] 提交信息按第三节的四段格式写，每条改动归到正确的类
 - [ ] 新增 / 修改的行为有对应测试，且**修复前会失败、修复后通过**
 - [ ] 提交前跑过 `node scripts/check-layers.js`、`node scripts/release-check.js`、`node scripts/privacy-scan.js .`
-- [ ] 改到用户看得到的行为时，`docs/CHANGELOG.md` 加一段（版本号我们合并时统一提）
+- [ ] 改到用户看得到的行为时，在 `docs/CHANGELOG.md` 加一段（Linux / Docker 写各自独立 changelog；版本号我们合并时统一提）
 - [ ] 修的是 bug 就在 `docs/BUGS.md` 加一行：现象 / 根因 / 修复 / 版本 / 回归测试
 - [ ] `git status` 里没有 `data/`、`config.json`、`wechatauto_db/`、日志、缓存、安装包产物
 - [ ] 没有提交任何真实 Key 或 wxid

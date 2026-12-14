@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { FIELDS } = require('../src/infra/configSchema');
 const ROOT = path.resolve(__dirname, '..');
 const SETTINGS_SOURCE = 'launcher/Views/SettingsPage.xaml.cs';
 const APPEARANCE_SOURCE = 'launcher/Appearance.cs';
@@ -999,6 +1000,9 @@ function dynamicFields() {
 }
 
 function fieldFromSpec(spec, group) {
+  // Keep WPF slider bounds intact. Plain numeric edits must accept existing
+  // values from the same config API the launcher uses to save the group.
+  const rule = spec.kind === 'num' ? FIELDS[spec.path] : null;
   return {
     path: spec.path,
     label: spec.label,
@@ -1010,8 +1014,8 @@ function fieldFromSpec(spec, group) {
     options: optionObjects(spec.options),
     unit: spec.unit,
     isInteger: spec.isInteger,
-    inputMin: finiteOrNull(spec.inputMin),
-    inputMax: finiteOrNull(spec.inputMax),
+    inputMin: finiteOrNull(rule && rule.min !== spec.min ? rule.min : spec.inputMin),
+    inputMax: finiteOrNull(rule && rule.max !== spec.max ? rule.max : spec.inputMax),
     optionsSource: null,
     editable: true,
     multiple: false,

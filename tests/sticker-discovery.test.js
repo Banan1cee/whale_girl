@@ -35,9 +35,9 @@ function fixture(t) {
     server: { port: 0, openBrowser: false },
     watchConfig: false,
     features: { stickers: true },
-    sticker: { dir: 'data/stickers' },
+    sticker: { mode: 'category', dir: 'data/stickers' },
   }), 'utf8');
-  const cfg = { root, features: { stickers: true }, sticker: { dir: 'data/stickers' } };
+  const cfg = { root, features: { stickers: true }, sticker: { mode: 'category', dir: 'data/stickers' } };
   return { root, dir, cfg, put };
 }
 
