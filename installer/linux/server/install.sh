@@ -31,7 +31,15 @@ install -d -m 0755 "$INSTALL_ROOT"
 install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$CONFIG_HOME" "$DATA_HOME"
 cp -a "$SOURCE_ROOT/." "$INSTALL_ROOT/"
 chmod 0755 "$INSTALL_ROOT/linux/bin/whale-linux"
-ln -sfn "$INSTALL_ROOT/linux/bin/whale-linux" /usr/local/bin/whale-linux
+CLI_STAGE=$(mktemp)
+trap 'rm -f "$CLI_STAGE"' EXIT
+sed \
+  -e "s|@USER@|$SERVICE_USER|g" \
+  -e "s|@ROOT@|$INSTALL_ROOT|g" \
+  -e "s|@CONFIG_HOME@|$CONFIG_HOME|g" \
+  -e "s|@DATA_HOME@|$DATA_HOME|g" \
+  "$INSTALL_ROOT/linux/bin/whale-linux-service.in" >"$CLI_STAGE"
+install -m 0755 "$CLI_STAGE" /usr/local/bin/whale-linux
 
 if [ ! -f "$CONFIG_HOME/config.json" ]; then
   WHALE_CONFIG_HOME="$CONFIG_HOME" WHALE_DATA_HOME="$DATA_HOME" \
@@ -64,6 +72,6 @@ Data: $DATA_HOME
 Next:
   1. Give $SERVICE_USER read access to the supported WeChat account data.
   2. Add the official WeChat deb SHA-256 to $CONFIG_HOME/environment when using an image.
-  3. Run: whale-linux doctor
+  3. Run: sudo whale-linux doctor
   4. Run: systemctl enable --now whale-girl.service
 EOF

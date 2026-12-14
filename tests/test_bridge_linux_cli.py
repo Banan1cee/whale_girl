@@ -6,11 +6,19 @@ from unittest import mock
 
 from bridge_linux import __main__ as cli
 from bridge_linux.cli import build_parser
+from bridge_linux import cli as runtime_cli
 from bridge_linux.atspi import SendResult
 from bridge_linux.version_gate import ClientInfo, VersionGateError
 
 
 class BridgeLinuxCliTests(unittest.TestCase):
+    def test_control_recover_does_not_fabricate_checks(self):
+        client = mock.Mock()
+        with mock.patch.object(runtime_cli, '_runtime_client', return_value=client):
+            args = build_parser().parse_args(['control-recover'])
+            runtime_cli.command_control(args)
+        self.assertNotIn('checks', client.request.call_args.args[1])
+
     def test_runtime_cli_has_reload_command(self):
         self.assertEqual(build_parser().parse_args(["reload"]).command, "reload")
 

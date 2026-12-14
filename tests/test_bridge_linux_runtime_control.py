@@ -1,6 +1,10 @@
 import tempfile
 import unittest
 import socketserver
+import threading
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 from bridge_linux.runtime_control import (
@@ -12,6 +16,73 @@ from bridge_linux.runtime_control import (
 
 
 class LinuxControlLeaseTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'linux', 'requires process file locking')
+    def test_cross_process_claim_blocks_until_ui_write_finishes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'lease.json'
+            signal = Path(directory) / 'started'
+            lease = ControlLease(path)
+            script = (
+                'import sys; from pathlib import Path; '
+                'from bridge_linux.runtime_control import ControlLease; '
+                'Path(sys.argv[2]).touch(); ControlLease(Path(sys.argv[1])).claim("web")'
+            )
+            child = None
+            try:
+                with lease.automatic_write():
+                    child = subprocess.Popen([sys.executable, '-B', '-c', script, str(path), str(signal)])
+                    deadline = time.monotonic() + 5
+                    while not signal.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(signal.exists())
+                    self.assertIsNone(child.poll())
+                self.assertEqual(child.wait(timeout=5), 0)
+                self.assertFalse(lease.auto_allowed())
+            finally:
+                if child is not None and child.poll() is None:
+                    child.terminate()
+                    child.wait(timeout=5)
+
+    def test_manual_claim_waits_until_automatic_write_completes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'lease.json'
+            bridge, supervisor = ControlLease(path), ControlLease(path)
+            started, done = threading.Event(), threading.Event()
+            def claim():
+                started.set()
+                supervisor.claim('web')
+                done.set()
+            with bridge.automatic_write():
+                thread = threading.Thread(target=claim)
+                thread.start()
+                self.assertTrue(started.wait(1))
+                self.assertFalse(done.wait(0.05))
+            thread.join(timeout=2)
+            self.assertTrue(done.is_set())
+            self.assertFalse(bridge.auto_allowed())
+
+    def test_existing_instances_observe_claim_release_and_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'lease.json'
+            supervisor = ControlLease(path)
+            bridge = ControlLease(path)
+            supervisor.claim('web', now=100, ttl_seconds=30)
+            self.assertFalse(bridge.auto_allowed(now=101))
+            with self.assertRaises(ControlError):
+                bridge.claim('desktop', now=101)
+            supervisor.release('web', now=102)
+            self.assertFalse(bridge.auto_allowed(now=103))
+            supervisor.recover(dict.fromkeys(('account', 'target', 'focus', 'draft', 'queue', 'control'), True), now=104)
+            self.assertTrue(bridge.auto_allowed(now=105))
+
+    def test_automatic_write_refuses_manual_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lease = ControlLease(Path(directory) / 'lease.json')
+            lease.claim('web')
+            with self.assertRaises(ControlError):
+                with lease.automatic_write():
+                    self.fail('manual control must prevent UI writes')
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="whale-linux-control-"))
         self.path = self.root / "lease.json"

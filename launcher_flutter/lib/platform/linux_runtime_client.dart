@@ -258,8 +258,23 @@ class LinuxRuntimeClient {
   }
 
   Future<Map<String, dynamic>> status() => request('status');
-  Future<Map<String, dynamic>> start() => request('start');
-  Future<Map<String, dynamic>> stop() => request('stop');
+  Future<Map<String, dynamic>> start({String? root}) async {
+    try {
+      return await request('start');
+    } on LinuxRuntimeException catch (error) {
+      if (error.code != 'runtime_unavailable') rethrow;
+      if (root == null) rethrow;
+      final script = p.join(root, 'linux', 'bin', 'whale-linux');
+      final result = await Process.run(script, ['start'],
+          workingDirectory: root, environment: environment);
+      if (result.exitCode != 0) {
+        throw LinuxRuntimeException('runtime_start_failed', 'Linux runtime 启动失败，请查看启动日志。');
+      }
+      return request('status');
+    }
+  }
+  Future<Map<String, dynamic>> stop() => request('stop-kernel');
+  Future<Map<String, dynamic>> shutdown() => request('stop');
   Future<Map<String, dynamic>> restartKernel() => request('restart-kernel');
   Future<Map<String, dynamic>> restartBridge() => request('restart-bridge');
   Future<Map<String, dynamic>> diagnostics() => request('diagnostics');

@@ -14,6 +14,13 @@ class Clock:
 
 
 class LinuxUiJobTests(unittest.TestCase):
+    def test_different_jobs_cannot_claim_the_same_editor_concurrently(self):
+        first, second = self.create('first'), self.create('second')
+        self.store.claim(first['id'], 'writer-a')
+        with self.assertRaises(UiJobError) as raised:
+            self.store.claim(second['id'], 'writer-b')
+        self.assertEqual(raised.exception.code, 'ui_writer_busy')
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="whale-linux-ui-jobs-"))
         self.clock = Clock()

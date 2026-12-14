@@ -165,6 +165,8 @@ def outbox_key(source: str, msg_id: str) -> str:
 
 
 def outbox_reply(result: dict) -> dict:
+    if isinstance(result.get('reply'), dict):
+        result = result['reply']
     bubbles = result.get("bubbles")
     if not isinstance(bubbles, list):
         bubbles = [result.get("reply")] if result.get("reply") else []
@@ -568,7 +570,7 @@ def _send_reply(sender: AtspiWechat, title: str, result: dict) -> str:
         if outcome.status not in {"sent"}:
             return "uncertain" if sent_any else outcome.status
         sent_any = True
-    return "sent"
+    return 'sent' if sent_any else 'not_sent'
 
 
 def _split_text(text: str, limit: int = 1800) -> list[str]:
@@ -951,6 +953,7 @@ def run() -> int:
         environ=os.environ,
     )
     control = ControlLease(control_socket.with_name("control-lease.json"))
+    atspi.control = control
     jobs = UiJobStore()
     sender_enabled = sending_enabled(config)
     keys: dict[str, bytes] = {}
@@ -995,7 +998,10 @@ def run() -> int:
             sender_enabled = sending_enabled(load_config())
         except (OSError, ValueError, TypeError):
             sender_enabled = False
-        atspi_state = atspi.inspect(ATSPI_TEST_CHAT)
+        try:
+            atspi_state = atspi.inspect()
+        except Exception as exc:
+            atspi_state = {'ok': False, 'reason': str(getattr(exc, 'code', type(exc).__name__))}
         atspi_ready = bool(atspi_state.get("ok") and atspi_state.get("sendReady"))
         state_code = permission_code or "database_key_unavailable"
         if workdir:
@@ -1206,7 +1212,7 @@ def run() -> int:
                             ui_job = jobs.create(
                                 target_id=target_id,
                                 target_title=target_title,
-                                bubbles=outbox_reply(record)["bubbles"],
+                                bubbles=outbox_reply(record["reply"])["bubbles"],
                                 baseline=record["baseline"],
                                 idempotency_key=msg_id,
                             )
@@ -1229,6 +1235,8 @@ def run() -> int:
                             set_outbox_status(outbox, key, "sending")
                             write_outbox(outbox, outbox_path)
                             try:
+                                if not control.auto_allowed():
+                                    raise AtspiBridgeError('manual_control_active', 'automatic UI writes are paused')
                                 navigator.select(target_id)
                             except (AtspiBridgeError, CatalogError) as exc:
                                 jobs.complete(
@@ -1271,7 +1279,7 @@ def run() -> int:
                                         before,
                                         after_rows,
                                         own_username=account.account.rsplit("_", 1)[0],
-                                        bubbles=outbox_reply(record)["bubbles"],
+                                        bubbles=outbox_reply(record["reply"])["bubbles"],
                                         submitted=True,
                                         target_username=username,
                                     )

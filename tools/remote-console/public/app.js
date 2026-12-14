@@ -1043,6 +1043,7 @@ function loginPanel(login) {
   }));
   const qr = featureButton('显示登录二维码', () => run(async () => {
     const result = await runPageCommand('login-qr');
+    if (!output.isConnected) return;
     if (result.mime === 'image/png' && result.data) {
       const image = document.createElement('img');
       image.alt = '微信登录二维码';
@@ -1063,6 +1064,10 @@ function loginPanel(login) {
     }
   }));
   output.append(refresh, qr);
+  for (const [label, action] of [
+    ['接管微信', 'control-claim'], ['释放控制', 'control-release'],
+    ['检查并恢复自动操作', 'control-recover'],
+  ]) output.append(featureButton(label, () => run(() => runPageCommand(action))));
   panel.append(title, state, meta);
   if (login.wechatOwner === 'supervisor') {
     output.append(featureButton('重新启动受管微信', () => {

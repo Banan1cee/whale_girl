@@ -265,11 +265,12 @@ class LauncherPlatform {
 
   Future<LauncherProcessInfo> startLinuxRuntime() async {
     if (!isLinux) throw StateError('当前平台不是 Linux');
-    await linuxRuntime.start();
+    await linuxRuntime.start(root: rootDirectory);
     return LauncherProcessInfo.remote(label: 'Linux runtime');
   }
 
   Future<Map<String, dynamic>> stopLinuxRuntime() => linuxRuntime.stop();
+  Future<Map<String, dynamic>> shutdownLinuxRuntime() => linuxRuntime.shutdown();
   Future<Map<String, dynamic>> restartLinuxKernel() =>
       linuxRuntime.restartKernel();
   Future<Map<String, dynamic>> restartLinuxBridge() =>

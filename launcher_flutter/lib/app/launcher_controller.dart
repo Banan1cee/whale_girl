@@ -379,7 +379,7 @@ class LauncherAppController extends ChangeNotifier {
     await refreshStatus();
   }
 
-  Future<void> shutdownForExit() async {
+  Future<void> shutdownForExit({bool stopLinuxRuntime = false}) async {
     _pollTimer?.cancel();
     _logTimer?.cancel();
     _pollTimer = null;
@@ -389,9 +389,9 @@ class LauncherAppController extends ChangeNotifier {
     if (phone != null) unawaited(phone.dispose());
     if (platform.linuxRuntimeManaged) {
       final closeAction = await platform.linuxCloseAction();
-      if (closeAction == 'stop-runtime') {
+      if (closeAction == 'stop-runtime' || stopLinuxRuntime) {
         try {
-          await platform.stopLinuxRuntime();
+          await platform.shutdownLinuxRuntime();
         } catch (_) {}
       }
       _runtime = null;

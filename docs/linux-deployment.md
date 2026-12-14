@@ -124,7 +124,7 @@ systemctl --user start whale-girl.service
 
 - `keep-running`：runtime 留在后台。
 - `stop-runtime`：通过控制 socket 停止 runtime。
-- `ask`：保留给后续界面确认流程。
+- `ask`：关闭时选择继续后台运行或停止 runtime；取消确认则保留窗口。
 
 Linux Flutter 的 data 目录由 `WHALE_DATA_HOME`、`XDG_DATA_HOME` 或
 `$HOME/.local/share/whale-girl` 决定；内核端口从同一份 `config.json` 的
@@ -143,12 +143,22 @@ sudo WHALE_SERVICE_USER=whale-girl \
 `/var/lib/whale-girl` 和 systemd unit。它只修改新建目录和挂载根目录的属主，
 不会递归重写未知微信数据。
 
+安装后的管理命令使用 `sudo whale-linux ...`，由包装脚本切换为服务用户，
+继承与 systemd 相同的配置、数据和 socket 路径。网页停止业务保留管理通道，
+CLI `stop` 和关闭窗口时的 `stop-runtime` 才关闭整个 runtime。
+
+默认备份用于迁移；`whale-linux backup --same-machine` 额外包含本机桥接游标、
+发送队列和核对记录。恢复及进程重启后自动发送保持暂停，需通过
+`control-recover` 的实际状态检查；网页「微信与登录」也提供接管、释放和恢复入口。
+网页恢复会先核对备份中的 Linux 运行配置；与当前会话不一致时会拒绝恢复，
+需要先单独调整运行配置并重启，再恢复业务数据。
+
 首次运行前：
 
 1. 确认服务用户能只读访问授权的微信账号目录。
-2. 运行 `sudo -u whale-girl /opt/whale-girl/linux/bin/whale-linux doctor`。
+2. 运行 `sudo whale-linux doctor`。
 3. 启动 `systemctl enable --now whale-girl.service`。
-4. 用 `whale-linux pairing` 取得临时控制台配对 Key。
+4. 用 `sudo whale-linux pairing` 取得临时控制台配对 Key。
 5. 打开 `http://127.0.0.1:8788/`；远程访问必须放在 HTTPS 或可信反向代理后。
 
 服务使用 `NoNewPrivileges`、`PrivateTmp`、`ProtectSystem=strict` 和显式

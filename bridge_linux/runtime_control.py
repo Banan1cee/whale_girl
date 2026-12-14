@@ -11,6 +11,8 @@ import socketserver
 import stat
 import threading
 import time
+from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -23,6 +25,7 @@ CONTROL_ACTIONS = frozenset({
     "status",
     "start",
     "stop",
+    "stop-kernel",
     "restart-kernel",
     "restart-bridge",
     "restart-wechat",
@@ -51,6 +54,8 @@ READ_ONLY_ACTIONS = frozenset({
     "login-qr", "control-status",
 })
 RECOVERY_CHECKS = ("account", "target", "focus", "draft", "queue", "control")
+_LEASE_LOCKS: dict[str, Any] = {}
+_LEASE_LOCKS_GUARD = threading.Lock()
 
 
 class ControlError(RuntimeError):
@@ -67,8 +72,42 @@ class ControlLease:
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path or control_lease_file())
-        self._lock = threading.RLock()
+        with _LEASE_LOCKS_GUARD:
+            self._lock = _LEASE_LOCKS.setdefault(str(self.path.resolve()), threading.RLock())
         self._state = self._load()
+        self._lock_depth = 0
+
+    @contextmanager
+    def _locked(self):
+        with self._lock:
+            if self._lock_depth:
+                self._lock_depth += 1
+                try:
+                    yield
+                finally:
+                    self._lock_depth -= 1
+                return
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with self.path.with_name(self.path.name + '.lock').open('a+b') as lock:
+                try:
+                    import fcntl
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                except ImportError:
+                    pass
+                self._lock_depth = 1
+                try:
+                    self._state = self._load()
+                    yield
+                finally:
+                    self._lock_depth = 0
+
+    @contextmanager
+    def automatic_write(self):
+        # Manual claims and UI writes cross the same process-wide boundary.
+        with self._locked():
+            if not self.auto_allowed():
+                raise ControlError('manual_control_active', 'automatic UI writes are paused')
+            yield
 
     def _default(self) -> dict[str, Any]:
         return {
@@ -117,11 +156,11 @@ class ControlLease:
         return True
 
     def expire(self, now: float | None = None) -> bool:
-        with self._lock:
+        with self._locked():
             return self._expire_locked(time.time() if now is None else float(now))
 
     def snapshot(self, now: float | None = None) -> dict[str, Any]:
-        with self._lock:
+        with self._locked():
             self._expire_locked(time.time() if now is None else float(now))
             lease = self._state.get("lease")
             return {
@@ -152,7 +191,7 @@ class ControlLease:
         if not 15 <= int(ttl_seconds) <= 3600:
             raise ControlError("control_ttl_invalid", "control lease must be 15-3600 seconds")
         moment = time.time() if now is None else float(now)
-        with self._lock:
+        with self._locked():
             self._expire_locked(moment)
             current = self._state.get("lease")
             if isinstance(current, dict) and current.get("owner") != owner:
@@ -180,7 +219,7 @@ class ControlLease:
         now: float | None = None,
     ) -> dict[str, Any]:
         moment = time.time() if now is None else float(now)
-        with self._lock:
+        with self._locked():
             self._expire_locked(moment)
             current = self._state.get("lease")
             if not isinstance(current, dict) or current.get("owner") != str(owner):
@@ -201,7 +240,7 @@ class ControlLease:
         now: float | None = None,
     ) -> dict[str, Any]:
         moment = time.time() if now is None else float(now)
-        with self._lock:
+        with self._locked():
             self._expire_locked(moment)
             self._state.update({
                 "lease": None,
@@ -217,6 +256,7 @@ class ControlLease:
         checks: Mapping[str, Any] | None,
         *,
         now: float | None = None,
+        expected_epoch: int | None = None,
     ) -> dict[str, Any]:
         value = dict(checks or {})
         missing = [key for key in RECOVERY_CHECKS if value.get(key) is not True]
@@ -226,8 +266,12 @@ class ControlLease:
                 "recovery checks are incomplete: " + ", ".join(missing),
             )
         moment = time.time() if now is None else float(now)
-        with self._lock:
+        with self._locked():
             self._expire_locked(moment)
+            if self._state.get('lease') is not None:
+                raise ControlError('control_busy', 'release manual control before recovery')
+            if expected_epoch is not None and self._state['epoch'] != expected_epoch:
+                raise ControlError('control_changed', 'manual control changed during recovery; check again')
             self._state.update({
                 "lease": None,
                 "epoch": int(self._state.get("epoch") or 0) + 1,
@@ -236,6 +280,17 @@ class ControlLease:
             })
             self._save()
             return self.snapshot(moment)
+
+
+def automatic_ui_write(method):
+    @wraps(method)
+    def guarded(self, *args, **kwargs):
+        control = getattr(self, 'control', None)
+        if control is None:
+            return method(self, *args, **kwargs)
+        with control.automatic_write():
+            return method(self, *args, **kwargs)
+    return guarded
 
 
 def token_matches(actual: str, expected: str) -> bool:

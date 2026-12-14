@@ -151,6 +151,7 @@ function mapLinuxAction(action, payload = {}) {
     'migration-preflight',
   ]);
   if (action === 'restart') return { action: 'restart-kernel', payload: {} };
+  if (action === 'stop') return { action: 'stop-kernel', payload: {} };
   if (action === 'host-state') return { action: 'status', payload: {} };
   if (action === 'configuration-read' || action === 'configuration-save') {
     if (action === 'configuration-read') {

@@ -13,6 +13,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional
 
+from .runtime_control import automatic_ui_write
+
 SEARCH_NAMES = {"search", "find", "搜索", "搜一搜"}
 SEND_NAMES = {"send", "发送"}
 CLICK_ACTION_NAMES = {"click", "press", "activate", "invoke", "default"}
@@ -470,8 +472,9 @@ def message_fingerprint(messages: Iterable[str]) -> str:
 
 
 class AtspiWechat:
-    def __init__(self, desktop: Any = None):
+    def __init__(self, desktop: Any = None, *, control=None):
         self._desktop_override = desktop
+        self.control = control
 
     def _desktop(self):
         if self._desktop_override is not None:
@@ -571,6 +574,7 @@ class AtspiWechat:
         except X11WindowError as exc:
             raise AtspiBridgeError(exc.code, str(exc)) from exc
 
+    @automatic_ui_write
     def clear_exact_text(
         self,
         text: str,
@@ -596,6 +600,7 @@ class AtspiWechat:
             raise AtspiBridgeError("clear_not_verified", "精确清理后输入框未清空")
         return "cleared"
 
+    @automatic_ui_write
     def send_text(
         self,
         text: str,

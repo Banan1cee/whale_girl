@@ -176,6 +176,11 @@ class UiJobStore:
             job = self._state["jobs"].get(str(job_id))
             if not isinstance(job, dict):
                 raise UiJobError("job_unknown", "UI job does not exist")
+            if any(
+                item.get('status') in ACTIVE_STATES and item.get('id') != job_id
+                for item in self._state['jobs'].values() if isinstance(item, dict)
+            ):
+                raise UiJobError('ui_writer_busy', 'another UI job already owns the editor')
             status = str(job.get("status") or "")
             if status == "uncertain":
                 raise UiJobError("job_uncertain", "uncertain jobs are never automatically retried")

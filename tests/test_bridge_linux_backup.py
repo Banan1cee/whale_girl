@@ -1,12 +1,66 @@
 import json
 import tempfile
 import unittest
+import tarfile
+import io
+from unittest import mock
 from pathlib import Path
 
 from bridge_linux.backup import BackupError, BackupManager
 
 
 class LinuxBackupTests(unittest.TestCase):
+    def test_failed_restore_rolls_back_both_config_and_data(self):
+        import shutil
+        archive = self.root / 'snapshot.tar.gz'
+        self.manager.create(archive)
+        (self.config / 'config.json').write_text('{"before":true}', 'utf-8')
+        (self.data / 'personas' / 'p.json').write_text('{"old":true}', 'utf-8')
+        original = shutil.copy2
+        def copy(source, destination, *args, **kwargs):
+            if 'whale-restore-' in str(source) and Path(destination) == self.data / 'personas' / 'p.json':
+                raise OSError('fixture write failure')
+            return original(source, destination, *args, **kwargs)
+        with mock.patch('bridge_linux.backup.shutil.copy2', side_effect=copy):
+            with self.assertRaises(OSError):
+                self.manager.restore(archive, self.data, confirm=True, target_config_root=self.config)
+        self.assertEqual((self.config / 'config.json').read_text('utf-8'), '{"before":true}')
+        self.assertEqual((self.data / 'personas' / 'p.json').read_text('utf-8'), '{"old":true}')
+
+    def test_real_layout_files_are_exported_and_queue_is_same_machine_only(self):
+        for name in ('persona.json', 'settings.json', 'store.json', 'wechat-linux-ui-jobs.json'):
+            (self.data / name).write_text('{"apiKey":"secret","value":1}', 'utf-8')
+        for same_machine in (False, True):
+            archive = self.root / ('local.tar.gz' if same_machine else 'portable.tar.gz')
+            self.manager.create(archive, same_machine=same_machine)
+            names = {entry['path'] for entry in self.manager.inspect(archive)['manifest']['entries']}
+            self.assertTrue({'persona.json', 'settings.json', 'store.json'} <= names)
+            self.assertEqual('wechat-linux-ui-jobs.json' in names, same_machine)
+            with tarfile.open(archive) as packed:
+                self.assertNotIn(b'secret', packed.extractfile('payload/settings.json').read())
+
+    def test_tampered_content_fails_preflight_before_restore(self):
+        original = self.root / 'original.tar.gz'
+        broken = self.root / 'broken.tar.gz'
+        self.manager.create(original)
+        with tarfile.open(original) as source, tarfile.open(broken, 'w:gz') as target:
+            for entry in source:
+                data = source.extractfile(entry).read() if entry.isfile() else None
+                if entry.name == 'payload/memory/m.json':
+                    data = b'corrupt'
+                    entry.size = len(data)
+                target.addfile(entry, io.BytesIO(data) if data is not None else None)
+        with self.assertRaises(BackupError) as raised:
+            self.manager.preflight(broken)
+        self.assertEqual(raised.exception.code, 'backup_checksum_mismatch')
+
+    def test_restore_does_not_rename_between_config_and_data_volumes(self):
+        archive = self.root / 'snapshot.tar.gz'
+        self.manager.create(archive)
+        with mock.patch.object(Path, 'replace', side_effect=OSError('cross-device link')):
+            result = self.manager.restore(archive, self.data, confirm=True, target_config_root=self.config)
+        self.assertTrue(result['ok'])
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="whale-linux-backup-"))
         self.data = self.root / "data"

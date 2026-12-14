@@ -156,6 +156,8 @@ def command_doctor(_args: argparse.Namespace) -> dict[str, Any]:
 def command_start(args: argparse.Namespace) -> dict[str, Any]:
     current = _try_status()
     if current is not None:
+        if not current.get('components', {}).get('kernel', {}).get('running'):
+            return {'ok': True, 'started': True, 'status': _runtime_client().request('start')}
         return {"ok": True, "alreadyRunning": True, "status": current}
     if args.foreground:
         exit_code = run_supervisor(_root())
@@ -217,15 +219,6 @@ def command_control(args: argparse.Namespace) -> dict[str, Any]:
     payload: dict[str, Any] = {}
     if args.owner:
         payload["owner"] = args.owner
-    if args.action == "control-recover":
-        payload["checks"] = {
-            "account": True,
-            "target": True,
-            "focus": True,
-            "draft": True,
-            "queue": True,
-            "control": True,
-        }
     return {"ok": True, "result": _runtime_client().request(args.action, payload)}
 
 
@@ -238,7 +231,7 @@ def command_pairing(args: argparse.Namespace) -> dict[str, Any]:
 def command_backup(args: argparse.Namespace) -> dict[str, Any]:
     manager = BackupManager()
     destination = Path(args.output).expanduser() if args.output else None
-    return manager.create(destination, include_secrets=args.include_secrets)
+    return manager.create(destination, include_secrets=args.include_secrets, same_machine=args.same_machine)
 
 
 def command_restore(args: argparse.Namespace) -> dict[str, Any]:
@@ -314,6 +307,7 @@ def build_parser() -> argparse.ArgumentParser:
     backup = sub.add_parser("backup")
     backup.add_argument("--output", "-o")
     backup.add_argument("--include-secrets", action="store_true")
+    backup.add_argument('--same-machine', action='store_true')
     backup.set_defaults(func=command_backup)
     restore = sub.add_parser("restore")
     restore.add_argument("archive")

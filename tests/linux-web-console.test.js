@@ -5,7 +5,45 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { createConsole } = require('../tools/remote-console/server');
+test('page commands return QR and backup results without detaching their output', async () => {
+  const app = fs.readFileSync(path.join(__dirname, '../tools/remote-console/public/app.js'), 'utf8');
+  const command = app.slice(app.indexOf('async function runPageCommand('), app.indexOf('\nfunction featureButton('));
+  let refreshes = 0;
+  const result = { mime: 'image/png', data: 'fixture', path: '/backup.tar.gz' };
+  const context = vm.createContext({
+    token: 'fixture', selectedPage: 'account', request: async () => result,
+    loadPageSummary: async () => { refreshes += 1; }, notice() {},
+  });
+  vm.runInContext(command, context);
+  assert.equal(await context.runPageCommand('login-qr'), result);
+  assert.equal(await context.runPageCommand('backup-create'), result);
+  assert.equal(refreshes, 0);
+  await context.runPageCommand('voice-save');
+  assert.equal(refreshes, 1);
+});
+
+test('online Linux setting writes notify the supervisor instead of bypassing it', async t => {
+  const token = 'c'.repeat(48);
+  const calls = [];
+  const server = createConsole({ token, whalePort: 65534, linuxRuntime: true,
+    controlLauncher: async (action, payload) => {
+      calls.push({ action, payload });
+      return { ok: true, data: { ok: true, linuxRestartRequired: true } };
+    },
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/console/setting`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'linux.restart.maxAttempts', value: 5 }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].action, 'configuration-save');
+  assert.equal(calls[0].payload.body.patch['linux.restart.maxAttempts'], 5);
+});
 const {
   appearanceAction,
   hostProjection,
@@ -16,6 +54,7 @@ const {
 
 test('Linux console maps shared control actions without Windows launcher paths', () => {
   assert.deepEqual(mapLinuxAction('restart'), { action: 'restart-kernel', payload: {} });
+  assert.deepEqual(mapLinuxAction('stop'), { action: 'stop-kernel', payload: {} });
   assert.deepEqual(mapLinuxAction('configuration-read', { path: '/api/config' }), {
     action: 'config-read',
     payload: { path: '/api/config' },
@@ -36,6 +75,7 @@ test('runtime paths use XDG and never LOCALAPPDATA', () => {
   assert.equal(paths.token, path.join('/run/user/1000', 'whale-girl', 'runtime.token'));
   assert.doesNotMatch(JSON.stringify(paths), /ignored/);
 });
+
 
 test('Linux host projection exposes component status and explicit power limitations', () => {
   const projected = hostProjection({

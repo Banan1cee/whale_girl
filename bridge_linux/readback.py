@@ -61,7 +61,8 @@ def confirm_send(
     target_username: str = "",
 ) -> dict[str, Any]:
     """Return confirmed only for new self messages after the captured cursor."""
-    expected = _bubble_candidates(bubbles)
+    texts = [_normalize_text(item) for item in bubbles if _normalize_text(item)]
+    expected = _bubble_candidates(texts)
     if not submitted:
         return {
             "status": "not_sent",
@@ -71,11 +72,12 @@ def confirm_send(
         }
     new_rows = _new_rows(before, after)
     self_rows = [row for row in new_rows if is_self_message(row, own_username)]
+    matching_rows = []
     for row in self_rows:
         if target_username and str(row.get("username") or "") not in {"", target_username}:
             continue
         body = _normalize_text(str(row.get("content") or ""))
-        if body in expected:
+        if body in expected and len(texts) == 1:
             return {
                 "status": "confirmed",
                 "reason": "new_self_message",
@@ -84,6 +86,18 @@ def confirm_send(
                 "localId": int(row.get("local_id") or 0),
                 "bodyLogged": False,
             }
+        if len(texts) > 1:
+            if any(message_key(item) == message_key(row) for item in matching_rows):
+                continue
+            matching_rows.append(row)
+            matching_rows = matching_rows[-len(texts):]
+            if [_normalize_text(str(item.get('content') or '')) for item in matching_rows] == texts:
+                return {
+                    'status': 'confirmed',
+                    'reason': 'new_self_messages',
+                    'matchedMessageIds': [message_key(item) for item in matching_rows],
+                    'bodyLogged': False,
+                }
     return {
         "status": "uncertain",
         "reason": "no_matching_new_self_message",

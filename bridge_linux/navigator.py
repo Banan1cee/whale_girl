@@ -10,8 +10,8 @@ from .a11y_bus import A11yBus
 from .atspi import AtspiBridgeError, AtspiWechat
 from .catalog import CatalogError, ChatCatalog, ChatTarget
 from .readback import SendBaseline, confirm_send
-from .runtime_control import ControlLease
-from .ui_jobs import UiJobStore
+from .runtime_control import ControlLease, automatic_ui_write
+from .ui_jobs import UiJobError, UiJobStore
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,22 @@ class AtspiNavigationAdapter:
         return infer_current_chat(self.client.find_application())
 
     def selected_row(self) -> str:
-        return self.current_title()
+        from .atspi import _walk
+        import gi
+
+        gi.require_version('Atspi', '2.0')
+        from gi.repository import Atspi
+
+        selected = []
+        for item in _walk(self.client.find_application()):
+            if item.role not in {'list item', 'table row'}:
+                continue
+            states = item.node.get_state_set()
+            if states is not None and states.contains(Atspi.StateType.SELECTED):
+                selected.append(item.name.strip())
+        if len(selected) != 1:
+            raise AtspiBridgeError('selected_row_unverified', 'cannot verify one selected conversation')
+        return selected[0]
 
     def visible_titles(self) -> list[str]:
         from .atspi import _name, _role, _walk
@@ -118,6 +133,7 @@ class Navigator:
         self.control = control or ControlLease()
         self.clock = clock
 
+    @automatic_ui_write
     def select(self, stable_id: str, *, max_scrolls: int = 3) -> NavigationResult:
         started = self.clock()
         target = self.catalog.resolve(stable_id)
@@ -156,6 +172,7 @@ class Navigator:
             elapsedSeconds=max(0.0, self.clock() - started),
         )
 
+    @automatic_ui_write
     def send_once(
         self,
         *,

@@ -12,6 +12,7 @@ from typing import Any
 
 from .atspi import AtspiBridgeError, AtspiWechat, _action, _action_count, _click_action_index
 from .x11 import X11WindowController, X11WindowError
+from .runtime_control import automatic_ui_write
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
@@ -86,6 +87,7 @@ class ImageClipboardSender:
 
     def __init__(self, client: AtspiWechat | None = None):
         self.client = client or AtspiWechat()
+        self.control = getattr(self.client, 'control', None)
 
     def _require(self, name: str) -> str:
         path = shutil.which(name)
@@ -93,6 +95,7 @@ class ImageClipboardSender:
             raise MediaError("media_dependency_missing", f"{name} is required")
         return path
 
+    @automatic_ui_write
     def send(self, path: Path | str, target: str) -> dict[str, Any]:
         media = validate_media_file(path, kind="image")
         xclip = self._require("xclip")

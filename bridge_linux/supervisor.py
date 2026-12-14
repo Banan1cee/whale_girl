@@ -478,6 +478,33 @@ class Supervisor:
             self.sleep(0.2)
         return False
 
+    def _local_configuration(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        script = self.root / 'src' / 'services' / 'launcherSnapshot.js'
+        argv = [self._node_runtime(), str(script)]
+        if body is not None:
+            argv.append('--save')
+        result = subprocess.run(
+            argv, cwd=str(self.root), env=self._base_env(), text=True, encoding='utf-8',
+            input=json.dumps({'path': path, 'body': body}) if body is not None else None,
+            capture_output=True, timeout=20,
+        )
+        try:
+            payload = json.loads(result.stdout)
+        except (ValueError, TypeError) as exc:
+            raise ControlError('config_local_failed', 'local settings returned invalid data', 503) from exc
+        value = payload if body is not None else payload.get(path)
+        if result.returncode or not isinstance(value, dict) or value.get('ok') is not True:
+            raise ControlError('config_local_failed', 'local settings operation failed', 409)
+        return value
+
+    def _configuration(self, method: str, path: str, body=None) -> dict[str, Any]:
+        try:
+            return self._http_json(method, path, body)
+        except ControlError as exc:
+            if exc.code != 'kernel_unavailable':
+                raise
+            return self._local_configuration(path, body)
+
     def _wait_bridge(self, timeout: float = 25) -> str | None:
         deadline = time.monotonic() + max(1.0, float(timeout))
         while time.monotonic() < deadline and not self.stop_event.is_set():
@@ -582,6 +609,10 @@ class Supervisor:
                     continue
                 code = process.poll()
                 if code is None:
+                    if not runtime.stable_since:
+                        runtime.stable_since = self.clock()
+                    if runtime.stable_since and self.clock() - runtime.stable_since >= self.config['restart']['stableAfterSeconds']:
+                        runtime.restarts = []
                     if name == "bridge":
                         marker = read_json(bridge_ready_file(), {})
                         if (
@@ -595,6 +626,8 @@ class Supervisor:
                             )
                     if runtime.state == "starting" and runtime.stable_since:
                         runtime.state = "running"
+                    continue
+                if runtime.state in {'stopped', 'waiting-restart', 'restart-exhausted'}:
                     continue
                 runtime.exit_code = int(code)
                 runtime.stopped_at = self.clock()
@@ -623,6 +656,12 @@ class Supervisor:
                         runtime.log_handle = None
                     refreshed = self._start_component(name)
                     refreshed.restarts = list(runtime.restarts)
+                    if name == 'kernel':
+                        if not self._wait_kernel():
+                            self._stop_component(name, reason='restart_not_ready')
+                            self._schedule_restart(refreshed, 'not_ready')
+                            continue
+                        self._start_component('bridge')
                 except Exception:
                     self._schedule_restart(runtime, "start_failed")
 
@@ -663,7 +702,48 @@ class Supervisor:
             )
         return {"enabled": action == "enable", "action": action}
 
+    def _recovery_checks(self) -> dict[str, bool]:
+        from .atspi import AtspiWechat, _clear
+        from .x11 import X11WindowController
+
+        checks = dict.fromkeys(('account', 'target', 'focus', 'draft', 'queue', 'control'), False)
+        checks['control'] = not bool(self.lease.snapshot()['owner'])
+        from .ui_jobs import UiJobStore
+        counts = _job_counts(UiJobStore(ui_jobs_file(self.environ)).snapshot())
+        checks['queue'] = not any(counts.get(state, 0) for state in ('claimed', 'sending', 'uncertain'))
+        outbox = read_json(data_home(self.environ) / 'wechat-linux-bridge-outbox.json', {})
+        if any(item.get('status') in {'sending', 'uncertain'} for item in outbox.get('items', {}).values() if isinstance(item, dict)):
+            checks['queue'] = False
+        try:
+            bridge = self._components.get('bridge')
+            marker = read_json(bridge_ready_file(self.environ), {})
+            wanted = str((load_project_config(self.config_path).get('wechat') or {}).get('account') or '')
+            from .daemon import _safe_label
+            checks['account'] = bool(
+                bridge and bridge.process and bridge.process.poll() is None
+                and marker.get('pid') == bridge.pid and marker.get('database') is True
+                and marker.get('account') and login_status(self._session).status == 'logged_in'
+                and 0 <= self.clock() - float(marker.get('at') or 0) <= 30
+                and (not wanted or marker.get('account') == _safe_label(wanted))
+            )
+            client = AtspiWechat()
+            nodes = client.nodes()
+            from .navigator import AtspiNavigationAdapter
+            checks['target'] = bool(nodes.title and AtspiNavigationAdapter(client).selected_row() == nodes.title)
+            checks['draft'] = _clear(nodes.input_node)
+            controller = X11WindowController()
+            window = controller.find_main_window(int(nodes.application.get_process_id()), nodes.title)
+            controller.assert_foreground(window)
+            checks['focus'] = True
+        except Exception:
+            pass
+        return checks
+
     def dispatch(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._component_lock:
+            return self._dispatch(action, payload)
+
+    def _dispatch(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         if action not in READ_ONLY_ACTIONS:
             self.lease.expire()
         if action == "status":
@@ -673,6 +753,12 @@ class Supervisor:
         if action == "stop":
             threading.Thread(target=self.request_stop, daemon=True).start()
             return {"stopping": True}
+        if action == 'stop-kernel':
+            with self._component_lock:
+                self.lease.mark_recovery(reason='kernel_stopped')
+                self._stop_component('bridge', reason='requested')
+                self._stop_component('kernel', reason='requested')
+            return self.status()
         if action == "restart-kernel":
             self._stop_component("bridge", reason="kernel_restart")
             self._stop_component("kernel", reason="kernel_restart")
@@ -690,6 +776,8 @@ class Supervisor:
         if action == "restart-wechat":
             if self._session is None:
                 raise ControlError("session_not_running", "session is not running", 409)
+            if self.config['wechat']['mode'] != 'managed':
+                raise ControlError('attached_wechat_not_owned', 'restart the user-owned WeChat manually', 409)
             try:
                 self._stop_component("bridge", reason="wechat_restart")
                 result = self._session.restart_wechat()
@@ -742,13 +830,35 @@ class Supervisor:
             path = str(payload.get("path") or "")
             if path not in CONFIG_READ_PATHS:
                 raise ControlError("config_path_invalid", "read path is not allowed", 400)
-            return self._http_json("GET", path)
+            return self._configuration('GET', path)
         if action == "config-save":
             path = str(payload.get("path") or "")
             body = payload.get("body")
             if path not in CONFIG_WRITE_PATHS or not isinstance(body, dict):
                 raise ControlError("config_path_invalid", "write path or body is not allowed", 400)
-            result = self._http_json("POST", path, body)
+            if path == '/api/config' and affects_runtime_config(body):
+                body = copy.deepcopy(body)
+                patch = body.get('patch', {})
+                candidate = copy.deepcopy(load_project_config(self.config_path).get('linux') or self.config)
+                if 'linux.profile' in patch:
+                    from .contracts import default_linux_config
+                    defaults = default_linux_config(str(patch['linux.profile']))
+                    for key in ('session', 'browserDesktop'):
+                        patch.setdefault('linux.' + key, defaults[key])
+                    patch.setdefault('linux.wechat.mode', defaults['wechat']['mode'])
+                    patch.setdefault('linux.web.enabled', defaults['web']['enabled'])
+                for dotted, value in patch.items():
+                    if not str(dotted).startswith('linux.'):
+                        continue
+                    parts = dotted.split('.')[1:]
+                    node = candidate
+                    for part in parts[:-1]:
+                        node = node.setdefault(part, {})
+                    node[parts[-1]] = value
+                validate_linux_config(candidate, environ=self.environ)
+            result = self._configuration('POST', path, body)
+            if result.get('ok') is not True:
+                raise ControlError('config_save_failed', 'kernel rejected configuration', 409)
             if path == "/api/config" and affects_runtime_config(body):
                 self._configuration_dirty = True
                 result = {
@@ -791,7 +901,7 @@ class Supervisor:
             return BackupManager(
                 data_root=data_home(self.environ),
                 config_root=self.config_path.parent,
-            ).create(include_secrets=False)
+            ).create(include_secrets=False, same_machine=payload.get('sameMachine') is True)
         if action == "backup-inspect":
             archive = Path(str(payload.get("path") or "")).expanduser().resolve()
             root = data_home(self.environ).resolve()
@@ -813,17 +923,29 @@ class Supervisor:
             except ValueError as exc:
                 raise ControlError("backup_path_invalid", "backup must be inside WHALE_DATA_HOME", 400) from exc
             old_ports = dict(self.config["ports"])
+            manager = BackupManager(data_root=data_home(self.environ), config_root=self.config_path.parent)
+            inspection = manager.preflight(archive)
+            next_full = None
+            import tarfile
+            with tarfile.open(archive) as packed:
+                if any(entry['path'] == 'config/config.json' for entry in inspection['manifest']['entries']):
+                    next_full = json.loads(packed.extractfile('payload/config/config.json').read())
+                    restored_linux = validate_linux_config(next_full.get('linux') or {}, environ=self.environ)
+                    if restored_linux != self.config:
+                        raise ControlError('restore_profile_conflict', 'restore runtime settings separately before restoring business data', 409)
+            self.lease.mark_recovery(reason='restore_requires_resume_check')
             self._stop_component("bridge", reason="restore")
             self._stop_component("kernel", reason="restore")
-            result = BackupManager(
-                data_root=data_home(self.environ),
-                config_root=self.config_path.parent,
-            ).restore(
-                archive,
-                target_root=data_home(self.environ),
-                target_config_root=self.config_path.parent,
-                confirm=True,
-            )
+            try:
+                result = manager.restore(
+                    archive, target_root=data_home(self.environ),
+                    target_config_root=self.config_path.parent, confirm=True,
+                )
+            except Exception:
+                self._start_component('kernel')
+                if self._wait_kernel():
+                    self._start_component('bridge')
+                raise
             self.full_config = load_project_config(self.config_path)
             self.config = validate_linux_config(
                 self.full_config.get("linux")
@@ -871,10 +993,12 @@ class Supervisor:
         if action == "control-release":
             return self.lease.release(str(payload.get("owner") or ""))
         if action == "control-recover":
-            checks = payload.get("checks")
-            if not isinstance(checks, dict):
-                raise ControlError("control_recovery_incomplete", "recovery checks are required", 400)
-            return self.lease.recover(checks)
+            epoch = self.lease.snapshot()['epoch']
+            checks = self._recovery_checks()
+            if not all(checks.values()):
+                missing = [key for key, passed in checks.items() if not passed]
+                raise ControlError('control_recovery_incomplete', 'recovery checks failed: ' + ', '.join(missing))
+            return self.lease.recover(checks, expected_epoch=epoch)
         raise ControlError("control_action_invalid", "unknown control action", 400)
 
     def status(self) -> dict[str, Any]:
@@ -933,6 +1057,9 @@ class Supervisor:
 
     def _reload_runtime_from_disk(self) -> None:
         with self._component_lock:
+            previous_full = self.full_config
+            previous_linux = self.config
+            stopped = False
             try:
                 full = load_project_config(self.config_path)
                 linux = full.get("linux") if isinstance(full.get("linux"), dict) else {}
@@ -944,6 +1071,9 @@ class Supervisor:
                         "control socket/token paths changed; restart the service externally",
                         409,
                     )
+                previous_full = {**full, 'linux': previous_linux}
+                self.lease.mark_recovery(reason='runtime_profile_switch')
+                stopped = True
                 self._stop_component("stream", reason="runtime_profile_switch")
                 self._stop_component("web", reason="runtime_profile_switch")
                 self._stop_component("bridge", reason="runtime_profile_switch")
@@ -959,7 +1089,21 @@ class Supervisor:
                 self._configuration_dirty = False
             except Exception as exc:
                 self._reload_error = str(getattr(exc, "code", type(exc).__name__))
-                self._fatal = "runtime_restart_failed"
+                if stopped:
+                    for name in ('stream', 'web', 'bridge', 'kernel'):
+                        self._stop_component(name, reason='runtime_rollback')
+                    if self._session is not None:
+                        self._session.stop()
+                    self._session = None
+                    self._components = {}
+                    self.full_config = previous_full
+                    self.config = previous_linux
+                    write_json(self.config_path, previous_full)
+                    try:
+                        self.start_components()
+                        self._fatal = ''
+                    except Exception:
+                        self._fatal = 'runtime_rollback_failed'
             finally:
                 self._reload_pending = False
                 self._save_state()
@@ -992,6 +1136,7 @@ class Supervisor:
                 token_path=self.control_token,
             )
             self._control.start()
+            self.lease.mark_recovery(reason='runtime_started_requires_resume_check')
             self.start_components()
             while not self.stop_event.wait(1.0):
                 self._recover_components()

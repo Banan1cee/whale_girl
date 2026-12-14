@@ -9,7 +9,7 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 
 mkdir -p "$OUT" "$STAGE/$NAME"
-for entry in package.json server.js src bridge bridge_linux linux config assets scripts vendor tools docs; do
+for entry in package.json server.js src bridge bridge_linux linux installer config assets scripts vendor tools docs; do
   if [ -e "$ROOT/$entry" ]; then
     cp -a "$ROOT/$entry" "$STAGE/$NAME/"
   fi

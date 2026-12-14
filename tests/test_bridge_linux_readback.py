@@ -17,6 +17,24 @@ def message(local_id, text, sender="wxid_self", shard="message_0.db"):
 
 
 class LinuxReadbackTests(unittest.TestCase):
+    def test_multiple_bubbles_require_all_new_self_messages_in_order(self):
+        rows = [message(11, 'one'), message(12, 'two')]
+        result = confirm_send(baseline([]), rows, own_username='wxid_self',
+                              bubbles=['one', 'two'], submitted=True)
+        self.assertEqual(result['status'], 'confirmed')
+        self.assertEqual(len(result['matchedMessageIds']), 2)
+        for incomplete in (rows[:1], [message(11, 'two'), message(12, 'one')],
+                           [message(11, 'one'), message(12, 'two', sender='other')]):
+            result = confirm_send(baseline([]), incomplete, own_username='wxid_self',
+                                  bubbles=['one', 'two'], submitted=True)
+            self.assertEqual(result['status'], 'uncertain')
+
+    def test_duplicate_bubbles_require_two_distinct_messages(self):
+        for count in (1, 2):
+            result = confirm_send(baseline([]), [message(i, 'same') for i in range(count)],
+                                  own_username='wxid_self', bubbles=['same', 'same'], submitted=True)
+            self.assertEqual(result['status'], 'confirmed' if count == 2 else 'uncertain')
+
     def test_only_new_self_message_confirms_send(self):
         before = baseline([message(10, "old")])
         result = confirm_send(

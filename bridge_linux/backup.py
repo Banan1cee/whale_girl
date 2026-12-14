@@ -9,6 +9,7 @@ import shutil
 import tarfile
 import tempfile
 import time
+import secrets
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -24,6 +25,11 @@ DEFAULT_DIRECTORIES = (
     "plugins",
     "assets",
     "runtime-state",
+)
+DATA_FILES = ('persona.json', 'settings.json', 'store.json', 'launcher-ui.json')
+SAME_MACHINE_FILES = (
+    'wechat-linux-bridge-state.json', 'wechat-linux-bridge-outbox.json',
+    'wechat-linux-ui-jobs.json',
 )
 SKIP_DIRECTORIES = {
     "logs",
@@ -106,7 +112,7 @@ class BackupManager:
         self.data_root = Path(data_root or data_home())
         self.config_root = Path(config_root or config_home())
 
-    def _sources(self) -> list[tuple[str, Path]]:
+    def _sources(self, *, same_machine: bool = False) -> list[tuple[str, Path]]:
         sources = []
         seen = set()
         for name in DEFAULT_DIRECTORIES:
@@ -123,6 +129,10 @@ class BackupManager:
         config_file = self.config_root / "config.json"
         if config_file.is_file() and str(config_file.resolve()) not in seen:
             sources.append(("config/config.json", config_file))
+        for name in DATA_FILES + (SAME_MACHINE_FILES if same_machine else ()):
+            candidate = self.data_root / name
+            if candidate.is_file() and not candidate.is_symlink():
+                sources.append((name, candidate))
         return sources
 
     def create(
@@ -131,6 +141,7 @@ class BackupManager:
         *,
         include_secrets: bool = False,
         platform: str = "linux",
+        same_machine: bool = False,
     ) -> dict[str, Any]:
         secure_dir(self.data_root / "backups")
         target = Path(destination or (
@@ -143,19 +154,18 @@ class BackupManager:
         with tempfile.TemporaryDirectory(prefix="whale-backup-") as temporary:
             staging = Path(temporary)
             payload = secure_dir(staging / "payload")
-            for relative, source in self._sources():
-                if relative == "config/config.json":
+            for relative, source in self._sources(same_machine=same_machine):
+                if source.is_file():
                     destination_file = payload / relative
                     destination_file.parent.mkdir(parents=True, exist_ok=True)
-                    try:
-                        value = json.loads(source.read_text("utf-8-sig"))
-                    except (OSError, ValueError, json.JSONDecodeError) as exc:
-                        raise BackupError("config_invalid", "config cannot be exported") from exc
-                    exported = value if include_secrets else _redact(value)
-                    destination_file.write_text(
-                        json.dumps(exported, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-                        "utf-8",
-                    )
+                    if relative == 'config/config.json' or relative in DATA_FILES:
+                        try:
+                            value = json.loads(source.read_text('utf-8-sig'))
+                        except (OSError, ValueError) as exc:
+                            raise BackupError('config_invalid', 'settings cannot be exported') from exc
+                        write_json(destination_file, value if include_secrets else _redact(value))
+                    else:
+                        shutil.copy2(source, destination_file)
                     entries.append(_entry(relative, destination_file))
                     continue
                 for name, file in _iter_files(source, relative):
@@ -169,6 +179,7 @@ class BackupManager:
                 "createdAt": time.time(),
                 "platform": str(platform or "linux"),
                 "includeSecrets": bool(include_secrets),
+                'scope': 'same-machine' if same_machine else 'portable',
                 "entryCount": len(entries),
                 "entries": entries,
             }
@@ -198,9 +209,12 @@ class BackupManager:
             raise BackupError("backup_missing", "backup archive does not exist")
         manifest = None
         entries = []
+        actual = {}
         with tarfile.open(path, "r:gz") as archive:
             members = archive.getmembers()
             for member in members:
+                if not (member.isfile() or member.isdir()):
+                    raise BackupError('backup_entry_invalid', 'archive contains a non-regular entry')
                 if member.issym() or member.islnk():
                     raise BackupError("backup_symlink", "backup archive contains links")
                 _safe_relative(member.name)
@@ -214,6 +228,13 @@ class BackupManager:
                         raise BackupError("backup_manifest_invalid", "backup manifest is invalid") from exc
                 elif member.isfile():
                     entries.append(member.name)
+                    source = archive.extractfile(member)
+                    digest = hashlib.sha256()
+                    for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                        digest.update(chunk)
+                    actual[member.name] = (digest.hexdigest(), member.size)
+        if len({member.name for member in members}) != len(members):
+            raise BackupError('backup_entry_mismatch', 'backup contains duplicate entries')
         if not isinstance(manifest, dict):
             raise BackupError("backup_manifest_missing", "backup manifest is missing")
         if manifest.get("format") != "whale-data-backup/1" or manifest.get("version") != BACKUP_VERSION:
@@ -230,6 +251,10 @@ class BackupManager:
             expected_names.add("payload/" + name)
             if not isinstance(entry.get("sha256"), str) or len(entry["sha256"]) != 64:
                 raise BackupError("backup_manifest_invalid", "backup checksum is invalid")
+            if actual.get('payload/' + name) != (entry['sha256'], entry.get('bytes')):
+                raise BackupError('backup_checksum_mismatch', 'backup content failed preflight')
+        if len(expected_names) != len(expected):
+            raise BackupError('backup_manifest_invalid', 'backup manifest contains duplicate paths')
         if expected_names != set(entries):
             raise BackupError("backup_entry_mismatch", "backup entries do not match manifest")
         return {
@@ -273,7 +298,7 @@ class BackupManager:
         target.mkdir(parents=True, exist_ok=True)
         config_target = Path(target_config_root or self.config_root)
         config_target.mkdir(parents=True, exist_ok=True, mode=0o700)
-        rollback = target / f".restore-rollback-{int(time.time())}"
+        rollback = target / f".restore-rollback-{secrets.token_hex(8)}"
         rollback.mkdir(mode=0o700)
         with tempfile.TemporaryDirectory(prefix="whale-restore-") as temporary:
             staging = Path(temporary)
@@ -294,13 +319,16 @@ class BackupManager:
                         destination = config_target / "config.json"
                     else:
                         destination = target / relative
+                    root = config_target if relative == Path('config/config.json') else target
+                    if not destination.resolve().is_relative_to(root.resolve()):
+                        raise BackupError('restore_path_conflict', 'restore path escapes the data directory')
                     if destination.is_dir():
                         raise BackupError("restore_path_conflict", f"restore path is a directory: {relative}")
                     old = rollback / relative
                     previous = None
                     if destination.exists():
                         old.parent.mkdir(parents=True, exist_ok=True)
-                        destination.replace(old)
+                        shutil.copy2(destination, old)
                         previous = old
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     installed.append((destination, previous))
@@ -311,7 +339,7 @@ class BackupManager:
                         if destination.exists() and destination.is_file():
                             destination.unlink()
                         if previous is not None and previous.exists():
-                            previous.replace(destination)
+                            shutil.copy2(previous, destination)
                     except OSError:
                         pass
                 raise

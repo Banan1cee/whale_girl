@@ -35,6 +35,7 @@
       "status",
       "start",
       "stop",
+      "stop-kernel",
       "restart-kernel",
       "restart-bridge",
       "restart-wechat",

@@ -7,6 +7,17 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const read = relative => fs.readFileSync(path.join(ROOT, relative), 'utf8');
+test('Linux archives include their installers and CLI resolves symlinks', () => {
+  for (const flavor of ['server', 'desktop']) {
+    assert.match(read(`installer/linux/build-${flavor}-package.sh`), /for entry in [^\n]*\binstaller\b/);
+  }
+  assert.match(read('linux/bin/whale-linux'), /readlink -f/);
+  const wrapper = read('linux/bin/whale-linux-service.in');
+  assert.match(wrapper, /runuser -u/);
+  assert.match(wrapper, /WHALE_CONFIG_HOME='@CONFIG_HOME@'/);
+  assert.match(wrapper, /XDG_RUNTIME_DIR=\/run/);
+  assert.match(read('installer/linux/server/install.sh'), /install -m 0755 "\$CLI_STAGE"/);
+});
 
 test('systemd service is single-process, private, and restart bounded', () => {
   const unit = read('linux/systemd/whale-girl.service.in');
