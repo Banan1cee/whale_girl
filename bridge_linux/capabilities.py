@@ -14,7 +14,7 @@ CAPABILITIES = (
     ("plugins", "certification-required", "Installed plugin list, enable/disable, and uninstall are wired; full Linux acceptance is pending."),
     ("stickers", "certification-required", "Native image path exists; sticker database readback is pending."),
     ("moments", "backend-only", "Linux native Moments navigation is not certified."),
-    ("voice", "certification-required", "PulseAudio press-and-hold adapter exists; real-client timing and readback are pending."),
+    ("voice", "certification-required", "Private PulseAudio routing and native recorder submission exist; release certification is pending."),
     ("reminders", "certification-required", "Linux reminder queue claim, one-submit delivery, readback, and acknowledgement are wired; real-client evidence is pending."),
     ("diagnostics", "implemented", ""),
     ("settings", "implemented", ""),
@@ -23,7 +23,7 @@ CAPABILITIES = (
     ("message-receive", "certification-required", "Read-only SQLCipher/WAL path exists; default-permission evidence is pending."),
     ("image-send", "certification-required", "Clipboard image path exists; real UI and DB evidence is pending."),
     ("sticker-send", "certification-required", "Image clipboard path is reusable; native sticker panel is pending."),
-    ("voice-send", "certification-required", "Private sink playback and voice-button hold are implemented; real-client evidence is pending."),
+    ("voice-send", "certification-required", "Private playback and native recorder readback are implemented; audio fidelity and release certification are pending."),
     ("contacts-sync", "certification-required", "Read-only contact projection exists; account-specific coverage is pending."),
     ("account-switch", "certification-required", "Managed session restart and Web account save are wired; multi-account acceptance is pending."),
 )

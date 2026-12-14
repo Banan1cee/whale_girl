@@ -246,6 +246,67 @@ class UiJobStore:
             })
             return dict(job)
 
+    def reconcile_send(self, job_id: str, *, target_id: str, target_username: str,
+                       own_username: str, messages: Iterable[dict[str, Any]]) -> dict[str, Any]:
+        from .readback import SendBaseline, confirm_send
+
+        with self._locked():
+            job = self._state['jobs'].get(str(job_id))
+            if not isinstance(job, dict) or job.get('targetId') != target_id:
+                raise UiJobError('job_target_mismatch', 'readback target does not match the job')
+            if job.get('status') != 'uncertain':
+                raise UiJobError('job_not_uncertain', 'only uncertain submissions need reconciliation')
+            stored = job.get('baseline') or {}
+            cursor = stored.get('cursor')
+            if not isinstance(cursor, list) or len(cursor) != 4 or not target_username:
+                raise UiJobError('job_baseline_invalid', 'a verified send baseline is required')
+            before = SendBaseline(tuple(cursor), frozenset(stored.get('messageKeys') or []))
+            evidence = confirm_send(before, messages, own_username=own_username,
+                                    bubbles=job['bubbles'], submitted=True,
+                                    target_username=target_username)
+            if evidence['status'] == 'confirmed':
+                job.update(status='confirmed', reason='late_database_confirmation',
+                           evidence=evidence, owner='', claimExpiresAt=0.0, updatedAt=self.clock())
+            return dict(job)
+
+    def reconcile_media_send(
+        self, job_id: str, *, target_id: str, target_username: str,
+        own_username: str, messages: Iterable[dict[str, Any]], kinds: Iterable[str],
+    ) -> dict[str, Any]:
+        from .readback import SendBaseline, confirm_media_send
+
+        with self._locked():
+            job = self._state['jobs'].get(str(job_id))
+            if not isinstance(job, dict) or job.get('targetId') != target_id:
+                raise UiJobError('job_target_mismatch', 'readback target does not match the job')
+            if job.get('status') != 'uncertain':
+                raise UiJobError('job_not_uncertain', 'only uncertain submissions need reconciliation')
+            stored = job.get('baseline')
+            cursor = stored.get('cursor') if isinstance(stored, dict) else None
+            message_keys = stored.get('messageKeys') if isinstance(stored, dict) else None
+            if (
+                not isinstance(cursor, list) or len(cursor) != 4
+                or any(type(value) is not int for value in cursor[:3])
+                or not isinstance(cursor[3], str)
+                or not isinstance(message_keys, list)
+                or any(not isinstance(key, str) for key in message_keys)
+                or not target_username or not own_username
+            ):
+                raise UiJobError('job_baseline_invalid', 'a verified send baseline is required')
+            before = SendBaseline(tuple(cursor), frozenset(message_keys))
+            evidence = confirm_media_send(
+                before,
+                (row for row in messages if row.get('username') == target_username),
+                own_username=own_username,
+                kinds=kinds,
+                submitted=True,
+                target_username=target_username,
+            )
+            if evidence['status'] == 'confirmed':
+                job.update(status='confirmed', reason='late_database_confirmation',
+                           evidence=evidence, owner='', claimExpiresAt=0.0, updatedAt=self.clock())
+            return dict(job)
+
     def snapshot(self) -> dict[str, Any]:
         with self._locked():
             self._expire_locked()

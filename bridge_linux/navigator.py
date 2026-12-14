@@ -42,49 +42,95 @@ class AtspiNavigationAdapter:
 
         return infer_current_chat(self.client.find_application())
 
-    def selected_row(self) -> str:
+    def _rows(self):
         from .atspi import _walk
+        from .login import _visible
+
+        items = list(_walk(self.client.find_application()))
+        lists = [item for item in items if item.role == 'list'
+                 and item.name.strip().casefold() in {'会话', 'chats', 'conversations', '搜索结果', 'search results'}
+                 and _visible(item.node)]
+        return [item for item in items if item.role in {'list item', 'table row'}
+                and _visible(item.node) and any(
+                    item.path[:len(parent.path)] == parent.path for parent in lists)]
+
+    @staticmethod
+    def _row_title(item):
+        # Qt appends the message preview after a newline in the row's accessible name.
+        return item.name.split('\n', 1)[0].strip()
+
+    def selected_row(self) -> str:
         import gi
 
         gi.require_version('Atspi', '2.0')
         from gi.repository import Atspi
 
         selected = []
-        for item in _walk(self.client.find_application()):
-            if item.role not in {'list item', 'table row'}:
-                continue
+        for item in self._rows():
             states = item.node.get_state_set()
             if states is not None and states.contains(Atspi.StateType.SELECTED):
-                selected.append(item.name.strip())
+                selected.append(self._row_title(item))
+        if not selected:
+            return ''
         if len(selected) != 1:
             raise AtspiBridgeError('selected_row_unverified', 'cannot verify one selected conversation')
         return selected[0]
 
     def visible_titles(self) -> list[str]:
-        from .atspi import _name, _role, _walk
+        return [self._row_title(item) for item in self._rows() if self._row_title(item)]
 
-        app = self.client.find_application()
-        values = []
-        for node in _walk(app):
-            if _role(node.node) in {"list item", "table row"} and _name(node.node).strip():
-                values.append(_name(node.node).strip())
-        return values
+    def _activate(self, title: str) -> bool:
+        from .atspi import _action, _bounds, _click_action_index, _mouse_click, _walk
+        from .login import _visible
+        from .x11 import X11WindowController, map_atspi_bounds
+
+        def exact():
+            return [item for item in self._rows() if self._row_title(item) == title]
+
+        matches = exact()
+        if len(matches) > 1:
+            raise AtspiBridgeError('search_ambiguous', 'more than one exact conversation')
+        if not matches:
+            return False
+        click_index = _click_action_index(matches[0].node)
+        if click_index is not None:
+            if _action(matches[0].node).do_action(click_index) is False:
+                raise AtspiBridgeError('session_activate_rejected', 'conversation activation rejected')
+        else:
+            application = self.client.find_application()
+            controller = X11WindowController()
+            window = controller.activate(controller.find_main_window(application.get_process_id()))
+            matches = exact()
+            if len(matches) != 1:
+                raise AtspiBridgeError('session_changed', 'conversation changed before activation')
+            target = matches[0]
+            frames = [item for item in _walk(application) if item.role == 'frame'
+                      and _visible(item.node) and target.path[:len(item.path)] == item.path]
+            if len(frames) != 1:
+                raise AtspiBridgeError('session_frame_ambiguous', 'conversation frame is not unique')
+            bounds = map_atspi_bounds(_bounds(frames[0].node), _bounds(target.node), window.bounds)
+            controller.assert_foreground(window)
+            if not _mouse_click(bounds):
+                raise AtspiBridgeError('session_activate_rejected', 'conversation activation rejected')
+        time.sleep(.25)
+        return True
 
     def search(self, title: str) -> list[str]:
         from .atspi import (
-            _action,
-            _action_count,
-            _click_action_index,
             _editable,
             _normalize_title,
             _walk,
         )
 
         app = self.client.find_application()
+        if self._activate(title):
+            return [title]
+        from .login import _visible
         search = next(
             (
                 item for item in _walk(app)
                 if item.role in {"entry", "text"}
+                and _visible(item.node)
                 and _editable(item.node) is not None
                 and _normalize_title(item.name) in {"search", "find", "搜索", "搜一搜"}
             ),
@@ -95,23 +141,7 @@ class AtspiNavigationAdapter:
         editable = _editable(search.node)
         editable.set_text_contents(str(title))
         time.sleep(0.35)
-        matches = []
-        for item in _walk(app):
-            if item.role not in {"list item", "table row"}:
-                continue
-            if _normalize_title(item.name) == _normalize_title(title):
-                matches.append(item)
-        if len(matches) > 1:
-            raise AtspiBridgeError("search_ambiguous", "search returned more than one exact conversation")
-        if not matches:
-            return []
-        action = _action(matches[0].node)
-        click_index = _click_action_index(matches[0].node)
-        if action is None or _action_count(matches[0].node) < 1 or click_index is None:
-            raise AtspiBridgeError("session_activate_unavailable", "conversation row cannot be activated")
-        action.do_action(click_index)
-        time.sleep(0.25)
-        return [matches[0].name]
+        return [title] if self._activate(title) else []
 
     def scroll(self) -> bool:
         raise AtspiBridgeError("scroll_unavailable", "session-list scrolling is not certified")
@@ -142,7 +172,7 @@ class Navigator:
         current = self.adapter.current_title()
         selected = self.adapter.selected_row()
         searched = False
-        if target.title not in {current, selected}:
+        if current != target.title or selected != target.title:
             visible = self.adapter.visible_titles()
             exact_count = visible.count(target.title)
             if exact_count > 1:
@@ -201,8 +231,13 @@ class Navigator:
             idempotency_key=idempotency_key,
         )
         if job.get("status") == "uncertain":
-            raise UiJobError("job_uncertain", "uncertain jobs are never automatically retried")
-        claimed = self.jobs.claim(str(job["id"]), owner)
+            job = self.jobs.reconcile_send(str(job['id']), target_id=target.stable_id,
+                target_username=target.username, own_username=own_username, messages=read_after())
+            if job.get('status') != 'confirmed':
+                raise UiJobError("job_uncertain", "uncertain jobs are never automatically retried")
+        if job.get('status') == 'confirmed':
+            return {'job': job, 'navigation': target.as_dict(), 'readback': job.get('evidence') or {}}
+        claimed = self.jobs.claim(str(job["id"]), owner, ttl_seconds=300)
         sending = self.jobs.mark_sending(
             str(claimed["id"]),
             owner,

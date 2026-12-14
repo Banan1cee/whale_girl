@@ -134,6 +134,18 @@ def build_wal(pages, key, salt):
 
 @unittest.skipUnless(sys.platform == "linux", "requires Linux process and anonymous file APIs")
 class BridgeLinuxDbTests(unittest.TestCase):
+    def test_snapshot_integrity_check_does_not_create_wal_sidecars(self):
+        from bridge_linux.db import _quick_check
+        work = artifact_dir('immutable-snapshot-check')
+        database = work / 'fixture.db'
+        connection = sqlite3.connect(database)
+        connection.execute('PRAGMA journal_mode=WAL')
+        connection.execute('CREATE TABLE fixture (value TEXT)')
+        connection.close()
+        self.assertTrue(_quick_check(database))
+        self.assertFalse(database.with_name(database.name + '-wal').exists())
+        self.assertFalse(database.with_name(database.name + '-shm').exists())
+
     def test_bridge_does_not_load_custom_tokenizer_indexes(self):
         from bridge_linux.db import bridge_snapshot_keys, message_database_paths
         keys = {
@@ -523,6 +535,7 @@ class BridgeLinuxDbTests(unittest.TestCase):
         rows = read_messages(work, user, limit=10)
         self.assertEqual(len(rows), 2)
         self.assertEqual(len({row["msg_id"] for row in rows}), 2)
+        self.assertTrue(all(row['username'] == user for row in rows))
         self.assertTrue(all(row["shard"] in {"message_0.db", "message_1.db"} for row in rows))
 
 

@@ -1,5 +1,7 @@
 # Linux Docker 验收记录
 
+> 下表为早期分端口部署的验收记录。当前可视化版和轻量版只发布一个管理端口，安装与配对步骤见[部署说明](linux-deployment.md#5-docker)。
+
 验收日期：2026-12-14。平台：Docker Desktop Linux/amd64；官方 WeChat Linux
 `4.1.13.29` deb SHA-256：`d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b`。
 

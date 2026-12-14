@@ -24,9 +24,13 @@ DEFAULT_DIRECTORIES = (
     "memory",
     "plugins",
     "assets",
+    "stickers",
+    "收集的表情包",
+    "sticker-collected",
     "runtime-state",
 )
-DATA_FILES = ('persona.json', 'settings.json', 'store.json', 'launcher-ui.json')
+DATA_FILES = ('persona.json', 'settings.json', 'store.json', 'launcher-ui.json',
+              'sticker-categories.json', 'sticker-categories.ignore.json')
 SAME_MACHINE_FILES = (
     'wechat-linux-bridge-state.json', 'wechat-linux-bridge-outbox.json',
     'wechat-linux-ui-jobs.json',
@@ -112,6 +116,40 @@ class BackupManager:
         self.data_root = Path(data_root or data_home())
         self.config_root = Path(config_root or config_home())
 
+    def _configured_sticker_source(self) -> tuple[str, Path] | None:
+        try:
+            config = json.loads((self.config_root / "config.json").read_text("utf-8-sig"))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            return None
+        sticker = config.get("sticker") if isinstance(config, dict) else None
+        raw = str((sticker or {}).get("dir") or "").strip() if isinstance(sticker, dict) else ""
+        if not raw:
+            return None
+        normalized = raw.replace("\\", "/")
+        parts = [part for part in normalized.split("/") if part not in {"", "."}]
+        if not parts or ".." in parts:
+            return None
+        if parts[0] == "data":
+            if len(parts) < 2:
+                return None
+            relative = Path(*parts[1:])
+        else:
+            configured = Path(raw).expanduser()
+            if not configured.is_absolute():
+                return None
+            try:
+                relative = configured.resolve().relative_to(self.data_root.resolve())
+            except (OSError, ValueError):
+                return None
+        candidate = self.data_root / relative
+        if not (candidate.is_dir() and not candidate.is_symlink()):
+            return None
+        try:
+            _safe_relative(relative.as_posix())
+        except BackupError:
+            return None
+        return relative.as_posix(), candidate
+
     def _sources(self, *, same_machine: bool = False) -> list[tuple[str, Path]]:
         sources = []
         seen = set()
@@ -122,10 +160,21 @@ class BackupManager:
             ]
             for candidate in candidates:
                 key = str(candidate.resolve()) if candidate.exists() else str(candidate)
-                if candidate.is_dir() and key not in seen:
+                if candidate.is_dir() and not candidate.is_symlink() and key not in seen:
                     sources.append((name, candidate))
                     seen.add(key)
                     break
+        configured_stickers = self._configured_sticker_source()
+        if configured_stickers:
+            relative, candidate = configured_stickers
+            key = str(candidate.resolve())
+            covered = any(
+                candidate.resolve().is_relative_to(source.resolve())
+                for _, source in sources
+            )
+            if key not in seen and not covered:
+                sources.append((relative, candidate))
+                seen.add(key)
         config_file = self.config_root / "config.json"
         if config_file.is_file() and str(config_file.resolve()) not in seen:
             sources.append(("config/config.json", config_file))

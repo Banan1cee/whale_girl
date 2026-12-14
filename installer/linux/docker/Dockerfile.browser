@@ -3,11 +3,6 @@ FROM ${SELKIES_BASE_IMAGE:-ghcr.io/selkies-project/selkies/base@sha256:8a890be94
 
 USER 0
 ARG DEBIAN_FRONTEND=noninteractive
-ARG WECHAT_DEB_URL
-ARG WECHAT_DEB_SHA256
-
-RUN test -n "$WECHAT_DEB_URL" && test -n "$WECHAT_DEB_SHA256" || \
-    (echo "WECHAT_DEB_URL and WECHAT_DEB_SHA256 are required" >&2; exit 1)
 
 COPY installer/linux/docker/wechat-appex-wrapper /tmp/wechat-appex-wrapper
 
@@ -17,8 +12,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libatk1.0-0t64 libatk-bridge2.0-0t64 libxdamage1 \
       xdotool xclip x11-utils fonts-noto-cjk locales pulseaudio ffmpeg util-linux \
     && localedef -i zh_CN -f UTF-8 zh_CN.UTF-8 \
-    && curl -fsSL --retry 3 -o /tmp/wechat.deb "$WECHAT_DEB_URL" \
-    && echo "$WECHAT_DEB_SHA256  /tmp/wechat.deb" | sha256sum -c - \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG WECHAT_DEB_URL
+ARG WECHAT_DEB_SHA256
+RUN test -n "$WECHAT_DEB_URL" && test -n "$WECHAT_DEB_SHA256" || \
+    (echo "WECHAT_DEB_URL and WECHAT_DEB_SHA256 are required" >&2; exit 1)
+RUN curl -fsSL --retry 3 --connect-timeout 30 -o /tmp/wechat.deb "$WECHAT_DEB_URL" \
+    && (echo "$WECHAT_DEB_SHA256  /tmp/wechat.deb" | sha256sum -c - || \
+        (echo 'WeChat package checksum mismatch. See docs/linux-deployment.md before retrying.' >&2; exit 1)) \
     && (dpkg -i /tmp/wechat.deb || (apt-get update && apt-get -f install -y)) \
     && mv /opt/wechat/RadiumWMPF/runtime/WeChatAppEx /opt/wechat/RadiumWMPF/runtime/WeChatAppEx.bin \
     && install -m 0755 /tmp/wechat-appex-wrapper \
@@ -36,7 +38,9 @@ ENV LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh LC_ALL=zh_CN.UTF-8 \
 
 WORKDIR /opt/whale-girl
 COPY . /opt/whale-girl
-RUN chmod 0755 /opt/whale-girl/installer/linux/docker/entrypoint.sh \
+RUN python3 -B -c "from bridge_linux.version_gate import check_client_version; check_client_version()" \
+    && ln -s /opt/whale-girl/linux/bin/whale-linux /usr/local/bin/whale-linux \
+    && chmod 0755 /opt/whale-girl/installer/linux/docker/entrypoint.sh \
       /opt/whale-girl/installer/linux/docker/healthcheck.sh \
       /opt/whale-girl/installer/linux/selkies/start.sh \
       /opt/whale-girl/linux/bin/whale-linux \

@@ -375,6 +375,13 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       frequency: Math.round(Math.min(1, Math.max(0, Number.isFinite(chance) ? chance : 0.7)) * 100),
       ensure: groupBoolean(stored.ensureSend, false), collect: groupBoolean(stored.collectReceived, false),
       testChat: cleanText(library?.testChat || stored.testChat || '文件传输助手', 160),
+      // Linux 只复用可验证的表情库管理接口；自动收集和打开宿主文件夹仍依赖 Windows 侧能力。
+      collectAvailable: !linuxRuntime,
+      folderOpenAvailable: !linuxRuntime,
+      folderConfigAvailable: !linuxRuntime,
+      capabilityNote: linuxRuntime
+        ? 'Linux 可上传、分类、预览和排队发送表情包；自动收集与打开电脑文件夹不可用。'
+        : '',
       pending: count(library?.pending),
       jobs: items(library?.jobs, 20).map(job => ({ filename: cleanText(job.filename), status: cleanText(job.status) })),
       categories: items(library?.emotions, 200).map(item => ({
@@ -420,9 +427,24 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
   }
 
   async function momentsReport() {
+    if (linuxRuntime) {
+      return { title: '朋友圈', rows: [], moments: {
+        available: false,
+        readAvailable: false,
+        interactionAvailable: false,
+        publishAvailable: false,
+        automationAvailable: false,
+        reason: 'Linux 原生朋友圈读取、互动和发表尚未通过真实客户端验证；后台队列存在不代表管理端可用。',
+        online: false, autoLike: false, hours: 0, likeLimit: 0, featureEnabled: false,
+        scheduled: false, withImage: false, interval: 1, publishLimit: 1,
+        status: '', preview: '', latest: [],
+      } };
+    }
     const [policy, publish, latest] = await Promise.all([whale('/api/moments/settings'), whale('/api/moments/publish-settings'),
       whale('/api/moments/latest').catch(() => null)]);
     return { title: '朋友圈', rows: [], moments: {
+      available: true, readAvailable: true, interactionAvailable: true,
+      publishAvailable: true, automationAvailable: true, reason: '',
       online: Boolean(latest), autoLike: policy.autoLike === true, hours: count(policy.autoReadEveryHours) ?? 0,
       likeLimit: count(policy.autoLikeMaxPerDay) ?? 0, featureEnabled: publish.featureEnabled === true,
       scheduled: publish.enabled === true, withImage: publish.withImage === true,
@@ -621,7 +643,10 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       case 'voice': {
         if (linuxRuntime) return { title: '语音发送', rows: [
           'Linux 语音配置、试听与发送尚未接通网页管理；当前不可用。',
-        ], voice: { available: false } };
+        ], voice: {
+          available: false,
+          reason: 'Linux 原生录音发送通道已存在，但网页配置与试发仍依赖 Windows 启动器和 winsdk/UIA 适配器；当前没有可安全复用的 Linux 管理链路。',
+        } };
         const voice = await launcherFeature('voice-read');
         return { title: '语音发送', rows: [], voice };
       }
@@ -640,6 +665,9 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         return { message: body.enabled ? '表情包已开启。' : '表情包已关闭。' };
       case 'sticker-collect':
         if (typeof body?.enabled !== 'boolean') throw fail(400, '开关状态无效。');
+        if (linuxRuntime && body.enabled) {
+          throw fail(409, 'Linux 管理页不支持自动收集收到的表情包；请到 Windows 端修改该设置。');
+        }
         await whale('/api/config', { patch: { 'sticker.collectReceived': body.enabled } });
         return { message: '表情包收集设置已保存。' };
       case 'sticker-frequency':
@@ -654,6 +682,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
             /^[\\/]/.test(folder) || folder.split(/[\\/]/).some(part => part === '.' || part === '..' || /[ .]$/.test(part))))) {
           throw fail(400, '请输入安装目录内的相对路径，例如 data/stickers。');
         }
+        if (linuxRuntime) throw fail(409, 'Linux 管理页不提供表情包目录设置。');
         await whale('/api/config', { patch: { 'sticker.dir': folder } });
         return { message: '表情包目录已保存。' };
       }
@@ -669,9 +698,11 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         await whale('/api/stickers/delete', { emotion: body.emotion, name: body.name });
         return { message: '表情包已删除。' };
       case 'sticker-open':
+        if (linuxRuntime) throw fail(409, 'Linux 管理页不能在电脑上打开表情包文件夹。');
         if (body?.emotion !== undefined && !stickerField(body.emotion, 80)) throw fail(400, '分类无效。');
         return launcherFeature(action, body || {});
       case 'sticker-open-collected':
+        if (linuxRuntime) throw fail(409, 'Linux 管理页不能在电脑上打开收集文件夹。');
         return launcherFeature(action, {});
       case 'import-stickers':
         await whale('/api/stickers/import-presets', {});
@@ -711,11 +742,17 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         const { autoLike, hours, limit } = body || {};
         if (typeof autoLike !== 'boolean' || !Number.isInteger(hours) || hours < 0 || hours > 24 ||
             !Number.isInteger(limit) || limit < 0 || limit > 20) throw fail(400, '自动读取或点赞参数无效。');
+        if (linuxRuntime && (autoLike || hours > 0)) {
+          throw fail(409, 'Linux 管理页不能开启朋友圈自动读取或点赞。');
+        }
         await whale('/api/moments/settings', { autoLike, autoReadEveryHours: hours, autoLikeMaxPerDay: limit });
         return { message: '朋友圈自动读取与点赞设置已保存。' };
       }
       case 'moments-publish-toggle':
         if (typeof body?.enabled !== 'boolean') throw fail(400, '开关状态无效。');
+        if (linuxRuntime && body.enabled) {
+          throw fail(409, 'Linux 管理页不能开启朋友圈发表。');
+        }
         await whale('/api/moments/publish-settings', { featureEnabled: body.enabled });
         return { message: body.enabled ? '朋友圈发表总开关已开启。' : '朋友圈发表总开关已关闭。' };
       case 'moments-publish-save': {
@@ -723,20 +760,28 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         if (typeof featureEnabled !== 'boolean' || typeof enabled !== 'boolean' || typeof withImage !== 'boolean' ||
             !Number.isFinite(interval) || interval <= 0 || !Number.isSafeInteger(maxPerDay) || maxPerDay < 0 ||
             (enabled && (!featureEnabled || confirm !== true))) throw fail(400, '请确认定时发表设置。');
+        if (linuxRuntime && (featureEnabled || enabled)) {
+          throw fail(409, 'Linux 管理页不能开启朋友圈发表或定时任务。');
+        }
         await whale('/api/moments/publish-settings', { featureEnabled, enabled, withImage, interval, maxPerDay });
         return { message: '朋友圈自动发表设置已保存。' };
       }
       case 'moments-publish-now':
         if (body?.confirm !== true || typeof body.withImage !== 'boolean') throw fail(400, '请确认立即发表。');
+        if (linuxRuntime) throw fail(409, 'Linux 原生朋友圈立即发表尚未认证，已拒绝任务。');
         await whale('/api/moments/publish-test', { confirm: true, withImage: body.withImage });
         return { message: '已提交发表任务，请刷新状态查看结果。' };
-      case 'moments-open-pictures': return launcherFeature(action, body);
+      case 'moments-open-pictures':
+        if (linuxRuntime) throw fail(409, 'Linux 管理页不能在电脑上打开朋友圈图片目录。');
+        return launcherFeature(action, body);
       case 'read-moments': {
+        if (linuxRuntime) throw fail(409, 'Linux 原生朋友圈读取尚未认证，已拒绝任务。');
         const result = await whale('/api/moments/read', { limit: 20, keyword: cleanText(body?.keyword, 100),
           username: cleanText(body?.username, 120), own: body?.own === true, account: await currentWechatAccount() });
         return { id: result.id, message: '已请求读取朋友圈。' };
       }
       case 'moments-action': {
+        if (linuxRuntime) throw fail(409, 'Linux 原生朋友圈互动尚未认证，已拒绝任务。');
         const operation = body?.operation;
         const publisher = cleanText(body?.publisher, 120).trim(), keyword = cleanText(body?.keyword, 100).trim();
         const content = cleanText(body?.content, 1000), replyTo = cleanText(body?.replyTo, 120);
@@ -769,6 +814,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         return { message: '微信账号已刷新。' };
       }
       case 'voice-toggle':
+        if (linuxRuntime) throw fail(409, 'Linux Web 语音管理尚未接通；不会调用 Windows 启动器。');
         if (typeof body?.enabled !== 'boolean') throw fail(400, '开关状态无效。');
         return launcherFeature(action, { enabled: body.enabled });
       case 'voice-save':
@@ -777,6 +823,8 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       case 'voice-test':
       case 'voice-test-status':
       case 'voice-install-driver':
+        if (linuxRuntime) throw fail(409, 'Linux Web 语音配置与试发尚未接通；原生录音发送通道不能直接复用 Windows 适配器。');
+        return launcherFeature(action, body);
       case 'appearance-save':
       case 'market-install':
       case 'market-enabled':

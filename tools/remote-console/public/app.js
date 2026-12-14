@@ -533,6 +533,13 @@ function featureButton(title, action, primary = false, type = 'button') {
   return button;
 }
 
+function markUnavailable(control, reason = '') {
+  control.dataset.unavailable = 'true';
+  control.disabled = true;
+  if (reason) control.title = reason;
+  return control;
+}
+
 function featureField(parent, title, control) {
   const label = document.createElement('label');
   label.textContent = title;
@@ -580,7 +587,15 @@ function featureSection(parent, title) {
 
 function voicePanel(voice) {
   const panel = document.createElement('div');
-  if (voice.available === false) return panel;
+  if (voice.available === false) {
+    const state = featureSection(panel, '当前不可用');
+    const reason = document.createElement('p');
+    reason.textContent = voice.reason || '语音管理当前不可用。';
+    const boundary = document.createElement('p');
+    boundary.textContent = 'Linux 原生录音发送验证不会伪造网页配置、模型目录、声卡选择或试发结果。';
+    state.append(reason, boundary);
+    return panel;
+  }
   featureGate(panel, '启用语音发送（实验性）', '开关即时保存。关闭时停止新的语音任务并取消待处理任务。', voice.enabled, 'voice-toggle');
   if (!voice.enabled) return panel;
 
@@ -853,12 +868,22 @@ function readStickerFile(file) {
 function stickerPanel(sticker) {
   const panel = document.createElement('div');
   featureGate(panel, '启用表情包', '开关即时保存。关闭时立即取消未发送的表情包任务。', sticker.enabled, 'sticker-toggle');
+  if (sticker.capabilityNote) {
+    const capability = featureSection(panel, '当前能力');
+    const note = document.createElement('p');
+    note.textContent = sticker.capabilityNote;
+    capability.append(note);
+  }
   const settings = featureSection(panel, '表情包设置');
   const folder = featureInput(settings, '目录（安装目录内的相对路径）', sticker.folder);
   folder.maxLength = 480;
   folder.placeholder = 'data/stickers';
-  settings.append(featureButton('保存目录', () => run(() => runPageCommand('sticker-folder', undefined, { folder: folder.value }))));
-  settings.append(featureButton('打开总目录', () => run(() => runPageCommand('sticker-open'))));
+  const saveFolder = featureButton('保存目录', () => run(() => runPageCommand('sticker-folder', undefined, { folder: folder.value })));
+  const openFolder = featureButton('打开总目录', () => run(() => runPageCommand('sticker-open')));
+  if (sticker.folderConfigAvailable === false) markUnavailable(saveFolder, 'Linux 管理页不提供表情包目录设置。');
+  if (sticker.folderOpenAvailable === false) markUnavailable(openFolder, 'Linux 管理页不能打开电脑上的文件夹。');
+  if (sticker.folderConfigAvailable === false) markUnavailable(folder, 'Linux 管理页不提供表情包目录设置。');
+  settings.append(saveFolder, openFolder);
   const frequency = featureInput(settings, '表情包频率（0～100%）', sticker.frequency, 'number');
   Object.assign(frequency, { min: 0, max: 100, step: 1, required: true });
   const ensure = featureInput(settings, '没写标记也补一张（必发）', sticker.ensure, 'checkbox');
@@ -868,11 +893,14 @@ function stickerPanel(sticker) {
     }
   }));
   const collect = featureInput(settings, '自动收集收到的表情包', sticker.collect, 'checkbox');
+  if (sticker.collectAvailable === false) markUnavailable(collect, 'Linux 管理页不支持自动收集收到的表情包。');
   collect.addEventListener('change', () => run(async () => {
     try { await runPageCommand('sticker-collect', undefined, { enabled: collect.checked }); }
     catch (error) { collect.checked = sticker.collect; throw error; }
   }));
-  settings.append(featureButton('打开电脑上的收集文件夹', () => run(() => runPageCommand('sticker-open-collected'))));
+  const openCollected = featureButton('打开电脑上的收集文件夹', () => run(() => runPageCommand('sticker-open-collected')));
+  if (sticker.folderOpenAvailable === false) markUnavailable(openCollected, 'Linux 管理页不能打开电脑上的收集文件夹。');
+  settings.append(openCollected);
   if (!sticker.manageable) return panel;
 
   const library = featureSection(panel, '表情包库');
@@ -975,6 +1003,25 @@ function stickerPanel(sticker) {
 
 function momentsPanel(moments) {
   const panel = document.createElement('div');
+  if (moments.available === false) {
+    const state = featureSection(panel, '当前不可用');
+    const reason = document.createElement('p');
+    reason.textContent = moments.reason || 'Linux 朋友圈管理当前不可用。';
+    const capabilities = document.createElement('p');
+    capabilities.textContent = '读取：不可用 · 点赞/评论：不可用 · 发表：不可用 · 自动读取/发表：不可用';
+    state.append(reason, capabilities);
+    const disabled = featureSection(panel, '已禁用的操作');
+    const publish = featureInput(disabled, '启用朋友圈发表（总开关）', false, 'checkbox');
+    const automatic = featureInput(disabled, '定时自动发表', false, 'checkbox');
+    const read = featureInput(disabled, '自动读取并允许模型点赞', false, 'checkbox');
+    const now = featureButton('立即发表一条');
+    const collect = featureButton('读取最近 20 条');
+    for (const control of [publish, automatic, read, now, collect]) {
+      markUnavailable(control, reason.textContent);
+    }
+    disabled.append(now, collect);
+    return panel;
+  }
   featureGate(panel, '启用朋友圈发表（总开关）', '发表会操作电脑上的微信窗口。', moments.featureEnabled, 'moments-publish-toggle');
   const publish = featureSection(panel, '自动发表朋友圈（OCR 实验）');
   const automatic = featureInput(publish, '定时自动发表', moments.scheduled, 'checkbox');

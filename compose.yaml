@@ -1,0 +1,12 @@
+name: whale-girl
+services:
+  whale-girl:
+    extends:
+      file: installer/linux/docker/docker-compose.${WHALE_EDITION:-browser}.yml
+      service: whale-girl
+    stop_grace_period: 45s
+    build:
+      context: .
+volumes:
+  whale-config:
+  whale-data:

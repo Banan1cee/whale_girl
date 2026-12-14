@@ -6,6 +6,9 @@ on:
       - 'bridge_linux/**'
       - 'linux/**'
       - 'installer/linux/**'
+      - 'compose.yaml'
+      - 'docker-start.*'
+      - '.dockerignore'
       - 'launcher_flutter/lib/platform/linux_runtime_client.dart'
       - 'launcher_flutter/lib/platform/launcher_platform.dart'
       - 'launcher_flutter/lib/app/launcher_controller.dart'
@@ -19,6 +22,9 @@ on:
       - 'bridge_linux/**'
       - 'linux/**'
       - 'installer/linux/**'
+      - 'compose.yaml'
+      - 'docker-start.*'
+      - '.dockerignore'
       - '.github/workflows/linux.yml'
   workflow_dispatch:
 
@@ -68,12 +74,9 @@ jobs:
           PY
           dbus-run-session -- xvfb-run -a /usr/bin/python3 -B /tmp/whale-xvfb-smoke.py
       - name: Docker Compose contract
-        env:
-          WECHAT_DEB_URL: https://example.invalid/wechat.deb
-          WECHAT_DEB_SHA256: 0000000000000000000000000000000000000000000000000000000000000000
-          SELKIES_BASE_IMAGE: example.invalid/selkies@sha256:0000000000000000000000000000000000000000000000000000000000000000
-          SELKIES_BASIC_AUTH_PASSWORD: synthetic-test-password
         run: |
+          sh -n docker-start.sh
+          REQUIRE_DOCKER_COMPOSE=1 node tests/linux-docker-install.test.js
           docker compose -f installer/linux/docker/docker-compose.headless.yml config >/dev/null
           docker compose -f installer/linux/docker/docker-compose.browser.yml config >/dev/null
 

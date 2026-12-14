@@ -31,6 +31,8 @@ class AudioSessionTests(unittest.TestCase):
                 session._start_audio()
             self.assertEqual(session.environment["PULSE_SERVER"], f"unix:{socket}")
             self.assertIn("--load=module-null-sink sink_name=output", spawn.call_args.args[0])
+            self.assertIn('--load=module-remap-source master=output.monitor source_name=whale_microphone',
+                          spawn.call_args.args[0])
             self.assertEqual(spawn.call_args.kwargs["env"]["PULSE_SERVER"], f"unix:{socket}")
             self.assertEqual(spawn.call_args.kwargs["env"]["XDG_RUNTIME_DIR"], str(socket.parent))
             self.assertEqual(session.environ["XDG_RUNTIME_DIR"], directory)

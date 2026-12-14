@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import shutil
 import subprocess
 import time
@@ -10,8 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .atspi import AtspiBridgeError, AtspiWechat, _action, _action_count, _click_action_index
-from .x11 import X11WindowController, X11WindowError
+from .atspi import (AtspiWechat, _action, _click_action_index,
+                    _clear, _text_value, _mouse_click)
+from .x11 import X11WindowController, X11WindowError, map_atspi_bounds
 from .runtime_control import automatic_ui_write
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -83,7 +85,7 @@ def media_readback_matches(
 
 
 class ImageClipboardSender:
-    """Paste one validated image, then click the verified AT-SPI send action."""
+    """Paste one image into an empty editor and submit its verified preview."""
 
     def __init__(self, client: AtspiWechat | None = None):
         self.client = client or AtspiWechat()
@@ -101,15 +103,15 @@ class ImageClipboardSender:
         xclip = self._require("xclip")
         xdotool = self._require("xdotool")
         nodes = self.client.nodes(target)
-        action = _action(nodes.send_button)
-        click_index = _click_action_index(nodes.send_button)
-        if action is None or click_index is None or _action_count(nodes.send_button) < 1:
-            raise MediaError("send_action_unavailable", "send button has no click action")
+        if not _clear(nodes.input_node):
+            raise MediaError('draft_not_empty', 'existing draft must be cleared before image paste')
         try:
             pid = int(nodes.application.get_process_id())
             controller = X11WindowController()
             window = controller.find_main_window(pid, target)
             window = controller.activate(window)
+            if nodes.input_node.get_component_iface().grab_focus() is False:
+                raise MediaError('editor_focus_failed', 'image editor could not receive focus')
         except (X11WindowError, OSError, ValueError) as exc:
             raise MediaError(
                 str(getattr(exc, "code", "window_activation_failed")),
@@ -141,7 +143,15 @@ class ImageClipboardSender:
         controller.assert_foreground(window)
         if fresh.title != target or fresh.editor_path != nodes.editor_path:
             raise MediaError("foreground_target_changed", "target changed before image submission")
-        accepted = _action(fresh.send_button).do_action(click_index)
+        if _text_value(fresh.input_node) != '\ufffc':
+            raise MediaError('image_preview_unverified', 'one inline image was not verified after paste')
+        click_index = _click_action_index(fresh.send_button)
+        if click_index is not None:
+            accepted = _action(fresh.send_button).do_action(click_index)
+        else:
+            physical = map_atspi_bounds(fresh.frame_bounds, fresh.send_bounds, window.bounds)
+            controller.assert_foreground(window)
+            accepted = _mouse_click(physical)
         return {
             "status": "submitted" if accepted is not False else "not_sent",
             "kind": media.kind,
@@ -151,12 +161,13 @@ class ImageClipboardSender:
 
 
 class VoicePressSender:
-    """Play one audio file into a private PulseAudio sink and hold the voice button."""
+    """Record private playback through the verified native voice recorder."""
 
-    VOICE_NAMES = {"语音", "voice", "按住说话", "按住 说话", "语音输入", "voice input"}
+    VOICE_NAMES = {'发语音', '按住说话', '按住 说话', 'hold to talk', 'send voice message'}
 
     def __init__(self, client: AtspiWechat | None = None):
         self.client = client or AtspiWechat()
+        self.control = getattr(self.client, 'control', None)
 
     def _require(self, name: str) -> str:
         path = shutil.which(name)
@@ -188,30 +199,73 @@ class VoicePressSender:
 
     def _voice_button(self, target: str):
         from .atspi import _bounds, _normalize_title, _walk
+        from .login import _visible
 
         app = self.client.find_application()
         nodes = self.client.nodes(target)
-        button = next(
-            (
+        buttons = [
                 item for item in _walk(app)
                 if item.role == "push button"
                 and _normalize_title(item.name) in {_normalize_title(name) for name in self.VOICE_NAMES}
-                and _bounds(item.node)
-            ),
-            None,
-        )
-        if button is None:
-            raise MediaError("voice_button_unavailable", "voice button is not exposed by AT-SPI")
-        return nodes, button
+                and _bounds(item.node) and _visible(item.node)
+        ]
+        if len(buttons) != 1:
+            raise MediaError('voice_button_unavailable', 'one visible voice recording button is required')
+        return nodes, buttons[0]
 
+    def _recorder(self, target: str):
+        from .atspi import _bounds, _walk, infer_current_chat
+        from .login import _visible
+        from .navigator import AtspiNavigationAdapter
+
+        app = self.client.find_application()
+        if infer_current_chat(app) != target or AtspiNavigationAdapter(self.client).selected_row() != target:
+            raise MediaError('foreground_target_changed', 'recording target is no longer selected')
+        items = [item for item in _walk(app) if _visible(item.node)]
+        frames = [item for item in items if item.role == 'frame']
+        buttons = {}
+        for key, names in [('cancel', {'取消', 'Cancel'}),
+                           ('send', {'发送语音', '发送语音消息', 'Send voice message'})]:
+            matches = [item for item in items if item.role == 'push button' and item.name in names]
+            if len(matches) != 1:
+                raise MediaError('voice_recorder_unverified', 'voice recorder controls are not unique')
+            buttons[key] = matches[0]
+        if len(frames) != 1:
+            raise MediaError('voice_recorder_unverified', 'voice recorder frame is not unique')
+        return app, _bounds(frames[0].node), buttons
+
+    def _capture_ready(self, pactl: str, source_name: str) -> bool:
+        def query(kind):
+            result = subprocess.run([pactl, '--format=json', 'list', kind],
+                                    capture_output=True, text=True, timeout=5)
+            if result.returncode:
+                raise MediaError('audio_capture_unavailable', 'audio capture could not be inspected')
+            return json.loads(result.stdout)
+        sources = [source for source in query('sources') if source.get('name') == source_name]
+        streams = [stream for stream in query('source-outputs')
+                   if stream.get('properties', {}).get('application.process.binary') == 'wechat']
+        if len(sources) != 1 or len(streams) > 1:
+            raise MediaError('audio_capture_ambiguous', 'voice capture source or stream is not unique')
+        if not streams:
+            return False
+        if int(streams[0]['source']) != int(sources[0]['index']):
+            moved = subprocess.run([pactl, 'move-source-output', str(streams[0]['index']), source_name],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            if moved.returncode:
+                raise MediaError('audio_capture_move_failed', 'voice capture routing failed')
+            return False
+        return True
+
+    @automatic_ui_write
     def send(self, path: Path | str, target: str) -> dict[str, Any]:
         media = validate_media_file(path, kind="voice")
         pactl = self._require("pactl")
         paplay = self._require("paplay")
-        xdotool = self._require("xdotool")
         ffprobe = self._require("ffprobe")
         duration = self._duration(ffprobe, media.path)
         nodes, button = self._voice_button(target)
+        if not _clear(nodes.input_node):
+            raise MediaError('draft_not_empty', 'voice submission requires an empty draft')
         try:
             pid = int(nodes.application.get_process_id())
             controller = X11WindowController()
@@ -223,6 +277,10 @@ class VoicePressSender:
                 str(exc),
             ) from exc
 
+        previous = subprocess.run([pactl, 'get-default-source'], check=False,
+                                  capture_output=True, text=True, timeout=5)
+        if previous.returncode or not previous.stdout.strip():
+            raise MediaError('audio_source_unavailable', 'the current audio source could not be verified')
         loaded = subprocess.run(
             [
                 pactl,
@@ -240,55 +298,57 @@ class VoicePressSender:
         module = loaded.stdout.strip()
         if loaded.returncode != 0 or not module.isdigit():
             raise MediaError("audio_sink_failed", "private PulseAudio sink could not be created")
+        player = None
+        recording = False
+        submitted = False
         try:
-            subprocess.run(
+            selected = subprocess.run(
                 [pactl, "set-default-source", "whale_voice_audio.monitor"],
                 check=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=5,
             )
-            from .x11 import map_atspi_bounds
+            if selected.returncode:
+                raise MediaError('audio_source_failed', 'private audio source selection failed')
+            from .atspi import _bounds
 
             physical = map_atspi_bounds(
                 nodes.frame_bounds,
                 _bounds(button.node),
                 window.bounds,
             )
-            x = physical[0] + physical[2] // 2
-            y = physical[1] + physical[3] // 2
             controller.assert_foreground(window)
+            if not _mouse_click(physical):
+                raise MediaError('voice_open_failed', 'native recorder activation was rejected')
+            recording = True
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    self._recorder(target)
+                    if self._capture_ready(pactl, 'whale_voice_audio.monitor'):
+                        break
+                except MediaError as exc:
+                    if exc.code != 'voice_recorder_unverified':
+                        raise
+                if time.monotonic() >= deadline:
+                    raise MediaError('voice_capture_timeout', 'native recorder and microphone stream did not become ready')
+                time.sleep(.1)
             player = subprocess.Popen(
-                [paplay, "--device=whale_voice_audio", str(media.path)],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                [paplay, '--device=whale_voice_audio', str(media.path)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
-            pressed = subprocess.run(
-                [xdotool, "mousemove", str(x), str(y), "mousedown", "1"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-            )
-            if pressed.returncode != 0:
-                player.terminate()
-                raise MediaError("voice_press_failed", "voice button press was rejected")
-            time.sleep(duration + 0.15)
-            released = subprocess.run(
-                [xdotool, "mouseup", "1"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-            )
-            player.wait(timeout=8)
-            if released.returncode != 0:
-                raise MediaError("voice_release_failed", "voice button release was rejected")
-            fresh = self.client.nodes(target)
+            player.wait(timeout=duration + 5)
+            if player.returncode:
+                raise MediaError('audio_playback_failed', 'private voice playback failed')
+            app, frame, buttons = self._recorder(target)
             controller.assert_foreground(window)
-            if fresh.title != target:
-                raise MediaError("foreground_target_changed", "target changed during voice submission")
+            if app.get_process_id() != pid:
+                raise MediaError('window_pid_changed', 'WeChat changed during voice recording')
+            send_bounds = map_atspi_bounds(frame, _bounds(buttons['send'].node), window.bounds)
+            if not _mouse_click(send_bounds):
+                raise MediaError('voice_submit_rejected', 'voice submit click was rejected')
+            submitted = True
             return {
                 "status": "submitted",
                 "kind": "voice",
@@ -297,6 +357,18 @@ class VoicePressSender:
                 "bodyLogged": False,
             }
         finally:
+            if recording and not submitted:
+                try:
+                    app, frame, buttons = self._recorder(target)
+                    controller.assert_foreground(window)
+                    _mouse_click(map_atspi_bounds(frame, _bounds(buttons['cancel'].node), window.bounds))
+                except (MediaError, X11WindowError):
+                    pass
+            if player is not None and player.poll() is None:
+                player.terminate()
+                player.wait(timeout=5)
+            subprocess.run([pactl, 'set-default-source', previous.stdout.strip()], check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
             subprocess.run(
                 [pactl, "unload-module", module],
                 check=False,

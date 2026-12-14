@@ -86,6 +86,7 @@ test('Compose publishes management and desktop ports on loopback only', () => {
   ]) {
     const text = read(file);
     assert.match(text, /127\.0\.0\.1:/);
+    assert.match(text, /stop_grace_period: 45s/);
     assert.doesNotMatch(text, /-\s*"[0-9]+:[0-9]+"/);
   }
 });
