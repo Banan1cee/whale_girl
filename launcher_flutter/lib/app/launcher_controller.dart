@@ -43,12 +43,16 @@ class LauncherAppController extends ChangeNotifier {
     String initialVersion = '',
   })  : api = api ??
             LauncherApi(
+              baseUrl: platform.kernelBaseUrl,
               localRead: (path) => platform.localConfiguration(path),
               localWrite: (path, body) =>
                   platform.localConfiguration(path, body),
             ),
         pluginMarket = pluginMarket ??
-            PluginMarketService(rootDirectory: platform.rootDirectory),
+            PluginMarketService(
+              rootDirectory: platform.rootDirectory,
+              dataDirectory: platform.dataDirectory,
+            ),
         _config = initialConfig ?? const LauncherUiConfig(),
         version = initialVersion;
 
@@ -73,6 +77,7 @@ class LauncherAppController extends ChangeNotifier {
   List<String> logs = <String>[];
   LauncherProcessInfo? _kernel;
   LauncherProcessInfo? _bridge;
+  LauncherProcessInfo? _runtime;
   PhoneControl? _phoneControl;
   bool phoneControlReady = false;
   Timer? _pollTimer;
@@ -81,6 +86,7 @@ class LauncherAppController extends ChangeNotifier {
   LauncherUiConfig get config => _config;
   bool get kernelOwned => _kernel != null && _kernel!.exitCode == null;
   bool get bridgeOwned => _bridge != null && _bridge!.exitCode == null;
+  bool get runtimeOwned => _runtime != null && _runtime!.exitCode == null;
   bool get isBusy => starting || shuttingDown;
 
   Future<void> initialize() async {
@@ -322,10 +328,13 @@ class LauncherAppController extends ChangeNotifier {
     }
     // 创建进程后桥接可能因为配置错误或单实例锁立即退出。
     if (action != 'stop' && bridgeOwned && _bridge != previousBridge) {
-      await Future.any<void>([
-        _bridge!.process.exitCode.then<void>((_) {}),
-        Future<void>.delayed(const Duration(seconds: 1))
-      ]);
+      final process = _bridge?.process;
+      if (process != null) {
+        await Future.any<void>([
+          process.exitCode.then<void>((_) {}),
+          Future<void>.delayed(const Duration(seconds: 1))
+        ]);
+      }
     }
     final success = switch (action) {
       'stop' => !snapshot.nodeUp && !bridgeOwned,
@@ -412,9 +421,11 @@ class LauncherAppController extends ChangeNotifier {
       return;
     }
     _bridge = child;
+    final process = child.process;
+    if (process == null) return;
     final started = DateTime.now();
     // 旧进程的退出回调不能重启或覆盖手动切换后的新桥接。
-    unawaited(child.process.exitCode.then((code) {
+    unawaited(process.exitCode.then((code) {
       if (_disposed ||
           _exiting ||
           generation != _bridgeGeneration ||
@@ -476,6 +487,16 @@ class LauncherAppController extends ChangeNotifier {
     notifyListeners();
     try {
       await _initialStatus;
+      if (platform.linuxRuntimeManaged) {
+        statusText = '正在启动 Linux runtime…';
+        notifyListeners();
+        _runtime = await platform.startLinuxRuntime();
+        await refreshStatus();
+        statusText = snapshot.nodeReady
+            ? 'Linux runtime 已就绪'
+            : 'Linux runtime 已启动，等待内核或微信就绪';
+        return;
+      }
       if (!snapshot.nodeUp) {
         statusText = '正在启动内核…';
         notifyListeners();
@@ -515,11 +536,19 @@ class LauncherAppController extends ChangeNotifier {
     statusText = '正在停止内核与桥接…';
     notifyListeners();
     try {
-      if (force || _bridge != null) await _stopProcess(_bridge);
-      if (force || _kernel != null) await _stopProcess(_kernel);
-      _bridge = null;
-      _kernel = null;
-      statusText = snapshot.externalNode ? '外部内核仍在运行；启动器未将它终止' : '已停止';
+      if (platform.linuxRuntimeManaged) {
+        if (force || _runtime != null) {
+          await platform.stopLinuxRuntime();
+        }
+        _runtime = null;
+        statusText = 'Linux runtime 已停止';
+      } else {
+        if (force || _bridge != null) await _stopProcess(_bridge);
+        if (force || _kernel != null) await _stopProcess(_kernel);
+        _bridge = null;
+        _kernel = null;
+        statusText = snapshot.externalNode ? '外部内核仍在运行；启动器未将它终止' : '已停止';
+      }
     } catch (error) {
       statusText = '停止失败：$error';
     } finally {
@@ -529,33 +558,50 @@ class LauncherAppController extends ChangeNotifier {
     await refreshStatus();
   }
 
-  void shutdownForExit() {
+  Future<void> shutdownForExit({bool stopLinuxRuntime = false}) async {
     _exiting = true;
     _cancelRecovery();
     _pollTimer?.cancel();
     _logTimer?.cancel();
     _pollTimer = null;
     _logTimer = null;
+    final phone = _phoneControl;
+    _phoneControl = null;
+    if (phone != null) unawaited(phone.dispose());
+    if (platform.linuxRuntimeManaged) {
+      final closeAction = await platform.linuxCloseAction();
+      if (closeAction == 'stop-runtime' || stopLinuxRuntime) {
+        try {
+          await platform.shutdownLinuxRuntime();
+        } catch (_) {}
+      }
+      _runtime = null;
+      return;
+    }
     final bridge = _bridge;
-    if (bridge != null && bridge.exitCode == null) {
+    if (bridge?.process != null && bridge!.exitCode == null) {
       try {
-        Process.killPid(bridge.process.pid, ProcessSignal.sigterm);
+        Process.killPid(bridge.process!.pid, ProcessSignal.sigterm);
       } catch (_) {}
     }
     final kernel = _kernel;
-    if (kernel != null && kernel.exitCode == null) {
+    if (kernel?.process != null && kernel!.exitCode == null) {
       try {
-        Process.killPid(kernel.process.pid, ProcessSignal.sigterm);
+        Process.killPid(kernel.process!.pid, ProcessSignal.sigterm);
       } catch (_) {}
     }
     _bridge = null;
     _kernel = null;
-    final phone = _phoneControl;
-    _phoneControl = null;
-    if (phone != null) unawaited(phone.dispose());
   }
 
   Future<void> restartAll() async {
+    if (platform.linuxRuntimeManaged) {
+      await platform.restartLinuxKernel();
+      await refreshStatus();
+      statusText = 'Linux runtime 内核已重启';
+      notifyListeners();
+      return;
+    }
     await stopAll(force: false);
     await startAll();
   }
@@ -566,6 +612,12 @@ class LauncherAppController extends ChangeNotifier {
     notifyListeners();
     try {
       if (!platform.bridgeSupported) throw StateError('当前平台暂无微信桥接');
+      if (platform.linuxRuntimeManaged) {
+        await platform.restartLinuxBridge();
+        await refreshStatus();
+        statusText = 'Linux 桥接已重启，正在重新核对状态…';
+        return;
+      }
       if (!snapshot.nodeUp) throw StateError('请先启动内核');
       if (!bridgeOwned && snapshot.bridgeOnline && _bridge == null) {
         throw StateError('桥接由其他进程启动，请通过原入口重启');
@@ -584,18 +636,20 @@ class LauncherAppController extends ChangeNotifier {
 
   Future<void> _stopProcess(LauncherProcessInfo? info) async {
     if (info == null || info.exitCode != null) return;
+    final process = info.process;
+    if (info.remote || process == null) return;
     info.stopping = true;
     try {
       if (platform.isWindows) {
-        Process.killPid(info.process.pid, ProcessSignal.sigterm);
-        await info.process.exitCode.timeout(const Duration(seconds: 3));
+        Process.killPid(process.pid, ProcessSignal.sigterm);
+        await process.exitCode.timeout(const Duration(seconds: 3));
       } else {
-        info.process.kill(ProcessSignal.sigterm);
-        await info.process.exitCode.timeout(const Duration(seconds: 5));
+        process.kill(ProcessSignal.sigterm);
+        await process.exitCode.timeout(const Duration(seconds: 5));
       }
     } catch (_) {
       try {
-        info.process.kill(ProcessSignal.sigkill);
+        process.kill(ProcessSignal.sigkill);
       } catch (_) {}
     }
   }
@@ -711,7 +765,7 @@ class LauncherAppController extends ChangeNotifier {
 
   void _drainLogs() {
     if (logPaused) return;
-    final sources = <LauncherProcessInfo?>[_kernel, _bridge];
+    final sources = <LauncherProcessInfo?>[_kernel, _bridge, _runtime];
     var changed = false;
     for (final source in sources) {
       if (source == null) continue;

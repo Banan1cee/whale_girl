@@ -221,6 +221,12 @@ class _StatusPageState extends State<StatusPage> {
           PageHeader(
             title: '状态',
             actions: <Widget>[
+              LauncherButton(
+                '打开插件市场',
+                icon: Icons.storefront_outlined,
+                kind: LauncherButtonKind.primary,
+                onPressed: () => c.selectPage(LauncherPage.plugins),
+              ),
               RefreshButton(onPressed: () async {
                 await Future.wait([c.refreshStatus(), _refreshRecent()]);
               }),

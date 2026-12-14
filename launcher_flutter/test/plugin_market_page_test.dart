@@ -13,6 +13,7 @@ import 'package:whale_launcher/app/launcher_controller.dart';
 import 'package:whale_launcher/app/launcher_theme.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/config/launcher_ui_config.dart';
+import 'package:whale_launcher/data/plugins/plugin_market_category.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/pages/plugins_page.dart';
@@ -23,20 +24,25 @@ import 'support/market_fixtures.dart';
 class PageMarket extends PluginMarketService {
   PageMarket(String root) : super(rootDirectory: root);
   final entries = [
-    marketEntry('first', name: '自动消息整理'),
+    marketEntry('first', name: '自动消息整理', category: PluginMarketCategory.memory),
     marketEntry('second', name: '会话工具箱'),
     marketEntry('third', name: '这是用于测试超长标题也不会挤压官方与等级标识的插件'),
     marketEntry('future', name: '新版本功能', minimum: '99.0.0')
   ];
   Completer<List<PluginCatalogEntry>>? pending;
+  final personas = <PersonaCatalogEntry>[];
+  int forcedRefreshes = 0;
   int saves = 0;
   @override
-  Future<List<PluginCatalogEntry>> catalog({bool force = false}) async =>
-      pending == null ? entries : pending!.future;
+  Future<List<PluginCatalogEntry>> catalog({bool force = false}) async {
+    if (force) forcedRefreshes++;
+    return pending == null ? entries : pending!.future;
+  }
+
   @override
   Future<List<PersonaCatalogEntry>> personaCatalog(
           {bool force = false}) async =>
-      [];
+      personas;
   @override
   Future<List<PersonaCatalogEntry>> installedPersonas() async => [];
   @override
@@ -145,6 +151,85 @@ void main() {
       }
     });
   }
+
+  testWidgets(
+      'market separates admitted formats and keeps purpose on installed plugins',
+      (tester) async {
+    market.entries.add(marketEntry('sample-theme',
+        name: '自定义主题', minimum: '4.5.0', theme: true));
+    market.personas.add(const PersonaCatalogEntry(raw: {
+      'Id': 'sample-persona',
+      'Name': '鲸鲸人设预设',
+      'Version': '1.0.0',
+      'Author': '示例作者',
+    }));
+    await pumpPage(tester, const Size(620, 760));
+    Future<void> choose(String label) async {
+      final text = find.text(label);
+      final menuItem = find.ancestor(
+          of: text, matching: find.byType(CheckedPopupMenuItem<int>));
+      await tester.tap(menuItem.evaluate().isEmpty ? text.first : menuItem);
+      await tester.pumpAndSettle();
+    }
+
+    await choose('启动器主题');
+    expect(find.text('自定义主题'), findsOneWidget);
+    expect(find.text('鲸鲸人设预设'), findsNothing);
+    expect(find.text('自动消息整理'), findsNothing);
+    await choose('人设包');
+    expect(find.text('鲸鲸人设预设'), findsOneWidget);
+    expect(find.text('自定义主题'), findsNothing);
+
+    await choose('功能插件');
+    Finder withinCard(String id, String label) => find.descendant(
+        of: find.byKey(ValueKey(id)), matching: find.text(label));
+    expect(withinCard('market-first', '记忆与记录'), findsOneWidget);
+    expect(withinCard('market-first', 'LV.1'), findsOneWidget);
+    expect(withinCard('market-second', '实用工具'), findsOneWidget);
+    final search = find.byType(TextField);
+    await tester.enterText(search, '记忆与记录');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('market-second')), findsNothing);
+    await tester.enterText(search, '');
+    await tester.pump();
+    await choose('全部用途');
+    await choose('记忆与记录');
+    expect(find.text('自动消息整理'), findsOneWidget);
+    expect(find.text('会话工具箱'), findsNothing);
+    await capture(tester, 'category-620');
+    await choose('已安装');
+    expect(find.byKey(const ValueKey('installed-first')), findsOneWidget);
+    expect(withinCard('installed-first', '记忆与记录'), findsOneWidget);
+    await choose('记忆与记录');
+    await choose('实用工具');
+    expect(find.byKey(const ValueKey('installed-first')), findsNothing);
+    expect(find.text('没有符合条件的已安装内容'), findsOneWidget);
+    await choose('发现');
+    expect(find.text('会话工具箱'), findsOneWidget);
+  });
+
+  testWidgets(
+      'market keeps secondary actions together and refreshes from the menu',
+      (tester) async {
+    await pumpPage(tester, const Size(390, 680));
+    expect(find.text('从本地安装…'), findsNothing);
+    expect(find.text('暂停插件、人设与主题'), findsNothing);
+    await tester.tap(find.text('更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('从本地安装…'), findsOneWidget);
+    expect(find.text('暂停插件、人设与主题'), findsOneWidget);
+    expect(find.text('插件下载指南'), findsOneWidget);
+    await tester.tap(find.text('刷新目录'));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 40));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)));
+    }
+    await tester.pumpAndSettle();
+    expect(market.forcedRefreshes, 1);
+    expect(tester.takeException(), isNull);
+    await capture(tester, 'overview-390');
+  });
 
   setUpAll(() async {
     if (Platform.isWindows &&

@@ -9,6 +9,15 @@ TARGET = "文件传输助手"
 MARKER = "鲸鲸 Linux 桥接自检 2026-12-07：文字发送测试。"
 
 
+class EditorHintTests(unittest.TestCase):
+    def test_voice_hint_requires_matching_header_before_stripping(self):
+        suffix = ' 按住 Ctrl + Super 使用语音输入文字'
+        item = atspi.NodeRef((0,1),None,'text',TARGET+suffix)
+        label = atspi.NodeRef((0,2),None,'label',TARGET)
+        self.assertEqual(atspi._editor_title(item,[item,label]),TARGET)
+        self.assertEqual(atspi._editor_title(item,[item]),TARGET+suffix)
+
+
 class Bounds:
     def __init__(self, rect):
         self.x, self.y, self.width, self.height = rect

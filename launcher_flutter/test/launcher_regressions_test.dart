@@ -322,6 +322,28 @@ void main() {
     field.dispose();
   });
 
+  testWidgets('flushAll waits for pending autosave before a close',
+      (tester) async {
+    var saves = 0;
+    final key = GlobalKey<AutoSaveFormState>();
+    await tester.pumpWidget(themed(AutoSaveForm(
+      key: key,
+      save: () async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        saves++;
+      },
+      child: Builder(
+          builder: (context) => LauncherButton('修改', onPressed: () {
+                AutoSaveForm.of(context)?.changed();
+              })),
+    )));
+    await tester.tap(find.text('修改'));
+    expect(key.currentState!.hasPendingChanges, isTrue);
+    expect(await tester.runAsync(() => AutoSaveForm.flushAll()), isTrue);
+    expect(saves, 1);
+    expect(key.currentState!.hasPendingChanges, isFalse);
+  });
+
   testWidgets(
       'plugin disclaimer blocks only page; outside tap cannot dismiss it',
       (tester) async {
@@ -424,6 +446,10 @@ void main() {
               tester.state<ScrollableState>(find.byType(Scrollable).first);
           expect(scrollable.position.maxScrollExtent, 0,
               reason: '$page should fit in the 1920×1080 app content area');
+        }
+        if (page == 'status') {
+          await tester.tap(find.text('打开插件市场'));
+          expect(c.page, LauncherPage.plugins);
         }
         await tester.drag(
           find.byType(SingleChildScrollView).first,

@@ -16,7 +16,7 @@ void main() {
         final entries = await service.catalog(force: true);
         expect(entries, isNotEmpty);
         expect(entries.length, greaterThanOrEqualTo(20));
-        expect(entries.every((entry) => entry.level >= 0 && entry.level <= 4), isTrue);
+        expect(entries.every((entry) => entry.manifest.isTheme || (entry.level != null && entry.level! >= 1 && entry.level! <= 4)), isTrue);
         for (final record in officialPluginRecords) {
           final entry = entries.where((value) => value.id == record['id']);
           expect(entry, hasLength(1));

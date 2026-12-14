@@ -70,6 +70,8 @@ class _Platform extends LauncherPlatform {
   @override
   bool get isWindows => true;
   @override
+  bool get isLinux => false;
+  @override
   bool get bridgeSupported => true;
   final opened = <String>[];
   bool driverOpened = false;

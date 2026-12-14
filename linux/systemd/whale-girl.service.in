@@ -1,0 +1,38 @@
+[Unit]
+Description=Whale Girl Linux runtime
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=15min
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@ROOT@
+EnvironmentFile=-@ENV_FILE@
+Environment=HOME=@HOME@
+Environment=WHALE_ROOT=@ROOT@
+Environment=PYTHONPATH=@ROOT@
+Environment=XDG_RUNTIME_DIR=@XDG_RUNTIME_DIR@
+Environment=WHALE_CONFIG_HOME=@CONFIG_HOME@
+Environment=WHALE_DATA_HOME=@DATA_HOME@
+RuntimeDirectory=whale-girl
+RuntimeDirectoryMode=0700
+StateDirectory=whale-girl
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -B -m bridge_linux.supervisor
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=45s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@DATA_HOME@ @CONFIG_HOME@ @RUNTIME_HOME@
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=@WANTED_BY@

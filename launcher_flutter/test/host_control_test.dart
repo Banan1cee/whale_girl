@@ -54,5 +54,5 @@ void main() {
     expect(persisted['keepAwake'], 'display');
     expect(persisted['remoteProcessLaunch'], isTrue);
     expect(persisted['displayControl'], isTrue);
-  });
+  }, skip: !Platform.isWindows);
 }

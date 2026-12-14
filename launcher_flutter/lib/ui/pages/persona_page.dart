@@ -468,10 +468,12 @@ class _PersonaPageState extends State<PersonaPage> {
         _masterAccounts[index] = entry;
       }
     });
+    AutoSaveForm.of(context)?.changed(immediate: true);
   }
 
   void _removeMasterAccount(int index) {
     setState(() => _masterAccounts.removeAt(index));
+    AutoSaveForm.of(context)?.changed(immediate: true);
   }
 
   Future<void> _resetSelectedMemory() async {
@@ -758,8 +760,12 @@ class _PersonaPageState extends State<PersonaPage> {
                               max: 100,
                               divisions: 20,
                               value: _emojiChance,
-                              onChanged: (value) =>
-                                  setState(() => _emojiChance = value),
+                              onChanged: (value) {
+                                setState(() => _emojiChance = value);
+                                AutoSaveForm.of(context)?.changed();
+                              },
+                              onChangeEnd: (_) =>
+                                  AutoSaveForm.of(context)?.flush(),
                             ),
                           ),
                           SizedBox(

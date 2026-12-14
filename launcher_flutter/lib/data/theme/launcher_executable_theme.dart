@@ -60,6 +60,14 @@ class LauncherExecutableTheme {
       ? null
       : p.join(installDirectory, package.backgroundImage);
 
+  String? get backgroundHtmlPath => package.backgroundHtml.isEmpty
+      ? null
+      : p.join(installDirectory, package.backgroundHtml);
+
+  String? get backgroundScriptPath => package.backgroundScript.isEmpty
+      ? null
+      : p.join(installDirectory, package.backgroundScript);
+
   LauncherThemeSurface? surfaceFor(String page) {
     for (final surface in surfaces) {
       if (surface.targets(page)) return surface;
@@ -75,16 +83,20 @@ class LauncherExecutableTheme {
     required Set<String> archiveFiles,
     bool checkFiles = false,
   }) {
-    if (package.runtime.isEmpty) {
-      throw const LauncherThemeException('可执行主题缺少 ui 配置。');
+    final hasBackground =
+        package.backgroundImage.isNotEmpty || package.backgroundHtml.isNotEmpty;
+    final hasChrome = package.runtime['chrome'] is Map &&
+        (package.runtime['chrome'] as Map).isNotEmpty;
+    if (package.runtime.isEmpty && !hasBackground) {
+      throw const LauncherThemeException('主题必须声明全局壁纸或至少一个页面界面。');
     }
     final ui = package.runtime;
-    _rejectUnknown(ui, const <String>{'surfaces'}, 'ui');
-    final rawSurfaces = ui['surfaces'];
+    _rejectUnknown(ui, const <String>{'surfaces', 'chrome'}, 'ui');
+    final rawSurfaces = ui['surfaces'] ?? const <Object?>[];
     if (rawSurfaces is! List ||
-        rawSurfaces.isEmpty ||
-        rawSurfaces.length > 12) {
-      throw const LauncherThemeException('ui.surfaces 必须包含 1–12 个界面。');
+        rawSurfaces.length > 12 ||
+        (rawSurfaces.isEmpty && !hasBackground && !hasChrome)) {
+      throw const LauncherThemeException('ui.surfaces 必须包含 1–12 个界面，除非主题声明壁纸。');
     }
     final seenPages = <String>{};
     final surfaces = <LauncherThemeSurface>[];
@@ -187,9 +199,9 @@ class LauncherExecutableTheme {
           '主题包缺少背景图片：${package.backgroundImage}',
         );
       }
-      if (!RegExp(r'\.(?:png|jpe?g|webp)$', caseSensitive: false)
+      if (!RegExp(r'\.(?:png|jpe?g|webp|gif)$', caseSensitive: false)
           .hasMatch(package.backgroundImage)) {
-        throw const LauncherThemeException('主题背景只支持 PNG/JPEG/WebP。');
+        throw const LauncherThemeException('主题背景只支持 PNG/JPEG/WebP/GIF。');
       }
       if (checkFiles) {
         _checkFileSize(
@@ -198,6 +210,27 @@ class LauncherExecutableTheme {
           maxBackgroundBytes,
         );
       }
+    }
+    if (package.backgroundHtml.isNotEmpty) {
+      if (!archiveFiles.contains(package.backgroundHtml)) {
+        throw LauncherThemeException('主题包缺少 HTML 壁纸：${package.backgroundHtml}');
+      }
+      if (checkFiles) {
+        _checkFileSize(
+            installDirectory, package.backgroundHtml, maxSurfaceBytes);
+      }
+      if (package.backgroundScript.isNotEmpty) {
+        if (!archiveFiles.contains(package.backgroundScript)) {
+          throw LauncherThemeException('主题包缺少壁纸脚本：${package.backgroundScript}');
+        }
+        if (checkFiles) {
+          _checkFileSize(
+              installDirectory, package.backgroundScript, maxSurfaceBytes);
+        }
+      }
+    }
+    if (surfaces.isEmpty && !hasBackground && !hasChrome) {
+      throw const LauncherThemeException('主题必须声明全局壁纸或页面界面。');
     }
     return LauncherExecutableTheme(
       package: package,

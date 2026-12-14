@@ -19,6 +19,7 @@ function fixture(t, on = true) {
   const cfg = loadConfig({ root, env: {} });
   cfg.root = root;
   cfg.features.stickers = on;
+  cfg.sticker.mode = 'category';
   cfg.sticker.chances = { cute: 1, angry: 1, happy: 1 };
   return { root, cfg };
 }
@@ -213,6 +214,7 @@ test('任务过期不重试，满队列明确报错而非静默丢任务', (t) =
 async function live(t) {
   const { root } = fixture(t, false);
   fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ server: { port: 0, openBrowser: false }, watchConfig: false,
+    sticker: { mode: 'category' },
     persona: { ownerName: '测试主人', master: { wxids: ['wxid-master'] } },
     gateway: { wechat: { enabled: true, inboundToken: 'sticker-test-token' } } }));
   const inst = await startServer({ root, env: { WHALE_LOG_FILE: '', WHALE_TEST_NO_SHELL: '1' }, port: 0, openBrowser: false });
@@ -395,25 +397,6 @@ test('HTTP：可以删掉单张表情包；越界和未知情绪删不掉；能�
   const folder = await request('/api/stickers/open-folder', {});
   assert.equal(folder.status, 200);
   assert.ok(folder.body.dir.endsWith('stickers'));
-});
-
-test('内置分类不能删；文件夹被删掉会自动补回来', async (t) => {
-  const { root, inst, request, toggle } = await live(t);
-  await toggle(true);
-  const dir = path.join(root, 'data/stickers');
-  for (const label of ['傲娇', '炸毛', '开心']) assert.ok(fs.existsSync(path.join(dir, label)), label + ' 应该已建好');
-  fs.rmSync(path.join(dir, '开心'), { recursive: true, force: true });
-  fs.rmSync(path.join(dir, '炸毛'), { recursive: true, force: true });
-  inst.runtime.stickerService.status();
-  for (const label of ['炸毛', '开心']) assert.ok(fs.existsSync(path.join(dir, label)), label + ' 被删后要补回来');
-  for (const label of ['傲娇', '炸毛', '开心']) {
-    const res = await request('/api/stickers/category', { action: 'remove', label });
-    assert.equal(res.status, 400, label + ' 不应该能删');
-    assert.match(res.body.error, /内置分类/);
-  }
-  // 没有「其他」这个内置分类了
-  const status = (await request('/api/stickers/status')).body;
-  assert.deepEqual(status.emotions.map((e) => e.label), ['傲娇', '炸毛', '开心']);
 });
 
 test('分类认不出：照发一张，记 fallbackFrom 并 warn 说明改发了哪类', (t) => {

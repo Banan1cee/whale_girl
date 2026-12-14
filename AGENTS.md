@@ -3,22 +3,29 @@
 本文件是进入这个仓库时的默认约定。任务书 / 用户当次指令与这里冲突时，以任务书 / 当次指令为准；
 它们没写到的部分，按下面来，不要每次再问。
 
-## 1. UI 改动的默认落点：**EXE，不是 WebUI**
+## 1. UI 改动的默认落点：Flutter 启动器
 
-本项目说「UI / 界面 / 设置项 / 加个开关 / 加个按钮 / 改个文案」，**默认指启动器 EXE**。
+本项目说「UI / 界面 / 设置项 / 加个开关 / 加个按钮 / 改个文案」，**默认指 `launcher_flutter/` 中的 Flutter 启动器**，Windows 入口仍叫 `WhaleLauncher.exe`。
 
-- 默认改 `launcher_flutter/lib/`（Flutter Windows 启动器）。页面在 `ui/pages/`，公共控件在 `ui/widgets/`。`launcher/` 下的 WPF 源码只保留作历史行为参考。
-- 内核**不再提供网页界面**（4.0.2 删除了 `web/` 与 `src/http/static.js`；浏览器打开 `127.0.0.1:8787` 只会拿到 404 JSON）。
-  启动器与桥接只走 HTTP API（`/api/*`），这些接口一个都不能删。
-- 不要顺手往仓库里加 `web/` 或静态文件服务；确实要恢复网页界面，等任务书明确写。
-- 安全闸（CSRF / Origin / 远程 token）与 `web/` 是两回事：网页没了，这些闸更要留着。
+- 页面在 `launcher_flutter/lib/ui/`，状态与操作编排在 `lib/app/`，进程和平台能力在 `lib/platform/`。
+- `launcher/` 的 WPF 源码只保留作历史视觉与行为参考，停止功能维护；不要把新功能默认写到 WPF。
+- 内核不提供网页界面，`GET /` 返回 404 JSON；启动器与桥接使用的 `/api/*` 及 CSRF / Origin / 远程 token 安全校验必须保留。
+- 手机远程控制台在 `tools/remote-console/`，使用独立回环端口。调整手机设置时核对桌面入口与共用配置接口，不要在内核恢复静态网页服务。
 
-### 启动器验证与交付
+### 启动器验证与构建
 
-- 进入 `launcher_flutter/`，使用与 `.github/workflows/installer.yml` 一致的 Flutter SDK，执行 `flutter pub get`、`flutter analyze --no-pub` 和 `flutter test --no-pub`。账号、保存、更新等交互要用 Flutter 回归测试覆盖。
-- 需要 Windows 产物时，在仓库根目录执行 `pwsh -File launcher_flutter/scripts/build-windows.ps1 -Version <package.json 中的版本号>`。交付整个 Release 目录，保留同级 DLL 和 `launcher_runtime/`，配置与记忆在用户的 `data/`。
-- 发布资产由 `installer.yml` 构建。缺少桌面构建工具时说明尚未生成新版程序。运行旧 WPF 测试只能验证历史兼容行为。
-- 详细打包 / 签名流程见 `CONTRIBUTING.md` 第四节和 `docs/打包与签名.md`。
+在 `launcher_flutter/` 运行 `flutter analyze`、`flutter test`；Windows 发布构建从仓库根目录运行：
+
+```powershell
+$launcherVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launcherVersion
+```
+
+- Flutter SDK 放入 PATH，或给脚本传 `-Flutter <flutter.bat 的路径>`；Windows 编译还需要 Visual Studio C++ 桌面构建工具、Windows SDK 和可在 PATH 找到的 `nuget.exe`。
+- 产物位于 `launcher_flutter/build/windows/x64/runner/Release/`。运行时需要完整目录中的 DLL 和 `launcher_runtime/`，不能只复制 EXE；用户数据保留在 `data/`。
+- 未实际构建时明确写「启动器待构建」，未做客户端安装自测时明确说明范围，不把源码检查写成客户端验证通过。
+- 安装包由 `.github/workflows/installer.yml` 构建，内置 Node、Python 和 Flutter 运行库；不再安装 .NET 桌面运行时。现有 WPF 回归仍由 `tests.yml` 保留。
+- 详细步骤见 `CONTRIBUTING.md` 第五节、`launcher_flutter/README.md` 和 `docs/打包与签名.md`。
 
 ## 2. 代码与测试
 
@@ -41,7 +48,7 @@
 - 每轮修改开始及交付前，先核对 GitHub 最新 main 和待合并 PR，避免覆盖其他协作者更新；本地未提交修改先保留并比较，不直接覆盖。
 - 不直接 push `main`：改分支 → PR → CI 绿了再合并。
 - 提交信息按 `CONTRIBUTING.md` 第三节（新增 / 改进 / 修复 / 其他 四段），不再另设规范副本。
-- 用户可见行为变了，`docs/CHANGELOG.md` 补一段，版本规则见第 5 节。
+- 用户可见行为变了，在 `docs/CHANGELOG.md` 补一段，版本规则见第 5 节。
 
 ## 5. 版本与 CHANGELOG
 
@@ -56,6 +63,10 @@
 - **新改动进下一个补丁版本**：已发布版本是 `4.0.8`，新的修复 / 改进就写进 `4.0.9`；
   已发布 `4.0.9` 就写进 `4.0.10`。同时把 `package.json` 的 `version` 改成同一个版本，
   保证 `release-check` 的「package.json 版本 = CHANGELOG 最新条目」通过。
+- **Windows/内核主线只维护一份更新记录**：`docs/CHANGELOG.md` 按版本倒序收录全部 Windows 主线版本，
+  包括 Flutter 的 `4.4` 和表情包的 `4.5`；不要把 Windows 主线拆成多个版本文件。
+  Linux 使用 `docs/linux/CHANGELOG.md`，Docker 使用 `docs/docker/CHANGELOG.md`，
+  两者各自维护独立版本，不随根目录 `package.json` 递增，也不混入 4.x 主线更新记录。
 - **版本号规范**：
   - 第二位（次版本）只在**增加新功能**时升：`4.0` → `4.1`；没有新功能不许升次版本。
   - 修复与改进只升第三位（补丁）：`4.0.8` → `4.0.9`。
@@ -83,7 +94,7 @@
 
 - 必须保留：`README.md`、`LICENSE`、`CONTRIBUTING.md`、`.gitignore`、`.gitattributes`、`.github/`、`WhaleLauncher.exe`。
 - 兼容性例外，不要移动：`AGENTS.md`（agent 规则入口）、`package.json`（Node/npm 与启动器读版本）、`server.js`（内核入口，老快捷方式也靠它识别安装目录）、`release-manifest.json`（已发布启动器固定从根目录拉更新清单）。
-- 其余文档放 `docs/`（`CHANGELOG.md`、`BUGS.md`、`NOTICE.md`、`PRIVACY.md`、`README.zh-CN.md`），配置模板放 `config/config.example.json`，Python 依赖放 `bridge/requirements.txt`。
+- 其余文档放 `docs/`（`CHANGELOG.md`、`BUGS.md`、`NOTICE.md`、`PRIVACY.md`、`README.en.md` 以及 `linux/`、`docker/` 等独立版本目录），配置模板放 `config/config.example.json`，Python 依赖放 `bridge/requirements.txt`。
 - 新增文件先想清楚归属目录，不要再往根目录丢新的 `.md` / `.json` / `.txt` / `.js`。
 
 ## 7. Release 更新报告与用户摘要

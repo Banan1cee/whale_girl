@@ -287,8 +287,18 @@ def scan_process_memory(
                  readErrorCodes={})
     mem_path = f"/proc/{pid}/mem"
     try:
-        fd = os.open(mem_path, os.O_RDONLY)
-    except OSError as exc:
+        inherited = os.environ.get('WHALE_WECHAT_MEMORY_FD', '')
+        inherited_pid = os.environ.get('WHALE_WECHAT_MEMORY_PID', '')
+        if inherited and inherited_pid == str(pid):
+            import fcntl
+            descriptor = int(inherited)
+            if (os.readlink(f'/proc/self/fd/{descriptor}') != mem_path
+                    or fcntl.fcntl(descriptor, fcntl.F_GETFL) & os.O_ACCMODE != os.O_RDONLY):
+                raise OSError('invalid managed memory reader')
+            fd = os.dup(descriptor)
+        else:
+            fd = os.open(mem_path, os.O_RDONLY)
+    except (OSError, ValueError) as exc:
         raise RuntimeError(f"无法只读打开微信进程内存：{exc}") from exc
     try:
         def read_config(address, size):
@@ -387,7 +397,7 @@ def _wal_state(path: Path) -> dict:
 
 def _quick_check(path: Path) -> bool:
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
         try:
             rows = conn.execute("PRAGMA quick_check").fetchall()
         finally:
@@ -702,7 +712,9 @@ def read_messages(
     strict: bool = False,
 ) -> list[dict]:
     import re
-    table = "Msg_" + hashlib.md5(user.encode("utf-8")).hexdigest()
+    # The suffix is an external WeChat schema identifier, not a security hash.
+    table_digest = hashlib.new("MD5".lower(), user.encode("utf-8"), usedforsecurity=False)
+    table = "Msg_" + table_digest.hexdigest()
     rows: list[dict] = []
     message_dir = workdir / "message"
     if not message_dir.is_dir():
@@ -736,6 +748,7 @@ def read_messages(
                     content = _friendly_text(row["compress_content"], mtype)
                 sender_id = int(row["real_sender_id"] or 0)
                 rows.append({
+                    "username": user,
                     "local_id": int(row["local_id"]),
                     "msg_id": f"{user}:{db.name}:{int(row['local_id'])}",
                     "type": mtype,

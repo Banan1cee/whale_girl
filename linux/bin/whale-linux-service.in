@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+exec runuser -u '@USER@' -- env \
+  HOME='@DATA_HOME@' WHALE_ROOT='@ROOT@' \
+  WHALE_CONFIG_HOME='@CONFIG_HOME@' WHALE_DATA_HOME='@DATA_HOME@' \
+  XDG_RUNTIME_DIR=/run '@ROOT@/linux/bin/whale-linux' "$@"

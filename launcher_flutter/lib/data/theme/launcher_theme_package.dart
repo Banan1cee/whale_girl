@@ -32,6 +32,8 @@ class LauncherThemePackage {
     required this.dialogBorder,
     required this.dialogCorner,
     this.backgroundImage = '',
+    this.backgroundHtml = '',
+    this.backgroundScript = '',
     this.backgroundFit = 'cover',
     this.backgroundBlur = 0,
     this.backgroundOpacity = 1,
@@ -76,6 +78,8 @@ class LauncherThemePackage {
   final Color? dialogBorder;
   final int dialogCorner;
   final String backgroundImage;
+  final String backgroundHtml;
+  final String backgroundScript;
   final String backgroundFit;
   final double backgroundBlur;
   final double backgroundOpacity;
@@ -110,9 +114,11 @@ class LauncherThemePackage {
             if (dialogBorder != null) 'border': toHex(dialogBorder!),
             if (dialogCorner >= 0) 'corner': dialogCorner,
           },
-        if (backgroundImage.isNotEmpty)
+        if (backgroundImage.isNotEmpty || backgroundHtml.isNotEmpty)
           'background': <String, dynamic>{
-            'image': backgroundImage,
+            if (backgroundImage.isNotEmpty) 'image': backgroundImage,
+            if (backgroundHtml.isNotEmpty) 'html': backgroundHtml,
+            if (backgroundScript.isNotEmpty) 'script': backgroundScript,
             if (backgroundFit != 'cover') 'fit': backgroundFit,
             if (backgroundBlur > 0) 'blur': backgroundBlur,
             if ((backgroundOpacity - 1).abs() > 0.001)
@@ -252,6 +258,8 @@ class LauncherThemePackage {
     }
 
     var backgroundImage = '';
+    var backgroundHtml = '';
+    var backgroundScript = '';
     var backgroundFit = 'cover';
     var backgroundBlur = 0.0;
     var backgroundOpacity = 1.0;
@@ -262,11 +270,34 @@ class LauncherThemePackage {
       }
       _rejectUnknown(
         background,
-        const <String>{'image', 'fit', 'blur', 'opacity'},
+        const <String>{
+          'image',
+          'html',
+          'script',
+          'type',
+          'fit',
+          'blur',
+          'opacity'
+        },
         'background',
       );
-      backgroundImage =
-          _themeAssetPath(background['image'], 'background.image');
+      if (background.containsKey('image') == background.containsKey('html')) {
+        throw const LauncherThemeException('background 必须且只能指定 image 或 html。');
+      }
+      if (background.containsKey('image')) {
+        backgroundImage =
+            _themeAssetPath(background['image'], 'background.image');
+      } else {
+        backgroundHtml = _themeAssetPath(background['html'], 'background.html');
+        if (!RegExp(r'\.html?$', caseSensitive: false)
+            .hasMatch(backgroundHtml)) {
+          throw const LauncherThemeException('background.html 必须是 HTML 文件。');
+        }
+        if (background.containsKey('script')) {
+          backgroundScript =
+              _themeAssetPath(background['script'], 'background.script');
+        }
+      }
       if (background.containsKey('fit')) {
         backgroundFit = _string(background['fit'], 'background.fit');
         if (!const <String>{
@@ -305,6 +336,7 @@ class LauncherThemePackage {
       runtime = Map<String, dynamic>.unmodifiable(
         jsonDecode(jsonEncode(ui)) as Map<String, dynamic>,
       );
+      _validateChrome(runtime['chrome']);
     }
 
     final package = LauncherThemePackage(
@@ -322,6 +354,8 @@ class LauncherThemePackage {
       dialogBorder: dialogBorder,
       dialogCorner: dialogCorner,
       backgroundImage: backgroundImage,
+      backgroundHtml: backgroundHtml,
+      backgroundScript: backgroundScript,
       backgroundFit: backgroundFit,
       backgroundBlur: backgroundBlur,
       backgroundOpacity: backgroundOpacity,
@@ -334,6 +368,301 @@ class LauncherThemePackage {
     return package;
   }
 
+  static void _validateChrome(Object? raw) {
+    if (raw == null) return;
+    if (raw is! Map<String, dynamic>) {
+      throw const LauncherThemeException('ui.chrome 必须是对象。');
+    }
+    _rejectUnknown(
+        raw,
+        const <String>{'navigation', 'topBar', 'typography', 'controls'},
+        'ui.chrome');
+    void object(Object? value, String path, Set<String> keys) {
+      if (value == null) return;
+      if (value is! Map<String, dynamic>) {
+        throw LauncherThemeException('$path 必须是对象。');
+      }
+      _rejectUnknown(value, keys, path);
+    }
+
+    void stringMap(Object? value, String path, Set<String> keys,
+        {required int maxLength}) {
+      if (value == null) return;
+      if (value is! Map<String, dynamic>) {
+        throw LauncherThemeException('$path 必须是对象。');
+      }
+      for (final entry in value.entries) {
+        if (!keys.contains(entry.key)) {
+          throw LauncherThemeException('$path.${entry.key} 不受支持。');
+        }
+        if (entry.value is! String ||
+            (entry.value as String).isEmpty ||
+            (entry.value as String).length > maxLength) {
+          throw LauncherThemeException(
+              '$path.${entry.key} 长度必须为 1–$maxLength。');
+        }
+      }
+    }
+
+    const pages = <String>{
+      'status',
+      'persona',
+      'stickers',
+      'voice',
+      'moments',
+      'reminders',
+      'bridge',
+      'diagnostics',
+      'plugins',
+      'settings'
+    };
+    const iconNames = <String>{
+      'dashboard',
+      'person',
+      'stickers',
+      'voice',
+      'moments',
+      'reminders',
+      'bridge',
+      'diagnostics',
+      'plugins',
+      'settings'
+    };
+    final nav = raw['navigation'];
+    object(nav, 'ui.chrome.navigation', const {
+      'layout',
+      'itemStyle',
+      'showLabels',
+      'width',
+      'labels',
+      'icons',
+      'groupLabels'
+    });
+    if (nav is Map<String, dynamic>) {
+      if (nav['layout'] != null &&
+          !const {'sidebar', 'rail', 'bottom'}.contains(nav['layout'])) {
+        throw const LauncherThemeException('navigation.layout 无效。');
+      }
+      if (nav['itemStyle'] != null &&
+          !const {'pill', 'tile', 'underline'}.contains(nav['itemStyle'])) {
+        throw const LauncherThemeException('navigation.itemStyle 无效。');
+      }
+      if (nav['showLabels'] != null && nav['showLabels'] is! bool) {
+        throw const LauncherThemeException('navigation.showLabels 必须是布尔值。');
+      }
+      if (nav['width'] != null) {
+        _boundedNumber(nav['width'], 'navigation.width',
+            minimum: 56, maximum: 280);
+      }
+      stringMap(nav['labels'], 'navigation.labels', pages, maxLength: 24);
+      stringMap(nav['groupLabels'], 'navigation.groupLabels',
+          const {'workspace', 'connection', 'system'},
+          maxLength: 24);
+      final icons = nav['icons'];
+      if (icons != null) {
+        if (icons is! Map<String, dynamic>) {
+          throw const LauncherThemeException('navigation.icons 必须是对象。');
+        }
+        for (final entry in icons.entries) {
+          if (!pages.contains(entry.key) || !iconNames.contains(entry.value)) {
+            throw LauncherThemeException('navigation.icons.${entry.key} 无效。');
+          }
+        }
+      }
+    }
+    const actions = <String>{
+      'announcement',
+      'theme',
+      'settings',
+      'restart',
+      'power'
+    };
+    final top = raw['topBar'];
+    object(top, 'ui.chrome.topBar', const {
+      'style',
+      'height',
+      'brandTitle',
+      'brandIcon',
+      'showVersion',
+      'showStatus',
+      'actions'
+    });
+    if (top is Map<String, dynamic>) {
+      if (top['style'] != null &&
+          !const {'solid', 'transparent', 'floating'}.contains(top['style'])) {
+        throw const LauncherThemeException('topBar.style 无效。');
+      }
+      if (top['height'] != null) {
+        _boundedNumber(top['height'], 'topBar.height',
+            minimum: 40, maximum: 100);
+      }
+      if (top['brandTitle'] != null &&
+          (top['brandTitle'] is! String ||
+              (top['brandTitle'] as String).length > 30)) {
+        throw const LauncherThemeException(
+            'topBar.brandTitle 必须是不超过 30 字符的文本。');
+      }
+      if (top['brandIcon'] != null &&
+          !const {'wave', 'water', 'star', 'heart', 'sparkle', 'leaf', 'whale'}
+              .contains(top['brandIcon'])) {
+        throw const LauncherThemeException('topBar.brandIcon 无效。');
+      }
+      for (final key in const ['showVersion', 'showStatus']) {
+        if (top[key] != null && top[key] is! bool) {
+          throw LauncherThemeException('topBar.$key 必须是布尔值。');
+        }
+      }
+      if (top['actions'] != null) {
+        final list = top['actions'];
+        if (list is! List ||
+            list.any((value) => value is! String || !actions.contains(value)) ||
+            list.toSet().length != list.length) {
+          throw const LauncherThemeException('topBar.actions 必须是无重复的支持操作列表。');
+        }
+      }
+    }
+    final typography = raw['typography'];
+    if (typography != null) {
+      if (typography is! Map<String, dynamic>) {
+        throw const LauncherThemeException('typography 必须是对象。');
+      }
+      _rejectUnknown(
+          typography,
+          const {
+            'navigation',
+            'title',
+            'body',
+            'control',
+            'input',
+            'caption',
+            'label',
+            'value',
+            'dialog',
+            'code',
+            'table',
+            'menu',
+            'tooltip',
+            'brand',
+            'navigationGroup',
+            'icon'
+          },
+          'typography');
+      for (final entry in typography.entries) {
+        object(entry.value, 'typography.${entry.key}',
+            const {'size', 'weight', 'lineHeight', 'letterSpacing'});
+        final role = entry.value as Map<String, dynamic>;
+        if (role['size'] != null) {
+          _boundedNumber(role['size'], 'typography.${entry.key}.size',
+              minimum: 9, maximum: 40);
+        }
+        if (role['weight'] != null) {
+          final weight =
+              _integer(role['weight'], 'typography.${entry.key}.weight');
+          if (weight < 100 || weight > 900 || weight % 100 != 0) {
+            throw LauncherThemeException(
+                'typography.${entry.key}.weight 必须是 100–900 的百位整数。');
+          }
+        }
+        if (role['lineHeight'] != null) {
+          _boundedNumber(
+              role['lineHeight'], 'typography.${entry.key}.lineHeight',
+              minimum: 0.8, maximum: 2.2);
+        }
+        if (role['letterSpacing'] != null) {
+          _boundedNumber(
+              role['letterSpacing'], 'typography.${entry.key}.letterSpacing',
+              minimum: -2, maximum: 8);
+        }
+      }
+    }
+    final controls = raw['controls'];
+    object(controls, 'ui.chrome.controls', const {
+      'button',
+      'input',
+      'checkbox',
+      'dropdown',
+      'slider',
+      'chip',
+      'switch',
+      'progress'
+    });
+    if (controls is Map<String, dynamic>) {
+      for (final name in const ['button', 'input']) {
+        final item = controls[name];
+        object(item, 'controls.$name', const {'style', 'radius', 'height'});
+        if (item is Map<String, dynamic>) {
+          final styles = name == 'button'
+              ? const {'filled', 'outline', 'ghost', 'text'}
+              : const {'filled', 'outline', 'underline'};
+          if (item['style'] != null && !styles.contains(item['style'])) {
+            throw LauncherThemeException('controls.$name.style 无效。');
+          }
+          if (item['radius'] != null) {
+            _boundedNumber(item['radius'], 'controls.$name.radius',
+                minimum: 0, maximum: 28);
+          }
+          if (item['height'] != null) {
+            _boundedNumber(item['height'], 'controls.$name.height',
+                minimum: 28, maximum: 72);
+          }
+        }
+      }
+      final specs = <String, Map<String, List<num>>>{
+        'checkbox': {
+          'size': [12, 28],
+          'radius': [0, 12],
+          'gap': [2, 20]
+        },
+        'dropdown': {
+          'height': [28, 72],
+          'radius': [0, 28],
+          'padding': [4, 24]
+        },
+        'slider': {
+          'trackHeight': [2, 12],
+          'thumbRadius': [6, 18]
+        },
+        'chip': {
+          'height': [24, 48],
+          'radius': [0, 24]
+        },
+        'switch': {
+          'padding': [0, 16]
+        },
+        'progress': {
+          'thickness': [1, 12],
+          'radius': [0, 12]
+        },
+      };
+      final switchControl = controls['switch'];
+      object(switchControl, 'controls.switch', const {'padding', 'tapTarget'});
+      if (switchControl is Map<String, dynamic> &&
+          switchControl['tapTarget'] != null &&
+          !const {'shrink', 'padded'}.contains(switchControl['tapTarget'])) {
+        throw const LauncherThemeException('controls.switch.tapTarget 无效。');
+      }
+      for (final entry in specs.entries) {
+        final item = controls[entry.key];
+        object(
+            item,
+            'controls.${entry.key}',
+            entry.key == 'switch'
+                ? const {'padding', 'tapTarget'}
+                : entry.value.keys.toSet());
+        if (item is Map<String, dynamic>) {
+          for (final field in entry.value.entries) {
+            if (item[field.key] != null) {
+              _boundedNumber(
+                  item[field.key], 'controls.${entry.key}.${field.key}',
+                  minimum: field.value[0].toDouble(),
+                  maximum: field.value[1].toDouble());
+            }
+          }
+        }
+      }
+    }
+  }
+
   bool get isEmpty =>
       colors.isEmpty &&
       fontFamily.isEmpty &&
@@ -344,6 +673,7 @@ class LauncherThemePackage {
       (fontScale - 1).abs() < 0.001 &&
       (spacing - 1).abs() < 0.001 &&
       backgroundImage.isEmpty &&
+      backgroundHtml.isEmpty &&
       runtime.isEmpty;
 
   void validateContrast() {
@@ -387,7 +717,7 @@ class LauncherThemePackage {
         'dialog=${toHexOrEmpty(dialogSurface)}',
         'dialogBorder=${toHexOrEmpty(dialogBorder)}',
         'dialogCorner=$dialogCorner',
-        'background=$backgroundImage',
+        'background=$backgroundImage|$backgroundHtml|$backgroundScript',
         'backgroundFit=$backgroundFit',
         'backgroundBlur=$backgroundBlur',
         'backgroundOpacity=$backgroundOpacity',
@@ -550,6 +880,47 @@ class LauncherChromeTokens {
     this.dialogCornerBase = LauncherTokens.radiusDialog,
     this.dialogSurface,
     this.dialogBorder,
+    this.navigationLayout = 'sidebar',
+    this.navigationStyle = 'pill',
+    this.navigationLabels = true,
+    this.navigationWidth = LauncherTokens.sidebarWidth,
+    this.navigationItemLabels = const <String, String>{},
+    this.navigationItemIcons = const <String, String>{},
+    this.navigationGroupLabels = const <String, String>{},
+    this.topBarStyle = 'solid',
+    this.topBarHeight = LauncherTokens.topBarHeight,
+    this.topBarBrandTitle = '鲸鲸',
+    this.topBarBrandIcon = 'wave',
+    this.topBarShowVersion = true,
+    this.topBarShowStatus = true,
+    this.topBarActions = const <String>[
+      'announcement',
+      'theme',
+      'settings',
+      'restart',
+      'power'
+    ],
+    this.buttonStyle = 'filled',
+    this.buttonHeight = 31,
+    this.buttonRadius = LauncherTokens.radiusButton,
+    this.inputStyle = 'filled',
+    this.inputHeight = 40,
+    this.inputRadius = LauncherTokens.radiusField,
+    this.checkboxSize = 16,
+    this.checkboxRadius = 4,
+    this.checkboxGap = 7,
+    this.dropdownHeight = 32,
+    this.dropdownRadius = LauncherTokens.radiusField,
+    this.dropdownPadding = 11,
+    this.sliderTrackHeight = 4,
+    this.sliderThumbRadius = 10,
+    this.chipHeight = 30,
+    this.chipRadius = LauncherTokens.radiusChip,
+    this.switchPadding = -1,
+    this.switchTapTarget = 'padded',
+    this.progressThickness = 4,
+    this.progressRadius = 0,
+    this.typography = const <String, Map<String, double>>{},
   });
 
   final String fontFamily;
@@ -559,6 +930,47 @@ class LauncherChromeTokens {
   final double dialogCornerBase;
   final Color? dialogSurface;
   final Color? dialogBorder;
+  final String navigationLayout,
+      navigationStyle,
+      topBarStyle,
+      topBarBrandTitle,
+      topBarBrandIcon,
+      buttonStyle,
+      inputStyle;
+  final bool navigationLabels, topBarShowVersion, topBarShowStatus;
+  final double navigationWidth,
+      topBarHeight,
+      buttonHeight,
+      buttonRadius,
+      inputHeight,
+      inputRadius,
+      checkboxSize,
+      checkboxRadius,
+      checkboxGap,
+      dropdownHeight,
+      dropdownRadius,
+      dropdownPadding,
+      sliderTrackHeight,
+      sliderThumbRadius,
+      chipHeight,
+      chipRadius,
+      switchPadding,
+      progressThickness,
+      progressRadius;
+  final String switchTapTarget;
+  final Map<String, String> navigationItemLabels,
+      navigationItemIcons,
+      navigationGroupLabels;
+  final List<String> topBarActions;
+  final Map<String, Map<String, double>> typography;
+
+  double font(String role, double fallback, String property) =>
+      typography[role]?[property] ?? fallback;
+
+  FontWeight fontWeight(String role, int fallback) {
+    final weight = font(role, fallback.toDouble(), 'weight').round();
+    return FontWeight.values[((weight ~/ 100) - 1).clamp(0, 8)];
+  }
 
   factory LauncherChromeTokens.fromPackage(LauncherThemePackage package) {
     return LauncherChromeTokens(
@@ -575,7 +987,131 @@ class LauncherChromeTokens {
               : LauncherTokens.radiusDialog,
       dialogSurface: package.dialogSurface,
       dialogBorder: package.dialogBorder,
+      navigationLayout: _chrome(package, 'navigation', 'layout', 'sidebar'),
+      navigationStyle: _chrome(package, 'navigation', 'itemStyle', 'pill'),
+      navigationLabels: _chromeBool(package, 'navigation', 'showLabels', true),
+      navigationWidth: _chromeNum(
+          package, 'navigation', 'width', LauncherTokens.sidebarWidth),
+      navigationItemLabels: _chromeStringMap(package, 'navigation', 'labels'),
+      navigationItemIcons: _chromeStringMap(package, 'navigation', 'icons'),
+      navigationGroupLabels:
+          _chromeStringMap(package, 'navigation', 'groupLabels'),
+      topBarStyle: _chrome(package, 'topBar', 'style', 'solid'),
+      topBarHeight:
+          _chromeNum(package, 'topBar', 'height', LauncherTokens.topBarHeight),
+      topBarBrandTitle: _chrome(package, 'topBar', 'brandTitle', '鲸鲸'),
+      topBarBrandIcon: _chrome(package, 'topBar', 'brandIcon', 'wave'),
+      topBarShowVersion: _chromeBool(package, 'topBar', 'showVersion', true),
+      topBarShowStatus: _chromeBool(package, 'topBar', 'showStatus', true),
+      topBarActions: _chromeList(package, 'topBar', 'actions') ??
+          const <String>[
+            'announcement',
+            'theme',
+            'settings',
+            'restart',
+            'power'
+          ],
+      buttonStyle: _chrome(package, 'button', 'style', 'filled'),
+      buttonHeight: _chromeNum(package, 'button', 'height', 31),
+      buttonRadius:
+          _chromeNum(package, 'button', 'radius', LauncherTokens.radiusButton),
+      inputStyle: _chrome(package, 'input', 'style', 'filled'),
+      inputHeight: _chromeNum(package, 'input', 'height', 40),
+      inputRadius:
+          _chromeNum(package, 'input', 'radius', LauncherTokens.radiusField),
+      checkboxSize: _controlNum(package, 'checkbox', 'size', 16),
+      checkboxRadius: _controlNum(package, 'checkbox', 'radius', 4),
+      checkboxGap: _controlNum(package, 'checkbox', 'gap', 7),
+      dropdownHeight: _controlNum(package, 'dropdown', 'height', 32),
+      dropdownRadius: _controlNum(
+          package, 'dropdown', 'radius', LauncherTokens.radiusField),
+      dropdownPadding: _controlNum(package, 'dropdown', 'padding', 11),
+      sliderTrackHeight: _controlNum(package, 'slider', 'trackHeight', 4),
+      sliderThumbRadius: _controlNum(package, 'slider', 'thumbRadius', 10),
+      chipHeight: _controlNum(package, 'chip', 'height', 30),
+      chipRadius:
+          _controlNum(package, 'chip', 'radius', LauncherTokens.radiusChip),
+      switchPadding: _controlNum(package, 'switch', 'padding', -1),
+      switchTapTarget: _controlString(package, 'switch', 'tapTarget', 'padded'),
+      progressThickness: _controlNum(package, 'progress', 'thickness', 4),
+      progressRadius: _controlNum(package, 'progress', 'radius', 0),
+      typography: _typography(package),
     );
+  }
+
+  static Map<String, dynamic> _chromeMap(
+      LauncherThemePackage package, String group) {
+    final chrome = package.runtime['chrome'];
+    if (chrome is! Map) return const {};
+    final value = chrome[group];
+    return value is Map<String, dynamic> ? value : const {};
+  }
+
+  static Map<String, dynamic> _controlMap(
+      LauncherThemePackage package, String name) {
+    final controls = _chromeMap(package, 'controls');
+    final value = controls[name];
+    return value is Map<String, dynamic> ? value : const {};
+  }
+
+  static Map<String, dynamic> _groupMap(
+          LauncherThemePackage package, String group) =>
+      group == 'button' || group == 'input'
+          ? _controlMap(package, group)
+          : _chromeMap(package, group);
+
+  static String _chrome(
+          LauncherThemePackage p, String group, String key, String fallback) =>
+      '${_groupMap(p, group)[key] ?? fallback}';
+  static bool _chromeBool(
+          LauncherThemePackage p, String group, String key, bool fallback) =>
+      _groupMap(p, group)[key] is bool
+          ? _groupMap(p, group)[key] as bool
+          : fallback;
+  static double _chromeNum(
+          LauncherThemePackage p, String group, String key, double fallback) =>
+      _groupMap(p, group)[key] is num
+          ? (_groupMap(p, group)[key] as num).toDouble()
+          : fallback;
+  static String _controlString(
+      LauncherThemePackage package, String name, String key, String fallback) {
+    final value = _controlMap(package, name)[key];
+    return value is String ? value : fallback;
+  }
+
+  static double _controlNum(
+          LauncherThemePackage p, String name, String key, double fallback) =>
+      _controlMap(p, name)[key] is num
+          ? (_controlMap(p, name)[key] as num).toDouble()
+          : fallback;
+  static Map<String, String> _chromeStringMap(
+      LauncherThemePackage p, String group, String key) {
+    final source = _chromeMap(p, group)[key];
+    if (source is! Map) return const <String, String>{};
+    return Map<String, String>.unmodifiable({
+      for (final entry in source.entries)
+        if (entry.value is String) entry.key: entry.value as String,
+    });
+  }
+
+  static List<String>? _chromeList(
+      LauncherThemePackage p, String group, String key) {
+    final source = _chromeMap(p, group)[key];
+    if (source is! List) return null;
+    return List<String>.unmodifiable(source.cast<String>());
+  }
+
+  static Map<String, Map<String, double>> _typography(LauncherThemePackage p) {
+    final source = _chromeMap(p, 'typography');
+    return Map<String, Map<String, double>>.unmodifiable({
+      for (final entry in source.entries)
+        if (entry.value is Map)
+          entry.key: Map<String, double>.unmodifiable({
+            for (final field in (entry.value as Map).entries)
+              if (field.value is num)
+                field.key.toString(): (field.value as num).toDouble()
+          })
+    });
   }
 
   double radius(double fallback) {
@@ -592,7 +1128,11 @@ class LauncherChromeTokens {
     if (Platform.isWindows) {
       return requested.isEmpty ? 'Microsoft YaHei UI' : requested;
     }
-    return 'Noto Sans CJK SC';
+    return switch (requested) {
+      'Microsoft YaHei UI' => 'Noto Sans CJK SC',
+      'Microsoft YaHei' => 'Noto Sans CJK SC',
+      _ => requested,
+    };
   }
 }
 

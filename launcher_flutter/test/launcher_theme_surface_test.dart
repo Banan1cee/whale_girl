@@ -9,6 +9,34 @@ import 'package:whale_launcher/ui/widgets/launcher_theme_surface.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test('wildcard theme surface targets every launcher page', () {
+    final theme = LauncherExecutableTheme.parse(
+      package: LauncherThemePackage.parse(
+        utf8.encode(jsonEncode(<String, dynamic>{
+          'schema': 1,
+          'id': 'all-pages-theme',
+          'name': 'All pages',
+          'colors': <String, dynamic>{'accent': '#86ADFF'},
+          'ui': <String, dynamic>{
+            'surfaces': <Object>[
+              <String, dynamic>{
+                'pages': <String>['*'],
+                'engine': 'widget',
+                'entry': 'ui/all.json',
+              },
+            ],
+          },
+        })),
+        allowExecutable: true,
+      ),
+      installDirectory: 'test/fixtures',
+      archiveFiles: const <String>{'ui/all.json'},
+    );
+    expect(LauncherExecutableTheme.pageNames, hasLength(10));
+    for (final page in LauncherExecutableTheme.pageNames) {
+      expect(theme.surfaceFor(page), isNotNull, reason: 'missing page $page');
+    }
+  });
   test('executable theme rejects duplicate pages and missing script files', () {
     LauncherThemePackage parse(List<Object> surfaces) =>
         LauncherThemePackage.parse(

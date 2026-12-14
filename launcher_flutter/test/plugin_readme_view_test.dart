@@ -27,15 +27,20 @@ void main() {
   final entry = PluginCatalogEntry(
     manifest: PluginManifest.parse({
       'format': 'whale-plugin/1',
-      'level': 0,
+      'level': 1,
       'id': 'readme-test',
       'name': 'Readme',
       'author': 'Tester',
       'version': '1.0.0',
       'minAppVersion': '4.3.0',
-      'entry': 'theme.json',
-      'runtime': 'theme-data',
-      'provides': <String, Object?>{},
+      'entry': 'plugin.wasm',
+      'runtime': 'wasm-restricted',
+      'provides': <String, Object?>{
+        'tool.run@1': <String, Object?>{
+          'mode': 'tool',
+          'scope': 'manual',
+        },
+      },
       'calls': <String>[],
     }),
     manifestSha256: '',

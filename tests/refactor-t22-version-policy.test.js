@@ -27,38 +27,17 @@ test('bump arithmetic preserves legacy ordinary style and gives hotfix an explic
     ['4.1.3.2', 'patch', '4.1.4'], ['4.1.3', 'major', '5.0.0']]) assert.equal(bumpVersion(v, level), expected);
   assert.throws(() => bumpVersion('4.1.3', 'unknown'));
 });
-test('the WPF fallback workflow uses the shared values and fails mismatched actual properties', () => {
-  for (const file of ['.github/workflows/build.yml']) {
-    const text = fs.readFileSync(path.join(root, file), 'utf8');
-    assert.match(text, /scripts\/platform-version\.js/);
-    assert.match(text, /"-p:Version=\$\(\$meta\.version\)"/);
-    assert.match(text, /"-p:FileVersion=\$\(\$meta\.fileVersion\)"/);
-    assert.match(text, /FileVersion.*-ne.*\$meta\.fileVersion/);
-    assert.match(text, /ProductVersion.*-ne.*\$meta\.productVersion/);
-    assert.doesNotMatch(text, /-p:FileVersion=\$env:version\.0/);
-  }
-});
-test('actual PowerShell-to-native argv renders WPF metadata fields as four exact property arguments', () => {
-  const { spawnSync } = require('node:child_process');
-  const currentVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
-  const expectedFileVersion = [...currentVersion.split('.'), '0', '0'].slice(0, 4).join('.');
-  const meta = require('../scripts/platform-version').resolvePlatform('windows');
-  assert.deepEqual([meta.version, meta.fileVersion, meta.productVersion], [currentVersion, expectedFileVersion, currentVersion]);
-  const q = (text) => "'" + text.replace(/'/g, "''") + "'";
-  for (const file of ['.github/workflows/build.yml']) {
-    const text = fs.readFileSync(path.join(root, file), 'utf8');
-    const args = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^"?-p:(Version|FileVersion|AssemblyVersion|ProductVersion)=/.test(line)).map((line) => line.replace(/\s*`$/, ''));
-    assert.equal(args.length, 4);
-    const script = `$meta=${q(JSON.stringify(meta))}|ConvertFrom-Json\n& ${q(process.execPath)} -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- ${args.join(' ')}\n`;
-    const result = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout.trim()), [
-      '-p:Version=' + currentVersion,
-      '-p:FileVersion=' + expectedFileVersion,
-      '-p:AssemblyVersion=' + expectedFileVersion,
-      '-p:ProductVersion=' + currentVersion,
-    ]);
-  }
+test('Windows build workflow uses the shared Flutter release toolchain instead of WPF publishing', () => {
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/build.yml'), 'utf8');
+  assert.match(workflow, /scripts\/platform-version\.js/);
+  assert.match(workflow, /"version=\$\(\$meta\.version\)"/);
+  assert.match(workflow, /FLUTTER_VERSION/);
+  assert.match(workflow, /setup-windows-ci\.ps1 -Version \$env:FLUTTER_VERSION/);
+  assert.match(workflow, /build-windows\.ps1[\s\S]{0,200}-Version \$env:version[\s\S]{0,100}-Flutter \$env:FLUTTER_BIN/);
+  assert.doesNotMatch(workflow, /actions\/setup-dotnet@v4/);
+  assert.doesNotMatch(workflow, /dotnet publish/);
+  assert.doesNotMatch(workflow, /launcher[\\/]WhaleLauncher\.csproj/);
+  assert.doesNotMatch(workflow, /-p:(?:Version|FileVersion|AssemblyVersion|ProductVersion)=/);
 });
 test('bump CLI arithmetic and writes are exercised only through in-memory filesystem mocks', () => {
   const vm = require('node:vm');

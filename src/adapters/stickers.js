@@ -7,7 +7,14 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const features = require('../infra/features');
 const probe = require('../infra/probe');
-const EMOTIONS = Object.freeze({ cute: '傲娇', angry: '炸毛', happy: '开心' });
+const { resolveRuntimePaths } = require('../infra/platform');
+const EMOTIONS = Object.freeze({
+  cute: '傲娇',
+  angry: '炸毛',
+  happy: '开心',
+  dafeiyu: '大肥鱼',
+  huafalin: '华法林',
+});
 // 探针用 logger：由 stickerService/app 注入；子进程（stickerLibraryLocal）不注入 → 完全静默，
 // 免得往被当作 JSON 解析的 stdout 里掺东西。
 let probeLogger = null;
@@ -15,13 +22,19 @@ function setProbeLogger(logger) { probeLogger = logger || null; }
 const GENERIC = '通用';
 // Legacy keys remain accepted by the API, but are never exposed as extra cards.
 // 旧的「其他」及其别名统一并到内置的「开心」：不再有单独的其他分类。
-const ALIASES = Object.freeze({ cute: 'cute', angry: 'angry', happy: 'happy',
-  other: 'happy', meh: 'happy', bored: 'happy' });
+const ALIASES = Object.freeze({
+  ...Object.fromEntries(Object.keys(EMOTIONS).map((key) => [key, key])),
+  other: 'happy',
+  meh: 'happy',
+  bored: 'happy',
+});
 const FOLDERS = Object.freeze({
   cute: ['傲娇', 'cute', '撒娇'],
   angry: ['炸毛', 'angry'],
   // 「开心」是硬编码内置分类；旧版本的 其他/通用 等目录里的图也归到这一类，不丢图
   happy: ['开心', 'happy', '通用', '其他', 'other', '嫌弃', 'meh', '敷衍', 'bored'],
+  dafeiyu: ['大肥鱼'],
+  huafalin: ['华法林'],
 });
 const EXTRA_PREFIX = 'x:';
 
@@ -50,11 +63,18 @@ const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;   // 单张上传上限，与启动器
 const MAX_UPLOAD_FILES = 5;
 const MAX_FILES = 5000;
 // 中文展示名 → 内部 key（模型可能直接写「傲娇」而不是 cute）
-const LABEL_TO_KEY = Object.freeze({ 傲娇: 'cute', 炸毛: 'angry', 开心: 'happy', 其他: 'happy' });
+const LABEL_TO_KEY = Object.freeze({
+  傲娇: 'cute',
+  炸毛: 'angry',
+  开心: 'happy',
+  大肥鱼: 'dafeiyu',
+  华法林: 'huafalin',
+  其他: 'happy',
+});
 function fail(message, statusCode = 400) { return Object.assign(new Error(message), { statusCode }); }
 function hasEmotion(value) { return Boolean(normalizeEmotion(value)); }
 
-/** 这个分类真的存在吗（内置三类恒存在；自定义分类要查配置） */
+/** 这个分类真的存在吗（内置分类恒存在；自定义分类要查配置） */
 function hasCategory(config, emotion) {
   const key = normalizeEmotion(emotion);
   if (!key) return false;
@@ -65,7 +85,14 @@ function hasCategory(config, emotion) {
 
 
 function stickerDir(config, root) {
-  return path.resolve(root || process.cwd(), String(config?.sticker?.dir || 'data/stickers'));
+  const base = root || config?.root || process.cwd();
+  const directory = String(config?.sticker?.dir || 'data/stickers');
+  const parts = directory.replace(/\\/g, '/').split('/');
+  if (parts[0] === 'data' && parts.length > 1 && !parts.some(part => part === '..')) {
+    const dataDir = config?.paths?.dataDir || resolveRuntimePaths(base, config?.env).dataDir;
+    return path.resolve(dataDir, ...parts.slice(1));
+  }
+  return path.resolve(base, directory);
 }
 function isInside(root, file) {
   const rel = path.relative(root, file);
@@ -618,7 +645,7 @@ function readExtraCategories(config, root) {
     if (!Array.isArray(raw)) return [];
     return raw
       .map((c) => ({ label: cleanCategoryLabel(c && c.label), chance: Number(c && c.chance) }))
-      .filter((c) => c.label)
+      .filter((c) => c.label && !Object.values(EMOTIONS).includes(c.label))
       .map((c) => ({ label: c.label, chance: Number.isFinite(c.chance) ? Math.max(0, Math.min(1, c.chance)) : 0.25 }));
   } catch {
     return [];
@@ -628,7 +655,7 @@ function readExtraCategories(config, root) {
 function writeExtraCategories(config, root, list) {
   const clean = (Array.isArray(list) ? list : [])
     .map((c) => ({ label: cleanCategoryLabel(c && c.label), chance: Number(c && c.chance) }))
-    .filter((c) => c.label)
+    .filter((c) => c.label && !Object.values(EMOTIONS).includes(c.label))
     .map((c) => ({ label: c.label, chance: Number.isFinite(c.chance) ? Math.max(0, Math.min(1, c.chance)) : 0.25 }));
   const file = categoryFile(config, root);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -666,7 +693,7 @@ function writeIgnored(config, root, labels) {
  *
  * 规则（和交接文档一致）：
  *   - 只看一级子目录，不递归；
- *   - 排除内置三类和所有旧别名（通用/其他/撒娇/cute/happy/嫌弃/meh/敷衍/bored…）；
+ *   - 排除内置分类和所有旧别名（通用/其他/撒娇/cute/happy/嫌弃/meh/敷衍/bored…）；
  *   - 目录要过 safeScanDir（拒链接 / 目录联接 / 非目录）；
  *   - 空目录也登记（建了文件夹就该在页签里出现），但 0 张的分类不会进提示词；
  *   - 名字走 cleanCategoryLabel（去非法字符、截 20 字），和已登记的重名按「已存在」处理。
@@ -681,7 +708,7 @@ function discoverCategories(config, root) {
   const found = [];
   for (const ent of entries) {
     if (!ent.isDirectory() || ent.isSymbolicLink()) continue;
-    if (reserved.has(ent.name)) continue;
+    if (ent.name.startsWith('.') || reserved.has(ent.name)) continue;
     const label = cleanCategoryLabel(ent.name);
     if (!label || reserved.has(label) || ignored.has(label) || found.includes(label)) continue;
     const full = path.join(dir, ent.name);
@@ -768,7 +795,7 @@ function categoryFromName(config, value) {
 }
 
 /**
- * 内置同义词表：模型爱写「可爱」「生气」这种口语，映射回内置三类。
+ * 内置同义词表：模型爱写「可爱」「生气」这种口语，映射回情绪分类。
  * 只在精确匹配和子串都没命中时才用 —— 用户自己建了个「生气」分类时，
  * 「生气」要归到用户的分类，不能被内置的 angry 抢走。
  */
@@ -780,7 +807,7 @@ const SYNONYMS = Object.freeze({
 
 /**
  * 模型写的分类名 → 真实存在的分类 key（cute / angry / happy / x:标签）。
- * 候选集每次现读（内置三类 + data/sticker-categories.json 里的自定义分类），
+ * 候选集每次现读（内置分类 + data/sticker-categories.json 里的自定义分类），
  * 所以用户刚加的分类不用重启就能认出来。认不出返回 ''。
  *
  * 判断顺序：候选为空 → 精确（label / key / ALIASES 旧名）→ 子串 → 内置同义词 → ''。
@@ -814,7 +841,7 @@ function resolveCategory(config, value) {
   return '';
 }
 
-/** 给提示词用：可用分类 + 各自张数（内置三类在前，自定义分类在后） */
+/** 给提示词用：可用分类 + 各自张数（内置分类在前，自定义分类在后） */
 function promptCategories(config, root) {
   const dir = stickerDir(config, root);
   const out = Object.keys(EMOTIONS).map((key) => ({
@@ -899,19 +926,6 @@ function moodCategory(config, value) {
     if (re.test(text) && isUsableCategory(config, key)) return key;
   }
   return defaultCategory(config);
-}
-
-/** 内置分类的文件夹是硬编码的：被删掉就补回来（只补缺失的，不动已有内容） */
-function ensureBuiltinDirs(config, root) {
-  const dir = stickerDir(config, root);
-  const created = [];
-  for (const label of Object.values(EMOTIONS)) {
-    const target = path.join(dir, label);
-    if (fs.existsSync(target)) continue;
-    fs.mkdirSync(target, { recursive: true });
-    created.push(label);
-  }
-  return created;
 }
 
 /**
@@ -1010,8 +1024,8 @@ function upload(config, root, emotion, files) {
   invalidateScan(target);
   return uploaded;
 }
-module.exports = { EMOTIONS, EXTRA_PREFIX, cleanCategoryLabel, extraKey, hasCategory, readExtraCategories, writeExtraCategories, categoryFile, discoverCategories, syncDiscoveredCategories, readIgnored, writeIgnored, normalizeEmotion, categoryFromName, resolveCategory, SYNONYMS, promptCategories, GENERIC, EXTS, MAX_FILE_BYTES, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES,
-  hasEmotion, resolveImage, safeDirectory, migrateLegacy, migrateLegacyAsync, ensureBuiltinDirs, stickerDir, regularFile, listImages, listImagesAsync, categoryImages, categoryImagesAsync, categoryItems, categoryItemsAsync, categoryDir, targetForOpen, imagesFor, isOn,
+module.exports = { EMOTIONS, categoryFolders, EXTRA_PREFIX, cleanCategoryLabel, extraKey, hasCategory, readExtraCategories, writeExtraCategories, categoryFile, discoverCategories, syncDiscoveredCategories, readIgnored, writeIgnored, normalizeEmotion, categoryFromName, resolveCategory, SYNONYMS, promptCategories, GENERIC, EXTS, MAX_FILE_BYTES, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES,
+  hasEmotion, resolveImage, safeDirectory, migrateLegacy, migrateLegacyAsync, stickerDir, regularFile, listImages, listImagesAsync, categoryImages, categoryImagesAsync, categoryItems, categoryItemsAsync, categoryDir, targetForOpen, imagesFor, isOn,
   invalidateScan, clearScanCache, choose, pick, isStickerRequest, imageType, upload,
   isSeriousText, isLivelyText, SERIOUS_WINDOW_MS, SERIOUS_TURNS,
   isUsableCategory, defaultCategory, resolveUsableCategory, categoryInText, setProbeLogger, moodCategory };

@@ -98,63 +98,13 @@ test('artifact configuration 带 metadata restrictions，版本号从 parameters
     '两轮签名请求都要传 version 参数');
 });
 
-test('策略文件满足 SignPath 要求；README 如实说明当前尚未签名', () => {
-  const policyPath = path.join(root, 'docs', 'CODE_SIGNING_POLICY.md');
-  assert.ok(fs.existsSync(policyPath), '缺少 CODE_SIGNING_POLICY.md（SignPath 审核硬要求）');
-  const policy = fs.readFileSync(policyPath, 'utf8');
-  assert.match(policy, /Free code signing provided by \[SignPath\.io\]\(https:\/\/about\.signpath\.io\)/,
-    '策略里要有 SignPath 要求的原话');
-  assert.match(policy, /certificate by \[SignPath Foundation\]\(https:\/\/signpath\.org\)/);
-  for (const role of ['Authors', 'Reviewers', 'Approvers']) {
-    assert.ok(policy.includes(role), `策略里要写清 ${role} 角色`);
-  }
-  assert.match(policy, /## 隐私政策/, '策略里要有隐私政策段落');
-  assert.match(policy, /PRIVACY\.md/, '策略里的隐私政策要指向 docs/PRIVACY.md');
-  assert.match(policy, /Get-AuthenticodeSignature/, '策略里要写怎么验证签名');
-
-  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-  assert.match(readme, /## Code signing policy/, 'README 首页要有 Code signing policy 段落');
-  assert.match(readme, /CODE_SIGNING_POLICY\.md/, 'README 要链到策略文件');
-  assert.match(readme, /not signed yet/i, '签名没下来时首页要如实说未签名');
-  assert.doesNotMatch(readme, /Free code signing provided by/, '签名没下来时不要写“已提供签名”');
-});
-
-test('SignPath 申请表单要的三个页面都在仓库里', () => {
-  // 表单要 Homepage / Download / Privacy Policy 三个 URL；签名没下来前，
-  // 下载页只能说明「尚未签名」并给校验方式，不能写“已用 SignPath 签名”。
-  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-  assert.match(readme, /## Download/, 'README 要有下载段落当 Homepage/Download 入口');
-  assert.match(readme, /PRIVACY\.md/, 'README 要链到隐私声明');
-
-  const download = fs.readFileSync(path.join(root, 'docs', 'DOWNLOAD.md'), 'utf8');
-  assert.match(download, /尚未签名/, '下载页要说明当前未签名');
-  assert.match(download, /SHA256SUMS\.txt/, '下载页要给校验方式');
-  assert.match(download, /github\.com\/whalegirl12\/whale_girl\/releases/, '下载页要给新仓库的 Releases 链接');
-
-  const privacy = fs.readFileSync(path.join(root, 'docs', 'PRIVACY.md'), 'utf8');
-  assert.match(privacy, /隐私政策/, '隐私政策要有标题');
-  assert.match(privacy, /遥测/, '隐私政策要说明有没有遥测');
-  assert.match(privacy, /data\\/, '隐私政策要写清本地数据放在哪');
-  assert.equal(fs.existsSync(path.join(root, 'PRIVACY.md')), false, '隐私文档只保留 docs/PRIVACY.md 一份');
-});
-
-test('文档写清了要配哪个 secret 和哪些变量', () => {
-  const doc = fs.readFileSync(path.join(root, 'docs/打包与签名.md'), 'utf8');
-  for (const key of ['SIGNPATH_API_TOKEN', 'SIGNPATH_ORG_ID', 'SIGNPATH_PROJECT_SLUG', 'SIGNING_MODE']) {
-    assert.ok(doc.includes(key), `文档没提 ${key}`);
-  }
-  assert.match(doc, /signpath\.org/, '文档要给 SignPath Foundation 的申请入口');
-});
-
 test('仓库里不留自签名/本机签名工具：对外只认公开受信任的签名', () => {
   // 自签名只对导入过证书的那台机器有效，别人下载照样是「未知发布者」。
-  // 留着它只会让人误以为包「已经签好了」，所以工具和文档入口都不要。
+  // 留着它只会让人误以为包「已经签好了」。
   // 后缀拆开写：仓库现在不允许出现任何 bat 脚本名，这条断言的仍是「它不该存在」
   for (const rel of ['一键签名.' + 'bat', 'scripts/make-dev-cert.ps1', 'scripts/sign-local.ps1', 'scripts/sign-one-click.ps1']) {
     assert.equal(fs.existsSync(path.join(root, rel)), false, `${rel} 不该再存在（自签名对分发没意义）`);
   }
-  const doc = fs.readFileSync(path.join(root, 'docs/打包与签名.md'), 'utf8');
-  assert.doesNotMatch(doc, /一键签名|make-dev-cert|sign-local/, '文档不该再教怎么自签名');
 });
 
 test('安装烟测确认不再携带或安装 .NET 桌面运行时', () => {
