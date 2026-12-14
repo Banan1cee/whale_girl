@@ -251,12 +251,31 @@ class StickerService {
     this.jobs.set(job.id, job);
     return { ...job };
   }
+  _cleanPackImage(job) {
+    if (!job.stagedPath || job.path !== job.stagedPath) return;
+    const outbox = path.dirname(job.stagedPath);
+    if (path.basename(outbox) !== '.pack-outbox' || !stickers.regularFile(job.path, outbox)) return;
+    try { fs.unlinkSync(job.path); } catch { /* 微信可能仍占用临时图片 */ }
+  }
+
+  cancelPackJobs(id) {
+    for (const job of this.jobs.values()) {
+      if (job.emotion !== 'pack:' + id || !ACTIVE.has(job.status)) continue;
+      job.status = job.status === 'sending' ? 'unconfirmed' : 'cancelled';
+      job.error = '资源包已变化';
+      this._note(job, job.status);
+    }
+  }
+
   /** 记一条动作账：模型看不见「发出去了」这件事，只能靠这里回读 */
   _note(job, status) {
+    if (job?.emotion?.startsWith('pack:') && TERMINAL.has(status)) {
+      this._cleanPackImage(job);
+    }
     if (!this.store || !job || !job.sessionKey) return;
     const name = job.path ? path.basename(job.path) : '';
     // 用中文分类名，别把 cute/x:猫猫 这种内部 key 写进提示词
-    const label = stickers.EMOTIONS[job.emotion] || String(job.emotion || '').replace(/^x:/, '');
+    const label = job.packLabel || stickers.EMOTIONS[job.emotion] || String(job.emotion || '').replace(/^x:/, '');
     // 模型原话和实际发的不一致时写清楚，否则模型下一轮会以为自己发的是原来那类
     const fallback = job.fallbackFrom ? `（原写「${job.fallbackFrom}」）` : '';
     const sent = status === 'confirmed' && job.snapshot;
@@ -298,6 +317,7 @@ class StickerService {
     const exact = /^图[:：]/.test(category);
     const { mode, fallback } = meanings.settings(this.config);
     if (exact ? mode === 'category' : mode !== 'category' && !fallback) return null;
+    if ([...this.jobs.values()].filter(j => ACTIVE.has(j.status)).length >= 20) return null;
     const hit = exact
       ? meanings.resolve(this.config, category, choice)
       : stickers.pick({ config: this.config, root: this.config.root, category,
@@ -319,6 +339,10 @@ class StickerService {
     const job = this.jobs.get(added.id);
     // 会话 key 和聊天记录一致（wechat:u:/wechat:g:），ack 回来才写得到同一段上下文
     if (job && note) {
+      if (exact && hit.emotion.startsWith('pack:')) {
+        Object.defineProperty(job, 'stagedPath', { value: hit.path });
+        Object.defineProperty(job, 'packLabel', { value: note.label });
+      }
       job.imageHash = note.hash;
       job.imageId = note.id;
       Object.defineProperty(job, 'snapshot', { value: meanings.snapshot(note.metadata, note.hash) });
@@ -392,9 +416,13 @@ class StickerService {
       throw fail(job.error, 403);
     }
     const dir = stickers.stickerDir(this.config, this.config.root);
-    if (!stickers.regularFile(job.path, dir)
+    const packed = job.emotion?.startsWith('pack:');
+    const current = packed && meanings.forConfig(this.config).items().find(row =>
+      row.id === job.imageId && row.hash === job.imageHash && row.emotion === job.emotion);
+    if ((packed && (!current || current.metadata.enabled === false))
+      || !stickers.regularFile(job.path, dir)
       || (job.imageHash && (meanings.imageHash(job.path, dir) !== job.imageHash
-        || meanings.lookup(this.config, job.path)?.metadata.enabled === false))) {
+        || (!packed && meanings.lookup(this.config, job.path)?.metadata.enabled === false)))) {
       job.status = 'failed'; job.error = '表情包文件已删除或不安全'; this._note(job, 'failed'); throw fail(job.error);
     }
     job.status = 'sending';

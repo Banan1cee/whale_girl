@@ -25,6 +25,7 @@ DEFAULT_DIRECTORIES = (
     "plugins",
     "assets",
     "stickers",
+    "sticker-packs",
     "收集的表情包",
     "sticker-collected",
     "runtime-state",
@@ -102,7 +103,7 @@ def _iter_files(root: Path, relative_root: str = "") -> Iterable[tuple[str, Path
             continue
         rel = path.relative_to(root)
         name = "/".join(part for part in (relative_root, rel.as_posix()) if part)
-        if any(name == skip or name.startswith(skip + "/") for skip in SKIP_DIRECTORIES):
+        if ".pack-outbox" in name.split("/") or any(name == skip or name.startswith(skip + "/") for skip in SKIP_DIRECTORIES):
             continue
         yield name, path
 

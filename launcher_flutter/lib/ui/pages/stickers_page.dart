@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +14,7 @@ import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
 part 'sticker_dialogs.dart';
+part 'sticker_pack_dialogs.dart';
 
 const _listFields = <String>[
   'visibleText',
@@ -41,6 +44,7 @@ const _sourceLabels = <String, String>{
   'manual': '手动',
   'ai': '看图',
   'pending': '待标注',
+  'pack': '资源包',
 };
 const _statusFilters = <String, String>{
   'all': '全部状态',
@@ -54,11 +58,19 @@ const _sourceFilters = <String, String>{
   'manual': '手动',
   'ai': '看图',
   'pending': '待标注',
+  'pack': '资源包',
 };
 
 class StickersPage extends StatefulWidget {
-  const StickersPage({super.key, required this.controller});
+  const StickersPage({
+    super.key,
+    required this.controller,
+    this.pickPackFile,
+    this.choosePackSavePath,
+  });
   final LauncherAppController controller;
+  final Future<XFile?> Function()? pickPackFile;
+  final Future<String?> Function(String suggestedName)? choosePackSavePath;
 
   @override
   State<StickersPage> createState() => _StickersPageState();
@@ -88,10 +100,19 @@ class _StickersPageState extends State<StickersPage> {
   final _directoryField = TextEditingController();
   final Set<String> _selected = <String>{};
   List<Map<String, dynamic>> _groups = const <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _installedPacks = const <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _packCatalog = const <Map<String, dynamic>>[];
   Map<String, dynamic> _maintenance = const <String, dynamic>{};
+  bool _packsLoading = false;
+  bool _catalogLoading = false;
+  bool _catalogRequested = false;
+  bool _packMarketVisible = false;
+  String? _packListError;
+  String? _catalogError;
   int _pendingJobs = 0;
 
   LauncherAppController get c => widget.controller;
+  void _packSetState(VoidCallback update) => setState(update);
 
   @override
   void initState() {
@@ -113,7 +134,10 @@ class _StickersPageState extends State<StickersPage> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _load({bool silent = false}) async {
+  Future<void> _load({
+    bool silent = false,
+    bool refreshPacks = true,
+  }) async {
     if (silent) {
       setState(() => _refreshing = true);
     } else {
@@ -146,9 +170,10 @@ class _StickersPageState extends State<StickersPage> {
         for (final group in groups)
           for (final entry in _entries(group)) entry.key,
       };
+      final enabled = data['enabled'] == true;
       setState(() {
         _online = online;
-        _enabled = data['enabled'] == true;
+        _enabled = enabled;
         _mode = '${data['mode'] ?? ''}';
         if (!_modeLabels.containsKey(_mode)) _mode = 'smart';
         _fallback = data['fallback'] == true;
@@ -167,6 +192,16 @@ class _StickersPageState extends State<StickersPage> {
         _pendingJobs =
             data['pending'] is num ? (data['pending'] as num).toInt() : 0;
         _groups = groups;
+        if (!enabled) {
+          _installedPacks = const <Map<String, dynamic>>[];
+          _packCatalog = const <Map<String, dynamic>>[];
+          _catalogRequested = false;
+          _packMarketVisible = false;
+          _packsLoading = false;
+          _catalogLoading = false;
+          _packListError = null;
+          _catalogError = null;
+        }
         if (_category != null &&
             !groups.any((group) => _key(group) == _category)) {
           _category = null;
@@ -177,6 +212,9 @@ class _StickersPageState extends State<StickersPage> {
         _loading = false;
         _refreshing = false;
       });
+      if (refreshPacks && online && enabled) {
+        unawaited(_reloadPackData());
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -239,6 +277,11 @@ class _StickersPageState extends State<StickersPage> {
   String _label(Map<String, dynamic> group) =>
       '${group['label'] ?? group['emotion'] ?? group['key'] ?? ''}';
 
+  bool _isPackGroup(Map<String, dynamic>? group) =>
+      group != null &&
+      ('${group['packId'] ?? ''}'.trim().isNotEmpty ||
+          _key(group).startsWith('pack:'));
+
   Map<String, dynamic>? get _currentGroup {
     for (final group in _groups) {
       if (_key(group) == _category) return group;
@@ -253,11 +296,20 @@ class _StickersPageState extends State<StickersPage> {
       final item = Map<String, dynamic>.from(raw);
       final metadata = _normalizeMetadata(item['metadata']);
       final hash = '${item['hash'] ?? ''}';
+      final key = _key(group);
+      final rawPackId = '${group['packId'] ?? ''}'.trim();
+      final packId = rawPackId.isNotEmpty
+          ? rawPackId
+          : key.startsWith('pack:')
+              ? key.substring(5)
+              : '';
       return _Entry(
-        emotion: _key(group),
+        emotion: key,
         label: _label(group),
         item: item,
         metadata: metadata,
+        packId: packId,
+        packEnabled: group['enabled'] != false,
         key: hash.isNotEmpty
             ? hash
             : '${_key(group)}/${item['id'] ?? item['name'] ?? ''}',
@@ -269,6 +321,17 @@ class _StickersPageState extends State<StickersPage> {
         for (final group in _groups) ..._entries(group),
       ];
 
+  List<_Entry> get _searchableEntries => <_Entry>[
+        for (final group in _groups)
+          if (!_isPackGroup(group) || group['enabled'] != false)
+            ..._entries(group),
+      ];
+
+  bool _isPackEntry(_Entry entry) =>
+      entry.packId.isNotEmpty ||
+      entry.emotion.startsWith('pack:') ||
+      entry.id.startsWith('pack:');
+
   bool _annotated(Map<String, dynamic> metadata) =>
       '${metadata['source'] ?? 'pending'}' != 'pending' &&
       ('${metadata['summary'] ?? ''}'.trim().isNotEmpty ||
@@ -279,7 +342,7 @@ class _StickersPageState extends State<StickersPage> {
     final query = _search.text.trim().toLowerCase();
     final narrow =
         query.isNotEmpty || _statusFilter != 'all' || _sourceFilter != 'all';
-    final candidates = group == null ? _allEntries : _entries(group);
+    final candidates = group == null ? _searchableEntries : _entries(group);
     return candidates.where((entry) {
       if (group != null && !narrow) return true;
       final annotated = _annotated(entry.metadata);
@@ -447,7 +510,12 @@ class _StickersPageState extends State<StickersPage> {
 
   Future<void> _upload() async {
     final emotion = _category;
-    if (!_online || !_enabled || emotion == null) return;
+    if (!_online ||
+        !_enabled ||
+        emotion == null ||
+        _isPackGroup(_currentGroup)) {
+      return;
+    }
     final files = await openFiles(
       acceptedTypeGroups: const <XTypeGroup>[
         XTypeGroup(
@@ -516,6 +584,10 @@ class _StickersPageState extends State<StickersPage> {
   }
 
   Future<void> _deleteImage(_Entry entry) async {
+    if (_isPackEntry(entry)) {
+      setState(() => _error = '资源包内的图片不能单独删除，请卸载整个表情包。');
+      return;
+    }
     if (!await showAppDialog(context,
             title: '删除图片',
             body: '将从磁盘删除「${entry.item['name']}」，其他副本和已有标注会保留。',
@@ -643,7 +715,7 @@ class _StickersPageState extends State<StickersPage> {
   Future<void> _recognizeScope({required bool currentOnly}) async {
     final group = _currentGroup;
     final entries =
-        (group != null && currentOnly ? _entries(group) : _allEntries)
+        (group != null && currentOnly ? _entries(group) : _searchableEntries)
             .where((entry) => !_annotated(entry.metadata))
             .toList(growable: false);
     await _recognize(entries);
@@ -809,7 +881,9 @@ class _StickersPageState extends State<StickersPage> {
         errorBuilder: broken,
       );
     }
-    final name = '${item['id'] ?? item['name'] ?? ''}';
+    final name = emotion.startsWith('pack:')
+        ? '${item['id'] ?? ''}'
+        : '${item['id'] ?? item['name'] ?? ''}';
     return Image.network(
       '${c.api.baseUrl}/api/stickers/image?emotion=${Uri.encodeComponent(emotion)}&name=${Uri.encodeComponent(name)}',
       fit: BoxFit.contain,
@@ -1156,8 +1230,16 @@ class _StickersPageState extends State<StickersPage> {
               '添加图片',
               icon: Icons.add_photo_alternate_outlined,
               kind: LauncherButtonKind.primary,
-              onPressed: canWrite && group != null ? _upload : null,
+              onPressed: canWrite && group != null && !_isPackGroup(group)
+                  ? _upload
+                  : null,
             ),
+            if (group != null)
+              LauncherButton(
+                '制作分享',
+                icon: Icons.inventory_2_outlined,
+                onPressed: canWrite ? _startPackSharing : null,
+              ),
             LauncherButton(
               '新分类',
               icon: Icons.create_new_folder_outlined,
@@ -1206,10 +1288,12 @@ class _StickersPageState extends State<StickersPage> {
             ),
             if (group != null)
               LauncherButton(
-                '打开本分类',
+                _isPackGroup(group) ? '打开数据目录' : '打开本分类',
                 icon: Icons.folder_open_outlined,
-                onPressed: () =>
-                    c.platform.openPath(p.join(_directory, _label(group))),
+                onPressed: _isPackGroup(group)
+                    ? c.openDataDirectory
+                    : () =>
+                        c.platform.openPath(p.join(_directory, _label(group))),
               ),
           ],
         ),
@@ -1237,6 +1321,13 @@ class _StickersPageState extends State<StickersPage> {
                   onPressed: _selectedEntries().isEmpty || !canWrite
                       ? null
                       : () => _recognize(_selectedEntries()),
+                ),
+                LauncherButton(
+                  '制作分享',
+                  icon: Icons.inventory_2_outlined,
+                  onPressed: _selectedEntries().isEmpty || !canWrite
+                      ? null
+                      : () => _startPackSharing(entries: _selectedEntries()),
                 ),
                 LauncherButton(
                   '取消选择',
@@ -1302,6 +1393,14 @@ class _StickersPageState extends State<StickersPage> {
                         color: colors.text,
                       ),
                     ),
+                    if (_isPackGroup(group))
+                      Icon(
+                        Icons.inventory_2_outlined,
+                        size: 14,
+                        color: group['enabled'] == false
+                            ? colors.dim
+                            : colors.accent,
+                      ),
                     if (group['discovered'] == true)
                       Icon(
                         Icons.folder_shared_outlined,
@@ -1310,7 +1409,14 @@ class _StickersPageState extends State<StickersPage> {
                       ),
                   ],
                 ),
-                Small('${entries.length} 张 · $annotated 有含义'),
+                Small(
+                  _isPackGroup(group) && group['enabled'] == false
+                      ? '${entries.length} 张 · 已停用'
+                      : '${entries.length} 张 · $annotated 有含义',
+                  color: _isPackGroup(group) && group['enabled'] == false
+                      ? colors.dim
+                      : null,
+                ),
               ],
             ),
           ),
@@ -1372,6 +1478,7 @@ class _StickersPageState extends State<StickersPage> {
                             'official' => colors.accent,
                             'manual' => colors.ok,
                             'ai' => colors.warn,
+                            'pack' => colors.accent,
                             _ => colors.dim,
                           },
                         ),
@@ -1432,7 +1539,7 @@ class _StickersPageState extends State<StickersPage> {
                         ),
                       ),
                     ),
-                    if (_online)
+                    if (_online && !_isPackEntry(entry))
                       IconButton(
                         tooltip: '删除图片',
                         visualDensity: VisualDensity.compact,
@@ -1542,10 +1649,13 @@ class _StickersPageState extends State<StickersPage> {
                 '添加图片',
                 icon: Icons.add_photo_alternate_outlined,
                 kind: LauncherButtonKind.primary,
-                onPressed:
-                    _online && _enabled && !_busy && _currentGroup != null
-                        ? _upload
-                        : null,
+                onPressed: _online &&
+                        _enabled &&
+                        !_busy &&
+                        _currentGroup != null &&
+                        !_isPackGroup(_currentGroup)
+                    ? _upload
+                    : null,
               ),
               LauncherButton(
                 '重新扫描',
@@ -1611,6 +1721,8 @@ class _StickersPageState extends State<StickersPage> {
               child: _gallery(colors),
             ),
           ),
+          const SizedBox(height: 10),
+          _packManagerCard(colors),
           if (!_online) ...<Widget>[
             const SizedBox(height: 8),
             const Small(
@@ -1629,6 +1741,8 @@ class _Entry {
     required this.label,
     required this.item,
     required this.metadata,
+    required this.packId,
+    required this.packEnabled,
     required this.key,
   });
 
@@ -1636,10 +1750,13 @@ class _Entry {
   final String label;
   final Map<String, dynamic> item;
   final Map<String, dynamic> metadata;
+  final String packId;
+  final bool packEnabled;
   final String key;
 
   String get hash => '${item['hash'] ?? ''}';
   String get id => '${item['id'] ?? item['name'] ?? key}';
+  bool get isPack => packId.isNotEmpty || emotion.startsWith('pack:');
 }
 
 class _Pill extends StatelessWidget {

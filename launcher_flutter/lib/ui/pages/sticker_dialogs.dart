@@ -165,6 +165,7 @@ String _stickerDialogSource(Map<String, dynamic> metadata) =>
       'official' => '官方标注',
       'manual' => '手动标注',
       'ai' => 'AI 草稿',
+      'pack' => '资源包标注',
       _ => '等待标注',
     };
 

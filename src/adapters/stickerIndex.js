@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs').promises;
 const path = require('node:path');
 const stickers = require('./stickers');
+const { StickerPacks } = require('./stickerPacks');
 const { replaceFileAtomicSync } = require('../infra/atomicFile');
 const { resolveRuntimePaths } = require('../infra/platform');
 const { buildVector } = require('../core/stickerVectors');
@@ -16,7 +17,7 @@ const WATCH_DEBOUNCE_MS = 900;
 const HASH_CONCURRENCY = 4;
 const TERM_LIMIT = 16;
 const TERM_LENGTH = 56;
-const SOURCES = new Set(['official', 'manual', 'ai', 'pending']);
+const SOURCES = new Set(['official', 'manual', 'ai', 'pending', 'pack']);
 const ARRAY_FIELDS = Object.freeze([
   'visibleText',
   'emotion',
@@ -240,6 +241,7 @@ class StickerIndex {
     this.readOnly = config.readOnly === true || config.offline === true
       || (config.features && config.features.stickers === false);
 
+    this.packs = new StickerPacks(this.dataDir, this.readOnly);
     this._loadOfficial();
     this._loadCache();
     this._refreshCategories();
@@ -300,11 +302,11 @@ class StickerIndex {
     return this.categories.get(first) || { emotion: '', label: '' };
   }
 
-  _metadataFor(hash, annotations) {
+  _metadataFor(hash, annotations, supplied) {
     const local = annotations.values.get(hash);
     if (local && local.source !== 'pending') return local;
-    const base = this.official.get(hash) || pendingMetadata();
-    return local ? { ...base, enabled: local.enabled, keywords: [...new Set([...base.keywords, ...local.keywords])] } : base;
+    const base = supplied || this.official.get(hash) || pendingMetadata();
+    return local ? { ...base, enabled: local.enabled, keywords: [...new Set([...(base.keywords || []), ...local.keywords])] } : base;
   }
 
   _vectorFor(hash, metadata) {
@@ -336,16 +338,47 @@ class StickerIndex {
 
   items() {
     const annotations = this._annotationStore();
-    if (this.rowCache && this.rowCacheRevision === annotations.revision) return this.rowCache;
+    if (this.rowCache && this.rowCacheRevision === annotations.revision && this.packRevision === this.packs.revision) return this.rowCache;
     const rows = [];
     for (const [id, record] of this.recordMap) {
       const row = this._row(id, record, annotations);
       if (row) rows.push(row);
     }
     rows.sort((a, b) => a.id.localeCompare(b.id, 'zh-CN'));
+    this.packRows = [];
+    for (const pack of this.packs.entries.values()) {
+      for (const item of pack.rows) {
+        const metadata = this._metadataFor(item.hash, annotations, item.metadata);
+        const row = { ...item, metadata, vector: metadata === item.metadata ? item.vector : this._vectorFor(item.hash, metadata) };
+        this.packRows.push(row);
+        if (pack.info.enabled) rows.push(row);
+      }
+    }
+    this.packRevision = this.packs.revision;
     this.rowCache = rows;
     this.rowCacheRevision = annotations.revision;
     return rows;
+  }
+
+  packItem(emotion, id) {
+    this.items();
+    return this.packRows.find(row => row.emotion === emotion && row.id === id);
+  }
+
+  packGroups() {
+    this.items();
+    const groups = new Map();
+    for (const { info } of this.packs.entries.values()) {
+      if (!info.damaged) groups.set(info.id, { key: 'pack:' + info.id, packId: info.id, label: info.name,
+        enabled: info.enabled, files: [], items: [], count: 0 });
+    }
+    for (const { vector, ...item } of this.packRows) {
+      const group = groups.get(item.packId);
+      group.items.push(item);
+      group.files.push(item.name);
+      group.count++;
+    }
+    return [...groups.values()];
   }
 
   stats() {
@@ -353,7 +386,7 @@ class StickerIndex {
     let understood = 0;
     let pending = 0;
     let disabled = 0;
-    const bySource = { official: 0, manual: 0, ai: 0, pending: 0 };
+    const bySource = { pack: 0, official: 0, manual: 0, ai: 0, pending: 0 };
     const byCategory = {};
     for (const item of items) {
       const source = SOURCES.has(item.metadata.source) ? item.metadata.source : 'pending';
@@ -376,6 +409,7 @@ class StickerIndex {
     if (this.refreshing) return this.refreshing;
     const effectiveReadOnly = readOnly || this.readOnly;
     this.refreshing = (async () => {
+      await this.packs.refresh(force);
       this._refreshCategories();
       const files = await stickers.listImagesAsync(this.dir, { recursive: false });
       for (const folder of this.categories.keys()) {

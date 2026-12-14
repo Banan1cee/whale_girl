@@ -41,12 +41,13 @@ module.exports = async function semanticRequest(service, generation, action, bod
       ({ emotion, id, name, hash, metadata, score, reasons }));
     return { items };
   }
-  const file = stickers.resolveImage(dir, body.emotion, body.name);
-  if (!file || !/^[a-f0-9]{64}$/.test(body.hash || '')) fail('请刷新图库后重新选择图片', 409);
-  const current = meanings.lookup(config, file);
+  const packed = index.packItem(body.emotion, body.name);
+  const file = packed ? null : stickers.resolveImage(dir, body.emotion, body.name);
+  if ((!file && !packed) || !/^[a-f0-9]{64}$/.test(body.hash || '')) fail('请刷新图库后重新选择图片', 409);
+  const current = packed || meanings.lookup(config, file);
   if (current?.hash !== body.hash || current.emotion !== body.emotion) fail('这张图片已变化，请重新选择', 409);
   if (body.pendingOnly && current.metadata.source !== 'pending') fail('已存在标注，请刷新后确认', 409);
-  const bytes = fs.readFileSync(file);
+  const bytes = packed ? index.packs.bytes(packed, true) : fs.readFileSync(file);
   if (meanings.digest(bytes) !== body.hash) fail('文件已更换，请重新扫描', 409);
 
   if (action === 'meaning') {
@@ -65,7 +66,7 @@ module.exports = async function semanticRequest(service, generation, action, bod
     }
     index.save(body.hash, metadata);
     service.invalidateStatus();
-    return { metadata: meanings.lookup(config, file)?.metadata };
+    return { metadata: (packed ? index.packItem(body.emotion, body.name) : meanings.lookup(config, file))?.metadata };
   }
 
   // 不在扫描、导入或日常匹配中调用视觉接口。只发送本次被确认的文件内容。
@@ -81,7 +82,7 @@ module.exports = async function semanticRequest(service, generation, action, bod
     fail('看图请求失败，请检查服务配置和图片格式后重试', 502);
   }
   check();
-  if (meanings.imageHash(file, dir) !== body.hash) fail('识别期间图片已变化，已丢弃结果', 409);
+  if (packed ? index.packItem(body.emotion, body.name)?.hash !== body.hash : meanings.imageHash(file, dir) !== body.hash) fail('识别期间图片已变化，已丢弃结果', 409);
   let raw;
   try { raw = JSON.parse(result.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, '')); }
   catch { fail('模型未返回有效标注，请重试或手动填写', 422); }

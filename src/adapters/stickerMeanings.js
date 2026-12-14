@@ -28,7 +28,9 @@ function settings(config) {
 }
 
 function annotate(config, emotions) {
-  const rows = new Map(forConfig(config).items().map(item => [item.id, item]));
+  const index = forConfig(config);
+  const rows = new Map(index.items().map(item => [item.id, item]));
+  emotions.push(...index.packGroups());
   for (const group of emotions) {
     for (const item of group.items) {
       const row = rows.get(item.id);
@@ -78,6 +80,14 @@ function resolve(config, code, choice) {
   if (!row || row.metadata.enabled === false || row.metadata.source === 'pending'
     || JSON.stringify(row.metadata) !== JSON.stringify(choice.metadata)) return null;
   const dir = stickers.stickerDir(config, config.root);
+  if (row.packId) {
+    try {
+      return { path: forConfig(config).packs.stage(row, dir), emotion: row.emotion, fallbackFrom: '' };
+    } catch {
+      // Manually removed or replaced packages must not interrupt the text reply.
+      return null;
+    }
+  }
   const file = stickers.resolveImage(dir, row.emotion, row.id);
   if (!file || imageHash(file, dir) !== row.hash) return null;
   return { path: file, emotion: row.emotion, fallbackFrom: '' };
