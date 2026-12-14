@@ -79,6 +79,8 @@ systemd 和 headless/browser Docker。正式 Linux 支持仍以 Ubuntu 24.04 实
 
 ### 分享和安装表情资源包
 
+[表情包制作与分享](docs/表情包制作与分享.md)介绍单图标注、本地匹配测试、分享格式和更新方式。
+
 1. 启动内核并开启表情包。在启动器的表情包页选择图片，补齐每张图的画面或含义。手动放进分类文件夹和从启动器添加的图片都可以使用。
 2. 制作资源包时填写编号、版本、作者和来源授权。导出的 ZIP 包含图片原文件、当前标注和本地检索向量。分享前请核对图片和文字是否适合公开。导出不会自动投稿。
 3. 收到 ZIP 后可在表情包页预览并确认安装，也可以在「插件市场 → 表情包」浏览和安装。每包可放 1 到 200 张图，每张最多 4 MiB，ZIP 最多 16 MiB。
@@ -115,7 +117,7 @@ systemd 和 headless/browser Docker。正式 Linux 支持仍以 Ubuntu 24.04 实
 
 普通插件使用 1 至 4 级权限模型。独立主题不参与插件分级，可以覆盖启动器页面样式、导航、控件和壁纸。安装或启用前请确认来源、权限和插件说明。
 
-使用编码 AI 制作插件时，可以安装官方 [whale-plugin-author skill](https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author)。具体安装命令和提示词见 [插件作者入门](docs/插件作者入门.md)。
+使用编码 AI 制作插件、主题或表情资源包时，可以安装官方 [whale-plugin-author skill](https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author)。具体安装命令和提示词见 [插件作者入门](docs/插件作者入门.md)。
 
 ## 文档
 
