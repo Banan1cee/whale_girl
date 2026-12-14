@@ -33,7 +33,7 @@
 
 - [ ] 改了提示词 / 人设
 - [ ] 改了微信桥接（涉及 UI 自动化）
-- [ ] 改了配置项（需要写进对应版本线的 `docs/<主版本.次版本>/CHANGELOG.md`）
+- [ ] 改了配置项（需要写进 `docs/CHANGELOG.md`）
 - [ ] 改了启动器 UI（需 dotnet publish 并同步根目录 `WhaleLauncher.exe`）
 - [ ] 改了安装脚本 / CI（`.github/workflows/installer.yml`）
 - [ ] 只改测试 / 文档

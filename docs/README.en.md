@@ -119,9 +119,7 @@ Most linked guides are in Chinese.
 | [`docs/插件市场规范.md`](./插件市场规范.md) | Marketplace install, permissions, source checks, and risk |
 | [`docs/插件安全检测.md`](./插件安全检测.md) | What marketplace checks and traceability can prove |
 | [`docs/插件下载指南.md`](./插件下载指南.md) | Install, update, enable, and remove plugins |
-| [`docs/CHANGELOG.md`](./CHANGELOG.md) | Changelog index and history through 4.3 |
-| [`docs/4.5/CHANGELOG.md`](./4.5/CHANGELOG.md) | 4.5.0–4.5.2 sticker and plugin marketplace changes |
-| [`docs/4.4/CHANGELOG.md`](./4.4/CHANGELOG.md) | 4.4.0–4.4.5 Flutter launcher and theme fixes |
+| [`docs/CHANGELOG.md`](./CHANGELOG.md) | Complete Windows main-line history, including 4.4 Flutter and 4.5 stickers |
 | [`docs/linux/CHANGELOG.md`](./linux/CHANGELOG.md) | Independent Linux release line |
 | [`docs/docker/CHANGELOG.md`](./docker/CHANGELOG.md) | Independent Docker release line |
 

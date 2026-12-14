@@ -28,15 +28,12 @@ function run({ fileError, directoryError, binary = false, body = 'safe fixture' 
     const rel = path.relative(virtual, file);
     if (['data', 'runtime', 'config.json', 'wechatauto_db'].includes(rel)) return false;
     return fs.existsSync(path.join(root, rel));
-  }, readdirSync(file, ...args) {
-    return fs.readdirSync(path.join(root, path.relative(virtual, file)), ...args);
   }, readFileSync(file, ...args) { return fs.readFileSync(path.join(root, path.relative(virtual, file)), ...args); } };
   const privacy = { scan(dir, options) { calls.push({ dir, options }); return scanModule.exports.scan(dir, options); } };
   try {
     vm.runInNewContext(source, { Buffer, __dirname: path.join(root, 'scripts'),
       require: (id) => id === 'node:fs' ? fakeFs : id === './privacy-scan' ? privacy
-        : id === './contract-diff' ? require('../scripts/contract-diff')
-          : id === './changelog' ? require('../scripts/changelog') : require(id),
+        : id === './contract-diff' ? require('../scripts/contract-diff') : require(id),
       process: { argv: ['node', 'release-check.js', virtual], exit(code) { exitCode = code; throw Object.assign(new Error('fixture exit'), { fixtureExit: true }); } },
       console: { log: (line) => output.push(String(line)), error: (line) => output.push(String(line)) } });
   } catch (error) { if (!error.fixtureExit) throw error; }

@@ -48,7 +48,7 @@ pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launc
 - 每轮修改开始及交付前，先核对 GitHub 最新 main 和待合并 PR，避免覆盖其他协作者更新；本地未提交修改先保留并比较，不直接覆盖。
 - 不直接 push `main`：改分支 → PR → CI 绿了再合并。
 - 提交信息按 `CONTRIBUTING.md` 第三节（新增 / 改进 / 修复 / 其他 四段），不再另设规范副本。
-- 用户可见行为变了，在当前主版本线的 `docs/<主版本.次版本>/CHANGELOG.md` 补一段，版本规则见第 5 节。
+- 用户可见行为变了，在 `docs/CHANGELOG.md` 补一段，版本规则见第 5 节。
 
 ## 5. 版本与 CHANGELOG
 
@@ -61,14 +61,12 @@ pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launc
 - 标记只能写在 `## 4.0.8` 这种纯版本标题的下一行，`release-check` 和 `release-notes` 依赖标题格式；
   `release-notes` 会自动剔除状态行，不会带进 GitHub Release 或更新弹窗。
 - **新改动进下一个补丁版本**：已发布版本是 `4.0.8`，新的修复 / 改进就写进 `4.0.9`；
-  已发布 `4.0.9` 就写进 `4.0.10`。记录放在 `docs/<主版本.次版本>/CHANGELOG.md`，
-  例如 `4.4.x` 在 `docs/4.4/CHANGELOG.md`、`4.5.x` 在 `docs/4.5/CHANGELOG.md`；
-  新的次版本建立新目录。同时把 `package.json` 的 `version` 改成同一个版本，
+  已发布 `4.0.9` 就写进 `4.0.10`。同时把 `package.json` 的 `version` 改成同一个版本，
   保证 `release-check` 的「package.json 版本 = CHANGELOG 最新条目」通过。
-- **Windows/内核主线与平台独立版本分开**：`docs/CHANGELOG.md` 是总索引和 4.3 及更早历史；
+- **Windows/内核主线只维护一份更新记录**：`docs/CHANGELOG.md` 按版本倒序收录全部 Windows 主线版本，
+  包括 Flutter 的 `4.4` 和表情包的 `4.5`；不要把 Windows 主线拆成多个版本文件。
   Linux 使用 `docs/linux/CHANGELOG.md`，Docker 使用 `docs/docker/CHANGELOG.md`，
   两者各自维护独立版本，不随根目录 `package.json` 递增，也不混入 4.x 主线更新记录。
-  Flutter 启动器属于 `4.4` 主线，表情包属于 `4.5` 主线。
 - **版本号规范**：
   - 第二位（次版本）只在**增加新功能**时升：`4.0` → `4.1`；没有新功能不许升次版本。
   - 修复与改进只升第三位（补丁）：`4.0.8` → `4.0.9`。
@@ -96,7 +94,7 @@ pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launc
 
 - 必须保留：`README.md`、`LICENSE`、`CONTRIBUTING.md`、`.gitignore`、`.gitattributes`、`.github/`、`WhaleLauncher.exe`。
 - 兼容性例外，不要移动：`AGENTS.md`（agent 规则入口）、`package.json`（Node/npm 与启动器读版本）、`server.js`（内核入口，老快捷方式也靠它识别安装目录）、`release-manifest.json`（已发布启动器固定从根目录拉更新清单）。
-- 其余文档放 `docs/`（`CHANGELOG.md`、`BUGS.md`、`NOTICE.md`、`PRIVACY.md`、`README.en.md` 以及 `4.4/`、`4.5/`、`linux/`、`docker/` 等版本目录），配置模板放 `config/config.example.json`，Python 依赖放 `bridge/requirements.txt`。
+- 其余文档放 `docs/`（`CHANGELOG.md`、`BUGS.md`、`NOTICE.md`、`PRIVACY.md`、`README.en.md` 以及 `linux/`、`docker/` 等独立版本目录），配置模板放 `config/config.example.json`，Python 依赖放 `bridge/requirements.txt`。
 - 新增文件先想清楚归属目录，不要再往根目录丢新的 `.md` / `.json` / `.txt` / `.js`。
 
 ## 7. Release 更新报告与用户摘要
@@ -104,7 +102,7 @@ pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launc
 - **`### 更新弹窗摘要` 必须是版本标题下的第一节**：写在 `## 4.1.0` 下一行之后、所有修复/改进小节之前；`scripts/release-notes.js` 按这个标题提取弹窗摘要，不要把它埋到版本末尾。
 - **GitHub Release 正文是写给开发者的**：可以详细，但必须分类，保留「修复 / 改进 / 新增 / 其他」等小标题；同类条目合并，按用户影响或重要性排序，不堆无关噪音。
 - **启动器更新弹窗是写给普通用户的**：只保留最重要的变化，最多 5 行，每行 `- ` 开头、不超过 15 个汉字（含标点），不写文件名、模块名、提交号、实现细节和排查过程。
-- 详细内容留在当前版本目录 `CHANGELOG.md` 摘要之后的正文和 GitHub Release 正文；弹窗摘要只做索引，让用户快速知道“这版对我有什么影响”。
+- 详细内容留在 `docs/CHANGELOG.md` 摘要之后的正文和 GitHub Release 正文；弹窗摘要只做索引，让用户快速知道“这版对我有什么影响”。
 - 示例（启动器弹窗）：
   ```
   修复启动器残留
