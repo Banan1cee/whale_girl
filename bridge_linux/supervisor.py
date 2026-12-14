@@ -21,7 +21,7 @@ from typing import Any, Callable, Mapping
 from .contracts import ProfileError, control_paths, load_project_config, validate_linux_config
 from .backup import BackupManager
 from .capabilities import capability_report
-from .login import capture_login_qr, login_action, login_status
+from .ui_probe import capture_login_qr, login_action, login_status, probe as probe_ui
 from .migration import MigrationManager
 from .paths import (
     bridge_log_file,
@@ -703,9 +703,6 @@ class Supervisor:
         return {"enabled": action == "enable", "action": action}
 
     def _recovery_checks(self) -> dict[str, bool]:
-        from .atspi import AtspiWechat, _clear
-        from .x11 import X11WindowController
-
         checks = dict.fromkeys(('account', 'target', 'focus', 'draft', 'queue', 'control'), False)
         checks['control'] = not bool(self.lease.snapshot()['owner'])
         from .ui_jobs import UiJobStore
@@ -715,6 +712,7 @@ class Supervisor:
         if any(item.get('status') in {'sending', 'uncertain'} for item in outbox.get('items', {}).values() if isinstance(item, dict)):
             checks['queue'] = False
         try:
+            ui = probe_ui('recovery', self._session, self._base_env())
             bridge = self._components.get('bridge')
             marker = read_json(bridge_ready_file(self.environ), {})
             wanted = str((load_project_config(self.config_path).get('wechat') or {}).get('account') or '')
@@ -722,19 +720,12 @@ class Supervisor:
             checks['account'] = bool(
                 bridge and bridge.process and bridge.process.poll() is None
                 and marker.get('pid') == bridge.pid and marker.get('database') is True
-                and marker.get('account') and login_status(self._session).status == 'logged_in'
+                and marker.get('account') and ui.get('loggedIn') is True
                 and 0 <= self.clock() - float(marker.get('at') or 0) <= 30
                 and (not wanted or marker.get('account') == _safe_label(wanted))
             )
-            client = AtspiWechat()
-            nodes = client.nodes()
-            from .navigator import AtspiNavigationAdapter
-            checks['target'] = bool(nodes.title and AtspiNavigationAdapter(client).selected_row() == nodes.title)
-            checks['draft'] = _clear(nodes.input_node)
-            controller = X11WindowController()
-            window = controller.find_main_window(int(nodes.application.get_process_id()), nodes.title)
-            controller.assert_foreground(window)
-            checks['focus'] = True
+            for key in ('target', 'draft', 'focus'):
+                checks[key] = ui.get(key) is True
         except Exception:
             pass
         return checks
@@ -887,7 +878,7 @@ class Supervisor:
         if action == "service-disable":
             return self._service("disable")
         if action == "login-status":
-            snapshot = login_status(self._session).as_dict()
+            snapshot = login_status(self._session, self._base_env()).as_dict()
             snapshot['automaticSend'] = bool(snapshot['automaticSend'] and self.lease.auto_allowed())
             return snapshot
         if action == "login-action":
@@ -900,7 +891,7 @@ class Supervisor:
                 previous = self.lease.snapshot()
                 self.lease.claim(owner)
                 try:
-                    return login_action(self._session, str(payload.get('operation') or ''))
+                    return login_action(self._session, str(payload.get('operation') or ''), self._base_env())
                 except Exception as exc:
                     raise ControlError(str(getattr(exc, 'code', type(exc).__name__)), str(exc)) from exc
                 finally:
@@ -908,7 +899,7 @@ class Supervisor:
                         self.lease.release(owner, reason='login_action')
         if action == "login-qr":
             try:
-                return capture_login_qr(self._session)
+                return capture_login_qr(self._session, self._base_env())
             except Exception as exc:
                 raise ControlError(
                     str(getattr(exc, "code", type(exc).__name__)),

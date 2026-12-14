@@ -80,7 +80,7 @@ def _redact(value: Any) -> Any:
         result = {}
         for key, item in value.items():
             if str(key).casefold() in SENSITIVE_KEYS:
-                result[key] = "[REDACTED]"
+                result[key] = ""
             else:
                 result[key] = _redact(item)
         return result

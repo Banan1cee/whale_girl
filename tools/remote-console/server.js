@@ -609,6 +609,9 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
           javascriptPlugins: featureState.features?.find(item => item.key === 'plugins')?.value === true };
       }
       case 'voice': {
+        if (linuxRuntime) return { title: '语音发送', rows: [
+          'Linux 语音配置、试听与发送尚未接通网页管理；当前不可用。',
+        ], voice: { available: false } };
         const voice = await launcherFeature('voice-read');
         return { title: '语音发送', rows: [], voice };
       }

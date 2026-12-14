@@ -528,6 +528,7 @@ function featureSection(parent, title) {
 
 function voicePanel(voice) {
   const panel = document.createElement('div');
+  if (voice.available === false) return panel;
   featureGate(panel, '启用语音发送（实验性）', '开关即时保存。关闭时停止新的语音任务并取消待处理任务。', voice.enabled, 'voice-toggle');
   if (!voice.enabled) return panel;
 
@@ -1149,7 +1150,7 @@ function systemPanel(system) {
   target.append(
     new Option('Ubuntu 桌面', 'ubuntu-desktop'),
     new Option('原生服务器', 'native-server'),
-    new Option('Docker 轻量版', 'docker-headless'),
+    new Option('Docker 轻量版', 'docker'),
     new Option('Docker 可视化版', 'docker-browser'),
   );
   target.value = 'docker';
@@ -1160,7 +1161,7 @@ function systemPanel(system) {
     const result = await runPageCommand('migration-preflight', undefined, {
       path: path.value.trim(),
       source: source.value,
-      target: target.value,
+      target: target.value === 'docker' && source.value === 'docker-browser' ? 'docker-headless' : target.value,
     });
     migration.textContent = [
       result.route?.source,

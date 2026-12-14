@@ -112,7 +112,19 @@ class LinuxBackupTests(unittest.TestCase):
         restored = self.root / "target" / "personas" / "p.json"
         self.assertEqual(restored.read_text("utf-8"), '{"name":"Alice"}')
         restored_config = json.loads((config_target / "config.json").read_text("utf-8"))
-        self.assertEqual(restored_config["deepseek"]["apiKey"], "[REDACTED]")
+        self.assertEqual(restored_config["deepseek"]["apiKey"], "")
+
+    def test_portable_restore_leaves_no_placeholder_credentials(self):
+        settings = self.data / 'settings.json'
+        settings.write_text(json.dumps({'providers': [{'apiKey': 'fixture-key'}],
+            'token': 'fixture-token', 'name': 'keep'}), 'utf-8')
+        archive = self.root / 'portable.tar.gz'
+        self.manager.create(archive)
+        self.manager.restore(archive, confirm=True)
+        restored = json.loads(settings.read_text('utf-8'))
+        self.assertFalse(restored['providers'][0]['apiKey'])
+        self.assertFalse(restored['token'])
+        self.assertEqual(restored['name'], 'keep')
 
 
 if __name__ == "__main__":
