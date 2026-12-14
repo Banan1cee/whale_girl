@@ -16,6 +16,7 @@ function build(customPrompt, enabled, ...platformArg) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-cap-'));
   const config = {
     ...DEFAULT_CONFIG,
+    sticker: { ...DEFAULT_CONFIG.sticker, mode: 'category' },
     root,
     features: { ...DEFAULT_CONFIG.features, stickers: enabled },
     persona: { ...DEFAULT_CONFIG.persona, name: '审计测试角色', customPrompt },
@@ -84,6 +85,7 @@ test('图库有图时，提示词里带上分类名和张数', () => {
     fs.writeFileSync(path.join(root, 'data/stickers/炸毛/b.gif'), 'x');
     const config = {
       ...DEFAULT_CONFIG,
+      sticker: { ...DEFAULT_CONFIG.sticker, mode: 'category' },
       root,
       features: { ...DEFAULT_CONFIG.features, stickers: true },
       persona: { ...DEFAULT_CONFIG.persona, name: '审计测试角色', customPrompt: '' },
@@ -113,6 +115,7 @@ test('四分类只有三个有图：只把有图的三个给模型，自定义�
       JSON.stringify([{ label: '阴阳怪气', chance: 0.25 }]), 'utf8');
     const config = {
       ...DEFAULT_CONFIG,
+      sticker: { ...DEFAULT_CONFIG.sticker, mode: 'category' },
       root,
       features: { ...DEFAULT_CONFIG.features, stickers: true },
       persona: { ...DEFAULT_CONFIG.persona, name: '审计测试角色', customPrompt: '' },
@@ -139,6 +142,7 @@ test('stickerDemand 只加在尾部，system 一个字节都不变', () => {
     fs.writeFileSync(path.join(root, 'data/stickers/开心/a.gif'), 'x');
     const base = {
       ...DEFAULT_CONFIG,
+      sticker: { ...DEFAULT_CONFIG.sticker, mode: 'category' },
       root,
       features: { ...DEFAULT_CONFIG.features, stickers: true },
       persona: { ...DEFAULT_CONFIG.persona, name: '审计测试角色', customPrompt: '' },

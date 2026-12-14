@@ -45,6 +45,7 @@ const { extractMentionNames } = require('../core/mentions');
 const { cannedReply, dismissReply } = require('./stages/canned');
 const reminderCore = require('../core/reminder');
 const stickers = require('../adapters/stickers');
+const stickerMeanings = require('../adapters/stickerMeanings');
 const voiceReply = require('../core/voiceReply');
 const envInfo = require('../services/envInfo');
 const { LIMITS } = require('../memory/constants');
@@ -1980,8 +1981,12 @@ class Bot {
       && stickers.isOn(this.config)
       && new RegExp(`^(?:请|麻烦)?\\s*(?:给我|帮我)?\\s*(?:发(?:给我)?|来|甩|丢)\\s*(?:一?[个张]|点)?\\s*(?:(${stickerCategories})(?:的)?\\s*)?(?:表情包|表情|动图|贴纸|梗图)(?:吧|呗|嘛|呀|啊|吗)?[\\s。！!？?~～]*$`)
         .exec(String(msg.text || '').trim());
-    if (stickerRequest) {
-      const sticker = this.stickerFor({ msg, stickerCategory: stickerRequest[1] });
+    const repeat = localWechat && msg?.platform === 'wechat' && stickers.isOn(this.config)
+      && stickerMeanings.settings(this.config).mode !== 'category' && stickerMeanings.repeatRequest(msg.text)
+      && this.store.events(decision.key, 12).some(e => e.type === 'sticker');
+    if (stickerRequest || repeat) {
+      const first = decision.stickerChoices?.[0];
+      const sticker = this.stickerFor({ msg, stickerCategory: first?.code || stickerRequest?.[1], stickerChoice: first });
       const reply = sticker ? '给你挑了一张' : '这次没能排上表情包，可能没图或上一张还在发送';
       const text = await this.applyBeforeSend(decision, reply, { signal });
       const bubbles = this.finalize(decision, text);
@@ -2104,7 +2109,13 @@ class Bot {
       ...(decision.pat ? { pat: true } : {}),
       ...(decision.pat && decision.patId ? { patId: decision.patId } : {}),
       ...(decision.separateText ? { separateText: true } : {}),
-      // 表情包分类由模型写在正文里的标记决定，这里带出去给网关排队
+      // 仅把本轮实际命中的一张交给网关，插件输出仍不能产生宿主动作。
+      ...(decision.stickerChoices?.length ? {
+        stickerChoice: decision.stickerCategory
+          ? decision.stickerChoices.find(item => item.code === decision.stickerCategory)
+          : decision.stickerChoices[0],
+        hasStickerChoices: true,
+      } : {}),
       ...(decision.stickerCategory ? { stickerCategory: decision.stickerCategory } : {}),
       // 这一轮是否命中“提醒带一张”；网关用它决定 ensureSend 要不要补图
       ...(decision.msg && decision.msg.stickerDemand ? { stickerDemand: true } : {}),

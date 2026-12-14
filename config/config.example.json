@@ -287,7 +287,9 @@
   "sticker": {
     "collectReceived": false,
     "_收集说明": "开启后将收到的表情原图去重保存到 data/收集的表情包，保留动图；独立于发送开关。",
-    "_说明": "表情包（实验性）：总闸在 features.stickers。文件夹 data/stickers/<傲娇|炸毛|开心|自定义>/（中英文名都认）。发哪一类优先由模型在回复里用 [[sticker:分类名]] 决定，程序不猜情绪、不按概率配图；分类没有图或名字不对就不发。demandChance 决定“这一轮要不要在尾部提醒她带一张”（0=不提醒，0.7≈五到六成轮次，1=每轮提醒）；ensureSend=true 时，命中提醒的轮次即使模型没写标记也由程序补一张（1.0 + 开启才约等于每轮都发，难过/求助除外）。控制台可以上传/删除/预览缩略图。",
+    "mode": "smart",
+    "fallback": false,
+    "_说明": "总开关为 features.stickers。category 沿用分类选图，smart 按图意匹配，strict 只用明确合适的图片。只有 smart 在没有候选时可通过 fallback 开启分类回退。demandChance 控制提醒频率，ensureSend 允许命中提醒但没写标记时补图，不能绕过严格筛选或替换失效的编号。聊天模型只收到候选的简短文字资料，原图仅在确认识别时发给看图服务。",
     "dir": "data/stickers",
     "testChat": "文件传输助手",
     "demandChance": 0.7,

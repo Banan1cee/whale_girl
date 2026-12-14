@@ -12,6 +12,7 @@ const path = require('node:path');
 const { resolveRuntimePaths } = require('./platform');
 const { readJson } = require('./jsonFile');
 const { replaceFileAtomicSync } = require('./atomicFile');
+const { parseBoolean } = require('./configValues');
 
 /**
  * 模型服务预设。needsKey 表示必须填 API Key；本地地址（localhost/内网）会自动免 Key。
@@ -232,12 +233,11 @@ const DEFAULT_CONFIG = {
   // 关闭时整个功能不生效：不挑图、不回包带字段、桥接不轮询、测试接口 404。
   sticker: {
     collectReceived: false,
+    // 新装和升级均默认按含义选图，保留用户之后明确选择的模式。
+    mode: 'smart',
+    fallback: false,
     dir: 'data/stickers',
-    // 三类内置 + 自定义分类：发哪一类仍由模型在回复里用 [[sticker:分类]] 决定，
-    // 程序不猜情绪、不按概率配图。demandChance 只决定“这一轮要不要在尾部提醒她带一张”，
-    // 0 = 完全不提醒（只靠模型自觉），0.7 ≈ 五到六成轮次提醒，1 = 每轮都提醒。
-    // ensureSend=true 时，命中提醒的轮次即使模型没写标记也由程序补一张（按回复语气选分类），
-    // 这样 1.0 才约等于“每轮都发”；难过/求助的严肃窗口仍然不发。
+    // 提醒概率不参与排序。补图也要遵循本轮候选与回退策略。
     // 自定义分类存在 data/sticker-categories.json（不进 config，避免被表单转成字符串）。
     testChat: '文件传输助手', // 启动器「发送测试表情包」默认发到哪
     demandChance: 0.7,
@@ -502,8 +502,12 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false 
   const oldSearch = fromFile.websearch?.api;
   if (oldSearch && !Object.prototype.hasOwnProperty.call(oldSearch, 'followChat') && oldSearch.providers?.length) cfg.websearch.api.followChat = false;
   registerSecrets(cfg);
-  // 表情包不再按概率发送（分类由模型标记决定），旧的 chances / genericChance
-  // 即使还留在 config.json 里也不参与运行，这里不再做任何兼容搬移。
+  // 校验器接受旧版表单保存的字符串布尔值，发送和管理接口要读到相同的开关。
+  if (isPlainObject(cfg.sticker)) {
+    for (const key of ['fallback', 'ensureSend']) {
+      cfg.sticker[key] = parseBoolean(cfg.sticker[key]) ?? cfg.sticker[key];
+    }
+  }
   // 老配置迁移（在 env 覆盖之前做，避免把用户的 env 设置改掉）
   const migrated = migrateSampling(cfg);
   if (migrated && configExists && !readOnly) {

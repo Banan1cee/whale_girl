@@ -331,6 +331,8 @@ class Gateway {
         sticker = this.bot.stickerFor({
           msg,
           stickerCategory: result.stickerCategory,
+          stickerChoice: result.stickerChoice,
+          hasStickerChoices: result.hasStickerChoices,
           stickerDemand: Boolean(result.stickerDemand),
           error: Boolean(result.error),
         }, result.reply);

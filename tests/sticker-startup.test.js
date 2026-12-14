@@ -146,6 +146,7 @@ test('maintenance 幂等：同一次启动里重复 startMaintenance 只跑一�
   const { loadConfig } = require('../src/infra/config');
   const cfg = loadConfig({ root, env: {} });
   const service = new StickerService(cfg);
+  t.after(() => service.stop());
   assert.equal(service.maintenance.phase, 'idle', '构造完不能已经跑过维护');
   assert.equal(service.startMaintenance(), true, '第一次要排期');
   assert.equal(service.startMaintenance(), false, '排期后重复调用要被挡住');

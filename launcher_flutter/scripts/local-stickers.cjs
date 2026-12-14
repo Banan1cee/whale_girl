@@ -15,7 +15,7 @@ const stickers = require(path.join(root, 'src/adapters/stickers'));
   const fs = require('node:fs/promises');
   try {
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-      if (entry.isDirectory() && !seen.has(entry.name)) {
+      if (entry.isDirectory() && !entry.name.startsWith('.') && !seen.has(entry.name)) {
         const label = stickers.cleanCategoryLabel(entry.name);
         if (label === entry.name) categories.push({ key: stickers.extraKey(label), label });
       }
@@ -26,9 +26,12 @@ const stickers = require(path.join(root, 'src/adapters/stickers'));
     const items = await stickers.categoryItemsAsync(dir, cat.key);
     emotions.push({ ...cat, items, count: items.length });
   }
-  process.stdout.write(JSON.stringify({ ok: true, dir,
-    enabled: config.sticker?.enabled === true,
+  const meanings = require(path.join(root, 'src/adapters/stickerMeanings'));
+  await meanings.forConfig(config).refresh({ readOnly: true });
+  meanings.annotate(config, emotions);
+  process.stdout.write(JSON.stringify({ ok: true, dir, ...meanings.settings(config),
+    configuredDir: config.sticker?.dir || '',
+    testChat: config.sticker?.testChat || '文件传输助手',
     demandChance: config.sticker?.demandChance ?? 0.7,
-    demandEnsure: config.sticker?.demandEnsure === true,
     collectReceived: config.sticker?.collectReceived === true, emotions }));
 })().catch(() => { process.stderr.write('读取本地图库失败'); process.exitCode = 1; });

@@ -19,6 +19,7 @@ function fixture(t, on = true) {
   const cfg = loadConfig({ root, env: {} });
   cfg.root = root;
   cfg.features.stickers = on;
+  cfg.sticker.mode = 'category';
   cfg.sticker.chances = { cute: 1, angry: 1, happy: 1 };
   return { root, cfg };
 }
@@ -213,6 +214,7 @@ test('任务过期不重试，满队列明确报错而非静默丢任务', (t) =
 async function live(t) {
   const { root } = fixture(t, false);
   fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ server: { port: 0, openBrowser: false }, watchConfig: false,
+    sticker: { mode: 'category' },
     persona: { ownerName: '测试主人', master: { wxids: ['wxid-master'] } },
     gateway: { wechat: { enabled: true, inboundToken: 'sticker-test-token' } } }));
   const inst = await startServer({ root, env: { WHALE_LOG_FILE: '', WHALE_TEST_NO_SHELL: '1' }, port: 0, openBrowser: false });
