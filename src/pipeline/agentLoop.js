@@ -127,7 +127,10 @@ function encodeResult(result) {
 }
 
 /** tools 是调用方已授权的只读能力。未授权的功能不能注册进来。 */
-async function runAgentLoop({ llm, system, turns, tools = [], signal, requestContext } = {}) {
+async function runAgentLoop({ llm, system, turns, tools = [], signal, requestContext, maxCalls = MAX_CALLS } = {}) {
+  // 预算是调用方的决定：内置只读工具多了以后 2 次不够用，但插件-only 的旧回合
+  // 仍然按 2 次走，默认值不变。
+  const budget = Number.isFinite(maxCalls) && maxCalls > 0 ? Math.floor(maxCalls) : MAX_CALLS;
   const controller = new AbortController();
   const abort = () => controller.abort(agentError('aborted', 'agent cancelled', FRIENDLY.network));
   const timeout = () => controller.abort(agentError('timeout', 'agent deadline exceeded', FRIENDLY.timeout));
@@ -170,7 +173,7 @@ async function runAgentLoop({ llm, system, turns, tools = [], signal, requestCon
     const continuation = [];
     const seen = new Set();
     while (true) {
-      const remaining = definitions.length ? MAX_CALLS - seen.size : 0;
+      const remaining = definitions.length ? budget - seen.size : 0;
       const { finishReason, message } = (await runStep(() => llm.completeAgent({
         system, turns, continuation: continuation.slice(), tools: definitions, toolChoice: remaining ? 'auto' : 'none',
         signal: controller.signal, requestContext: usageContext,
@@ -218,4 +221,4 @@ async function runAgentLoop({ llm, system, turns, tools = [], signal, requestCon
   }
 }
 
-module.exports = { runAgentLoop };
+module.exports = { runAgentLoop, MAX_CALLS };
