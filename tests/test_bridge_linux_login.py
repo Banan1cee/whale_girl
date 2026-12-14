@@ -2,7 +2,13 @@ import unittest
 from unittest import mock
 
 from bridge_linux.atspi import AtspiBridgeError, _walk
-from bridge_linux.login import LoginSnapshot, _qr_crop, capture_login_qr, login_status
+from bridge_linux.login import (
+    LoginSnapshot,
+    _capture_qr_payload,
+    _qr_crop,
+    capture_login_qr,
+    login_status,
+)
 
 
 class LoginQrTests(unittest.TestCase):
@@ -55,4 +61,69 @@ class LoginQrTests(unittest.TestCase):
         cv2.QRCodeDetector.return_value.detect.return_value = (False, None)
         with self.assertRaises(AtspiBridgeError) as raised:
             _qr_crop(mock.Mock(), cv2)
+        self.assertEqual(raised.exception.code, "qr_not_visible")
+
+    def test_capture_retries_a_stale_frame_before_accepting_qr(self):
+        stale = mock.MagicMock()
+        stale.shape = (136, 136, 3)
+        fresh = mock.MagicMock()
+        fresh.shape = (136, 136, 3)
+        cv2 = mock.Mock()
+        cv2.QRCodeDetector.return_value.detect.side_effect = [
+            (False, None),
+            (False, None),
+            (False, None),
+            (True, [[[20, 20], [120, 20], [120, 120], [20, 120]]]),
+        ]
+        capture = mock.Mock(side_effect=[stale, fresh])
+        self.assertIs(_capture_qr_payload(capture, cv2, attempts=2, delay=0),
+                      fresh.__getitem__.return_value)
+        self.assertEqual(capture.call_count, 2)
+
+    def test_detector_miss_retries_with_white_padding_without_returning_padding(self):
+        frame = mock.MagicMock()
+        frame.shape = (136, 136, 3)
+        padded = mock.MagicMock()
+        cv2 = mock.Mock()
+        cv2.copyMakeBorder.return_value = padded
+        cv2.QRCodeDetector.return_value.detect.side_effect = [
+            (False, None),
+            (True, [[[36, 36], [136, 36], [136, 136], [36, 136]]]),
+        ]
+        self.assertIs(_capture_qr_payload(lambda: frame, cv2, attempts=1, delay=0),
+                      frame.__getitem__.return_value)
+        cv2.copyMakeBorder.assert_called_once()
+
+    def test_detector_miss_retries_with_nearest_scaled_padded_frame(self):
+        frame = mock.MagicMock()
+        frame.shape = (136, 136, 3)
+        padded = mock.MagicMock()
+        scaled = mock.MagicMock()
+        cv2 = mock.Mock()
+        cv2.copyMakeBorder.return_value = padded
+        cv2.resize.return_value = scaled
+        cv2.QRCodeDetector.return_value.detect.side_effect = [
+            (False, None),
+            (False, None),
+            (True, [[[72, 72], [272, 72], [272, 272], [72, 272]]]),
+        ]
+        self.assertIs(_capture_qr_payload(lambda: frame, cv2, attempts=1, delay=0),
+                      frame.__getitem__.return_value)
+        cv2.resize.assert_called_once_with(
+            padded,
+            None,
+            fx=2,
+            fy=2,
+            interpolation=cv2.INTER_NEAREST,
+        )
+
+    def test_all_detector_variants_must_fail_closed(self):
+        frame = mock.MagicMock()
+        frame.shape = (136, 136, 3)
+        cv2 = mock.Mock()
+        cv2.copyMakeBorder.return_value = mock.MagicMock()
+        cv2.resize.return_value = mock.MagicMock()
+        cv2.QRCodeDetector.return_value.detect.return_value = (False, None)
+        with self.assertRaises(AtspiBridgeError) as raised:
+            _capture_qr_payload(lambda: frame, cv2, attempts=1, delay=0)
         self.assertEqual(raised.exception.code, "qr_not_visible")

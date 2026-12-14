@@ -2,7 +2,7 @@ import unittest
 from unittest import mock
 
 from bridge_linux.atspi import AtspiBridgeError, NodeRef
-from bridge_linux.login import login_status
+from bridge_linux.login import _qr_control, _qr_region, login_status
 
 
 def node(name, role='push button', path=(0, 1)):
@@ -54,6 +54,29 @@ class LoginActionsTests(unittest.TestCase):
         self.assertEqual(login_status(self.session, self.client).status, 'awaiting_scan')
         self.items.clear()
         self.assertEqual(login_status(self.session, self.client).status, 'verification_required')
+
+    def test_qr_capture_requires_the_scan_hint_and_one_exact_control(self):
+        self.items[:] = [node('扫码登录', 'label')]
+        self.assertIsNone(_qr_control(self.items))
+        self.items[:] = [node('二维码', 'push button')]
+        self.assertIsNone(_qr_control(self.items))
+        self.items.append(node('扫码登录', 'label', path=(0, 3)))
+        self.assertEqual(_qr_control(self.items).name, '二维码')
+        self.items[:] = [node('二维码', 'image'), node('扫码登录', 'label', path=(0, 3))]
+        self.assertEqual(_qr_control(self.items).role, 'image')
+        self.items.append(node('二维码', 'image', path=(0, 4)))
+        self.assertIsNone(_qr_control(self.items))
+
+    def test_qr_region_maps_only_the_authorized_control(self):
+        frame = node('微信', 'frame', (0,))
+        frame.node.bounds = (580, 260, 280, 380)
+        qr = node('二维码', 'image', (0, 1))
+        qr.node.bounds = (652, 345, 136, 136)
+        hint = node('扫码登录', 'label', (0, 2))
+        self.items[:] = [frame, qr, hint]
+        with mock.patch('bridge_linux.login._bounds', side_effect=lambda item: item.bounds):
+            self.assertEqual(_qr_region(self.items, (580, 260, 280, 380)),
+                             (652, 345, 136, 136))
 
     def test_logged_in_without_open_chat_does_not_enable_sending(self):
         self.items[:] = [node('导航', 'tool bar'), node('会话', 'list')]
