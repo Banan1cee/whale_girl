@@ -251,7 +251,7 @@ void main() {
     ]);
     expect(find.textContaining('内核没在运行'), findsOneWidget);
 
-    await tester.tap(find.text('全部'));
+    await tester.tap(find.text('概览'));
     await tester.pump();
     expect(find.text('普通插件'), findsOneWidget);
     expect(find.textContaining('表情包目录'), findsNothing);
@@ -281,7 +281,7 @@ void main() {
     expect(packCalls, isEmpty);
     expect(find.textContaining('表情包总开关尚未开启'), findsOneWidget);
 
-    await tester.tap(find.text('全部'));
+    await tester.tap(find.text('概览'));
     await tester.pump();
     expect(find.text('普通插件'), findsOneWidget);
     expect(find.textContaining('表情包总开关尚未开启'), findsNothing);

@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 
 import '../theme/launcher_executable_theme.dart';
 import '../theme/launcher_theme_package.dart';
+import 'plugin_market_category.dart';
 import 'plugin_settings_validation.dart';
 import 'official_plugin_records.dart';
 
@@ -310,6 +311,7 @@ class PluginCatalogEntry {
     required this.readme,
     required this.discussionIssue,
     this.images = const [],
+    this.marketCategory,
   });
 
   final PluginManifest manifest;
@@ -322,6 +324,7 @@ class PluginCatalogEntry {
   final PluginDisplayAsset? readme;
   final int discussionIssue;
   final List<PluginDisplayAsset> images;
+  final PluginMarketCategory? marketCategory;
 
   String get id => manifest.id;
   String get name => manifest.name;
@@ -403,6 +406,9 @@ class PluginCatalogEntry {
         packageSha256: sha256,
         packageBytes: bytes,
         updatedAt: _textValue(displayMap['updatedAt']),
+        marketCategory: manifest.isTheme
+            ? null
+            : PluginMarketCategory.parse(displayMap['category']),
         readme: readme,
         images: displayMap['images'] is List
             ? (displayMap['images'] as List)

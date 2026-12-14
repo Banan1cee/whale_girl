@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:whale_launcher/data/plugins/plugin_market_category.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 
 void main() {
@@ -93,6 +94,7 @@ void main() {
         },
         'display': <String, dynamic>{
           'updatedAt': '2026-12-10T10:00:00+08:00',
+          'category': 'memory',
         },
       },
       <String, dynamic>{'manifest': <String, dynamic>{}},
@@ -103,6 +105,8 @@ void main() {
     );
     expect(entries, hasLength(1));
     expect(entries.single.id, 'test-tool');
+    expect(entries.single.marketCategory, PluginMarketCategory.memory);
+    expect(entries.single.manifest.raw.containsKey('category'), isFalse);
     expect(entries.single.packageBytes, 1024);
   });
 

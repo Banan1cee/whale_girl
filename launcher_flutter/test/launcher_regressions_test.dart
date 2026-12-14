@@ -320,6 +320,10 @@ void main() {
           expect(scrollable.position.maxScrollExtent, 0,
               reason: '$page should fit in the 1920×1080 app content area');
         }
+        if (page == 'status') {
+          await tester.tap(find.text('打开插件市场'));
+          expect(c.page, LauncherPage.plugins);
+        }
         await tester.drag(
           find.byType(SingleChildScrollView).first,
           const Offset(0, -1200),

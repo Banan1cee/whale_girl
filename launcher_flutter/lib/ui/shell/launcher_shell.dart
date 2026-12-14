@@ -907,7 +907,7 @@ class _NavItem extends StatelessWidget {
         LauncherPage.reminders => Icons.notifications_active_outlined,
         LauncherPage.bridge => Icons.chat_bubble_outline_rounded,
         LauncherPage.diagnostics => Icons.monitor_heart_outlined,
-        LauncherPage.plugins => Icons.extension_outlined,
+        LauncherPage.plugins => Icons.storefront_outlined,
         LauncherPage.settings => Icons.settings_outlined,
       };
 
