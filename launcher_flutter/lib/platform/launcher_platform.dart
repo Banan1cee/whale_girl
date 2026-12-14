@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'host_control.dart';
 import 'linux_runtime_client.dart';
+import 'voice_host.dart';
+import 'windows_phone_actions.dart';
 
 class LauncherProcessInfo {
   LauncherProcessInfo({
@@ -33,6 +35,11 @@ class LauncherPlatform {
   final String rootDirectory;
   late final HostControl hostControl = HostControl(rootDirectory);
   late final LinuxRuntimeClient linuxRuntime = LinuxRuntimeClient();
+
+  late final VoiceHost voiceHost = VoiceHost(rootDirectory);
+  Future<void> restartWechat(int pid) =>
+      runWindowsAction(rootDirectory, wechatPid: pid);
+  Future<void> openVoiceDriver() => runWindowsAction(rootDirectory);
 
   bool get isWindows => Platform.isWindows;
   bool get isLinux => Platform.isLinux;
@@ -270,7 +277,8 @@ class LauncherPlatform {
   }
 
   Future<Map<String, dynamic>> stopLinuxRuntime() => linuxRuntime.stop();
-  Future<Map<String, dynamic>> shutdownLinuxRuntime() => linuxRuntime.shutdown();
+  Future<Map<String, dynamic>> shutdownLinuxRuntime() =>
+      linuxRuntime.shutdown();
   Future<Map<String, dynamic>> restartLinuxKernel() =>
       linuxRuntime.restartKernel();
   Future<Map<String, dynamic>> restartLinuxBridge() =>

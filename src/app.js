@@ -208,6 +208,8 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     scheduler: runtime.scheduler,
   });
   runtime.bot.moments = runtime.moments;
+  // 聊天工具要查通讯录：和 diary/moments 一样挂到 bot 上，工具只读这份缓存。
+  runtime.bot.contacts = runtime.contacts;
   runtime.moments.startAutoRead();
   runtime.momentsPublisher = new MomentsPublisher({
     config, store, llm: runtime.llm, logger: child('moments'),

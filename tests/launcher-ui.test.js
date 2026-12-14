@@ -488,6 +488,8 @@ test('图标接好了：Flutter 启动器与安装包图标', () => {
   const iss = read('installer/whale.iss');
   const flutterIco = path.join(root, 'launcher_flutter', 'windows', 'runner', 'resources', 'app_icon.ico');
   assert.ok(fs.existsSync(flutterIco), '缺少 launcher_flutter/windows/runner/resources/app_icon.ico');
+  assert.ok(fs.readFileSync(flutterIco).equals(fs.readFileSync(ico)),
+    'Windows 启动器和安装包必须使用鲸鲸原版图标，不能退回 Flutter 模板图标');
   const flutterHead = fs.readFileSync(flutterIco).subarray(0, 4);
   assert.deepEqual([...flutterHead], [0x00, 0x00, 0x01, 0x00], 'Flutter app_icon.ico 不是 ICO 文件');
   assert.match(

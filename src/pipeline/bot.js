@@ -105,7 +105,7 @@ function isContextLengthError(err) {
 // 这个是防「同时开了几十个群，每个都没超但加起来停不下来」。固定 30，不给配。
 const GLOBAL_REPLY_CAP_PER_MINUTE = 30;
 const memoryBudget = require('../memory/budget');
-const buildPromptDecision = require('./decisionPrompt').createPromptStage({ persona, features, envInfo, memoryBudget, momentsIntent, separateReplyRe: SEPARATE_REPLY_RE, describeError });
+const buildPromptDecision = require('./decisionPrompt').createPromptStage({ persona, features, envInfo, memoryBudget, momentsIntent, separateReplyRe: SEPARATE_REPLY_RE, describeError, chatAgentTools });
 const usage = require('./usage').createUsage({ memoryBudget, budgetPricing });
 const { createFinalizer, splitActionControlMarks, stripActionControlMarks } = require('./finalize');
 const ACTION_MARK_STRIPPERS = { stripSilenceMark, stripStickerMarks, stripPatMark };
@@ -1310,7 +1310,7 @@ class Bot {
     const modelInfo = this.modelContext();
     const trimScale = this.calibrationEngine().trimScale(modelInfo);
     const mem = this.loadMemoryContext({ key, msg, clean, displayName, isGroup, mentionedNames, nowMs, tokenScale: trimScale });
-    const decision = await buildPromptDecision(this, { msg, key, clean, atMe, isGroup, mentionedNames, voiceRequested, now, nowMs, session, profile, displayName, appended, triggerResult, linkText, isMaster, state, mem, relationsOn, modelInfo, trimScale });
+    const decision = await buildPromptDecision(this, { msg, key, clean, atMe, isGroup, mentionedNames, voiceRequested, now, nowMs, session, profile, displayName, appended, triggerResult, linkText, isMaster, state, mem, relationsOn, modelInfo, trimScale, useAgent });
     if (useAgent && decision.action === 'reply') agentDecisions.add(decision);
     return decision;
   }
@@ -1538,13 +1538,14 @@ class Bot {
         used = true;
         this.logger?.info?.('[agent] stage=call tool=' + name);
       };
-      const tools = chatAgentTools.catalog(this, onUse);
+      const tools = chatAgentTools.catalog(this, onUse, decision.msg);
       const metadata = {};
       const options = this.chatModelOptions(decision, metadata);
       const networkAllowed = () => this.config.agentTools?.enabled === true
         && this.config.agentTools?.webSearch === true && this.config.websearch?.enabled !== false;
       const llm = createChatAgentClient(this.llm, { ...options, networkAllowed }, onUse);
-      const answer = await runAgentLoop({ llm, system, turns, tools, signal });
+      const answer = await runAgentLoop({ llm, system, turns, tools, signal,
+        maxCalls: chatAgentTools.budgetFor(tools) });
       decision.generatedTitle = metadata.generatedTitle;
       decision.nativeLinkCalls = metadata.nativeLinkCalls;
       this.logger?.info?.('[agent] stage=final usedTools=' + used);

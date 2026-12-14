@@ -67,13 +67,109 @@ def _test(root: str) -> str:
                 pass
 
 
+def _devices():
+    try:
+        return voice_media.list_audio_devices()
+    except Exception:
+        # 设备不可用时仍可读取语音配置。真正启用前仍由 save_settings 校验声卡。
+        return []
+
+
+def _choices(rows):
+    return [{"id": row["Id"], "label": row["Name"]} for row in rows[:500]]
+
+
+def _phone_voice(root, request):
+    action = request["action"]
+    settings = voice_media.load_settings(root)
+    if action == "voice-read":
+        profiles = []
+        for row in voice_media.provider_rows(root):
+            pid = row["Id"]
+            profile = settings if pid == settings["Provider"] else settings["Profiles"].get(pid)
+            if not isinstance(profile, dict):
+                profile = row["defaults"]
+            model = profile.get("Model") or row["defaults"]["Model"]
+            voice = profile.get("Voice") or row["defaults"]["Voice"]
+            profiles.append({
+                "id": pid, "label": row["Name"], "keyUrl": row["KeyUrl"], "hasKey": row["hasKey"],
+                "model": model, "voice": voice, "instructions": profile.get("Instructions", ""),
+                "models": _choices(voice_media.provider_choices(pid, [], model, False)),
+                "voices": _choices(voice_media.provider_choices(pid, [], voice, True, model)),
+            })
+        return {
+            "ok": True, "profiles": profiles, "enabled": settings["Enabled"],
+            "provider": settings["Provider"], "probability": settings["Probability"],
+            "groups": settings["Groups"], "privateChats": settings["Private"],
+            "timeout": settings["SynthTimeoutSec"], "hotkey": settings["RecordingHotkey"],
+            "device": settings["Device"], "devices": [
+                {"id": d["id"], "label": d["name"]} for d in _devices()
+            ],
+        }
+
+    def flag(name):
+        if type(request.get(name)) is not bool:
+            raise ValueError("开关状态无效")
+        return request[name]
+
+    if action == "voice-toggle":
+        settings["Enabled"] = flag("enabled")
+        voice_media.save_settings(root, settings)
+        return {"ok": True, "enabled": settings["Enabled"], "message": "语音开关已更新。"}
+
+    def field(name, limit, optional=False):
+        value = request.get(name, "")
+        if not isinstance(value, str) or len(value) > limit or (not optional and not value.strip()):
+            raise ValueError("请检查语音设置中的 " + name)
+        return value.strip()
+
+    pid = field("provider", 32)
+    voice_media.provider(pid)
+    key = field("apiKey", 250, True)
+    if any(c.isspace() for c in key):
+        raise ValueError("语音 Key 不能包含空格或换行")
+    if action == "voice-save":
+        def number(name):
+            value = request.get(name)
+            if type(value) not in (float, int):
+                raise ValueError("语音概率和超时必须填写数字")
+            return value
+        settings.update(Provider=pid, Model=field("model", 160), Voice=field("voice", 160),
+                        Device=field("device", 512), RecordingHotkey=field("hotkey", 60),
+                        Instructions=field("instructions", 1000, True), Probability=number("probability"),
+                        SynthTimeoutSec=number("timeout"), Groups=flag("groups"), Private=flag("privateChats"))
+        voice_media.save_settings(root, settings, key)
+        return {"ok": True, "message": "语音配置已保存。"}
+    key = key or voice_media.load_key(voice_media.key_file(root, pid))
+    if action == "voice-check-key":
+        ok, message = voice_media.check_key(pid, key)
+        return {"ok": ok, "message": message, "error": None if ok else message}
+    if action == "voice-catalog":
+        from concurrent.futures import ThreadPoolExecutor
+        model = field("model", 160, True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            models = pool.submit(voice_media.catalog, pid, key, False)
+            voices = pool.submit(voice_media.catalog, pid, key, True, "", model)
+            return {"ok": True, "models": _choices(models.result()), "voices": _choices(voices.result())}
+    raise ValueError("未知语音操作")
+
+
 def run(root: str, request: dict) -> object:
     action = str(request.get("action") or "")
+    if action.startswith("voice-"):
+        try:
+            return _phone_voice(root, request)
+        except TimeoutError:
+            raise ValueError("读取声卡超时，请在电脑上刷新声卡") from None
+        except ValueError:
+            raise
+        except Exception:
+            raise ValueError("语音操作失败，请检查电脑的声卡和语音服务连接") from None
     if action == "load":
         return {
             "ok": True,
             "settings": voice_media.load_settings(root),
-            "devices": voice_media.list_audio_devices(),
+            "devices": _devices(),
             "providers": voice_media.provider_rows(root),
         }
     if action == "save":

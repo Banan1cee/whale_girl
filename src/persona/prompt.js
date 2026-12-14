@@ -489,7 +489,7 @@ function maxCharsFor(config, msg = {}) {
  * static 进 system；dynamic 默认进最后一条 user 消息，关闭静态布局时也进 system。
  * @returns {{static: string[], dynamic: string[]}}
  */
-function buildBlocks({ config, msg = {}, profile, notes = [], noteReminders = [], sessionSummary = '', events = [], now = new Date(), realNow = now, timeZone = '', envBlock = '' } = {}) {
+function buildBlocks({ config, msg = {}, profile, notes = [], noteReminders = [], sessionSummary = '', events = [], now = new Date(), realNow = now, timeZone = '', envBlock = '', toolsBlock = '' } = {}) {
   const isGroup = msg.chatType === 'group';
   const isMaster = msg.isMaster === true;
   const P = config.persona || {};
@@ -573,6 +573,9 @@ function buildBlocks({ config, msg = {}, profile, notes = [], noteReminders = []
   statics.push(dayLine(now));
   // 表情包放在最后：越靠近生成位置，模型越会记得用；它本身是会话静态内容，不破坏前缀缓存
   if (stickerBlock) statics.push(stickerBlock);
+  // 工具自述紧随其后：由调用方按本轮真实工具生成（同一份 catalog），
+  // 既不动前缀缓存的其它块，也让「她知不知道自己有什么工具」有唯一来源。
+  if (toolsBlock) statics.push(toolsBlock);
 
   /* ── 本轮状态：只跟这一条消息有关 ── */
   dynamic.push(isGroup

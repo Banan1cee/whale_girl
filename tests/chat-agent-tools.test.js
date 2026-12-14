@@ -93,10 +93,13 @@ for (const stream of [false, true]) test('聊天只读闭环，本地未命中�
     return { status: 'ok', text: '检索摘要', items: [{ title: '示例', url: 'https://example.org', snippet: '测试证据' }] };
   });
   bot.llm.completeAgent = async ({ tools, continuation, toolChoice }) => {
-    assert.deepEqual(tools.map(x => x.name), ['slang_lookup', 'web_search', 'context_lookup']);
+    // 宿主工具（记忆召回、自身状态）也在场，名字顺序固定：内置 → 插件 → 宿主。
+    assert.deepEqual(tools.map(x => x.name),
+      ['slang_lookup', 'web_search', 'context_lookup', 'memory_recall', 'self_status']);
     if (++step === 1) return call('a', 'slang_lookup', { term: '不存在的夹具词条' });
     if (step === 2) { assert.deepEqual(JSON.parse(continuation.at(-1).content), { found: false }); return call('b', 'web_search', { query: '夹具查询' }); }
-    assert.equal(toolChoice, 'none'); assert.match(continuation.at(-1).content, /测试证据/);
+    // 宿主工具在场时预算放宽到 4（见 budgetFor），第 3 步还有余量。
+    assert.equal(toolChoice, 'auto'); assert.match(continuation.at(-1).content, /测试证据/);
     return stop('查到的是一个测试说法');
   };
   if (stream) {
@@ -112,7 +115,8 @@ for (const stream of [false, true]) test('聊天只读闭环，本地未命中�
 test('兼容路径、关闭联网和中途撤销开关', async t => {
   const bot = fixture(t);
   const tools = catalog(bot); bot.config.agentTools.webSearch = false;
-  assert.deepEqual(catalog(bot).map(t => t.name), ['slang_lookup', 'context_lookup']);
+  assert.deepEqual(catalog(bot).map(t => t.name),
+    ['slang_lookup', 'context_lookup', 'memory_recall', 'self_status']);
   await assert.rejects(tools[1].execute({ query: 'test' }, {}), /disabled/);
   assert.equal(tools[0].execute({ term: '破防' }, {}).found, true);
   bot.config.agentTools.enabled = false;
@@ -151,7 +155,8 @@ test('Node search then detail use the existing two-call loop and never disclose 
     assert.doesNotMatch(JSON.stringify({ tools, continuation }), /synthetic-private-key|allowAgentQueries/);
     if (++step === 1) return call('search', 'plugin_gengwiki-fixture_search_memes', { q: '合成梗' });
     if (step === 2) { assert.match(continuation.at(-1).content, /fixture/); return call('detail', 'plugin_gengwiki-fixture_get_meme', { slug: 'fixture' }); }
-    assert.equal(toolChoice, 'none'); assert.match(continuation.at(-1).content, /不是真实词条/);
+    // 预算 4（内置 + 宿主工具在场），两次插件调用后仍有余量；正文照旧只发最终回答。
+    assert.equal(toolChoice, 'auto'); assert.match(continuation.at(-1).content, /不是真实词条/);
     return stop('根据查询，这是用于测试的合成梗解释。');
   };
   try {

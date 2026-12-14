@@ -1,4 +1,3 @@
-import 'package:crypto/crypto.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -818,29 +817,8 @@ class _PluginsPageState extends State<PluginsPage> {
                 : () => _favorite(entry)),
       ]);
 
-  Future<String> _disclaimerHash() async {
-    final file = File(p.join(c.platform.rootDirectory, 'docs', '插件免责声明.md'));
-    final text = (await file.readAsString())
-        .replaceFirst(RegExp(r'^﻿'), '')
-        .replaceAll('\r\n', '\n')
-        .replaceAll('\r', '\n');
-    return sha256.convert(utf8.encode(text)).toString();
-  }
-
-  Future<bool> _loadDisclaimerAcknowledgement() async {
-    try {
-      final expected = await _disclaimerHash();
-      final response = await c.api.config();
-      final config = response['config'];
-      final plugins = config is Map ? config['plugins'] : null;
-      final ack = plugins is Map ? plugins['disclaimer'] : null;
-      return ack is Map &&
-          ack['acknowledged'] == true &&
-          '${ack['documentHash']}'.toLowerCase() == expected;
-    } catch (_) {
-      return false;
-    }
-  }
+  Future<String> _disclaimerHash() => c.disclaimerHash();
+  Future<bool> _loadDisclaimerAcknowledgement() => c.disclaimerAcknowledged();
 
   Future<void> _acceptDisclaimer() async {
     if (_accepting) return;
@@ -1284,18 +1262,8 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
-  int _compareVersions(String left, String right) {
-    final leftParts = left.split(RegExp(r'[.+-]'));
-    final rightParts = right.split(RegExp(r'[.+-]'));
-    for (var index = 0; index < 3; index++) {
-      final a =
-          index < leftParts.length ? int.tryParse(leftParts[index]) ?? 0 : 0;
-      final b =
-          index < rightParts.length ? int.tryParse(rightParts[index]) ?? 0 : 0;
-      if (a != b) return a.compareTo(b);
-    }
-    return 0;
-  }
+  int _compareVersions(String left, String right) =>
+      comparePluginVersions(left, right);
 
   Future<void> _enablePlugin(InstalledPlugin item) async {
     if (!_pluginsEnabled) {
