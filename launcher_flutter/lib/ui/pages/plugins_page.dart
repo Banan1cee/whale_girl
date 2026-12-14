@@ -892,15 +892,26 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
+  PluginMarketCategory? _categoryFor(
+      PluginManifest manifest, PluginMarketCategory? declared) {
+    if (manifest.isTheme) return null;
+    return declared ?? PluginMarketCategory.infer(manifest.provides.keys);
+  }
+
+  PluginCatalogEntry? _catalogForInstalled(InstalledPlugin item) => _catalog
+      .where((entry) =>
+          entry.id == item.id &&
+          entry.manifest.isTheme == item.manifest.isTheme &&
+          entry.author.trim().toLowerCase() ==
+              item.manifest.author.trim().toLowerCase())
+      .firstOrNull;
+
   bool _includesPlugin(
       PluginManifest manifest, PluginMarketCategory? category) {
     return switch (_section) {
       _MarketSection.overview => true,
-      _MarketSection.plugins => !manifest.isTheme &&
-          (_pluginCategory == null ||
-              _pluginCategory ==
-                  (category ??
-                      PluginMarketCategory.infer(manifest.provides.keys))),
+      _MarketSection.plugins => category != null &&
+          (_pluginCategory == null || _pluginCategory == category),
       _MarketSection.themes => manifest.isTheme,
       _MarketSection.personas || _MarketSection.stickers => false,
     };
@@ -909,13 +920,15 @@ class _PluginsPageState extends State<PluginsPage> {
   List<PluginCatalogEntry> get _visibleCatalog {
     final query = _search.text.trim().toLowerCase();
     final result = _catalog.where((entry) {
-      if (!_includesPlugin(entry.manifest, entry.marketCategory)) return false;
+      final category = _categoryFor(entry.manifest, entry.marketCategory);
+      if (!_includesPlugin(entry.manifest, category)) return false;
       if (query.isEmpty) return true;
       return <String>[
         entry.manifest.name,
         entry.manifest.id,
         entry.manifest.author,
         entry.manifest.description,
+        if (category != null) category.label,
       ].join(' ').toLowerCase().contains(query);
     }).toList(growable: false);
     if (_section == _MarketSection.overview) {
@@ -930,21 +943,16 @@ class _PluginsPageState extends State<PluginsPage> {
   List<InstalledPlugin> get _visibleInstalled {
     final query = _search.text.trim().toLowerCase();
     final result = _installed.where((item) {
-      final matchingEntry = _catalog
-          .where((entry) =>
-              entry.id == item.id &&
-              entry.author.trim().toLowerCase() ==
-                  item.manifest.author.trim().toLowerCase())
-          .firstOrNull;
-      if (!_includesPlugin(item.manifest, matchingEntry?.marketCategory)) {
-        return false;
-      }
+      final category = _categoryFor(
+          item.manifest, _catalogForInstalled(item)?.marketCategory);
+      if (!_includesPlugin(item.manifest, category)) return false;
       if (query.isEmpty) return true;
       return <String>[
         item.manifest.name,
         item.manifest.id,
         item.manifest.author,
         item.manifest.description,
+        if (category != null) category.label,
       ].join(' ').toLowerCase().contains(query);
     }).toList(growable: false);
     result.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
@@ -1467,6 +1475,7 @@ class _PluginsPageState extends State<PluginsPage> {
           required String updated,
           required String description,
           String? current,
+          String? category,
           bool newer = false}) =>
       Padding(
           padding: const EdgeInsets.only(top: 10, bottom: 12),
@@ -1480,6 +1489,7 @@ class _PluginsPageState extends State<PluginsPage> {
                         Small(
                             '版本：v$version（当前版本：${current == null ? '未安装' : 'v$current'}）${newer ? ' · 可更新' : ''}'),
                         Small('作者：$author'),
+                        if (category != null) Small('分类：$category'),
                         Small('上次更新：${updated.isEmpty ? '暂未提供' : updated}'),
                         const SizedBox(height: 10),
                         Small(description),
@@ -1500,6 +1510,8 @@ class _PluginsPageState extends State<PluginsPage> {
           author: entry.author,
           updated: entry.updatedAt,
           description: entry.manifest.description,
+          category: _categoryFor(entry.manifest, entry.marketCategory)?.label ??
+              _MarketSection.themes.label,
           current: installed?.manifest.version,
           newer: installed != null &&
               _compareVersions(entry.version, installed.manifest.version) > 0),
@@ -1676,7 +1688,7 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _openInstalledDetail(InstalledPlugin item) async {
-    final entry = _catalog.where((entry) => entry.id == item.id).firstOrNull;
+    final entry = _catalogForInstalled(item);
     await _openDetail(
         entry ??
             PluginCatalogEntry(
@@ -2089,7 +2101,7 @@ class _PluginsPageState extends State<PluginsPage> {
             version: entry.version,
             description: entry.manifest.description,
             official: entry.isOfficial,
-            badge: _LevelBadge(manifest: entry.manifest),
+            badge: _pluginBadges(entry.manifest, entry.marketCategory),
             activity: _activity(entry),
             onOpen: () => _openDetail(entry),
             primary: _marketPrimary(entry)),
@@ -2239,7 +2251,8 @@ class _PluginsPageState extends State<PluginsPage> {
       author: entry.author,
       version: entry.version,
       description: entry.description,
-      badge: const Tooltip(message: '人设预设 · 纯数据，不执行代码', child: Small('纯数据')),
+      badge: const Tooltip(
+          message: '人设预设 · 纯数据，不执行代码', child: _MarketCategoryBadge('人设包')),
       onOpen: () => setState(() => _detailPersona = entry),
       primary: _installedView || market.personaInstalled(entry.id)
           ? const Small('已安装')
@@ -2297,7 +2310,8 @@ class _PluginsPageState extends State<PluginsPage> {
             author: item.manifest.author,
             version: item.manifest.version,
             description: item.manifest.description,
-            badge: _LevelBadge(manifest: item.manifest),
+            badge: _pluginBadges(
+                item.manifest, _catalogForInstalled(item)?.marketCategory),
             official: market.isOfficialPackage(item),
             activity: _installedActivity(item.id),
             primary: Small(item.manifest.isTheme
@@ -2328,6 +2342,17 @@ class _PluginsPageState extends State<PluginsPage> {
       );
     }
     return grid;
+  }
+
+  Widget _pluginBadges(
+      PluginManifest manifest, PluginMarketCategory? declared) {
+    final category = _categoryFor(manifest, declared);
+    if (category == null) return _LevelBadge(manifest: manifest);
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      _MarketCategoryBadge(category.label),
+      const SizedBox(width: 4),
+      _LevelBadge(manifest: manifest),
+    ]);
   }
 
   Widget _emptyState({
@@ -2497,6 +2522,27 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
           ]);
 }
 
+class _MarketCategoryBadge extends StatelessWidget {
+  const _MarketCategoryBadge(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LauncherTheme.of(context).colors;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.ghostBg,
+        border: Border.all(color: colors.line),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Text(label, style: TextStyle(color: colors.text2, fontSize: 11)),
+      ),
+    );
+  }
+}
+
 class _LevelBadge extends StatelessWidget {
   const _LevelBadge({required this.manifest});
   final PluginManifest manifest;
@@ -2530,7 +2576,7 @@ class _LevelBadge extends StatelessWidget {
                   color: Color(background),
                   borderRadius: BorderRadius.circular(5),
                   border: Border.all(color: Color(foreground))),
-              child: Text(manifest.isTheme ? '主题' : 'LV.${manifest.level}',
+              child: Text(manifest.isTheme ? '启动器主题' : 'LV.${manifest.level}',
                   style: TextStyle(color: Color(foreground), fontSize: 11))),
         ));
   }

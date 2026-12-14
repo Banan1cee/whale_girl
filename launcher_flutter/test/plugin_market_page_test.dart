@@ -181,6 +181,17 @@ void main() {
     expect(find.text('自定义主题'), findsNothing);
 
     await choose('功能插件');
+    Finder withinCard(String id, String label) => find.descendant(
+        of: find.byKey(ValueKey(id)), matching: find.text(label));
+    expect(withinCard('market-first', '记忆与记录'), findsOneWidget);
+    expect(withinCard('market-first', 'LV.1'), findsOneWidget);
+    expect(withinCard('market-second', '实用工具'), findsOneWidget);
+    final search = find.byType(TextField);
+    await tester.enterText(search, '记忆与记录');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('market-second')), findsNothing);
+    await tester.enterText(search, '');
+    await tester.pump();
     await choose('全部用途');
     await choose('记忆与记录');
     expect(find.text('自动消息整理'), findsOneWidget);
@@ -188,6 +199,7 @@ void main() {
     await capture(tester, 'category-620');
     await choose('已安装');
     expect(find.byKey(const ValueKey('installed-first')), findsOneWidget);
+    expect(withinCard('installed-first', '记忆与记录'), findsOneWidget);
     await choose('记忆与记录');
     await choose('实用工具');
     expect(find.byKey(const ValueKey('installed-first')), findsNothing);
