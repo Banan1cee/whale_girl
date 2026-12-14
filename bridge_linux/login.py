@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import math
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -16,6 +17,13 @@ LOGIN_BUTTONS = {
     'continue': frozenset({'登录', '进入微信', 'log in', 'login', 'enter wechat'}),
     'show-qr': frozenset({'切换账号', '重新扫码', 'switch account', 'scan again'}),
 }
+LOGIN_QR_NAMES = frozenset({'二维码', 'qr code'})
+LOGIN_QR_HINTS = frozenset({'扫码登录', 'scan to log in'})
+QR_CAPTURE_ATTEMPTS = 3
+QR_CAPTURE_RETRY_SECONDS = 0.12
+QR_PAD_MIN = 8
+QR_PAD_MAX = 64
+QR_SCALE = 2
 
 
 def _visible(node: Any) -> bool:
@@ -42,6 +50,24 @@ def _login_nodes(probe: AtspiWechat, pid: int) -> list:
 def _buttons(items: list, operation: str) -> list:
     return [item for item in items if item.role == 'push button'
             and item.name.strip().casefold() in LOGIN_BUTTONS[operation]]
+
+
+def _containing_frame(items: list, target: Any):
+    frames = [item for item in items if item.role in {'frame', 'window'}
+              and target.path[:len(item.path)] == item.path]
+    if not frames:
+        return None
+    return max(frames, key=lambda item: len(item.path))
+
+
+def _qr_control(items: list):
+    if not any(item.role == 'label' and item.name.strip().casefold() in LOGIN_QR_HINTS
+               for item in items):
+        return None
+    matches = [item for item in items
+               if item.role in {'image', 'push button'}
+               and item.name.strip().casefold() in LOGIN_QR_NAMES]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _logged_in_shell(items: list) -> bool:
@@ -142,11 +168,9 @@ def login_action(session: BaseSession | None, operation: str,
         if len(buttons) != 1:
             raise AtspiBridgeError('login_button_ambiguous', 'cannot identify one visible login button')
         button = buttons[0]
-        frames = [item for item in items if item.role in {'frame', 'window'}
-                  and button.path[:len(item.path)] == item.path]
-        if not frames:
+        frame = _containing_frame(items, button)
+        if frame is None:
             raise AtspiBridgeError('login_frame_missing', 'cannot identify the login window geometry')
-        frame = max(frames, key=lambda item: len(item.path))
         physical = map_atspi_bounds(_bounds(frame.node), _bounds(button.node), window.bounds)
         controller.assert_foreground(window)
         if not _mouse_click(physical):
@@ -155,6 +179,43 @@ def login_action(session: BaseSession | None, operation: str,
         raise AtspiBridgeError(exc.code, str(exc)) from exc
     return {'operation': operation, 'clicked': True, 'automaticSend': False,
             'requiresResumeCheck': True}
+
+
+def _qr_region(items: list, physical_frame: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    qr = _qr_control(items)
+    if qr is None:
+        raise AtspiBridgeError('qr_not_visible', 'the QR login control is not uniquely visible')
+    frame = _containing_frame(items, qr)
+    if frame is None:
+        raise AtspiBridgeError('qr_not_visible', 'cannot identify the QR login window geometry')
+    try:
+        return map_atspi_bounds(_bounds(frame.node), _bounds(qr.node), physical_frame)
+    except X11WindowError as exc:
+        raise AtspiBridgeError('qr_not_visible', 'cannot map the QR login control') from exc
+
+
+def _capture_qr_payload(
+    capture_frame: Any,
+    cv2: Any,
+    *,
+    attempts: int = QR_CAPTURE_ATTEMPTS,
+    delay: float = QR_CAPTURE_RETRY_SECONDS,
+) -> Any:
+    last_error = None
+    total = max(1, int(attempts))
+    for attempt in range(total):
+        try:
+            frame = capture_frame()
+            return _detect_qr_crop(frame, cv2)
+        except AtspiBridgeError as exc:
+            if exc.code != 'qr_not_visible':
+                raise
+            last_error = exc
+        if attempt + 1 < total:
+            time.sleep(max(0.0, float(delay)))
+    if last_error is not None:
+        raise last_error
+    raise AtspiBridgeError('qr_not_visible', 'no QR code is currently visible')
 
 
 def capture_login_qr(
@@ -166,7 +227,8 @@ def capture_login_qr(
     """Capture a detected QR code from the isolated WeChat window in memory."""
     if session is None or session.status().state != "running":
         raise AtspiBridgeError("session_not_running", "the Linux session is not running")
-    if login_status(session, client).status != 'awaiting_scan':
+    probe = client or AtspiWechat()
+    if login_status(session, probe).status != 'awaiting_scan':
         raise AtspiBridgeError('qr_not_visible', 'WeChat is not showing its QR login page')
     pids = wechat_pids()
     if len(pids) != 1:
@@ -185,30 +247,35 @@ def capture_login_qr(
         ) from exc
 
     controller = X11WindowController()
-    try:
-        window = controller.find_main_window(pids[0])
-        native = _gdk_window(window.xid)
-    except X11WindowError as exc:
-        raise AtspiBridgeError(exc.code, str(exc)) from exc
-    image = Gdk.pixbuf_get_from_window(
-        native,
-        0,
-        0,
-        native.get_width(),
-        native.get_height(),
-    )
-    if image is None:
-        raise AtspiBridgeError("window_capture_unavailable", "cannot capture the WeChat window")
-    ok, png = image.save_to_bufferv("png", [], [])
-    if not ok or not png:
-        raise AtspiBridgeError("window_capture_unavailable", "cannot encode the WeChat window")
-    encoded = numpy.frombuffer(png, dtype=numpy.uint8)
-    frame = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
-    if frame is None:
-        raise AtspiBridgeError("window_capture_invalid", "window capture could not be decoded")
-    # QRCodeDetector returns one candidate. A crop is returned instead of the
-    # full desktop, so messages in the rest of the WeChat window are not exposed.
-    crop = _qr_crop(frame, cv2)
+    def capture_frame():
+        try:
+            window = controller.find_main_window(pids[0])
+            native = _gdk_window(window.xid)
+        except X11WindowError as exc:
+            raise AtspiBridgeError(exc.code, str(exc)) from exc
+        items = _login_nodes(probe, pids[0])
+        x, y, width, height = _qr_region(items, window.bounds)
+        image = Gdk.pixbuf_get_from_window(
+            native,
+            x - window.bounds[0],
+            y - window.bounds[1],
+            width,
+            height,
+        )
+        if image is None or (image.get_width(), image.get_height()) != (width, height):
+            raise AtspiBridgeError("window_capture_unavailable", "cannot capture the QR login control")
+        ok, png = image.save_to_bufferv("png", [], [])
+        if not ok or not png:
+            raise AtspiBridgeError("window_capture_unavailable", "cannot encode the QR login control")
+        encoded = numpy.frombuffer(png, dtype=numpy.uint8)
+        frame = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+        if frame is None:
+            raise AtspiBridgeError("window_capture_invalid", "QR login capture could not be decoded")
+        return frame
+
+    # Detection is retried because accessibility can update just before the
+    # QR control repaints.
+    crop = _capture_qr_payload(capture_frame, cv2)
     crop_ok, crop_png = cv2.imencode(".png", crop, [cv2.IMWRITE_PNG_COMPRESSION, 3])
     if not crop_ok:
         raise AtspiBridgeError("qr_capture_failed", "QR crop could not be encoded")
@@ -223,15 +290,73 @@ def capture_login_qr(
     }
 
 
-def _qr_crop(frame: Any, cv2: Any) -> Any:
-    detected, points = cv2.QRCodeDetector().detect(frame)
+def _qr_crop_candidate(
+    frame: Any,
+    cv2: Any,
+    candidate: Any,
+    *,
+    offset: tuple[int, int] = (0, 0),
+    scale: float = 1.0,
+) -> Any:
+    detected, points = cv2.QRCodeDetector().detect(candidate)
     if not detected or points is None:
         raise AtspiBridgeError("qr_not_visible", "no QR code is currently visible")
-    xs = [float(point[0]) for point in points[0]]
-    ys = [float(point[1]) for point in points[0]]
+    try:
+        corners = points[0]
+        xs = [(float(point[0]) - offset[0]) / scale for point in corners]
+        ys = [(float(point[1]) - offset[1]) / scale for point in corners]
+    except (IndexError, TypeError, ValueError) as exc:
+        raise AtspiBridgeError("qr_not_visible", "QR detector returned invalid geometry") from exc
+    if (not xs or not ys or scale <= 0
+            or not all(math.isfinite(value) for value in xs + ys)):
+        raise AtspiBridgeError("qr_not_visible", "QR detector returned invalid geometry")
     margin = 12
     left = max(0, int(min(xs)) - margin)
     top = max(0, int(min(ys)) - margin)
     right = min(frame.shape[1], int(max(xs)) + margin)
     bottom = min(frame.shape[0], int(max(ys)) + margin)
+    if right <= left or bottom <= top:
+        raise AtspiBridgeError("qr_not_visible", "QR detector returned empty geometry")
     return frame[top:bottom, left:right]
+
+
+def _detect_qr_crop(frame: Any, cv2: Any) -> Any:
+    try:
+        return _qr_crop_candidate(frame, cv2, frame)
+    except AtspiBridgeError as exc:
+        if exc.code != "qr_not_visible":
+            raise
+    height, width = int(frame.shape[0]), int(frame.shape[1])
+    pad = max(QR_PAD_MIN, min(QR_PAD_MAX, min(width, height) // 5))
+    padded = cv2.copyMakeBorder(
+        frame,
+        pad,
+        pad,
+        pad,
+        pad,
+        cv2.BORDER_CONSTANT,
+        value=(255, 255, 255),
+    )
+    try:
+        return _qr_crop_candidate(frame, cv2, padded, offset=(pad, pad))
+    except AtspiBridgeError as exc:
+        if exc.code != "qr_not_visible":
+            raise
+    scaled = cv2.resize(
+        padded,
+        None,
+        fx=QR_SCALE,
+        fy=QR_SCALE,
+        interpolation=cv2.INTER_NEAREST,
+    )
+    return _qr_crop_candidate(
+        frame,
+        cv2,
+        scaled,
+        offset=(pad * QR_SCALE, pad * QR_SCALE),
+        scale=float(QR_SCALE),
+    )
+
+
+def _qr_crop(frame: Any, cv2: Any) -> Any:
+    return _qr_crop_candidate(frame, cv2, frame)

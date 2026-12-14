@@ -7,6 +7,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 147 | Docker 切换版本后已显示扫码页却取不到二维码 | 整窗单次检测容易受重绘时机和码区边距影响 | 限定登录控件区域，补边与放大后重试检测，只返回已定位的原始码区 | 4.6.0 | `tests/test_bridge_linux_login.py`、`tests/test_bridge_linux_login_actions.py` |
 | 146 | Linux 私聊索图和模型配图只发文字 | 发件箱丢失预留任务，手动队列不列出预留图片 | 保存任务引用并按原会话校验领取，纯图跳过文字，图文分阶段确认 | 4.6.0 | `tests/test_bridge_linux_sticker_delivery.py` |
 | 145 | 群里引用鲸鲸自己的消息再回复时，内核收到的 payload 没有引用者身份，不能判断「回复的是不是自己」 | 内核已消费 `reply_to_bot` / `reply_to_user_id` / `reply_to_name`，但桥接解析引用时只取昵称、原文、新回复和图片 ID，没有把 `<refermsg>` 里的发送者带到 payload | 引用解析在提交内核时额外读取 `chatusr` / `fromusr`，排除群号后作为 `reply_to_user_id`，与自身 ID 比对得到 `reply_to_bot`，并显示名作为 `reply_to_name`；字段缺失保持空值，不猜身份 | 4.3.2 | `tests/test_refactor_t14_upstream_guards.py` |
 | 144 | 官方登记明明存在，重启后梗 Wiki 又暂时没有官方标识，必须等市场后台刷新 | 市场缓存只序列化 `PluginInfo`，官方身份是 `JsonIgnore` 的运行时字段，读缓存后一律变成 false | 缓存加载时按 ID、版本和 ZIP SHA-256 从内嵌官方登记重新匹配；登记表压缩为每插件一行摘要，不保存整份 manifest | 4.3.0 | `tests/plugin-market/Program.cs`、`tests/plugin-catalog-v5.test.js` |
