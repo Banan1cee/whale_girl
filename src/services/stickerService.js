@@ -30,7 +30,7 @@ class StickerService {
     this.libraryDir = '';
     this.migration = { moved: 0, deduplicated: 0, errors: [] };
     // 维护状态：构造函数里**零磁盘 I/O**，只做内存判定。
-    // 真正的「补目录 + 迁移旧分类」由 startMaintenance() 在 listen 之后异步跑，
+    // 真正的「迁移旧分类」由 startMaintenance() 在 listen 之后异步跑，
     // 否则库大时内核十几秒不监听，启动器 10 秒超时 → 桥接根本不起来。
     this.maintenance = {
       phase: 'idle',     // idle | pending | running | done
@@ -51,7 +51,7 @@ class StickerService {
   }
 
   /**
-   * 启动后的图库维护：补内置目录 → 把旧分类（通用/其他/撒娇…）和根目录散图并进「开心」。
+   * 启动后的图库维护：把旧分类（通用/其他/撒娇…）和根目录散图并进「开心」。
    * 幂等：同一个库只跑一次；正在跑/已排期时返回 false。
    * 用 setImmediate 排期，调用方（server.js 在 listen 成功后）立刻返回，HTTP 不会被堵住。
    */
@@ -74,18 +74,6 @@ class StickerService {
     });
     if (this._maintenanceTimer.unref) this._maintenanceTimer.unref();
     return true;
-  }
-
-  /** 内置分类（傲娇 / 炸毛 / 开心）的文件夹被删了就补回来；自定义分类不碰。只 stat，不扫库。 */
-  restoreBuiltinDirs() {
-    try {
-      const created = stickers.ensureBuiltinDirs(this.config, this.config.root);
-      if (created.length) {
-        this.restored = (this.restored || []).concat(created);
-        if (this.logger) this.logger.info('表情包内置分类文件夹已补回：' + created.join('、'));
-      }
-      return created;
-    } catch { return []; }   // 目录建不出来不影响其它逻辑
   }
 
   /** 测试 / 自检用：立刻把维护跑完（不等 setImmediate），返回维护状态快照 */
@@ -126,7 +114,6 @@ class StickerService {
     state.errors = [];
     const dir = stickers.stickerDir(this.config, this.config.root);
     try {
-      this.restoreBuiltinDirs();
       try {
         await this.importPresets();
       } catch (err) {
@@ -416,8 +403,6 @@ class StickerService {
     const queue = this.queueStatus();
     if (queueOnly) return { ok: true, ...queue };
     const dir = stickers.stickerDir(this.config, this.config.root);
-    // 用户手滑删了「开心」文件夹：读状态时顺手补回来（只 stat / mkdir，不扫库）
-    this.restoreBuiltinDirs();
     this.ensureDiscovered();   // 自建目录自动登记（3 秒节流，只读一次顶层目录）
     const list = (key, label, extra) => {
       // items 带上 path / version：启动器直接用 HTTP 就能画缩略图，
@@ -462,7 +447,6 @@ class StickerService {
       probe.emit(this.logger, 'debug', `status(异步) 命中缓存 RTT=${probe.ms(probe.now() - t0)}ms`);
       return hit;
     }
-    this.restoreBuiltinDirs();
     this.ensureDiscovered();   // 自建目录自动登记（3 秒节流）
     const build = async (key, label, extra) => {
       const items = await stickers.categoryItemsAsync(dir, key);

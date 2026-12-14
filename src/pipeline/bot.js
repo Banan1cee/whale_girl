@@ -1972,9 +1972,14 @@ class Bot {
     }
     // 私聊的直接请求由程序处理，避免模型漏写标记或误报已送达。
     const msg = decision.msg;
+    const stickerCategories = Object.values(stickers.EMOTIONS)
+      .sort((a, b) => b.length - a.length)
+      .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('|');
     const stickerRequest = localWechat && msg?.platform === 'wechat' && msg.chatType === 'private'
       && stickers.isOn(this.config)
-      && /^(?:请|麻烦)?\s*(?:给我|帮我)?\s*(?:发(?:给我)?|来|甩|丢)\s*(?:一?[个张]|点)?\s*(?:(傲娇|炸毛|开心)(?:的)?\s*)?(?:表情包|表情|动图|贴纸|梗图)(?:吧|呗|嘛|呀|啊|吗)?[\s。！!？?~～]*$/.exec(String(msg.text || '').trim());
+      && new RegExp(`^(?:请|麻烦)?\\s*(?:给我|帮我)?\\s*(?:发(?:给我)?|来|甩|丢)\\s*(?:一?[个张]|点)?\\s*(?:(${stickerCategories})(?:的)?\\s*)?(?:表情包|表情|动图|贴纸|梗图)(?:吧|呗|嘛|呀|啊|吗)?[\\s。！!？?~～]*$`)
+        .exec(String(msg.text || '').trim());
     if (stickerRequest) {
       const sticker = this.stickerFor({ msg, stickerCategory: stickerRequest[1] });
       const reply = sticker ? '给你挑了一张' : '这次没能排上表情包，可能没图或上一张还在发送';
