@@ -345,7 +345,7 @@ namespace WhaleLauncher
             }
             if (manifestPolicy.GetProperty("required").EnumerateArray().Any(field => !manifest.TryGetProperty(field.GetString(), out _))
                 || !manifest.TryGetProperty("level", out var levelValue) || levelValue.ValueKind != JsonValueKind.Number
-                || !levelValue.TryGetInt32(out var level) || level is < 0 or > 4
+                || !levelValue.TryGetInt32(out var level) || level is < 1 or > 4
                 || Text(manifest, "runtime") != Text(LevelPolicy(level), "runtime")
                 || Text(manifest, "entry") != Text(LevelPolicy(level), "entry")
                 || !manifest.TryGetProperty("provides", out var declared) || declared.ValueKind != JsonValueKind.Object

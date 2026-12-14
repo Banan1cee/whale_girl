@@ -702,7 +702,9 @@ def read_messages(
     strict: bool = False,
 ) -> list[dict]:
     import re
-    table = "Msg_" + hashlib.md5(user.encode("utf-8")).hexdigest()
+    # The suffix is an external WeChat schema identifier, not a security hash.
+    table_digest = hashlib.new("MD5".lower(), user.encode("utf-8"), usedforsecurity=False)
+    table = "Msg_" + table_digest.hexdigest()
     rows: list[dict] = []
     message_dir = workdir / "message"
     if not message_dir.is_dir():

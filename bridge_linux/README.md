@@ -1,24 +1,40 @@
-# Linux 微信桥
+# Linux Runtime 与微信桥
 
-只面向 Ubuntu 24.04 x86_64 官方微信 `4.1.13.29`。桥接不会启动、退出或重启
-微信；微信未登录、PID 变化或权限不足时直接报告并停止对应能力。
+目标为 Ubuntu 24.04 x86_64 官方微信 `4.1.13.29`。Supervisor 负责 profile、
+会话、进程归属、控制 socket、重启预算和 Web/stream；微信桥只负责数据面、
+导航、单次提交和回读。当前代码基线仍需 Linux 实机认证。
 
 ## 组成
 
+- `contracts.py`：`desktop`、`server-headless`、`server-browser` 配置契约和冲突校验。
+- `supervisor.py`：单实例锁、Node/Python/Web/stream 生命周期、状态、退避与恢复。
+- `runtime_control.py`：0600 Unix socket、控制 token、白名单动作和人工控制租约。
+- `session.py`：host-x11 与 Xvfb + DBus + Openbox/Fluxbox 会话。
+- `catalog.py`：稳定会话 ID、显示名唯一性和匿名重复标题拒绝。
+- `a11y_bus.py`：带预算的 AT-SPI 快照和稳定节点路径。
+- `ui_jobs.py`：pending/claimed/sending/confirmed/uncertain 状态机与单写者租约。
+- `navigator.py`：搜索、目标复核、单次提交和数据库回读编排。
+- `readback.py`：只有新增本人消息匹配才算 confirmed。
+- `login.py`：登录状态和按需二维码裁剪，不缓存二维码。
+- `backup.py` / `migration.py`：脱敏备份、恢复预检和迁移矩阵。
 - `version_gate.py`：从 dpkg 读取微信版本，非目标版本直接拒绝。
 - `atspi.py`：区分搜索框与当前聊天编辑框，用右侧消息区几何和同组操作栏确认主
   聊天视图；发送前必须匹配会话标题、正文和控件几何。
 - `app_control.py`：拉起微信时强制开启 Qt accessibility，否则主窗口不会进入 AT-SPI 树。
-- `daemon.py`：常驻桥。读 localhost `server-port.txt`，带 token 和
+- `daemon.py`：常驻桥。由 Supervisor 以 `--daemon --supervised` 启动，读 localhost
+  `server-port.txt`，带 token 和
   `x-whale-bridge: 1` 调 webhook；首次启动只建立消息 baseline。
-- webhook 已生成但尚未确认发送的回复写入 XDG 数据目录下的 `0600` outbox：
+- webhook 已生成但尚未确认发送的回复写入 XDG 数据目录下的 `0600` outbox，
+  同时写 UI job：
   `pending` 可续发，`sending/uncertain` 跨重启保持阻塞且不自动重试，
   `confirmed` 才推进消息游标。outbox 内容不写日志。
 - `db.py`：只读 SQLCipher/WAL 快照。主库变化时重建，仅 WAL 增长时增量合并；
   增量结果先写临时副本并 `quick_check`，成功后才原子替换。
 - `paths.py`：XDG 数据/配置/运行时路径和 localhost 内核端口解析。
 - `x11.py`：按微信 PID/XID 验证窗口，并在 mouse 提交前验证前台和缩放坐标。
-- `__main__.py`：自检和文本发送命令。
+- `cli.py`：`init`、`doctor`、`start`、`stop`、`status`、`logs`、`diagnostics`、
+  `backup`、`restore`、`migrate`、配对和控制权命令。
+- `__main__.py`：桥自检和文本发送命令。
 
 ## 安全边界
 
@@ -31,7 +47,23 @@
 - daemon 默认 `WHALE_LINUX_BRIDGE_SEND=0`，不会自动点击发送。只有显式设为 `1`
   且 AT-SPI 结构、标题、草稿、前台窗口和缩放坐标全部通过时才进入发送。
 - AT-SPI 消息项没有可靠的发送者/方向元数据时只做诊断 baseline，不自动回帖。
-- 未生成 `linux/bridge-certification.json` 时，内核状态接口显示“未认证”；Linux 图形启动器已移除，桥接仅保留源码、命令行自检和状态集成。
+- 未生成 `linux/bridge-certification.json` 时，内核状态接口显示“未认证”；
+  Flutter Linux 只能通过 Runtime Client 连接 Supervisor，尚不能宣称正式可用。
+
+注意：Flutter Linux 客户端已改为通过 Supervisor 的 Unix socket 控制 runtime，
+但仍需在 Ubuntu 上构建和实测，不能把 Windows 的 `flutter analyze` 当作 Linux
+客户端验收。
+
+## 部署入口
+
+- `linux/bin/whale-linux`：统一 CLI。
+- `linux/systemd/`：原生服务模板。
+- `installer/linux/server/`：服务器安装和卸载。
+- `installer/linux/docker/`：headless/browser Compose 与 entrypoint。
+- `installer/linux/selkies/`：连接同一 Xvfb 的可选串流组件。
+
+完整部署、恢复、Web 页面和认证说明见
+[`docs/linux-deployment.md`](../docs/linux-deployment.md)。
 
 ## 本地自检
 

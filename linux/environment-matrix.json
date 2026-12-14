@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "statusDefinitions": {
+    "pending-linux-verification": "代码已准备，等待 Linux 实机验收。",
+    "development-only": "Windows 上只能检查结构和单元测试，不能作为 Linux 结论。"
+  },
+  "environments": [
+    {
+      "id": "ubuntu-24.04-x11",
+      "status": "pending-linux-verification",
+      "requiredEvidence": ["identity", "atspi", "database", "send-readback", "draft-protection"]
+    },
+    {
+      "id": "ubuntu-24.04-wayland-xwayland",
+      "status": "pending-linux-verification",
+      "requiredEvidence": ["display", "window-activation", "scale", "focus-loss", "degradation"]
+    },
+    {
+      "id": "ubuntu-24.04-xvfb",
+      "status": "pending-linux-verification",
+      "requiredEvidence": ["xvfb", "dbus", "window-manager", "atspi", "managed-wechat"]
+    },
+    {
+      "id": "native-server-xvfb",
+      "status": "pending-linux-verification",
+      "requiredEvidence": ["systemd", "service-user", "login", "web-console", "restart"]
+    },
+    {
+      "id": "docker-headless",
+      "status": "pending-linux-verification",
+      "requiredEvidence": ["volume", "puid-pgid", "healthcheck", "login", "migration"]
+    },
+    {
+      "id": "docker-browser",
+      "status": "pending-linux-verification",
+      "requiredEvidence": ["selkies", "same-xvfb", "auth", "takeover", "disconnect-recovery"]
+    }
+  ],
+  "windowsDevelopmentScope": {
+    "status": "development-only",
+    "allowed": ["python-unit", "node-unit", "dart-unit", "static-policy", "file-presence"],
+    "notProofOf": ["linux-runtime", "real-wechat", "atspi", "xvfb", "docker", "long-run"]
+  }
+}

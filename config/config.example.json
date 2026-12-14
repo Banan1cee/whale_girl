@@ -19,6 +19,50 @@
     "host": "127.0.0.1",
     "port": 8787
   },
+  "linux": {
+    "_说明": "Linux runtime 使用同一份 config.json。profile 只能为 desktop、server-headless 或 server-browser；修改后运行 whale-linux doctor 并重启 runtime。",
+    "schemaVersion": 1,
+    "profile": "desktop",
+    "session": "host-x11",
+    "wechat": {
+      "mode": "attached",
+      "executable": "/usr/bin/wechat"
+    },
+    "web": {
+      "enabled": false
+    },
+    "browserDesktop": false,
+    "control": {
+      "transport": "unix",
+      "socket": "$XDG_RUNTIME_DIR/whale-girl/runtime.sock",
+      "tokenFile": "$XDG_RUNTIME_DIR/whale-girl/runtime.token"
+    },
+    "desktop": {
+      "closeAction": "keep-running",
+      "autoStart": false
+    },
+    "ports": {
+      "kernel": 8787,
+      "web": 8788,
+      "stream": 3001
+    },
+    "stream": {
+      "manager": "systemd"
+    },
+    "sessionOptions": {
+      "display": "",
+      "screen": "1440x900x24",
+      "windowManager": "openbox",
+      "audio": "auto"
+    },
+    "restart": {
+      "maxAttempts": 3,
+      "windowSeconds": 600,
+      "initialBackoffSeconds": 1,
+      "maxBackoffSeconds": 30,
+      "stableAfterSeconds": 60
+    }
+  },
   "deepseek": {
     "_说明": "老版本的模型配置，现在一般不用改这里——Key 建议在启动器「设置」里填（存 data/settings.json）。这里留空也行",
     "provider": "deepseek",

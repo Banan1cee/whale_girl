@@ -17,7 +17,11 @@
 
 当前源码中的安装向导支持再次运行安装包：默认沿用原目录，也允许选择新目录。覆盖前备份 `data/` 和 `config.json`；更换位置后需自行迁移配置与数据。启动器需要同级 DLL 和 `launcher_runtime/`，不要单独移动 `WhaleLauncher.exe`。
 
-旧 Rust/GTK Linux 启动器和打包工作流已移除。Flutter Linux 工程与 `bridge_linux/` 仍保留在源码中；macOS 微信桥接当前不可用，不把源码支持等同于已验证的发行包。
+旧 Rust/GTK Linux 启动器和打包工作流已移除。Flutter Linux 工程、统一
+Runtime Supervisor、`bridge_linux/`、systemd 和 Docker 代码基线已恢复；Linux
+正式支持仍要求在 Ubuntu 24.04 和目标微信版本上完成实机认证。macOS 微信桥接
+当前不可用，不把源码支持等同于已验证的发行包。部署与验收见
+[Linux 部署说明](linux-deployment.md)。
 
 ## 代码签名
 

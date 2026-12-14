@@ -15,12 +15,17 @@
 <body>
   <header class="top">
     <div class="top-inner">
-      <div class="brand"><img src="/icon.png" alt="" width="38" height="38"><span>鲸鲸<span class="brand-detail">远程控制台</span></span></div>
+      <div class="brand"><img src="/icon.png" alt="" width="38" height="38"><span>鲸鲸<span class="brand-detail">远程控制台 <span id="runtime-edition"></span></span></span></div>
       <button id="logout" class="button secondary" type="button" hidden>锁定</button>
     </div>
   </header>
 
   <main>
+    <section id="desktop-panel" class="desktop-panel" aria-labelledby="desktop-title" hidden>
+      <div class="actions"><h2 id="desktop-title">微信画面</h2>
+        <button id="desktop-close" class="button secondary" type="button">关闭并释放控制</button>
+      </div>
+    </section>
     <p id="feedback" class="notice" role="status" hidden></p>
     <noscript>请在浏览器里启用 JavaScript。</noscript>
 

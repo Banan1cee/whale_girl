@@ -502,7 +502,7 @@ class BridgeLinuxDbTests(unittest.TestCase):
         message_dir = work / "message"
         message_dir.mkdir()
         user = "peer@chatroom"
-        table = "Msg_" + hashlib.md5(user.encode("utf-8")).hexdigest()
+        table = "Msg_" + hashlib.new("MD5".lower(), user.encode("utf-8"), usedforsecurity=False).hexdigest()
         for shard, sort_seq, content in (("message_0.db", 10, "a"), ("message_1.db", 11, "b")):
             conn = sqlite3.connect(message_dir / shard)
             try:

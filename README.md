@@ -14,6 +14,10 @@
 
 鲸鲸是一个运行在本机的 AI 微信伙伴。她能在群聊里接话，记住聊过的事情，也能发送表情包、语音和每日日记。启动、设置、插件管理和诊断都集中在 Flutter 启动器中。
 
+Linux 代码基线提供统一 Runtime Supervisor、CLI、Flutter/Web 控制入口、Xvfb、
+systemd 和 headless/browser Docker。正式 Linux 支持仍以 Ubuntu 24.04 实机认证
+记录为准，详见 [Linux 部署与验收](docs/linux-deployment.md)。
+
 > 想直接使用，请到 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
 
 ## 主要能力
@@ -109,6 +113,7 @@
 | [搜索模块](docs/搜索模块.md) | 搜索来源与相关性规则 |
 | [维护手册](docs/维护手册.md) | 日志、备份、自救和恢复出厂 |
 | [架构总览](docs/架构总览.md) | 内核、桥接、启动器与数据流 |
+| [Linux 部署与验收](docs/linux-deployment.md) | Profile、CLI、systemd、Docker、备份、迁移和认证门禁 |
 | [打包与签名](docs/打包与签名.md) | 构建、打包、签名和发版步骤 |
 | [插件作者入门](docs/插件作者入门.md) | 下载官方插件作者 skill |
 | [插件市场规范](docs/插件市场规范.md) | 安装、授权、来源校验与风险 |
@@ -125,6 +130,8 @@ whale-girl/
 ├─ src/                      # Node.js 内核
 ├─ bridge/                   # Windows 微信桥接
 ├─ bridge_linux/             # Linux 桥接源码
+├─ linux/                    # Linux Supervisor、CLI、systemd 与发布门禁
+├─ installer/linux/          # 原生服务器、Docker 和 Selkies 部署
 ├─ launcher_flutter/         # Flutter 启动器源码
 ├─ launcher/                 # WPF 历史参考实现
 ├─ installer/                # Windows 安装器

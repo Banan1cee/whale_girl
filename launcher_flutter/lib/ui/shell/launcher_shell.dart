@@ -61,13 +61,31 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   void onWindowClose() async {
     if (_closing) return;
     _closing = true;
+    var stopLinuxRuntime = false;
+    if (controller.platform.linuxRuntimeManaged &&
+        await controller.platform.linuxCloseAction() == 'ask') {
+      if (!mounted) { _closing = false; return; }
+      final choice = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('关闭鲸鲸'),
+          content: const Text('关闭窗口后是否继续后台运行？'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('继续后台运行')),
+            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('停止运行')),
+          ],
+        ),
+      );
+      if (choice == null) { _closing = false; return; }
+      stopLinuxRuntime = choice;
+    }
     final saved = await AutoSaveForm.flushAll();
     if (!saved) {
       // 保存失败或超时时保留窗口，让用户能看到失败提示并重试。
       _closing = false;
       return;
     }
-    controller.shutdownForExit();
+    await controller.shutdownForExit(stopLinuxRuntime: stopLinuxRuntime);
     exit(0);
   }
 

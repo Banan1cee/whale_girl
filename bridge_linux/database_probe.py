@@ -13,7 +13,7 @@ from .db import (PAGE_SZ, SEARCH_INDEX_DATABASES, _page_hmac_valid, decrypt_data
 
 
 MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024
-FILEHELPER_TABLE = 'Msg_' + hashlib.md5(b'filehelper').hexdigest()
+FILEHELPER_TABLE = 'Msg_' + hashlib.md5(b'filehelper', usedforsecurity=False).hexdigest()
 
 
 def verify_databases(account, keys: dict[str, bytes]) -> dict:
