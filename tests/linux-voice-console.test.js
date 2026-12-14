@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createConsole } = require('../tools/remote-console/server');
 
-test('Linux voice page declares the missing integration without calling Windows controls', async t => {
+test('Linux voice page keeps the missing adapter explicit and rejects management commands', async t => {
   const actions = [];
   const token = 'a'.repeat(48);
   const server = createConsole({ token, linuxRuntime: true,
@@ -18,6 +18,15 @@ test('Linux voice page declares the missing integration without calling Windows 
   assert.equal(response.status, 200);
   const result = await response.json();
   assert.equal(result.voice.available, false);
-  assert.ok(result.rows.some(row => row.includes('尚未接通')));
+  assert.match(result.voice.reason, /winsdk|Windows/);
+  assert.deepEqual(actions, []);
+  for (const action of ['voice-toggle', 'voice-save', 'voice-test']) {
+    const rejected = await fetch(`http://127.0.0.1:${server.address().port}/console/page-command`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ action, body: { enabled: true } }),
+    });
+    assert.equal(rejected.status, 409, action);
+    assert.match((await rejected.json()).error, /Linux Web 语音/);
+  }
   assert.deepEqual(actions, []);
 });

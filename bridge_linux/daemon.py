@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import signal
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -646,6 +647,16 @@ def process_due_reminders(
         return False
     changed = False
     owner = f"bridge-reminder:{os.getpid()}"
+
+    def acknowledge(item_id: str, *, ok: bool, error: str = "", uncertain: bool = False) -> None:
+        payload = {"id": item_id, "ok": ok, "error": str(error or "")}
+        if uncertain:
+            payload["uncertain"] = True
+        _post("/api/reminders/ack", payload, token=token)
+
+    def failure_code(exc: Exception) -> str:
+        return str(getattr(exc, "code", "") or type(exc).__name__)
+
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -653,11 +664,11 @@ def process_due_reminders(
         if not item_id:
             continue
         if str(item.get("delivery") or "text") != "text":
-            _post("/api/reminders/ack", {
-                "id": item_id,
-                "ok": False,
-                "error": "linux_delivery_requires_native_adapter",
-            }, token=token)
+            acknowledge(
+                item_id,
+                ok=False,
+                error="linux_delivery_requires_native_adapter",
+            )
             changed = True
             continue
         target = _resolve_kernel_target(
@@ -666,11 +677,7 @@ def process_due_reminders(
             str(item.get("name") or ""),
         )
         if target is None:
-            _post("/api/reminders/ack", {
-                "id": item_id,
-                "ok": False,
-                "error": "target_not_in_authorized_catalog",
-            }, token=token)
+            acknowledge(item_id, ok=False, error="target_not_in_authorized_catalog")
             changed = True
             continue
         content = str(item.get("text") or "")
@@ -680,19 +687,62 @@ def process_due_reminders(
             except ValueError:
                 pass
         bubbles = _split_text(content)
-        before_rows = read_messages(workdir, target.username, limit=100, strict=True)
-        before = message_baseline(before_rows)
-        job = jobs.create(
-            target_id=target.stable_id,
-            target_title=target.title,
-            bubbles=bubbles,
-            baseline={"cursor": list(before.cursor), "messageKeys": sorted(before.message_keys)},
-            idempotency_key="reminder:" + item_id,
-        )
         try:
-            claimed = jobs.claim(str(job["id"]), owner, ttl_seconds=30)
-            jobs.mark_sending(str(claimed["id"]), owner, submit_method="atspi")
+            before_rows = read_messages(workdir, target.username, limit=100, strict=True)
+            before = message_baseline(before_rows)
+            job = jobs.create(
+                target_id=target.stable_id,
+                target_title=target.title,
+                bubbles=bubbles,
+                baseline={"cursor": list(before.cursor), "messageKeys": sorted(before.message_keys)},
+                idempotency_key="reminder:" + item_id,
+            )
+        except Exception as exc:
+            acknowledge(item_id, ok=False, error=failure_code(exc))
+            changed = True
+            continue
+        job_id = str(job["id"])
+        claim = None
+        submitting = False
+        try:
+            current = jobs.get(job_id) or job
+            status = str(current.get("status") or "")
+            if status == "confirmed":
+                acknowledge(item_id, ok=True)
+                changed = True
+                continue
+            if status == "uncertain":
+                acknowledge(
+                    item_id,
+                    ok=False,
+                    uncertain=True,
+                    error=str(current.get("reason") or "job_uncertain"),
+                )
+                changed = True
+                continue
+            if status in {"claimed", "sending"}:
+                if float(current.get("claimExpiresAt") or 0) > time.time():
+                    continue
+                refreshed = jobs.snapshot()["jobs"]
+                current = next(
+                    (row for row in refreshed if str(row.get("id") or "") == job_id),
+                    current,
+                )
+                status = str(current.get("status") or "")
+                if status == "uncertain":
+                    acknowledge(
+                        item_id,
+                        ok=False,
+                        uncertain=True,
+                        error=str(current.get("reason") or "sending_lease_expired"),
+                    )
+                    changed = True
+                    continue
+            claim = jobs.claim(job_id, owner, ttl_seconds=300)
+            changed = True
             navigator.select(target.stable_id)
+            jobs.mark_sending(job_id, owner, submit_method="atspi")
+            submitting = True
             submitted_result = _send_reply(
                 atspi,
                 target.title,
@@ -718,52 +768,73 @@ def process_due_reminders(
                     time.sleep(0.4)
             if submitted and evidence.get("status") == "confirmed":
                 jobs.complete(
-                    str(claimed["id"]),
+                    job_id,
                     owner,
                     status="confirmed",
                     reason="new_self_message",
                     evidence=evidence,
                 )
-                _post("/api/reminders/ack", {
-                    "id": item_id,
-                    "ok": True,
-                    "error": "",
-                }, token=token)
+                acknowledge(item_id, ok=True)
             elif submitted:
                 jobs.complete(
-                    str(claimed["id"]),
+                    job_id,
                     owner,
                     status="uncertain",
                     reason=str(evidence.get("reason") or "readback_uncertain"),
                     evidence=evidence,
                 )
-                _post("/api/reminders/ack", {
-                    "id": item_id,
-                    "ok": False,
-                    "uncertain": True,
-                    "error": str(evidence.get("reason") or "readback_uncertain"),
-                }, token=token)
+                acknowledge(
+                    item_id,
+                    ok=False,
+                    uncertain=True,
+                    error=str(evidence.get("reason") or "readback_uncertain"),
+                )
             else:
                 jobs.complete(
-                    str(claimed["id"]),
+                    job_id,
                     owner,
                     status="failed",
                     reason=str(submitted_result),
                 )
-                _post("/api/reminders/ack", {
-                    "id": item_id,
-                    "ok": False,
-                    "error": str(submitted_result),
-                }, token=token)
-        except (AtspiBridgeError, CatalogError, UiJobError, OSError, ValueError) as exc:
-            try:
-                _post("/api/reminders/ack", {
-                    "id": item_id,
-                    "ok": False,
-                    "error": str(getattr(exc, "code", type(exc).__name__)),
-                }, token=token)
-            except Exception:
-                pass
+                acknowledge(item_id, ok=False, error=str(submitted_result))
+        except Exception as exc:
+            code = failure_code(exc)
+            current = jobs.get(job_id) or {}
+            status = str(current.get("status") or "")
+            if claim is not None and status in {"claimed", "sending"} and current.get("owner") == owner:
+                terminal = "uncertain" if submitting or status == "sending" else "failed"
+                try:
+                    jobs.complete(
+                        job_id,
+                        owner,
+                        status=terminal,
+                        reason=code,
+                    )
+                    current = jobs.get(job_id) or {}
+                    status = str(current.get("status") or "")
+                except Exception:
+                    pass
+            if status == "confirmed":
+                acknowledge(item_id, ok=True)
+            elif status == "uncertain":
+                acknowledge(
+                    item_id,
+                    ok=False,
+                    uncertain=True,
+                    error=str(current.get("reason") or code),
+                )
+            elif status == "sending" and submitting:
+                acknowledge(item_id, ok=False, uncertain=True, error=code)
+            elif status == "claimed" and claim is None:
+                continue
+            elif status == "sending" and claim is None:
+                continue
+            else:
+                acknowledge(item_id, ok=False, error=code)
+            if status not in {"claimed", "sending"} or submitting:
+                changed = True
+            else:
+                continue
         changed = True
     return changed
 
@@ -795,6 +866,44 @@ def process_sticker_queue(
     changed = False
     owner = f"bridge-sticker:{os.getpid()}"
     sender = ImageClipboardSender(atspi)
+
+    def ack(job_id: str, status: str, error: str = "") -> bool:
+        try:
+            _post("/api/stickers/ack", {
+                "id": job_id,
+                "status": status,
+                "error": error,
+            }, token=token)
+            return True
+        except Exception:
+            return False
+
+    def complete_local(
+        claim: dict | None,
+        status: str,
+        reason: str,
+        evidence: dict | None = None,
+    ) -> None:
+        if not isinstance(claim, dict):
+            return
+        local_id = str(claim.get("id") or "")
+        current = jobs.get(local_id) if local_id else None
+        if not isinstance(current, dict) or current.get("status") not in {
+            "claimed",
+            "sending",
+        }:
+            return
+        try:
+            jobs.complete(
+                local_id,
+                owner,
+                status=status,
+                reason=reason,
+                evidence=evidence,
+            )
+        except Exception:
+            pass
+
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -807,18 +916,22 @@ def process_sticker_queue(
             str(item.get("chatName") or ""),
         )
         if target is None:
+            try:
+                target = catalog.resolve_title(str(item.get("chat") or ""))
+            except CatalogError:
+                target = None
+        if target is None:
             continue
         try:
             navigator.select(target.stable_id)
         except (AtspiBridgeError, CatalogError):
             continue
-        before_rows = read_messages(workdir, target.username, limit=100, strict=True)
-        before = message_baseline(before_rows)
-        claimed_response = _post("/api/stickers/claim", {"id": job_id}, token=token)
-        claimed = claimed_response.get("item")
-        if not isinstance(claimed, dict):
+        try:
+            before_rows = read_messages(workdir, target.username, limit=100, strict=True)
+        except (OSError, ValueError):
             changed = True
             continue
+        before = message_baseline(before_rows)
         job = jobs.create(
             target_id=target.stable_id,
             target_title=target.title,
@@ -826,14 +939,78 @@ def process_sticker_queue(
             baseline={"cursor": list(before.cursor), "messageKeys": sorted(before.message_keys)},
             idempotency_key="sticker:" + job_id,
         )
+        claim = None
+        kernel_claimed = False
+        crossed_submit_boundary = False
         submitted = False
+        evidence = {}
         try:
-            claim = jobs.claim(str(job["id"]), owner, ttl_seconds=30)
+            try:
+                claim = jobs.claim(str(job["id"]), owner, ttl_seconds=300)
+            except UiJobError:
+                local = jobs.get(str(job["id"])) or job
+                local_status = str(local.get("status") or "")
+                terminal_ack = {
+                    "confirmed": "confirmed",
+                    "uncertain": "unconfirmed",
+                    "failed": "failed",
+                    "cancelled": "cancelled",
+                }.get(local_status)
+                if terminal_ack:
+                    try:
+                        claimed_response = _post(
+                            "/api/stickers/claim",
+                            {"id": job_id},
+                            token=token,
+                        )
+                        terminal_claim = claimed_response.get("item")
+                        if (
+                            isinstance(terminal_claim, dict)
+                            and terminal_claim.get("status") == "sending"
+                        ):
+                            ack(job_id, terminal_ack, "local_job_" + local_status)
+                    except Exception:
+                        pass
+                changed = True
+                continue
+
+            claimed_response = _post("/api/stickers/claim", {"id": job_id}, token=token)
+            claimed = claimed_response.get("item")
+            if not isinstance(claimed, dict):
+                complete_local(
+                    claim,
+                    "uncertain",
+                    "kernel_claim_response_invalid",
+                )
+                changed = True
+                continue
+            claimed_status = str(claimed.get("status") or "")
+            if claimed_status != "sending":
+                terminal_local = {
+                    "confirmed": ("confirmed", "kernel_already_confirmed"),
+                    "unconfirmed": ("uncertain", "kernel_already_unconfirmed"),
+                    "uncertain": ("uncertain", "kernel_already_uncertain"),
+                    "failed": ("failed", "kernel_already_failed"),
+                    "cancelled": ("cancelled", "kernel_already_cancelled"),
+                    "canceled": ("cancelled", "kernel_already_cancelled"),
+                }.get(
+                    claimed_status,
+                    (
+                        "uncertain",
+                        "kernel_claim_status_"
+                        + (claimed_status[:80] or "missing"),
+                    ),
+                )
+                complete_local(claim, terminal_local[0], terminal_local[1])
+                changed = True
+                continue
+
+            kernel_claimed = True
             jobs.mark_sending(str(claim["id"]), owner, submit_method="clipboard")
+            crossed_submit_boundary = True
             media_path = Path(str(claimed.get("path") or ""))
             submitted_result = sender.send(media_path, target.title)
             submitted = submitted_result.get("status") == "submitted"
-            evidence = {}
             if submitted:
                 deadline = time.monotonic() + 6.0
                 while True:
@@ -858,11 +1035,7 @@ def process_sticker_queue(
                     reason="new_self_media_message",
                     evidence=evidence,
                 )
-                _post("/api/stickers/ack", {
-                    "id": job_id,
-                    "status": "confirmed",
-                    "error": "",
-                }, token=token)
+                ack(job_id, "confirmed")
             elif submitted:
                 jobs.complete(
                     str(claim["id"]),
@@ -871,11 +1044,11 @@ def process_sticker_queue(
                     reason=str(evidence.get("reason") or "readback_uncertain"),
                     evidence=evidence,
                 )
-                _post("/api/stickers/ack", {
-                    "id": job_id,
-                    "status": "unconfirmed",
-                    "error": str(evidence.get("reason") or "readback_uncertain"),
-                }, token=token)
+                ack(
+                    job_id,
+                    "unconfirmed",
+                    str(evidence.get("reason") or "readback_uncertain"),
+                )
             else:
                 jobs.complete(
                     str(claim["id"]),
@@ -883,20 +1056,28 @@ def process_sticker_queue(
                     status="failed",
                     reason="media_not_submitted",
                 )
-                _post("/api/stickers/ack", {
-                    "id": job_id,
-                    "status": "failed",
-                    "error": "media_not_submitted",
-                }, token=token)
-        except (MediaError, AtspiBridgeError, UiJobError, OSError, ValueError) as exc:
-            try:
-                _post("/api/stickers/ack", {
-                    "id": job_id,
-                    "status": "unconfirmed" if submitted else "failed",
-                    "error": str(getattr(exc, "code", type(exc).__name__)),
-                }, token=token)
-            except Exception:
-                pass
+                ack(job_id, "failed", "media_not_submitted")
+        except Exception as exc:
+            reason = str(getattr(exc, "code", type(exc).__name__))
+            if crossed_submit_boundary:
+                evidence = {
+                    "status": "uncertain",
+                    "reason": reason,
+                    "matchedMessageIds": [],
+                    "bodyLogged": False,
+                }
+                complete_local(
+                    claim,
+                    "uncertain",
+                    reason,
+                    evidence,
+                )
+                if kernel_claimed:
+                    ack(job_id, "unconfirmed", reason)
+            else:
+                complete_local(claim, "failed", reason)
+                if kernel_claimed:
+                    ack(job_id, "failed", reason)
         changed = True
     return changed
 
@@ -914,7 +1095,7 @@ def wait_for_account(config: dict) -> tuple[int, Account]:
             except (OSError, RuntimeError):
                 account = None
                 last_reason = "account_probe_failed"
-            if account is not None:
+            if account is not None and not supervised_login_pending():
                 return pids[0], account
             last_reason = "account_not_ready" if accounts else "wechat_login_required"
         elif len(pids) > 1:
@@ -934,12 +1115,29 @@ def wait_for_account(config: dict) -> tuple[int, Account]:
     raise RuntimeError("bridge stopped while waiting for login")
 
 
+def supervised_login_pending() -> bool:
+    if '--supervised' not in sys.argv:
+        return False
+    from types import SimpleNamespace
+    from .login import login_status
+    try:
+        session = SimpleNamespace(status=lambda: SimpleNamespace(state='running'))
+        return login_status(session).status != 'logged_in'
+    except Exception:
+        return True
+
+
 def run() -> int:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     client = check_client_version()
     config = load_config()
     pid, account = wait_for_account(config)
+    _write_private_json(bridge_ready_file(), {
+        'ready': True, 'state': 'initializing', 'bridgeReady': False,
+        'pid': os.getpid(), 'at': time.time(), 'reason': 'database_initializing',
+        'bodyLogged': False,
+    })
     token = inbound_token(config)
     if not token:
         raise RuntimeError("gateway_wechat_inbound_token_empty：显式空 token，拒绝调用本地 webhook")
@@ -1220,7 +1418,7 @@ def run() -> int:
                                 ui_job = jobs.claim(
                                     str(ui_job["id"]),
                                     owner,
-                                    ttl_seconds=30,
+                                    ttl_seconds=300,
                                 )
                                 ui_job = jobs.mark_sending(
                                     str(ui_job["id"]),

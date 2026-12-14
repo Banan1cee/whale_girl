@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from bridge_linux.contracts import validate_linux_config
-from bridge_linux.session import SessionStatus
+from bridge_linux.session import BaseSession, SessionStatus
 from bridge_linux.state_store import write_json
 from bridge_linux.supervisor import Supervisor, _job_counts
 from bridge_linux.runtime_control import ControlError
@@ -58,6 +58,39 @@ class FakeSession:
 
 
 class LinuxSupervisorLifecycleTests(unittest.TestCase):
+    def test_only_managed_bridge_inherits_owned_read_only_memory(self):
+        from bridge_linux import supervisor as module
+        runtime, _, _ = self.make_runtime()
+        spec = next(item for item in runtime._specs() if item.name == 'bridge')
+        spawned = mock.Mock(return_value=FakeProcess(4567))
+        runtime.popen = spawned
+        stat = '123 (wechat with spaces) S ' + str(os.getpid()) + ' 0 0'
+        with mock.patch('bridge_linux.session.wechat_pids', return_value=[123]), \
+             mock.patch.object(module.Path, 'read_text', return_value=stat), \
+             mock.patch.object(module.os, 'open', return_value=42) as opened, \
+             mock.patch.object(module.os, 'close') as closed:
+            result = runtime._popen_component(spec)
+        self.addCleanup(result.log_handle.close)
+        opened.assert_called_once_with('/proc/123/mem', os.O_RDONLY)
+        self.assertEqual(spawned.call_args.kwargs['pass_fds'], (42,))
+        self.assertEqual(spawned.call_args.kwargs['env']['WHALE_WECHAT_MEMORY_PID'], '123')
+        closed.assert_called_once_with(42)
+
+    def test_unowned_wechat_is_never_opened_by_runtime(self):
+        from bridge_linux import supervisor as module
+        runtime, _, _ = self.make_runtime()
+        spec = next(item for item in runtime._specs() if item.name == 'bridge')
+        spawned = mock.Mock(return_value=FakeProcess(4567))
+        runtime.popen = spawned
+        with mock.patch('bridge_linux.session.wechat_pids', return_value=[123]), \
+             mock.patch.object(module.Path, 'read_text', return_value='123 (wechat) S 2147483647 0'), \
+             mock.patch.object(module.os, 'open') as opened:
+            result = runtime._popen_component(spec)
+        self.addCleanup(result.log_handle.close)
+        opened.assert_not_called()
+        self.assertNotIn('pass_fds', spawned.call_args.kwargs)
+        self.assertNotIn('WHALE_WECHAT_MEMORY_FD', spawned.call_args.kwargs['env'])
+
     def test_recovery_rejects_control_changes_during_probe(self):
         runtime, _, _ = self.make_runtime()
         runtime.lease.mark_recovery(reason='fixture')
@@ -212,6 +245,19 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
                 runtime.dispatch('control-recover', {'checks': dict.fromkeys(
                     ('account', 'target', 'focus', 'draft', 'queue', 'control'), True)})
         self.assertFalse(runtime.lease.auto_allowed())
+
+    def test_managed_wechat_exit_is_reported_without_claiming_it_is_running(self):
+        session = BaseSession({"profile": "server-headless"}, environ={})
+        session._wechat = FakeProcess(1234)
+        session._status.state = "running"
+        self.assertEqual(session.status().wechat, "running")
+        session._wechat.returncode = 1
+        self.assertEqual(session.status().wechat, "exited")
+        self.assertEqual(session.status().reason, "wechat_exited")
+
+    def test_runtime_entrypoint_methods_belong_to_supervisor(self):
+        for name in ("diagnostics", "request_stop", "run"):
+            self.assertTrue(callable(getattr(Supervisor, name, None)), name)
 
     def test_start_components_owns_session_kernel_and_bridge(self):
         root = Path(tempfile.mkdtemp(prefix="whale-linux-supervisor-"))

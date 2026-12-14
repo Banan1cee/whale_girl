@@ -7,6 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const features = require('../infra/features');
 const probe = require('../infra/probe');
+const { resolveRuntimePaths } = require('../infra/platform');
 const EMOTIONS = Object.freeze({ cute: '傲娇', angry: '炸毛', happy: '开心' });
 // 探针用 logger：由 stickerService/app 注入；子进程（stickerLibraryLocal）不注入 → 完全静默，
 // 免得往被当作 JSON 解析的 stdout 里掺东西。
@@ -65,7 +66,14 @@ function hasCategory(config, emotion) {
 
 
 function stickerDir(config, root) {
-  return path.resolve(root || process.cwd(), String(config?.sticker?.dir || 'data/stickers'));
+  const base = root || config?.root || process.cwd();
+  const directory = String(config?.sticker?.dir || 'data/stickers');
+  const parts = directory.replace(/\\/g, '/').split('/');
+  if (parts[0] === 'data' && parts.length > 1 && !parts.some(part => part === '..')) {
+    const dataDir = config?.paths?.dataDir || resolveRuntimePaths(base, config?.env).dataDir;
+    return path.resolve(dataDir, ...parts.slice(1));
+  }
+  return path.resolve(base, directory);
 }
 function isInside(root, file) {
   const rel = path.relative(root, file);

@@ -10,6 +10,79 @@ from bridge_linux.backup import BackupError, BackupManager
 
 
 class LinuxBackupTests(unittest.TestCase):
+    def test_manual_sticker_library_and_categories_survive_portable_restore(self):
+        (self.data / 'stickers' / 'custom').mkdir(parents=True)
+        image = b'GIF89a-test-fixture'
+        (self.data / 'stickers' / 'custom' / 'manual.gif').write_bytes(image)
+        (self.data / 'sticker-categories.json').write_text('[{"label":"custom","chance":0.2}]', 'utf-8')
+        (self.data / 'sticker-categories.ignore.json').write_text('["ignored"]', 'utf-8')
+        archive = self.root / 'stickers.tar.gz'
+        self.manager.create(archive)
+        target = self.root / 'restored-stickers'
+        self.manager.restore(archive, target, confirm=True)
+        self.assertEqual((target / 'stickers' / 'custom' / 'manual.gif').read_bytes(), image)
+        self.assertEqual(json.loads((target / 'sticker-categories.json').read_text('utf-8'))[0]['label'], 'custom')
+        self.assertEqual(json.loads((target / 'sticker-categories.ignore.json').read_text('utf-8')), ['ignored'])
+
+    def test_custom_data_sticker_library_and_collected_assets_roundtrip(self):
+        config = json.loads((self.config / 'config.json').read_text('utf-8'))
+        config['sticker'] = {'dir': 'data\\custom-linux-stickers'}
+        (self.config / 'config.json').write_text(json.dumps(config), 'utf-8')
+        custom = self.data / 'custom-linux-stickers' / 'native'
+        custom.mkdir(parents=True)
+        image = b'GIF89a-custom-library'
+        (custom / 'manual.gif').write_bytes(image)
+        collected = self.data / '收集的表情包'
+        collected.mkdir()
+        collected_image = b'GIF89a-collected-original'
+        (collected / 'received.gif').write_bytes(collected_image)
+        archive = self.root / 'custom-stickers.tar.gz'
+
+        self.manager.create(archive)
+        names = {entry['path'] for entry in self.manager.inspect(archive)['manifest']['entries']}
+        self.assertIn('custom-linux-stickers/native/manual.gif', names)
+        self.assertIn('收集的表情包/received.gif', names)
+
+        target = self.root / 'restored-native-data'
+        target_config = self.root / 'restored-native-config'
+        self.manager.restore(
+            archive,
+            target,
+            confirm=True,
+            target_config_root=target_config,
+        )
+        self.assertEqual((target / 'custom-linux-stickers' / 'native' / 'manual.gif').read_bytes(), image)
+        self.assertEqual((target / '收集的表情包' / 'received.gif').read_bytes(), collected_image)
+        restored = json.loads((target_config / 'config.json').read_text('utf-8'))
+        self.assertEqual(restored['sticker']['dir'], 'data\\custom-linux-stickers')
+
+    def test_sticker_directory_outside_data_root_is_not_archived(self):
+        outside = self.root / 'outside-stickers'
+        outside.mkdir()
+        (outside / 'private.gif').write_bytes(b'GIF89a-private')
+        config = json.loads((self.config / 'config.json').read_text('utf-8'))
+        config['sticker'] = {'dir': str(outside)}
+        (self.config / 'config.json').write_text(json.dumps(config), 'utf-8')
+        archive = self.root / 'safe-stickers.tar.gz'
+
+        self.manager.create(archive)
+        names = {entry['path'] for entry in self.manager.inspect(archive)['manifest']['entries']}
+        self.assertNotIn('outside-stickers/private.gif', names)
+        self.assertFalse(any('private.gif' in name for name in names))
+
+    def test_configured_sticker_subdirectory_does_not_duplicate_default_library(self):
+        config = json.loads((self.config / 'config.json').read_text('utf-8'))
+        config['sticker'] = {'dir': 'data/stickers/native'}
+        (self.config / 'config.json').write_text(json.dumps(config), 'utf-8')
+        nested = self.data / 'stickers' / 'native'
+        nested.mkdir(parents=True)
+        (nested / 'manual.gif').write_bytes(b'GIF89a-nested')
+        archive = self.root / 'nested-stickers.tar.gz'
+
+        self.manager.create(archive)
+        names = [entry['path'] for entry in self.manager.inspect(archive)['manifest']['entries']]
+        self.assertEqual(names.count('stickers/native/manual.gif'), 1)
+
     def test_failed_restore_rolls_back_both_config_and_data(self):
         import shutil
         archive = self.root / 'snapshot.tar.gz'

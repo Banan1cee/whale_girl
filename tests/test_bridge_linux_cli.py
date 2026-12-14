@@ -19,6 +19,14 @@ class BridgeLinuxCliTests(unittest.TestCase):
             runtime_cli.command_control(args)
         self.assertNotIn('checks', client.request.call_args.args[1])
 
+    def test_runtime_status_returns_failure_when_wechat_has_exited(self):
+        with mock.patch.object(runtime_cli, "_try_status", return_value={"ok": False, "overall": "degraded"}):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = runtime_cli.main(["status"])
+        self.assertEqual(code, 1)
+        self.assertFalse(json.loads(out.getvalue())["ok"])
+
     def test_runtime_cli_has_reload_command(self):
         self.assertEqual(build_parser().parse_args(["reload"]).command, "reload")
 

@@ -9,6 +9,7 @@ services:
     image: ${WHALE_IMAGE:-whale-girl:headless-local}
     platform: linux/amd64
     restart: unless-stopped
+    stop_grace_period: 45s
     shm_size: ${SHM_SIZE:-1gb}
     ports:
       - "127.0.0.1:${WHALE_CONSOLE_PORT:-8788}:8788"

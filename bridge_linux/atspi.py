@@ -81,7 +81,9 @@ def _walk(node: Any, path: tuple[int, ...] = (), depth: int = 0) -> Iterable[Nod
 
 def _role(node: Any) -> str:
     try:
-        return str(node.get_role_name() or "").strip().lower()
+        role = str(node.get_role_name() or "").strip().lower()
+        # Newer AT-SPI names PUSH_BUTTON "button"; keep one internal name.
+        return "push button" if role == "button" else role
     except Exception:
         return ""
 
@@ -279,6 +281,16 @@ def _normalize_title(value: str) -> str:
     return " ".join(str(value or "").split()).casefold()
 
 
+def _editor_title(item: NodeRef, nodes: list[NodeRef]) -> str:
+    name = item.name.strip()
+    suffix = ' 按住 Ctrl + Super 使用语音输入文字'
+    if name.endswith(suffix):
+        title = name[:-len(suffix)]
+        if title and any(node.role == 'label' and node.name.strip() == title for node in nodes):
+            return title
+    return name
+
+
 def is_filehelper_title(value: str) -> bool:
     return _normalize_title(value) in FILEHELPER_TITLES
 
@@ -377,7 +389,7 @@ def inspect_wechat_tree(app: Any, expected_chat: str = "") -> UiNodes:
     ]
     wanted = _normalize_title(expected_chat)
     if wanted:
-        editors = [item for item in editors if chat_titles_match(item.name, expected_chat)]
+        editors = [item for item in editors if chat_titles_match(_editor_title(item, nodes), expected_chat)]
 
     candidates: list[
         tuple[
@@ -396,7 +408,7 @@ def inspect_wechat_tree(app: Any, expected_chat: str = "") -> UiNodes:
             send_bounds = _bounds(send.node)
             if not _inside(editor_bounds, frame_bounds) or not _inside(send_bounds, frame_bounds):
                 continue
-            title_bounds = _title_bounds(nodes, editor.name, frame_bounds, editor_bounds)
+            title_bounds = _title_bounds(nodes, _editor_title(editor, nodes), frame_bounds, editor_bounds)
             lca_path = _common_prefix(editor.path, send.path)
             if not lca_path:
                 continue
@@ -433,7 +445,7 @@ def inspect_wechat_tree(app: Any, expected_chat: str = "") -> UiNodes:
         input_node=editor.node,
         send_button=send.node,
         message_list=message_list.node,
-        title=editor.name.strip(),
+        title=_editor_title(editor, nodes),
         editor_path=editor.path,
         send_path=send.path,
         message_list_path=message_list.path,
@@ -451,14 +463,15 @@ def find_wechat_nodes(app: Any, expected_chat: str = "") -> UiNodes:
 
 
 def infer_current_chat(app: Any) -> str:
+    nodes = list(_walk(app))
     editors = [
-        item for item in _walk(app)
+        item for item in nodes
         if item.role in EDITABLE_ROLES
         and _editable(item.node) is not None
         and item.name.strip()
         and _normalize_title(item.name) not in SEARCH_NAMES
     ]
-    titles = {item.name.strip() for item in editors}
+    titles = {_editor_title(item, nodes) for item in editors}
     return next(iter(titles)) if len(titles) == 1 else ""
 
 

@@ -1,11 +1,25 @@
 import unittest
 from unittest import mock
 
-from bridge_linux.atspi import AtspiBridgeError
+from bridge_linux.atspi import AtspiBridgeError, _walk
 from bridge_linux.login import LoginSnapshot, _qr_crop, capture_login_qr, login_status
 
 
 class LoginQrTests(unittest.TestCase):
+    def test_new_atspi_button_name_keeps_remembered_login_available(self):
+        session, client = mock.Mock(), mock.Mock()
+        session.status.return_value.state = 'running'
+        client.inspect.return_value = {'ok': False, 'reason': 'chat_view_not_ready'}
+        button = mock.Mock()
+        button.get_role_name.return_value = 'button'
+        button.get_name.return_value = '登录'
+        button.get_child_count.return_value = 0
+        with mock.patch('bridge_linux.login.wechat_pids', return_value=[123]), \
+             mock.patch('bridge_linux.login._login_nodes', return_value=list(_walk(button))):
+            result = login_status(session, client)
+        self.assertEqual(result.status, 'awaiting_login')
+        self.assertIn('continue', result.availableActions)
+
     def test_logged_in_chat_qr_cannot_be_exposed_as_login_qr(self):
         session = mock.Mock()
         session.status.return_value.state = 'running'

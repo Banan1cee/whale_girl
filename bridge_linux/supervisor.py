@@ -365,19 +365,43 @@ class Supervisor:
                 "at": self.clock(),
             }, ensure_ascii=False) + "\n"
         )
+        reader_fd = None
+        options = {}
+        environment = dict(spec.env)
+        environment.pop('WHALE_WECHAT_MEMORY_FD', None)
+        environment.pop('WHALE_WECHAT_MEMORY_PID', None)
+        if spec.name == 'bridge' and self.config['wechat']['mode'] == 'managed':
+            from .session import wechat_pids
+            candidates = wechat_pids()
+            if len(candidates) == 1:
+                pid = candidates[0]
+                try:
+                    # Only the owning parent opens memory; the bridge inherits a read-only handle.
+                    stat = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+                    if int(stat[1]) == os.getpid():
+                        reader_fd = os.open(f'/proc/{pid}/mem', os.O_RDONLY)
+                        environment['WHALE_WECHAT_MEMORY_FD'] = str(reader_fd)
+                        environment['WHALE_WECHAT_MEMORY_PID'] = str(pid)
+                        options['pass_fds'] = (reader_fd,)
+                except (OSError, ValueError, IndexError):
+                    pass
         try:
             process = self.popen(
                 spec.argv,
                 cwd=str(spec.cwd),
-                env=spec.env,
+                env=environment,
                 stdin=subprocess.DEVNULL,
                 stdout=handle,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                **options,
             )
         except Exception:
             handle.close()
             raise
+        finally:
+            if reader_fd is not None:
+                os.close(reader_fd)
         return ComponentRuntime(
             spec=spec,
             process=process,

@@ -42,6 +42,21 @@ class FakeOpener:
 
 @unittest.skipUnless(sys.platform == "linux", "requires Linux file permissions")
 class BridgeLinuxDaemonTests(unittest.TestCase):
+    def test_supervised_bridge_waits_for_actual_login_before_key_scan(self):
+        from bridge_linux.login import LoginSnapshot
+        with mock.patch.object(sys, 'argv', ['bridge_linux', '--supervised']), \
+             mock.patch('bridge_linux.login.login_status', return_value=LoginSnapshot('awaiting_phone', 'phone')):
+            self.assertTrue(daemon.supervised_login_pending())
+        with mock.patch.object(sys, 'argv', ['bridge_linux', '--supervised']), \
+             mock.patch('bridge_linux.login.login_status', return_value=LoginSnapshot('logged_in', 'ready')):
+            self.assertFalse(daemon.supervised_login_pending())
+
+    def test_standalone_reader_does_not_require_supervisor_login_probe(self):
+        with mock.patch.object(sys, 'argv', ['bridge_linux']), \
+             mock.patch('bridge_linux.login.login_status') as probe:
+            self.assertFalse(daemon.supervised_login_pending())
+            probe.assert_not_called()
+
     def test_accessibility_diagnostics_do_not_claim_inbound_listener(self):
         with mock.patch.object(daemon, '_post', return_value={'ok': True}) as post:
             daemon._heartbeat(None, 123, token='fixture', atspi_ready=True,

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const { createConsole } = require('../tools/remote-console/server');
+const { consoleListenHost, createConsole } = require('../tools/remote-console/server');
 test('page commands return QR and backup results without detaching their output', async () => {
   const app = fs.readFileSync(path.join(__dirname, '../tools/remote-console/public/app.js'), 'utf8');
   const command = app.slice(app.indexOf('async function runPageCommand('), app.indexOf('\nfunction featureButton('));
@@ -44,6 +44,13 @@ test('online Linux setting writes notify the supervisor instead of bypassing it'
   assert.equal(calls[0].action, 'configuration-save');
   assert.equal(calls[0].payload.body.patch['linux.restart.maxAttempts'], 5);
 });
+test('login QR uses a disposable blob allowed by the console CSP', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../tools/remote-console/public/app.js'), 'utf8');
+  const panel = app.slice(app.indexOf('function loginPanel('), app.indexOf('function loginPanel(') + 3000);
+  assert.match(panel, /URL\.createObjectURL\(new Blob/);
+  assert.match(panel, /URL\.revokeObjectURL/);
+  assert.doesNotMatch(panel, /data:image/);
+});
 const {
   appearanceAction,
   hostProjection,
@@ -76,6 +83,12 @@ test('runtime paths use XDG and never LOCALAPPDATA', () => {
   assert.doesNotMatch(JSON.stringify(paths), /ignored/);
 });
 
+test('console only exposes wildcard binding when explicitly requested for containers', () => {
+  assert.equal(consoleListenHost(undefined), '127.0.0.1');
+  assert.equal(consoleListenHost('0.0.0.0'), '0.0.0.0');
+  assert.equal(consoleListenHost('::'), '127.0.0.1');
+  assert.equal(consoleListenHost('192.0.2.10'), '127.0.0.1');
+});
 
 test('Linux host projection exposes component status and explicit power limitations', () => {
   const projected = hostProjection({
