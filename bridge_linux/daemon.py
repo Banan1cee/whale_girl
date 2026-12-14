@@ -171,10 +171,20 @@ def outbox_reply(result: dict) -> dict:
     bubbles = result.get("bubbles")
     if not isinstance(bubbles, list):
         bubbles = [result.get("reply")] if result.get("reply") else []
-    return {
+    reply = {
         "reply": str(result.get("reply") or ""),
         "bubbles": [str(item) for item in bubbles if isinstance(item, str) and item.strip()],
     }
+    # 纯图响应的文字只供界面提示，不能作为气泡提交。文件路径以领取时的内核校验为准。
+    if result.get("stickerOnly") is True:
+        reply.update(stickerOnly=True, reply="", bubbles=[])
+    sticker = result.get("sticker")
+    fields = ("id", "generation", "chatUsername")
+    if isinstance(sticker, dict) and all(
+        isinstance(sticker.get(field), str) and sticker[field].strip() for field in fields
+    ):
+        reply["sticker"] = {field: sticker[field] for field in fields}
+    return reply
 
 
 def put_outbox(
@@ -524,10 +534,14 @@ def outbox_record_decision(record, sender_enabled: bool) -> str:
         return "blocked"
     if status == "sending":
         return "blocked"
-    if status == "confirmed":
+    if status in {"confirmed", "sticker_finished"}:
         return "confirmed"
-    if status == "pending":
-        return "send" if sender_enabled else "defer"
+    if status in {"pending", "sticker_pending"}:
+        if not sender_enabled:
+            return "defer"
+        if status == "sticker_pending" or (record.get("reply") or {}).get("stickerOnly"):
+            return "sticker"
+        return "send"
     return "blocked"
 
 
@@ -850,17 +864,43 @@ def process_sticker_queue(
     token: str,
     jobs: UiJobStore,
     control: ControlLease,
+    reservation: dict | None = None,
+    target_id: str = "",
 ) -> bool:
-    """Claim queued image/sticker jobs one at a time with database evidence."""
+    """Return whether a queue item was handled, not whether delivery was confirmed."""
     if not control.auto_allowed():
         return False
-    try:
-        response = _get("/api/stickers/pending", token=token)
-    except KernelHttpError as exc:
-        if int(exc.status) in {403, 404}:
+    if reservation is not None:
+        # 预留任务不在手动队列里，且只能发回原账号的原会话，不能按同名联系人猜测。
+        try:
+            reserved_target = catalog.resolve(target_id)
+        except CatalogError:
             return False
-        raise
-    items = response.get("items")
+        if (reserved_target.username != reservation.get("chatUsername")
+                or reserved_target.account != account.account):
+            return False
+        # 开关切换、内核重启或预留过期后不再切换会话，也不阻塞后续入站。
+        try:
+            gate = _get("/api/stickers/gate", token=token)
+        except KernelHttpError as exc:
+            if exc.status == 404:
+                return True
+            raise
+        if not any(
+            job.get("id") == reservation.get("id") and job.get("status") == "reserved"
+            and job.get("generation") == reservation.get("generation")
+            for job in gate["jobs"]
+        ):
+            return True
+        items = [reservation]
+    else:
+        try:
+            response = _get("/api/stickers/pending", token=token)
+        except KernelHttpError as exc:
+            if int(exc.status) in {403, 404}:
+                return False
+            raise
+        items = response.get("items")
     if not isinstance(items, list):
         return False
     changed = False
@@ -910,16 +950,19 @@ def process_sticker_queue(
         job_id = str(item.get("id") or "")
         if not job_id:
             continue
-        target = _resolve_kernel_target(
-            catalog,
-            str(item.get("chat") or ""),
-            str(item.get("chatName") or ""),
-        )
-        if target is None:
-            try:
-                target = catalog.resolve_title(str(item.get("chat") or ""))
-            except CatalogError:
-                target = None
+        if reservation is not None:
+            target = reserved_target
+        else:
+            target = _resolve_kernel_target(
+                catalog,
+                str(item.get("chat") or ""),
+                str(item.get("chatName") or ""),
+            )
+            if target is None:
+                try:
+                    target = catalog.resolve_title(str(item.get("chat") or ""))
+                except CatalogError:
+                    target = None
         if target is None:
             continue
         try:
@@ -929,7 +972,8 @@ def process_sticker_queue(
         try:
             before_rows = read_messages(workdir, target.username, limit=100, strict=True)
         except (OSError, ValueError):
-            changed = True
+            if reservation is None:
+                changed = True
             continue
         before = message_baseline(before_rows)
         job = jobs.create(
@@ -956,6 +1000,9 @@ def process_sticker_queue(
                     "failed": "failed",
                     "cancelled": "cancelled",
                 }.get(local_status)
+                if reservation is not None:
+                    # 已有终态不再领取，其他写者持有租约时留到下一轮。
+                    return bool(terminal_ack)
                 if terminal_ack:
                     try:
                         claimed_response = _post(
@@ -1006,6 +1053,17 @@ def process_sticker_queue(
                 continue
 
             kernel_claimed = True
+            if reservation is not None and any(
+                claimed.get(field) != reservation.get(field) for field in ("id", "generation", "chatUsername")
+            ):
+                complete_local(claim, "failed", "reservation_mismatch")
+                if claimed.get("id") == job_id:
+                    ack(job_id, "failed", "reservation_mismatch")
+                return True
+            if not control.auto_allowed():
+                complete_local(claim, "cancelled", "manual_control_active")
+                ack(job_id, "cancelled", "manual_control_active")
+                return True
             jobs.mark_sending(str(claim["id"]), owner, submit_method="clipboard")
             crossed_submit_boundary = True
             media_path = Path(str(claimed.get("path") or ""))
@@ -1078,6 +1136,9 @@ def process_sticker_queue(
                 complete_local(claim, "failed", reason)
                 if kernel_claimed:
                     ack(job_id, "failed", reason)
+                elif reservation is not None:
+                    # 领取响应丢失时，下一轮先查内核是否仍为 reserved，绝不盲发。
+                    return False
         changed = True
     return changed
 
@@ -1363,7 +1424,7 @@ def run() -> int:
                             result = _post("/webhook/wechat", payload, token=token)
                             if result.get("ok") is not True:
                                 raise RuntimeError("webhook business failure")
-                            if result.get("action") == "reply" and result.get("reply"):
+                            if result.get("action") == "reply" and (result.get("reply") or result.get("stickerOnly")):
                                 key = put_outbox(
                                     outbox,
                                     source="db",
@@ -1515,7 +1576,26 @@ def run() -> int:
                                 reason=str(evidence.get("reason") or "confirmed"),
                                 evidence=evidence,
                             )
-                            set_outbox_status(outbox, key, "confirmed")
+                            # 先持久化文字已确认，图片故障或重启都不能重复发送文字。
+                            has_image = bool(record["reply"].get("sticker"))
+                            set_outbox_status(outbox, key, "sticker_pending" if has_image else "confirmed")
+                            write_outbox(outbox, outbox_path)
+                            record_decision = outbox_record_decision(record, sender_enabled)
+                        if record_decision == "sticker":
+                            reservation = record["reply"].get("sticker")
+                            if not reservation or record.get("targetId") != target.stable_id or (
+                                reservation.get("chatUsername") != username
+                            ):
+                                set_outbox_status(outbox, key, "uncertain")
+                                write_outbox(outbox, outbox_path)
+                                break
+                            if navigator is None or not atspi_ready or not process_sticker_queue(
+                                atspi=atspi, navigator=navigator, catalog=catalog, workdir=workdir,
+                                account=account, keys=keys, token=token, jobs=jobs, control=control,
+                                reservation=reservation, target_id=target.stable_id,
+                            ):
+                                break
+                            set_outbox_status(outbox, key, "sticker_finished")
                             write_outbox(outbox, outbox_path)
                         _commit_db_entry(state, username, message)
                         entry = _db_entry(state, username)
