@@ -13,7 +13,6 @@ services:
     shm_size: ${SHM_SIZE:-1gb}
     ports:
       - "127.0.0.1:${WHALE_CONSOLE_PORT:-8788}:8788"
-      - "127.0.0.1:${WHALE_STREAM_PORT:-3001}:3001"
     volumes:
       - whale-config:/config
       - whale-data:/data
@@ -27,7 +26,7 @@ services:
       WHALE_CONSOLE_PORT: "8788"
       WHALE_KERNEL_PORT: "8787"
       WHALE_STREAM_PORT: "3001"
-      SELKIES_BASIC_AUTH_PASSWORD: ${SELKIES_BASIC_AUTH_PASSWORD:?set a separate desktop password}
+      SELKIES_BASIC_AUTH_PASSWORD: ${SELKIES_BASIC_AUTH_PASSWORD:-}
       SELKIES_BASIC_AUTH_USER: ${SELKIES_BASIC_AUTH_USER:-whale}
       SELKIES_ALLOWED_ORIGINS: ${SELKIES_ALLOWED_ORIGINS:-}
       TZ: ${TZ:-Asia/Shanghai}

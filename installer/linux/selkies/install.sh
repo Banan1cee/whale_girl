@@ -29,4 +29,4 @@ printf '%s\n' '[Service]' \
   "Environment=WHALE_STREAM_PORT=$PORT" \
   >/etc/systemd/system/whale-girl.service.d/selkies.conf
 systemctl daemon-reload
-echo "Configured Supervisor browser mode. Set SELKIES_BASIC_AUTH_PASSWORD_FILE in /etc/whale-girl/environment, then restart whale-girl.service."
+echo "Configured Supervisor visual edition. Restart whale-girl.service and open WeChat inside the paired Web console."

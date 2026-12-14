@@ -7,6 +7,7 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { actions, appRoot, launcherControl } = require('./launcher-control');
 const { linuxControl } = require('./linux-adapter');
+const { createDesktopProxy, sameSite } = require('./desktop-proxy');
 const consoleInstance = createHash('sha256').update(path.resolve(__dirname).toUpperCase()).digest('hex');
 
 function consoleListenHost(value = process.env.WHALE_CONSOLE_HOST) {
@@ -173,7 +174,7 @@ function headers(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy',
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
 }
 
 function authorized(req, expected) {
@@ -288,10 +289,12 @@ function project(status, presets, persona, features) {
 }
 
 function createConsole({ token, whalePort = 8787, controlLauncher = launcherControl, managedOffline = false,
-  discoverWhalePort = false, pairingExpiresAt = 0, linuxRuntime = process.env.WHALE_LINUX_RUNTIME === '1' }) {
+  discoverWhalePort = false, pairingExpiresAt = 0, linuxRuntime = process.env.WHALE_LINUX_RUNTIME === '1', desktopPassword }) {
   if (!/^[a-f0-9]{48}$/.test(token)) throw new Error('Invalid console pairing key');
   if (!Number.isInteger(whalePort) || whalePort < 1 || whalePort > 65535) throw new Error('Invalid Whale Girl port');
   const expected = Buffer.from('Bearer ' + token);
+  const desktop = createDesktopProxy({ enabled: linuxRuntime, control: controlLauncher,
+    pairingExpiresAt, password: desktopPassword });
   let writing = false;
   const offlineReads = new Set(['/api/config', '/api/persona', '/api/persona/presets', '/api/features',
     '/api/settings', '/api/reminders', '/api/moments/settings', '/api/moments/publish-settings']);
@@ -481,6 +484,13 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     return {
       ok: true,
       data: {
+        ...(linuxRuntime && state.runtime ? { runtime: {
+          overall: cleanText(state.runtime.overall, 40),
+          profile: cleanText(state.runtime.profile, 40),
+          browserDesktop: state.runtime.browserDesktop === true,
+          restartRequired: state.runtime.restartRequired === true,
+          restartPending: state.runtime.restartPending === true,
+        } } : {}),
         locked: state.locked === true,
         inputDesktop: cleanText(state.inputDesktop, 120),
         logonUI: state.logonUI === true,
@@ -939,9 +949,12 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     }
   }
 
-  return http.createServer({ requestTimeout: 15000, headersTimeout: 10000 }, (req, res) => {
+  const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 }, (req, res) => {
     headers(res);
     const url = req.url;
+    if (url?.startsWith('/console/desktop/') && url !== '/console/desktop/session') {
+      return desktop.handle(req, res).catch(error => json(res, error.status || 503, { error: error.message }));
+    }
     const asset = assets.get(url);
     if (asset && (req.method === 'GET' || req.method === 'HEAD')) {
       res.writeHead(200, { 'Content-Type': asset.mime });
@@ -961,15 +974,16 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     const isIdentity = ['GET', 'POST'].includes(req.method) && url === '/console/identity';
     const isModelSettings = ['GET', 'POST'].includes(req.method) && url === '/console/model';
     const isPairingCheck = req.method === 'HEAD' && url === '/console/pairing';
+    const isDesktopSession = req.method === 'POST' && url === '/console/desktop/session';
     const isPersona = req.method === 'POST' && url === '/console/persona';
     const isSetting = req.method === 'POST' && url === '/console/setting';
     if (!(isDashboard || isEditor || isDiagnosis || isControl || isPage || isPageCommand || isIdentity ||
         isModelSettings || isPairingCheck || isPersona || isSetting || isStickerImage || isStickerUpload ||
-        isHost || isHostCommand)) {
+        isHost || isHostCommand || isDesktopSession)) {
       req.resume();
       return json(res, 404, { error: '页面不存在。' });
     }
-    if (req.headers['sec-fetch-site'] === 'cross-site' || !authorized(req, expected)) {
+    if (!sameSite(req) || !authorized(req, expected)) {
       req.resume();
       return json(res, 401, { error: '配对密钥无效。请复制电脑端当前显示的密钥。' });
     }
@@ -982,6 +996,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       return res.end();
     }
     (async () => {
+      if (isDesktopSession) return json(res, 200, await desktop.command(req, res, (await parseBody(req)).action));
       if (isDashboard) return json(res, 200, await dashboard());
       if (isEditor) return json(res, 200, await editor());
       if (isPage) return json(res, 200, await pageReport((await parseBody(req)).page));
@@ -1010,6 +1025,9 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       return json(res, 200, { saved: true, ...snapshot });
     })().catch(error => json(res, error.status || 500, { error: error.status ? error.message : '控制台暂时无法处理请求。' }));
   });
+  server.on('upgrade', desktop.upgrade);
+  server.on('close', desktop.dispose);
+  return server;
 }
 
 if (require.main === module) {

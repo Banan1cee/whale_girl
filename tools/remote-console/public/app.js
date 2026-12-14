@@ -30,6 +30,55 @@ let lastPresetList = '';
 // 主机卡片数据独立于 /console/status：启动器没开时状态页其余部分仍要能刷新。
 let host = null;
 let hostError = '';
+let desktopView = null;
+
+async function desktopSession(action) {
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  if (location.protocol !== 'https:' && !local) throw new Error('请通过 HTTPS 连接鲸鲸。');
+  const response = await fetch('/console/desktop/session', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }), credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+    signal: AbortSignal.timeout(12000),
+  });
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error || '微信画面连接失败。'), { status: response.status });
+  return result;
+}
+
+async function closeDesktop(release = true) {
+  const view = desktopView;
+  if (!view) return;
+  desktopView = null;
+  clearInterval(view.timer);
+  view.frame.remove();
+  view.panel.hidden = true;
+  if (release && token) await desktopSession('close');
+}
+
+async function openDesktop() {
+  if (desktopView) return;
+  const result = await desktopSession('open');
+  const panel = byId('desktop-panel');
+  const frame = document.createElement('iframe');
+  frame.title = '微信画面';
+  frame.src = result.url;
+  frame.allow = 'fullscreen; clipboard-read; clipboard-write';
+  frame.referrerPolicy = 'no-referrer';
+  panel.append(frame);
+  panel.hidden = false;
+  const view = { panel, frame, timer: 0, renewing: false };
+  desktopView = view;
+  view.timer = setInterval(async () => {
+    if (view.renewing || desktopView !== view) return;
+    view.renewing = true;
+    try { await desktopSession('renew'); }
+    catch (error) {
+      await closeDesktop().catch(() => {});
+      notice(error.message || '微信画面连接已断开，请重新打开。', true);
+    } finally { view.renewing = false; }
+  }, 20000);
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 
 function storedToken(value) {
   for (const kind of ['localStorage', 'sessionStorage']) {
@@ -85,6 +134,8 @@ function hostStateLabel(data) {
 }
 
 function renderHost() {
+  byId('runtime-edition').textContent = host?.runtime
+    ? (host.runtime.browserDesktop ? '可视化版' : '轻量版') : '';
   const offline = byId('host-offline');
   const panel = byId('host-panel');
   offline.textContent = hostError;
@@ -239,6 +290,7 @@ function setSnapshot(value) {
 }
 
 function lock(message = '') {
+  void closeDesktop().catch(() => {});
   token = '';
   storedToken('');
   pairingKey.value = '';
@@ -1195,10 +1247,7 @@ function systemPanel(system) {
     ));
   }
   if (system.browserDesktop) {
-    actions.append(featureButton('打开网页桌面', () => {
-      const port = Number(system.streamPort || 3001);
-      window.open(`${window.location.protocol}//${window.location.hostname}:${port}/`, '_blank', 'noopener');
-    }));
+    actions.append(featureButton('打开微信画面', () => run(openDesktop)));
   }
   panel.append(title, state, actions, backup);
   return panel;
@@ -1228,6 +1277,9 @@ async function loadPageSummary(page) {
   if (result.sticker) rows.push(stickerPanel(result.sticker));
   if (result.moments) rows.push(momentsPanel(result.moments));
   if (result.login) rows.push(loginPanel(result.login));
+  if (page === 'account' && host?.runtime?.browserDesktop) {
+    rows.push(featureButton('打开微信画面', () => run(openDesktop)));
+  }
   if (result.system) rows.push(systemPanel(result.system));
   if (result.appearance) {
     const appearance = document.createElement('div');
@@ -1457,6 +1509,17 @@ byId('logout').addEventListener('click', () => {
   lock();
   render();
   pairingKey.focus();
+});
+byId('desktop-close').addEventListener('click', () => run(async () => {
+  await closeDesktop();
+  notice('已释放微信控制，可检查并恢复自动操作。');
+}));
+window.addEventListener('pagehide', () => {
+  if (!desktopView) return;
+  void fetch('/console/desktop/session', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'close' }), credentials: 'same-origin', keepalive: true,
+  }).catch(() => {});
 });
 byId('refresh').addEventListener('click', () => refresh(true));
 preset.addEventListener('change', render);

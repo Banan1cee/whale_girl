@@ -44,7 +44,7 @@ RUN chmod 0755 /opt/whale-girl/installer/linux/docker/entrypoint.sh \
     && cp /opt/whale-girl/linux/openbox/rc.xml /etc/xdg/openbox/rc.xml
 
 VOLUME ["/config", "/data"]
-EXPOSE 8788 3001
+EXPOSE 8788
 HEALTHCHECK --interval=30s --timeout=8s --start-period=120s --retries=3 \
   CMD ["/opt/whale-girl/installer/linux/docker/healthcheck.sh"]
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/whale-girl/installer/linux/docker/entrypoint.sh"]

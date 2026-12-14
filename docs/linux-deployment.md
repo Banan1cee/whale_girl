@@ -169,7 +169,7 @@ Supervisor 管理，避免双重重启。
 
 产品入口固定为两种：**轻量版**和**可视化版**。轻量版提供网页管理、扫码和配置；可视化版包含上述能力，并在同一入口内提供微信画面与人工操作，不再把远程桌面作为独立入口交付。两者是部署选择，不要求用户同时安装。
 
-**当前实现边界：**以下 Compose 仍使用管理端口与桌面端口分别访问、分别认证，属于开发验收方式。可视化版的单地址、统一认证及画面集成尚待实现；完成前继续保留桌面鉴权。目标与验收要求见 [实施计划第 6.3 节](linux-multi-mode-plan.md#63-轻量版与可视化版入口)。
+两种 Compose 默认均只公布管理端口。可视化版配对后，在「微信与登录」或「系统与备份」点击「打开微信画面」，直接在当前页面操作微信。内部串流只监听回环地址，凭据自动生成，用户无需再输入桌面密码。HTTP 与 WebSocket 复用短期画面会话，并检查配对有效期、Origin 和控制租约。
 
 轻量版：
 
@@ -185,7 +185,6 @@ docker compose -f installer/linux/docker/docker-compose.headless.yml up -d --bui
 export WECHAT_DEB_URL="https://official.example/WeChatLinux_x86_64.deb"
 export WECHAT_DEB_SHA256="<64 位 SHA-256>"
 export SELKIES_BASE_IMAGE="ghcr.io/selkies-project/selkies/base@sha256:<digest>"
-export SELKIES_BASIC_AUTH_PASSWORD="<独立密码>"
 docker compose -f installer/linux/docker/docker-compose.browser.yml up -d --build
 ```
 
@@ -203,20 +202,19 @@ docker compose -f installer/linux/docker/docker-compose.browser.yml up -d --buil
    再在手机微信确认；也可点击「切换为扫码登录」后显示二维码。
    显示「等待扫码」时点击「显示登录二维码」，使用手机微信扫码并确认。
    二维码只裁取微信窗口中的码区，不缓存完整桌面截图。手机确认后刷新登录状态。
-3. 客户端出现登录页按钮以外的弹窗需要人工处理时，使用 `server-browser`，
-   打开 `http://127.0.0.1:3001/`。默认用户名 `whale`，密码为
-   `SELKIES_BASIC_AUTH_PASSWORD`；可用 `SELKIES_BASIC_AUTH_USER` 更改用户名。
-   浏览器呈现同一虚拟桌面，可直接点击微信登录按钮、扫码或处理弹窗。
-4. 已登录后的自动操控走 AT-SPI/X11 和串行 UI job。人工接管前使用
-   `control-claim`，操作结束后释放并完成恢复检查，避免与自动发送同时操作。
+3. 可视化版点击「打开微信画面」，自动申请独占控制并暂停自动操作；在同一页面
+   点击微信按钮或处理弹窗。轻量版不显示此入口，也不启动串流组件。
+4. 操作结束点击「关闭并释放控制」，再点击「检查并恢复自动操作」。关闭页面、
+   连接中断或配对失效后，画面会话最多保留 90 秒；服务每 2 秒检查控制权。
+   释放后必须通过恢复检查，避免直接与自动发送同时操作。
 
 browser 命令将上述 Compose 文件名替换为 `docker-compose.browser.yml`。
 首次部署建议使用 browser 模式；headless 不提供完整桌面人工接管。
 微信的用户目录位于 `/data`，重建容器时保留两个命名卷即可保留数据。
-远程服务器可用 SSH 转发访问这两个回环端口：
+远程服务器可用 SSH 转发访问管理端口：
 
 ```bash
-ssh -L 8788:127.0.0.1:8788 -L 3001:127.0.0.1:3001 user@server
+ssh -L 8788:127.0.0.1:8788 user@server
 ```
 
 约束：
@@ -224,7 +222,7 @@ ssh -L 8788:127.0.0.1:8788 -L 3001:127.0.0.1:3001 user@server
 - 目前只承诺 `linux/amd64`。
 - 微信 deb 必须提供 SHA-256；browser 默认固定 Selkies Ubuntu 26.04 基础镜像
   digest，自定义时也应指定已核对的 digest。headless 基于 Ubuntu 24.04。
-- 管理控制台和网页桌面端口默认只绑定 `127.0.0.1`。
+- Docker 默认只公布绑定 `127.0.0.1` 的管理端口；串流端口不映射到宿主。
 - 不挂载宿主 X11 socket、Docker 控制 socket 或个人桌面。
 - `PUID/PGID` 只修正 `/config`、`/data` 挂载根目录，不递归 chown。
 - browser 模式复用 Supervisor 创建的同一个 Xvfb；Selkies 不新开显示服务。
@@ -235,7 +233,7 @@ ssh -L 8788:127.0.0.1:8788 -L 3001:127.0.0.1:3001 user@server
 
 原生服务器先安装与目标系统兼容的 Selkies 二进制及其依赖，再运行
 `installer/linux/selkies/install.sh`。该脚本为主服务安装 browser 模式的 systemd
-drop-in；在 `/etc/whale-girl/environment` 配置独立桌面密码文件后重启主服务。
+drop-in；重启主服务后从已配对的管理页面打开微信画面。
 不再额外启动一个脱离主服务私有显示会话的串流服务。
 
 两种 Docker 和原生 Linux 共用同一验收脚本，不触发消息发送：

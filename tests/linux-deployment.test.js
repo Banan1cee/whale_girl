@@ -95,7 +95,7 @@ test('Selkies attaches to the supervisor display instead of creating another ses
   assert.match(start, /DISPLAY/);
   assert.doesNotMatch(start, /^\s*Xvfb\b/m);
   assert.match(start, /SELKIES_ENABLE_BASIC_AUTH=true/);
-  assert.match(start, /exec selkies --public/);
+  assert.match(start, /exec selkies --addr=127\.0\.0\.1 --subfolder=console\/desktop/);
   assert.match(start, /--wm=false --desktop=false/);
   assert.doesNotMatch(start, /selkies-gstreamer/);
 });
