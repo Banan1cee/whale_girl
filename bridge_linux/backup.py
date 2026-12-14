@@ -30,7 +30,8 @@ DEFAULT_DIRECTORIES = (
     "runtime-state",
 )
 DATA_FILES = ('persona.json', 'settings.json', 'store.json', 'launcher-ui.json',
-              'sticker-categories.json', 'sticker-categories.ignore.json')
+              'sticker-categories.json', 'sticker-categories.ignore.json',
+              'sticker-semantics/annotations.json')
 SAME_MACHINE_FILES = (
     'wechat-linux-bridge-state.json', 'wechat-linux-bridge-outbox.json',
     'wechat-linux-ui-jobs.json',
@@ -180,7 +181,7 @@ class BackupManager:
             sources.append(("config/config.json", config_file))
         for name in DATA_FILES + (SAME_MACHINE_FILES if same_machine else ()):
             candidate = self.data_root / name
-            if candidate.is_file() and not candidate.is_symlink():
+            if candidate.is_file() and not candidate.is_symlink() and not candidate.parent.is_symlink():
                 sources.append((name, candidate))
         return sources
 

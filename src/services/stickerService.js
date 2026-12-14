@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const stickers = require('../adapters/stickers');
+const meanings = require('../adapters/stickerMeanings');
 const { installPresets } = require('../adapters/stickerPresets');
 const { describeError, errorMessage } = require('../infra/errors');
 const { tagId, tagName } = require('../infra/privacy');
@@ -23,6 +24,8 @@ class StickerService {
     // 动作账本：把「发了哪张、成没成」写回会话，模型下一轮才知道自己干过什么
     this.store = store || null;
     this.logger = logger || null;
+    this.closed = false;
+    this.index = null;
     this.enabled = false;
     this.generation = '';
     this.jobs = new Map();
@@ -50,12 +53,19 @@ class StickerService {
     if (this.enabled) probe.emit(logger, 'info', `构造/reconcile 耗时=${probe.ms(probe.now() - t0)}ms`);
   }
 
+  stop() {
+    if (this.closed) return;
+    this.closed = true;
+    this.reconcile();
+  }
+
   /**
    * 启动后的图库维护：把旧分类（通用/其他/撒娇…）和根目录散图并进「开心」。
    * 幂等：同一个库只跑一次；正在跑/已排期时返回 false。
    * 用 setImmediate 排期，调用方（server.js 在 listen 成功后）立刻返回，HTTP 不会被堵住。
    */
   startMaintenance() {
+    if (this.closed) return false;
     if (!stickers.isOn(this.config)) return false;
     if (this._maintenanceTimer || this.maintenance.phase === 'pending' || this.maintenance.phase === 'running') return false;
     const dir = stickers.stickerDir(this.config, this.config.root);
@@ -63,12 +73,13 @@ class StickerService {
     // 有在飞的任务时不搬文件：搬走它正引用的图会让这次发送失败
     if ([...this.jobs.values()].some((j) => ACTIVE.has(j.status))) return false;
     this.maintenance = { phase: 'pending', done: 0, total: 0, errors: [], startedAt: 0, finishedAt: 0 };
+    const state = this.maintenance;
     this._maintenanceTimer = setImmediate(() => {
       this._maintenanceTimer = null;
+      if (this.closed || !stickers.isOn(this.config)) return;
       this._runMaintenance().catch((err) => {
-        this.maintenance.phase = 'done';
-        this.maintenance.finishedAt = Date.now();
-        this.maintenance.errors.push(errorMessage(err));
+        if (this.maintenance !== state) return;
+        state.errors.push(errorMessage(err));
         if (this.logger) this.logger.warn('表情包图库维护失败（不影响收发）：' + describeError(err));
       });
     });
@@ -79,7 +90,7 @@ class StickerService {
   /** 测试 / 自检用：立刻把维护跑完（不等 setImmediate），返回维护状态快照 */
   async startMaintenanceNow() {
     if (this._maintenanceTimer) { clearImmediate(this._maintenanceTimer); this._maintenanceTimer = null; }
-    if (!stickers.isOn(this.config)) return { ...this.maintenance };
+    if (this.closed || !stickers.isOn(this.config)) return { ...this.maintenance };
     const dir = stickers.stickerDir(this.config, this.config.root);
     if (this.maintenance.phase === 'done' && this.libraryDir === dir) return { ...this.maintenance };
     await this._runMaintenance();
@@ -96,7 +107,7 @@ class StickerService {
     if (this._importingPresets) return 0;
     this._importingPresets = true;
     try {
-      const copied = await installPresets(this.config, this.config.root, { manual });
+      const copied = await installPresets(this.config, this.config.root, { manual, restoreMissing: manual });
       if (copied && this.logger) this.logger.info(`预设表情包已导入：${copied} 张（不覆盖已有图片）`);
       return copied;
     } finally {
@@ -113,6 +124,9 @@ class StickerService {
     state.done = 0;
     state.errors = [];
     const dir = stickers.stickerDir(this.config, this.config.root);
+    // 快速关开时同一个目录甚至同一个索引实例都可能被复用，旧扫描不能重启监听。
+    const current = () => state === this.maintenance && !this.closed && stickers.isOn(this.config)
+      && dir === stickers.stickerDir(this.config, this.config.root);
     try {
       try {
         await this.importPresets();
@@ -121,17 +135,24 @@ class StickerService {
         state.errors.push(detail);
         if (this.logger) this.logger.warn(detail);
       }
+      if (!current()) return;
       const report = await stickers.migrateLegacyAsync(this.config, this.config.root, {
         onProgress: (partial, total) => {
           state.done = partial.moved + partial.deduplicated;
           state.total = Math.max(total, state.done);
         },
       });
+      if (!current()) return;
       this.migration = report;
       this.libraryDir = dir;
       // 重启后立刻同步一次分类目录：用户直接在资源管理器里新建/删除文件夹也能对上
       this._discoveredAt = 0;
       this.ensureDiscovered();
+      const index = meanings.forConfig(this.config);
+      this.index = index;
+      await index.refresh();
+      if (!current() || this.index !== index) return;
+      index.start?.();
       state.done = report.moved + report.deduplicated;
       state.errors = state.errors.concat(report.errors).slice(0, 20);
       const m = report;
@@ -156,7 +177,11 @@ class StickerService {
 
   reconcile() {
     const t0 = probe.now();
-    const enabled = stickers.isOn(this.config);
+    const enabled = !this.closed && stickers.isOn(this.config);
+    if (this.index && (!enabled || this.libraryDir !== stickers.stickerDir(this.config, this.config.root))) {
+      this.index.stop?.();
+      this.index = null;
+    }
     if (enabled !== this.enabled) {
       // Invalidates fetched/inflight jobs even if the feature is switched off and back on.
       this.generation = crypto.randomUUID();
@@ -196,6 +221,8 @@ class StickerService {
       // 已跑过同一目录就直接返回，不会反复扫库。
       if (this.maintenance.phase === 'done') this.startMaintenance();
     } else {
+      if (this._maintenanceTimer) clearImmediate(this._maintenanceTimer);
+      this._maintenanceTimer = null;
       this.libraryDir = '';
       this.maintenance = { phase: 'idle', done: 0, total: 0, errors: [], startedAt: 0, finishedAt: 0 };
     }
@@ -232,12 +259,18 @@ class StickerService {
     const label = stickers.EMOTIONS[job.emotion] || String(job.emotion || '').replace(/^x:/, '');
     // 模型原话和实际发的不一致时写清楚，否则模型下一轮会以为自己发的是原来那类
     const fallback = job.fallbackFrom ? `（原写「${job.fallbackFrom}」）` : '';
-    const detail = ([label, name].filter(Boolean).join('/') || '表情包') + fallback;
+    const sent = status === 'confirmed' && job.snapshot;
+    const info = sent ? '（图意 ' + JSON.stringify(meanings.summary(sent)) + '）' : '';
+    const detail = meanings.clean(label || '表情包') + (info || (name ? '/' + meanings.clean(name) : '')) + meanings.clean(fallback);
+    const record = { status, detail, ...(sent ? {
+      imageId: job.imageId, imageHash: job.imageHash, summary: sent.summary,
+      meaning: sent.meaning, visibleText: sent.visibleText,
+    } : {}) };
     try {
       // 回执到了就改写排队那条，一次发送只占一行
       if (job.eventTs && typeof this.store.updateEvent === 'function'
-        && this.store.updateEvent(job.sessionKey, job.eventTs, { status })) return;
-      const entry = this.store.appendEvent(job.sessionKey, { type: 'sticker', detail, status });
+        && this.store.updateEvent(job.sessionKey, job.eventTs, record)) return;
+      const entry = this.store.appendEvent(job.sessionKey, { type: 'sticker', ...record });
       if (entry) job.eventTs = entry.ts;
     } catch (err) {
       // 记账失败不阻断发送，但要留原因；否则模型下一轮看不到自己发过什么。
@@ -245,7 +278,7 @@ class StickerService {
     }
   }
   /** category 由模型在回复里用 [[sticker:分类]] 指定；没给就什么都不发 */
-  plan(msg, category = '') {
+  plan(msg, category = '', choice = null) {
     if (!this.reconcile()) return null;
     if (msg?.platform !== 'wechat' || !msg.chatId) {
       this.logger?.info('[sticker] stage=plan result=skip reason=unsupported_target');
@@ -262,8 +295,13 @@ class StickerService {
       this.logger?.info('[sticker] stage=plan result=skip reason=job_in_flight');
       return null;
     }
-    const hit = stickers.pick({ config: this.config, root: this.config.root, category,
-      recent: this.recent.get(key) || [], rng: this.rng });
+    const exact = /^图[:：]/.test(category);
+    const { mode, fallback } = meanings.settings(this.config);
+    if (exact ? mode === 'category' : mode !== 'category' && !fallback) return null;
+    const hit = exact
+      ? meanings.resolve(this.config, category, choice)
+      : stickers.pick({ config: this.config, root: this.config.root, category,
+        recent: this.recent.get(key) || [], rng: this.rng });
     if (!hit) {
       this.logger?.info('[sticker] stage=plan result=skip reason=' + (category ? 'no_usable_image' : 'model_no_category'));
       if (category && this.logger) this.logger.warn(`表情包分类「${tagName(category)}」没有对应图片，这次没发`);
@@ -273,10 +311,18 @@ class StickerService {
       const to = stickers.EMOTIONS[hit.emotion] || String(hit.emotion || '').replace(/^x:/, '');
       this.logger.warn(`表情包分类「${tagName(hit.fallbackFrom)}」不存在或无图，改发「${tagName(to)}」`);
     }
+    const note = exact ? choice : meanings.lookup(this.config, hit.path);
+    if (note && (note.metadata.enabled === false || (!exact &&
+        meanings.imageHash(hit.path, stickers.stickerDir(this.config, this.config.root)) !== note.hash))) return null;
     const added = this.add(hit, chatName, msg.chatId, key, 'reserved');
     this.logger?.info('[sticker] stage=plan result=reserved job=' + added.id);
     const job = this.jobs.get(added.id);
     // 会话 key 和聊天记录一致（wechat:u:/wechat:g:），ack 回来才写得到同一段上下文
+    if (job && note) {
+      job.imageHash = note.hash;
+      job.imageId = note.id;
+      Object.defineProperty(job, 'snapshot', { value: meanings.snapshot(note.metadata, note.hash) });
+    }
     if (job) job.sessionKey = `wechat:${msg.chatType === 'group' ? 'g' : 'u'}:${String(msg.chatId).slice(0, 120)}`;
     this._note(job, 'queued');
     return { ...added };
@@ -345,7 +391,10 @@ class StickerService {
       this._note(job, 'cancelled');
       throw fail(job.error, 403);
     }
-    if (!stickers.regularFile(job.path, stickers.stickerDir(this.config, this.config.root))) {
+    const dir = stickers.stickerDir(this.config, this.config.root);
+    if (!stickers.regularFile(job.path, dir)
+      || (job.imageHash && (meanings.imageHash(job.path, dir) !== job.imageHash
+        || meanings.lookup(this.config, job.path)?.metadata.enabled === false))) {
       job.status = 'failed'; job.error = '表情包文件已删除或不安全'; this._note(job, 'failed'); throw fail(job.error);
     }
     job.status = 'sending';
@@ -438,6 +487,7 @@ class StickerService {
     const queue = this.queueStatus();
     if (queueOnly) return { ok: true, ...queue };
     const dir = stickers.stickerDir(this.config, this.config.root);
+    this.ensureDiscovered();
     const extras = stickers.readExtraCategories(this.config, this.config.root);
     const cacheKey = [this.generation, dir, JSON.stringify(extras), this.maintenance.phase, this.maintenance.done,
       this.config.sticker?.collectReceived === true].join('|');
@@ -447,7 +497,7 @@ class StickerService {
       probe.emit(this.logger, 'debug', `status(异步) 命中缓存 RTT=${probe.ms(probe.now() - t0)}ms`);
       return hit;
     }
-    this.ensureDiscovered();   // 自建目录自动登记（3 秒节流）
+    await meanings.forConfig(this.config).refresh();
     const build = async (key, label, extra) => {
       const items = await stickers.categoryItemsAsync(dir, key);
       return { key, label, extra: Boolean(extra), files: items.map((item) => item.name), items,
@@ -476,12 +526,11 @@ class StickerService {
     const sticker = this.config.sticker || {};
     const raw = Number(sticker.demandChance);
     const chance = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0.7;
-    const ensure = [true, 1, 'true', '1', 'on', 'yes'].includes(
-      typeof sticker.ensureSend === 'string' ? sticker.ensureSend.toLowerCase() : sticker.ensureSend);
-    return { demandChance: chance, ensureSend: Boolean(ensure) };
+    return { demandChance: chance, ...meanings.settings(this.config) };
   }
 
   _statusPayload(dir, emotions, queue) {
+    meanings.annotate(this.config, emotions);
     return { ok: true, enabled: true, generation: this.generation, dir, migration: this.migration,
       configuredDir: this.config.sticker?.dir || '',
       collectReceived: this.config.sticker?.collectReceived === true,

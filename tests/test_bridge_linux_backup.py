@@ -16,11 +16,19 @@ class LinuxBackupTests(unittest.TestCase):
         (self.data / 'stickers' / 'custom' / 'manual.gif').write_bytes(image)
         (self.data / 'sticker-categories.json').write_text('[{"label":"custom","chance":0.2}]', 'utf-8')
         (self.data / 'sticker-categories.ignore.json').write_text('["ignored"]', 'utf-8')
+        annotations = self.data / 'sticker-semantics' / 'annotations.json'
+        annotations.parent.mkdir()
+        annotations.write_text('{"version":1,"annotations":{"sample":{"meaning":"hello"}}}', 'utf-8')
+        (annotations.parent / 'libraries').mkdir()
+        (annotations.parent / 'libraries' / 'cache.json').write_text('{}', 'utf-8')
         archive = self.root / 'stickers.tar.gz'
         self.manager.create(archive)
         target = self.root / 'restored-stickers'
         self.manager.restore(archive, target, confirm=True)
         self.assertEqual((target / 'stickers' / 'custom' / 'manual.gif').read_bytes(), image)
+        self.assertEqual(json.loads((target / 'sticker-semantics' / 'annotations.json').read_text('utf-8')),
+                         json.loads(annotations.read_text('utf-8')))
+        self.assertFalse((target / 'sticker-semantics' / 'libraries').exists())
         self.assertEqual(json.loads((target / 'sticker-categories.json').read_text('utf-8'))[0]['label'], 'custom')
         self.assertEqual(json.loads((target / 'sticker-categories.ignore.json').read_text('utf-8')), ['ignored'])
 

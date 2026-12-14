@@ -19,6 +19,8 @@ const { errorMessage } = require('../../infra/errors');
 const { spawn } = require('node:child_process');
 
 const stickers = require('../../adapters/stickers');
+const meanings = require('../../adapters/stickerMeanings');
+const semanticRequest = require('../../services/stickerManagement');
 const { json, readBody, MIME } = require('../protocol');
 const { isLoopbackRequest } = require('../security');
 const { hostCall } = require('../../services/features/hostCall');
@@ -68,6 +70,12 @@ module.exports = function register(router) {
           { ok: false, error: (err && err.message) || '读取表情包状态失败' }));
     }
 
+    if (method === 'POST' && /^\/api\/stickers\/(meaning|recognize|match|rescan)$/.test(pathname)) {
+      return readBody(req, 64 * 1024)
+        .then(body => semanticRequest(service, generation, pathname.split('/').pop(), body || {}))
+        .then(payload => json(res, 200, { ok: true, ...payload }));
+    }
+
     if (pathname === '/api/stickers/import-presets' && method === 'POST') {
       return service.importPresets({ manual: true })
         .then((copied) => json(res, 200, { ok: true, copied }));
@@ -93,6 +101,9 @@ module.exports = function register(router) {
         if (generation !== service.generation) return json(res, 409, { ok: false, error: '开关已变化，请重新删除' });
         const hit = stickerPath(config, body && body.emotion, body && body.name);
         if (!hit) return json(res, 404, { ok: false, error: '找不到这张表情包（可能已经删掉了）' });
+        if (body.hash && meanings.imageHash(hit.file, hit.dir) !== body.hash) {
+          return json(res, 409, { ok: false, error: '图片已被替换，请刷新后再删除' });
+        }
         try {
           fs.unlinkSync(hit.file);
         } catch (err) {

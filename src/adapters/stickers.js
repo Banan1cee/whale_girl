@@ -708,7 +708,7 @@ function discoverCategories(config, root) {
   const found = [];
   for (const ent of entries) {
     if (!ent.isDirectory() || ent.isSymbolicLink()) continue;
-    if (reserved.has(ent.name)) continue;
+    if (ent.name.startsWith('.') || reserved.has(ent.name)) continue;
     const label = cleanCategoryLabel(ent.name);
     if (!label || reserved.has(label) || ignored.has(label) || found.includes(label)) continue;
     const full = path.join(dir, ent.name);
@@ -1024,7 +1024,7 @@ function upload(config, root, emotion, files) {
   invalidateScan(target);
   return uploaded;
 }
-module.exports = { EMOTIONS, EXTRA_PREFIX, cleanCategoryLabel, extraKey, hasCategory, readExtraCategories, writeExtraCategories, categoryFile, discoverCategories, syncDiscoveredCategories, readIgnored, writeIgnored, normalizeEmotion, categoryFromName, resolveCategory, SYNONYMS, promptCategories, GENERIC, EXTS, MAX_FILE_BYTES, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES,
+module.exports = { EMOTIONS, categoryFolders, EXTRA_PREFIX, cleanCategoryLabel, extraKey, hasCategory, readExtraCategories, writeExtraCategories, categoryFile, discoverCategories, syncDiscoveredCategories, readIgnored, writeIgnored, normalizeEmotion, categoryFromName, resolveCategory, SYNONYMS, promptCategories, GENERIC, EXTS, MAX_FILE_BYTES, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES,
   hasEmotion, resolveImage, safeDirectory, migrateLegacy, migrateLegacyAsync, stickerDir, regularFile, listImages, listImagesAsync, categoryImages, categoryImagesAsync, categoryItems, categoryItemsAsync, categoryDir, targetForOpen, imagesFor, isOn,
   invalidateScan, clearScanCache, choose, pick, isStickerRequest, imageType, upload,
   isSeriousText, isLivelyText, SERIOUS_WINDOW_MS, SERIOUS_TURNS,
