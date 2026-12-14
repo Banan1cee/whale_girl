@@ -523,7 +523,11 @@ function featureSection(parent, title) {
 function voicePanel(voice) {
   const panel = document.createElement('div');
   featureGate(panel, '启用语音发送（实验性）', '开关即时保存。关闭时停止新的语音任务并取消待处理任务。', voice.enabled, 'voice-toggle');
-  if (!voice.enabled) return panel;
+  if (!voice.enabled) {
+    const hint = document.createElement('p');
+    hint.textContent = '可先保存声卡、模型和音色。打开语音开关后才能发送测试语音。';
+    panel.append(hint);
+  }
 
   const form = document.createElement('form');
   form.className = 'feature-form';
@@ -623,7 +627,7 @@ function voicePanel(voice) {
   const audio = featureSection(form, '声卡与测试');
   const device = featureField(audio, '虚拟声卡播放端（例如 CABLE Input）', document.createElement('select'));
   function loadDevices(devices, selected) {
-    device.replaceChildren(new Option('请选择电脑上的播放设备', ''), ...devices.map(item => new Option(item.label, item.id)));
+    device.replaceChildren(new Option(devices.length ? '请选择电脑上的播放设备' : '未读到播放设备，请刷新声卡', ''), ...devices.map(item => new Option(item.label, item.id)));
     device.value = selected;
   }
   loadDevices(voice.devices, voice.device);
@@ -642,6 +646,7 @@ function voicePanel(voice) {
   };
   showTest(voice.test);
   audio.append(featureButton('发送测试语音到文件传输助手', () => {
+    if (!voice.enabled) return notice('请先打开语音发送。');
     if (!form.reportValidity() || !window.confirm('保存本页设置，并向电脑微信的文件传输助手发送一条测试语音？')) return;
     const body = { ...values(), confirm: true };
     run(async () => {
@@ -690,7 +695,7 @@ function marketPanel(market) {
   tabs.className = 'actions';
   tabs.setAttribute('aria-label', '插件分类');
   const listings = document.createElement('div');
-  const categories = [['', '全部'], ['persona', '人格预设'], ['message', '消息插件'], ['tool', '功能工具']];
+  const categories = [['', '全部'], ['theme', '主题'], ['message', '消息插件'], ['tool', '功能工具']];
   const marketButton = (label, action, body, confirmation) => {
     const button = document.createElement('button');
     button.className = 'button secondary';
@@ -722,7 +727,7 @@ function marketPanel(market) {
       if (item.installed) {
         if (item.fullAccess && !item.enabled) {
           const authorization = document.createElement('small');
-          authorization.textContent = '请在电脑上确认并授权完整系统权限。';
+          authorization.textContent = '请在电脑上查看并确认插件权限。';
           controls.append(authorization);
         } else {
           const confirmation = !item.enabled && item.kind === 'message' ? '允许这个插件按它的权限参与对话？' : '';
@@ -1194,6 +1199,7 @@ byId('diagnostic-export').addEventListener('click', () => {
 });
 for (const button of document.querySelectorAll('[data-action]')) {
   button.addEventListener('click', () => run(async () => {
+    if (button.dataset.action === 'restart-wechat' && !window.confirm('将关闭并重新打开电脑微信，可能中断当前会话。确定继续？')) return;
     const result = await request(token, '/console/control', { action: button.dataset.action });
     try { setSnapshot(await request(token, '/console/status')); }
     catch { setSnapshot(null); }

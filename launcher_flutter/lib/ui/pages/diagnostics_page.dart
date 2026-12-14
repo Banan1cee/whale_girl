@@ -524,15 +524,19 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
             detail: snap.bridgeUia ? '能读取微信窗口树' : '等待桥接报告',
           ),
           _CheckRow(
-            ok: !snap.needsKey || snap.hasKey || snap.mock,
+            ok: !snap.nodeReady
+                ? null
+                : !snap.needsKey || snap.hasKey || snap.mock,
             title: '模型 Key',
-            detail: !snap.needsKey
-                ? '当前模型不需要 Key'
-                : snap.mock
-                    ? '演示模式'
-                    : snap.hasKey
-                        ? '已配置'
-                        : '去设置页填写',
+            detail: !snap.nodeReady
+                ? '等待内核返回模型配置'
+                : !snap.needsKey
+                    ? '当前模型不需要 Key'
+                    : snap.mock
+                        ? '演示模式'
+                        : snap.hasKey
+                            ? '已配置'
+                            : '去设置页填写',
           ),
           const SizedBox(height: 4),
           Small(
@@ -760,7 +764,7 @@ class _CheckRow extends StatelessWidget {
     required this.detail,
   });
 
-  final bool ok;
+  final bool? ok;
   final String title;
   final String detail;
 
@@ -777,11 +781,19 @@ class _CheckRow extends StatelessWidget {
             width: 16,
             height: 16,
             decoration: BoxDecoration(
-              color: ok ? colors.ok : colors.bad,
+              color: ok == null
+                  ? colors.muted
+                  : ok!
+                      ? colors.ok
+                      : colors.bad,
               shape: BoxShape.circle,
             ),
             child: Icon(
-              ok ? Icons.check : Icons.close,
+              ok == null
+                  ? Icons.remove
+                  : ok!
+                      ? Icons.check
+                      : Icons.close,
               size: 11,
               color: colors.bg,
             ),

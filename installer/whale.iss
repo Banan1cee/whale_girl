@@ -194,6 +194,7 @@ Source: "..\server.js"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 ; 诊断页入口会继续调用 uia-diag.py，两个脚本必须一起安装。
 Source: "..\scripts\tools\uia-check.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
 Source: "..\scripts\tools\uia-diag.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
+Source: "..\scripts\vb-cable-pack45.json"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\migrate-memory.js"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\migrate\import-4.0.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion
 Source: "..\scripts\migrate\archive.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion

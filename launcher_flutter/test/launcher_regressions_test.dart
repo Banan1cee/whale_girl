@@ -64,6 +64,133 @@ void main() {
     invalid.close();
   });
 
+  testWidgets(
+      'account cards follow verified heartbeat, including automatic selection',
+      (tester) async {
+    tester.view.physicalSize = const Size(1100, 880);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var current = 'a';
+    var verified = true;
+    var bound = '';
+    var running = false;
+    final api = LauncherApi(client: MockClient((req) async {
+      if (!running && req.url.path == '/api/wechat/accounts') {
+        throw http.ClientException('refused');
+      }
+      final data = switch (req.url.path) {
+        '/api/status' => {
+            'gateways': [
+              {
+                'platform': 'wechat',
+                'bridge': {
+                  'online': true,
+                  'accountOk': verified,
+                  'account': current
+                }
+              }
+            ]
+          },
+        '/api/config' => {
+            'config': {
+              'wechat': {'account': bound}
+            }
+          },
+        '/api/wechat/accounts' => {
+            'accounts': [
+              for (final id in ['a', 'b'])
+                {'account': id, 'nick': 'User $id', 'active': bound == id}
+            ]
+          },
+        _ => throw StateError('unexpected ${req.url.path}'),
+      };
+      return http.Response(jsonEncode({'ok': true, ...data}), 200);
+    }));
+    final c = LauncherAppController(
+        platform: LauncherPlatform(Directory.systemTemp.path), api: api);
+    addTearDown(c.dispose);
+    Future<void> poll() async {
+      await c.refreshStatus();
+      await tester.pumpAndSettle();
+    }
+
+    Finder card(String name, String state) => find.descendant(
+        of: find.ancestor(
+            of: find.text(name), matching: find.byType(LauncherCard)),
+        matching: find.text(state));
+    await tester.pumpWidget(themed(BridgePage(controller: c)));
+    await tester.pumpAndSettle();
+    expect(find.text('当前账号'), findsNothing);
+    running = true;
+    await poll();
+    expect(card('User a', '当前账号'), findsOneWidget);
+    bound = 'b';
+    await tester
+        .pumpWidget(themed(BridgePage(key: UniqueKey(), controller: c)));
+    await tester.pumpAndSettle();
+    expect(card('User a', '当前账号'), findsOneWidget);
+    expect(card('User b', '已选，待确认'), findsOneWidget);
+    verified = false;
+    await poll();
+    expect(find.text('当前账号'), findsNothing);
+    current = 'b';
+    verified = true;
+    await poll();
+    expect(card('User b', '当前账号'), findsOneWidget);
+  });
+
+  testWidgets('bridge filters group contacts and searches by remark',
+      (tester) async {
+    tester.view.physicalSize = const Size(1100, 880);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = LauncherApi(client: MockClient((req) async {
+      final data = switch (req.url.path) {
+        '/api/config' => {'config': <String, dynamic>{}},
+        '/api/wechat/accounts' => {'accounts': <Map<String, dynamic>>[]},
+        '/api/wechat/contacts' => {
+            'items': [
+              {'wxid': 'demo@chatroom', 'isGroup': true, 'name': 'Demo group'},
+              {
+                'wxid': 'friend',
+                'isGroup': false,
+                'name': 'Alice',
+                'remark': 'Planner'
+              },
+            ]
+          },
+        _ => throw StateError('unexpected ${req.url.path}')
+      };
+      return http.Response(jsonEncode({'ok': true, ...data}), 200);
+    }));
+    final c = LauncherAppController(
+        platform: LauncherPlatform(Directory.systemTemp.path), api: api);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(themed(BridgePage(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('发言范围·黑白名单'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('白名单'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('点名或 @ 回复不受'), findsNothing);
+    await tester.tap(find.widgetWithText(LauncherChip, '群聊'));
+    await tester.pumpAndSettle();
+    expect(find.text('Demo group'), findsOneWidget);
+    expect(find.text('Alice'), findsNothing);
+    await tester.tap(find.widgetWithText(LauncherChip, '联系人'));
+    await tester.pumpAndSettle();
+    expect(find.text('Demo group'), findsNothing);
+    await tester.enterText(
+        find.descendant(
+            of: find.byType(LauncherDialog),
+            matching: find.byType(EditableText)),
+        'Planner');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Alice'), findsOneWidget);
+  });
+
   testWidgets('switching accounts survives a compatibility autosave',
       (tester) async {
     tester.view.physicalSize = const Size(1280, 980);

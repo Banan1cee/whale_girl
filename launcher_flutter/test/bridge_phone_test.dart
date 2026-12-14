@@ -1,0 +1,270 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:whale_launcher/platform/launcher_platform.dart';
+import 'package:whale_launcher/platform/host_control.dart';
+import 'package:whale_launcher/data/api/launcher_api.dart';
+import 'package:whale_launcher/ui/pages/diagnostics_page.dart';
+import 'package:whale_launcher/app/launcher_controller.dart';
+import 'launcher_regressions_test.dart' show themed;
+import 'dart:ui' show Size;
+import 'package:whale_launcher/platform/voice_host.dart';
+import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
+import 'support/market_fixtures.dart';
+
+class _Voice extends VoiceHost {
+  _Voice() : super('build/isolated');
+  final actions = <String>[];
+  @override
+  Future<Map<String, dynamic>> call(String action,
+      [Map<String, dynamic> body = const {}]) async {
+    actions.add(action);
+    return {'ok': true, 'message': 'done'};
+  }
+}
+
+class _Market extends PluginMarketService {
+  _Market(String root) : super(rootDirectory: root);
+  final changes = <String>[];
+  @override
+  Future<List<InstalledPlugin>> listInstalled() async =>
+      [installedEntry(marketEntry('sample'))];
+  @override
+  Future<List<PluginCatalogEntry>> catalog({bool force = false}) async =>
+      [marketEntry('future', minimum: '99.0.0')];
+  @override
+  Future<void> disable(String id) async {
+    changes.add('disable');
+  }
+
+  @override
+  Future<void> uninstall(String id) async {
+    changes.add('uninstall');
+  }
+}
+
+class _Host extends HostControl {
+  _Host() : super('build/isolated');
+  bool allowed = true;
+  @override
+  Future<Map<String, dynamic>> load() async =>
+      {'standardUser': true, 'remoteProcessLaunch': allowed};
+}
+
+class _Process implements Process {
+  final done = Completer<int>();
+  @override
+  Future<int> get exitCode => done.future;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Platform extends LauncherPlatform {
+  _Platform([super.rootDirectory = 'build/isolated']);
+  final _host = _Host();
+  final _voice = _Voice();
+  @override
+  _Host get hostControl => _host;
+  @override
+  _Voice get voiceHost => _voice;
+  @override
+  bool get isWindows => true;
+  @override
+  bool get bridgeSupported => true;
+  final opened = <String>[];
+  bool driverOpened = false;
+  @override
+  Future<void> openPath(String path) async {
+    opened.add(path);
+  }
+
+  @override
+  Future<void> openVoiceDriver() async {
+    driverOpened = true;
+  }
+
+  @override
+  Future<void> restartWechat(int pid) async {
+    throw StateError('unexpected real restart');
+  }
+
+  final children = <_Process>[];
+  bool fail = false;
+  @override
+  Future<LauncherProcessInfo> startBridge() async {
+    if (fail) throw StateError('模拟启动失败');
+    final child = _Process();
+    children.add(child);
+    return LauncherProcessInfo(process: child, label: 'test');
+  }
+}
+
+class _Api extends LauncherApi {
+  _Api([this.folder = '']);
+  final String folder;
+  @override
+  Future<LauncherApiResult> get(String path, {int timeoutSeconds = 10}) async =>
+      const LauncherApiResult(ok: true, data: {'features': <Object>[]});
+  @override
+  Future<LauncherApiResult> post(String path, Object? body,
+          {int? timeoutSeconds}) async =>
+      LauncherApiResult(ok: true, data: {'dir': folder});
+  @override
+  Future<LauncherRuntimeSnapshot> status() async =>
+      const LauncherRuntimeSnapshot(nodeUp: true, nodeReady: true);
+}
+
+void main() {
+  late _Platform env;
+  late LauncherAppController c;
+  setUp(() {
+    env = _Platform();
+    c = LauncherAppController(platform: env, api: _Api());
+    c.snapshot = const LauncherRuntimeSnapshot(nodeUp: true, nodeReady: true);
+  });
+  tearDown(() => c.dispose());
+  testWidgets('exit 7 reconnects and repeated crashes stop', (tester) async {
+    await c.restartBridge();
+    for (final code in [7, -1, 7, 7]) {
+      env.children.last.done.complete(code);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+    }
+    expect(env.children, hasLength(4));
+    expect(c.bridgeOwned, false);
+    expect(c.statusText, contains('已停止自动'));
+  });
+  testWidgets('manual stop cancels pending restart', (tester) async {
+    await c.restartBridge();
+    env.children.single.done.complete(7);
+    await tester.pump();
+    await c.stopAll();
+    await tester.pump(const Duration(seconds: 5));
+    expect(env.children, hasLength(1));
+  });
+  testWidgets('configuration failure does not loop', (tester) async {
+    await c.restartBridge();
+    env.children.single.done.complete(2);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    expect(env.children, hasLength(1));
+    expect(c.statusText, contains('退出'));
+  });
+  test('phone reports failed bridge even if kernel is ready', () async {
+    env.fail = true;
+    final result = await c.handlePhoneAction('restart-bridge', {});
+    expect(result['ok'], false);
+    expect(result['error'], contains('模拟启动失败'));
+  });
+  test('phone features and confirmation gates', () async {
+    final appearance = await c.handlePhoneAction('appearance-read', {});
+    expect(appearance['dark'], true);
+    for (final action in [
+      'voice-install-driver',
+      'voice-test',
+      'appearance-save',
+      'moments-open-pictures',
+      'restart-wechat'
+    ]) {
+      final result = await c.handlePhoneAction(action, {});
+      expect(result['ok'], false, reason: action);
+      expect(result['error'], isNot('未知操作'), reason: action);
+    }
+    env.hostControl.allowed = false;
+    expect((await c.handlePhoneAction('restart-wechat', {}))['error'],
+        contains('普通用户'));
+  });
+  test('all 18 phone commands reach their handlers without invoking Windows',
+      () async {
+    final root = await Directory.systemTemp.createTemp('wg-phone-');
+    addTearDown(() => root.delete(recursive: true));
+    final platform = _Platform(root.path);
+    final app = LauncherAppController(
+        platform: platform,
+        api: _Api(root.absolute.path),
+        pluginMarket: _Market(root.path),
+        initialVersion: '4.4.0');
+    addTearDown(app.dispose);
+    app.snapshot = const LauncherRuntimeSnapshot(
+        nodeUp: true, nodeReady: true, bridgeOnline: true);
+    for (final action in [
+      'voice-read',
+      'voice-toggle',
+      'voice-save',
+      'voice-check-key',
+      'voice-catalog',
+      'voice-test',
+      'voice-test-status',
+      'voice-install-driver',
+      'sticker-open',
+      'sticker-open-collected',
+      'moments-open-pictures',
+      'appearance-read',
+      'appearance-save',
+      'market-read',
+      'market-install',
+      'market-enabled',
+      'market-remove',
+      'restart-wechat'
+    ]) {
+      final response = await app.handlePhoneAction(action, {
+        'setting': 'halo',
+        'enabled': false,
+        'emotion': 'cute',
+        'confirm': true,
+        'id': 'sample'
+      });
+      expect(response['error'], isNot('未知操作'), reason: action);
+      if (action == 'market-install' || action == 'restart-wechat') {
+        expect(response['ok'], false, reason: action);
+      } else {
+        expect(response['ok'], true, reason: '$action $response');
+      }
+      if (action == 'market-read') {
+        expect(response['items'].first['installed'], isTrue);
+        expect(response['items'].last['canInstall'], isFalse);
+      }
+    }
+    expect(platform.opened, hasLength(3));
+    expect(platform.driverOpened, isTrue);
+    expect(
+        platform.voiceHost.actions,
+        containsAll([
+          'voice-read',
+          'voice-toggle',
+          'voice-save',
+          'voice-check-key',
+          'voice-catalog',
+          'test'
+        ]));
+    expect(app.config.textHalo, false);
+    expect((app.pluginMarket as _Market).changes, ['disable', 'uninstall']);
+  });
+  testWidgets('phone does not report success for an immediate exit',
+      (tester) async {
+    final request = c.handlePhoneAction('restart-bridge', {});
+    await tester.pump();
+    env.children.single.done.complete(2);
+    await tester.pump(const Duration(seconds: 2));
+    expect((await request)['ok'], false);
+  });
+  testWidgets('shutdown invalidates an already queued bridge recovery',
+      (tester) async {
+    await c.restartBridge();
+    env.children.single.done.complete(7);
+    await tester.pump();
+    c.shutdownForExit();
+    await tester.pump(const Duration(seconds: 5));
+    expect(env.children, hasLength(1));
+  });
+  testWidgets('offline key is unknown', (tester) async {
+    tester.view.physicalSize = const Size(1900, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    c.snapshot = const LauncherRuntimeSnapshot();
+    await tester.pumpWidget(themed(DiagnosticsPage(controller: c)));
+    expect(find.text('当前模型不需要 Key'), findsNothing);
+    expect(find.text('等待内核返回模型配置'), findsOneWidget);
+  });
+}

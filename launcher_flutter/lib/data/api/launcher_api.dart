@@ -47,6 +47,7 @@ class LauncherRuntimeSnapshot {
     this.bridgeOnline = false,
     this.bridgeOwned = false,
     this.wechatOnline = false,
+    this.verifiedWechatAccount = '',
     this.port = 8787,
     this.uptimeSeconds = 0,
     this.provider = '',
@@ -69,6 +70,7 @@ class LauncherRuntimeSnapshot {
   final bool bridgeOnline;
   final bool bridgeOwned;
   final bool wechatOnline;
+  final String verifiedWechatAccount;
   final int port;
   final int uptimeSeconds;
   final String provider;
@@ -93,7 +95,11 @@ class LauncherRuntimeSnapshot {
       : nodeUp
           ? '离线'
           : '未启动';
-  String get wechatLabel => wechatOnline ? '已连接' : '未知';
+  String get wechatLabel => wechatOnline
+      ? '已连接'
+      : bridgeOnline
+          ? '待确认'
+          : '未知';
 
   factory LauncherRuntimeSnapshot.fromJson(Map<String, dynamic> json) {
     Map<String, dynamic> obj(Object? value) =>
@@ -102,17 +108,24 @@ class LauncherRuntimeSnapshot {
         value == true || (value is String && value.toLowerCase() == 'true');
     int intOf(Object? value) => value is num ? value.toInt() : 0;
     final probe = obj(json['probe']);
-    final bridge = obj(json['bridge']);
     final wechat = obj(json['wechat']);
     final gateways = json['gateways'];
-    final firstGateway = gateways is List && gateways.isNotEmpty
-        ? obj(gateways.first)
+    final gateway = gateways is List
+        ? gateways.map(obj).firstWhere((item) => item['platform'] == 'wechat',
+            orElse: () =>
+                gateways.length == 1 && obj(gateways.first)['platform'] == null
+                    ? obj(gateways.first)
+                    : <String, dynamic>{})
         : <String, dynamic>{};
-    final bridgeFromGateway = obj(firstGateway['bridge']);
+    final bridge = obj(gateway['bridge'] ?? json['bridge']);
     final nodeOk = boolOf(json['ok']);
-    final bridgeSeen = intOf(
-      bridge['lastSeenSec'] ?? bridgeFromGateway['lastSeenSec'],
-    );
+    final bridgeOnline = boolOf(bridge['online'] ?? json['bridgeOnline']);
+    // 下线后内核仍保留上次账号。仅在线且通过窗口校验的心跳能确认当前账号。
+    final verified = bridgeOnline && boolOf(bridge['accountOk']);
+    final legacyOnline = boolOf(json['wechatOnline']) ||
+        boolOf(wechat['online']) ||
+        boolOf(gateway['online']);
+    final bridgeSeen = bridge['lastSeenSec'];
     return LauncherRuntimeSnapshot(
       lastUsage: obj(json['budget'])['lastUsage'] is Map<String, dynamic>
           ? obj(json['budget'])['lastUsage'] as Map<String, dynamic>
@@ -121,13 +134,11 @@ class LauncherRuntimeSnapshot {
       nodeReady: boolOf(json['nodeReady']) || nodeOk || boolOf(probe['ready']),
       externalNode: boolOf(json['externalNode']),
       ownedNode: boolOf(json['ownedNode']),
-      bridgeOnline: boolOf(json['bridgeOnline']) ||
-          boolOf(bridge['online']) ||
-          boolOf(bridgeFromGateway['online']),
+      bridgeOnline: bridgeOnline,
       bridgeOwned: boolOf(json['bridgeOwned']),
-      wechatOnline: boolOf(json['wechatOnline']) ||
-          boolOf(wechat['online']) ||
-          boolOf(firstGateway['online']),
+      wechatOnline: bridge.containsKey('accountOk') ? verified : legacyOnline,
+      verifiedWechatAccount:
+          verified ? '${bridge['account'] ?? ''}'.trim() : '',
       port: intOf(json['port']) == 0 ? 8787 : intOf(json['port']),
       uptimeSeconds: intOf(json['uptimeSec']),
       provider: '${json['provider'] ?? probe['provider'] ?? ''}',
@@ -135,12 +146,10 @@ class LauncherRuntimeSnapshot {
       needsKey: boolOf(json['needsKey']) || boolOf(probe['needsKey']),
       hasKey: boolOf(json['hasKey']) || boolOf(probe['hasKey']),
       mock: boolOf(json['mock']) || boolOf(probe['mock']),
-      bridgeLastSeenSeconds: bridgeSeen == 0 ? -1 : bridgeSeen,
-      bridgeUia: boolOf(bridge['uia']) || boolOf(bridgeFromGateway['uia']),
-      bridgeListener:
-          boolOf(bridge['listener']) || boolOf(bridgeFromGateway['listener']),
-      bridgeWechatPid:
-          intOf(bridge['wechatPid'] ?? bridgeFromGateway['wechatPid']),
+      bridgeLastSeenSeconds: bridgeSeen is num ? bridgeSeen.toInt() : -1,
+      bridgeUia: boolOf(bridge['uia']),
+      bridgeListener: boolOf(bridge['listener']),
+      bridgeWechatPid: intOf(bridge['wechatPid']),
       error: '${json['error'] ?? probe['message'] ?? ''}',
     );
   }
@@ -210,8 +219,11 @@ class LauncherApi {
   Future<LauncherApiResult> post(
     String path,
     Object? body, {
-    int timeoutSeconds = 10,
+    int? timeoutSeconds,
   }) async {
+    // 内核允许微信账号扫描运行 30 秒，另外留出返回结果的时间。
+    final scanning = path == '/api/wechat/accounts/refresh';
+    final seconds = timeoutSeconds ?? (scanning ? 35 : 10);
     try {
       final response = await _client
           .post(
@@ -222,9 +234,13 @@ class LauncherApi {
             },
             body: jsonEncode(body),
           )
-          .timeout(Duration(seconds: timeoutSeconds));
+          .timeout(Duration(seconds: seconds));
       return _decode(response);
     } on TimeoutException {
+      if (scanning) {
+        throw const LauncherApiException('扫描微信账号超时，请确认微信已登录后再刷新。',
+            code: 'timeout');
+      }
       throw const LauncherApiException(timeoutText, code: 'timeout');
     } on SocketException {
       return _offline(path, body, true);

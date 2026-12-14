@@ -328,35 +328,42 @@ class ReceiverMixin:
             key_missing = False
             path = None
 
-            def is_white_frame(data):
-                # 一整张白色缓存可能是转码取错画面，不能据此判断用户发的原图。
-                # 查全图像素，保留白底细字、透明图和动画。
+            def image_issue(data):
+                # 文件头正常也可能只有半张图。先完整解码，再决定是否换下一档缓存。
+                if not data:
+                    return '为空'
+                if len(data) > max_bytes:
+                    return '超过 8 MB'
                 try:
                     import io
                     from PIL import Image
                 except ImportError:
-                    return False
+                    return None
                 try:
                     with Image.open(io.BytesIO(data)) as image:
+                        image.load()
+                        # 保留白底细字、透明图和动画。
                         if (image.mode not in ('1', 'L', 'RGB', 'RGBA')
                                 or getattr(image, 'is_animated', False) or 'transparency' in image.info):
-                            return False
+                            return None
                         white = (255, 255)
                         extrema = image.getextrema()
-                        return extrema == white or extrema == (white,) * len(image.getbands())
-                except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
-                    return False
+                        if extrema == white or extrema == (white,) * len(image.getbands()):
+                            return '只读到纯白画面'
+                except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
+                    return '损坏或无法解码'
+                return None
 
             def read_preview():
                 nonlocal preview_failure
                 capture = getattr(self, 'image_ui_fallback', None)
                 data = capture(msg) if callable(capture) else b''
                 preview_failure = msg.pop('_media_fail', None)
-                if data and len(data) <= max_bytes and is_white_frame(data):
-                    preview_failure = '微信窗口截图也只读到纯白画面'
-                    G.log('图片窗口截图只读到纯白画面')
-                    return b''
                 if data:
+                    issue = image_issue(data)
+                    if issue:
+                        preview_failure = '微信窗口截图也' + issue
+                        return b''
                     G.log('图片来源：鲸鲸微信窗口截图')
                 return data
 
@@ -400,10 +407,11 @@ class ReceiverMixin:
                         failed_tier = actual_tier
                         cache_failure = 'wxgf 转码失败'
                         return b''
-                if data and is_white_frame(data):
+                issue = image_issue(data)
+                if issue:
                     failed_tier = actual_tier
-                    cache_failure = '本地图片缓存只读到纯白画面'
-                    G.log('图片缓存只读到纯白画面（tier=%s），跳过这份副本' % tier)
+                    cache_failure = '本地图片缓存' + issue
+                    G.log('图片缓存%s（tier=%s），跳过这份副本' % (issue, tier))
                     return b''
                 if data:
                     path = candidate
