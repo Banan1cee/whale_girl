@@ -3001,7 +3001,7 @@
   "themes": {
     "runtime": "theme-runtime",
     "entry": "theme.json",
-    "minAppVersion": "4.5.0",
+    "minAppVersion": "4.4.3",
     "maxEntryBytes": 65536,
     "maxAssetBytes": 2097152,
     "maxBackgroundBytes": 5242880,

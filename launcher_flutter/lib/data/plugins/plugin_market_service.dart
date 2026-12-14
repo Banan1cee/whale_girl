@@ -180,8 +180,8 @@ class PluginManifest {
             .hasMatch(minAppVersion)) {
       throw const PluginMarketException('minAppVersion 无效。');
     }
-    if (isTheme && _compareNumericVersions(minAppVersion, '4.5.0') < 0) {
-      throw const PluginMarketException('独立主题要求鲸鲸 4.5.0 或更新版本。');
+    if (isTheme && _compareNumericVersions(minAppVersion, '4.4.3') < 0) {
+      throw const PluginMarketException('独立主题要求鲸鲸 4.4.3 或更新版本。');
     }
     final provides = _stringMap(raw['provides'], 'provides');
     final calls = _stringList(raw['calls'], 'calls');

@@ -11,6 +11,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { collectEntries } = require('./changelog');
 
 // 参数：第一个非 -- 开头的值是目录；--release 表示「这是发布树，不该有 data/config/runtime」
 const argv = process.argv.slice(2);
@@ -81,16 +82,12 @@ if (release) {
 // 5) 版本号与 CHANGELOG 首条一致
 try {
   const pkg = JSON.parse(read('package.json'));
-  const cl = read('docs/CHANGELOG.md');
-  const m = cl.match(/^##\s*([0-9]+\.[0-9]+(?:\.[0-9]+){0,2})/m);
-  check('package.json 版本 = CHANGELOG 最新条目', Boolean(m) && m[1] === pkg.version,
-    `package=${pkg.version} changelog=${m ? m[1] : '没找到'}`);
+  const heads = collectEntries(root, fs);
+  const latest = heads[0];
+  check('package.json 版本 = CHANGELOG 最新条目', Boolean(latest) && latest.raw === pkg.version,
+    `package=${pkg.version} changelog=${latest ? latest.raw : '没找到'}`);
 
   // 6) 一个改动 = 一个版本号：不允许重复版本 / 跳号 / 空条目
-  const heads = [...cl.matchAll(/^##\s*([0-9]+)\.([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?\s*$/gm)].map((x) => ({
-    raw: x[1] + '.' + x[2] + (x[3] === undefined ? '' : '.' + x[3]) + (x[4] === undefined ? '' : '.' + x[4]),
-    maj: Number(x[1]), min: Number(x[2]), pat: x[3] === undefined ? 0 : Number(x[3]),
-    hot: x[4] === undefined ? 0 : Number(x[4]), at: x.index }));
   const seen = new Map();
   const dupes = [];
   for (const h of heads) {
@@ -121,20 +118,14 @@ try {
 
   // 每个版本都得有内容，不能只有标题
   const empty = [];
-  for (let i = 0; i < heads.length; i += 1) {
-    const start = heads[i].at;
-    const end = i + 1 < heads.length ? heads[i + 1].at : cl.length;
-    const body = cl.slice(start, end).replace(/^##.*$/m, '').trim();
-    if (!body) empty.push(heads[i].raw);
-  }
+  for (const head of heads) if (!head.body) empty.push(head.raw);
   check('每个版本都有说明内容', empty.length === 0, empty.length ? '空条目：' + empty.join(', ') : '');
 
   // 6.1) 版本号升级类型必须和内容匹配：
   //   第二位 = 新功能；第三位 = 修复/改进；第四位 = 紧急热修。
-  const latest = heads[0];
   const prev = heads[1];
   if (latest && prev && latest.raw === pkg.version) {
-    const latestBody = cl.slice(latest.at, prev.at);
+    const latestBody = latest.body;
     const hasNew = /^###\s*新增/m.test(latestBody);
     if (latest.raw.split('.').length >= 4) {
       const sameBase = latest.maj === prev.maj && latest.min === prev.min && latest.pat === prev.pat;

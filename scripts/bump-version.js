@@ -12,7 +12,7 @@
  *
  * 它会：
  *   1. package.json 版本 +1
- *   2. 在 docs/CHANGELOG.md 最上面插一条对应版本（内容就是你给的说明）
+ *   2. 在 docs/<主版本.次版本>/CHANGELOG.md 最上面插一条对应版本
  *   3. 打印新旧版本号
  *
  * 已经存在同名版本会直接报错退出，避免同一个版本号改两次。
@@ -20,6 +20,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { bumpVersion } = require('./version-policy');
+const { activeChangelogPath, collectEntries } = require('./changelog');
 
 const root = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
@@ -37,25 +38,23 @@ if (!['patch', 'minor', 'hotfix', 'major'].includes(level)) {
 }
 
 const pkgPath = path.join(root, 'package.json');
-const clPath = path.join(root, 'docs', 'CHANGELOG.md');
 const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
 let next;
 try { next = bumpVersion(pkg.version, level); }
 catch (error) { console.error(error.message); process.exit(1); }
 
-let cl = fs.readFileSync(clPath, 'utf8');
-// 版本号要放进正则：不只转义点，反斜杠和所有正则元字符都要转义，
-// 否则特殊字符会被当成语法而不是字面量。
-const escaped = String(next).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const dupRe = new RegExp('^##\\s*' + escaped + '\\b', 'm');
-if (dupRe.test(cl)) {
+const duplicate = collectEntries(root, fs).some((entry) => entry.raw === next);
+if (duplicate) {
   console.error(`CHANGELOG 里已经有 ${next} 了：一个版本号只能对应一次改动，先确认再改。`);
   process.exit(1);
 }
 
+const clPath = activeChangelogPath(root, next);
+let cl = fs.existsSync(clPath) ? fs.readFileSync(clPath, 'utf8') : '# 更新记录\n\n';
 const entry = `## ${next}\n\n${desc}\n\n`;
 const idx = cl.search(/^## /m);
 cl = idx >= 0 ? cl.slice(0, idx) + entry + cl.slice(idx) : cl.trimEnd() + '\n\n' + entry;
+fs.mkdirSync(path.dirname(clPath), { recursive: true });
 fs.writeFileSync(clPath, cl, 'utf8');
 
 pkg.version = next;

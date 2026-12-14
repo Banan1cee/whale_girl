@@ -135,7 +135,11 @@ systemd 和 headless/browser Docker。正式 Linux 支持仍以 Ubuntu 24.04 实
 | [插件市场规范](docs/插件市场规范.md) | 安装、授权、来源校验与风险 |
 | [插件安全检测](docs/插件安全检测.md) | 市场检查与溯源能够证明什么 |
 | [插件下载指南](docs/插件下载指南.md) | 安装、更新、启用与卸载插件 |
-| [更新记录](docs/CHANGELOG.md) | 完整版本变更 |
+| [更新记录总索引](docs/CHANGELOG.md) | 版本线导航与 4.3 及更早历史 |
+| [4.5 表情包更新记录](docs/4.5/CHANGELOG.md) | 4.5.0–4.5.2 表情包与插件市场变化 |
+| [4.4 Flutter 启动器更新记录](docs/4.4/CHANGELOG.md) | 4.4.0–4.4.5 Flutter 启动器与主题修复 |
+| [Linux 更新记录](docs/linux/CHANGELOG.md) | Linux 独立版本线 |
+| [Docker 更新记录](docs/docker/CHANGELOG.md) | Docker 独立版本线 |
 
 ## 项目结构
 
@@ -154,7 +158,7 @@ whale-girl/
 ├─ config/                   # 配置模板
 ├─ assets/                   # 人设预设与词库
 ├─ scripts/                  # 构建与维护脚本
-├─ docs/                     # 项目文档
+├─ docs/                     # 项目文档；4.4、4.5、linux、docker 按版本线分目录
 ├─ website/                  # 静态官网
 ├─ vendor/                   # 固定版 wechatauto
 └─ tests/                    # 自动化测试

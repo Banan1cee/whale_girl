@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { allChangelogText } = require('./changelog');
 
 const POPUP_SECTION = /^### 更新弹窗摘要[ \t]*\r?\n([\s\S]*?)(?=^### |$(?![\s\S]))/m;
 // 版本标题下的发布状态行（已发布 / 未发布 / 随下一版发布）是给维护者看的，
@@ -34,7 +35,7 @@ function popupSummary(changelog, version) {
 if (require.main === module) {
   try {
     const [, , version, option] = process.argv;
-    const changelog = fs.readFileSync(path.join(__dirname, '..', 'docs', 'CHANGELOG.md'), 'utf8');
+    const changelog = allChangelogText(path.join(__dirname, '..'), fs);
     const format = option === '--summary' ? popupSummary : releaseNotes;
     process.stdout.write(format(changelog, version || '') + '\n');
   }
