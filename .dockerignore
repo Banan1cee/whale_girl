@@ -1,6 +1,7 @@
 .git
 .github
 artifacts
+.playwright-cli
 data
 *.log
 wechatauto_logs

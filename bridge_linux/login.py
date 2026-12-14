@@ -52,6 +52,13 @@ def login_status(
             accountVisible=bool(state.get("currentChat")),
         )
     reason = str(state.get("reason") or "accessibility_unavailable")
+    try:
+        from .atspi import _walk
+        labels = {item.name.strip().casefold() for item in _walk(probe.find_application())}
+        if labels & {'请在手机上确认登录', '请在手机上确认', 'confirm on your phone', 'confirm login on phone'}:
+            return LoginSnapshot('awaiting_phone', 'phone_confirmation_required')
+    except Exception:
+        pass
     if reason in {"application_missing", "chat_view_not_ready"}:
         return LoginSnapshot("awaiting_scan", reason)
     return LoginSnapshot("verification_required", reason)
@@ -106,17 +113,7 @@ def capture_login_qr(
         raise AtspiBridgeError("window_capture_invalid", "window capture could not be decoded")
     # QRCodeDetector returns one candidate. A crop is returned instead of the
     # full desktop, so messages in the rest of the WeChat window are not exposed.
-    points, _straight = cv2.QRCodeDetector().detect(frame)
-    if points is None:
-        raise AtspiBridgeError("qr_not_visible", "no QR code is currently visible")
-    xs = [float(point[0]) for point in points[0]]
-    ys = [float(point[1]) for point in points[0]]
-    margin = 12
-    left = max(0, int(min(xs)) - margin)
-    top = max(0, int(min(ys)) - margin)
-    right = min(frame.shape[1], int(max(xs)) + margin)
-    bottom = min(frame.shape[0], int(max(ys)) + margin)
-    crop = frame[top:bottom, left:right]
+    crop = _qr_crop(frame, cv2)
     crop_ok, crop_png = cv2.imencode(".png", crop, [cv2.IMWRITE_PNG_COMPRESSION, 3])
     if not crop_ok:
         raise AtspiBridgeError("qr_capture_failed", "QR crop could not be encoded")
@@ -129,3 +126,17 @@ def capture_login_qr(
         "bodyLogged": False,
         "cached": False,
     }
+
+
+def _qr_crop(frame: Any, cv2: Any) -> Any:
+    detected, points = cv2.QRCodeDetector().detect(frame)
+    if not detected or points is None:
+        raise AtspiBridgeError("qr_not_visible", "no QR code is currently visible")
+    xs = [float(point[0]) for point in points[0]]
+    ys = [float(point[1]) for point in points[0]]
+    margin = 12
+    left = max(0, int(min(xs)) - margin)
+    top = max(0, int(min(ys)) - margin)
+    right = min(frame.shape[1], int(max(xs)) + margin)
+    bottom = min(frame.shape[0], int(max(ys)) + margin)
+    return frame[top:bottom, left:right]

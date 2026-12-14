@@ -16,7 +16,8 @@ DATA_HOME=${WHALE_DATA_HOME:-/var/lib/whale-girl}
 apt-get update
 apt-get install -y --no-install-recommends \
   nodejs python3 python3-cryptography python3-gi python3-numpy python3-opencv gir1.2-atspi-2.0 \
-  at-spi2-core dbus-x11 xvfb openbox x11-utils xdotool xclip ffmpeg
+  at-spi2-core gir1.2-gtk-3.0 libatk1.0-0t64 libatk-bridge2.0-0t64 libxdamage1 \
+  dbus-x11 xvfb openbox x11-utils xdotool xclip ffmpeg pulseaudio fonts-noto-cjk
 
 if ! getent group "$SERVICE_GROUP" >/dev/null 2>&1; then
   groupadd --system "$SERVICE_GROUP"

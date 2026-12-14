@@ -9,6 +9,10 @@ const { actions, appRoot, launcherControl } = require('./launcher-control');
 const { linuxControl } = require('./linux-adapter');
 const consoleInstance = createHash('sha256').update(path.resolve(__dirname).toUpperCase()).digest('hex');
 
+function consoleListenHost(value = process.env.WHALE_CONSOLE_HOST) {
+  return value === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
+}
+
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
@@ -1000,7 +1004,8 @@ if (require.main === module) {
     console.error('Unable to start the console:', error.message);
     process.exitCode = 1;
   });
-  server.listen(port, '127.0.0.1', () => {
+  const listenHost = guided ? '127.0.0.1' : consoleListenHost();
+  server.listen(port, listenHost, () => {
     if (guided) {
       const url = 'http://127.0.0.1:' + port;
       console.log('鲸鲸远程控制台：' + url);
@@ -1023,4 +1028,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createConsole };
+module.exports = { consoleListenHost, createConsole };

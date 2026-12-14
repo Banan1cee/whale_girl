@@ -293,6 +293,8 @@ class Supervisor:
 
     def _base_env(self) -> dict[str, str]:
         env = dict(self.environ)
+        if self._session is not None:
+            env.update(self._session.environment)
         env.setdefault("PYTHONIOENCODING", "utf-8")
         env.setdefault("PYTHONUTF8", "1")
         env.setdefault("WHALE_DATA_HOME", str(data_home(self.environ)))
@@ -515,6 +517,10 @@ class Supervisor:
             self._session = self.session_factory(self.config, environ=self.environ)
             try:
                 self._session.start()
+                # In-process login probes share the same X11 and accessibility bus.
+                for key in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+                    if self._session.environment.get(key):
+                        os.environ[key] = self._session.environment[key]
             except (SessionError, OSError) as exc:
                 self._fatal = getattr(exc, "code", type(exc).__name__)
                 raise SupervisorError("session_start_failed", str(exc)) from exc
@@ -897,6 +903,8 @@ class Supervisor:
             overall = "failed"
         elif components and all(item["running"] for item in components.values()):
             overall = "running"
+            if session.get("state") != "running" or session.get("wechat") in {"exited", "missing", "ambiguous"}:
+                overall = "degraded"
         elif components:
             overall = "degraded"
         return {
@@ -956,16 +964,8 @@ class Supervisor:
                 self._reload_pending = False
                 self._save_state()
 
-
-def _job_counts(snapshot: Mapping[str, Any]) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for job in snapshot.get("jobs", []):
-        status = str(job.get("status") or "unknown")
-        counts[status] = counts.get(status, 0) + 1
-    return counts
-
     def diagnostics(self) -> dict[str, Any]:
-        probe = probe_environment(self.config, environ=self.environ)
+        probe = probe_environment(self.config, environ=self._base_env())
         result = self.status()
         result.update({
             "environment": probe.as_dict(),
@@ -1014,6 +1014,21 @@ def _job_counts(snapshot: Mapping[str, Any]) -> dict[str, int]:
             if self._lock is not None:
                 self._lock.release()
                 self._lock = None
+
+
+def _job_counts(snapshot: Mapping[str, Any]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    jobs = snapshot.get('jobs', {})
+    if isinstance(jobs, dict):
+        jobs = jobs.values()
+    elif not isinstance(jobs, list):
+        return counts
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        status = str(job.get("status") or "unknown")
+        counts[status] = counts.get(status, 0) + 1
+    return counts
 
 
 def load_supervisor(root: Path, *, environ: Mapping[str, str] | None = None) -> Supervisor:

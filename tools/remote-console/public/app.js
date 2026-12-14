@@ -464,8 +464,11 @@ async function loadModelSettings() {
 
 async function runPageCommand(action, value, body) {
   const result = await request(token, '/console/page-command', { action, value, body });
-  if (action !== 'read-moments') await loadPageSummary(selectedPage);
+  const localResult = ['read-moments', 'login-qr', 'login-refresh', 'backup-create',
+    'backup-inspect', 'backup-restore', 'migration-preflight'];
+  if (!localResult.includes(action)) await loadPageSummary(selectedPage);
   notice(result.message);
+  return result;
 }
 
 function featureButton(title, action, primary = false, type = 'button') {
@@ -1043,9 +1046,17 @@ function loginPanel(login) {
     if (result.mime === 'image/png' && result.data) {
       const image = document.createElement('img');
       image.alt = '微信登录二维码';
-      image.src = 'data:image/png;base64,' + result.data;
+      const bytes = Uint8Array.from(atob(result.data), value => value.charCodeAt(0));
+      const src = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+      image.addEventListener('load', () => URL.revokeObjectURL(src), { once: true });
+      image.addEventListener('error', () => URL.revokeObjectURL(src), { once: true });
+      image.src = src;
       image.className = 'runtime-qr';
+      for (const previous of output.querySelectorAll('.runtime-qr')) previous.remove();
       output.append(image);
+      const lifetime = Math.max(0, Math.min(180000, Number(result.expiresAt) * 1000 - Date.now()));
+      setTimeout(() => { image.remove(); URL.revokeObjectURL(src); }, lifetime || 60000);
+      window.addEventListener('pagehide', () => { image.remove(); URL.revokeObjectURL(src); }, { once: true });
       notice('二维码不会被缓存或写入日志。');
     } else {
       throw new Error(result.reason || '当前没有可显示的二维码。');

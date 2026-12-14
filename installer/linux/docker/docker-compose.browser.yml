@@ -4,7 +4,7 @@ services:
       context: ../../..
       dockerfile: installer/linux/docker/Dockerfile.browser
       args:
-        SELKIES_BASE_IMAGE: ${SELKIES_BASE_IMAGE:?set a digest-pinned Selkies Ubuntu 24.04 base image}
+        SELKIES_BASE_IMAGE: ${SELKIES_BASE_IMAGE:-ghcr.io/selkies-project/selkies/base@sha256:8a890be941b2f6413db3c8f6b7625d1bebd53298c6679dfc8f88e1b216c631ea}
         WECHAT_DEB_URL: ${WECHAT_DEB_URL:?set the official WeChat deb URL}
         WECHAT_DEB_SHA256: ${WECHAT_DEB_SHA256:?set the verified WeChat deb SHA-256}
     image: ${WHALE_IMAGE:-whale-girl:browser-local}
@@ -23,10 +23,12 @@ services:
       WHALE_LINUX_PROFILE: server-browser
       WHALE_LINUX_BROWSER_DESKTOP: "1"
       WHALE_STREAM_MANAGER: supervisor
+      WHALE_CONSOLE_HOST: "0.0.0.0"
       WHALE_CONSOLE_PORT: "8788"
       WHALE_KERNEL_PORT: "8787"
       WHALE_STREAM_PORT: "3001"
       SELKIES_BASIC_AUTH_PASSWORD: ${SELKIES_BASIC_AUTH_PASSWORD:?set a separate desktop password}
+      SELKIES_BASIC_AUTH_USER: ${SELKIES_BASIC_AUTH_USER:-whale}
       SELKIES_ALLOWED_ORIGINS: ${SELKIES_ALLOWED_ORIGINS:-}
       TZ: ${TZ:-Asia/Shanghai}
 

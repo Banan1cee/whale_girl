@@ -1,9 +1,9 @@
 # 鲸鲸 Linux 部署与验收
 
-> 当前状态：M1-M10 的代码基线和自动化门禁已建立。Ubuntu 24.04、真实微信
-> `4.1.13.29`、Xvfb/AT-SPI、Docker、Selkies 和七天稳定性仍需在 Linux 实机完成
-> 适配与验收。没有 `linux/bridge-certification.json` 或证据不匹配时，不得发布
-> Linux 正式支持版本。
+> 当前状态：Docker headless/browser 已验证微信 `4.1.13.29` 启动、二维码读取、
+> 网页桌面操作、组件恢复和卷持久化，详见 [Docker 验收记录](linux-docker-verification.md)。
+> 真实账号登录与收发、原生 systemd 开机启动及七天稳定性仍待实测。
+> 没有 `linux/bridge-certification.json` 或证据不匹配时，不得发布 Linux 正式支持版本。
 
 ## 1. Profile
 
@@ -29,7 +29,7 @@ Linux 配置写在现有 `config.json` 的 `linux` 节中。完整模板见
       "executable": "/usr/bin/wechat"
     },
     "browserDesktop": false,
-    "stream": { "manager": "systemd" },
+    "stream": { "manager": "supervisor" },
     "web": { "enabled": true },
     "desktop": { "closeAction": "keep-running" },
     "ports": {
@@ -175,16 +175,63 @@ export SELKIES_BASIC_AUTH_PASSWORD="<独立密码>"
 docker compose -f installer/linux/docker/docker-compose.browser.yml up -d --build
 ```
 
+无显示器的 Docker 仍通过 Xvfb 运行原生微信。当前 headless/browser Docker 的
+实测边界见 [Linux Docker 验收记录](linux-docker-verification.md)。两种模式的使用方式：
+
+1. 打开 `http://127.0.0.1:8788/`。在宿主执行以下命令取得临时配对密钥：
+
+   ```bash
+   docker compose -f installer/linux/docker/docker-compose.headless.yml exec \
+     -e XDG_RUNTIME_DIR=/run/whale-girl whale-girl python3 -B -m bridge_linux.cli pairing
+   ```
+
+2. 配对后进入「微信与登录」，点击「显示登录二维码」，使用手机微信扫码并确认。
+   二维码只裁取微信窗口中的码区，不缓存完整桌面截图。
+3. 首次登录、二维码失效或客户端弹窗需要人工处理时，使用 `server-browser`，
+   打开 `http://127.0.0.1:3001/`。默认用户名 `whale`，密码为
+   `SELKIES_BASIC_AUTH_PASSWORD`；可用 `SELKIES_BASIC_AUTH_USER` 更改用户名。
+   浏览器呈现同一虚拟桌面，可直接点击微信登录按钮、扫码或处理弹窗。
+4. 已登录后的自动操控走 AT-SPI/X11 和串行 UI job。人工接管前使用
+   `control-claim`，操作结束后释放并完成恢复检查，避免与自动发送同时操作。
+
+browser 命令将上述 Compose 文件名替换为 `docker-compose.browser.yml`。
+首次部署建议使用 browser 模式；headless 不提供完整桌面人工接管。
+微信的用户目录位于 `/data`，重建容器时保留两个命名卷即可保留数据。
+远程服务器可用 SSH 转发访问这两个回环端口：
+
+```bash
+ssh -L 8788:127.0.0.1:8788 -L 3001:127.0.0.1:3001 user@server
+```
+
 约束：
 
 - 目前只承诺 `linux/amd64`。
-- 微信 deb 和 Selkies base 未提供固定哈希/digest 时构建失败。
+- 微信 deb 必须提供 SHA-256；browser 默认固定 Selkies Ubuntu 26.04 基础镜像
+  digest，自定义时也应指定已核对的 digest。headless 基于 Ubuntu 24.04。
 - 管理控制台和网页桌面端口默认只绑定 `127.0.0.1`。
 - 不挂载宿主 X11 socket、Docker 控制 socket 或个人桌面。
 - `PUID/PGID` 只修正 `/config`、`/data` 挂载根目录，不递归 chown。
 - browser 模式复用 Supervisor 创建的同一个 Xvfb；Selkies 不新开显示服务。
-- 原生 browser 由独立 systemd 单元管理 Selkies；Docker browser 设置
-  `WHALE_STREAM_MANAGER=supervisor`，由容器 Supervisor 管理同一个组件。
+- 原生与 Docker browser 都设置 `WHALE_STREAM_MANAGER=supervisor`，让同一个
+  Supervisor 管理 Selkies，复用私有 Xvfb、D-Bus 和临时目录。
+- Xvfb 会话同时管理私有 PulseAudio，微信、桥接和 Selkies 继承同一音频 socket；
+  宿主桌面的音频服务不受影响。
+
+原生服务器先安装与目标系统兼容的 Selkies 二进制及其依赖，再运行
+`installer/linux/selkies/install.sh`。该脚本为主服务安装 browser 模式的 systemd
+drop-in；在 `/etc/whale-girl/environment` 配置独立桌面密码文件后重启主服务。
+不再额外启动一个脱离主服务私有显示会话的串流服务。
+
+两种 Docker 和原生 Linux 共用同一验收脚本，不触发消息发送：
+
+```bash
+python3 -B installer/linux/verify-runtime.py --expect-profile server-headless --require-qr
+```
+
+Docker 内通过 `docker compose exec -e XDG_RUNTIME_DIR=/run/whale-girl whale-girl`
+执行同一命令；browser 的预期 profile 换为 `server-browser`。二维码已被扫码或
+已经登录时不要加 `--require-qr`，登录后可使用 `--require-login`。通过这些检查
+仅证明部署和登录界面链路，真实收发、数据库回读和七天稳定性仍需单独验收。
 
 ## 6. 控制权与发送
 

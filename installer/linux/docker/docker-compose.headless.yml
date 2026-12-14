@@ -19,6 +19,7 @@ services:
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
       WHALE_LINUX_PROFILE: server-headless
+      WHALE_CONSOLE_HOST: "0.0.0.0"
       WHALE_CONSOLE_PORT: "8788"
       WHALE_KERNEL_PORT: "8787"
       TZ: ${TZ:-Asia/Shanghai}

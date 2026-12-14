@@ -29,6 +29,45 @@ test('Docker images require pinned WeChat package hashes', () => {
   }
 });
 
+test('Docker images install setpriv from util-linux', () => {
+  for (const file of [
+    'installer/linux/docker/Dockerfile.headless',
+    'installer/linux/docker/Dockerfile.browser',
+  ]) {
+    const text = read(file);
+    assert.match(text, /\butil-linux\b/);
+    assert.doesNotMatch(text, /\bsetpriv\b/);
+  }
+});
+
+test('Docker WeChat install includes ATK and the no-sandbox AppEx wrapper', () => {
+  const wrapper = read('installer/linux/docker/wechat-appex-wrapper');
+  assert.match(wrapper, /WeChatAppEx\.bin --no-sandbox/);
+  for (const file of [
+    'installer/linux/docker/Dockerfile.headless',
+    'installer/linux/docker/Dockerfile.browser',
+  ]) {
+    const text = read(file);
+    assert.match(text, /libatk1\.0-0t64/);
+    assert.match(text, /libatk-bridge2\.0-0t64/);
+    assert.match(text, /wechat-appex-wrapper/);
+    assert.match(text, /WeChatAppEx\.bin/);
+  }
+});
+
+test('Docker healthcheck and Web binding use the container runtime environment', () => {
+  const healthcheck = read('installer/linux/docker/healthcheck.sh');
+  assert.match(healthcheck, /XDG_RUNTIME_DIR=.*\/run\/whale-girl/);
+  assert.match(healthcheck, /WHALE_CONFIG_HOME=.*\/config/);
+  assert.match(healthcheck, /WHALE_DATA_HOME=.*\/data/);
+  for (const file of [
+    'installer/linux/docker/docker-compose.headless.yml',
+    'installer/linux/docker/docker-compose.browser.yml',
+  ]) {
+    assert.match(read(file), /WHALE_CONSOLE_HOST:\s*"0\.0\.0\.0"/);
+  }
+});
+
 test('Compose publishes management and desktop ports on loopback only', () => {
   for (const file of [
     'installer/linux/docker/docker-compose.headless.yml',
@@ -45,6 +84,17 @@ test('Selkies attaches to the supervisor display instead of creating another ses
   assert.match(start, /DISPLAY/);
   assert.doesNotMatch(start, /^\s*Xvfb\b/m);
   assert.match(start, /SELKIES_ENABLE_BASIC_AUTH=true/);
+  assert.match(start, /exec selkies --public/);
+  assert.match(start, /--wm=false --desktop=false/);
+  assert.doesNotMatch(start, /selkies-gstreamer/);
+});
+
+test('Docker keeps WeChat home in the data volume and supplies GDK introspection', () => {
+  assert.match(read('installer/linux/docker/entrypoint.sh'), /export HOME="\$DATA_HOME"/);
+  for (const flavor of ['headless', 'browser']) {
+    assert.match(read(`installer/linux/docker/Dockerfile.${flavor}`), /gir1\.2-gtk-3\.0/);
+  }
+  assert.match(read('installer/linux/docker/Dockerfile.browser'), /base@sha256:[a-f0-9]{64}/);
 });
 
 test('all feature parity entries expose separate code and certification statuses', () => {
@@ -54,4 +104,12 @@ test('all feature parity entries expose separate code and certification statuses
     assert.ok(allowed.has(feature.linux), feature.id);
     assert.ok(allowed.has(feature.code), feature.id);
   }
+});
+
+test('native browser uses the supervisor to share private X11 and DBus', () => {
+  const install = read('installer/linux/selkies/install.sh');
+  assert.match(install, /WHALE_STREAM_MANAGER=supervisor/);
+  assert.match(install, /whale-girl\.service\.d/);
+  assert.doesNotMatch(install, /User=whale-girl/);
+  assert.match(read('installer/linux/server/install.sh'), /gir1\.2-gtk-3\.0/);
 });

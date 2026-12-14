@@ -27,6 +27,10 @@ class FakeProcess:
 
 
 class FakeSession:
+    @property
+    def environment(self):
+        return {"DISPLAY": ":99", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/private/test-bus"}
+
     def __init__(self, config, environ=None):
         self._status = SessionStatus(
             backend=config["session"],
@@ -78,6 +82,11 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
         self.assertEqual(supervisor.status()["overall"], "running")
         self.assertTrue(supervisor.status()["components"]["kernel"]["running"])
         self.assertTrue(supervisor.status()["components"]["bridge"]["running"])
+        self.assertEqual(supervisor._components["bridge"].spec.env["DISPLAY"], ":99")
+        self.assertEqual(
+            supervisor._components["bridge"].spec.env["DBUS_SESSION_BUS_ADDRESS"],
+            "unix:path=/private/test-bus",
+        )
         for name in ("stream", "web", "bridge", "kernel"):
             supervisor._stop_component(name, reason="test")
         supervisor._session.stop()

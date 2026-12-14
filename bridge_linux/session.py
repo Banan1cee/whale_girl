@@ -191,6 +191,11 @@ class BaseSession:
         return self.config["wechat"]["mode"] == "managed"
 
     def status(self) -> SessionStatus:
+        process = getattr(self, "_wechat", None)
+        if self.managed_wechat and process is not None:
+            exited = process.poll() is not None
+            self._status.wechat = "exited" if exited else "running"
+            self._status.reason = "wechat_exited" if exited else ""
         return self._status
 
     def restart_wechat(self) -> dict[str, Any]:
@@ -285,6 +290,42 @@ class XvfbSession(BaseSession):
         self._wechat: subprocess.Popen | None = None
         self._dbus_address = ""
         self._dbus_pid = 0
+        self._audio: subprocess.Popen | None = None
+
+    def _start_audio(self) -> None:
+        command = _command_path("pulseaudio", "PulseAudio")
+        audio_dir = secure_dir(runtime_home(self.environ) / "pulse")
+        socket = audio_dir / "native"
+        self.environ["PULSE_SERVER"] = f"unix:{socket}"
+        # Own a private server; never change the desktop user's audio server.
+        self._audio = subprocess.Popen(
+            [command, "-n", "--daemonize=no", "--use-pid-file=no",
+             "--exit-idle-time=-1", "--log-target=stderr",
+             f"--load=module-native-protocol-unix socket={socket}",
+             "--load=module-null-sink sink_name=output"],
+            env={**self.environment, "XDG_RUNTIME_DIR": str(audio_dir)},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if self._audio.poll() is not None:
+                raise SessionError("audio_exited", "private PulseAudio exited during startup")
+            if socket.exists():
+                return
+            time.sleep(0.05)
+        raise SessionError("audio_not_ready", "private PulseAudio socket did not appear")
+
+    def status(self) -> SessionStatus:
+        status = super().status()
+        if self._audio is not None:
+            running = self._audio.poll() is None
+            status.components["audio"] = "running" if running else "exited"
+            if not running and status.state == "running":
+                status.state = "degraded"
+                status.reason = "audio_exited"
+        return status
 
     def _start_dbus(self) -> str:
         command = _command_path("dbus-daemon", "dbus-daemon")
@@ -370,12 +411,14 @@ class XvfbSession(BaseSession):
         address = self._start_dbus()
         self.environ["DBUS_SESSION_BUS_ADDRESS"] = address
         self._start_window_manager()
+        self._start_audio()
         self._status.state = "running"
         self._status.display_backend = "xvfb"
         self._status.components = {
             "xvfb": "running",
             "dbus": "running",
             "windowManager": "running",
+            "audio": "running",
         }
         self._wechat = start_managed_wechat(
             str(self.config["wechat"]["executable"]),
@@ -389,6 +432,7 @@ class XvfbSession(BaseSession):
 
     def stop(self) -> None:
         _terminate(self._wechat)
+        _terminate(self._audio)
         _terminate(self._wm)
         _terminate(self._xvfb)
         if self._dbus is not None:
@@ -405,6 +449,7 @@ class XvfbSession(BaseSession):
             except (OSError, subprocess.SubprocessError):
                 pass
         self._wechat = None
+        self._audio = None
         self._wm = None
         self._xvfb = None
         self._dbus = None
