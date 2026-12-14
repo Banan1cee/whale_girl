@@ -22,7 +22,7 @@ async function installPresets(config, root = config.root || process.cwd(), { man
   for (const item of manifest.files) {
     const parts = typeof item?.file === 'string' ? item.file.split('/') : [];
     if (parts.length !== 2 || !labels.includes(parts[0])
-      || !/^whale-[a-z0-9-]+\.(png|gif|jpe?g|webp)$/.test(parts[1])
+      || !/^whale-[a-f0-9]{16}\.(png|gif|jpe?g|webp)$/.test(parts[1])
       || !/^[a-f0-9]{64}$/.test(item.sha256) || seen.has(item.file)) {
       throw new Error('预设表情包清单包含无效文件名或校验值');
     }
@@ -30,12 +30,26 @@ async function installPresets(config, root = config.root || process.cwd(), { man
   }
 
   const dir = stickers.stickerDir(config, root);
-  const marker = path.join(dir, '.whale-presets-v1.json');
+  const dataDir = path.dirname(dir);
+  const state = path.join(dataDir, 'sticker-presets-state.json');
+  const legacyMarker = path.join(dir, '.whale-presets-v1.json');
   let installed;
-  try { installed = await fs.promises.lstat(marker); }
+  try { installed = await fs.promises.lstat(state); }
   catch (err) { if (err.code !== 'ENOENT') throw err; }
   if (installed) {
-    if (!stickers.regularFile(marker, dir)) throw new Error('预设表情包初始化标记不是安全的普通文件');
+    if (!stickers.regularFile(state, dataDir)) throw new Error('预设表情包初始化状态不是安全的普通文件');
+    return 0;
+  }
+  // 旧版本把状态放在图库目录里；用户删除图库时它也会一起消失，升级后会被重新补回。
+  let legacy = null;
+  try { legacy = await fs.promises.lstat(legacyMarker); }
+  catch (err) { if (err.code !== 'ENOENT') throw err; }
+  if (legacy) {
+    if (!stickers.regularFile(legacyMarker, dir)) throw new Error('预设表情包旧初始化标记不是安全的普通文件');
+    const bytes = await fs.promises.readFile(legacyMarker);
+    await fs.promises.writeFile(state, bytes, { flag: 'wx' }).catch((err) => {
+      if (err.code !== 'EEXIST') throw err;
+    });
     return 0;
   }
 
@@ -68,7 +82,7 @@ async function installPresets(config, root = config.root || process.cwd(), { man
   }
   if (!stickers.isOn(config)) return copied;
   try {
-    await fs.promises.writeFile(marker, JSON.stringify({ version: 1, files: manifest.files.map(item => item.file) }), { flag: 'wx' });
+    await fs.promises.writeFile(state, JSON.stringify({ version: 1, files: manifest.files.map(item => item.file) }), { flag: 'wx' });
   } catch (err) { if (err.code !== 'EEXIST') throw err; }
   return copied;
 }
