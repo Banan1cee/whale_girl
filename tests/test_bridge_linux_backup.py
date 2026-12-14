@@ -10,6 +10,22 @@ from bridge_linux.backup import BackupError, BackupManager
 
 
 class LinuxBackupTests(unittest.TestCase):
+    def test_sticker_packs_restore_with_disabled_state_without_temporary_images(self):
+        packs = self.data / 'sticker-packs'
+        packs.mkdir()
+        (packs / 'demo.zip').write_bytes(b'example')
+        (packs / 'demo.zip.disabled').write_bytes(b'disabled')
+        outbox = self.data / 'stickers' / '.pack-outbox'
+        outbox.mkdir(parents=True)
+        (outbox / 'send.gif').write_bytes(b'temporary')
+        archive = self.root / 'packs.tar.gz'
+        self.manager.create(archive)
+        target = self.root / 'restored-packs'
+        self.manager.restore(archive, target, confirm=True)
+        self.assertEqual((target / 'sticker-packs' / 'demo.zip').read_bytes(), b'example')
+        self.assertTrue((target / 'sticker-packs' / 'demo.zip.disabled').is_file())
+        self.assertFalse((target / 'stickers' / '.pack-outbox' / 'send.gif').exists())
+
     def test_manual_sticker_library_and_categories_survive_portable_restore(self):
         (self.data / 'stickers' / 'custom').mkdir(parents=True)
         image = b'GIF89a-test-fixture'

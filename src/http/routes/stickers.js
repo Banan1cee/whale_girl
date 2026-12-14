@@ -20,6 +20,7 @@ const { spawn } = require('node:child_process');
 
 const stickers = require('../../adapters/stickers');
 const meanings = require('../../adapters/stickerMeanings');
+const packRequest = require('../../services/stickerPackManagement');
 const semanticRequest = require('../../services/stickerManagement');
 const { json, readBody, MIME } = require('../protocol');
 const { isLoopbackRequest } = require('../security');
@@ -76,6 +77,14 @@ module.exports = function register(router) {
         .then(payload => json(res, 200, { ok: true, ...payload }));
     }
 
+    const packAction = /^\/api\/stickers\/packs\/(catalog|list|preview|install|export|enable|uninstall|rebuild)$/.exec(pathname);
+    if (method === 'POST' && packAction) {
+      const large = ['install', 'preview'].includes(packAction[1]);
+      return readBody(req, large ? 22 * 1024 * 1024 : 256 * 1024)
+        .then(body => packRequest(service, generation, packAction[1], body || {}))
+        .then(payload => json(res, 200, { ok: true, ...payload }));
+    }
+
     if (pathname === '/api/stickers/import-presets' && method === 'POST') {
       return service.importPresets({ manual: true })
         .then((copied) => json(res, 200, { ok: true, copied }));
@@ -84,7 +93,17 @@ module.exports = function register(router) {
     // 控制台缩略图：只回传表情包目录里的真图，不能读任意文件
     if (pathname === '/api/stickers/image' && method === 'GET') {
       const url = new URL(req.url, 'http://localhost');
-      const hit = stickerPath(config, url.searchParams.get('emotion'), url.searchParams.get('name'));
+      const emotion = url.searchParams.get('emotion');
+      const name = url.searchParams.get('name');
+      if (emotion?.startsWith('pack:')) {
+        const index = meanings.forConfig(config);
+        const row = index.packItem(emotion, name);
+        if (!row) return json(res, 404, { ok: false, error: '找不到这张表情包' });
+        const bytes = index.packs.bytes(row);
+        res.writeHead(200, { 'Content-Type': MIME[path.extname(row.name)], 'Cache-Control': 'no-store' });
+        return res.end(bytes);
+      }
+      const hit = stickerPath(config, emotion, name);
       if (!hit) return json(res, 404, { ok: false, error: '找不到这张表情包' });
       const type = MIME[path.extname(hit.file).toLowerCase()] || 'application/octet-stream';
       res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });

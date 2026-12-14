@@ -54,7 +54,7 @@ function fixture(t, enabled = true) {
       method: body === undefined ? 'GET' : 'POST', url: '/api/stickers/' + endpoint,
       socket: { remoteAddress: ip }, headers: { host: 'localhost', 'content-type': 'application/json', ...headers },
     });
-    const res = { setHeader() {}, writeHead(status) { this.status = status; }, end(raw) { this.body = JSON.parse(raw); } };
+    const res = { setHeader() {}, writeHead(status) { this.status = status; }, end(raw) { this.body = Buffer.isBuffer(raw) ? { bytes: raw } : JSON.parse(raw); } };
     const pending = router.handle(req, res);
     beforeBody?.();
     req.end(JSON.stringify(body));
@@ -250,4 +250,150 @@ test('删除前核对图片内容，防止误删同名替换图', async t => {
   fs.writeFileSync(file, Buffer.from(gif).fill(21, 13, 14));
   assert.equal((await request('delete', target)).status, 409);
   assert.ok(fs.existsSync(file));
+});
+
+const info = { id: 'high-five', name: '击掌', category: '庆祝', author: '测试作者', version: '1.0.0',
+  description: '测试图片', license: '仅供测试' };
+async function makePack(t, overrides = {}) {
+  const { request, item } = fixture(t);
+  await item();
+  const selection = { ...info, ...overrides, items: [{ ...target, id: target.name }] };
+  assert.equal((await request('packs/export', selection)).status, 400);
+  await request('meaning', { ...target, metadata: { ...annotation, visibleText: ['HIGH FIVE'] } });
+  const result = await request('packs/export', selection);
+  assert.equal(result.status, 200, result.error);
+  assert.equal(result.filename, 'high-five-' + selection.version + '.zip');
+  return result.data;
+}
+
+test('本地包从导出、预览、选图到确认回执和重发，无需联网或看图', async t => {
+  t.mock.method(global, 'fetch', () => assert.fail('不应联网'));
+  const data = await makePack(t);
+  const { request, config, service, calls, file } = fixture(t);
+  fs.unlinkSync(file);
+  const preview = await request('packs/preview', { data });
+  assert.equal(preview.status, 200, preview.error);
+  assert.equal(preview.images[0].data, gif.toString('base64'));
+  assert.equal(preview.rebuilt, 0);
+  assert.deepEqual((await request('packs/list', {})).items, []);
+  assert.equal((await request('packs/install', { data })).status, 403);
+  assert.equal((await request('packs/install', { data, sha256: 'invalid', confirm: true })).status, 409);
+  const installed = await request('packs/install', { data, sha256: preview.sha256, confirm: true });
+  assert.equal(installed.status, 200, installed.error);
+  const group = (await request('status')).emotions.find(e => e.packId === info.id);
+  assert.equal(group.items[0].metadata.source, 'pack');
+  const [hit] = (await request('match', { text: '击掌庆祝' })).items;
+  assert.equal(hit.emotion, group.key);
+  assert.deepEqual((await request('image?' + new URLSearchParams({ emotion: hit.emotion, name: hit.id }))).bytes, gif);
+  const meanings = require('../src/adapters/stickerMeanings');
+  const msg = { platform: 'wechat', chatId: 'test', text: '击掌庆祝' };
+  const [choice] = meanings.choices(config, msg);
+  const events = [];
+  service.store = { appendEvent(key, event) { events.push(event); } };
+  const job = service.plan(msg, choice.code, choice);
+  assert.deepEqual(fs.readFileSync(service.claim(job.id).path), gif);
+  service.ack(job.id, 'confirmed');
+  assert.equal(fs.existsSync(job.path), false);
+  assert.equal(events.at(-1).meaning, annotation.meaning);
+  assert.deepEqual(events.at(-1).visibleText, ['HIGH FIVE']);
+  assert.equal(meanings.choices(config, { text: '再发一次那张图' }, events)[0].hash, choice.hash);
+  const second = service.plan(msg, choice.code, choice);
+  assert.equal((await request('packs/enable', { id: info.id, enabled: false })).status, 200);
+  assert.throws(() => service.claim(second.id));
+  assert.equal(fs.existsSync(second.path), false);
+  assert.deepEqual(meanings.choices(config, msg), []);
+  assert.equal(calls.length, 0);
+});
+
+test('更新保留停用状态和个人标注，重建、重置和卸载不影响个人原图', async t => {
+  const { request, file, config } = fixture(t);
+  const id = info.id;
+  const install = data => request('packs/install', { data, confirm: true });
+  const data = await makePack(t);
+  assert.equal((await install(data)).status, 200);
+  assert.equal((await install(data)).status, 409);
+  assert.equal((await install(await makePack(t, { author: '其他作者', version: '1.1.0' }))).status, 409);
+  const first = (await request('status')).emotions.find(e => e.packId === id).items[0];
+  const ref = { name: first.id, emotion: first.emotion, hash: first.hash };
+  assert.equal((await request('meaning', { ...ref, metadata: { meaning: '我的击掌' } })).status, 200);
+  await request('packs/enable', { id, enabled: false });
+  assert.equal((await install(await makePack(t, { version: '1.1.0' }))).status, 200);
+  const rebuilt = await request('packs/rebuild', { id });
+  assert.equal(rebuilt.status, 200, rebuilt.error);
+  await request('rescan', {});
+  const [pack] = (await request('packs/list', {})).items;
+  assert.equal(pack.enabled, false);
+  assert.equal(pack.version, '1.1.0');
+  assert.equal(forConfig(config).packItem(ref.emotion, ref.name).metadata.meaning, '我的击掌');
+  assert.equal((await request('meaning', { ...ref, reset: true })).metadata.meaning, annotation.meaning);
+  assert.equal((await request('packs/uninstall', { id })).status, 403);
+  assert.equal((await request('packs/uninstall', { id, confirm: true })).status, 200);
+  assert.deepEqual(fs.readFileSync(file), gif);
+  assert.deepEqual((await request('packs/list', {})).items, []);
+});
+
+test('损坏包隔离并可移除，管理接口要求本机和总开关', async t => {
+  const { request, config, dataDir } = fixture(t);
+  const dir = path.join(dataDir, 'sticker-packs');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'empty.zip'), '');
+  await request('rescan', {});
+  assert.equal((await request('packs/list', {})).items[0].damaged, true);
+  assert.equal((await request('packs/uninstall', { id: 'empty', confirm: true })).status, 200);
+  assert.equal((await request('packs/list', {}, { ip: '192.0.2.1' })).status, 403);
+  config.features.stickers = false;
+  assert.equal((await request('packs/catalog', {})).status, 404);
+});
+
+test('市场下载绑定目录版本、摘要和预览，拒绝损坏文件和在途开关变更', async t => {
+  const data = Buffer.from(await makePack(t), 'base64');
+  const { request, service, config } = fixture(t);
+  const pkg = { path: 'sticker-packs/high-five-1.0.0.zip', bytes: data.length, sha256: digest(data) };
+  const item = { ...info, format: 'whale-sticker-pack/1', imageCount: 1, animatedCount: 1,
+    vectorVersion: 1, dictionaryVersion: 1, package: pkg };
+  const source = { id: info.id, version: info.version };
+  let interrupt = false;
+  let downloads = 0;
+  t.mock.method(global, 'fetch', async (url, opts) => {
+    assert.equal(opts.redirect, 'error');
+    const root = 'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/';
+    if (interrupt) {
+      config.features.stickers = false;
+      service.reconcile();
+      config.features.stickers = true;
+      service.reconcile();
+    }
+    if (url === root + 'index-stickers.json') {
+      return Response.json({ format: 'whale-sticker-catalog/1', items: [item] });
+    }
+    downloads++;
+    assert.equal(url, root + pkg.path);
+    return new Response(data);
+  });
+  assert.equal((await request('packs/catalog', {})).items.length, 1);
+  const preview = await request('packs/preview', source);
+  assert.equal(preview.sha256, pkg.sha256);
+  const install = () => request('packs/install', { ...source, sha256: preview.sha256, confirm: true });
+  pkg.sha256 = '0'.repeat(64);
+  assert.equal((await install()).status, 409);
+  pkg.sha256 = digest(data);
+  interrupt = true;
+  assert.equal((await install()).status, 409);
+  assert.deepEqual((await request('packs/list', {})).items, []);
+  interrupt = false;
+  assert.equal((await install()).status, 200);
+  assert.equal(downloads, 1);
+});
+
+test('手工移走包后不再暂存或发送旧图', async t => {
+  const { request, dataDir, config, service, file } = fixture(t);
+  fs.unlinkSync(file);
+  await request('packs/install', { data: await makePack(t), confirm: true });
+  const msg = { platform: 'wechat', chatId: 'test', text: '击掌庆祝' };
+  const [choice] = require('../src/adapters/stickerMeanings').choices(config, msg);
+  fs.unlinkSync(path.join(dataDir, 'sticker-packs', info.id + '.zip'));
+  assert.equal(service.plan(msg, choice.code, choice), null);
+  assert.equal(service.jobs.size, 0);
+  await request('rescan', {});
+  assert.deepEqual((await request('packs/list', {})).items, []);
 });
