@@ -195,9 +195,11 @@ docker compose -f installer/linux/docker/docker-compose.browser.yml up -d --buil
      -e XDG_RUNTIME_DIR=/run/whale-girl whale-girl python3 -B -m bridge_linux.cli pairing
    ```
 
-2. 配对后进入「微信与登录」，点击「显示登录二维码」，使用手机微信扫码并确认。
-   二维码只裁取微信窗口中的码区，不缓存完整桌面截图。
-3. 首次登录、二维码失效或客户端弹窗需要人工处理时，使用 `server-browser`，
+2. 配对后进入「微信与登录」。如果显示「等待点击登录」，点击「登录当前账号」，
+   再在手机微信确认；也可点击「切换为扫码登录」后显示二维码。
+   显示「等待扫码」时点击「显示登录二维码」，使用手机微信扫码并确认。
+   二维码只裁取微信窗口中的码区，不缓存完整桌面截图。手机确认后刷新登录状态。
+3. 客户端出现登录页按钮以外的弹窗需要人工处理时，使用 `server-browser`，
    打开 `http://127.0.0.1:3001/`。默认用户名 `whale`，密码为
    `SELKIES_BASIC_AUTH_PASSWORD`；可用 `SELKIES_BASIC_AUTH_USER` 更改用户名。
    浏览器呈现同一虚拟桌面，可直接点击微信登录按钮、扫码或处理弹窗。
@@ -301,7 +303,7 @@ node tools/remote-console/server.js --linux
 
 新增页面包括：
 
-- 微信与登录：查看登录状态、按需读取二维码、重启受管微信。
+- 微信与登录：区分点击登录、扫码和手机确认；继续受管账号登录、切换二维码、重启受管微信。
 - 系统与备份：查看 profile、组件状态、创建脱敏备份、预检归档和 systemd 自启动。
   保存 Linux 运行配置后会显示“应用 runtime 配置”，确认后调用同一 `reload` 流程。
 - 插件市场：Linux Web 可枚举、启停和卸载已安装插件；在线市场下载和需要完整系统

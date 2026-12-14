@@ -2,16 +2,24 @@ import unittest
 from unittest import mock
 
 from bridge_linux.atspi import AtspiBridgeError
-from bridge_linux.login import _qr_crop, login_status
+from bridge_linux.login import LoginSnapshot, _qr_crop, capture_login_qr, login_status
 
 
 class LoginQrTests(unittest.TestCase):
+    def test_logged_in_chat_qr_cannot_be_exposed_as_login_qr(self):
+        session = mock.Mock()
+        session.status.return_value.state = 'running'
+        with mock.patch('bridge_linux.login.login_status', return_value=LoginSnapshot('logged_in', 'conversation_list_ready')):
+            with self.assertRaises(AtspiBridgeError) as raised:
+                capture_login_qr(session)
+        self.assertEqual(raised.exception.code, 'qr_not_visible')
+
     def test_phone_confirmation_is_a_wait_state_not_a_process_failure(self):
         session, client = mock.Mock(), mock.Mock()
         session.status.return_value.state = 'running'
         client.inspect.return_value = {'ok': False, 'reason': 'chat_view_not_ready'}
         with mock.patch('bridge_linux.login.wechat_pids', return_value=[123]), \
-             mock.patch('bridge_linux.atspi._walk', return_value=[mock.Mock(name='unused')]) as walk:
+             mock.patch('bridge_linux.login._login_nodes') as walk:
             node = mock.Mock()
             node.name = 'Confirm on your phone'
             walk.return_value = [node]

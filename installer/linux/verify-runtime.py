@@ -50,7 +50,7 @@ def verify(expect_profile=None, require_qr=False, require_login=False):
         record("desktop-process", stream.get("running"))
     login = client.request("login-status")
     record("login-probe", login.get("status") in {
-        "awaiting_scan", "awaiting_phone", "logged_in", "verification_required",
+        "awaiting_login", "awaiting_scan", "awaiting_phone", "logged_in", "verification_required",
     }, status=login.get("status"), reason=login.get("reason"))
     if require_login:
         record("logged-in", login.get("status") == "logged_in")

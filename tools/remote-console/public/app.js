@@ -79,6 +79,7 @@ function elapsed(seconds) {
 }
 
 function hostStateLabel(data) {
+  if (data.runtime) return data.runtime.overall === 'running' ? 'Linux 会话运行中' : 'Linux 会话待检查';
   // 只看 locked：LogonUI 进程在部分机器上解锁后仍常驻，不能拿它当锁屏判据。
   return data.locked ? '🔒 已锁屏' : '已登录';
 }
@@ -1028,18 +1029,24 @@ function loginPanel(login) {
   title.textContent = '登录状态';
   const state = document.createElement('p');
   const labels = {
-    logged_in: '已登录', awaiting_scan: '等待扫码', awaiting_phone: '等待手机确认',
+    logged_in: '已登录', awaiting_login: '等待点击登录', awaiting_scan: '等待扫码', awaiting_phone: '等待手机确认',
     verification_required: '需要人工确认', logged_out: '未登录', unavailable: '不可用',
   };
   state.textContent = labels[login.status] || login.status || '未知';
   const meta = document.createElement('p');
-  meta.textContent = [login.profile, login.sessionMode, login.reason].filter(Boolean).join(' · ');
+  const reasons = {
+    remembered_account_login_required: '微信已记住账号', phone_confirmation_required: '请在手机微信确认登录',
+    login_network_unavailable: '微信网络连接异常', qr_view_visible: '二维码登录页面已打开',
+    chat_view_not_ready: '微信会话界面尚未就绪',
+    conversation_list_ready: '微信账号已登录，尚未打开聊天',
+  };
+  meta.textContent = [login.profile, login.sessionMode, reasons[login.reason] || login.reason].filter(Boolean).join(' · ');
   const output = document.createElement('div');
   output.className = 'feature-grid';
   const refresh = featureButton('刷新登录状态', () => run(async () => {
     const result = await runPageCommand('login-refresh');
     notice('登录状态已刷新。');
-    if (result.status) state.textContent = labels[result.status] || result.status;
+    if (result.status && panel.isConnected) panel.replaceWith(loginPanel({ ...login, ...result }));
   }));
   const qr = featureButton('显示登录二维码', () => run(async () => {
     const result = await runPageCommand('login-qr');
@@ -1063,7 +1070,18 @@ function loginPanel(login) {
       throw new Error(result.reason || '当前没有可显示的二维码。');
     }
   }));
+  if (login.status !== 'awaiting_scan') qr.dataset.unavailable = 'true';
   output.append(refresh, qr);
+  if (login.wechatOwner === 'supervisor') {
+    for (const operation of login.availableActions || []) {
+      const label = { continue: '登录当前账号', 'show-qr': '切换为扫码登录' }[operation];
+      if (!label) continue;
+      output.append(featureButton(label, () => run(async () => {
+        if (operation === 'show-qr' && !window.confirm('切换到微信扫码登录页面？')) return;
+        await runPageCommand('login-action', undefined, { operation, confirm: true });
+      })));
+    }
+  }
   for (const [label, action] of [
     ['接管微信', 'control-claim'], ['释放控制', 'control-release'],
     ['检查并恢复自动操作', 'control-recover'],

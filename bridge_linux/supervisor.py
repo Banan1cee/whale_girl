@@ -21,7 +21,7 @@ from typing import Any, Callable, Mapping
 from .contracts import ProfileError, control_paths, load_project_config, validate_linux_config
 from .backup import BackupManager
 from .capabilities import capability_report
-from .login import capture_login_qr, login_status
+from .login import capture_login_qr, login_action, login_status
 from .migration import MigrationManager
 from .paths import (
     bridge_log_file,
@@ -887,7 +887,25 @@ class Supervisor:
         if action == "service-disable":
             return self._service("disable")
         if action == "login-status":
-            return login_status(self._session).as_dict()
+            snapshot = login_status(self._session).as_dict()
+            snapshot['automaticSend'] = bool(snapshot['automaticSend'] and self.lease.auto_allowed())
+            return snapshot
+        if action == "login-action":
+            if payload.get('confirm') is not True:
+                raise ControlError('login_confirmation_required', 'login-action requires confirm=true', 400)
+            if self.config['wechat']['mode'] != 'managed':
+                raise ControlError('attached_wechat_not_owned', 'login controls require managed WeChat')
+            owner = str(payload.get('owner') or 'login-console')
+            with self.lease._locked():
+                previous = self.lease.snapshot()
+                self.lease.claim(owner)
+                try:
+                    return login_action(self._session, str(payload.get('operation') or ''))
+                except Exception as exc:
+                    raise ControlError(str(getattr(exc, 'code', type(exc).__name__)), str(exc)) from exc
+                finally:
+                    if not previous['owner']:
+                        self.lease.release(owner, reason='login_action')
         if action == "login-qr":
             try:
                 return capture_login_qr(self._session)

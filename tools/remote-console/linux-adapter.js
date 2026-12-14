@@ -147,7 +147,7 @@ function mapLinuxAction(action, payload = {}) {
     'restart-runtime',
     'service-enable', 'service-disable',
     'control-status', 'control-claim', 'control-release', 'control-recover',
-    'login-status', 'login-qr', 'backup-create', 'backup-inspect', 'backup-restore',
+    'login-status', 'login-qr', 'login-action', 'backup-create', 'backup-inspect', 'backup-restore',
     'migration-preflight',
   ]);
   if (action === 'restart') return { action: 'restart-kernel', payload: {} };
@@ -239,6 +239,9 @@ function hostProjection(status) {
       overall: status.overall,
       profile: status.profile,
       sessionMode: status.sessionMode,
+      wechatMode: status.wechatMode,
+      session,
+      ports: status.ports || {},
       browserDesktop: status.browserDesktop === true,
       webEnabled: status.webEnabled === true,
       streamPort: Number(status.ports?.stream || 0),

@@ -773,6 +773,13 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         return { message: '登录状态已刷新。', ...(await runtimeFeature('login-status')) };
       case 'login-qr':
         return { message: '已读取当前登录二维码。', ...(await runtimeFeature('login-qr')) };
+      case 'login-action':
+        if (body?.confirm !== true || !['continue', 'show-qr'].includes(body?.operation)) {
+          throw fail(400, '请选择并确认登录操作。');
+        }
+        return { message: '已点击登录按钮，请刷新查看微信状态。', ...(await runtimeFeature('login-action', {
+          operation: body.operation, confirm: true, owner: 'web',
+        })) };
       case 'restart-wechat':
         if (body?.confirm !== true) throw fail(400, '请确认重新启动受管微信。');
         return { message: '受管微信已请求重启。', ...(await runtimeFeature('restart-wechat')) };

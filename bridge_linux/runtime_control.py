@@ -40,6 +40,7 @@ CONTROL_ACTIONS = frozenset({
     "service-disable",
     "login-status",
     "login-qr",
+    "login-action",
     "backup-create",
     "backup-inspect",
     "backup-restore",

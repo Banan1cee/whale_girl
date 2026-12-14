@@ -31,6 +31,13 @@ class DeploymentVerifyTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertNotIn("console", [item["name"] for item in result["checks"]])
 
+    def test_remembered_account_is_a_valid_login_wait_state(self):
+        client = Mock()
+        client.request.side_effect = lambda action: self.status() if action == 'diagnostics' else {'status': 'awaiting_login'}
+        with patch.object(verifier, '_runtime_client', return_value=client), \
+             patch.object(verifier, 'check_client_version', return_value=SimpleNamespace(version='4.1.13.29')):
+            self.assertTrue(verifier.verify()['ok'])
+
     def test_degraded_runtime_and_wrong_profile_fail_acceptance(self):
         status = self.status()
         status["overall"] = "degraded"
