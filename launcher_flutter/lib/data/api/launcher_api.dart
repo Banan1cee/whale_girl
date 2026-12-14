@@ -157,11 +157,13 @@ class LauncherRuntimeSnapshot {
 
 class LauncherApi {
   LauncherApi({
-    this.baseUrl = 'http://127.0.0.1:8787',
+    this.portResolver,
+    String baseUrl = 'http://127.0.0.1:8787',
     http.Client? client,
     this.localRead,
     this.localWrite,
-  }) : _client = client ?? _createClient(baseUrl);
+  })  : _baseUrl = baseUrl,
+        _client = client ?? _createClient(baseUrl);
 
   static http.Client _createClient(String baseUrl) {
     if (Uri.parse(baseUrl).host != '127.0.0.1') return http.Client();
@@ -171,7 +173,10 @@ class LauncherApi {
       ..connectionTimeout = const Duration(milliseconds: 100));
   }
 
-  final String baseUrl;
+  final String _baseUrl;
+  final int Function()? portResolver;
+  String get baseUrl =>
+      portResolver == null ? _baseUrl : 'http://127.0.0.1:${portResolver!()}';
   final http.Client _client;
   final Future<Map<String, dynamic>?> Function(String path)? localRead;
   final Future<Map<String, dynamic>?> Function(String path, Object? body)?
@@ -305,17 +310,19 @@ class LauncherApi {
   }
 
   Future<LauncherRuntimeSnapshot> status() async {
+    final port = Uri.parse(baseUrl).port;
     try {
       final result = await get('/api/status', timeoutSeconds: 3);
       if (!result.ok) {
         return LauncherRuntimeSnapshot(
+          port: port,
           error: result.error ?? '',
           nodeUp: false,
         );
       }
-      return LauncherRuntimeSnapshot.fromJson(result.data);
+      return LauncherRuntimeSnapshot.fromJson({...result.data, 'port': port});
     } on LauncherApiException catch (error) {
-      return LauncherRuntimeSnapshot(error: error.message);
+      return LauncherRuntimeSnapshot(port: port, error: error.message);
     }
   }
 

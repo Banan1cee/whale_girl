@@ -35,6 +35,46 @@ class LauncherPlatform {
   bool get isMacOS => Platform.isMacOS;
 
   String get dataDirectory => p.join(rootDirectory, 'data');
+  // 内核启动后写入实际监听端口。未启动时使用安装目录下的配置。
+  int kernelPort() {
+    int? parsePort(Object? value) {
+      final text = '$value'.trim();
+      if (!RegExp(r'^[0-9]{1,5}$').hasMatch(text)) return null;
+      final port = int.parse(text);
+      return port > 0 && port <= 65535 ? port : null;
+    }
+
+    final runtime = File(p.join(dataDirectory, 'server-port.txt'));
+    try {
+      if (runtime.existsSync() && runtime.lengthSync() <= 32) {
+        final port = parsePort(runtime.readAsStringSync());
+        if (port != null) return port;
+      }
+    } on FileSystemException {
+      // 文件可能正在被内核替换。
+    } on FormatException {
+      // 无效的端口文件不影响读取配置。
+    }
+    // 与内核的 configPath 保持一致，升级后根目录可能还留有旧配置。
+    final current = File(p.join(dataDirectory, 'config.json'));
+    final config = current.existsSync()
+        ? current
+        : File(p.join(rootDirectory, 'config.json'));
+    try {
+      if (config.existsSync()) {
+        final data = jsonDecode(config.readAsStringSync());
+        if (data is Map && data['server'] is Map) {
+          return parsePort(data['server']['port']) ?? 8787;
+        }
+      }
+    } on FileSystemException {
+      return 8787;
+    } on FormatException {
+      return 8787;
+    }
+    return 8787;
+  }
+
   String get uiConfigPath => p.join(dataDirectory, 'launcher-ui.json');
   String get logPath => p.join(dataDirectory, 'launcher.log');
 
@@ -164,8 +204,15 @@ class LauncherPlatform {
     return info;
   }
 
-  Future<Map<String, dynamic>> runAutoMemoryUpgrade() async {
-    final script = p.join(rootDirectory, 'scripts', 'migrate-memory.js');
+  Future<Map<String, dynamic>> memoryUpgradeStatus() => _runMemoryTool(
+      p.join(rootDirectory, 'scripts', 'migrate', 'upgrade-maintenance.js'),
+      'status');
+
+  Future<Map<String, dynamic>> runAutoMemoryUpgrade() => _runMemoryTool(
+      p.join(rootDirectory, 'scripts', 'migrate-memory.js'), '--auto-upgrade');
+
+  Future<Map<String, dynamic>> _runMemoryTool(
+      String script, String operation) async {
     if (!File(script).existsSync()) {
       throw StateError('安装目录缺少记忆转换工具，请重新安装完整版本。');
     }
@@ -173,7 +220,7 @@ class LauncherPlatform {
       nodeRuntime,
       <String>[
         script,
-        '--auto-upgrade',
+        operation,
         '--json',
         '--data',
         dataDirectory,
@@ -190,18 +237,21 @@ class LauncherPlatform {
         throw TimeoutException('记忆转换超过 10 分钟，已终止，请检查备份后重试。');
       },
     );
-    final stderrText = await errors;
-    if (code != 0) {
-      throw StateError(
-        stderrText.trim().isEmpty
-            ? '记忆转换工具失败，请检查数据目录权限和备份。'
-            : '记忆转换工具失败：${stderrText.trim()}',
-      );
-    }
+    // 工具把失败状态写入 JSON，不能只看 stderr，也不向手机端转发本机路径。
+    await errors;
     final raw = (await output).trim();
-    final decoded = jsonDecode(raw);
+    final decoded = raw.isEmpty ? null : jsonDecode(raw);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('记忆转换工具返回无效结果。');
+    }
+    if (code != 0 || decoded['ok'] != true) {
+      throw StateError(switch (decoded['status']) {
+        'busy' => '记忆目录被占用，请关闭其他鲸鲸后重试。',
+        'backup_failed' => '记忆备份校验失败，请检查磁盘空间、权限和备份。',
+        'future' => '记忆来自更高版本，请更新鲸鲸。',
+        'cleanup_pending' => '记忆转换尚未完成，请保留备份并重试。',
+        _ => '记忆检查或转换失败，请检查数据目录和备份。',
+      });
     }
     return decoded;
   }

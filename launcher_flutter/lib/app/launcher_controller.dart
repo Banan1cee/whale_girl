@@ -43,6 +43,7 @@ class LauncherAppController extends ChangeNotifier {
     String initialVersion = '',
   })  : api = api ??
             LauncherApi(
+              portResolver: platform.kernelPort,
               localRead: (path) => platform.localConfiguration(path),
               localWrite: (path, body) =>
                   platform.localConfiguration(path, body),
@@ -470,25 +471,91 @@ class LauncherAppController extends ChangeNotifier {
     }
   }
 
+  // 与旧启动器一样先离线检查。转换工具负责目录锁、归档校验和中断恢复。
+  Future<void> _prepareMemory(int generation) async {
+    statusText = '正在检查记忆…';
+    notifyListeners();
+    var state = await platform.memoryUpgradeStatus();
+    if (_startCancelled(generation)) return;
+    if (state['ok'] == true &&
+        state['status'] == 'pending' &&
+        state['canAuto'] == true) {
+      statusText = '正在备份并转换旧版记忆，请勿退出…';
+      notifyListeners();
+      final result = await platform.runAutoMemoryUpgrade();
+      if (_startCancelled(generation)) return;
+      if (result['ok'] != true ||
+          !{'done', 'idle'}.contains(result['status'])) {
+        throw StateError('旧版记忆转换未完成，请检查备份后重试。');
+      }
+      // 转换进程退出并不保证归档、清理和完成记录已全部落盘。
+      state = await platform.memoryUpgradeStatus();
+    }
+    if (state['ok'] != true || state['status'] != 'idle') {
+      throw StateError(switch (state['status']) {
+        'future' => '记忆来自更高版本，请更新鲸鲸后再启动。',
+        'invalid' => '记忆格式标记损坏，请保留原文件并检查备份。',
+        _ => '记忆尚未准备好，请到「设置 → 旧版记忆」检查并转换。',
+      });
+    }
+  }
+
+  bool _startCancelled(int generation) =>
+      _disposed || _exiting || generation != _bridgeGeneration;
+
+  Future<bool> _waitForKernel(LauncherProcessInfo child, int generation) async {
+    // 进程创建成功时 HTTP 服务可能尚未监听，桥接只能连接到已就绪的内核。
+    final timer = Stopwatch()..start();
+    while (!_startCancelled(generation) && identical(child, _kernel)) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (_startCancelled(generation)) return false;
+      await refreshStatus();
+      if (_startCancelled(generation)) return false;
+      if (child.exitCode != null) {
+        statusText = '内核启动失败（退出码 ${child.exitCode}），请查看诊断。';
+        return false;
+      }
+      if (snapshot.nodeReady && snapshot.ownedNode) return true;
+      if (timer.elapsed >= const Duration(seconds: 30)) {
+        statusText = '内核 30 秒内未就绪，未启动桥接。请查看诊断。';
+        return false;
+      }
+    }
+    return false;
+  }
+
   Future<void> startAll() async {
-    if (isBusy) return;
+    if (isBusy || _disposed || _exiting) return;
+    final generation = _bridgeGeneration;
     starting = true;
     notifyListeners();
     try {
       await _initialStatus;
-      if (!snapshot.nodeUp) {
+      if (_startCancelled(generation)) return;
+      if (!snapshot.nodeUp && !kernelOwned) {
+        if (platform.isWindows) {
+          await _prepareMemory(generation);
+          if (_startCancelled(generation)) return;
+        }
         statusText = '正在启动内核…';
         notifyListeners();
-        _kernel = await platform.startKernel();
-        await Future<void>.delayed(const Duration(milliseconds: 900));
+        final child = await platform.startKernel();
+        if (_startCancelled(generation)) {
+          await _stopProcess(child);
+          return;
+        }
+        _kernel = child;
+        if (!await _waitForKernel(child, generation)) return;
       } else if (snapshot.externalNode) {
         statusText = '检测到外部内核，将直接连接，不接管进程';
       }
       await refreshStatus();
-      if (snapshot.nodeUp &&
-          platform.bridgeSupported &&
-          !snapshot.bridgeOnline &&
-          !bridgeOwned) {
+      if (_startCancelled(generation)) return;
+      if (!snapshot.nodeReady) {
+        statusText = '内核尚未就绪，未启动桥接。请查看诊断。';
+        return;
+      }
+      if (platform.bridgeSupported && !snapshot.bridgeOnline && !bridgeOwned) {
         try {
           _cancelRecovery();
           await _launchBridge();
@@ -501,11 +568,11 @@ class LauncherAppController extends ChangeNotifier {
       }
       await refreshStatus();
     } catch (error) {
-      statusText = '启动失败：$error';
+      if (!_startCancelled(generation)) statusText = '启动失败：$error';
     } finally {
       starting = false;
+      if (!_disposed && !_exiting) notifyListeners();
     }
-    notifyListeners();
   }
 
   Future<void> stopAll({bool force = false}) async {
