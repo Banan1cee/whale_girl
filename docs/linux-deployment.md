@@ -167,37 +167,24 @@ Supervisor 管理，避免双重重启。
 
 ## 5. Docker
 
-产品入口固定为两种：**轻量版**和**可视化版**。轻量版提供网页管理、扫码和配置；可视化版包含上述能力，并在同一入口内提供微信画面与人工操作，不再把远程桌面作为独立入口交付。两者是部署选择，不要求用户同时安装。
+### 首次安装
 
-两种 Compose 默认均只公布管理端口。可视化版配对后，在「微信与登录」或「系统与备份」点击「打开微信画面」，直接在当前页面操作微信。内部串流只监听回环地址，凭据自动生成，用户无需再输入桌面密码。HTTP 与 WebSocket 复用短期画面会话，并检查配对有效期、Origin 和控制租约。
+准备 `linux/amd64` 的 Docker 引擎和支持 `up --wait --wait-timeout` 的 Compose 插件。Windows 使用 Docker Desktop 的 Linux 容器模式。下载源代码并解压，在能看到 `compose.yaml` 的目录操作。首次构建需联网访问镜像仓库、Ubuntu 软件源和微信官方下载站。宿主无需安装微信、Node、Python 或图形桌面。
 
-轻量版：
+**已有旧版容器的用户请先[核对项目名和数据卷](#docker-upgrade)。** 全新安装默认使用可视化版，支持在管理页操作微信。只需要网页配置和扫码时，可以在首次启动前于根目录创建 `.env`，写一行 `WHALE_EDITION=headless` 选择轻量版。两版都通过 Xvfb 运行微信。
 
-```bash
-export WECHAT_DEB_URL="https://official.example/WeChatLinux_x86_64.deb"
-export WECHAT_DEB_SHA256="<64 位 SHA-256>"
-docker compose -f installer/linux/docker/docker-compose.headless.yml up -d --build
-```
-
-可视化版：
+- Windows 双击 `docker-start.cmd`。
+- Linux 运行 `sh docker-start.sh`。
+- 也可以直接运行以下命令。第一条等待服务健康，第二条生成配对密钥。使用脚本并已按 `Y` 生成密钥时无需重复执行。
 
 ```bash
-export WECHAT_DEB_URL="https://official.example/WeChatLinux_x86_64.deb"
-export WECHAT_DEB_SHA256="<64 位 SHA-256>"
-export SELKIES_BASE_IMAGE="ghcr.io/selkies-project/selkies/base@sha256:<digest>"
-docker compose -f installer/linux/docker/docker-compose.browser.yml up -d --build
+docker compose up -d --build --wait --wait-timeout 240
+docker compose exec whale-girl whale-linux pairing
 ```
 
-无显示器的 Docker 仍通过 Xvfb 运行原生微信。当前 headless/browser Docker 的
-实测边界见 [Linux Docker 验收记录](linux-docker-verification.md)。两种模式的使用方式：
+### 连接控制台
 
-1. 打开 `http://127.0.0.1:8788/`。在宿主执行以下命令取得临时配对密钥：
-
-   ```bash
-   docker compose -f installer/linux/docker/docker-compose.headless.yml exec \
-     -e XDG_RUNTIME_DIR=/run/whale-girl whale-girl python3 -B -m bridge_linux.cli pairing
-   ```
-
+1. 打开脚本显示的地址，默认 `http://127.0.0.1:8788/`。复制终端中 `pairingKey` 的值，去掉引号，粘贴到网页并连接。重新生成会让旧密钥失效，容器重建后如需配对，请再运行上面的第二条命令。不要把密钥发到聊天、截图或日志中。
 2. 配对后进入「微信与登录」。如果显示「等待点击登录」，点击「登录当前账号」，
    再在手机微信确认；也可点击「切换为扫码登录」后显示二维码。
    显示「等待扫码」时点击「显示登录二维码」，使用手机微信扫码并确认。
@@ -208,9 +195,18 @@ docker compose -f installer/linux/docker/docker-compose.browser.yml up -d --buil
    连接中断或配对失效后，画面会话最多保留 90 秒；服务每 2 秒检查控制权。
    释放后必须通过恢复检查，避免直接与自动发送同时操作。
 
-browser 命令将上述 Compose 文件名替换为 `docker-compose.browser.yml`。
-首次部署建议使用 browser 模式；headless 不提供完整桌面人工接管。
-微信的用户目录位于 `/data`，重建容器时保留两个命名卷即可保留数据。
+<a id="docker-upgrade"></a>
+
+### 保留数据、切换版本与更新
+
+- **旧安装迁移**。运行 `docker compose ls -a` 核对原项目名。以前直接用 `-f installer/linux/docker/docker-compose.*.yml` 启动时，默认项目名通常是 `docker`。新入口默认项目名为 `whale-girl`。先备份，再用旧命令正常停止服务，在根目录 `.env` 中设置 `COMPOSE_PROJECT_NAME=原项目名`，同时沿用原版型、端口和 PUID/PGID，再运行启动脚本。切勿让两个容器同时写入同一份微信数据。若看起来像全新安装，请先检查项目名和卷，保留原卷。
+- **切换版型**。将根目录 `.env` 中的 `WHALE_EDITION` 改为 `headless` 或 `browser`，重新运行启动脚本。保持同一项目名，两版共用 `/config` 与 `/data` 命名卷。切换会中断当前会话，建议先结束人工操作。
+- **停用与更新**。用 `docker compose stop` 正常停止，用 `docker compose start` 恢复。更新源码后重新运行启动脚本即可。`docker compose down` 保留命名卷，**不要加 `-v`**。下载新版源码后记得保留原 `.env`。
+- **自定义设置**。按需复制[配置示例](../installer/linux/docker/release.env.example)到源码根目录并命名为 `.env`。端口冲突或 Windows 提示禁止访问套接字时，可设置 `WHALE_CONSOLE_PORT=18788`，再重新启动。用 `docker compose port whale-girl 8788` 查看实际地址。
+- **构建报错**。若提示微信包校验失败，官方可能已更新同名文件。请更新源码获取已验证的新版本，或用 `WECHAT_DEB_URL` 指向自备的同版本缓存，保留校验。当前支持 `4.1.13.29`，安装包 SHA-256 见[验收记录](linux-docker-verification.md)。若等待超时，先执行 `docker compose ps` 和 `docker compose logs --tail 60` 排查。若不识别 `--wait`，请升级 Compose 插件。
+
+### 远程访问与运行约束
+
 远程服务器可用 SSH 转发访问管理端口：
 
 ```bash
@@ -220,7 +216,7 @@ ssh -L 8788:127.0.0.1:8788 user@server
 约束：
 
 - 目前只承诺 `linux/amd64`。
-- 微信 deb 必须提供 SHA-256；browser 默认固定 Selkies Ubuntu 26.04 基础镜像
+- Compose 已内置微信 deb 的 SHA-256。browser 默认固定 Selkies Ubuntu 26.04 基础镜像
   digest，自定义时也应指定已核对的 digest。headless 基于 Ubuntu 24.04。
 - Docker 默认只公布绑定 `127.0.0.1` 的管理端口；串流端口不映射到宿主。
 - 不挂载宿主 X11 socket、Docker 控制 socket 或个人桌面。
@@ -242,7 +238,7 @@ drop-in；重启主服务后从已配对的管理页面打开微信画面。
 python3 -B installer/linux/verify-runtime.py --expect-profile server-headless --require-qr
 ```
 
-Docker 内通过 `docker compose exec -e XDG_RUNTIME_DIR=/run/whale-girl whale-girl`
+Docker 内通过 `docker compose exec whale-girl`
 执行同一命令；browser 的预期 profile 换为 `server-browser`。二维码已被扫码或
 已经登录时不要加 `--require-qr`，登录后可使用 `--require-login`。通过这些检查
 仅证明部署和登录界面链路，真实收发、数据库回读和七天稳定性仍需单独验收。

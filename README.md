@@ -20,6 +20,15 @@ systemd 和 headless/browser Docker。正式 Linux 支持仍以 Ubuntu 24.04 实
 
 > 想直接使用，请到 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
 
+## Docker 快速启动（试用）
+
+准备好支持 Linux 容器的 Docker 和 Compose 插件，下载并解压包含 `compose.yaml` 的源码。**首次建议使用可视化版**，可在同一网页里扫码、管理和操作微信。已使用旧版 Compose 的用户请先看[保留原数据的步骤](docs/linux-deployment.md#docker-upgrade)。
+
+- Windows 打开 Docker Desktop，双击根目录的 `docker-start.cmd`。
+- Linux 在源码根目录运行 `sh docker-start.sh`。
+
+等控制台就绪后，按 `Y` 生成配对密钥，打开终端显示的地址（默认 `http://127.0.0.1:8788/`），粘贴 `pairingKey` 的值。首次构建会联网下载依赖和微信，无需手填安装包地址或校验值。仅支持 `linux/amd64`，远程连接、切换轻量版和常见报错见 [Docker 安装说明](docs/linux-deployment.md#5-docker)。
+
 ## 主要能力
 
 - **微信群聊**：响应 @ 和名字，能顺着话题继续交流，也能在话题结束后停止接话。
