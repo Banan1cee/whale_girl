@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
+import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
 class BridgePage extends StatefulWidget {
@@ -38,6 +39,8 @@ class _BridgePageState extends State<BridgePage> {
   String _scopeKind = 'care.whitelist';
   bool _whitelistOnly = false;
   bool _loadingAccounts = false;
+  bool _scanningAccounts = false;
+  bool _nodeReady = false;
   String? _accountError;
 
   LauncherAppController get c => widget.controller;
@@ -45,12 +48,31 @@ class _BridgePageState extends State<BridgePage> {
   @override
   void initState() {
     super.initState();
+    _nodeReady = c.snapshot.nodeReady;
+    c.addListener(_onKernelChanged);
     _loadAccounts();
     _loadConfig();
   }
 
+  // 桥接页会留在 IndexedStack 中。内核从离线恢复时重读账号列表，不主动触发耗时扫描。
+  void _onKernelChanged() {
+    if (!mounted ||
+        _loadingAccounts ||
+        _scanningAccounts ||
+        _switchingAccount) {
+      return;
+    }
+    if (_nodeReady == c.snapshot.nodeReady) return;
+    _nodeReady = c.snapshot.nodeReady;
+    if (_nodeReady) {
+      _loadAccounts();
+      if (!_configLoaded) _loadConfig();
+    }
+  }
+
   @override
   void dispose() {
+    c.removeListener(_onKernelChanged);
     for (final field in [
       _replyChance,
       _backChance,
@@ -122,15 +144,23 @@ class _BridgePageState extends State<BridgePage> {
   }
 
   Future<void> _refreshAccounts() async {
+    if (_scanningAccounts || _switchingAccount || _loadingAccounts) return;
+    setState(() {
+      _scanningAccounts = true;
+      _accountError = null;
+    });
     try {
       if (!_configLoaded) await _loadConfig();
+      if (!mounted || !_configLoaded) return;
       final result = await c.api.post('/api/wechat/accounts/refresh', {});
       if (!result.ok || result.data['refreshed'] == false) {
         throw StateError('${result.error ?? result.data['error'] ?? '扫描失败'}');
       }
-      await _loadAccounts();
+      if (mounted) await _loadAccounts();
     } catch (error) {
       if (mounted) setState(() => _accountError = '$error');
+    } finally {
+      if (mounted) setState(() => _scanningAccounts = false);
     }
   }
 
@@ -151,7 +181,8 @@ class _BridgePageState extends State<BridgePage> {
       setState(() {
         _accounts = const <Map<String, dynamic>>[];
         _loadingAccounts = false;
-        _accountError = error.message;
+        _accountError =
+            error.code == 'refused' ? '请先启动内核，启动后会自动读取微信账号。' : error.message;
       });
     }
   }
@@ -164,6 +195,52 @@ class _BridgePageState extends State<BridgePage> {
     return '微信账号';
   }
 
+  Widget _accountCard(Map<String, dynamic> item, LauncherColors colors) {
+    final id = '${item['account'] ?? item['wxid'] ?? item['id'] ?? ''}'.trim();
+    // active 只表示配置里选了这个目录。实际连接的账号由桥接心跳确认。
+    final selected = item['active'] == true;
+    final current = id.isNotEmpty && id == c.snapshot.verifiedWechatAccount;
+    final disabled = !_configLoaded ||
+        _switchingAccount ||
+        _scanningAccounts ||
+        c.isBusy ||
+        id.isEmpty ||
+        (current && selected);
+    final label = current
+        ? '当前账号'
+        : selected
+            ? '已选，待确认'
+            : '点击切换';
+    return SizedBox(
+        width: 180,
+        child: InkWell(
+          onTap: disabled ? null : () => _switchAccount(id),
+          borderRadius: BorderRadius.circular(10),
+          child: LauncherCard(
+            radius: 10,
+            padding: const EdgeInsets.all(10),
+            color: current ? colors.accentDim : null,
+            child: Row(children: <Widget>[
+              CircleAvatar(
+                  radius: 18,
+                  backgroundColor: colors.surface3,
+                  child: Text(_accountName(item).characters.first,
+                      style: TextStyle(color: colors.text, fontSize: 14))),
+              const SizedBox(width: 9),
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                    ValueText(_accountName(item), bold: true),
+                    const SizedBox(height: 2),
+                    Small('${item['wxid'] ?? id}', maxLines: 1),
+                    Small(label, color: current ? colors.accent : colors.muted),
+                  ])),
+            ]),
+          ),
+        ));
+  }
+
   Future<void> _bindManually() async {
     final account = await showAppPrompt(context,
         title: '手动绑定账号', label: '账号目录或微信内部 ID（留空自动选择）', initial: _boundAccount);
@@ -171,7 +248,9 @@ class _BridgePageState extends State<BridgePage> {
   }
 
   Future<void> _switchAccount(String accountId) async {
-    if (_switchingAccount || !_configLoaded || c.isBusy) return;
+    if (_switchingAccount || _scanningAccounts || !_configLoaded || c.isBusy) {
+      return;
+    }
     setState(() {
       _switchingAccount = true;
       _accountError = null;
@@ -229,7 +308,7 @@ class _BridgePageState extends State<BridgePage> {
                             })),
                     const SizedBox(height: 12),
                     Wrap(spacing: 8, runSpacing: 8, children: [
-                      LauncherButton('黑名单（群聊）',
+                      LauncherButton('黑名单',
                           onPressed: () => Navigator.pop(
                               dialogContext, 'group.mutedGroups')),
                       LauncherButton('白名单',
@@ -255,6 +334,7 @@ class _BridgePageState extends State<BridgePage> {
         barrierColor: Colors.black.withValues(alpha: 0.6),
         builder: (context) => _ContactsDialog(
           contacts: contacts,
+          whitelist: kind == 'care.whitelist',
           selected: _selectedContacts,
         ),
       );
@@ -290,7 +370,13 @@ class _BridgePageState extends State<BridgePage> {
                   subtitle: '点击账号卡片切换微信，也可在下方手动绑定账号。',
                   actions: <Widget>[
                     LauncherButton('发言范围·黑白名单', onPressed: _openContacts),
-                    RefreshButton(onPressed: _refreshAccounts),
+                    RefreshButton(
+                        label: _scanningAccounts ? '正在扫描…' : '刷新',
+                        onPressed: _scanningAccounts ||
+                                _loadingAccounts ||
+                                _switchingAccount
+                            ? null
+                            : _refreshAccounts),
                     LauncherButton('↻ 重启桥接',
                         onPressed: c.isBusy ? null : c.restartBridge),
                   ],
@@ -331,72 +417,19 @@ class _BridgePageState extends State<BridgePage> {
                           size: 17, color: colors.warn),
                       const SizedBox(width: 8),
                       Expanded(child: Small(_accountError!)),
-                      LauncherButton('重试',
-                          onPressed:
-                              _configLoaded ? _loadAccounts : _refreshAccounts),
+                      LauncherButton('重试', onPressed: _refreshAccounts),
                     ]),
                   )
                 else if (_accounts.isEmpty)
                   const Small('没有读到微信账号。确认微信已登录并启动桥接。')
                 else
-                  Wrap(spacing: 10, runSpacing: 10, children: <Widget>[
-                    for (var i = 0; i < _accounts.length; i++)
-                      SizedBox(
-                        width: 180,
-                        child: InkWell(
-                          onTap: !_configLoaded ||
-                                  _switchingAccount ||
-                                  c.isBusy ||
-                                  _accounts[i]['active'] == true
-                              ? null
-                              : () {
-                                  final item = _accounts[i];
-                                  final id =
-                                      '${item['account'] ?? item['wxid'] ?? item['id'] ?? ''}'
-                                          .trim();
-                                  if (id.isNotEmpty) _switchAccount(id);
-                                },
-                          borderRadius: BorderRadius.circular(10),
-                          child: LauncherCard(
-                            radius: 10,
-                            padding: const EdgeInsets.all(10),
-                            color: _accounts[i]['active'] == true
-                                ? colors.accentDim
-                                : null,
-                            child: Row(children: <Widget>[
-                              CircleAvatar(
-                                radius: 18,
-                                backgroundColor: colors.surface3,
-                                child: Text(
-                                    _accountName(_accounts[i]).characters.first,
-                                    style: TextStyle(
-                                        color: colors.text, fontSize: 14)),
-                              ),
-                              const SizedBox(width: 9),
-                              Expanded(
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                    ValueText(_accountName(_accounts[i]),
-                                        bold: true),
-                                    const SizedBox(height: 2),
-                                    Small(
-                                        '${_accounts[i]['wxid'] ?? _accounts[i]['account'] ?? _accounts[i]['id'] ?? ''}',
-                                        maxLines: 1),
-                                    Small(
-                                        _accounts[i]['active'] == true
-                                            ? '当前账号'
-                                            : '点击切换',
-                                        color: _accounts[i]['active'] == true
-                                            ? colors.accent
-                                            : colors.muted),
-                                  ])),
-                            ]),
-                          ),
-                        ),
-                      ),
-                  ]),
+                  ListenableBuilder(
+                      listenable: c,
+                      builder: (context, _) =>
+                          Wrap(spacing: 10, runSpacing: 10, children: [
+                            for (final item in _accounts)
+                              _accountCard(item, colors),
+                          ])),
                 const SizedBox(height: 12),
                 LauncherCard(
                     padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
@@ -412,6 +445,7 @@ class _BridgePageState extends State<BridgePage> {
                                   onChanged: (v) => setState(() => _guard = v)),
                               LauncherButton('手动绑定账号',
                                   onPressed: !_configLoaded ||
+                                          _scanningAccounts ||
                                           _switchingAccount ||
                                           c.isBusy
                                       ? null
@@ -596,7 +630,11 @@ class _BridgePageState extends State<BridgePage> {
 }
 
 class _ContactsDialog extends StatefulWidget {
-  const _ContactsDialog({required this.contacts, required this.selected});
+  const _ContactsDialog(
+      {required this.contacts,
+      required this.selected,
+      required this.whitelist});
+  final bool whitelist;
   final List<Map<String, dynamic>> contacts;
   final Set<String> selected;
 
@@ -608,8 +646,6 @@ class _ContactsDialogState extends State<_ContactsDialog> {
   final _search = TextEditingController();
   final Set<String> _selected = <String>{};
   String _filter = '全部';
-  bool _groups = true;
-  bool _friends = true;
 
   @override
   void initState() {
@@ -628,22 +664,28 @@ class _ContactsDialogState extends State<_ContactsDialog> {
   Widget build(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
     final query = _search.text.trim().toLowerCase();
+    bool isGroup(Map<String, dynamic> item) {
+      if (item['isGroup'] is bool) return item['isGroup'] as bool;
+      final type = '${item['type'] ?? ''}'.toLowerCase();
+      return type.contains('group') ||
+          type.contains('群') ||
+          '${item['wxid'] ?? item['id'] ?? ''}'
+              .toLowerCase()
+              .endsWith('@chatroom');
+    }
+
     final items = widget.contacts.where((item) {
-      final type = '${item['type'] ?? ''}';
-      final group = type.contains('group') || type.contains('群');
+      final group = isGroup(item);
       if (_filter == '群聊' && !group) return false;
       if (_filter == '联系人' && group) return false;
-      if (group && !_groups) return false;
-      if (!group && !_friends) return false;
       if (query.isEmpty) return true;
-      return '${item['name'] ?? item['nickname'] ?? item['wxid'] ?? ''}'
-          .toLowerCase()
-          .contains(query);
+      return ['name', 'nickname', 'label', 'remark', 'wxid', 'id']
+          .any((key) => '${item[key] ?? ''}'.toLowerCase().contains(query));
     }).toList();
     return LauncherDialog(
         width: 590,
         title: Row(children: [
-          const Expanded(child: H2('发言范围 · 黑白名单')),
+          Expanded(child: H2(widget.whitelist ? '发言范围 · 白名单' : '发言范围 · 黑名单')),
           IconButton(
               onPressed: () => Navigator.pop(context, false),
               icon: const Icon(Icons.close, size: 18)),
@@ -663,7 +705,9 @@ class _ContactsDialogState extends State<_ContactsDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Small('未选表示沿用所有可发言群；点名或 @ 回复不受此名单限制。'),
+              Small(widget.whitelist
+                  ? '开启「仅白名单可发言」后，只回复勾选的群聊和联系人。留空将全部禁言，点名或 @ 也不会回复。'
+                  : '勾选的群聊和联系人将被禁言，点名或 @ 也不会回复。黑名单优先于白名单。'),
               const SizedBox(height: 12),
               LauncherField(controller: _search, hint: '搜索联系人或群聊'),
               const SizedBox(height: 10),
@@ -673,14 +717,6 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                       label: filter,
                       selected: _filter == filter,
                       onTap: () => setState(() => _filter = filter)),
-                LauncherCheckbox(
-                    value: _groups,
-                    label: '群聊',
-                    onChanged: (value) => setState(() => _groups = value)),
-                LauncherCheckbox(
-                    value: _friends,
-                    label: '联系人',
-                    onChanged: (value) => setState(() => _friends = value)),
               ]),
               const SizedBox(height: 10),
               SizedBox(
@@ -699,6 +735,9 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                                 final item = items[index];
                                 final id =
                                     '${item['wxid'] ?? item['id'] ?? item['name'] ?? index}';
+                                final name =
+                                    '${item['name'] ?? item['nickname'] ?? id}';
+                                final remark = '${item['remark'] ?? ''}'.trim();
                                 final selected = _selected.contains(id);
                                 void toggle() => setState(() => selected
                                     ? _selected.remove(id)
@@ -714,9 +753,12 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                                               onChanged: (_) => toggle()),
                                           Expanded(
                                               child: Small(
-                                                  '${item['name'] ?? item['nickname'] ?? id}',
+                                                  remark.isEmpty ||
+                                                          remark == name
+                                                      ? name
+                                                      : '$remark（$name）',
                                                   color: colors.text2)),
-                                          Small('${item['type'] ?? ''}'),
+                                          Small(isGroup(item) ? '群聊' : '联系人'),
                                         ])));
                               }))),
             ]));

@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 import 'launcher_version.dart';
 import '../data/api/launcher_api.dart';
@@ -11,6 +14,8 @@ import '../data/theme/launcher_executable_theme.dart';
 import '../data/theme/launcher_theme_package.dart';
 import '../platform/launcher_platform.dart';
 import '../platform/phone_control.dart';
+
+part 'phone_features.dart';
 
 enum LauncherPage {
   status('状态', '工作台'),
@@ -126,7 +131,7 @@ class LauncherAppController extends ChangeNotifier {
     }
     try {
       if (platform.isWindows) {
-        _phoneControl = PhoneControl(platform.rootDirectory, _phoneAction);
+        _phoneControl = PhoneControl(platform.rootDirectory, handlePhoneAction);
         await _phoneControl!.start();
         phoneControlReady = true;
       }
@@ -142,7 +147,65 @@ class LauncherAppController extends ChangeNotifier {
         Timer.periodic(const Duration(milliseconds: 350), (_) => _drainLogs());
   }
 
-  Future<Map<String, dynamic>> _phoneAction(
+  Future<String> disclaimerHash() async {
+    final file = File(p.join(platform.rootDirectory, 'docs', '插件免责声明.md'));
+    final text = (await file.readAsString())
+        .replaceFirst(RegExp(r'^﻿'), '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n');
+    return sha256.convert(utf8.encode(text)).toString();
+  }
+
+  Future<bool> disclaimerAcknowledged() async {
+    try {
+      final expected = await disclaimerHash();
+      final response = await api.config();
+      final config = response['config'];
+      final plugins = config is Map ? config['plugins'] : null;
+      final ack = plugins is Map ? plugins['disclaimer'] : null;
+      return ack is Map &&
+          ack['acknowledged'] == true &&
+          '${ack['documentHash']}'.toLowerCase() == expected;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  late final _phoneFeatures = _PhoneFeatures(this);
+
+  Future<Map<String, dynamic>> _restartWechat() async {
+    starting = true;
+    notifyListeners();
+    try {
+      await refreshStatus();
+      final pid = snapshot.bridgeWechatPid;
+      if (loadingStatus ||
+          !kernelOwned ||
+          !snapshot.wechatOnline ||
+          !snapshot.bridgeOnline ||
+          pid <= 0 ||
+          !bridgeOwned) {
+        return {'ok': false, 'error': '未唯一确认当前微信，请先在电脑上核对账号和桥接'};
+      }
+      _cancelRecovery();
+      await _stopProcess(_bridge);
+      try {
+        await platform.restartWechat(pid);
+      } finally {
+        if (!_disposed && !_exiting && kernelOwned) await _launchBridge();
+      }
+      return {'ok': true, 'message': '已请求重新打开微信，请核对登录状态。'};
+    } on StateError catch (e) {
+      return {'ok': false, 'error': e.message};
+    } catch (_) {
+      return {'ok': false, 'error': '重启未完成，请在电脑上检查微信和桥接'};
+    } finally {
+      starting = false;
+      if (!_disposed && !_exiting) notifyListeners();
+    }
+  }
+
+  Future<Map<String, dynamic>> handlePhoneAction(
       String action, Map<String, dynamic> payload) async {
     final host = platform.hostControl;
     if (action.startsWith('host-')) {
@@ -221,7 +284,15 @@ class LauncherAppController extends ChangeNotifier {
         'logs': logs.skip(logs.length > 120 ? logs.length - 120 : 0).toList()
       };
     }
-    if (!{'start', 'stop', 'restart', 'restart-bridge'}.contains(action)) {
+    if (action == 'voice-install-driver' &&
+        (await host.load())['standardUser'] != true) {
+      return {'ok': false, 'error': '请在电脑上以普通用户启动鲸鲸，并在安装时确认权限'};
+    }
+    if (_PhoneFeatures.actions.contains(action)) {
+      return _phoneFeatures.dispatch(action, payload);
+    }
+    if (!{'start', 'stop', 'restart', 'restart-bridge', 'restart-wechat'}
+        .contains(action)) {
       return {'ok': false, 'error': '未知操作'};
     }
     if (isBusy) return {'ok': false, 'error': '启动器正在执行另一项操作'};
@@ -234,6 +305,11 @@ class LauncherAppController extends ChangeNotifier {
     if (snapshot.externalNode) {
       return {'ok': false, 'error': '内核由其他进程启动，请通过原入口停止'};
     }
+    if (isBusy || _disposed || _exiting) {
+      return {'ok': false, 'error': '启动器忙，请稍后再试'};
+    }
+    if (action == 'restart-wechat') return _restartWechat();
+    final previousBridge = _bridge;
     switch (action) {
       case 'start':
         await startAll();
@@ -244,10 +320,24 @@ class LauncherAppController extends ChangeNotifier {
       case 'restart-bridge':
         await restartBridge();
     }
-    return {
-      'ok': action == 'stop' ? !snapshot.nodeUp : snapshot.nodeReady,
-      'message': statusText
+    // 创建进程后桥接可能因为配置错误或单实例锁立即退出。
+    if (action != 'stop' && bridgeOwned && _bridge != previousBridge) {
+      await Future.any<void>([
+        _bridge!.process.exitCode.then<void>((_) {}),
+        Future<void>.delayed(const Duration(seconds: 1))
+      ]);
+    }
+    final success = switch (action) {
+      'stop' => !snapshot.nodeUp && !bridgeOwned,
+      'restart-bridge' => bridgeOwned && _bridge != previousBridge,
+      _ => snapshot.nodeReady &&
+          (!platform.bridgeSupported ||
+              bridgeOwned ||
+              (_bridge == previousBridge && snapshot.bridgeOnline)),
     };
+    return success
+        ? {'ok': true, 'message': statusText}
+        : {'ok': false, 'error': statusText};
   }
 
   void selectPage(LauncherPage value) {
@@ -279,6 +369,7 @@ class LauncherAppController extends ChangeNotifier {
         bridgeOnline: next.bridgeOnline,
         bridgeOwned: ownedBridge,
         wechatOnline: next.wechatOnline,
+        verifiedWechatAccount: next.verifiedWechatAccount,
         port: next.port,
         uptimeSeconds: next.uptimeSeconds,
         provider: next.provider,
@@ -299,6 +390,86 @@ class LauncherAppController extends ChangeNotifier {
     }
   }
 
+  Timer? _recoverTimer;
+  int _bridgeGeneration = 0;
+  int _consecutiveRetries = 0;
+  final _recoveries = <DateTime>[];
+  bool _exiting = false;
+
+  void _cancelRecovery() {
+    _bridgeGeneration++;
+    _recoverTimer?.cancel();
+    _recoverTimer = null;
+    _consecutiveRetries = 0;
+    _recoveries.clear();
+  }
+
+  Future<void> _launchBridge() async {
+    final generation = _bridgeGeneration;
+    final child = await platform.startBridge();
+    if (_disposed || _exiting || generation != _bridgeGeneration) {
+      await _stopProcess(child);
+      return;
+    }
+    _bridge = child;
+    final started = DateTime.now();
+    // 旧进程的退出回调不能重启或覆盖手动切换后的新桥接。
+    unawaited(child.process.exitCode.then((code) {
+      if (_disposed ||
+          _exiting ||
+          generation != _bridgeGeneration ||
+          child.stopping ||
+          !identical(_bridge, child)) {
+        return;
+      }
+      statusText = '桥接已退出（退出码 $code）';
+      if (code != 0 && code != 1 && code != 2 && platform.isWindows) {
+        if (DateTime.now().difference(started).inSeconds >= 60) {
+          _consecutiveRetries = 0;
+        }
+        statusText = code == 7 ? '桥接请求重新连接，3 秒后重试' : '桥接异常退出，3 秒后重试';
+        _recoverTimer =
+            Timer(const Duration(seconds: 3), () => _recoverBridge(generation));
+      }
+      notifyListeners();
+    }));
+  }
+
+  Future<void> _recoverBridge(int generation) async {
+    _recoverTimer = null;
+    if (_disposed ||
+        _exiting ||
+        generation != _bridgeGeneration ||
+        isBusy ||
+        bridgeOwned) {
+      return;
+    }
+    starting = true;
+    try {
+      if (File(p.join(platform.dataDirectory, 'PAUSED')).existsSync() ||
+          !(snapshot.ownedNode ? kernelOwned : snapshot.nodeUp)) {
+        statusText = '桥接已退出，内核未运行或已暂停';
+        return;
+      }
+      final now = DateTime.now();
+      _recoveries.removeWhere((time) => now.difference(time).inMinutes >= 10);
+      if (_consecutiveRetries >= 3 || _recoveries.length >= 5) {
+        statusText = '桥接反复退出，已停止自动重试，请检查诊断后手动重启桥接';
+        return;
+      }
+      _recoveries.add(now);
+      _consecutiveRetries++;
+      statusText = '正在重新连接微信…';
+      notifyListeners();
+      await _launchBridge();
+    } catch (error) {
+      statusText = '自动重启桥接失败：$error';
+    } finally {
+      starting = false;
+      if (!_disposed && !_exiting) notifyListeners();
+    }
+  }
+
   Future<void> startAll() async {
     if (isBusy) return;
     starting = true;
@@ -316,10 +487,12 @@ class LauncherAppController extends ChangeNotifier {
       await refreshStatus();
       if (snapshot.nodeUp &&
           platform.bridgeSupported &&
-          !snapshot.bridgeOnline) {
+          !snapshot.bridgeOnline &&
+          !bridgeOwned) {
         try {
-          _bridge = await platform.startBridge();
-          statusText = '内核已启动，桥接正在连接微信…';
+          _cancelRecovery();
+          await _launchBridge();
+          if (bridgeOwned) statusText = '内核已启动，桥接正在连接微信…';
         } catch (error) {
           statusText = '内核已启动；桥接未启动：$error';
         }
@@ -337,6 +510,7 @@ class LauncherAppController extends ChangeNotifier {
 
   Future<void> stopAll({bool force = false}) async {
     if (shuttingDown) return;
+    _cancelRecovery();
     shuttingDown = true;
     statusText = '正在停止内核与桥接…';
     notifyListeners();
@@ -356,6 +530,8 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   void shutdownForExit() {
+    _exiting = true;
+    _cancelRecovery();
     _pollTimer?.cancel();
     _logTimer?.cancel();
     _pollTimer = null;
@@ -391,9 +567,13 @@ class LauncherAppController extends ChangeNotifier {
     try {
       if (!platform.bridgeSupported) throw StateError('当前平台暂无微信桥接');
       if (!snapshot.nodeUp) throw StateError('请先启动内核');
+      if (!bridgeOwned && snapshot.bridgeOnline && _bridge == null) {
+        throw StateError('桥接由其他进程启动，请通过原入口重启');
+      }
+      _cancelRecovery();
       await _stopProcess(_bridge);
-      _bridge = await platform.startBridge();
-      statusText = '桥接已重新启动，正在连接微信…';
+      await _launchBridge();
+      if (bridgeOwned) statusText = '桥接进程已启动，正在连接微信…';
     } catch (error) {
       statusText = '重启桥接失败：$error';
     } finally {
@@ -403,7 +583,7 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   Future<void> _stopProcess(LauncherProcessInfo? info) async {
-    if (info == null) return;
+    if (info == null || info.exitCode != null) return;
     info.stopping = true;
     try {
       if (platform.isWindows) {
@@ -550,6 +730,7 @@ class LauncherAppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _cancelRecovery();
     _pollTimer?.cancel();
     _logTimer?.cancel();
     unawaited(_phoneControl?.dispose() ?? Future<void>.value());

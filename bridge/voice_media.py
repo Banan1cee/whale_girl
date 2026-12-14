@@ -170,7 +170,11 @@ def load_settings(root: str) -> dict[str, Any]:
     if not path.is_file():
         return normalize_settings({})
     try:
-        return normalize_settings(json.loads(path.read_text(encoding="utf-8-sig")))
+        settings = normalize_settings(json.loads(path.read_text(encoding="utf-8-sig")))
+        # 旧桌面端允许填到 180，读取时按实际合成预算显示，不改写原文件。
+        seconds = settings["SynthTimeoutSec"]
+        settings["SynthTimeoutSec"] = max(5, min(90, seconds)) if math.isfinite(seconds) else 85
+        return settings
     except Exception:
         return normalize_settings({})
 
@@ -193,8 +197,8 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
     if not math.isfinite(probability) or probability < 0 or probability > 100:
         raise ValueError("概率必须为 0～100")
     timeout = value["SynthTimeoutSec"]
-    if not math.isfinite(timeout) or timeout < 15 or timeout > 180:
-        raise ValueError("合成超时必须为 15～180 秒")
+    if not math.isfinite(timeout) or timeout < 5 or timeout > 90:
+        raise ValueError("合成超时必须为 5～90 秒")
     value["RecordingHotkey"] = shortcut_label(value["RecordingHotkey"])
     item = provider(value["Provider"])
     value["Address"] = item["base"]
@@ -295,9 +299,10 @@ def list_audio_devices() -> list[dict[str, str]]:
     from winsdk.windows.media.devices import MediaDevice
 
     async def enumerate_devices() -> list[dict[str, str]]:
-        collection = await DeviceInformation.find_all_async(
+        # 枚举驱动可能挂起，不能拖住整个语音设置页和手机请求。
+        collection = await asyncio.wait_for(DeviceInformation.find_all_async(
             MediaDevice.get_audio_render_selector(), []
-        )
+        ), timeout=6)
         return [{"id": item.id, "name": item.name} for item in collection]
 
     return asyncio.run(enumerate_devices())

@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'host_control.dart';
+import 'voice_host.dart';
+import 'windows_phone_actions.dart';
 
 class LauncherProcessInfo {
   LauncherProcessInfo({required this.process, required this.label}) {
@@ -22,6 +24,11 @@ class LauncherPlatform {
 
   final String rootDirectory;
   late final HostControl hostControl = HostControl(rootDirectory);
+
+  late final VoiceHost voiceHost = VoiceHost(rootDirectory);
+  Future<void> restartWechat(int pid) =>
+      runWindowsAction(rootDirectory, wechatPid: pid);
+  Future<void> openVoiceDriver() => runWindowsAction(rootDirectory);
 
   bool get isWindows => Platform.isWindows;
   bool get isLinux => Platform.isLinux;

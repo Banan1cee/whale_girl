@@ -18,7 +18,7 @@ class VoiceHost {
         workingDirectory: root, runInShell: false);
     final output = process.stdout.transform(utf8.decoder).join();
     final errors = process.stderr.transform(utf8.decoder).join();
-    process.stdin.write(jsonEncode({'action': action, ...body}));
+    process.stdin.write(jsonEncode({...body, 'action': action}));
     await process.stdin.close();
     final code = await process.exitCode.timeout(const Duration(seconds: 220),
         onTimeout: () {

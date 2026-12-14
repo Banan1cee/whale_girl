@@ -25,6 +25,18 @@ HOST_SPEC.loader.exec_module(host)
 
 
 class VoiceMediaTest(unittest.TestCase):
+    def test_synthesis_timeout_matches_worker(self):
+        with tempfile.TemporaryDirectory() as root:
+            for seconds in (5, 85, 90):
+                saved = media.save_settings(root, {"SynthTimeoutSec": seconds})
+                self.assertEqual(saved["SynthTimeoutSec"], seconds)
+            for seconds in (4, 91, 180):
+                with self.assertRaises(ValueError):
+                    media.save_settings(root, {"SynthTimeoutSec": seconds})
+            path = Path(root) / "data" / "voice-send.json"
+            path.write_text('{"SynthTimeoutSec":180}', encoding="utf-8")
+            self.assertEqual(media.load_settings(root)["SynthTimeoutSec"], 90)
+
     def test_shortcut_round_trip_and_validation(self):
         self.assertEqual(media.shortcut_label("ctrl + alt"), "Ctrl+Alt")
         self.assertEqual(media.parse_shortcut("Ctrl+Shift+F8")[1], ["Ctrl", "Shift", "F8"])
@@ -93,13 +105,51 @@ class VoiceMediaTest(unittest.TestCase):
                 "RecordingHotkey": "ctrl+alt",
             }
             self.assertEqual(host.run(root, {"action": "save", "settings": value}), {"ok": True})
-            loaded = host.run(root, {"action": "load"})
+            with mock.patch.object(host.voice_media, "list_audio_devices", return_value=[]):
+                loaded = host.run(root, {"action": "load"})
             self.assertEqual(loaded["settings"]["RecordingHotkey"], "Ctrl+Alt")
             choices = host.run(
                 root,
                 {"action": "voices", "provider": "deepseek", "key": "fixture"},
             )
             self.assertEqual(choices["choices"][0]["Id"], "stella")
+
+    def test_unavailable_device_does_not_hide_settings(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(
+                host.voice_media, "list_audio_devices", side_effect=TimeoutError):
+            for action in ("load", "voice-read"):
+                result = host.run(root, {"action": action})
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["devices"], [])
+            folder = Path(root) / "data"
+            folder.mkdir(exist_ok=True)
+            (folder / "voice-send.json").write_text('{"Enabled":true}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "声卡超时"):
+                host.run(root, dict(
+                    action="voice-save", provider="deepseek", model="deepseek-tts", voice="stella",
+                    device="out", probability=30, timeout=5, groups=True, privateChats=True, hotkey="Ctrl+Alt",
+                ))
+
+    def test_phone_voice_fields_and_validation(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(
+                host.voice_media, "list_audio_devices", return_value=[{"id": "out", "name": "Output"}]), mock.patch.object(
+                host.voice_media, "load_key", return_value="fixture-secret"):
+            body = dict(action="voice-save", provider="deepseek", model="deepseek-tts", voice="stella",
+                        device="out", probability=30, timeout=5, groups=False, privateChats=True, hotkey="Ctrl+Alt")
+            self.assertTrue(host.run(root, body)["ok"])
+            host.run(root, dict(action="voice-toggle", enabled=True))
+            result = host.run(root, {"action": "voice-read"})
+            self.assertNotIn("fixture-secret", json.dumps(result))
+            self.assertEqual(result["devices"][0]["label"], "Output")
+            self.assertTrue(result["enabled"])
+            self.assertFalse(result["groups"])
+            self.assertEqual(result["timeout"], 5)
+            self.assertTrue(host.run(root, dict(body, action="voice-catalog"))["voices"])
+            with self.assertRaises(ValueError):
+                host.run(root, dict(body, timeout=91))
+            with self.assertRaises(ValueError):
+                host.run(root, dict(body, groups="false"))
+            self.assertFalse(host.run(root, dict(action="voice-toggle", enabled=False))["enabled"])
 
     def test_bridge_no_longer_launches_dotnet_launcher_for_voice(self):
         for rel in ("bridge/voice_reply.py", "bridge/cover_audio.py"):

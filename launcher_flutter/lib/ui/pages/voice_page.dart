@@ -90,8 +90,8 @@ class _VoicePageState extends State<VoicePage> {
     if (chance == null || !chance.isFinite || chance < 0 || chance > 100) {
       throw const FormatException('概率须为 0～100');
     }
-    if (timeout == null || !timeout.isFinite || timeout < 15 || timeout > 180) {
-      throw const FormatException('合成超时须为 15～180 秒');
+    if (timeout == null || !timeout.isFinite || timeout < 5 || timeout > 90) {
+      throw const FormatException('合成超时须为 5～90 秒');
     }
     return {
       ..._settings,
@@ -250,7 +250,7 @@ class _VoicePageState extends State<VoicePage> {
                 ]),
                 LauncherField(label: '微信录音快捷键', controller: _hotkey),
                 const SizedBox(height: 10),
-                LauncherField(label: '合成超时（秒）', controller: _timeout),
+                LauncherField(label: '合成超时（5～90 秒）', controller: _timeout),
               ])),
           const SizedBox(height: 12),
           LauncherCard(
@@ -301,6 +301,8 @@ class _VoicePageState extends State<VoicePage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                 const H2('声卡与测试'),
+                if (!_loading && _devices.isEmpty)
+                  const Small('未读到播放设备，请检查声卡并点「刷新声卡」。'),
                 const SizedBox(height: 8),
                 const Small('微信麦克风选 CABLE Output，播放端选 CABLE Input。录音时切换会话会中止。'),
                 const SizedBox(height: 10),
