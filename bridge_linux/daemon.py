@@ -16,6 +16,7 @@ from pathlib import Path
 from .atspi import AtspiBridgeError, AtspiWechat, is_filehelper_title
 from .catalog import CatalogError, ChatCatalog, contacts_from_workdir
 from .contracts import control_paths
+from .kernel_ipc import KernelEndpoint
 from .db import (
     Account,
     bridge_snapshot_keys,
@@ -222,6 +223,22 @@ def remove_outbox_item(outbox: dict, key: str) -> None:
     outbox.setdefault("items", {}).pop(str(key), None)
 
 
+_endpoint: KernelEndpoint | None = None
+
+
+def _ipc_json(method, path, data, headers, timeout):
+    try:
+        status, raw = _endpoint.request(method, path, data, headers, timeout)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"内核本地连接失败：{type(exc).__name__}") from exc
+    if not 200 <= status < 300:
+        raise KernelHttpError(status, path)
+    result = json.loads(raw)
+    if not isinstance(result, dict):
+        raise RuntimeError("内核返回非对象 JSON")
+    return result
+
+
 def _post(path: str, body: dict, token: str = "", base_url: str | None = None, timeout: float = 120):
     payload = dict(body)
     payload.setdefault("local", True)
@@ -232,6 +249,10 @@ def _post(path: str, body: dict, token: str = "", base_url: str | None = None, t
     }
     if token:
         headers["x-bot-token"] = token
+    if _endpoint:
+        return _ipc_json("POST", path, data, headers, timeout)
+    if os.environ.get("WHALE_DESKTOP_IPC") == "1":
+        raise RuntimeError("内核正处于本地 IPC 模式，但本地会话不可用")
     base = str(base_url or kernel_base_url()).rstrip("/")
     request = urllib.request.Request(base + path, data=data, headers=headers, method="POST")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -258,6 +279,10 @@ def _get(path: str, token: str = "", base_url: str | None = None, timeout: float
     headers = {"x-whale-bridge": "1"}
     if token:
         headers["x-bot-token"] = token
+    if _endpoint:
+        return _ipc_json("GET", path, None, headers, timeout)
+    if os.environ.get("WHALE_DESKTOP_IPC") == "1":
+        raise RuntimeError("内核正处于本地 IPC 模式，但本地会话不可用")
     base = str(base_url or kernel_base_url()).rstrip("/")
     request = urllib.request.Request(base + path, headers=headers, method="GET")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1189,6 +1214,10 @@ def supervised_login_pending() -> bool:
 
 
 def run() -> int:
+    global _endpoint
+    _endpoint = KernelEndpoint.consume(os.environ)
+    if os.environ.get("WHALE_DESKTOP_IPC") == "1" and _endpoint is None:
+        raise RuntimeError("内核正处于本地 IPC 模式，但未收到本地会话")
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     client = check_client_version()
