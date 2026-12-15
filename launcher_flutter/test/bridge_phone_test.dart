@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/platform/host_control.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
@@ -93,6 +95,10 @@ class _Platform extends LauncherPlatform {
   final children = <_Process>[];
   bool fail = false;
   @override
+  Future<LauncherProcessInfo> startKernel() async =>
+      throw StateError('unexpected kernel start');
+
+  @override
   Future<LauncherProcessInfo> startBridge() async {
     if (fail) throw StateError('模拟启动失败');
     final child = _Process();
@@ -125,6 +131,29 @@ void main() {
     c.snapshot = const LauncherRuntimeSnapshot(nodeUp: true, nodeReady: true);
   });
   tearDown(() => c.dispose());
+  test('start and stop leave an existing external kernel running', () async {
+    final api = LauncherApi(client: MockClient((request) async {
+      expect(request.method, 'GET');
+      expect(request.url.path, '/api/status');
+      return http.Response('{"ok":true,"bridge":{"online":true}}', 200);
+    }));
+    final app = LauncherAppController(platform: env, api: api);
+    addTearDown(app.dispose);
+
+    await app.refreshStatus();
+    expect(app.snapshot.externalNode, isTrue);
+    expect(app.snapshot.ownedNode, isFalse);
+
+    await app.startAll();
+    expect(app.statusText, contains('检测到外部内核'));
+    expect(env.children, isEmpty);
+
+    await app.stopAll();
+    expect(app.snapshot.nodeReady, isTrue);
+    expect(app.snapshot.externalNode, isTrue);
+    expect(app.snapshot.ownedNode, isFalse);
+    expect(app.statusText, contains('外部内核仍在运行'));
+  });
   testWidgets('exit 7 reconnects and repeated crashes stop', (tester) async {
     await c.restartBridge();
     for (final code in [7, -1, 7, 7]) {

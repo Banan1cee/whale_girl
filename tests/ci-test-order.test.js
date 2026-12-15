@@ -25,7 +25,7 @@ test('CI 在 Node 调用桥接回归之前安装 Python 测试依赖', () => {
   const preflight = ids.indexOf('python-dependencies');
   assert.ok(preflight >= 0 && preflight < ids.indexOf('node-tests') && preflight < ids.indexOf('python-tests'),
     '本地与 CI 都必须在两组回归前核验 Python 依赖');
-  const dependencyCommand = plan.tasks[preflight].commands.flat().join(' ');
+  const dependencyCommand = plan.tasks.find(task => task.id === 'python-dependencies').commands.flat().join(' ');
   for (const module of ['PIL', 'cryptography', 'requests']) {
     assert.match(dependencyCommand, new RegExp(`\\b${module}\\b`));
   }
@@ -36,17 +36,16 @@ test('CI 在 Node 调用桥接回归之前安装 Python 测试依赖', () => {
     'Python 实际执行 unittest discovery');
 });
 
-test('CI 并行执行 Flutter 与 legacy 回归但仍由原有必需检查汇总', () => {
+test('CI 并行执行 Node、Python 与 Flutter，并由原有必需检查汇总', () => {
   const workflow = fs.readFileSync(path.join(__dirname, '..', '.github/workflows/tests.yml'), 'utf8');
   assert.match(workflow, /fail-fast: false/);
-  assert.match(workflow, /suite: \[node, python, flutter, legacy\]/);
+  assert.match(workflow, /suite: \[node, python, flutter\]/);
+  assert.doesNotMatch(workflow, /setup-dotnet|matrix\.suite == 'legacy'/);
   const suites = {
     node: ['environment', 'actionlint', 'layers', 'release-check', 'privacy',
       'node-tests', 'doctor'],
     python: ['python-tests', 'bridge-selftests'],
     flutter: ['flutter-analyze', 'flutter-test', 'launcher-build'],
-    legacy: ['update-checks', 'voice-send', 'plugin-market', 'legacy-wasm-mapper',
-      'launcher-lifecycle', 'launcher-group-idle', 'launcher-diagnostics-page', 'config-path'],
   };
   const steps = workflow.split(/^      - name:/m);
   for (const [suite, tasks] of Object.entries(suites)) {

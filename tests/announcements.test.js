@@ -7,7 +7,6 @@
  * 就是直接可见的错：弹窗太多、链接跳出白名单、撤不掉的旧公告、旧版本误读新字段。
  * 这里两件事一起守：
  *   1. website/content/announcements.json 本身符合 JSON 规格（字段 / 枚举 / 长度 / 白名单）；
- *   2. launcher/AnnouncementFeed.cs 里的本地钳制与白名单还在（源码门禁，和仓库既有先例一致）。
  *
  * 只读文件、不联网：改坏 JSON 或删掉关键常量，测试立刻红。
  * 公告的完整端到端行为（弹窗时机、已读、铃铛）由启动器 C# 回归负责，这里只守静态契约。
@@ -22,14 +21,12 @@ const root = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 const FEED = 'website/content/announcements.json';
-const SOURCE = 'launcher/AnnouncementFeed.cs';
 
 const ACTIONS = ['none', 'open_url', 'check_update'];
 const LEVELS = ['info', 'warn', 'critical'];
 // 与 AnnouncementFeed.AllowedUrlHosts 一致：公告里唯一有副作用的动作是打开链接。
 const URL_HOSTS = ['github.com', 'raw.githubusercontent.com', 'wgirl.zyyc.cc', 'afdian.com'];
 // 拉取源的主机名（GitHub 直连 / 镜像 / CDN / 自家官网 / 发布页资产）。
-const SOURCE_HOSTS = ['raw.githubusercontent.com', 'gh-proxy.com', 'cdn.jsdelivr.net', 'wgirl.zyyc.cc', 'github.com'];
 
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION_RE = /^[vV]?\d+(?:\.\d+){1,3}$/;
@@ -251,35 +248,4 @@ test('validateFeed 本身有效：合法示例通过，越界/越权示例被拒
     assert.ok(errors.some((message) => expected.test(message)),
       `「${label}」的报错文不对题：${errors.join('；')}`);
   }
-});
-
-test('AnnouncementFeed.cs：本地钳制 20、动作枚举、允许域名、四个拉取源都还在', () => {
-  const file = path.join(root, SOURCE);
-  assert.ok(fs.existsSync(file), `${SOURCE} 不存在：公告功能源码必须和测试一起提交`);
-  const source = read(SOURCE);
-
-  // 远端写的条数和延迟不能突破本地上限；这是「公告永不烦人」的底线。
-  assert.match(source, /MaxPopupsLimit\s*=\s*20/, '缺少本地钳制上限 MaxPopupsLimit = 20');
-  assert.match(source, /MaxDelayMs\s*=\s*10000/, '缺少延迟本地上限 MaxDelayMs = 10000');
-  assert.match(source, /Clamp\([\s\S]{0,180}MaxPopupsLimit\)/s, '远端弹窗条数没有经过本地钳制');
-  assert.match(source, /MaxReadEntries\s*=\s*500/, '已读 id 没有 500 条上限');
-
-  for (const action of ACTIONS) {
-    assert.ok(source.includes(`"${action}"`), `AnnouncementFeed.cs 缺少动作 ${action}`);
-  }
-  for (const host of URL_HOSTS) {
-    assert.ok(source.includes(host), `AnnouncementFeed.cs 缺少允许打开的域名 ${host}`);
-  }
-  for (const host of SOURCE_HOSTS) {
-    assert.ok(source.includes(host), `AnnouncementFeed.cs 缺少公告源 ${host}`);
-  }
-
-  // 排序规则与状态文件：priority 降序、published_at 降序；状态文件落在 LocalAppData。
-  assert.ok(source.includes('OrderByDescending'), '公告没有排序（按 priority / published_at 倒序）');
-  assert.ok(source.includes('Priority'));
-  assert.ok(source.includes('PublishedAt'));
-  assert.ok(source.includes('announcements-state.json'), '状态文件名变了');
-  assert.ok(source.includes('WhaleGirl'), '状态目录不是 %LocalAppData%\\WhaleGirl');
-  assert.ok(source.includes('"kill"'), '没有解析 kill 撤下开关');
-  assert.ok(source.includes('manifest_version'), '没有解析 manifest_version 做多源仲裁');
 });

@@ -15,6 +15,8 @@ import 'plugin_market_category.dart';
 import 'plugin_settings_validation.dart';
 import 'official_plugin_records.dart';
 
+part 'legacy_plugin_upgrade.dart';
+
 const String pluginCatalogUrl =
     'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/index-v5.json';
 
@@ -549,6 +551,9 @@ class PluginMarketService {
 
   String get pluginsRoot => _pluginsRoot ?? preferredPluginsRoot;
   String get _catalogCachePath => p.join(pluginsRoot, 'market-index-v5.json');
+
+  Future<List<LegacyInstalledPlugin>> listLegacyInstalled() =>
+      _listLegacyInstalled();
 
   static const favoritesUrl =
       'https://whalegirl-market-favorites.chrisgao0312.workers.dev/api/favorites';
@@ -1146,6 +1151,7 @@ class PluginMarketService {
     await _ensurePluginsRoot();
     final manifest = bundle.manifest;
     final zipFile = File(_zipPath(manifest.id));
+    _checkLegacyReplacement(manifest.id);
     if (await zipFile.exists() && !replaceExisting) {
       throw const PluginMarketException('该插件 ID 已安装，请先卸载或选择更新。');
     }
@@ -1252,6 +1258,7 @@ class PluginMarketService {
 
   Future<List<InstalledPlugin>> listInstalled() async {
     await _ensurePluginsRoot();
+    _recoverLegacyUpgrades();
     final result = <InstalledPlugin>[];
     final roots = <String>{pluginsRoot, preferredPluginsRoot};
     for (final root in roots) {
