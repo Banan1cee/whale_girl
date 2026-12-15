@@ -18,6 +18,7 @@ on:
       - '.github/workflows/linux.yml'
   push:
     branches: [main]
+    tags: ['linux-v*', 'docker-v*']
     paths:
       - 'bridge_linux/**'
       - 'linux/**'
@@ -27,6 +28,12 @@ on:
       - '.dockerignore'
       - '.github/workflows/linux.yml'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 手动构建候选包
+        type: choice
+        default: tests
+        options: [tests, linux, docker, all]
 
 permissions:
   contents: read
@@ -39,7 +46,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24.24.0'
       - name: Install Linux test dependencies
         run: |
           sudo apt-get update
@@ -56,6 +63,7 @@ jobs:
           node tests/linux-web-console.test.js
           node tests/linux-certification.test.js
           node tests/linux-deployment.test.js
+          node tests/platform-bundles.test.js
           node tests/linux-plugin-manager.test.js
       - name: Bridge policy
         run: /usr/bin/python3 -B -c "from pathlib import Path; from bridge_linux.policy import assert_safe; assert_safe(Path('bridge_linux'))"
@@ -102,7 +110,7 @@ jobs:
           flutter test
 
   certification:
-    if: startsWith(github.ref, 'refs/tags/linux-v')
+    if: startsWith(github.ref, 'refs/tags/linux-v') || (github.ref_type == 'branch' && (inputs.platform == 'linux' || inputs.platform == 'all'))
     needs: [static-and-unit, flutter-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -112,14 +120,21 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24.24.0'
       - name: Require certified evidence
         env:
-          WHALE_WECHAT_BINARY: /usr/bin/wechat
-        run: node linux/scripts/check-bridge-certification.js --package "${WHALE_WECHAT_PACKAGE:?set the certified WeChat deb path}"
+          WHALE_WECHAT_BINARY: /opt/wechat/wechat
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then node scripts/platform-version.js linux --tag "$GITHUB_REF_NAME"; fi
+          args=$(docker compose config --format json | jq -r '.services["whale-girl"].build.args')
+          deb="$RUNNER_TEMP/wechat.deb"
+          curl -fsSL --retry 3 "$(jq -er .WECHAT_DEB_URL <<< "$args")" -o "$deb"
+          echo "$(jq -er .WECHAT_DEB_SHA256 <<< "$args")  $deb" | sha256sum -c -
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/wechat"
+          WHALE_WECHAT_BINARY="$RUNNER_TEMP/wechat$WHALE_WECHAT_BINARY" node linux/scripts/check-bridge-certification.js --package "$deb"
 
   package-server:
-    if: startsWith(github.ref, 'refs/tags/linux-v')
+    if: startsWith(github.ref, 'refs/tags/linux-v') || (github.ref_type == 'branch' && (inputs.platform == 'linux' || inputs.platform == 'all'))
     needs: certification
     runs-on: ubuntu-24.04
     permissions:
@@ -130,16 +145,66 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - name: Build server archive
-        run: installer/linux/build-server-package.sh
-      - name: Attest server archive
+          node-version: '24.24.0'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build Linux archives
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then node scripts/platform-version.js linux --tag "$GITHUB_REF_NAME"; fi
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+          version=$(node -p "require('./scripts/platform-version').resolvePlatform('linux').version")
+          (cd launcher_flutter && flutter build linux --release --build-name="$version")
+          bash installer/linux/build-server-package.sh
+          bash installer/linux/build-desktop-package.sh
+      - name: Verify Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp 'repos/whalegirl12/whale_girl/releases?per_page=100' > history.json || echo '[]' > history.json
+          node scripts/package-report.js linux artifacts/linux history.json
+          cd artifacts/linux
+          sha256sum -c SHA256SUMS.txt
+          for file in *.tar.gz; do tar tzf "$file" >/dev/null; done
+      - name: Attest Linux archives
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: artifacts/linux/whale-linux-server-*.tar.gz
+          subject-path: artifacts/linux/whale-linux-*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: whale-linux-server
+          name: whale-linux
+          compression-level: 0
           path: |
-            artifacts/linux/whale-linux-server-*.tar.gz
-            artifacts/linux/whale-linux-server-*.sha256
+            artifacts/linux/SHA256SUMS.txt
+            artifacts/linux/packages.json
+            artifacts/linux/whale-linux-*.tar.gz
+            artifacts/linux/whale-linux-*.sha256
+
+  docker-bundle:
+    if: startsWith(github.ref, 'refs/tags/docker-v') || (github.ref_type == 'branch' && (inputs.platform == 'docker' || inputs.platform == 'all'))
+    needs: static-and-unit
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Verify both images and create online bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_IMAGES: ${{ github.event_name == 'push' && github.repository == 'whalegirl12/whale_girl' && startsWith(github.ref, 'refs/tags/docker-v') }}
+        run: bash installer/linux/docker/build-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whale-docker
+          compression-level: 0
+          path: |
+            artifacts/docker/whale-docker-*.tar.gz
+            artifacts/docker/SHA256SUMS.txt
+            artifacts/docker/docker-images.json
+            artifacts/docker/packages.json

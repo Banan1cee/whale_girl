@@ -15,9 +15,20 @@ DATA_HOME=${WHALE_DATA_HOME:-/var/lib/whale-girl}
 
 apt-get update
 apt-get install -y --no-install-recommends \
-  nodejs python3 python3-cryptography python3-gi python3-numpy python3-opencv gir1.2-atspi-2.0 \
+  python3 python3-cryptography python3-gi python3-numpy python3-opencv gir1.2-atspi-2.0 \
   at-spi2-core gir1.2-gtk-3.0 libatk1.0-0t64 libatk-bridge2.0-0t64 libxdamage1 \
   dbus-x11 xvfb openbox x11-utils xdotool xclip ffmpeg pulseaudio fonts-noto-cjk
+
+NODE=node
+if [ -x "$SOURCE_ROOT/runtime/node" ]; then
+  NODE="$SOURCE_ROOT/runtime/node"
+elif [ -x "$INSTALL_ROOT/runtime/node" ]; then
+  NODE="$INSTALL_ROOT/runtime/node"
+fi
+if ! "$NODE" -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
+  echo 'Install Node.js >=22 or use the full archive.' >&2
+  exit 1
+fi
 
 if ! getent group "$SERVICE_GROUP" >/dev/null 2>&1; then
   groupadd --system "$SERVICE_GROUP"
