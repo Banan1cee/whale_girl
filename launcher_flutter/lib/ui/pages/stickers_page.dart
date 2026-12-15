@@ -895,6 +895,13 @@ class _StickersPageState extends State<StickersPage> {
     if (!c.api.endpointVerified) {
       return const Icon(Icons.broken_image_outlined, size: 34);
     }
+    if (c.api.usesDesktopIpc || c.api.localIpcResolver != null) {
+      return _StickerImage(
+        api: c.api,
+        emotion: emotion,
+        name: name,
+      );
+    }
     final uri = c.api.endpointUri(
       '/api/stickers/image',
       <String, String>{'emotion': emotion, 'name': name},
@@ -1812,4 +1819,81 @@ class _SourceBadge extends StatelessWidget {
         ),
         child: Small(label, color: color, maxLines: 1),
       );
+}
+
+class _StickerImage extends StatefulWidget {
+  const _StickerImage({
+    required this.api,
+    required this.emotion,
+    required this.name,
+  });
+
+  final LauncherApi api;
+  final String emotion;
+  final String name;
+
+  @override
+  State<_StickerImage> createState() => _StickerImageState();
+}
+
+class _StickerImageState extends State<_StickerImage> {
+  Future<Uint8List>? _future;
+  String _identity = '';
+
+  String get _nextIdentity => '${widget.emotion}\u0000${widget.name}';
+
+  void _ensureFuture() {
+    if (!widget.api.endpointVerified) {
+      _future = null;
+      _identity = '';
+      return;
+    }
+    final identity = _nextIdentity;
+    if (_future != null && _identity == identity) return;
+    _identity = identity;
+    _future = widget.api.getBytes(
+      '/api/stickers/image',
+      queryParameters: <String, String>{
+        'emotion': widget.emotion,
+        'name': widget.name,
+      },
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _StickerImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.api != widget.api) {
+      _future = null;
+      _identity = '';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _ensureFuture();
+    final future = _future;
+    if (future == null) {
+      return const Icon(Icons.broken_image_outlined, size: 34);
+    }
+    return FutureBuilder<Uint8List>(
+      future: future,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (snapshot.hasError) {
+          return const Icon(Icons.broken_image_outlined, size: 34);
+        }
+        if (bytes == null) {
+          return const SizedBox(width: 34, height: 34);
+        }
+        return Image.memory(
+          bytes,
+          fit: BoxFit.contain,
+          cacheWidth: 280,
+          errorBuilder: (context, error, stackTrace) =>
+              const Icon(Icons.broken_image_outlined, size: 34),
+        );
+      },
+    );
+  }
 }

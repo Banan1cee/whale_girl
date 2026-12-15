@@ -32,9 +32,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   LauncherAppController get c => widget.controller;
 
   String get _kernelDetail {
-    final port = c.api.discoveredPort ?? c.snapshot.port;
     final pid = c.snapshot.kernelPid;
-    return pid > 0 ? '端口 $port · PID $pid' : '端口 $port';
+    final localIpc = c.api.usesDesktopIpc || c.api.localIpcResolver != null;
+    final connection =
+        localIpc ? '本地连接' : '端口 ${c.api.discoveredPort ?? c.snapshot.port}';
+    return pid > 0 ? '$connection · PID $pid' : connection;
   }
 
   @override

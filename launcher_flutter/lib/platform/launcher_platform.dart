@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'desktop_endpoint.dart';
 import 'host_control.dart';
 import 'linux_runtime_client.dart';
 import 'voice_host.dart';
@@ -13,18 +14,21 @@ class LauncherProcessInfo {
     required this.process,
     required this.label,
     this.remote = false,
+    this.desktopEndpoint,
   }) {
     process?.exitCode.then((value) => exitCode = value);
   }
 
   LauncherProcessInfo.remote({required this.label})
       : process = null,
-        remote = true;
+        remote = true,
+        desktopEndpoint = null;
 
   final Process? process;
   final String label;
   final List<String> logLines = <String>[];
   final bool remote;
+  final DesktopEndpoint? desktopEndpoint;
   bool stopping = false;
   int? exitCode;
 }
@@ -36,7 +40,11 @@ class LauncherPlatform {
   final String rootDirectory;
   final Map<String, String> environment;
   late final HostControl hostControl = HostControl(rootDirectory);
-  late final LinuxRuntimeClient linuxRuntime = LinuxRuntimeClient();
+  late final LinuxRuntimeClient linuxRuntime =
+      LinuxRuntimeClient(environment: environment);
+  DesktopEndpoint? _desktopEndpoint;
+
+  DesktopEndpoint? get desktopEndpoint => _desktopEndpoint;
 
   late final VoiceHost voiceHost = VoiceHost(rootDirectory);
   Future<void> restartWechat(int pid) =>
@@ -87,6 +95,83 @@ class LauncherPlatform {
       p.normalize(p.absolute(p.join(rootDirectory, 'server.js')));
 
   bool get kernelAvailable => File(_kernelScript).existsSync();
+
+  File get _runtimeConfigFile {
+    final configHome = environment['WHALE_CONFIG_HOME']?.trim() ?? '';
+    if (configHome.isNotEmpty) return File(p.join(configHome, 'config.json'));
+    final dataHome = environment['WHALE_DATA_HOME']?.trim() ?? '';
+    if (dataHome.isNotEmpty) {
+      final xdgConfig = environment['XDG_CONFIG_HOME']?.trim() ?? '';
+      final home = environment['HOME']?.trim() ??
+          environment['USERPROFILE']?.trim() ??
+          '';
+      final configRoot = xdgConfig.isNotEmpty
+          ? xdgConfig
+          : (home.isNotEmpty ? p.join(home, '.config') : '');
+      if (configRoot.isNotEmpty) {
+        return File(p.join(configRoot, 'whale-girl', 'config.json'));
+      }
+    }
+    return File(p.join(rootDirectory, 'data', 'config.json'));
+  }
+
+  bool get _allowRemote {
+    final candidates = <File>[
+      _runtimeConfigFile,
+      File(p.join(rootDirectory, 'config.json')),
+    ];
+    for (final file in candidates) {
+      if (!file.existsSync()) continue;
+      try {
+        var raw = file.readAsStringSync();
+        if (raw.startsWith('\uFEFF')) raw = raw.substring(1);
+        if (raw.trim().isEmpty) return false;
+        final value = jsonDecode(raw);
+        if (value is! Map) return false;
+        final server = value['server'];
+        return server is Map && server['allowRemote'] == true;
+      } catch (_) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  // macOS 没有外部内核发现协议，启动前和退出后都必须保持离线。
+  // 启动器和内核在本次启动器会话内使用同一选择。
+  late final bool _macIpc = isMacOS &&
+      environment['WHALE_DESKTOP_IPC'] == '1' &&
+      !_requiresHttp;
+
+  Future<({String path, String key, int pid})?> Function()? get ipcResolver {
+    if (linuxRuntimeManaged && environment['WHALE_DESKTOP_IPC'] == '1') {
+      return linuxRuntime.kernelEndpoint;
+    }
+    if (!_macIpc) return null;
+    return () async {
+      final current = _desktopEndpoint;
+      if (current == null) return null;
+      return (path: current.path, key: current.key, pid: current.pid);
+    };
+  }
+
+  bool get _requiresHttp =>
+      environment['WHALE_DESKTOP_HTTP'] == '1' ||
+      (environment['WHALE_BOT_URL']?.isNotEmpty ?? false) ||
+      _allowRemote;
+
+  bool get _shouldUseDesktopIpc {
+    if (isWindows) return !_requiresHttp;
+    return _macIpc;
+  }
+
+  Future<void> clearDesktopEndpoint([DesktopEndpoint? endpoint]) async {
+    final current = _desktopEndpoint;
+    if (current == null) return;
+    if (endpoint != null && !identical(current, endpoint)) return;
+    _desktopEndpoint = null;
+    await current.dispose();
+  }
 
   Future<void> _localTail = Future<void>.value();
   Map<String, dynamic>? _localSnapshot;
@@ -194,18 +279,44 @@ class LauncherPlatform {
     if (!kernelAvailable) {
       throw StateError('安装目录缺少 server.js，请使用完整启动器目录。');
     }
-    final process = await spawnProcess(
-      nodeRuntime,
-      <String>[
-        _kernelScript,
-        '--no-browser',
-        if (isWindows) '--desktop-port-fallback',
-      ],
-      workingDirectory: p.absolute(rootDirectory),
-      environment: _managedProcessEnvironment(),
-      runInShell: false,
+    await clearDesktopEndpoint();
+    DesktopEndpoint? prepared;
+    late final Process process;
+    try {
+      if (_shouldUseDesktopIpc) {
+        prepared =
+            isMacOS ? await DesktopEndpoint.macos() : DesktopEndpoint.windows();
+      }
+      process = await spawnProcess(
+        nodeRuntime,
+        <String>[
+          _kernelScript,
+          '--no-browser',
+          if (prepared != null)
+            isMacOS
+                ? DesktopEndpoint.macosArgument
+                : DesktopEndpoint.windowsArgument
+          else if (isWindows)
+            '--desktop-port-fallback',
+        ],
+        workingDirectory: p.absolute(rootDirectory),
+        environment: <String, String>{
+          ..._managedProcessEnvironment(),
+          if (prepared != null) ...prepared.kernelEnvironment,
+        },
+        runInShell: false,
+      );
+    } catch (_) {
+      await prepared?.dispose();
+      rethrow;
+    }
+    final endpoint = prepared?.withPid(process.pid);
+    _desktopEndpoint = endpoint;
+    final info = LauncherProcessInfo(
+      process: process,
+      label: '内核',
+      desktopEndpoint: endpoint,
     );
-    final info = LauncherProcessInfo(process: process, label: '内核');
     _pipe(process.stdout, info, 'I');
     _pipe(process.stderr, info, 'E');
     return info;
@@ -265,11 +376,13 @@ class LauncherPlatform {
       throw StateError(
           '安装目录缺少 ${isWindows ? 'bridge' : 'bridge_linux'}，桥接无法启动。');
     }
+    final endpoint = _desktopEndpoint;
     final process = await spawnProcess(
       bridgeRuntime,
       <String>['-u', bridgeEntry],
       environment: <String, String>{
         ..._managedProcessEnvironment(),
+        if (endpoint != null) ...endpoint.clientEnvironment,
         'PYTHONIOENCODING': 'utf-8',
         'PYTHONUTF8': '1',
       },

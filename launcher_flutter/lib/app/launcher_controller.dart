@@ -12,8 +12,10 @@ import '../data/config/launcher_ui_config.dart';
 import '../data/plugins/plugin_market_service.dart';
 import '../data/theme/launcher_executable_theme.dart';
 import '../data/theme/launcher_theme_package.dart';
+import '../platform/desktop_endpoint.dart';
 import '../platform/launcher_platform.dart';
 import '../platform/phone_control.dart';
+import '../platform/phone_kernel_request.dart';
 
 part 'phone_features.dart';
 
@@ -53,6 +55,7 @@ class LauncherAppController extends ChangeNotifier {
               baseUrl: platform.kernelBaseUrl,
               windowsDataDirectory:
                   platform.isWindows ? platform.dataDirectory : null,
+              localIpcResolver: platform.ipcResolver,
               localRead: (path) => platform.localConfiguration(path),
               localWrite: (path, body) =>
                   platform.localConfiguration(path, body),
@@ -223,6 +226,9 @@ class LauncherAppController extends ChangeNotifier {
 
   Future<Map<String, dynamic>> handlePhoneAction(
       String action, Map<String, dynamic> payload) async {
+    if (action == 'kernel-request') {
+      return handlePhoneKernelRequest(api, payload);
+    }
     final host = platform.hostControl;
     if (action.startsWith('host-')) {
       if (action == 'host-state') {
@@ -429,6 +435,25 @@ class LauncherAppController extends ChangeNotifier {
     return true;
   }
 
+  void _adoptDesktopIpc(DesktopEndpoint? endpoint) {
+    if (endpoint == null) {
+      if (api.usesDesktopIpc) api.clearDesktopIpc();
+      return;
+    }
+    api.useDesktopIpc(
+      path: endpoint.path,
+      key: endpoint.key,
+      pid: endpoint.pid,
+    );
+  }
+
+  Future<void> _releaseDesktopIpc(LauncherProcessInfo? child) async {
+    if (child != null && _kernel != null && !identical(_kernel, child)) return;
+    _adoptDesktopIpc(null);
+    final endpoint = child?.desktopEndpoint ?? platform.desktopEndpoint;
+    await platform.clearDesktopEndpoint(endpoint);
+  }
+
   LauncherProcessInfo? _bridgeKernel;
   Timer? _recoverTimer;
   int _bridgeGeneration = 0;
@@ -529,6 +554,7 @@ class LauncherAppController extends ChangeNotifier {
           !identical(_kernel, child)) {
         return;
       }
+      await _releaseDesktopIpc(child);
       // 桥接启动后会保留原内核地址。旧内核退出时不能继续向这个端口发消息。
       if (identical(_bridgeKernel, child)) {
         _cancelRecovery();
@@ -663,7 +689,12 @@ class LauncherAppController extends ChangeNotifier {
         return;
       }
 
-      if (_kernel != null && !kernelOwned) _kernel = null;
+      if (_kernel != null && !kernelOwned) {
+        final exited = _kernel;
+        _kernel = null;
+        await _releaseDesktopIpc(exited);
+      }
+      if (_kernel == null) _adoptDesktopIpc(null);
       await refreshStatus();
 
       _KernelWaitOutcome? outcome;
@@ -693,6 +724,7 @@ class LauncherAppController extends ChangeNotifier {
         }
         spawned = true;
         _kernel = child;
+        _adoptDesktopIpc(child.desktopEndpoint ?? platform.desktopEndpoint);
         _watchKernelExit(child);
         outcome = await _waitForKernelReady(requireOwned: true);
       }
@@ -709,11 +741,23 @@ class LauncherAppController extends ChangeNotifier {
         return;
       }
       if (outcome == _KernelWaitOutcome.exited) {
-        final code = _kernel?.exitCode;
+        final exited = _kernel;
+        if (exited != null && !kernelOwned) {
+          _kernel = null;
+          await _releaseDesktopIpc(exited);
+        }
+        final code = exited?.exitCode ?? _kernel?.exitCode;
         statusText = code == null ? '内核启动失败：进程提前退出' : '内核启动失败：进程已退出（退出码 $code）';
         return;
       }
       if (outcome == _KernelWaitOutcome.external) {
+        if (_kernel != null && !kernelOwned) {
+          final exited = _kernel;
+          _kernel = null;
+          await _releaseDesktopIpc(exited);
+        } else if (_kernel == null) {
+          _adoptDesktopIpc(null);
+        }
         await refreshStatus();
         if (!snapshot.externalNode) {
           statusText = '内核启动失败：未确认内核归属';
@@ -781,6 +825,7 @@ class LauncherAppController extends ChangeNotifier {
           }
         }
         _kernel = null;
+        await _releaseDesktopIpc(null);
         stoppedNormally = true;
         statusText = snapshot.externalNode ? '外部内核仍在运行；启动器未将它终止' : '已停止';
       }
@@ -823,6 +868,7 @@ class LauncherAppController extends ChangeNotifier {
     final kernel = _kernel;
     _kernel = null;
     await _shutdownKernel(kernel);
+    await _releaseDesktopIpc(null);
   }
 
   Future<void> restartAll() async {
@@ -902,36 +948,44 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   Future<void> _shutdownKernel(LauncherProcessInfo? info) async {
-    if (info == null || info.exitCode != null) return;
+    if (info == null) return;
+    if (info.exitCode != null) {
+      await _releaseDesktopIpc(info);
+      return;
+    }
     final process = info.process;
     if (info.remote || process == null) return;
     info.stopping = true;
     try {
-      process.stdin.writeln('shutdown');
-      await process.stdin.flush().timeout(const Duration(seconds: 1));
-    } catch (_) {}
-    try {
-      await process.exitCode.timeout(_kernelShutdownTimeout);
-      await _closeProcessStdin(process);
-      return;
-    } on TimeoutException {
-      // 正常退出超时后再关闭管道，给内核一次收尾机会。
-    } catch (_) {}
+      try {
+        process.stdin.writeln('shutdown');
+        await process.stdin.flush().timeout(const Duration(seconds: 1));
+      } catch (_) {}
+      try {
+        await process.exitCode.timeout(_kernelShutdownTimeout);
+        await _closeProcessStdin(process);
+        return;
+      } on TimeoutException {
+        // 正常退出超时后再关闭管道，给内核一次收尾机会。
+      } catch (_) {}
 
-    await _closeProcessStdin(process);
-    try {
-      await process.exitCode.timeout(_kernelShutdownGrace);
-      return;
-    } catch (_) {}
-    try {
-      process.kill(ProcessSignal.sigterm);
-      await process.exitCode.timeout(const Duration(seconds: 2));
-      return;
-    } catch (_) {}
-    try {
-      process.kill(ProcessSignal.sigkill);
-      await process.exitCode.timeout(const Duration(seconds: 1));
-    } catch (_) {}
+      await _closeProcessStdin(process);
+      try {
+        await process.exitCode.timeout(_kernelShutdownGrace);
+        return;
+      } catch (_) {}
+      try {
+        process.kill(ProcessSignal.sigterm);
+        await process.exitCode.timeout(const Duration(seconds: 2));
+        return;
+      } catch (_) {}
+      try {
+        process.kill(ProcessSignal.sigkill);
+        await process.exitCode.timeout(const Duration(seconds: 1));
+      } catch (_) {}
+    } finally {
+      await _releaseDesktopIpc(info);
+    }
   }
 
   Future<void> _closeProcessStdin(Process process) async {
@@ -1074,7 +1128,9 @@ class LauncherAppController extends ChangeNotifier {
     _pollTimer?.cancel();
     _logTimer?.cancel();
     unawaited(_phoneControl?.dispose() ?? Future<void>.value());
+    api.clearDesktopIpc();
     api.close();
+    unawaited(platform.clearDesktopEndpoint(_kernel?.desktopEndpoint));
     pluginMarket.close();
     super.dispose();
   }

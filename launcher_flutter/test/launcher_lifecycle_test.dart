@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:whale_launcher/app/launcher_controller.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
+import 'package:whale_launcher/platform/desktop_endpoint.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 
 class _FakeStdin implements IOSink {
@@ -107,6 +109,8 @@ class _FakeProcess implements Process {
     if (!_exit.isCompleted) _exit.complete(code);
   }
 
+  bool get exited => _exit.isCompleted;
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -115,12 +119,15 @@ class _LifecyclePlatform extends LauncherPlatform {
   _LifecyclePlatform({
     required this.createKernel,
     this.createBridge,
+    this.desktopIpc = false,
   }) : super(Directory.systemTemp.path);
 
   final _FakeProcess Function(int index) createKernel;
   final _FakeProcess Function(int index)? createBridge;
+  final bool desktopIpc;
   final List<_FakeProcess> kernels = <_FakeProcess>[];
   final List<_FakeProcess> bridges = <_FakeProcess>[];
+  final List<DesktopEndpoint> endpoints = <DesktopEndpoint>[];
 
   @override
   bool get isWindows => true;
@@ -135,7 +142,14 @@ class _LifecyclePlatform extends LauncherPlatform {
   Future<LauncherProcessInfo> startKernel() async {
     final process = createKernel(kernels.length);
     kernels.add(process);
-    return LauncherProcessInfo(process: process, label: 'kernel');
+    final endpoint =
+        desktopIpc ? DesktopEndpoint.windows(pid: process.pidValue) : null;
+    if (endpoint != null) endpoints.add(endpoint);
+    return LauncherProcessInfo(
+      process: process,
+      label: 'kernel',
+      desktopEndpoint: endpoint,
+    );
   }
 
   @override
@@ -145,6 +159,14 @@ class _LifecyclePlatform extends LauncherPlatform {
     final process = factory(bridges.length);
     bridges.add(process);
     return LauncherProcessInfo(process: process, label: 'bridge');
+  }
+
+  @override
+  Future<void> clearDesktopEndpoint([DesktopEndpoint? endpoint]) async {
+    endpoints.removeWhere(
+      (item) => endpoint == null || identical(item, endpoint),
+    );
+    await super.clearDesktopEndpoint(endpoint);
   }
 }
 
@@ -177,15 +199,25 @@ class _Launch {
 }
 
 class _CapturePlatform extends LauncherPlatform {
-  _CapturePlatform(super.rootDirectory, {super.environment});
+  _CapturePlatform(
+    super.rootDirectory, {
+    super.environment,
+    this.windows = true,
+    this.macos = false,
+  });
 
   final List<_Launch> launches = <_Launch>[];
+  final bool windows;
+  final bool macos;
 
   @override
-  bool get isWindows => true;
+  bool get isWindows => windows;
 
   @override
   bool get isLinux => false;
+
+  @override
+  bool get isMacOS => macos;
 
   @override
   Future<Process> spawnProcess(
@@ -202,8 +234,54 @@ class _CapturePlatform extends LauncherPlatform {
           environment == null ? null : Map<String, String>.from(environment),
       workingDirectory: workingDirectory,
     ));
-    return _FakeProcess(label: 'spawn-${launches.length}');
+    return _FakeProcess(
+      label: 'spawn-${launches.length}',
+      pidValue: 42000 + launches.length - 1,
+    );
   }
+}
+
+Future<Directory> _createLifecycleRoot() async {
+  final root = await Directory.systemTemp.createTemp('wg-lifecycle-ipc-');
+  addTearDown(() async {
+    if (await root.exists()) await root.delete(recursive: true);
+  });
+  await File(p.join(root.path, 'server.js')).writeAsString('');
+  await Directory(p.join(root.path, 'bridge')).create(recursive: true);
+  await File(p.join(root.path, 'bridge', '__main__.py')).writeAsString('');
+  await Directory(p.join(root.path, 'bridge_linux')).create(recursive: true);
+  await File(p.join(root.path, 'bridge_linux', '__main__.py'))
+      .writeAsString('');
+  return root;
+}
+
+Future<void> _settle(WidgetTester tester, Future<void> future) async {
+  var done = false;
+  Object? error;
+  StackTrace? stackTrace;
+  unawaited(future.then(
+    (_) => done = true,
+    onError: (Object value, StackTrace trace) {
+      error = value;
+      stackTrace = trace;
+      done = true;
+    },
+  ));
+  for (var index = 0; index < 100 && !done; index++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  if (error != null) {
+    Error.throwWithStackTrace(error!, stackTrace!);
+  }
+  if (!done) throw StateError('lifecycle operation did not settle');
+  await future;
+}
+
+void _expectDesktopEnvironmentAbsent(Map<String, String>? environment) {
+  expect(environment, isNotNull);
+  expect(environment!.containsKey(DesktopEndpoint.pipeEnvironment), isFalse);
+  expect(environment.containsKey(DesktopEndpoint.keyEnvironment), isFalse);
+  expect(environment.containsKey(DesktopEndpoint.pidEnvironment), isFalse);
 }
 
 void main() {
@@ -484,18 +562,18 @@ void main() {
     expect(platform.kernels, isEmpty);
   });
 
-  test('windows launches use lifecycle env, absolute scripts, and data dir',
+  test(
+      'windows launches use desktop pipes, lifecycle env, absolute scripts, and data dir',
       () async {
-    final root = await Directory.systemTemp.createTemp('wg-lifecycle-env-');
-    addTearDown(() => root.delete(recursive: true));
-    await File(p.join(root.path, 'server.js')).writeAsString('');
-    await Directory(p.join(root.path, 'bridge')).create(recursive: true);
-    await File(p.join(root.path, 'bridge', '__main__.py')).writeAsString('');
+    final root = await _createLifecycleRoot();
 
     final customData = p.join(root.path, 'isolated-data');
     final platform = _CapturePlatform(
       root.path,
-      environment: <String, String>{'WHALE_DATA_HOME': customData},
+      environment: <String, String>{
+        'WHALE_DATA_HOME': customData,
+        'WHALE_CONFIG_HOME': p.join(root.path, 'isolated-config'),
+      },
     );
     expect(platform.dataDirectory, customData);
     expect(
@@ -504,7 +582,16 @@ void main() {
       p.join(root.path, 'data'),
     );
 
-    await platform.startKernel();
+    final kernelInfo = await platform.startKernel();
+    final endpoint = platform.desktopEndpoint;
+    expect(endpoint, isNotNull);
+    expect(kernelInfo.desktopEndpoint, same(endpoint));
+    expect(
+      endpoint!.path,
+      matches(RegExp(r'^\\\\\.\\pipe\\whale-[0-9a-f]{32}$')),
+    );
+    expect(endpoint.key, matches(RegExp(r'^[0-9a-f]{64}$')));
+    expect(endpoint.pid, 42000);
     await platform.startBridge();
     expect(platform.launches, hasLength(2));
 
@@ -512,19 +599,34 @@ void main() {
     final kernelScript =
         p.normalize(p.absolute(p.join(root.path, 'server.js')));
     expect(kernel.arguments.first, kernelScript);
-    expect(kernel.arguments, contains('--desktop-port-fallback'));
+    expect(kernel.arguments, contains('--desktop-pipe'));
+    expect(kernel.arguments, isNot(contains('--desktop-ipc')));
+    expect(kernel.arguments, isNot(contains('--desktop-port-fallback')));
+    expect(kernel.arguments.join(' '), isNot(contains(endpoint.path)));
+    expect(kernel.arguments.join(' '), isNot(contains(endpoint.key)));
     expect(p.isAbsolute(kernel.arguments.first), isTrue);
     expect(kernel.workingDirectory, p.absolute(root.path));
     expect(kernel.environment?['WHALE_CONTROL_STDIN'], '1');
     expect(kernel.environment?['WHALE_PARENT_PID'], '$pid');
+    expect(kernel.environment?[DesktopEndpoint.pipeEnvironment], endpoint.path);
+    expect(kernel.environment?[DesktopEndpoint.keyEnvironment], endpoint.key);
+    expect(
+      kernel.environment?.containsKey(DesktopEndpoint.pidEnvironment),
+      isFalse,
+    );
 
     final bridge = platform.launches[1];
     final bridgeScript =
         p.normalize(p.absolute(p.join(root.path, 'bridge', '__main__.py')));
     expect(bridge.arguments[1], bridgeScript);
     expect(p.isAbsolute(bridge.arguments[1]), isTrue);
+    expect(bridge.arguments.join(' '), isNot(contains(endpoint.path)));
+    expect(bridge.arguments.join(' '), isNot(contains(endpoint.key)));
     expect(bridge.environment?['WHALE_CONTROL_STDIN'], '1');
     expect(bridge.environment?['WHALE_PARENT_PID'], '$pid');
+    expect(bridge.environment?[DesktopEndpoint.pipeEnvironment], endpoint.path);
+    expect(bridge.environment?[DesktopEndpoint.keyEnvironment], endpoint.key);
+    expect(bridge.environment?[DesktopEndpoint.pidEnvironment], '42000');
     expect(bridge.environment?['PYTHONIOENCODING'], 'utf-8');
     expect(bridge.environment?['PYTHONUTF8'], '1');
 
@@ -532,6 +634,199 @@ void main() {
     addTearDown(controller.dispose);
     expect(controller.api.windowsDataDirectory, customData);
     expect(controller.api.baseUrl, platform.kernelBaseUrl);
+    expect(controller.api.usesDesktopIpc, isFalse);
+  });
+
+  test('restarting a Windows kernel rotates the desktop pipe and key',
+      () async {
+    final root = await _createLifecycleRoot();
+    final platform = _CapturePlatform(
+      root.path,
+      environment: const <String, String>{},
+    );
+
+    final first = await platform.startKernel();
+    final firstEndpoint = first.desktopEndpoint!;
+    await platform.clearDesktopEndpoint(firstEndpoint);
+    expect(platform.desktopEndpoint, isNull);
+
+    final second = await platform.startKernel();
+    final secondEndpoint = second.desktopEndpoint!;
+    expect(secondEndpoint.path, isNot(firstEndpoint.path));
+    expect(secondEndpoint.key, isNot(firstEndpoint.key));
+    expect(platform.desktopEndpoint, same(secondEndpoint));
+    await platform.clearDesktopEndpoint(secondEndpoint);
+  });
+
+  test('explicit HTTP compatibility and external URL keep Windows on HTTP',
+      () async {
+    for (final environment in <Map<String, String>>[
+      const <String, String>{'WHALE_DESKTOP_HTTP': '1'},
+      const <String, String>{
+        'WHALE_BOT_URL': 'http://127.0.0.1:9999/webhook/wechat',
+      },
+    ]) {
+      final root = await _createLifecycleRoot();
+      final platform = _CapturePlatform(
+        root.path,
+        environment: environment,
+      );
+      await platform.startKernel();
+      await platform.startBridge();
+
+      expect(platform.desktopEndpoint, isNull);
+      final kernel = platform.launches[0];
+      expect(kernel.arguments, isNot(contains('--desktop-pipe')));
+      expect(kernel.arguments, isNot(contains('--desktop-ipc')));
+      expect(kernel.arguments, contains('--desktop-port-fallback'));
+      _expectDesktopEnvironmentAbsent(kernel.environment);
+      _expectDesktopEnvironmentAbsent(platform.launches[1].environment);
+    }
+  });
+
+  test('allowRemote keeps the Windows self-managed kernel on HTTP', () async {
+    final root = await _createLifecycleRoot();
+    await File(p.join(root.path, 'config.json')).writeAsString(
+      jsonEncode(<String, dynamic>{
+        'server': <String, dynamic>{'allowRemote': true},
+      }),
+    );
+    final platform = _CapturePlatform(
+      root.path,
+      environment: const <String, String>{},
+    );
+
+    await platform.startKernel();
+    await platform.startBridge();
+
+    expect(platform.desktopEndpoint, isNull);
+    final kernel = platform.launches[0];
+    expect(kernel.arguments, isNot(contains('--desktop-pipe')));
+    expect(kernel.arguments, contains('--desktop-port-fallback'));
+    _expectDesktopEnvironmentAbsent(kernel.environment);
+    _expectDesktopEnvironmentAbsent(platform.launches[1].environment);
+  });
+
+  test('non-Windows and default macOS keep HTTP without desktop env', () async {
+    for (final macos in <bool>[false, true]) {
+      final root = await _createLifecycleRoot();
+      final platform = _CapturePlatform(
+        root.path,
+        windows: false,
+        macos: macos,
+        environment: const <String, String>{},
+      );
+      await platform.startKernel();
+
+      expect(platform.desktopEndpoint, isNull);
+      final kernel = platform.launches[0];
+      expect(kernel.arguments, isNot(contains('--desktop-pipe')));
+      expect(kernel.arguments, isNot(contains('--desktop-ipc')));
+      expect(kernel.arguments, isNot(contains('--desktop-port-fallback')));
+      _expectDesktopEnvironmentAbsent(kernel.environment);
+      if (!macos) {
+        await platform.startBridge();
+        _expectDesktopEnvironmentAbsent(platform.launches[1].environment);
+      }
+    }
+  });
+
+  test('macOS explicit IPC creates a private socket and cleans it on exit',
+      () async {
+    final root = await _createLifecycleRoot();
+    final platform = _CapturePlatform(
+      root.path,
+      windows: false,
+      macos: true,
+      environment: const <String, String>{'WHALE_DESKTOP_IPC': '1'},
+    );
+
+    final kernelInfo = await platform.startKernel();
+    final endpoint = kernelInfo.desktopEndpoint!;
+    final privateDirectory = Directory(endpoint.privateDirectory!);
+    expect(platform.desktopEndpoint, same(endpoint));
+    expect(await privateDirectory.exists(), isTrue);
+    expect(await privateDirectory.resolveSymbolicLinks(),
+        endpoint.privateDirectory);
+    expect(endpoint.path, p.join(endpoint.privateDirectory!, 'kernel.sock'));
+    expect(
+      utf8.encode(endpoint.path).length,
+      lessThanOrEqualTo(DesktopEndpoint.maxUnixSocketBytes),
+    );
+
+    final kernel = platform.launches[0];
+    expect(kernel.arguments, contains('--desktop-ipc'));
+    expect(kernel.arguments, isNot(contains('--desktop-pipe')));
+    expect(kernel.arguments, isNot(contains('--desktop-port-fallback')));
+    expect(kernel.arguments.join(' '), isNot(contains(endpoint.path)));
+    expect(kernel.arguments.join(' '), isNot(contains(endpoint.key)));
+    expect(kernel.environment?[DesktopEndpoint.pipeEnvironment], endpoint.path);
+    expect(kernel.environment?[DesktopEndpoint.keyEnvironment], endpoint.key);
+    expect(
+      kernel.environment?.containsKey(DesktopEndpoint.pidEnvironment),
+      isFalse,
+    );
+
+    final clientEnvironment = endpoint.clientEnvironment;
+    expect(
+      clientEnvironment[DesktopEndpoint.pipeEnvironment],
+      endpoint.path,
+    );
+    expect(clientEnvironment[DesktopEndpoint.keyEnvironment], endpoint.key);
+    expect(clientEnvironment[DesktopEndpoint.pidEnvironment], '42000');
+
+    await platform.clearDesktopEndpoint(endpoint);
+    expect(platform.desktopEndpoint, isNull);
+    expect(await File(endpoint.path).exists(), isFalse);
+    expect(await privateDirectory.exists(), isFalse);
+  });
+
+  test('macOS IPC never probes HTTP before launch or after shutdown', () async {
+    final root = await _createLifecycleRoot();
+    final platform = _CapturePlatform(
+      root.path,
+      windows: false,
+      macos: true,
+      environment: const {'WHALE_DESKTOP_IPC': '1'},
+    );
+    final controller = LauncherAppController(platform: platform);
+    addTearDown(controller.dispose);
+    final resolve = controller.api.localIpcResolver;
+    expect(resolve, isNotNull);
+    expect(await resolve!(), isNull);
+    final info = await platform.startKernel();
+    final session = await resolve();
+    expect(session?.path, info.desktopEndpoint!.path);
+    expect(session?.pid, info.process!.pid);
+    await platform.clearDesktopEndpoint();
+    expect(await resolve(), isNull);
+  });
+
+  test('macOS cleanup preserves a non-empty private directory', () async {
+    final root = await _createLifecycleRoot();
+    final platform = _CapturePlatform(
+      root.path,
+      windows: false,
+      macos: true,
+      environment: const <String, String>{'WHALE_DESKTOP_IPC': '1'},
+    );
+    final kernelInfo = await platform.startKernel();
+    final endpoint = kernelInfo.desktopEndpoint!;
+    final privateDirectory = Directory(endpoint.privateDirectory!);
+    final marker = File(p.join(privateDirectory.path, 'other-file'));
+    addTearDown(() async {
+      if (await privateDirectory.exists()) {
+        await privateDirectory.delete(recursive: true);
+      }
+    });
+    await marker.writeAsString('keep');
+    await File(endpoint.path).writeAsString('stale socket');
+
+    await platform.clearDesktopEndpoint(endpoint);
+
+    expect(await File(endpoint.path).readAsString(), 'stale socket');
+    expect(await marker.exists(), isTrue);
+    expect(await privateDirectory.exists(), isTrue);
   });
 
   testWidgets('mismatched kernel pid is marked external rather than owned',
@@ -728,5 +1023,155 @@ void main() {
     await second;
     expect(platform.kernels, hasLength(1));
     expect(platform.bridges, hasLength(1));
+  });
+
+  testWidgets('owned kernel adopts desktop IPC and stop clears it',
+      (tester) async {
+    final kernel = _FakeProcess(
+      label: 'kernel',
+      pidValue: 42010,
+      exitOnShutdown: true,
+    );
+    final platform = _LifecyclePlatform(
+      createKernel: (_) => kernel,
+      createBridge: (index) => _FakeProcess(label: 'bridge$index'),
+      desktopIpc: true,
+    );
+    final api = _LifecycleApi(() async {
+      final alive = platform.kernels.isNotEmpty && !kernel.exited;
+      return LauncherRuntimeSnapshot(
+        nodeUp: alive,
+        nodeReady: alive,
+        bridgeOnline: alive,
+        kernelPid: alive ? kernel.pidValue : 0,
+      );
+    });
+    final controller = LauncherAppController(platform: platform, api: api);
+    addTearDown(controller.dispose);
+
+    await _settle(tester, controller.startAll());
+    expect(platform.endpoints, hasLength(1));
+    expect(controller.api.usesDesktopIpc, isTrue);
+
+    await _settle(tester, controller.stopAll());
+    expect(platform.endpoints, isEmpty);
+    expect(controller.api.usesDesktopIpc, isFalse);
+  });
+
+  testWidgets('restartAll rotates desktop IPC after stopping the old kernel',
+      (tester) async {
+    final platform = _LifecyclePlatform(
+      createKernel: (index) => _FakeProcess(
+        label: 'kernel$index',
+        pidValue: 42020 + index,
+        exitOnShutdown: true,
+      ),
+      createBridge: (index) => _FakeProcess(label: 'bridge$index'),
+      desktopIpc: true,
+    );
+    final api = _LifecycleApi(() async {
+      final kernel = platform.kernels.isEmpty ? null : platform.kernels.last;
+      final alive = kernel != null && !kernel.exited;
+      return LauncherRuntimeSnapshot(
+        nodeUp: alive,
+        nodeReady: alive,
+        bridgeOnline: alive,
+        kernelPid: alive ? kernel.pidValue : 0,
+      );
+    });
+    final controller = LauncherAppController(platform: platform, api: api);
+    addTearDown(controller.dispose);
+
+    await _settle(tester, controller.startAll());
+    final first = platform.endpoints.single;
+
+    await _settle(tester, controller.restartAll());
+
+    expect(platform.endpoints, hasLength(1));
+    final second = platform.endpoints.single;
+    expect(second.path, isNot(first.path));
+    expect(second.key, isNot(first.key));
+    expect(controller.api.usesDesktopIpc, isTrue);
+  });
+
+  testWidgets('unexpected kernel exit clears desktop IPC', (tester) async {
+    final kernel = _FakeProcess(label: 'kernel', pidValue: 42030);
+    final platform = _LifecyclePlatform(
+      createKernel: (_) => kernel,
+      createBridge: (index) => _FakeProcess(label: 'bridge$index'),
+      desktopIpc: true,
+    );
+    final api = _LifecycleApi(() async {
+      final alive = platform.kernels.isNotEmpty && !kernel.exited;
+      return LauncherRuntimeSnapshot(
+        nodeUp: alive,
+        nodeReady: alive,
+        bridgeOnline: alive,
+        kernelPid: alive ? kernel.pidValue : 0,
+      );
+    });
+    final controller = LauncherAppController(platform: platform, api: api);
+    addTearDown(controller.dispose);
+
+    await _settle(tester, controller.startAll());
+    expect(controller.api.usesDesktopIpc, isTrue);
+
+    kernel.exitWith(1);
+    await tester.pump();
+    await tester.pump();
+
+    expect(controller.api.usesDesktopIpc, isFalse);
+    expect(platform.endpoints, isEmpty);
+  });
+
+  testWidgets('external kernel clears stale desktop IPC and keeps HTTP',
+      (tester) async {
+    final stale = DesktopEndpoint.windows(pid: 43002);
+    final api = _LifecycleApi(
+      () async => const LauncherRuntimeSnapshot(
+        nodeUp: true,
+        nodeReady: true,
+        bridgeOnline: true,
+        kernelPid: 43002,
+      ),
+    );
+    api.useDesktopIpc(path: stale.path, key: stale.key, pid: stale.pid);
+    expect(api.usesDesktopIpc, isTrue);
+    final platform = _LifecyclePlatform(
+      createKernel: (_) => throw StateError('must not create a kernel'),
+      desktopIpc: true,
+    );
+    final controller = LauncherAppController(platform: platform, api: api);
+    addTearDown(controller.dispose);
+
+    await _settle(tester, controller.startAll());
+
+    expect(platform.kernels, isEmpty);
+    expect(controller.api.usesDesktopIpc, isFalse);
+    expect(controller.snapshot.externalNode, isTrue);
+  });
+
+  test('phone kernel-request delegates to the relay allowlist', () async {
+    final platform = _LifecyclePlatform(
+      createKernel: (_) => throw StateError('must not create a kernel'),
+    );
+    final api = _LifecycleApi(() async => const LauncherRuntimeSnapshot());
+    final controller = LauncherAppController(platform: platform, api: api);
+    addTearDown(controller.dispose);
+
+    final denied = await controller.handlePhoneAction(
+      'kernel-request',
+      <String, dynamic>{'method': 'GET', 'path': '/probe/not-allowed'},
+    );
+    expect(denied['ok'], isFalse);
+    expect(denied['code'], 'invalid_request');
+
+    final proxied = await controller.handlePhoneAction(
+      'kernel-request',
+      <String, dynamic>{'method': 'GET', 'path': '/api/status'},
+    );
+    expect(proxied['ok'], isFalse);
+    expect(proxied['code'], 'rejected');
+    expect(proxied['error'], isNot('未知操作'));
   });
 }
