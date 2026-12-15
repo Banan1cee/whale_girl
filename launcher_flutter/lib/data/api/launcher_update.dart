@@ -5,7 +5,16 @@ import 'remote_feed.dart';
 
 class LauncherUpdate {
   const LauncherUpdate(this.version, this.epoch, this.notes,
-      [this.details = '', this.manifestVersion = 0]);
+      [this.details = '',
+      this.manifestVersion = 0,
+      this.runtimeId = '',
+      this.platform = 'windows',
+      this.asset = '']);
+  final String runtimeId;
+  final String platform;
+  final String asset;
+  String get releasePage => '$releases/tag/$platform-v$version';
+  String get downloadUrl => '$releases/download/$platform-v$version/$asset';
   final String details;
   final String version;
   final int epoch;
@@ -20,7 +29,11 @@ class LauncherUpdate {
 
   static LauncherUpdate? parse(String raw) {
     final data = jsonDecode(raw);
-    if (data is! Map || (data['channel'] ?? 'stable') != 'stable') return null;
+    if (data is! Map ||
+        (data['platform'] ?? 'windows') != 'windows' ||
+        (data['channel'] ?? 'stable') != 'stable') {
+      return null;
+    }
     final version = data['brand_latest'] ?? data['latest'];
     final epoch = data['epoch'] ?? 0;
     final manifestVersion = data['manifest_version'] ?? 0;
@@ -38,7 +51,8 @@ class LauncherUpdate {
         epoch,
         '${data['release_notes'] ?? ''}'.trim(),
         '${data['release_details'] ?? ''}'.trim(),
-        manifestVersion);
+        manifestVersion,
+        data['runtime_id'] is String ? data['runtime_id'] as String : '');
   }
 
   bool newerThan(String current, int localEpoch) {
@@ -73,6 +87,77 @@ class LauncherUpdate {
     return best;
   }
 
+  static String get currentPlatform {
+    if (Platform.isWindows) return 'windows';
+    if (Platform.isMacOS) return 'macos';
+    if (Platform.isAndroid) return 'android';
+    if (Platform.isLinux) {
+      return Platform.environment['WHALE_PLATFORM'] == 'docker' ||
+              File('/.dockerenv').existsSync()
+          ? 'docker'
+          : 'linux';
+    }
+    throw UnsupportedError('暂不支持此系统');
+  }
+
+  static LauncherUpdate? fromFeed(String raw, String platform) {
+    final data = jsonDecode(raw);
+    if (data is! Map || data['platform'] != platform) return null;
+    final version = data['latest'];
+    if (version is! String ||
+        !_version.hasMatch(version) ||
+        data['tag'] != '$platform-v$version' ||
+        data['files'] is! List) {
+      return null;
+    }
+    final asset = switch (platform) {
+      'windows' => 'whale-girl-$version-setup.exe',
+      'linux' => 'whale-linux-desktop-$version.tar.gz',
+      'docker' => 'whale-docker-$version.tar.gz',
+      'macos' => 'whale-macos-$version.dmg',
+      'android' => 'whale-android-$version.apk',
+      _ => '',
+    };
+    if (asset.isEmpty || !(data['files'] as List).contains(asset)) return null;
+    return LauncherUpdate(version, 0, data['release_notes']?.toString() ?? '',
+        data['release_details']?.toString() ?? '', 0, '', platform, asset);
+  }
+
+  static Future<LauncherUpdate?> _platformRelease() async {
+    final platform = currentPlatform;
+    final raw = await firstValidFeed([
+      'https://wgirl.zyyc.cc/updates/${platform == 'linux' ? 'linux-desktop' : platform}.json'
+    ], (raw) => raw, const Duration(seconds: 4));
+    if (raw != null) {
+      try {
+        final data = jsonDecode(raw);
+        if (data is Map &&
+            platform != 'windows' &&
+            data['platform'] == platform &&
+            data.containsKey('latest') &&
+            data['latest'] == null) {
+          return null;
+        }
+        final release = fromFeed(raw, platform);
+        if (release != null) {
+          if (platform != 'windows') return release;
+          // 官网只用于发现标签，Windows 安装策略与运行库要求仍从 GitHub 固定标签读取。
+          final pinned = await firstValidFeed([
+            '$releases/download/windows-v${release.version}/release-manifest.json'
+          ], parse, const Duration(seconds: 5));
+          if (pinned?.version == release.version) return pinned;
+        }
+      } on FormatException {
+        // 部署期间可能收到 HTML 错误页，Windows 继续尝试旧清单。
+      }
+    }
+    if (platform == 'windows') {
+      final legacy = await fetch();
+      if (legacy != null) return legacy;
+    }
+    throw const FormatException('无法读取当前平台更新清单');
+  }
+
   static Future<LauncherUpdate?>? _pending;
   static LauncherUpdate? _recent;
   static final _age = Stopwatch();
@@ -82,7 +167,7 @@ class LauncherUpdate {
       return _recent;
     }
     try {
-      final result = await (_pending ??= fetch());
+      final result = await (_pending ??= _platformRelease());
       if (result != null) {
         _recent = result;
         _age
@@ -100,7 +185,7 @@ class LauncherUpdate {
       _load(),
       File(p.join(root, 'package.json')).readAsString(),
     ).wait;
-    if (manifest == null) throw const FormatException('无法读取更新清单');
+    if (manifest == null) return null;
     final epoch = jsonDecode(metadata)['updateEpoch'] as int? ?? 0;
     return manifest.newerThan(current, epoch) ? manifest : null;
   }

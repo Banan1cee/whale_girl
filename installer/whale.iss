@@ -48,7 +48,11 @@ VersionInfoCompany=鲸鲸
 VersionInfoDescription={#AppName} 安装程序
 VersionInfoCopyright=Copyright (C) 2026 鲸鲸
 OutputDir=..\artifacts\setup
+#ifdef Slim
+OutputBaseFilename=whale-girl-{#AppVersion}-slim
+#else
 OutputBaseFilename=whale-girl-{#AppVersion}-setup
+#endif
 ; 测试构建用分块压缩缩短等待，正式包用大字典提高跨文件压缩率。
 #ifdef FastBuild
 Compression=lzma2/fast
@@ -219,8 +223,10 @@ Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\p
 ; runtime：内置 node.exe + CPython；wheelhouse 是构建缓存，旧的 dotnet/ 不进包
 ; （它也是 CPython 标准库 python312.zip 所在目录，所以绝不能整体排除 *.zip）
 ; 注意：pythonwin 目录里放着 win32ui.pyd / win32uiole.pyd，wechatauto 截图要用，绝不能整目录排除。
+#ifndef Slim
 Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs; \
     Excludes: "python\Lib\site-packages\PyWin32.chm,wheelhouse\*,.temp\*,.uv-cache\*,.built,__pycache__\*,vb-cable\*,dotnet\*"
+#endif
 ; 虚拟声卡安装包放在安装目录根部：用户反馈在 runtime 深处根本找不到。
 ; 官方 Pack45 内文件必须同目录，所以整文件夹搬，不拆散。
 Source: "..\runtime\vb-cable\*"; DestDir: "{app}\VB-CABLE虚拟声卡"; \
@@ -388,8 +394,35 @@ end;
 { Inno 的钩子：返回非空字符串 = 中止安装并把它当错误显示。
    放在这里而不是 CurStepChanged(ssInstall)，是因为它在 InstallDelete / Files 段
    之前跑，exe 还没被换掉，这时关掉才有意义。 }
+#ifdef Slim
+function RuntimeMatches(): Boolean;
+var
+  Dir: String;
+begin
+  Dir := ExpandConstant('{app}\runtime\');
+  Result := False;
+  try
+    Result := FileExists(Dir + 'python\Lib\site-packages\wechatauto\__init__.py') and
+      FileExists(Dir + 'manifest.json') and
+      (CompareText(GetSHA256OfFile(Dir + 'runtime-id.txt'), '{#GetSHA256OfFile("..\runtime\runtime-id.txt")}') = 0) and
+      (CompareText(GetSHA256OfFile(Dir + 'node.exe'), '{#GetSHA256OfFile("..\runtime\node.exe")}') = 0) and
+      (CompareText(GetSHA256OfFile(Dir + 'python\python.exe'), '{#GetSHA256OfFile("..\runtime\python\python.exe")}') = 0) and
+      (CompareText(GetSHA256OfFile(Dir + 'python\python312.zip'), '{#GetSHA256OfFile("..\runtime\python\python312.zip")}') = 0);
+  except
+    Result := False;
+  end;
+end;
+#endif
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+#ifdef Slim
+  if not RuntimeMatches() then
+  begin
+    Result := '精简包需要匹配的已安装运行库。请选择原安装目录或下载完整安装包。';
+    Exit;
+  end;
+#endif
   Result := '';
   if not IsAppRunning() then
   begin

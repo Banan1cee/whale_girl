@@ -14,6 +14,85 @@ void main() {
   final bytes = utf8.encode('fake installer');
   final hash = sha256.convert(bytes).toString();
 
+  test('platform tags and file names must match the running client', () {
+    for (final entry in {
+      'windows': 'whale-girl-1.2.3-setup.exe',
+      'linux': 'whale-linux-desktop-1.2.3.tar.gz',
+      'docker': 'whale-docker-1.2.3.tar.gz',
+      'macos': 'whale-macos-1.2.3.dmg',
+      'android': 'whale-android-1.2.3.apk'
+    }.entries) {
+      final feed = {
+        'platform': entry.key,
+        'latest': '1.2.3',
+        'tag': '${entry.key}-v1.2.3',
+        'files': [entry.value]
+      };
+      final update = LauncherUpdate.fromFeed(jsonEncode(feed), entry.key)!;
+      expect(
+          update.downloadUrl, endsWith('/${entry.key}-v1.2.3/${entry.value}'));
+      expect(
+          LauncherUpdate.fromFeed(
+              jsonEncode({
+                ...feed,
+                'files': ['other']
+              }),
+              entry.key),
+          isNull);
+      expect(
+          LauncherUpdate.fromFeed(
+              jsonEncode({...feed, 'tag': 'v1.2.3'}), entry.key),
+          isNull);
+    }
+    expect(
+        LauncherUpdate.parse('{"platform":"docker","latest":"9.9.9"}'), isNull);
+  });
+
+  test(
+      'reuse only matching runtime, fall back on missing hashes or damaged files',
+      () async {
+    final root = await Directory.systemTemp.createTemp('whale-runtime-');
+    addTearDown(() => root.delete(recursive: true));
+    Future<void> write(String path, String value) async {
+      final file = File('${root.path}/runtime/$path');
+      await file.create(recursive: true);
+      await file.writeAsString(value);
+    }
+
+    await write('runtime-id.txt', hash);
+    await write(
+        'manifest.json',
+        jsonEncode({
+          'node': {'sha256': hash},
+          'python': {'sha256': hash}
+        }));
+    for (final path in [
+      'node.exe',
+      'python/python.exe',
+      'python/python312.zip',
+      'python/Lib/site-packages/wechatauto/__init__.py'
+    ]) {
+      await write(path, 'fake installer');
+    }
+    const slim = 'whale-girl-4.4.1-slim.exe';
+    final update = LauncherUpdate('4.4.1', 1, '', '', 0, hash);
+    Future<String> download(bool includeSlim) async {
+      final client = MockClient((req) async => req.url.path.endsWith('.txt')
+          ? http.Response(
+              includeSlim ? '$hash  $name\n$hash  $slim' : '$hash  $name', 200)
+          : http.Response.bytes(bytes, 200));
+      final file =
+          await WindowsUpdate(update, client).download((_) {}, root: root.path);
+      addTearDown(() => file.parent.delete(recursive: true));
+      return file.uri.pathSegments.last;
+    }
+
+    expect(await download(true), slim);
+    expect(await download(false), name);
+    await write('node.exe', 'damaged');
+    expect(await download(true), name);
+  });
+
   test('only verified bytes from a pinned version may be installed', () async {
     final client = MockClient((request) async {
       expect(request.url.path, contains('/download/windows-v4.4.1/'));

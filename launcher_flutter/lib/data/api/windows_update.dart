@@ -38,7 +38,33 @@ class WindowsUpdate {
     return response;
   }
 
-  Future<String?> _readHash(String base) async {
+  static Future<bool> canReuseRuntime(String root, String id) async {
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(id)) return false;
+    final runtime = p.join(root, 'runtime');
+    try {
+      if (await File(p.join(runtime, 'runtime-id.txt')).readAsString() != id) {
+        return false;
+      }
+      final metadata = jsonDecode(
+          await File(p.join(runtime, 'manifest.json')).readAsString());
+      for (final entry in {
+        'node': 'node.exe',
+        'python': p.join('python', 'python.exe')
+      }.entries) {
+        final file = File(p.join(runtime, entry.value));
+        final digest = await sha256.bind(file.openRead()).first;
+        if (digest.toString() != metadata[entry.key]['sha256']) return false;
+      }
+      return await File(p.join(runtime, 'python', 'python312.zip')).exists() &&
+          await File(p.join(runtime, 'python', 'Lib', 'site-packages',
+                  'wechatauto', '__init__.py'))
+              .exists();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> _readHash(String base, String name) async {
     try {
       final response = await _open('$base/SHA256SUMS.txt');
       final bytes = <int>[];
@@ -53,7 +79,10 @@ class WindowsUpdate {
     }
   }
 
-  Future<File> download(void Function(String) progress) async {
+  Future<File> download(void Function(String) progress, {String? root}) async {
+    if (release.platform != 'windows') throw const FormatException('安装包平台不匹配');
+    final reuse =
+        root != null && await canReuseRuntime(root, release.runtimeId);
     final version = release.version;
     if (!RegExp(r'^\d{1,9}\.\d{1,9}(?:\.\d{1,9}){0,2}$').hasMatch(version)) {
       throw const FormatException('更新版本无效');
@@ -61,7 +90,14 @@ class WindowsUpdate {
     progress('正在读取校验清单…');
     for (final tag in ['windows-v$version', 'v$version']) {
       final base = '${LauncherUpdate.releases}/download/$tag';
-      final hash = await _readHash(base);
+      var name = this.name;
+      String? hash;
+      if (reuse && tag == 'windows-v$version') {
+        final slim = 'whale-girl-$version-slim.exe';
+        hash = await _readHash(base, slim);
+        if (hash != null) name = slim;
+      }
+      hash ??= await _readHash(base, name);
       if (hash == null) continue;
       final dir = await Directory.systemTemp.createTemp('whale-update-');
       final file = File(p.join(dir.path, name));
@@ -73,7 +109,7 @@ class WindowsUpdate {
           'https://ghfast.top/'
         ]) {
           try {
-            progress('正在下载安装包…');
+            progress(name == this.name ? '正在下载完整包…' : '正在下载精简包…');
             final response = await _open('$prefix$base/$name');
             final total = response.contentLength;
             var received = 0;

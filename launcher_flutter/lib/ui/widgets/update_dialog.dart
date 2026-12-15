@@ -70,7 +70,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     try {
       setup = await WindowsUpdate(release, client).download((value) {
         if (mounted && value != _message) setState(() => _message = value);
-      });
+      }, root: widget.controller.platform.rootDirectory);
       if (!mounted || _client == null) return;
       setState(() {
         _installing = true;
@@ -128,8 +128,14 @@ class _UpdateDialogState extends State<UpdateDialog> {
               if (!_busy) ...[
                 LauncherButton('关闭', onPressed: () => Navigator.pop(context)),
                 LauncherButton('打开发布页',
-                    onPressed: () =>
-                        openLauncherLink(context, LauncherUpdate.releases)),
+                    onPressed: () => openLauncherLink(context,
+                        release?.releasePage ?? LauncherUpdate.releases)),
+                if (release != null &&
+                    !Platform.isWindows &&
+                    release.asset.isNotEmpty)
+                  LauncherButton('下载当前系统版本',
+                      onPressed: () =>
+                          openLauncherLink(context, release.downloadUrl)),
                 if (release != null && Platform.isWindows)
                   LauncherButton('立即更新',
                       kind: LauncherButtonKind.primary,

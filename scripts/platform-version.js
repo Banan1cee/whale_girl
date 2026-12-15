@@ -6,12 +6,16 @@ const { versionMetadata } = require('./version-policy');
 
 const ROOT = path.resolve(__dirname, '..');
 const PLATFORMS = {
+  android: { prefix: 'android-v', file: 'scripts/versions/android.json' },
+  macos: { prefix: 'macos-v', file: 'scripts/versions/macos.json' },
+  docker: { prefix: 'docker-v', file: 'scripts/versions/docker.json' },
+  linux: { prefix: 'linux-v', file: 'scripts/versions/linux.json' },
   windows: { prefix: 'windows-v', file: 'package.json' },
 };
 
 function source(platform, root = ROOT) {
   const item = PLATFORMS[platform];
-  if (!item) throw new Error(`未知平台：${platform}`);
+  if (!Object.hasOwn(PLATFORMS, platform)) throw new Error(`未知平台：${platform}`);
   const pkg = JSON.parse(fs.readFileSync(path.join(root, item.file), 'utf8').replace(/^\uFEFF/, ''));
   return { ...item, platform, packageFile: item.file, rawVersion: String(pkg.version || '').trim() };
 }
@@ -21,6 +25,7 @@ function resolvePlatform(platform, { tag } = {}, root = ROOT) {
   if (tag !== undefined) {
     const text = String(tag || '').trim();
     if (!text.startsWith(item.prefix)) throw new Error(`${platform} 版本 tag 必须以 ${item.prefix} 开头`);
+    if (text !== item.prefix + item.rawVersion) throw new Error('tag版本与package版本不一致');
     const parsed = versionMetadata(item.rawVersion, { tag: text.slice(item.prefix.length) });
     return { ...item, ...parsed, tag: text };
   }
@@ -29,9 +34,17 @@ function resolvePlatform(platform, { tag } = {}, root = ROOT) {
 
 function main(argv) {
   const [platform, ...args] = argv;
+  if (args[0] === '--stage' && args.length === 2) {
+    const pkg = JSON.parse(fs.readFileSync(args[1], 'utf8'));
+    pkg.platform = platform;
+    pkg.version = resolvePlatform(platform).version;
+    pkg.updateEpoch = 0;
+    fs.writeFileSync(args[1], JSON.stringify(pkg, null, 2) + '\n');
+    return;
+  }
   let tag;
   if (args.length) {
-    if (args.length !== 2 || args[0] !== '--tag') throw new Error('用法：platform-version.js windows [--tag tag]');
+    if (args.length !== 2 || args[0] !== '--tag') throw new Error('用法：platform-version.js <platform> [--tag tag]');
     tag = args[1];
   }
   console.log(JSON.stringify(resolvePlatform(platform, { tag })));

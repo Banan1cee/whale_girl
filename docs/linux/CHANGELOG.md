@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 桌面与服务端共用独立 Linux 版本。完整包携带 Node.js 24.24.0，精简包使用已有的 Node.js 22 及以上。服务端可运行 `whale-linux check-update` 检查更新。
+
 ### 新增
 
 - 增加统一 Runtime Supervisor、CLI、XDG 控制 socket、人工控制租约、Xvfb 会话、systemd、Web 适配、Flutter Runtime Client 和 Selkies 组件代码基线。

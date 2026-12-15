@@ -485,6 +485,9 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
     if (tags.has(item.tag_name)) return false;
     tags.add(item.tag_name); return true;
   }).sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+  const feeds = require('./platform-releases').platformFeeds(releases);
+  const windows = releases.find(item => item.tag_name === feeds.windows.tag);
+  if (windows) data = { ...data, latest: windows };
   const plugins = validatePlugins(data.plugins, data.sourceCommit);
   const support = validateSupport(suppliedSupport || JSON.parse(fs.readFileSync(path.join(site, 'content/support.json'), 'utf8')), site);
   const rawTips = validateTips(suppliedTips || JSON.parse(fs.readFileSync(path.join(site, 'content/tips.json'), 'utf8')));
@@ -516,9 +519,14 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(folder, 'index.html'), layout(route, title, description, content, current));
   }
+  fs.mkdirSync(path.join(target, 'updates'), { recursive: true });
+  feeds['linux-desktop'] = require('./platform-releases').platformFeeds(releases, { desktop: true }).linux;
+  for (const [key, feed] of Object.entries(feeds)) {
+    fs.writeFileSync(path.join(target, 'updates', key + '.json'), JSON.stringify(feed));
+  }
   fs.writeFileSync(path.join(target, 'index.html'), home);
   write('downloads/', '下载中心与历史版本', '鲸鲸 Windows 下载与完整发行历史，每个版本都有独立下载页。', downloads(releases, data.latest), 'downloads/');
-  for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, data.latest), 'downloads/');
+  for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, Object.values(feeds).some(feed => feed.tag === item.tag_name) ? item : data.latest), 'downloads/');
   write('guide/', '使用教程', '安装鲸鲸、配置模型、接入微信、测试第一条回复并设置手机远程控制。', guidePage(), 'guide/');
   write('plugins/', '插件市场', '浏览鲸鲸社区插件，了解来源、权限与兼容范围。', pluginsPage(plugins, data), 'plugins/');
   for (const item of plugins) write(`plugins/${item.Id}/`, item.Name, item.Description, pluginDetail(item, data), 'plugins/');
