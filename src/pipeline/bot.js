@@ -1544,8 +1544,9 @@ class Bot {
       const networkAllowed = () => this.config.agentTools?.enabled === true
         && this.config.agentTools?.webSearch === true && this.config.websearch?.enabled !== false;
       const llm = createChatAgentClient(this.llm, { ...options, networkAllowed }, onUse);
+      this.logger?.debug?.(`[agent] stage=request transport=${llm === this.llm ? 'native' : 'text'} tools=${tools.length}`);
       const answer = await runAgentLoop({ llm, system, turns, tools, signal,
-        maxCalls: chatAgentTools.budgetFor(tools) });
+        maxCalls: chatAgentTools.budgetFor(tools), logger: this.logger });
       decision.generatedTitle = metadata.generatedTitle;
       decision.nativeLinkCalls = metadata.nativeLinkCalls;
       this.logger?.info?.('[agent] stage=final usedTools=' + used);

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { Readable } = require('node:stream');
 const { DeepSeekClient } = require('../src/llm/client');
 const { runAgentLoop } = require('../src/pipeline/agentLoop');
+const { createChatAgentClient } = require('../src/pipeline/chatAgentClient');
 
 function clientFor(model = 'deepseek-v4-pro', provider = 'deepseek') {
   const client = new DeepSeekClient({ logger: null, config: { provider, llm: { apiKey: 'mock-model-key', model }, deepseek: {
@@ -182,4 +183,97 @@ test('adapter makes one attempt and keeps provider error, refusal, and response 
     assert.equal(requests.length, 1);
     if (label === 'refused') assert.equal(client.usageEvents[0].promptTokens, 8);
   });
+});
+
+test('truncated text tool JSON is rejected without executing a tool or leaking control text', async () => {
+  const client = clientFor('deepseek-flash');
+  const content = JSON.stringify({ action: 'call_tools', calls: [{ name: 'lookup', arguments: {} }] });
+  const reply = { json: { choices: [{ finish_reason: 'length', message: { role: 'assistant', content } }] } };
+  mockTransport(client, reply, reply);
+  let executed = 0;
+  let error;
+  await assert.rejects(runAgentLoop({
+    llm: createChatAgentClient(client),
+    turns,
+    tools: [{ ...tool, execute: () => { executed += 1; return 'unexpected'; } }],
+  }), err => { error = err; return true; });
+  assert.equal(executed, 0);
+  assert.equal(error.code, 'agent_invalid_response');
+  assert.equal(typeof error.userMessage, 'string');
+  assert.doesNotMatch(error.userMessage, /call_tools|lookup|"action"/);
+});
+
+test('ordinary text in an agent turn retains the existing length retry and sentence fallback', async () => {
+  const client = clientFor('deepseek-flash');
+  const sentence = '这是一段普通的聊天回复，输出达到长度上限后，仍然应该保留最后一个完整句子。';
+  const content = sentence + '还有半句没';
+  const reply = { json: { choices: [{ finish_reason: 'length', message: { role: 'assistant', content } }] } };
+  const requests = mockTransport(client, reply, reply);
+  assert.equal(await runAgentLoop({ llm: createChatAgentClient(client), turns, tools: [tool] }), sentence);
+  assert.equal(requests.length, 2);
+});
+
+test('invalid and unknown text tool calls fail closed without execution or control text', async t => {
+  for (const [label, content, code] of [
+    ['malformed JSON', '{"action":"call_tools","calls":[{"name":"lookup","arguments":{', 'agent_invalid_response'],
+    ['incomplete fence', '```json\n{"action":"call_tools","calls":[', 'agent_invalid_response'],
+    ['empty calls', '{"action":"call_tools","calls":[]}', 'agent_invalid_response'],
+    ['malformed call', '{"action":"call_tools","calls":[{"name":"lookup","arguments":{},"extra":1}]}', 'agent_invalid_call'],
+    ['unknown tool', '{"action":"call_tools","calls":[{"name":"missing","arguments":{}}]}', 'agent_unknown_tool'],
+    ['invalid arguments', '{"action":"call_tools","calls":[{"name":"lookup","arguments":{"extra":1}}]}', 'agent_invalid_call'],
+  ]) await t.test(label, async () => {
+    const client = clientFor('deepseek-flash');
+    mockTransport(client, {
+      json: { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content } }] },
+    });
+    let executed = 0;
+    let error;
+    await assert.rejects(runAgentLoop({
+      llm: createChatAgentClient(client),
+      turns,
+      tools: [{ ...tool, execute: () => { executed += 1; return 'unexpected'; } }],
+    }), err => { error = err; return true; });
+    assert.equal(executed, 0);
+    assert.equal(error.code, code);
+    assert.equal(typeof error.userMessage, 'string');
+    assert.doesNotMatch(error.userMessage, /call_tools|lookup|missing/);
+  });
+});
+
+test('long valid text tool calls keep native search callbacks, title, and continuation history', async () => {
+  const client = clientFor('deepseek-flash');
+  const nativeCalls = [{ id: 'search-1', calls: [{ kind: 'search', signature: 'sig-1' }] }];
+  const annotations = [{ type: 'url_citation', url: 'https://example.test/source' }];
+  const name = 'plugin_gengwiki-companion_get_persona';
+  const content = JSON.stringify({ action: 'call_tools', calls: [{ name, arguments: {} }] });
+  assert.ok(content.length >= 90);
+  const nativeReply = { json: { choices: [{ finish_reason: 'stop', message: {
+    role: 'assistant', content, title: 'native title', annotations, server_tool_calls: nativeCalls,
+  } }] } };
+  const requests = mockTransport(client,
+    nativeReply,
+    { json: { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'final answer' } }] } },
+  );
+  const used = [];
+  const searches = [];
+  const titles = [];
+  let executed = 0;
+  const llm = createChatAgentClient(client, {
+    webSearch: true, title: true,
+    onTitle: value => titles.push(value),
+    onWebSearch: event => searches.push(event),
+  }, name => used.push(name));
+
+  assert.equal(await runAgentLoop({
+    llm, system: 'persona', turns,
+    tools: [{ ...tool, name, execute: () => { executed += 1; return { ok: true }; } }],
+  }), 'final answer');
+  assert.equal(executed, 1);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(used, ['native_web_tools']);
+  assert.deepEqual(titles, ['native title']);
+  assert.deepEqual(searches, [{ annotations, serverToolCalls: nativeCalls }]);
+  assert.deepEqual(requests[0].payload.tools, [{ type: 'deepseek_web_search' }]);
+  const assistant = requests[1].payload.messages.filter(message => message.role === 'assistant').at(-1);
+  assert.deepEqual(assistant.server_tool_calls, nativeCalls);
 });

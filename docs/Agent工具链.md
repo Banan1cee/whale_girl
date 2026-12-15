@@ -44,6 +44,12 @@
 - 桥接状态：只回在线、UIA、ffmpeg、最后心跳，去掉 `accountWxid` 等账号字段；
 - 记忆：最多 3 段、每段 800 字；日记正文最多 1200 字。
 
+## 诊断
+
+调试日志的 `[agent] stage=request` 标出本轮协议（`text` 或 `native`）和工具数量，`stage=response calls=N` 是适配器交给循环的调用数，尚未校验工具名、参数和预算。服务端原生联网单独记为 `stage=call tool=native_web_tools`。
+
+`stage=call` 表示尝试调用，`stage=result` 的 `returned` 表示执行函数返回，`failed` 表示抛错。插件可以正常返回无结果或业务错误，因此 `returned` 和 `stage=final usedTools=true` 都不能证明查到了资料。诊断不记录参数、聊天正文或返回内容。
+
 ## 回归
 
 ```powershell
