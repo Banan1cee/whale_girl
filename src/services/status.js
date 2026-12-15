@@ -67,6 +67,8 @@ function statusPayload(runtime) {
   return {
     ok: true,
     platform: runtime.platform || process.platform,
+    pid: process.pid,
+    port: runtime.listenPort ?? null,
     name: config.persona.name,
     version: runtime.version,
     coreVersion: runtime.coreVersion || runtime.version,

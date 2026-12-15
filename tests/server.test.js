@@ -38,6 +38,26 @@ test.after(async () => {
   opened.clear();
 });
 
+test('端口发现文件与状态返回实际端口和进程，关停后撤销发现文件', async () => {
+  const app = await boot({ server: { port: 9191 } });
+  const file = path.join(app.runtime.config.paths.dataDir, 'server-port.txt');
+  const status = await (await fetch(app.url + '/api/status')).json();
+  assert.equal(status.port, app.port);
+  assert.equal(status.pid, process.pid);
+  assert.equal(fs.readFileSync(file, 'utf8'), String(app.port));
+  await app.close();
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('监听被系统拒绝与被占用时给出不同的诊断', () => {
+  const { startupError } = require('../server');
+  const denied = startupError({ syscall: 'listen', code: 'EACCES', port: 9191 });
+  assert.match(denied, /9191.*EACCES/);
+  assert.doesNotMatch(denied, /已被占用/);
+  assert.match(startupError({ syscall: 'listen', code: 'EADDRINUSE', port: 9191 }), /已被占用/);
+  assert.doesNotMatch(startupError({ syscall: 'open', code: 'EACCES' }), /端口/);
+});
+
 async function collectSse(url, payload) {
   const res = await fetch(url, {
     method: 'POST',

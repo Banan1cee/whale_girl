@@ -124,6 +124,7 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
     throw err;
   }
   const actualPort = server.address().port;
+  runtime.listenPort = actualPort;
   const pluginHost = ['::', '::1'].includes(listenHost) ? '[::1]' : '127.0.0.1';
   runtime.pluginApiUrl = `http://${pluginHost}:${actualPort}`;
   // 授权轮询同时更新定时项，避免停用或重签后沿用旧任务。
@@ -147,12 +148,15 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
       logger.warn('表情包图库维护没起来（不影响收发）：' + ((err && err.message) || err));
     }
   });
-  // 把实际端口写盘：桥接优先读这个文件，避免「手动 --port=8788 后桥接还连 8787」满屏积极拒绝
+  // 持有数据目录锁时发布端口，避免启动器读到空文件或部分数字。
+  const portFile = path.join(config.paths.dataDir, 'server-port.txt');
+  const pendingPort = portFile + '.' + process.pid + '.tmp';
   try {
-    fs.mkdirSync(config.paths.dataDir, { recursive: true });
-    fs.writeFileSync(path.join(config.paths.dataDir, 'server-port.txt'), String(actualPort), 'utf8');
+    fs.writeFileSync(pendingPort, String(actualPort), 'utf8');
+    fs.renameSync(pendingPort, portFile);
   } catch (err) {
-    logger.warn('写 server-port.txt 失败（不影响服务）：' + err.message);
+    try { fs.unlinkSync(pendingPort); } catch { /* 写盘失败时临时文件可能不存在 */ }
+    logger.warn('无法发布实际端口，启动器和桥接可能无法连接：' + describeError(err));
   }
 
   const url = `http://${listenHost === '0.0.0.0' ? '127.0.0.1' : listenHost}:${actualPort}`;
@@ -177,6 +181,11 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
     releaseLock();
   };
   server.on('close', () => {
+    try {
+      if (fs.readFileSync(portFile, 'utf8') === String(actualPort)) fs.unlinkSync(portFile);
+    } catch (err) {
+      if (err.code !== 'ENOENT') logger.warn('清理实际端口失败：' + describeError(err));
+    }
     // 外部直接 server.close() 时也要让排队中的能力调用离队；close() 里已经关过，这里幂等。
     try { runtime.capabilities?.close?.(); } catch { /* 关闭是尽力而为 */ }
     runtime.capabilities?.stopTasks(runtime.scheduler);
@@ -197,6 +206,17 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
 /* ------------------------------------------------------------------ */
 /* CLI                                                                 */
 /* ------------------------------------------------------------------ */
+
+function startupError(err) {
+  if (isDataLockError(err)) return '数据目录正忙：' + err.message;
+  if (err?.syscall === 'listen' && ['EADDRINUSE', 'EACCES'].includes(err.code)) {
+    const reason = err.code === 'EADDRINUSE'
+      ? '已被占用，请检查其他实例或更换端口'
+      : '被系统拒绝，请检查监听权限和 Windows TCP 排除范围';
+    return `端口 ${err.port} ${reason}（${describeError(err)}）`;
+  }
+  return '启动失败：' + describeError(err);
+}
 
 function printBanner(runtime, url) {
   const { llm, config } = runtime;
@@ -252,7 +272,7 @@ function runDoctor() {
   } catch (err) {
     push('数据目录可写', false, err.message);
   }
-  push('端口可用', true, `${config.server.host}:${config.server.port}（启动时会再确认）`);
+  push('配置监听地址', true, `${config.server.host}:${config.server.port}（启动时会再确认）`);
   for (const [platform, gw] of Object.entries(config.gateway || {})) {
     push(
       `${platform} 网关`,
@@ -302,13 +322,7 @@ async function main() {
   try {
     instance = await startServer({ port });
   } catch (err) {
-    if (isDataLockError(err)) {
-      console.error(`\n❌ 数据目录正忙：${err.message}\n`);
-    } else if (err.code === 'EADDRINUSE') {
-      console.error(`\n❌ 端口被占用了（${err.port || '默认端口'}）。换个端口：node server.js --port=8788\n`);
-    } else {
-      console.error('\n❌ 启动失败：', err && err.stack ? err.stack : err, '\n');
-    }
+    console.error('❌ ' + startupError(err));
     process.exit(1);
   }
   printBanner(instance.runtime, instance.url);
@@ -344,4 +358,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { startServer, createRuntime, createHandler, statusPayload, applySettings, VERSION };
+module.exports = { startServer, startupError, createRuntime, createHandler, statusPayload, applySettings, VERSION };
