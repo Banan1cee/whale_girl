@@ -20,6 +20,17 @@ const {
   applyFeatureToggle, momentsSettings, prepareMomentsSettingsPatch, applyMomentsSettings, prepareMomentsPublishPatch,
 } = require('./configCommands');
 
+async function saveOffline(root, request, env = process.env) {
+  // 启动器确认离线到子进程写盘之间，内核可能已抢先启动。
+  const { dataDir } = require('../infra/platform').resolveRuntimePaths(root, env);
+  const lock = require('../memory/dataLock').acquire({ dataDir, purpose: 'launcher-save' });
+  try {
+    return await saveLocalConfiguration(root, request, env);
+  } finally {
+    lock.releaseSync();
+  }
+}
+
 async function saveLocalConfiguration(root, { path, body }, env = process.env) {
   const config = loadConfig({ root, env, readOnly: true });
   persona.apply(config, persona.load(config));
@@ -141,7 +152,7 @@ if (require.main === module) {
     if (process.argv[2] !== '--save') return readSnapshot(process.cwd());
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
-    try { return await saveLocalConfiguration(process.cwd(), JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+    try { return await saveOffline(process.cwd(), JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
     catch (error) { return { ok: false, error: error.message }; }
   })().then(result => process.stdout.write(JSON.stringify(result))).catch(() => {
     process.stderr.write('无法读取本地配置，请检查配置文件格式与目录权限。');

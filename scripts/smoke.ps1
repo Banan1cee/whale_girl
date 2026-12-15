@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1 -BaseUrl http://127.0.0.1:8788
 param(
-  [string]$BaseUrl = 'http://127.0.0.1:8787'
+  [string]$BaseUrl = ''
 )
 
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
@@ -62,20 +62,56 @@ function Check([string]$name, [scriptblock]$body) {
   }
 }
 
+$root = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
+  $port = 0
+  try {
+    $rawPort = ([string](Get-Content -LiteralPath (Join-Path $root 'data\server-port.txt') -Raw -ErrorAction Stop)).Trim()
+    $candidate = 0
+    if ([int]::TryParse($rawPort, [ref]$candidate) -and $candidate -gt 0 -and $candidate -lt 65536) { $port = $candidate }
+  } catch { }
+  if (-not $port) {
+    foreach ($rel in @('data\config.json', 'config.json')) {
+      $configFile = Join-Path $root $rel
+      if (-not (Test-Path -LiteralPath $configFile -PathType Leaf)) { continue }
+      try {
+        $cfg = Get-Content -LiteralPath $configFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+        $configured = [int]$cfg.server.port
+        if ($configured -gt 0 -and $configured -lt 65536) { $port = $configured; break }
+      } catch { }
+    }
+  }
+  if (-not $port) { $port = 8787 }
+  $BaseUrl = "http://127.0.0.1:$port"
+  try {
+    $owner = Get-Content -LiteralPath (Join-Path $root 'data\.data.lock') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+    $health = (CurlText "$BaseUrl/healthz") | ConvertFrom-Json
+    if ($owner.purpose -ne 'server' -or [int]$owner.pid -le 0 -or [int]$owner.pid -ne [int]$health.pid -or
+        $health.service -ne 'whale-girl' -or $health.ok -ne $true -or $health.up -ne $true) { throw '内核身份不符' }
+  } catch {
+    Write-Error '无法确认本目录的内核身份，取消冒烟测试。'
+    exit 1
+  }
+}
+$BaseUrl = $BaseUrl.Trim().TrimEnd('/')
+
 Write-Host "`n🐋 鲸鲸冒烟测试 → $BaseUrl" -ForegroundColor Cyan
 
-Check '首页 HTML' {
-  $html = CurlText "$BaseUrl/"
-  if ($html -notmatch '鲸鲸') { throw '页面里没有找到「鲸鲸」' }
-  "长度 $($html.Length) 字符"
+# 微信网关（用 config.json 里的 token；没配置就用默认值）
+$token = 'change-me-wechat'
+$configPath = Join-Path $root 'data\config.json'
+if (-not (Test-Path -LiteralPath $configPath)) { $configPath = Join-Path $root 'config.json' }
+if (Test-Path $configPath) {
+  try {
+    $cfg = Get-Content $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($cfg.gateway.wechat.inboundToken) { $token = $cfg.gateway.wechat.inboundToken }
+  } catch { }
 }
 
-foreach ($asset in @('/assets/style.css', '/assets/app.js', '/assets/avatar.jpg', '/assets/jingjing.jpg')) {
-  Check "静态资源 $asset" {
-    $body = CurlText "$BaseUrl$asset"
-    if ($body.Length -lt 200) { throw "内容太短：$($body.Length)" }
-    "长度 $($body.Length) 字符"
-  }
+Check '内核不提供网页入口' {
+  $code = CurlStatus "$BaseUrl/"
+  if ($code -ne '404') { throw "预期 404，实际 $code" }
+  '404'
 }
 
 Check 'GET /api/status' {
@@ -85,7 +121,7 @@ Check 'GET /api/status' {
 }
 
 Check 'GET /api/persona' {
-  $data = (CurlText "$BaseUrl/api/persona") | ConvertFrom-Json
+  $data = ((CurlText "$BaseUrl/api/persona") | ConvertFrom-Json).persona
   if (-not $data.name) { throw '缺少 name' }
   "别名 $($data.aliases.Count) 个"
 }
@@ -99,48 +135,36 @@ Check 'GET /api/settings（模型服务列表）' {
 
 Check '私聊 SSE 流式回复' {
   $body = '{"text":"你好呀","mode":"private","sessionId":"smoke","senderName":"小海"}'
-  $sse = CurlText "$BaseUrl/api/chat" 'POST' $body
+  $sse = CurlText "$BaseUrl/api/chat" 'POST' $body @("x-bot-token: $token")
   if ($sse -notmatch '"type":"delta"') { throw '没有收到 delta 事件' }
   if ($sse -notmatch '"type":"done"') { throw '没有收到 done 事件' }
-  $m = [regex]::Match($sse, '"type":"done","text":"([^"]{1,40})')
-  "回复片段：" + $m.Groups[1].Value
+  '已收到 delta 和 done'
 }
 
 Check '群聊没被 @ 时保持安静' {
   $body = '{"text":"今天加班好累","mode":"group","sessionId":"smoke","senderName":"阿螈"}'
-  $data = (CurlText "$BaseUrl/api/chat" 'POST' $body) | ConvertFrom-Json
+  $data = (CurlText "$BaseUrl/api/chat" 'POST' $body @("x-bot-token: $token")) | ConvertFrom-Json
   if ($data.action -ne 'ignore') { throw "预期 ignore，实际 $($data.action)" }
   "reason=$($data.reason)"
 }
 
 Check '群聊被 @ 时开口' {
   $body = '{"text":"@鲸鲸 在吗","mode":"group","sessionId":"smoke","senderName":"海胆酱","atMe":true}'
-  $sse = CurlText "$BaseUrl/api/chat" 'POST' $body
+  $sse = CurlText "$BaseUrl/api/chat" 'POST' $body @("x-bot-token: $token")
   if ($sse -notmatch '"type":"done"') { throw '没有收到 done 事件' }
   'ok'
 }
 
-Check 'GET /api/memory' {
-  $data = (CurlText "$BaseUrl/api/memory?sessionId=smoke&mode=private") | ConvertFrom-Json
+Check 'GET /api/memory/chats' {
+  $data = (CurlText "$BaseUrl/api/memory/chats") | ConvertFrom-Json
   if (-not $data.ok) { throw 'ok != true' }
-  "记忆条数=$($data.notes.Count)"
+  "会话数=$($data.chats.Count)"
 }
 
 Check 'GET /healthz' {
   $data = (CurlText "$BaseUrl/healthz") | ConvertFrom-Json
   if (-not $data.ok) { throw 'ok != true' }
   'ok'
-}
-
-# 微信网关（用 config.json 里的 token；没配置就用默认值）
-$token = 'change-me-wechat'
-$configPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'data\config.json'
-if (-not (Test-Path -LiteralPath $configPath)) { $configPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'config.json' }
-if (Test-Path $configPath) {
-  try {
-    $cfg = Get-Content $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($cfg.gateway.wechat.inboundToken) { $token = $cfg.gateway.wechat.inboundToken }
-  } catch { }
 }
 
 Check '微信网关 webhook（token 校验 + 解析 + 回复）' {

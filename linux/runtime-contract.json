@@ -58,7 +58,8 @@
       "control-claim",
       "control-release",
       "control-recover",
-      "control-status"
+      "control-status",
+      "kernel-endpoint"
     ]
   },
   "jobStates": ["pending", "claimed", "sending", "confirmed", "uncertain", "failed", "cancelled"],

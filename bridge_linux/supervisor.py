@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from .kernel_ipc import KernelEndpoint
 from .contracts import ProfileError, control_paths, load_project_config, validate_linux_config
 from .backup import BackupManager
 from .capabilities import capability_report
@@ -233,6 +234,7 @@ class Supervisor:
             self.config,
             environ=self.environ,
         )
+        self._endpoint: KernelEndpoint | None = None
         self.session_factory = session_factory
         self.popen = popen
         self.control_server_factory = control_server_factory
@@ -299,6 +301,8 @@ class Supervisor:
         env.setdefault("PYTHONUTF8", "1")
         env.setdefault("WHALE_DATA_HOME", str(data_home(self.environ)))
         env.setdefault("WHALE_CONFIG_HOME", str(self.config_path.parent))
+        for key in ("WHALE_DESKTOP_KEY", "WHALE_DESKTOP_PIPE", "WHALE_DESKTOP_PID"):
+            env.pop(key, None)
         env["WHALE_KERNEL_PORT"] = str(self.config["ports"]["kernel"])
         env["WHALE_CONSOLE_PORT"] = str(self.config["ports"]["web"])
         env["WHALE_STREAM_PORT"] = str(self.config["ports"]["stream"])
@@ -368,6 +372,8 @@ class Supervisor:
         reader_fd = None
         options = {}
         environment = dict(spec.env)
+        if self._endpoint and spec.name in {"kernel", "bridge"}:
+            environment.update(self._endpoint.environment())
         environment.pop('WHALE_WECHAT_MEMORY_FD', None)
         environment.pop('WHALE_WECHAT_MEMORY_PID', None)
         if spec.name == 'bridge' and self.config['wechat']['mode'] == 'managed':
@@ -411,15 +417,112 @@ class Supervisor:
             started_at=self.clock(),
         )
 
+    def _clear_endpoint(self) -> None:
+        with self._component_lock:
+            endpoint = self._endpoint
+            self._endpoint = None
+        if endpoint is not None:
+            endpoint.cleanup()
+
+    def _require_ipc_config(self) -> None:
+        if self.environ.get("WHALE_DESKTOP_IPC") != "1":
+            return
+        if (
+            self.config["profile"] != "desktop"
+            or self.config["web"]["enabled"]
+            or str(self.environ.get("WHALE_BOT_URL") or "").strip()
+            or (self.full_config.get("server") or {}).get("allowRemote")
+        ):
+            raise SupervisorError("ipc_mode_conflict", "IPC requires a local desktop profile")
+
+    def _active_endpoint(self) -> KernelEndpoint | None:
+        with self._component_lock:
+            endpoint = self._endpoint
+            if endpoint is None:
+                return None
+            kernel = self._components.get("kernel")
+            process = kernel.process if kernel is not None else None
+            if (
+                process is None
+                or process.poll() is not None
+                or int(endpoint.pid) != int(kernel.pid)
+            ):
+                self._clear_endpoint()
+                return None
+            return endpoint
+
+    @staticmethod
+    def _terminate_process(process: subprocess.Popen | None) -> bool:
+        if process is None or process.poll() is not None:
+            return True
+        try:
+            process.terminate()
+        except OSError:
+            if process.poll() is not None:
+                return True
+        try:
+            process.wait(timeout=5)
+            return True
+        except subprocess.TimeoutExpired:
+            pass
+        except OSError:
+            return process.poll() is not None
+        killer = getattr(process, "kill", None)
+        if callable(killer):
+            try:
+                killer()
+            except OSError:
+                if process.poll() is not None:
+                    return True
+        try:
+            process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return process.poll() is not None
+
+    def _close_log(self, runtime: ComponentRuntime | None) -> None:
+        if runtime is None or runtime.log_handle is None:
+            return
+        try:
+            runtime.log_handle.close()
+        except OSError:
+            pass
+        runtime.log_handle = None
+
     def _start_component(self, name: str) -> ComponentRuntime:
         with self._component_lock:
             existing = self._components.get(name)
             if existing and existing.process is not None and existing.process.poll() is None:
                 return existing
+            if name == "kernel":
+                self._require_ipc_config()
+                self._close_log(existing)
+                if self._components.get("bridge") is not None:
+                    self._stop_component("bridge", reason="kernel_restarted")
+                self._clear_endpoint()
             spec = next((item for item in self._specs() if item.name == name), None)
             if spec is None:
                 raise SupervisorError("component_unknown", f"unknown component: {name}")
-            runtime = self._popen_component(spec)
+            if name == "bridge" and self.environ.get("WHALE_DESKTOP_IPC") == "1":
+                self._require_ipc_config()
+                if self._active_endpoint() is None:
+                    raise SupervisorError(
+                        "kernel_unavailable",
+                        "IPC bridge requires a running kernel with a valid local session",
+                    )
+            if name == "kernel":
+                if self.environ.get("WHALE_DESKTOP_IPC") == "1":
+                    self._endpoint = KernelEndpoint.create()
+                    spec.argv.append("--desktop-ipc")
+            try:
+                runtime = self._popen_component(spec)
+            except Exception:
+                if name == "kernel" and self._endpoint:
+                    self._endpoint.cleanup()
+                    self._endpoint = None
+                raise
+            if name == "kernel" and self._endpoint:
+                self._endpoint = KernelEndpoint(self._endpoint.path, self._endpoint.key, runtime.pid)
             self._components[name] = runtime
             self._save_state()
             return runtime
@@ -430,26 +533,20 @@ class Supervisor:
             if runtime is None:
                 return
             process = runtime.process
-            if process is not None and process.poll() is None:
-                try:
-                    process.terminate()
-                    process.wait(timeout=5)
-                except (OSError, subprocess.TimeoutExpired):
-                    try:
-                        process.terminate()
-                    except OSError:
-                        pass
+            if not self._terminate_process(process):
+                runtime.reason = "stop_failed"
+                raise SupervisorError(
+                    "component_stop_failed",
+                    f"{name} did not stop after terminate and kill",
+                )
             runtime.state = "stopped"
             runtime.stopped_at = self.clock()
             runtime.reason = reason
             if process is not None:
                 runtime.exit_code = process.poll()
-            if runtime.log_handle is not None:
-                try:
-                    runtime.log_handle.close()
-                except OSError:
-                    pass
-                runtime.log_handle = None
+            if name == "kernel":
+                self._clear_endpoint()
+            self._close_log(runtime)
 
     def _http_json(
         self,
@@ -466,6 +563,23 @@ class Supervisor:
         if body is not None:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             headers["Content-Type"] = "application/json"
+        if self.environ.get("WHALE_DESKTOP_IPC") == "1":
+            endpoint = self._active_endpoint()
+            if not endpoint:
+                raise ControlError("kernel_unavailable", "kernel is not running", 503)
+            try:
+                status, payload = endpoint.request(method, path, data, headers, timeout)
+                if not 200 <= status < 300:
+                    raise ControlError("kernel_rejected", f"kernel returned HTTP {status}", 502)
+                result = json.loads(payload)
+                if not isinstance(result, dict):
+                    raise ValueError()
+                return result
+            except OSError as exc:
+                # 发出后的错误无法证明写入失败，不能再调用离线保存。
+                raise ControlError("kernel_disconnected", "kernel connection interrupted", 503) from exc
+            except ValueError as exc:
+                raise ControlError("kernel_response_invalid", "invalid kernel response", 502) from exc
         request = urllib.request.Request(
             _loopback_url(self.config["ports"]["kernel"], path),
             data=data,
@@ -562,6 +676,7 @@ class Supervisor:
         return False
 
     def start_components(self) -> dict[str, Any]:
+        self._require_ipc_config()
         if self.config["web"]["enabled"] and not self._pairing.get("token"):
             self._pairing_create()
         if self._session is None:
@@ -660,6 +775,7 @@ class Supervisor:
                 if name not in {"session"}:
                     self._schedule_restart(runtime, "exited")
                 if name == "kernel":
+                    self._clear_endpoint()
                     self._stop_component("bridge", reason="kernel_restarted")
             now = self.clock()
             for name, runtime in list(self._components.items()):
@@ -761,6 +877,14 @@ class Supervisor:
     def _dispatch(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         if action not in READ_ONLY_ACTIONS:
             self.lease.expire()
+        if action == "kernel-endpoint":
+            # 仅供经认证的本地控制连接使用。普通 status 会落盘，不能携带会话信息。
+            if self.environ.get("WHALE_DESKTOP_IPC") != "1":
+                raise ControlError("ipc_not_enabled", "desktop IPC is disabled", 409)
+            endpoint = self._active_endpoint()
+            if endpoint:
+                return {"path": endpoint.path, "key": endpoint.key, "pid": endpoint.pid}
+            return {}
         if action == "status":
             return self.status()
         if action == "start":
@@ -1180,7 +1304,11 @@ class Supervisor:
         finally:
             self.stop_event.set()
             for name in ("stream", "web", "bridge", "kernel"):
-                self._stop_component(name, reason="shutdown")
+                try:
+                    self._stop_component(name, reason="shutdown")
+                except Exception:
+                    # 单个组件无法回收时仍须关闭控制端并释放 runtime 锁。
+                    pass
             if self._session is not None:
                 try:
                     self._session.stop()

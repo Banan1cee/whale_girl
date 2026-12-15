@@ -179,12 +179,33 @@ if ($NoStart) {
   Say '[5/5] 重新启动服务与桥接…' 'Cyan'
   Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', ('powershell -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'start.ps1') + '"') -WorkingDirectory $root -WindowStyle Hidden
   # 桥接不在这里拉：它归启动器 RuntimeSupervisor 管。
-  Start-Sleep -Seconds 4
-  $listen = @(Get-NetTCPConnection -LocalPort 8787 -State Listen -ErrorAction SilentlyContinue)
-  if ($listen.Count) {
-    Say '  · 服务已起来：http://127.0.0.1:8787' 'Green'
+  $portFile = Join-Path $root 'data\server-port.txt'
+  $lockFile = Join-Path $root 'data\.data.lock'
+  $port = 0
+  $health = $null
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    try {
+      $rawPort = ([string](Get-Content -LiteralPath $portFile -Raw -ErrorAction Stop)).Trim()
+      $candidate = 0
+      if ([int]::TryParse($rawPort, [ref]$candidate) -and $candidate -gt 0 -and $candidate -lt 65536) {
+        $port = $candidate
+        $owner = Get-Content -LiteralPath $lockFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+        $ownerPid = [int]$owner.pid
+        if ($owner.version -eq 1 -and $ownerPid -gt 0 -and ([string]$owner.host) -ieq ([Environment]::MachineName)) {
+          $probe = Invoke-RestMethod -Uri "http://127.0.0.1:$port/healthz" -TimeoutSec 1 -ErrorAction Stop
+          if ($probe.ok -eq $true -and $probe.up -eq $true -and $probe.service -eq 'whale-girl' -and [int]$probe.pid -eq $ownerPid) {
+            $health = $probe
+            break
+          }
+        }
+      }
+    } catch { }
+    if ($attempt -lt 19) { Start-Sleep -Milliseconds 500 }
+  }
+  if ($health) {
+    Say ("  · 服务已就绪：http://127.0.0.1:$port（/healthz 身份=whale-girl，pid=$($health.pid)）") 'Green'
   } else {
-    Say '  ! 服务好像没起来，运行 powershell -File scripts\start.ps1 看看报错' 'Yellow'
+    Say '  ! 服务未就绪：未能用 data\server-port.txt、data\.data.lock 和 /healthz 确认本次启动的 whale-girl 身份，运行 powershell -File scripts\start.ps1 看看报错' 'Yellow'
   }
 }
 

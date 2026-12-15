@@ -111,7 +111,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
       await WindowsUpdate.install(
           setup, widget.controller.platform.rootDirectory);
       setup = null;
-      widget.controller.shutdownForExit();
+      await widget.controller.shutdownForExit();
       exit(0);
     } on FormatException catch (error) {
       _message = error.message;

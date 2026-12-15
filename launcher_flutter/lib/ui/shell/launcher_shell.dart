@@ -410,6 +410,8 @@ class _TopBar extends StatelessWidget {
     final chrome = theme.tokens;
     final snap = controller.snapshot;
     final running = snap.nodeUp || controller.kernelOwned;
+    final localIpc = controller.api.usesDesktopIpc ||
+        controller.api.localIpcResolver != null;
     final dense = MediaQuery.sizeOf(context).width < 1120;
     return Container(
       height: chrome.topBarHeight,
@@ -506,7 +508,7 @@ class _TopBar extends StatelessWidget {
                                       title: '内核',
                                       value: snap.nodeLabel,
                                       detail: snap.nodeUp
-                                          ? '${snap.externalNode ? '外部进程 · ' : ''}端口 ${snap.port}${snap.provider.isEmpty ? '' : ' · ${snap.provider}/${snap.model}'}'
+                                          ? '${snap.externalNode ? '外部进程 · ' : ''}${localIpc ? '本地连接' : '端口 ${snap.port}'}${snap.provider.isEmpty ? '' : ' · ${snap.provider}/${snap.model}'}'
                                           : '点顶栏「启动」',
                                     ),
                                     const SizedBox(height: 12),

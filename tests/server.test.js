@@ -38,6 +38,74 @@ test.after(async () => {
   opened.clear();
 });
 
+test('端口发现文件与状态返回实际端口和进程，关停后撤销发现文件', async () => {
+  const app = await boot({ server: { port: 9191 } });
+  const file = path.join(app.runtime.config.paths.dataDir, 'server-port.txt');
+  const status = await (await fetch(app.url + '/api/status')).json();
+  assert.equal(status.port, app.port);
+  assert.equal(status.pid, process.pid);
+  assert.equal(fs.readFileSync(file, 'utf8'), String(app.port));
+  await app.close();
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('桌面本机内核遇到占用时由系统另分端口，明确指定的端口仍严格执行', async t => {
+  const other = await boot();
+  t.after(() => other.close());
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-fallback-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ server: { port: other.port } }));
+  const options = { root, env: { WHALE_LOG_FILE: '' }, desktopFallback: true };
+  await assert.rejects(startServer({ ...options, port: other.port }), { code: 'EADDRINUSE' });
+  await assert.rejects(startServer({ ...options, desktopFallback: false }), { code: 'EADDRINUSE' });
+  const app = await startServer(options);
+  try {
+    assert.notEqual(app.port, other.port);
+    const file = path.join(root, 'data', 'server-port.txt');
+    assert.equal(fs.readFileSync(file, 'utf8'), String(app.port));
+    const status = await (await fetch(app.url + '/api/status')).json();
+    assert.equal(status.port, app.port);
+    assert.equal(app.runtime.config.server.port, other.port);
+    assert.equal((await fetch(other.url + '/healthz')).status, 200);
+  } finally {
+    await app.close();
+  }
+});
+
+test('系统拒绝监听时桌面内核只对本地地址重试一次', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-denied-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const calls = [];
+  const listen = http.Server.prototype.listen;
+  t.mock.method(http.Server.prototype, 'listen', function (port, host) {
+    calls.push([port, host]);
+    if (port === 0) return listen.call(this, port, host);
+    process.nextTick(() => this.emit('error', Object.assign(new Error('denied'),
+      { syscall: 'listen', code: 'EACCES', port })));
+    return this;
+  });
+  const options = { root, env: { WHALE_LOG_FILE: '' }, desktopFallback: true };
+  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ server: { port: 9191, allowRemote: true } }));
+  await assert.rejects(startServer(options), { code: 'EACCES' });
+  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ server: { port: 9191 } }));
+  const app = await startServer(options);
+  try {
+    assert.deepEqual(calls, [[9191, '127.0.0.1'], [9191, '127.0.0.1'], [0, '127.0.0.1']]);
+    assert.ok(app.port > 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('监听被系统拒绝与被占用时给出不同的诊断', () => {
+  const { startupError } = require('../server');
+  const denied = startupError({ syscall: 'listen', code: 'EACCES', port: 9191 });
+  assert.match(denied, /9191.*EACCES/);
+  assert.doesNotMatch(denied, /已被占用/);
+  assert.match(startupError({ syscall: 'listen', code: 'EADDRINUSE', port: 9191 }), /已被占用/);
+  assert.doesNotMatch(startupError({ syscall: 'open', code: 'EACCES' }), /端口/);
+});
+
 async function collectSse(url, payload) {
   const res = await fetch(url, {
     method: 'POST',

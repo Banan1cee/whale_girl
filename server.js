@@ -13,6 +13,7 @@
  */
 if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('鲸鲸需要 Node.js >=22，当前为 ' + process.version);
 const http = require('node:http');
+const { once } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -28,6 +29,7 @@ const probe = require('./src/infra/probe');
 const { watchParentPipe } = require('./src/infra/parentGuard');
 const { describeError } = require('./src/infra/errors');
 const dataLock = require('./src/memory/dataLock');
+const localIpc = require('./src/infra/localIpc');
 
 // 探针：进程从 require 到现在的时间，用来算「启动到 listen」到底多久
 const probeBootAt = probe.now();
@@ -57,7 +59,15 @@ function createHandler(runtime) {
 /* 启动 / 停止                                                         */
 /* ------------------------------------------------------------------ */
 
-async function startServer({ root = projectRoot(), env = process.env, port, host } = {}) {
+async function startServer({ root = projectRoot(), env = process.env, port, host, desktopFallback = false, desktopIpc = false } = {}) {
+  if (desktopIpc && (port != null || host || desktopFallback)) throw new Error('本地 IPC 与端口参数不能同时使用');
+  const session = desktopIpc ? localIpc.takeSession(env) : null;
+  // 显式 HTTP 模式也不允许遗留的会话参数进入配置和插件子进程。
+  delete env.WHALE_DESKTOP_PID;
+  if (!session) {
+    delete env.WHALE_DESKTOP_PIPE;
+    delete env.WHALE_DESKTOP_KEY;
+  }
   const runtimePaths = resolveRuntimePaths(root, env);
   // 与离线迁移共用同一把 data 目录排他锁：先拿到所有权，再 recoverRestore / 开 Store。
   // 这样「服务先起 / 迁移先跑」两个方向都靠原子锁排序，而不是读一下锁再各自开库。
@@ -92,6 +102,10 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
   }
   const handler = createHandler(runtime);
   const server = http.createServer((req, res) => {
+    if (session) {
+      res.setHeader('Connection', 'close');
+      if (!localIpc.authorize(req, session)) return json(res, 403, { ok: false, error: '本地会话无效' });
+    }
     Promise.resolve(handler(req, res)).catch((err) => {
       logger.error('未捕获错误：' + (err && err.stack ? err.stack : err));
       try { json(res, 500, { ok: false, error: 'internal error' }); } catch { /* ignore */ }
@@ -111,21 +125,51 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
     );
     listenHost = '127.0.0.1';
   }
+  const listen = async value => {
+    server.listen(value, listenHost);
+    await once(server, 'listening');
+  };
+  const portFile = path.join(config.paths.dataDir, 'server-port.txt');
   try {
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(listenPort, listenHost, resolve);
-    });
+    if (session) {
+      if (config.server.allowRemote) throw new Error('启用远程访问时请使用 HTTP 模式');
+      // 只在持有数据锁时清除上一次异常结束遗留的地址。
+      try { fs.unlinkSync(portFile); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      server.listen(session.path);
+      await once(server, 'listening');
+      localIpc.restrictSession(session, root);
+    } else {
+      await listen(listenPort).catch(async err => {
+        // 仅桌面自管的本机服务允许回退。复用当前数据锁和服务，避免探测空闲端口的竞争窗口。
+        if (!desktopFallback || port != null || !listenPort || listenHost !== '127.0.0.1'
+            || config.server.allowRemote || err.syscall !== 'listen'
+            || !['EACCES', 'EADDRINUSE'].includes(err.code)) throw err;
+        logger.warn(startupError(err) + '。本次由系统分配本机端口，配置保持不变。');
+        await listen(0);
+      });
+    }
   } catch (err) {
+    if (server.listening) server.close();
     // listen 失败时服务从未对外可用；先关掉 runtime/store，再释放所有权。
     try { await runtime.plugins.stop(); } catch { /* 失败也要继续清理 */ }
+    try { runtime.stopConfigWatch?.(); } catch { /* 失败也要继续清理 */ }
+    try { runtime.loopProbe?.stop(); } catch { /* 失败也要继续清理 */ }
     try { runtime.store.close(); } catch { /* 失败也要继续清理 */ }
+    try { logger.close(); } catch { /* 失败也要继续清理 */ }
     releaseLock();
     throw err;
   }
-  const actualPort = server.address().port;
+  const actualPort = session ? null : server.address().port;
+  runtime.listenPort = actualPort;
   const pluginHost = ['::', '::1'].includes(listenHost) ? '[::1]' : '127.0.0.1';
-  runtime.pluginApiUrl = `http://${pluginHost}:${actualPort}`;
+  runtime.pluginApiUrl = session ? '' : `http://${pluginHost}:${actualPort}`;
+  if (session) {
+    // 密钥只留在内核闭包。中继不能选择目标地址或将密钥提供给插件。
+    runtime.pluginIpcRequest = ({ path, method, headers, timeout }, callback) => http.request({
+      socketPath: session.path, path, method, timeout, agent: false,
+      headers: { ...headers, 'x-whale-desktop-key': session.key },
+    }, callback);
+  }
   // 授权轮询同时更新定时项，避免停用或重签后沿用旧任务。
   // 插件运行中启用/更新后的 app.start@1 也在这同一个 reconcile 回调里补发，不另开定时器。
   runtime.plugins.start(() => {
@@ -138,7 +182,7 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
   });
   // 探针：listen 成功 = 内核第一次能被连上。这条数字直接对应「启动器 10 秒超时 / 积极拒绝」
   probe.emit(logger, 'info',
-    `listen 就绪 端口=${actualPort} 启动到 listen=${probe.ms(probe.now() - probeBootAt)}ms`);
+    `listen 就绪 ${session ? '本地 IPC' : '端口=' + actualPort} 启动到 listen=${probe.ms(probe.now() - probeBootAt)}ms`);
   // 图库维护（补内置目录 + 把旧分类/根目录散图并进「开心」）放在 listen 之后：
   // 以前它在 StickerService 构造函数里同步跑，245 张 611MB 要让内核 11 秒不监听，
   // 启动器 WaitForNodeAsync 10 秒到期 → 桥接压根没起来。
@@ -147,15 +191,19 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
       logger.warn('表情包图库维护没起来（不影响收发）：' + ((err && err.message) || err));
     }
   });
-  // 把实际端口写盘：桥接优先读这个文件，避免「手动 --port=8788 后桥接还连 8787」满屏积极拒绝
-  try {
-    fs.mkdirSync(config.paths.dataDir, { recursive: true });
-    fs.writeFileSync(path.join(config.paths.dataDir, 'server-port.txt'), String(actualPort), 'utf8');
-  } catch (err) {
-    logger.warn('写 server-port.txt 失败（不影响服务）：' + err.message);
+  // 持有数据目录锁时发布端口，避免启动器读到空文件或部分数字。
+  if (!session) {
+    const pendingPort = portFile + '.' + process.pid + '.tmp';
+    try {
+      fs.writeFileSync(pendingPort, String(actualPort), 'utf8');
+      fs.renameSync(pendingPort, portFile);
+    } catch (err) {
+      try { fs.unlinkSync(pendingPort); } catch { /* 写盘失败时临时文件可能不存在 */ }
+      logger.warn('无法发布实际端口，启动器和桥接可能无法连接：' + describeError(err));
+    }
   }
 
-  const url = `http://${listenHost === '0.0.0.0' ? '127.0.0.1' : listenHost}:${actualPort}`;
+  const url = session ? null : `http://${listenHost === '0.0.0.0' ? '127.0.0.1' : listenHost}:${actualPort}`;
 
   let closed = false;
   const close = async () => {
@@ -177,6 +225,11 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
     releaseLock();
   };
   server.on('close', () => {
+    try {
+      if (!session && fs.readFileSync(portFile, 'utf8') === String(actualPort)) fs.unlinkSync(portFile);
+    } catch (err) {
+      if (err.code !== 'ENOENT') logger.warn('清理实际端口失败：' + describeError(err));
+    }
     // 外部直接 server.close() 时也要让排队中的能力调用离队；close() 里已经关过，这里幂等。
     try { runtime.capabilities?.close?.(); } catch { /* 关闭是尽力而为 */ }
     runtime.capabilities?.stopTasks(runtime.scheduler);
@@ -198,6 +251,20 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
 /* CLI                                                                 */
 /* ------------------------------------------------------------------ */
 
+function startupError(err) {
+  if (err?.syscall === 'listen' && err.port == null && err.address) {
+    return '本地 IPC 监听失败（' + (err.code || 'unknown') + '），请检查当前会话和目录权限。';
+  }
+  if (isDataLockError(err)) return '数据目录正忙：' + err.message;
+  if (err?.syscall === 'listen' && ['EADDRINUSE', 'EACCES'].includes(err.code)) {
+    const reason = err.code === 'EADDRINUSE'
+      ? '已被占用，请检查其他实例或更换端口'
+      : '被系统拒绝，请检查监听权限和 Windows TCP 排除范围';
+    return `端口 ${err.port} ${reason}（${describeError(err)}）`;
+  }
+  return '启动失败：' + describeError(err);
+}
+
 function printBanner(runtime, url) {
   const { llm, config } = runtime;
   const lines = [
@@ -209,8 +276,10 @@ function printBanner(runtime, url) {
     `  模型服务：   ${llm.providerLabel}${llm.needsKey ? (llm.apiKey ? '（Key 已配置）' : '（未填 Key）') : '（本地/免 Key）'}`,
     `  记忆文件：   ${config.paths.storeFile}`,
     `  回复发送：   ${replyChannelLabel(config)}`,
-    `  接入微信：   POST ${url}/webhook/wechat   （见 docs/接入微信.md）`,
-    `  接入抖音：   POST ${url}/webhook/douyin   （见 docs/接入抖音.md）`,
+    ...(url ? [
+      `  接入微信：   POST ${url}/webhook/wechat   （见 docs/接入微信.md）`,
+      `  接入抖音：   POST ${url}/webhook/douyin   （见 docs/接入抖音.md）`,
+    ] : ['  内核连接：   本地 IPC（未监听 TCP）']),
     `  拍一拍：     配置项 pat.replyChance / pat.backChance / pat.cooldownSec / pat.maxPerHour`,
     '  ────────────────────────────────────────────',
     '  按 Ctrl+C 停止',
@@ -252,7 +321,7 @@ function runDoctor() {
   } catch (err) {
     push('数据目录可写', false, err.message);
   }
-  push('端口可用', true, `${config.server.host}:${config.server.port}（启动时会再确认）`);
+  push('配置监听地址', true, `${config.server.host}:${config.server.port}（启动时会再确认）`);
   for (const [platform, gw] of Object.entries(config.gateway || {})) {
     push(
       `${platform} 网关`,
@@ -300,19 +369,18 @@ async function main() {
 
   let instance;
   try {
-    instance = await startServer({ port });
+    const desktopIpc = args.includes('--desktop-pipe') || args.includes('--desktop-ipc');
+    if (desktopIpc && args.includes('--http')) throw new Error('不能同时指定本地 IPC 和 HTTP');
+    instance = await startServer({
+      port, desktopFallback: args.includes('--desktop-port-fallback'),
+      desktopIpc,
+    });
   } catch (err) {
-    if (isDataLockError(err)) {
-      console.error(`\n❌ 数据目录正忙：${err.message}\n`);
-    } else if (err.code === 'EADDRINUSE') {
-      console.error(`\n❌ 端口被占用了（${err.port || '默认端口'}）。换个端口：node server.js --port=8788\n`);
-    } else {
-      console.error('\n❌ 启动失败：', err && err.stack ? err.stack : err, '\n');
-    }
+    console.error('❌ ' + startupError(err));
     process.exit(1);
   }
   printBanner(instance.runtime, instance.url);
-  instance.runtime.logger.info(`服务已启动 ${instance.url}，模式=${instance.runtime.llm.isMock ? '演示' : '真实 API'}`);
+  instance.runtime.logger.info(`服务已启动 ${instance.url || '本地 IPC'}，模式=${instance.runtime.llm.isMock ? '演示' : '真实 API'}`);
 
   let stopping = false;
   const shutdown = async () => {
@@ -344,4 +412,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { startServer, createRuntime, createHandler, statusPayload, applySettings, VERSION };
+module.exports = { startServer, startupError, createRuntime, createHandler, statusPayload, applySettings, VERSION };

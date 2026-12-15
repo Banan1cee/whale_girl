@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { isLocalRequest: isLoopbackRequest } = require('../infra/localIpc');
 
 /**
  * 请求安全闸：
@@ -41,11 +42,6 @@ function applySecurityHeaders(res) {
         "object-src 'none'; base-uri 'none'; form-action 'self'"
     );
   } catch { /* 头写不进去不影响响应体 */ }
-}
-
-function isLoopbackRequest(req) {
-  const ip = String((req.socket && req.socket.remoteAddress) || '');
-  return ip === '' || ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
 }
 
 /**

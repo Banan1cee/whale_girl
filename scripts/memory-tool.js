@@ -28,11 +28,12 @@ const dryRun = rest.includes('--dry-run') || arg === '--dry-run';
 /** 服务在跑的时候写记忆会被内存里的旧状态盖回去，导入前先探一下端口 */
 async function serverRunning() {
   const serverUp = await new Promise((resolve) => {
-    let port = 8787;
+    let port;
     try {
       const saved = Number(fs.readFileSync(path.join(root, 'data', 'server-port.txt'), 'utf8'));
       if (Number.isInteger(saved) && saved > 0 && saved < 65536) port = saved;
-    } catch { /* 默认端口 */ }
+    } catch { /* IPC 模式不发布端口，数据锁仍然有效。 */ }
+    if (!port) return resolve(false);
     const probe = net.connect({ host: '127.0.0.1', port });
     probe.setTimeout(600, () => { probe.destroy(); resolve(false); });
     probe.once('connect', () => { probe.destroy(); resolve(true); });
@@ -128,6 +129,16 @@ async function main() {
       console.log('      请先停止服务（关掉启动器，或运行 scripts\\stop-all.ps1）再导入。');
       return 1;
     }
+    let lock;
+    if (!dryRun) {
+      try {
+        lock = dataLock.acquire({ dataDir: path.join(root, 'data'), purpose: 'import' });
+      } catch (err) {
+        console.error('不能导入：无法独占数据目录，未写入记忆。');
+        console.error(describeError(err));
+        return 1;
+      }
+    }
     let chatStore = null;
     let report = null;
     try {
@@ -142,7 +153,11 @@ async function main() {
       });
     } finally {
       // dry-run 不落盘，连 flush 都省掉
-      if (chatStore && !dryRun) chatStore.close();
+      try {
+        if (chatStore && !dryRun) chatStore.close();
+      } finally {
+        lock?.releaseSync();
+      }
     }
     if (asJson) {
       console.log(JSON.stringify({ file, format: loaded.format, dryRun, ...report }, null, 2));

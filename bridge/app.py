@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """bridge composition root: creates BridgeRuntime and runs start()."""
+import functools
+
 import engine as G
 from account_mixin import AccountMixin
 from bridge_log import dump_hang_trace
+from instance_lock import InstanceLock, InstanceLockError
 from parent_watch import start_watchdog
 from window_mixin import WindowMixin
 from sender_mixin import SenderMixin
@@ -12,14 +15,47 @@ from receiver_mixin import ReceiverMixin
 from loop_mixin import LoopMixin
 
 
+def _is_cli_invocation(argv):
+    return ('--list-accounts' in argv or '--bg-probe' in argv
+            or '--bg-send' in argv)
+
+
+def _bridge_instance_locked(method):
+    @functools.wraps(method)
+    def wrapped(self, *args, **kwargs):
+        if _is_cli_invocation(G.sys.argv):
+            return method(self, *args, **kwargs)
+        instance_lock = InstanceLock()
+        try:
+            acquired = instance_lock.acquire()
+        except InstanceLockError as exc:
+            G.log_error('单实例锁获取失败，桥接不会启动：%s' % (exc,))
+            return 1
+        if not acquired:
+            G.log('已经有一个桥接在跑了（单实例锁被占用），本进程退出。')
+            return 0
+        if instance_lock.abandoned:
+            G.boot('单实例锁已接管（%s）' % instance_lock.describe())
+        else:
+            G.boot('单实例锁已获取（%s）' % instance_lock.describe())
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            instance_lock.release()
+
+    return wrapped
+
+
 class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceMixin, ReceiverMixin, LoopMixin):
 
+    @_bridge_instance_locked
     def start(self):
         G.boot('进入 main()')
         if '--list-accounts' in G.sys.argv:
             return G.list_accounts_cli()
         if '--bg-probe' in G.sys.argv or '--bg-send' in G.sys.argv:
             return G._bg_cli()
+        self.cfg = G.CURRENT_CONFIG
         # 启动器正常关闭会直接结束进程树；被强杀时只剩 stdin 管道关闭，
         # 这里读到 EOF 就退出，避免留下孤儿桥接。
         start_watchdog(on_close=lambda: G.log('启动器已退出，桥接随之关闭。'))
@@ -40,25 +76,6 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
             G.log_warn('[!] 路径里有中文/非英文字符：', G.safe_path(G.ROOT))
             G.log('    微信 UI 自动化在这种路径下会失败（发送一直报「拒绝访问」）。')
             G.log('    请把整个文件夹移到纯英文路径再启动，例如 D:\\whale-girl-3.0')
-        _lock_sock = None
-        try:
-            import socket as _socket
-            _lock_sock = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
-            _lock_sock.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 0)
-            _lock_sock.bind(('127.0.0.1', G.BRIDGE_LOCK_PORT))
-            _lock_sock.listen(1)
-            G.boot('单实例锁已获取（端口 %d）' % G.BRIDGE_LOCK_PORT)
-        except OSError as e:
-            G.log('已经有一个桥接在跑了（端口 %d 被占用），本进程退出：%r' % (G.BRIDGE_LOCK_PORT, e))
-            try:
-                if _lock_sock:
-                    _lock_sock.close()
-            except Exception:
-                pass
-            return 0
-        except Exception as e:
-            _lock_sock = None
-            G.log_warn('单实例锁获取失败，继续启动（可能重复收消息）：', repr(e))
         try:
             import faulthandler
             try:
@@ -147,7 +164,6 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
                 G.log('源码运行：先装 bridge/requirements.txt 里的依赖，并把 vendor/wechatauto 加进 PYTHONPATH；')
                 G.log('用启动器时它会自动从 runtime/python 加载，不用手动装包。')
             return 1
-        self.cfg = G.CURRENT_CONFIG
         self.token = G.bridge_config.wechat_token(self.cfg)
         self.bot_url = G.build_bot_url(self.cfg)
         self.aliases = ((self.cfg.get('persona') or {}).get('aliases') or []) + [(self.cfg.get('persona') or {}).get('name') or '鲸鲸']
@@ -260,9 +276,11 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
         self.PAT_LAST = {}
         self.PAT_SENT = {}
         self.sticker_headers = {'x-bot-token': self.token, 'x-whale-bridge': '1'}
-        self.sticker_base = self.bot_url.rsplit('/webhook', 1)[0]
-        if not G.wait_for_server(self.bot_url, timeout=30):
+        ready_url = G.wait_for_server(self.bot_url, timeout=30, cfg=self.cfg, token=self.token)
+        if not ready_url:
             return 2
+        self.bot_url = ready_url
+        self.sticker_base = self.bot_url.rsplit('/webhook', 1)[0]
         G.log('开始监听新消息…（Ctrl+C 退出）')
         self.pipeline = G.MessagePipeline(workers=G.PIPELINE_WORKERS, per_chat_limit=G.PIPELINE_QUEUE_LIMIT, log=G.log)
         self.batches = G.MessageBatches(limit=max(4, G.PIPELINE_QUEUE_LIMIT * 2), log=G.log)
