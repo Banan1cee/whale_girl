@@ -24,7 +24,7 @@ pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launc
 - Flutter SDK 放入 PATH，或给脚本传 `-Flutter <flutter.bat 的路径>`；Windows 编译还需要 Visual Studio C++ 桌面构建工具、Windows SDK 和可在 PATH 找到的 `nuget.exe`。
 - 产物位于 `launcher_flutter/build/windows/x64/runner/Release/`。运行时需要完整目录中的 DLL 和 `launcher_runtime/`，不能只复制 EXE；用户数据保留在 `data/`。
 - 未实际构建时明确写「启动器待构建」，未做客户端安装自测时明确说明范围，不把源码检查写成客户端验证通过。
-- 安装包由 `.github/workflows/installer.yml` 构建，内置 Node、Python 和 Flutter 运行库；不再安装 .NET 桌面运行时。现有 WPF 回归仍由 `tests.yml` 保留。
+- 安装包由 `.github/workflows/installer.yml` 构建，内置 Node、Python 和 Flutter 运行库；不再安装 .NET 桌面运行时。默认回归验证现行 Node、Python 和 Flutter 实现。WPF 的 C# 回归可通过 `node scripts/test-tasks.js --task <id>` 手动执行。
 - 详细步骤见 `CONTRIBUTING.md` 第五节、`launcher_flutter/README.md` 和 `docs/打包与签名.md`。
 
 ## 2. 代码与测试

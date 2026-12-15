@@ -25,6 +25,8 @@ function validatePlan(plan, root = ROOT) {
   for (const task of plan.tasks) {
     if (!/^[a-z0-9-]+$/.test(task.id) || ids.has(task.id)) errors.push(`invalid or duplicate task ${task.id}`);
     if ('ci' in task && typeof task.ci !== 'boolean') errors.push(`invalid ci flag for ${task.id}`);
+    if ('manual' in task && typeof task.manual !== 'boolean') errors.push(`invalid manual flag for ${task.id}`);
+    if (task.manual && task.ci !== false) errors.push(`manual task cannot be required in CI: ${task.id}`);
     ids.add(task.id);
     if (!Array.isArray(task.commands) || !task.commands.length || task.commands.some((command) =>
       !Array.isArray(command) || !command.length || command.some((part) => typeof part !== 'string' || !part))) {
@@ -110,7 +112,7 @@ function runTasks(plan, { ids, root = ROOT, platform = process.platform, env = p
     };
   };
   const tasks = [];
-  for (const task of plan.tasks.filter((task) => !ids || ids.includes(task.id))) {
+  for (const task of plan.tasks.filter((task) => ids ? ids.includes(task.id) : !task.manual)) {
     const row = { id: task.id, status: 'checked', caseExecution: 'not_observed', commands: [] };
     tasks.push(row);
     if (task.platform && task.platform !== platform) {

@@ -3,6 +3,8 @@
 每一行都是一次真实故障：先有现象，再定位根因，最后落一个能重复验证的修复。
 修新 bug 时照这个格式加到最上面，并在 `tests/` 里补一条能复现它的测试。
 
+回归测试列保留各版本修复时的验证记录。WPF 测试为历史记录，现行启动器的回归入口在 `launcher_flutter/test/`。
+
 **已接受的破坏性变更（BREAKING，2026-11-14）**：上游 PR155 已移除旧人设汇总响应与补丁写入中的 `preset`、`text`、`emotions` 语义，以及相关预设转换、预览支持、旧管理命令与设置项。用户于 2026-11-14 明确接受这些既有移除；上述旧 API 字段与旧命令不再支持，不保留这些旧能力的向后兼容语义。本次文档补记不表示三项缺陷纠错引入了上述移除，也不授权其他接口或权限收缩。
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
@@ -162,11 +164,10 @@
 2. **定位到最底层**：现象 → 直接原因 → 根因（哪个判断/哪行代码/哪个环境假设）。
 3. **一处修复**：同类判断只保留一份实现（主人判定、mime 判定、ffmpeg 查找都是这么收的）。
 4. **补回归测试**：`tests/` 里要有能在修复前失败、修复后通过的用例。
-   台账这一列只写 CI 真的会执行的入口，自检会拿 `.github/workflows/` 反查，写错就红：
+   新增台账条目写现行 CI 会执行的入口：
    - JS：`tests/xxx.test.js`（`npm test` 只跑 `tests/` 浅一层，别放子目录）
    - Python：`tests/test_xxx.py`（`unittest discover -s tests -p 'test_*.py'`）
-   - C#：`tests/voice-send/VoiceSendChecks.csproj` 这类**项目文件**，或直接写它所在目录
-     （如 `tests/launcher/Checks`，自检会归约到目录里 CI 执行的 csproj）
+   - Flutter：`launcher_flutter/test/*_test.dart`（`flutter test`）
    - 出包类：写 `scripts/release-check.js` 这类真的在 CI 里跑的自检脚本；一个 bug 一行，
      别写「启动器构建」这种没法验证的说法
 5. **写进这里**：一行一个问题，别让下一个人重踩。

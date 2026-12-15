@@ -4,7 +4,7 @@ name: tests
 # Flutter SDK 与 Pub 依赖由 CI 下载，发消息、看图、API Key 相关用例都使用 mock。
 #
 # 独立回归并行运行；单个套件失败也不取消其他套件，最后统一汇总。
-# 保留 Windows 路径、WinRT 回归语义，并分别覆盖 Flutter 正式启动器与冻结的 WPF 参考实现。
+# 在 Windows 验证 Node、Python 桥接（含 WinRT）和正式 Flutter 启动器。
 on:
   push:
     branches: [main]
@@ -29,13 +29,13 @@ jobs:
   checks:
     name: 回归 (${{ matrix.suite }})
     # 必须是 Windows：Node 回归会启动 Python 并按 Windows 语义探测路径，
-    # Flutter 与冻结的 WPF 回归也需要 Windows 桌面工具链。
+    # Flutter 的 Windows 启动器也在此验证。
     runs-on: windows-2022
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        suite: [node, python, flutter, legacy]
+        suite: [node, python, flutter]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,19 +59,9 @@ jobs:
             return 'false'
           }
           $python = Matches @('^bridge/', '^vendor/wechatauto/', '\.py$', 'requirements.*\.txt$')
-          $flutter = Matches @('^launcher_flutter/', '^release-manifest\.json$', '^protocol\.json$', '^index(?:-v5)?\.json$', '^plugins/', '^config/', '^src/http/routes/(config|settings)\.js$', '^src/(infra/config|services/settings)\.js$')
-          $update = Matches @('^launcher/Update', '^scripts/update', '^release-manifest\.json$', '^tests/launcher/UpdateChecks/')
-          $voice = Matches @('^launcher/(Voice|Speech|BreezeSpeech)', '^launcher/Views/VoiceSend', '^tests/voice-send/')
-          $diagnostics = Matches @('^launcher/(AgentDiagnostic|Views/DiagPage)', '^scripts/tools/uia-diag\.py$', '^tests/launcher/DiagPageSmoke/')
-          $config = Matches @('^launcher/(ConfigurationPath|LocalConfiguration|RuntimeSupervisor)\.cs$', '^tests/config-path/')
-          $legacyWasm = Matches @('^src/plugins/', '^tests/legacy-wasm-mapper/', '^launcher/(PluginRuntime|PluginWasm|PluginManifest)')
-          $plugin = Matches @('^launcher/Plugin', '^launcher/Views/Plugin', '^tests/plugin-market/', '^tests/plugin-market-ui\.test\.js$', '^src/plugins/', '^src/services/plugin')
-          $lifecycle = Matches @('^launcher/(RuntimeSupervisor|Runtime|Process|MainWindow)', '^tests/launcher/Checks/', '^tests/launcher/FakeBridge/', '^scripts/test-launcher\.ps1$')
-          $groupIdle = Matches @('^launcher/(ContactDirectory|Views/ContactCheckList|Views/ReminderPage)', '^tests/launcher/GroupIdleChecks/', '^src/services/groupIdle\.js$', '^bridge/group_idle\.py$')
+          $flutter = Matches @('^launcher_flutter/', '^release-manifest\.json$', '^protocol\.json$', '^index(?:-v5)?\.json$', '^plugins/', '^config/', '^src/http/', '^src/infra/config', '^src/services/(settings|launcher|plugin|unifiedPlugin|agentPlugin|groupIdle|features/personaSettings)', '^bridge/', '^scripts/(update|migrate|tools/uia-diag)', '^server\.js$')
           foreach ($pair in @{
-            python = $python; flutter = $flutter; update = $update; voice = $voice; diagnostics = $diagnostics
-            config = $config; 'legacy-wasm' = $legacyWasm; plugin = $plugin; lifecycle = $lifecycle
-            'group-idle' = $groupIdle
+            python = $python; flutter = $flutter
           }.GetEnumerator()) {
             "$($pair.Key)=$($pair.Value)" >> $env:GITHUB_OUTPUT
           }
@@ -86,24 +76,6 @@ jobs:
         if: matrix.suite == 'node' || matrix.suite == 'python'
         with:
           python-version: '3.12'
-
-      # 镜像一般自带 .NET 10；每次无条件下载 SDK 要 300MB、约 37 秒，
-      # 所以先看本机有没有，缺了才装。版本线仍是 10.0.x。
-      - name: 检查 .NET 10 SDK
-        id: sdk
-        if: matrix.suite == 'node' || matrix.suite == 'legacy'
-        shell: pwsh
-        run: |
-          $found = @()
-          try { $found = @(dotnet --list-sdks 2>$null | Where-Object { $_ -match '^10\.0\.' }) } catch {}
-          $has = ($found.Count -gt 0).ToString().ToLower()
-          Write-Output "has10=$has"
-          "has10=$has" >> $env:GITHUB_OUTPUT
-
-      - uses: actions/setup-dotnet@v4
-        if: (matrix.suite == 'node' || matrix.suite == 'legacy') && steps.sdk.outputs.has10 != 'true'
-        with:
-          dotnet-version: '10.0.x'
 
       - name: 准备 Flutter 3.50.2
         id: flutter-sdk
@@ -226,47 +198,6 @@ jobs:
         if: always() && matrix.suite == 'flutter' && (github.event_name != 'pull_request' || steps.changed.outputs.flutter == 'true')
         shell: pwsh
         run: node scripts/test-tasks.js --task launcher-build --report artifacts/test-tasks/launcher-build.json
-
-      - name: 更新摘要解析与兼容回归
-        if: always() && matrix.suite == 'legacy' && (github.event_name != 'pull_request' || steps.changed.outputs.update == 'true')
-        shell: pwsh
-        run: node scripts/test-tasks.js --task update-checks --report artifacts/test-tasks/update-checks.json
-
-      - name: 语音实验开关与发送回归（模拟接口，不发消息）
-        if: always() && matrix.suite == 'legacy' && (github.event_name != 'pull_request' || steps.changed.outputs.voice == 'true')
-        shell: pwsh
-        timeout-minutes: 3
-        run: node scripts/test-tasks.js --task voice-send --report artifacts/test-tasks/voice-send.json
-
-      - name: 插件安装与运行回归
-        if: always() && matrix.suite == 'legacy' && (github.event_name != 'pull_request' || steps.changed.outputs.plugin == 'true')
-        shell: pwsh
-        run: node scripts/test-tasks.js --task plugin-market --report artifacts/test-tasks/plugin-market.json
-
-      - name: 旧版 Wasm 插件兼容映射回归
-        if: always() && matrix.suite == 'legacy' && (github.event_name != 'pull_request' || steps.changed.outputs.legacy-wasm == 'true')
-        shell: pwsh
-        run: node scripts/test-tasks.js --task legacy-wasm-mapper --report artifacts/test-tasks/legacy-wasm-mapper.json
-
-      - name: 启动器进程生命周期回归（模拟桥接）
-        if: always() && matrix.suite == 'legacy' && (github.event_name != 'pull_request' || steps.changed.outputs.lifecycle == 'true')
-        shell: pwsh
-        run: node scripts/test-tasks.js --task launcher-lifecycle --report artifacts/test-tasks/launcher-lifecycle.json
-
-      - name: 启动器群聊开话题回归
-        if: always() && matrix.suite == 'legacy' && (github.event_name != 'pull_request' || steps.changed.outputs.group-idle == 'true')
-        shell: pwsh
-        run: node scripts/test-tasks.js --task launcher-group-idle --report artifacts/test-tasks/launcher-group-idle.json
-
-      - name: 启动器诊断页与维护安全回归
-        if: always() && matrix.suite == 'legacy' && (github.event_name != 'pull_request' || steps.changed.outputs.diagnostics == 'true')
-        shell: pwsh
-        run: node scripts/test-tasks.js --task launcher-diagnostics-page --report artifacts/test-tasks/launcher-diagnostics-page.json
-
-      - name: 配置路径迁移回归（legacy → data/config.json）
-        if: always() && matrix.suite == 'legacy' && (github.event_name != 'pull_request' || steps.changed.outputs.config == 'true')
-        shell: pwsh
-        run: node scripts/test-tasks.js --task config-path --report artifacts/test-tasks/config-path.json
 
   # 必需检查名保持不变：分支保护引用的是「测试 / 分层 / 编译」，
   # 所以用这个只做汇总的 job 收口，子 job 的名字可以随便改。
