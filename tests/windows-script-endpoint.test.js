@@ -385,6 +385,15 @@ test('stop-all 保存本目录服务记忆，且不因无关端口误报', { tim
   });
   await waitForLine(child, 'READY ');
   try {
+    const portFile = path.join(fixture, 'data', 'server-port.txt');
+    const savedPort = fs.readFileSync(portFile);
+    fs.unlinkSync(portFile);
+    writeDataLock(fixture, child.pid);
+    const managed = await runPowerShell(stopAll, ['-AppRoot', fixture], { timeout: 20000 });
+    assert.notEqual(managed.status, 0);
+    assert.match(managed.stdout + managed.stderr, /请从启动器停止内核/);
+    assert.equal(child.exitCode, null);
+    fs.writeFileSync(portFile, savedPort);
     writeDataLock(fixture, child.pid + 100000);
     const rejected = await runPowerShell(stopAll, ['-AppRoot', fixtureAlias], { timeout: 20000 });
     assert.notEqual(rejected.status, 0, rejected.stdout + rejected.stderr);

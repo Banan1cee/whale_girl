@@ -82,7 +82,7 @@ function Find-Targets {
 }
 
 # 停止前先保存当前记忆；失败时保留服务，避免强杀丢掉尚未写盘的数据。
-$port = 8787
+$port = 0
 try {
   $value = [int](Get-Content -LiteralPath (Join-Path $dataDir 'server-port.txt') -Raw -ErrorAction Stop)
   if ($value -gt 0 -and $value -lt 65536) { $port = $value }
@@ -90,6 +90,7 @@ try {
 $serviceIds = @(Find-Targets | Where-Object { $_.Label -eq '鲸鲸服务' } | ForEach-Object { [int]$_.Pid })
 if ($serviceIds.Count -gt 0) {
   try {
+    if (-not $port) { throw '未发现 HTTP 监听记录。若使用桌面本地连接，请从启动器停止内核后再运行此脚本。' }
     $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/healthz" -TimeoutSec 3 -ErrorAction Stop
     if ($health.ok -ne $true -or $health.up -ne $true -or $health.service -ne 'whale-girl' -or -not $health.pid -or $serviceIds -notcontains [int]$health.pid) {
       throw '无法确认本目录的内核身份'

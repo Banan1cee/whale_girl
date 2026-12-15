@@ -17,7 +17,8 @@ const root = path.resolve(__dirname, '../..');
 function serve() {
   const token = process.env.WHALE_PROBE_TOKEN;
   const gateway = new Gateway({ platform: 'wechat', options: { inboundToken: token } });
-  const runtime = { config: { server: {} }, gateways: new Map([['wechat', gateway]]), logger: console };
+  // 原型没有桌面会话。随机业务令牌按现有远程策略验证，默认令牌仍须被拒绝。
+  const runtime = { config: { server: { allowRemote: true }, gateway: { wechat: { inboundToken: token } } }, gateways: new Map([['wechat', gateway]]), logger: console };
   const router = new Router(runtime);
   registerBridge(router);
   const counts = { slow: 0, drops: 0, bytes: 0, echoes: 0, heartbeats: 0 };
