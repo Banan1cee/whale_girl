@@ -368,7 +368,6 @@ def write_accounts_cache(db_dir, account='', nick='', probe_others=True, deadlin
     except Exception as e:
         log('账号缓存补写失败（不影响收发）：', repr(e))
         return False
-BRIDGE_LOCK_PORT = 47821
 VOICE_ENABLED = False
 VOICE_PROVIDER = 'auto'
 VOICE_BASE_URL = 'https://api.deepseek.com/v1/tools/asr'
@@ -385,9 +384,9 @@ if _BOOT_CONFIG_VALID:
 MOCK_NOTICED = {'done': False}
 boot('脚本开始执行')
 
-def wait_for_server(url, timeout=30):
+def wait_for_server(url, timeout=30, **kwargs):
     """兼容旧调用：实现在 config.py。"""
-    return _wait_for_server(url, timeout)
+    return _wait_for_server(url, timeout, **kwargs)
 
 def ensure_ffmpeg_env():
     """兼容旧调用：实现在 config.py。"""

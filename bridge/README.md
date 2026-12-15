@@ -13,6 +13,7 @@
 bridge/
 ├─ __main__.py           # python -m bridge 入口
 ├─ app.py                # 组合根：BridgeRuntime.start() / 生命周期
+├─ instance_lock.py      # 桥接与 UIA 自检互斥
 ├─ account_mixin.py      # 数据库打开、账号识别、账号切换、发送闸
 ├─ window_mixin.py       # 窗口探测、前台/置顶、快照还原、UIA 静默
 ├─ sender_mixin.py       # bg / UIA / 键盘 / OCR 通道与 send_text/send_at
@@ -67,6 +68,12 @@ GBK 字节 `WM_CHAR` + `PostMessage` 点发送按钮，全程不碰前台。
 - 不依赖 `wechatauto` 的 GUI 驱动，所以 UIA 引擎假死时它照样能用
 - 纯逻辑自检：`python scripts/bg-selftest.py`（不需要微信在线）
 - 实机自检：`python -m bridge --bg-probe`（会打印前后前台窗口号）
+
+## Windows 启动和排障
+
+同一 Windows 登录会话只允许一个常驻桥接或 UIA 自检操作微信。跨安装目录也会互斥。桥接退出后可重新启动，无需删除锁文件。锁占用和桥接在线是两件事，在线状态以当前内核收到的心跳为准。
+
+桌面版当前继续使用本机 HTTP。Windows 启动器自管的本机内核在配置端口冲突或被拒绝时可自动换用系统分配的端口。桥接启动期间会重新读取 `data/server-port.txt`，核对 `/healthz` 的进程号与 `data/.data.lock` 中的内核所有者，再通过只读网关请求确认令牌。设置 `WHALE_BOT_URL` 时保留指定的外部服务地址和原有健康检查。排障命令见[接入微信](../docs/接入微信.md#状态与常见问题)。
 
 维护边界：
 

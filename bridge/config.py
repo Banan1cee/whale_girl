@@ -52,12 +52,24 @@ def wechat_token(cfg):
     return inbound_token(cfg)
 
 
+def _data_dir():
+    return os.path.expanduser(os.environ.get('WHALE_DATA_HOME') or os.path.join(ROOT, 'data'))
+
+
+def _matches_server(pid):
+    # 同机多份安装都能返回正确的服务名，必须先比对本目录数据锁。
+    with open(os.path.join(_data_dir(), '.data.lock'), encoding='utf-8') as source:
+        owner = json.load(source)
+    return (isinstance(owner, dict) and owner.get('purpose') == 'server'
+            and type(pid) is int and pid > 0 and owner.get('pid') == pid)
+
+
 def build_bot_url(cfg):
     # 端口优先级：环境变量 > 服务写下的实际端口 > config.server.port
     # （服务用 --port= 启动时 config 里还是老端口，读文件才不会连错）
     port = (cfg.get("server") or {}).get("port", 8787)
     try:
-        with open(os.path.join(ROOT, "data", "server-port.txt"), "r", encoding="utf-8") as _pf:
+        with open(os.path.join(_data_dir(), "server-port.txt"), "r", encoding="utf-8") as _pf:
             _p = int((_pf.read() or "").strip())
             if 0 < _p < 65536:
                 port = _p
@@ -66,33 +78,52 @@ def build_bot_url(cfg):
     return os.environ.get("WHALE_BOT_URL", "http://127.0.0.1:%s/webhook/wechat" % port)
 
 
-def wait_for_server(url, timeout=30):
-    """等本地服务真的在监听。
+def wait_for_server(url, timeout=30, *, cfg=None, token=None):
+    """携带配置时返回通过验证的最新地址，旧调用仍返回布尔值。
 
     用户最常见的坑：先点桥接、后点服务，或者两者同时启动。
     服务从进程起来到 listen() 完成要 1~3 秒，这段时间桥接每来一条消息就报
     「由于目标计算机积极拒绝，无法连接」。这里先等它起来，再开始监听。
     """
     import time as _t
-    health = url.rsplit("/webhook", 1)[0] + "/healthz"
     deadline = _t.monotonic() + max(5, timeout)
     waited = 0
+    reason = '内核尚未响应'
+    local = cfg is not None and not os.environ.get('WHALE_BOT_URL')
     while _t.monotonic() < deadline:
+        if cfg is not None:
+            url = build_bot_url(cfg)
+        health = url.rsplit("/webhook", 1)[0] + "/healthz"
         try:
-            r = LOCAL_HTTP.get(health, timeout=3)
+            r = LOCAL_HTTP.get(health, timeout=3, allow_redirects=False)
             body = r.json() if r.status_code == 200 else None
-            if (isinstance(body, dict) and body.get("ok") is True
+            if not (isinstance(body, dict) and body.get("ok") is True
                     and body.get("up") is True and body.get("service") == "whale-girl"):
-                if waited > 0:
-                    log("服务已就绪（等了 %d 秒）" % waited)
-                return True
-        except Exception:
-            pass
+                reason = '健康检查未通过（HTTP %d）' % r.status_code
+            elif local and not _matches_server(body.get('pid')):
+                reason = '内核进程与当前数据目录不符'
+            else:
+                if local:
+                    # GET 仅校验网关身份，不提前上报“已经开始监听微信”。
+                    auth = LOCAL_HTTP.get(url, headers={'x-bot-token': token or ''},
+                                          timeout=3, allow_redirects=False)
+                    if auth.status_code in (401, 403):
+                        log_error('微信桥接鉴权失败（HTTP %d），请核对桥接令牌。' % auth.status_code)
+                        return False
+                if local and auth.status_code != 200:
+                    reason = '微信网关未就绪（HTTP %d）' % auth.status_code
+                else:
+                    if waited > 0:
+                        log("服务已就绪（等了 %d 秒）" % waited)
+                    return url if cfg is not None else True
+        except Exception as exc:
+            code = getattr(exc, 'winerror', None) or getattr(exc, 'errno', None)
+            reason = type(exc).__name__ + ('（错误码 %s）' % code if code else '')
         if waited == 0:
             log("等服务起来（最多 %d 秒）…" % timeout)
         _t.sleep(1)
         waited += 1
-    log_error("[!] 等了 %d 秒服务还没起来。先在启动器里点「启动」，等状态变成「运行中」再跑桥接。" % timeout)
+    log_error("[!] 内核等待超时（%d 秒）：%s。请检查内核启动日志和实际监听地址。" % (timeout, reason))
     return False
 
 
