@@ -57,7 +57,8 @@ async function main() {
     assert.match(guide, /plugin-pre-protocol/);
     assert.match(guide, /Windows WPF 启动器从 4\.2\.1 升到 4\.3 的历史流程/);
     assert.match(guide, /id="flutter-legacy-plugins"/);
-    assert.match(guide, /预览升级/);
+    assert.match(guide, /预览全部升级/);
+    assert.match(guide, /备份并全部升级/);
     assert.match(guide, /href="https:\/\/wgirl\.zyyc\.cc\/guide\/"/);
     assert.match(guide, /href="\.\.\/guide\/" aria-current="page"/);
     const topics = ['install', 'model', 'wechat-bridge', 'first-reply', 'workbench-43', 'troubleshooting', 'phone-control', 'plugins', 'data', 'recovery'];

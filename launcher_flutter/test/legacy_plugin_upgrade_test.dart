@@ -14,6 +14,7 @@ import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/pages/plugins_page.dart';
+import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
 import 'launcher_regressions_test.dart' show themed;
 
@@ -25,13 +26,34 @@ const downloadUrl =
 
 String digest(List<int> bytes) => sha256.convert(bytes).toString();
 
+PluginCatalogEntry _listing(
+    PluginManifest manifest, Map<String, Uint8List> packages) {
+  final manifestBytes = utf8.encode(jsonEncode(manifest.raw));
+  final bytes = ZipEncoder().encodeBytes(Archive()
+    ..addFile(ArchiveFile.bytes('plugin.json', manifestBytes))
+    ..addFile(ArchiveFile.bytes('plugin.wasm', [0, 97, 115, 109, 1, 0, 0, 0])));
+  final path = 'packages/${manifest.id}-${manifest.version}.zip';
+  final url = 'https://cdn.jsdelivr.net/gh/example/market@main/$path';
+  packages[url] = bytes;
+  return PluginCatalogEntry(
+      manifest: manifest,
+      manifestSha256: digest(manifestBytes),
+      packagePath: path,
+      downloadUrl: url,
+      packageSha256: digest(bytes),
+      packageBytes: bytes.length,
+      updatedAt: '',
+      readme: null,
+      discussionIssue: 0);
+}
+
 class _TestMarket extends PluginMarketService {
   _TestMarket({required super.rootDirectory, super.client});
-  late PluginCatalogEntry entry;
+  final entries = <PluginCatalogEntry>[];
 
   @override
   Future<List<PluginCatalogEntry>> catalog({bool force = false}) async =>
-      [entry];
+      entries;
   @override
   Future<List<PersonaCatalogEntry>> personaCatalog(
           {bool force = false}) async =>
@@ -66,6 +88,7 @@ void main() {
   late _TestMarket service;
   late PluginCatalogEntry candidate;
   late Uint8List download;
+  late Map<String, Uint8List> packages;
   late bool offline;
   late int requests;
 
@@ -83,13 +106,16 @@ void main() {
     oldZip.writeAsBytesSync(original);
     offline = false;
     requests = 0;
+    packages = {};
     service = _TestMarket(
       rootDirectory: root.path,
       client: MockClient((request) async {
-        expect(request.url.toString(), downloadUrl);
         requests++;
         if (offline) throw http.ClientException('offline');
-        return http.Response.bytes(download, 200);
+        final bytes = packages[request.url.toString()];
+        return bytes == null
+            ? http.Response('Not found', 404)
+            : http.Response.bytes(bytes, 200);
       }),
     );
     final manifest = PluginManifest.parse({
@@ -116,22 +142,9 @@ void main() {
         },
       },
     });
-    final manifestBytes = utf8.encode(jsonEncode(manifest.raw));
-    download = ZipEncoder().encodeBytes(Archive()
-      ..addFile(ArchiveFile.bytes('plugin.json', manifestBytes))
-      ..addFile(
-          ArchiveFile.bytes('plugin.wasm', [0, 97, 115, 109, 1, 0, 0, 0])));
-    candidate = PluginCatalogEntry(
-        manifest: manifest,
-        manifestSha256: digest(manifestBytes),
-        packagePath: 'packages/context-notes-2.0.0.zip',
-        downloadUrl: downloadUrl,
-        packageSha256: digest(download),
-        packageBytes: download.length,
-        updatedAt: '',
-        readme: null,
-        discussionIssue: 0);
-    service.entry = candidate;
+    candidate = _listing(manifest, packages);
+    download = packages[downloadUrl]!;
+    service.entries.add(candidate);
   });
 
   tearDown(() async {
@@ -142,70 +155,137 @@ void main() {
   Future<LegacyPluginUpgrade> preview() async => service.previewLegacyUpgrade(
       (await service.listLegacyInstalled()).single, candidate, host);
 
-  testWidgets(
-      'narrow installed view previews, cancels and confirms a migration',
-      (tester) async {
-    tester.view.physicalSize = const Size(390, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final controller = _Controller(
-      platform: LauncherPlatform(root.path),
-      pluginMarket: service,
-      initialVersion: host,
-      api: LauncherApi(
-          client: MockClient((_) async => http.Response(
-              '{"ok":true,"features":[{"key":"plugins","value":true}]}', 200))),
-    );
-    addTearDown(controller.dispose);
-    File(p.join(live.path, 'settings.json'))
-        .writeAsStringSync('{"enabled":true,"count":"outdated"}');
-    Future<void> waitFor(Finder target) async {
-      for (var attempts = 0;
-          attempts < 25 && target.evaluate().isEmpty;
-          attempts++) {
-        await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump(const Duration(milliseconds: 30));
+  for (final withFailures in [false, true]) {
+    testWidgets(
+        'narrow installed view confirms all upgrades once (failures: $withFailures)',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = _Controller(
+        platform: LauncherPlatform(root.path),
+        pluginMarket: service,
+        initialVersion: host,
+        api: LauncherApi(
+            client: MockClient((_) async => http.Response(
+                '{"ok":true,"features":[{"key":"plugins","value":true}]}',
+                200))),
+      );
+      addTearDown(controller.dispose);
+      final settings = File(p.join(live.path, 'settings.json'))
+        ..writeAsStringSync('{"enabled":true,"count":"outdated"}');
+      File addOld(String pluginId) {
+        final fixture = File(p.join('..', 'tests', 'fixtures',
+            'legacy-packages', '$pluginId-1.0.0.zip'));
+        return fixture.copySync(p.join(plugins.path, '$pluginId.zip'));
       }
-      expect(target, findsOneWidget,
-          reason: tester
-              .widgetList<Text>(find.byType(Text))
-              .map((text) => text.data ?? text.textSpan?.toPlainText())
-              .join(' | '));
-      await tester.pump(const Duration(milliseconds: 220));
-    }
 
-    await tester.pumpWidget(themed(PluginsPage(controller: controller)));
-    await waitFor(find.text('Context notes'));
-    await tester.tap(find.text('已安装').first);
-    final button = find.text('预览升级');
-    await waitFor(button);
-    await tester.ensureVisible(button);
-    await tester.tap(button);
-    final confirm = find.text('备份并升级');
-    await waitFor(confirm);
-    expect(find.textContaining('将保留的设置：enabled', findRichText: true),
-        findsOneWidget);
-    expect(
-        find.textContaining('需重新配置：count', findRichText: true), findsOneWidget);
-    expect(backups.existsSync(), isFalse);
-    await tester.tap(find.text('取消').last);
-    await waitFor(find.text('已取消插件升级。'));
-    expect(oldZip.readAsBytesSync(), original);
-    expect(backups.existsSync(), isFalse);
+      PluginCatalogEntry addListing(String pluginId, String name) {
+        final entry = _listing(
+            PluginManifest.parse({
+              ...candidate.manifest.raw,
+              'id': pluginId,
+              'name': name,
+              'author': 'Banan1cee',
+            }),
+            packages);
+        service.entries.add(entry);
+        return entry;
+      }
 
-    await tester.tap(button);
-    await waitFor(confirm);
-    await tester.runAsync(() async {
-      await tester.tap(confirm);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final secondZip = addOld('text-counter');
+      final secondOriginal = secondZip.readAsBytesSync();
+      final second = addListing('text-counter', 'Text counter');
+      final failedZip = withFailures ? addOld('daily-digest') : null;
+      final failedOriginal = failedZip?.readAsBytesSync();
+      if (withFailures) {
+        packages.remove(addListing('daily-digest', 'Daily digest').downloadUrl);
+      }
+      Future<void> waitFor(Finder target) async {
+        for (var attempts = 0;
+            attempts < 25 && target.evaluate().isEmpty;
+            attempts++) {
+          await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump(const Duration(milliseconds: 30));
+        }
+        expect(target, findsOneWidget,
+            reason: tester
+                .widgetList<Text>(find.byType(Text))
+                .map((text) => text.data ?? text.textSpan?.toPlainText())
+                .join(' | '));
+        await tester.pump(const Duration(milliseconds: 220));
+      }
+
+      await tester.pumpWidget(themed(PluginsPage(controller: controller)));
+      await waitFor(find.text('Context notes'));
+      await tester.tap(find.text('已安装').first);
+      final button = find.descendant(
+        of: find.byWidgetPredicate(
+            (widget) => widget is LauncherButton && widget.onPressed != null),
+        matching: find.text('预览全部升级'),
+      );
+      await waitFor(button);
+      expect(find.text('预览升级'), findsNothing);
+      await tester.enterText(find.byType(TextField), id);
+      await tester.pump();
+      expect(find.text('text-counter'), findsNothing);
+      await tester.ensureVisible(button);
+      final confirm = find.text('备份并全部升级');
+      Future<void> openPreview() async {
+        await tester.runAsync(() async {
+          await tester.tap(button);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        });
+        await waitFor(confirm);
+      }
+
+      await openPreview();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.textContaining('本次将升级 2 个插件', findRichText: true),
+          findsOneWidget);
+      expect(
+          find.textContaining('Text counter · Banan1cee', findRichText: true),
+          findsOneWidget);
+      if (withFailures) {
+        expect(find.textContaining('Daily digest', findRichText: true),
+            findsOneWidget);
+      }
+      expect(find.textContaining('将保留的设置：enabled', findRichText: true),
+          findsOneWidget);
+      expect(find.textContaining('需重新配置：count', findRichText: true),
+          findsOneWidget);
+      expect(backups.existsSync(), isFalse);
+      await tester.tap(find.text('取消').last);
+      await waitFor(find.text('已取消插件升级。'));
+      expect(oldZip.readAsBytesSync(), original);
+      expect(secondZip.readAsBytesSync(), secondOriginal);
+      expect(backups.existsSync(), isFalse);
+
+      await openPreview();
+      if (withFailures) {
+        settings.writeAsStringSync('{"enabled":false}');
+      }
+      await tester.runAsync(() async {
+        await tester.tap(confirm);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      await waitFor(
+          find.text(withFailures ? '已升级 1 个插件，2 个未升级。' : '已升级 2 个插件。'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Text counter：已升级，等待重新授权。'), findsOneWidget);
+      expect(oldZip.readAsBytesSync(), withFailures ? original : download);
+      expect(secondZip.readAsBytesSync(), packages[second.downloadUrl]);
+      if (withFailures) {
+        expect(find.text('Context notes：旧设置已变化，请重新预览。'), findsOneWidget);
+        expect(settings.readAsStringSync(), '{"enabled":false}');
+        expect(failedZip!.readAsBytesSync(), failedOriginal);
+      }
+      expect(File(p.join(live.path, 'grant.json')).existsSync(), isFalse);
+      expect(tester.takeException(), isNull);
     });
-    await waitFor(find.text('已升级 Context notes，等待重新授权。'));
-    expect(oldZip.readAsBytesSync(), download);
-    expect(File(p.join(live.path, 'grant.json')).existsSync(), isFalse);
-    expect(tester.takeException(), isNull);
-  });
+  }
 
   test('recognizes historical installed archive while preserving unknown files',
       () async {
@@ -331,10 +411,9 @@ void main() {
     offline = true;
     await expectLater(preview(), throwsA(isA<Exception>()));
     offline = false;
-    final good = download;
-    download = Uint8List.fromList(download)..[0] = 0;
+    packages[downloadUrl] = Uint8List.fromList(download)..[0] = 0;
     await expectLater(preview(), throwsA(isA<PluginMarketException>()));
-    download = good;
+    packages[downloadUrl] = download;
     final plan = await preview();
     File(backups.parent.path).writeAsStringSync('blocking backup directory');
     await expectLater(service.applyLegacyUpgrade(plan),

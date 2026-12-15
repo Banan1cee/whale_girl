@@ -61,6 +61,7 @@ class _PluginsPageState extends State<PluginsPage> {
   List<PluginCatalogEntry> _catalog = const <PluginCatalogEntry>[];
   List<InstalledPlugin> _installed = const <InstalledPlugin>[];
   List<LegacyInstalledPlugin> _legacyInstalled = const [];
+  List<String> _legacyUpgradeResults = const [];
   bool _pluginCatalogUnavailable = false;
   List<PersonaCatalogEntry> _personas = [];
   List<_StickerPackCatalogEntry> _stickerCatalog =
@@ -1773,7 +1774,15 @@ class _PluginsPageState extends State<PluginsPage> {
                                 controller: _listScroll,
                                 child: !_installedView
                                     ? _catalogGrid()
-                                    : _installedGrid()))),
+                                    : Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          if (_showLegacyPlugins)
+                                            _legacyUpgradeNotice(),
+                                          _installedGrid(),
+                                        ],
+                                      )))),
                   ]))),
       if (_settingsItem != null)
         Positioned.fill(
@@ -2239,16 +2248,56 @@ class _PluginsPageState extends State<PluginsPage> {
     return entry == null ? null : _activity(entry);
   }
 
-  Future<void> _upgradeLegacyPlugin(
-      LegacyInstalledPlugin old, PluginCatalogEntry entry) async {
-    if (_busyId != null) return;
+  bool get _showLegacyPlugins =>
+      _section == _MarketSection.overview ||
+      (_section == _MarketSection.plugins && _pluginCategory == null);
+
+  String _legacyUpgradeError(Object error) =>
+      error is PluginMarketException ? error.message : '无法完成下载、备份或文件写入。请刷新后重试。';
+
+  Future<void> _upgradeLegacyPlugins(
+      Map<LegacyInstalledPlugin, PluginCatalogEntry> candidates) async {
+    if (_busyId != null || _loading || candidates.isEmpty) return;
+    final service = market;
+    final hostVersion = c.version;
+    final capacity = pluginMaxInstalled - _installed.length;
+    const capacityError = '新版插件最多可安装 $pluginMaxInstalled 个。'
+        '剩余名额不足以升级整批，请先腾出名额。';
+    final unavailable = [
+      for (final old in _legacyInstalled)
+        if (!candidates.containsKey(old))
+          '${old.id}：${_legacyStatus(old, null)}',
+    ];
     setState(() {
-      _busyId = old.id;
-      _status = '正在下载并校验新版插件…';
+      _busyId = 'legacy-upgrade/batch';
+      _legacyUpgradeResults = const [];
+      _status = '正在准备 ${candidates.length} 个旧插件的升级…';
     });
     try {
-      final preview = await market.previewLegacyUpgrade(old, entry, c.version);
-      if (!mounted) return;
+      final previews = <LegacyPluginUpgrade>[];
+      final failed = <String>[];
+      for (final candidate in candidates.entries) {
+        try {
+          previews.add(await service.previewLegacyUpgrade(
+              candidate.key, candidate.value, hostVersion));
+        } catch (error) {
+          failed.add('${candidate.value.name}：${_legacyUpgradeError(error)}');
+        }
+        if (!mounted) return;
+        if (previews.length > capacity) {
+          setState(() => _status = capacityError);
+          return;
+        }
+      }
+
+      if (previews.isEmpty) {
+        setState(() {
+          _status = '本次没有可升级的旧插件。';
+          _legacyUpgradeResults = [...failed, ...unavailable];
+        });
+        return;
+      }
+
       String summarize(List<String> names) {
         final shown = names.take(6).map((name) {
           final plain = name.replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '');
@@ -2259,17 +2308,25 @@ class _PluginsPageState extends State<PluginsPage> {
 
       final confirmed = await showAppDialog(
         context,
-        title: '升级旧版插件',
+        title: '升级全部旧版插件',
         body: [
-          '${entry.name} · ${entry.author}\n${old.version} → ${entry.version} · ${entry.manifest.levelLabel}',
-          if (preview.importedFields.isNotEmpty)
-            '将保留的设置：${summarize(preview.importedFields)}',
-          if (preview.manualFields.isNotEmpty)
-            '需重新配置：${summarize(preview.manualFields)}',
-          if (preview.unreadableSettings) '原设置无法读取，原件将保存在备份中。',
-          '旧包和原设置会先备份。新版安装后处于停用状态，请在插件设置中重新授权。',
+          '本次将升级 ${previews.length} 个插件。旧包和原设置会先备份。'
+              '新版安装后处于停用状态，请在插件设置中重新授权。',
+          for (final preview in previews)
+            [
+              '${preview.manifest.name} · ${preview.manifest.author}\n'
+                  '${preview.source.version} → ${preview.manifest.version} · '
+                  '${preview.manifest.levelLabel}',
+              if (preview.importedFields.isNotEmpty)
+                '将保留的设置：${summarize(preview.importedFields)}',
+              if (preview.manualFields.isNotEmpty)
+                '需重新配置：${summarize(preview.manualFields)}',
+              if (preview.unreadableSettings) '原设置无法读取，原件将保存在备份中。',
+            ].join('\n'),
+          if (failed.isNotEmpty || unavailable.isNotEmpty)
+            ['本次保留原件', ...failed, ...unavailable].join('\n'),
         ].join('\n\n'),
-        confirm: '备份并升级',
+        confirm: '备份并全部升级',
         cancel: '取消',
       );
       if (!mounted) return;
@@ -2277,42 +2334,101 @@ class _PluginsPageState extends State<PluginsPage> {
         setState(() => _status = '已取消插件升级。');
         return;
       }
-      final installed = await market.applyLegacyUpgrade(preview);
-      if (!mounted) return;
-      setState(() {
-        _legacyInstalled =
-            _legacyInstalled.where((item) => item != old).toList();
-        _installed = [
-          ..._installed.where((item) => item.id != installed.id),
-          installed,
-        ];
-        _status = '已升级 ${entry.name}，等待重新授权。';
-      });
+      setState(() => _status = '正在备份并升级 ${previews.length} 个旧插件…');
+      if ((await service.listInstalled()).length + previews.length >
+          pluginMaxInstalled) {
+        throw const PluginMarketException(capacityError);
+      }
+      final succeeded = <String>[];
+      for (final preview in previews) {
+        final name = preview.manifest.name;
+        try {
+          final installed = await service.applyLegacyUpgrade(preview);
+          succeeded.add('$name：已升级，等待重新授权。');
+          if (mounted) {
+            setState(() {
+              _legacyInstalled = _legacyInstalled
+                  .where((item) => item != preview.source)
+                  .toList();
+              _installed = [
+                ..._installed.where((item) => item.id != installed.id),
+                installed,
+              ];
+            });
+          }
+        } catch (error) {
+          failed.add('$name：${_legacyUpgradeError(error)}');
+        }
+      }
+      if (mounted) {
+        setState(() {
+          final notUpgraded = failed.length + unavailable.length;
+          _status = '已升级 ${succeeded.length} 个插件'
+              '${notUpgraded == 0 ? '。' : '，$notUpgraded 个未升级。'}';
+          _legacyUpgradeResults = [...succeeded, ...failed, ...unavailable];
+        });
+      }
     } catch (error) {
       if (mounted) {
-        final detail = error is PluginMarketException
-            ? error.message
-            : '无法完成下载、备份或文件写入。请刷新后重试。';
-        setState(() => _status = '升级失败：$detail');
-        await showAppDialog(context,
-            title: '插件升级失败', body: detail, confirm: '确定');
+        setState(() => _status = '升级失败：${_legacyUpgradeError(error)}');
       }
     } finally {
       if (mounted) setState(() => _busyId = null);
     }
   }
 
+  String _legacyStatus(LegacyInstalledPlugin old, PluginCatalogEntry? entry) =>
+      old.recoveryPending
+          ? '检测到未完成的升级，正在保留恢复文件。刷新页面重试恢复。'
+          : !old.recognized
+              ? '旧包无法识别，原文件已保留。'
+              : entry != null
+                  ? '兼容新版 ${entry.version}'
+                  : _pluginCatalogUnavailable
+                      ? '市场目录暂不可用，请刷新后重试。'
+                      : '暂无同作者的兼容新版。';
+
+  Widget _legacyUpgradeNotice() {
+    final candidates = <LegacyInstalledPlugin, PluginCatalogEntry>{};
+    if (!_pluginCatalogUnavailable) {
+      for (final old in _legacyInstalled) {
+        final candidate =
+            market.legacyUpgradeCandidate(old, _catalog, c.version);
+        if (candidate != null) candidates[old] = candidate;
+      }
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_legacyInstalled.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _StickerPackNotice(
+              message: candidates.isEmpty
+                  ? (_pluginCatalogUnavailable
+                      ? '市场目录暂不可用，请刷新后重试。'
+                      : '当前没有可升级的旧版插件。')
+                  : '${candidates.length} 个旧版插件有兼容新版。',
+              actionLabel: candidates.isEmpty ? null : '预览全部升级',
+              onAction: _busyId == null && !_loading
+                  ? () => _upgradeLegacyPlugins(candidates)
+                  : null,
+            ),
+          ),
+        for (final result in _legacyUpgradeResults)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Small(result),
+          ),
+      ],
+    );
+  }
+
   Widget _legacyCard(LegacyInstalledPlugin old) {
-    final entry = market.legacyUpgradeCandidate(old, _catalog, c.version);
-    final info = old.recoveryPending
-        ? '检测到未完成的升级，正在保留恢复文件。刷新页面重试恢复。'
-        : !old.recognized
-            ? '旧包无法识别，原文件已保留。'
-            : entry != null
-                ? '兼容新版 ${entry.version}'
-                : _pluginCatalogUnavailable
-                    ? '市场目录暂不可用，请刷新后重试。'
-                    : '暂无同作者的兼容新版。';
+    final entry = _pluginCatalogUnavailable
+        ? null
+        : market.legacyUpgradeCandidate(old, _catalog, c.version);
+    final info = _legacyStatus(old, entry);
     return PluginMarketCard(
       key: ValueKey('legacy-${old.id}'),
       name: old.id,
@@ -2320,20 +2436,9 @@ class _PluginsPageState extends State<PluginsPage> {
       version: old.version,
       description: info,
       badge: const Small('旧版 · 已停用'),
-      primary: entry != null
-          ? LauncherButton(_busyId == old.id ? '正在升级…' : '预览升级',
-              onPressed: _busyId == null
-                  ? () => _upgradeLegacyPlugin(old, entry)
-                  : null,
-              kind: LauncherButtonKind.primary)
-          : const SizedBox.shrink(),
-      onOpen: () {
-        if (entry != null) {
-          _upgradeLegacyPlugin(old, entry);
-        } else {
-          showAppDialog(context, title: old.id, body: info, confirm: '确定');
-        }
-      },
+      primary: const SizedBox.shrink(),
+      onOpen: () =>
+          showAppDialog(context, title: old.id, body: info, confirm: '确定'),
     );
   }
 
@@ -2342,8 +2447,7 @@ class _PluginsPageState extends State<PluginsPage> {
     final personas = _visiblePersonas(true);
     final packs = _visibleStickerInstalled;
     final query = _search.text.trim().toLowerCase();
-    final legacy = _section == _MarketSection.overview ||
-            (_section == _MarketSection.plugins && _pluginCategory == null)
+    final legacy = _showLegacyPlugins
         ? _legacyInstalled.where((old) =>
             old.id.contains(query) || old.author.toLowerCase().contains(query))
         : const <LegacyInstalledPlugin>[];
