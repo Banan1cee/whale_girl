@@ -1,5 +1,5 @@
 ﻿# 鲸鲸 · 一键终止所有
-# 停掉：服务（8787）、微信桥接，并写 data\PAUSED 防止被启动器自动拉起
+# 停掉：本目录的鲸鲸服务与微信桥接，并写 data\PAUSED 防止被启动器自动拉起
 # 不关闭启动器窗口：请先关掉启动器，再运行 powershell -File scripts\stop-all.ps1
 param(
   [switch]$Quiet,
@@ -16,6 +16,19 @@ $root = if ($AppRoot) { [IO.Path]::GetFullPath($AppRoot) } else { Split-Path -Pa
 if (-not $root) { $root = (Get-Location).Path }
 Set-Location $root
 $dataDir = Join-Path $root 'data'
+
+# GetFullPath 会把 RUNNER~1 这类 8.3 短路径展开成长路径，而进程命令行可能仍保留
+# 启动时的短路径。两种写法都按同一个安装目录处理，避免把本目录服务误判为未运行。
+$rootMatches = @()
+if ($AppRoot -and [IO.Path]::IsPathRooted($AppRoot)) {
+  $rootMatches += $AppRoot.Trim().TrimEnd('\')
+}
+$rootFull = $root.Trim().TrimEnd('\')
+if ($rootFull -and ($rootMatches -notcontains $rootFull)) { $rootMatches += $rootFull }
+try {
+  $shortRoot = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($root).ShortPath
+  if ($shortRoot -and ($rootMatches -notcontains $shortRoot)) { $rootMatches += $shortRoot }
+} catch { }
 
 function Say($msg, $color = 'Gray') {
   if (-not $Quiet) { Write-Host $msg -ForegroundColor $color }
@@ -50,7 +63,16 @@ function Find-Targets {
       if ($proc.ProcessId -eq $PID) { continue }
       if ($proc.CommandLine -notlike ('*' + $p.Match + '*')) { continue }
       # 必须属于本项目，避免误伤同名的别的 node / python
-      if ($proc.CommandLine.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+      $underRoot = $proc.CommandLine.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0
+      if (-not $underRoot) {
+        foreach ($rootMatch in $rootMatches) {
+          if ($proc.CommandLine.IndexOf([string]$rootMatch, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $underRoot = $true
+            break
+          }
+        }
+      }
+      if (-not $underRoot) { continue }
       # 别碰 DeepSeek Harness 自己的子进程，只杀真正跑 server.js 的那个
       if ($proc.Name -eq 'DSH Desktop.exe' -and $p.Match -ne 'server.js') { continue }
       $found += [pscustomobject]@{ Pid = $proc.ProcessId; Label = $p.Label }
@@ -65,11 +87,18 @@ try {
   $value = [int](Get-Content -LiteralPath (Join-Path $dataDir 'server-port.txt') -Raw -ErrorAction Stop)
   if ($value -gt 0 -and $value -lt 65536) { $port = $value }
 } catch { }
-$serviceIds = @((Find-Targets | Where-Object { $_.Label -eq '鲸鲸服务' }).Pid)
+$serviceIds = @(Find-Targets | Where-Object { $_.Label -eq '鲸鲸服务' } | ForEach-Object { [int]$_.Pid })
 if ($serviceIds.Count -gt 0) {
   try {
     $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/healthz" -TimeoutSec 3 -ErrorAction Stop
-    if ($health.service -ne 'whale-girl' -or $serviceIds -notcontains $health.pid) { throw '无法确认本目录的内核身份' }
+    if ($health.ok -ne $true -or $health.up -ne $true -or $health.service -ne 'whale-girl' -or -not $health.pid -or $serviceIds -notcontains [int]$health.pid) {
+      throw '无法确认本目录的内核身份'
+    }
+    $lockFile = Join-Path $dataDir '.data.lock'
+    $owner = Get-Content -LiteralPath $lockFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+    if ($owner.version -ne 1 -or -not $owner.pid -or -not $owner.host) { throw '无法确认本目录的数据锁身份' }
+    if (([string]$owner.host) -ine ([Environment]::MachineName)) { throw '数据锁来自另一台主机' }
+    if ([int]$owner.pid -ne [int]$health.pid) { throw '无法确认本目录的数据锁身份' }
     $configPath = Join-Path $root 'data\config.json'
     if (-not (Test-Path -LiteralPath $configPath)) { $configPath = Join-Path $root 'config.json' }
     $settings = Get-Content -LiteralPath $configPath -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json
@@ -101,28 +130,12 @@ for ($pass = 1; $pass -le 3; $pass++) {
   Start-Sleep -Milliseconds 700
 }
 
-# 3) 兜底：还在监听 8787 的，按端口再杀一次
-Start-Sleep -Milliseconds 300
-$listener = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
-  Select-Object -ExpandProperty OwningProcess -Unique
-foreach ($procId in @($listener)) {
-  if (-not $procId -or $procId -eq $PID) { continue }
-  $owned = @((Find-Targets).Pid)
-  if ($owned -notcontains $procId) { Say ('  跳过其它程序占用的端口，pid ' + $procId) 'Yellow'; continue }
-  $null = & taskkill.exe /PID $procId /T /F 2>&1
-  if ($LASTEXITCODE -eq 0) {
-    [void]$killed.Add(('8787 端口 pid {0}' -f $procId))
-    Say ('  · 已停止占用 8787 的进程 pid ' + $procId)
-  }
-}
-
-# 4) 确认结果
+# 3) 确认结果
 Start-Sleep -Milliseconds 700
 $left = @(Find-Targets | Sort-Object Pid -Unique)
-$portLeft = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue).Count
 
 Say ''
-if ($left.Count -eq 0 -and $portLeft -eq 0) {
+if ($left.Count -eq 0) {
   if ($killed.Count -eq 0) {
     Say '  没有在跑的东西，已经是停着的状态。' 'Green'
   } else {
@@ -131,7 +144,6 @@ if ($left.Count -eq 0 -and $portLeft -eq 0) {
 } else {
   Say '  还有没停干净的：' 'Yellow'
   foreach ($x in $left) { Say ('    - ' + $x.Label + ' pid ' + $x.Pid) 'Yellow' }
-  if ($portLeft -gt 0) { Say '    - 8787 端口还在监听' 'Yellow' }
   Say '  再运行一次这个脚本，或者用任务管理器结束。' 'Yellow'
 }
 Say ''
