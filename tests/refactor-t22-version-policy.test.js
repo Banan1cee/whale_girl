@@ -53,11 +53,3 @@ test('bump CLI arithmetic and writes are exercised only through in-memory filesy
   assert.equal(JSON.parse(writes.get(path.join(root, 'package.json'))).version, '4.1.2.2');
   assert.match(writes.get(path.join(root, 'docs/CHANGELOG.md')), /^## 4\.1\.2\.2\n/m);
 });
-test('diagnostics delegates to the existing LocalVersion and native fallback cases remain in the existing project', () => {
-  const text = fs.readFileSync(path.join(root, 'launcher/Views/DiagPage.xaml.cs'), 'utf8');
-  const method = text.slice(text.indexOf('private string LauncherVersion()'), text.indexOf('private static string SafeOsText'));
-  assert.match(method, /UpdateManifestService\.LocalVersion\(_sup\.BaseDir\)/);
-  assert.doesNotMatch(method, /Regex\.Match|-alpha|GetName\(\)\.Version/);
-  const cases = fs.readFileSync(path.join(root, 'tests/launcher/UpdateChecks/Program.cs'), 'utf8');
-  for (const id of ['T22 LocalVersion release', 'T22 LocalVersion development', 'T22 LocalVersion corrupt fallback', 'T22 LocalVersion missing fallback']) assert.ok(cases.includes(id), id);
-});

@@ -254,7 +254,21 @@ const count = value => Number.isFinite(value) && value >= 0 ? Math.floor(value) 
 const items = (value, limit = 30) => Array.isArray(value) ? value.slice(0, limit) : [];
 const validPresetId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{0,60}$/i.test(value);
 const stickerFileBytes = 4 * 1024 * 1024;
+const stickerImageBytes = 8 * 1024 * 1024;
+const stickerImageBase64Bytes = Math.ceil(stickerImageBytes / 3) * 4;
 const stickerField = (value, max = 240) => typeof value === 'string' && value.length > 0 && value.length <= max && !/[\x00-\x1f]/.test(value);
+const imageContentType = bytes => {
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return 'image/png';
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 6 && ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('ascii'))) {
+    return 'image/gif';
+  }
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      bytes.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  return '';
+};
 const momentItems = value => items(value, 20).map(item => ({
   nickname: cleanText(item.nickname, 120), text: cleanText(item.text, 1200),
 }));
@@ -289,7 +303,8 @@ function project(status, presets, persona, features) {
 }
 
 function createConsole({ token, whalePort = 8787, controlLauncher = launcherControl, managedOffline = false,
-  discoverWhalePort = false, pairingExpiresAt = 0, linuxRuntime = process.env.WHALE_LINUX_RUNTIME === '1', desktopPassword }) {
+  discoverWhalePort = false, pairingExpiresAt = 0, linuxRuntime = process.env.WHALE_LINUX_RUNTIME === '1',
+  desktopPassword, kernelViaLauncher = false }) {
   if (!/^[a-f0-9]{48}$/.test(token)) throw new Error('Invalid console pairing key');
   if (!Number.isInteger(whalePort) || whalePort < 1 || whalePort > 65535) throw new Error('Invalid Whale Girl port');
   const expected = Buffer.from('Bearer ' + token);
@@ -302,6 +317,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     '/api/moments/settings', '/api/moments/publish-settings']);
 
   function kernelPort() {
+    if (kernelViaLauncher) throw fail(503, '内核请求必须通过启动器代理。');
     let port = whalePort;
     if (discoverWhalePort) {
       try {
@@ -312,7 +328,60 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     return port;
   }
 
+  async function offlineSettings(url, payload) {
+    let fallback;
+    try {
+      fallback = await controlLauncher(payload ? 'configuration-save' : 'configuration-read',
+        { path: url, body: payload });
+    } catch (failure) { throw fail(503, failure.message); }
+    if (fallback?.ok && fallback.data?.ok === true) return fallback.data;
+    throw fail(409, fallback?.error || '启动器无法处理离线设置。');
+  }
+
   async function whale(url, payload) {
+    if (kernelViaLauncher) {
+      let result;
+      try {
+        result = await controlLauncher('kernel-request', payload
+          ? { method: 'POST', path: url, body: payload }
+          : { method: 'GET', path: url });
+      } catch (error) {
+        throw fail(503, cleanText(error?.message, 200) || '无法连接电脑上的鲸鲸启动器，请确认它已打开。');
+      }
+      if (!result || typeof result !== 'object' || Array.isArray(result)) {
+        throw fail(502, '启动器没有返回内核结果。');
+      }
+      if (result.ok !== true) {
+        const code = cleanText(result.code, 32);
+        const offline = ['offline', 'refused', 'local'].includes(code);
+        // 启动器的 LauncherApi 已自行决定是否离线落盘；写入绝不能在代理层二次发送。
+        if (!payload && offline && managedOffline && offlineReads.has(url)) {
+          return offlineSettings(url, null);
+        }
+        if (payload) {
+          if (offline || code === 'timeout') throw fail(503, '无法确认保存结果。请刷新状态后再试。');
+          throw fail(502, '鲸鲸拒绝了这项操作。请在电脑端查看详情。');
+        }
+        if (offline) {
+          throw Object.assign(fail(503, '无法连接鲸鲸内核。'), { kernelOffline: true });
+        }
+        if (code === 'timeout') throw fail(504, '鲸鲸内核状态请求超时，请稍后刷新。');
+        throw fail(502, '鲸鲸内核未返回有效状态，请在电脑端检查内核。');
+      }
+      const data = result.data;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw fail(502, '启动器返回了无效的内核结果。');
+      }
+      if (data.ok !== true) {
+        throw fail(502, payload
+          ? '鲸鲸拒绝了这项操作。请在电脑端查看详情。'
+          : '鲸鲸内核未返回有效状态，请在电脑端检查内核。');
+      }
+      if (result.offline === true && !payload && !offlineReads.has(url)) {
+        throw Object.assign(fail(503, '无法连接鲸鲸内核。'), { kernelOffline: true });
+      }
+      return data;
+    }
     const signal = AbortSignal.timeout(payload ? (url === '/api/wechat/accounts/refresh' ? 32000 : 25000) : 3500);
     let response, result;
     try {
@@ -326,13 +395,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     } catch (error) {
       if (managedOffline && error.cause?.code === 'ECONNREFUSED' &&
           (payload ? offlineWrites : offlineReads).has(url)) {
-        let fallback;
-        try {
-          fallback = await controlLauncher(payload ? 'configuration-save' : 'configuration-read',
-            { path: url, body: payload });
-        } catch (failure) { throw fail(503, failure.message); }
-        if (fallback?.ok && fallback.data?.ok === true) return fallback.data;
-        throw fail(409, fallback?.error || '启动器无法处理离线设置。');
+        return offlineSettings(url, payload);
       }
       if (payload) throw fail(503, '无法确认保存结果。请刷新状态后再试。');
       if (error.cause?.code === 'ECONNREFUSED') {
@@ -397,6 +460,48 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
   async function stickerImage(req, res) {
     const { emotion, name } = await parseBody(req);
     if (!stickerField(emotion, 80) || !stickerField(name, 420)) throw fail(400, '表情包无效。');
+    if (kernelViaLauncher) {
+      let result;
+      try {
+        result = await controlLauncher('kernel-request', {
+          method: 'GET', path: '/api/stickers/image', query: { emotion, name },
+        });
+      } catch (error) {
+        throw fail(503, cleanText(error?.message, 200) || '启动器未运行，表情包图片不可用。');
+      }
+      if (!result || typeof result !== 'object' || Array.isArray(result)) {
+        throw fail(502, '启动器没有返回图片结果。');
+      }
+      if (result.ok !== true) {
+        const code = cleanText(result.code, 32);
+        if (code === 'too_large') throw fail(413, '图片超过手机预览上限。');
+        if (['offline', 'refused', 'local'].includes(code)) throw fail(503, '无法连接鲸鲸内核。');
+        if (code === 'timeout') throw fail(504, '图片读取超时，请稍后重试。');
+        throw fail(404, '表情包图片不可用。');
+      }
+      const data = result.data;
+      const encoded = data?.data;
+      const declaredBytes = data?.bytes;
+      if (typeof encoded !== 'string' || !Number.isSafeInteger(declaredBytes) || encoded.length === 0) {
+        throw fail(404, '表情包图片不可用。');
+      }
+      if (encoded.length > stickerImageBase64Bytes || declaredBytes > stickerImageBytes) {
+        throw fail(413, '图片超过手机预览上限。');
+      }
+      if (encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) {
+        throw fail(404, '表情包图片不可用。');
+      }
+      const bytes = Buffer.from(encoded, 'base64');
+      if (!bytes.length || bytes.length !== declaredBytes || bytes.toString('base64') !== encoded) {
+        throw fail(404, '表情包图片不可用。');
+      }
+      const type = imageContentType(bytes);
+      if (!type || (typeof data.contentType === 'string' && data.contentType && data.contentType !== type)) {
+        throw fail(404, '表情包图片不可用。');
+      }
+      res.writeHead(200, { 'Content-Type': type });
+      return res.end(bytes);
+    }
     const query = new URLSearchParams({ emotion, name });
     const signal = AbortSignal.timeout(8000);
     const image = await fetch('http://127.0.0.1:' + kernelPort() + '/api/stickers/image?' + query,
@@ -410,7 +515,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     let bytes = 0;
     for await (const part of image.body) {
       bytes += part.length;
-      if (bytes > 8 * 1024 * 1024) throw fail(413, '图片超过手机预览上限。');
+      if (bytes > stickerImageBytes) throw fail(413, '图片超过手机预览上限。');
       parts.push(part);
     }
     res.writeHead(200, { 'Content-Type': type });
@@ -1089,14 +1194,16 @@ if (require.main === module) {
   delete process.env.WHALE_CONSOLE_PAIRING_KEY;
   delete process.env.WHALE_CONSOLE_PAIRING_EXPIRES_AT;
   const port = Number(process.env.WHALE_CONSOLE_PORT || 8790);
+  const explicitKernelPort = Boolean(process.env.WHALE_KERNEL_PORT);
   const whalePort = Number(process.env.WHALE_KERNEL_PORT || 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535 || port === whalePort) {
     throw new Error('Invalid console port. The console and kernel must use different ports.');
   }
   if (typeof fetch !== 'function') throw new Error('Use Node.js 18 or later.');
+  const kernelViaLauncher = guided && !explicitKernelPort;
   const server = createConsole({ token, whalePort, linuxRuntime, managedOffline: guided || linuxRuntime,
     controlLauncher: linuxRuntime ? linuxControl : launcherControl,
-    discoverWhalePort: guided && !process.env.WHALE_KERNEL_PORT, pairingExpiresAt });
+    discoverWhalePort: false, kernelViaLauncher, pairingExpiresAt });
   server.on('error', error => {
     console.error('Unable to start the console:', error.message);
     process.exitCode = 1;

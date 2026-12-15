@@ -130,6 +130,8 @@ Linux Flutter 的 data 目录由 `WHALE_DATA_HOME`、`XDG_DATA_HOME` 或
 `$HOME/.local/share/whale-girl` 决定；内核端口从同一份 `config.json` 的
 `linux.ports.kernel` 读取，不再固定使用 8787。
 
+本地 desktop 配置可让 Supervisor 和 Flutter 同时设置 `WHALE_DESKTOP_IPC=1`，重启两者后试用[本地套接字](架构总览.md#本地连接)。此模式要求关闭 Web、远程访问并取消指定 `WHALE_BOT_URL`。服务端和容器继续使用原有 HTTP 配置。恢复时取消该变量并重启两者。
+
 ## 4. 原生服务器
 
 安装：

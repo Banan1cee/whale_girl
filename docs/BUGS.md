@@ -3,10 +3,16 @@
 每一行都是一次真实故障：先有现象，再定位根因，最后落一个能重复验证的修复。
 修新 bug 时照这个格式加到最上面，并在 `tests/` 里补一条能复现它的测试。
 
+回归测试列保留各版本修复时的验证记录。WPF 测试为历史记录，现行启动器的回归入口在 `launcher_flutter/test/`。
+
 **已接受的破坏性变更（BREAKING，2026-11-14）**：上游 PR155 已移除旧人设汇总响应与补丁写入中的 `preset`、`text`、`emotions` 语义，以及相关预设转换、预览支持、旧管理命令与设置项。用户于 2026-11-14 明确接受这些既有移除；上述旧 API 字段与旧命令不再支持，不保留这些旧能力的向后兼容语义。本次文档补记不表示三项缺陷纠错引入了上述移除，也不授权其他接口或权限收缩。
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 153 | 梗 Wiki 等工具可以手动运行，聊天时模型已经请求调用却未执行 | 文本协议的 JSON 在解析前被聊天质量检测判为异常，重试回答覆盖了原请求 | 在文本 Agent 中先识别工具请求，保留普通正文检测并拒绝截断的调用 | 4.6.0 | `tests/chat-agent-client.test.js`、`tests/agent-llm.test.js` |
+| 152 | 本机内核因系统保留端口或监听受限无法启动，切换端口后客户端仍可能找错服务 | 启动器与桥接通过 TCP 查找同机内核，业务通信依赖可用监听端口 | Windows 自管内核默认使用命名管道，Linux 和 macOS 桌面可显式使用 Unix 域套接字。每次重启更换地址与密钥，断开后不重发写请求 | 4.6.0 | `desktopPipe.test.js`、`localIpc.test.js`、`test_bridge_linux_kernel_ipc.py`、`desktop_kernel_integration_test.dart` |
+| 151 | 使用本地 IPC 时，内核在线仍能从命令行导入记忆 | 导入仅探测 TCP，服务不监听端口时检查失效 | 快照、导入和关闭存储期间持有与内核相同的数据目录锁 | 4.6.0 | user-experience.test.js |
+| 150 | Windows 桥接误报已有实例，切换端口后启动器仍显示离线 | 端口绑定失败一律当作重复启动，启动器固定访问默认端口并把子进程存在当作就绪 | 会话互斥量检查真实所有权，桌面本机监听冲突时由系统另分端口，客户端核对实际监听地址和进程，启动器启用父进程退出监控 | 4.6.0 | `tests/test_bridge_instance_lock.py`、`tests/test_bridge_endpoint.py`、`tests/server.test.js`、`tests/review-regressions.test.js` |
 | 149 | 网页/手机对话里问「你还记得我们聊过什么吗」，她翻不到刚聊过的内容，还会多出一个空的微信会话 | 记忆能力把会话键写死成 `wechat:` 前缀，而网页对话写在 `web:` 下；`memory_recall` 直接复用这个能力 | 记忆能力按可选 `platform`（wechat/web，默认 wechat）拼会话键，聊天工具传入当前消息的通道；网页会话召回正常且不再新建会话 | 4.5.2 | `tests/feature-capabilities-memory.test.js`、`tests/agent-host-tools.test.js` |
 | 148 | 问她「你有啥工具」时她按人设否认自己能查，或者把能查的说成不能；关掉联网后仍会说「我能搜网页」 | 工具只以接口层的 function 定义下发，system 提示词里没有任何工具清单；人设又写着「普通女生、不是助手」，走文本协议的接口看到的只是一段 JSON，更不会把它当成自己的能力 | 用同一份 `chatAgentTools.catalog()` 生成「你能用的工具」块随 system 下发：只列本轮真正会公布的工具、一句人话用途和每轮调用上限；关开关、撤授权、换模型时清单同步变化，不自述没有的工具 | 4.4.0 | `tests/agent-tool-selfawareness.test.js` |
 | 147 | Docker 切换版本后已显示扫码页却取不到二维码 | 整窗单次检测容易受重绘时机和码区边距影响 | 限定登录控件区域，补边与放大后重试检测，只返回已定位的原始码区 | Docker 未发布 | `tests/test_bridge_linux_login.py`、`tests/test_bridge_linux_login_actions.py` |
@@ -163,11 +169,10 @@
 2. **定位到最底层**：现象 → 直接原因 → 根因（哪个判断/哪行代码/哪个环境假设）。
 3. **一处修复**：同类判断只保留一份实现（主人判定、mime 判定、ffmpeg 查找都是这么收的）。
 4. **补回归测试**：`tests/` 里要有能在修复前失败、修复后通过的用例。
-   台账这一列只写 CI 真的会执行的入口，自检会拿 `.github/workflows/` 反查，写错就红：
+   新增台账条目写现行 CI 会执行的入口：
    - JS：`tests/xxx.test.js`（`npm test` 只跑 `tests/` 浅一层，别放子目录）
    - Python：`tests/test_xxx.py`（`unittest discover -s tests -p 'test_*.py'`）
-   - C#：`tests/voice-send/VoiceSendChecks.csproj` 这类**项目文件**，或直接写它所在目录
-     （如 `tests/launcher/Checks`，自检会归约到目录里 CI 执行的 csproj）
+   - Flutter：`launcher_flutter/test/*_test.dart`（`flutter test`）
    - 出包类：写 `scripts/release-check.js` 这类真的在 CI 里跑的自检脚本；一个 bug 一行，
      别写「启动器构建」这种没法验证的说法
 5. **写进这里**：一行一个问题，别让下一个人重踩。

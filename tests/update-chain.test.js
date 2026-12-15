@@ -1,16 +1,5 @@
 'use strict';
 
-/**
- * 更新链路契约测试。
- *
- * 更新只由启动器的「检查更新」下载官方安装包：
- *   · 安装包资产来自 Release 的 whale-girl-*-setup.exe 和 SHA256SUMS.txt；
- *   · 不再保留源码版 update.ps1 分支；
- *   · Release 同时包含安装包、SHA256SUMS.txt 与候选更新清单。
- *
- * 这里只读文件、不联网：更新落地方式或资产名一改错，测试直接红。
- */
-
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -19,81 +8,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-const service = read('launcher/UpdateService.cs');
-const manifestCode = read('launcher/UpdateManifest.cs');
-const iss = read('installer/whale.iss');
 const wf = read('.github/workflows/installer.yml');
-const manifest = JSON.parse(read('release-manifest.json'));
-
-test('UpdateService：更新只下载安装包，不再依赖源码版脚本', () => {
-  assert.match(service, /return await SetupAsync\(baseDir, latest, progress\)/, 'ApplyAsync 没有走安装包覆盖安装');
-  assert.doesNotMatch(service, /ApplyByScriptAsync|update\.ps1/, 'UpdateService 还在保留源码版脚本分支');
-  assert.equal(fs.existsSync(path.join(root, 'scripts/update.ps1')), false, 'scripts/update.ps1 应该已经删除');
-});
-
-test('UpdateService：安装包和校验清单固定到目标版本标签', () => {
-  assert.match(service, /var assetBases = GetAssetBases\(latest\)/, '下载必须使用本次已选定的版本');
-  assert.match(service, /Releases \+ "\/download\/" \+ tagPrefix \+ version/, 'URL 必须固定到目标标签');
-  assert.ok(service.includes('FetchSumsAsync(name, assetBases)'), '哈希必须与包使用相同的目标源');
-  assert.doesNotMatch(service, /releases\/latest\/download/, '版本下载不能跟随 Latest 切换');
-  assert.ok(service.includes('SHA256SUMS.txt'), '没有下载 SHA256SUMS.txt');
-  assert.match(service, /UpdateManifestService\.Repo/);
-  assert.match(manifestCode, /const string Repo = "whalegirl12\/whale_girl"/, '更新检查和下载必须共用新仓库');
-  // 不调 GitHub API：未认证限流会直接把更新卡死
-  assert.ok(!service.includes('api.github.com'), '又回去调 GitHub API 了（未认证会限流）');
-});
-
-test('UpdateService：静默安装参数是 /SILENT，带 /CLOSEAPPLICATIONS', () => {
-  assert.ok(service.includes('/DIR='), '更新必须安装回当前目录，不能依赖注册表旧路径');
-  assert.ok(service.includes('$result.ExitCode'), '安装失败不能当成功重启');
-  assert.ok(service.includes("'/SILENT'"), '安装参数不是 /SILENT（/VERYSILENT 会让用户看不到进度）');
-  assert.ok(!service.includes("'/VERYSILENT'"), '用了 /VERYSILENT，用户看不到安装进度');
-  assert.ok(service.includes('/CLOSEAPPLICATIONS'), '没有 /CLOSEAPPLICATIONS，启动器自己占着 exe 会装不上');
-  assert.ok(service.includes('/NORESTART'), '没有 /NORESTART，静默安装可能直接重启电脑');
-});
-
-test('UpdateService：装完自己退出，不跟安装器抢 exe', () => {
-  assert.ok(service.includes('UseShellExecute = true'), 'apply.ps1 没有独立进程启动，启动器一退就断了');
-  assert.ok(service.includes('ApplyOutcome'), '没有把更新结果回传给 MainWindow');
-  const main = read('launcher/MainWindow.xaml.cs');
-  assert.ok(!main.includes('RestartSelf'), '源码版重启逻辑应该已经删除');
-  assert.ok(!main.includes('update.ps1'), 'MainWindow 还留着源码版脚本分支');
-  assert.ok(main.includes('Application.Current.Shutdown()'), '装完后没有退出，exe 换不掉');
-});
-
-test('安装包资产名：iss 与 UpdateService 拼出来的一致', () => {
-  assert.match(iss, /^OutputBaseFilename=whale-girl-\{#AppVersion\}-setup$/m, 'iss 的产物名变了');
-  assert.ok(service.includes('"whale-girl-" + latest + "-setup.exe"'), 'UpdateService 拼的资产名和 iss 不一致');
-});
-
-test('UpdateService：下载跟随系统代理，检测仍然直连', () => {
-  // 国内用户基本都挂代理；下载 176MB 走直连必然失败，所以下载必须 UseProxy=true
-  assert.ok(/UseProxy = true/.test(service), '下载用的 HttpClient 没有跟随系统代理');
-  // 检测（UpdateManifest）保持直连：启动不能被代理拖住，快速失败更重要
-  assert.ok(/UseProxy = false/.test(manifestCode), 'UpdateManifest 的直连检测被改了');
-  const falseUses = [
-    ...(service.match(/UseProxy\s*=\s*false/g) || []),
-  ];
-  assert.equal(falseUses.length, 0, 'UpdateService 里还有 UseProxy = false');
-  assert.ok(service.includes('放行 github.com'), '下载失败文案没有提示代理放行');
-});
-
-test('强制态更新失败后必须真的拦住（不许弹个框就让人继续用）', () => {
-  const main = read('launcher/MainWindow.xaml.cs');
-  // 失败分支里：非交互（强制）时提示完直接退出
-  const start = main.indexOf('if (!outcome.Ok)');
-  assert.ok(start > 0, '找不到更新失败分支');
-  const block = main.slice(start, main.indexOf('// 安装版：apply.ps1', start));
-  assert.ok(/if \(!askFirst\)/.test(block), '强制态失败没有单独处理，会放行');
-  assert.ok(block.includes('AppDialog.Show'), '强制态失败没有提示原因');
-  assert.ok(!block.includes('MessageBox.Show'), '启动器已统一走应用内 AppDialog');
-  assert.ok(
-    block.slice(block.indexOf('if (!askFirst)')).includes('Application.Current.Shutdown()'),
-    '强制态更新失败后没有退出——等于没强制'
-  );
-  // 死代码清干净：强制小窗不再有调用方，留着会让人以为还能接回去
-  assert.ok(!main.includes('ShowForceDialog'), 'ShowForceDialog 还在，会误导后来的人');
-});
 
 test('Release 资产包包含安装器、SHA256 和更新清单，不用机器人重复创建 Release', () => {
   const start = wf.indexOf('准备 GitHub Release');
@@ -118,79 +33,14 @@ test('发版步骤会写 latest / released_at / manifest_version', () => {
   assert.doesNotMatch(block, /\$manifest\.manifest_version\s*=/, 'CI 不能重复分配序号');
 });
 
-test('更新浮层先显示摘要，展开才显示另存的详细说明', () => {
-  const xaml = read('launcher/MainWindow.xaml');
-  assert.match(xaml, /x:Name="UpdateToast" Grid.Row="1"[^>]*Panel.ZIndex="9"/s);
-  assert.match(xaml, /x:Name="UpdateToastNotes"[\s\S]*?<Expander x:Name="UpdateToastDetailsExpander" Header="详细更新" IsExpanded="False"/);
+test('打包分别保留摘要、完整说明和更新警告', () => {
   assert.match(wf, /release_notes -NotePropertyValue \$popupSummary/);
   assert.match(wf, /release_details -NotePropertyValue \$releaseDetails/);
-  assert.match(manifestCode, /m\.ReleaseDetails = Str\(r, "release_details"\)/);
-  assert.match(manifestCode, /release_details = m\.ReleaseDetails/);
-});
-
-test('可选桥接更新在浮层及确认框用红字显示版本限定警告', () => {
-  assert.match(read('launcher/MainWindow.xaml'), /x:Name="UpdateToastWarning"[^>]*Foreground="\{DynamicResource Bad\}"/s);
-  const window = read('launcher/MainWindow.xaml.cs');
-  assert.match(window, /UpdateToastWarning\.Text = UpdateManifestService\.ReleaseWarning\(manifest\)/);
-  assert.match(window, /warningText: UpdateManifestService\.ReleaseWarning\(chk\.Manifest\)/);
-  assert.match(read('launcher/AppDialog.cs'), /warning\.SetResourceReference\(TextBlock\.ForegroundProperty, "Bad"\)/);
-  for (const field of ['update_warning', 'update_warning_version']) assert.ok(manifestCode.includes('"' + field + '"'));
-  assert.match(manifestCode, /update_warning = m\.UpdateWarning/);
-  assert.match(manifestCode, /update_warning_version = m\.UpdateWarningVersion/);
-});
-
-test('release-manifest.json 的字段与 UpdateManifest.Parse 一一对应', () => {
-  const fields = ['latest', 'released_at', 'force_after_hours', 'force', 'force_from', 'force_versions', 'kill_below', 'message', 'manifest_version'];
-  for (const f of fields) {
-    assert.ok(Object.prototype.hasOwnProperty.call(manifest, f), `release-manifest.json 缺字段 ${f}`);
-    assert.ok(manifestCode.includes(`"${f}"`), `UpdateManifest.cs 没有解析 ${f}`);
+  const manifest = JSON.parse(read('release-manifest.json'));
+  for (const key of ['latest', 'released_at', 'force_after_hours', 'force', 'force_from',
+    'force_versions', 'kill_below', 'message', 'manifest_version']) {
+    assert.ok(Object.hasOwn(manifest, key), key);
   }
-  assert.ok(manifest.latest.length > 0, 'latest 是空的，客户端永远显示已是最新');
-  assert.equal(typeof manifest.manifest_version, 'number', 'manifest_version 必须是数字（多源比较用）');
-  if (manifest.force === true && manifest.force_from) {
-    assert.ok(/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(manifest.force_from), 'force_from 必须是版本号');
-  }
-});
-
-/**
- * 清单有 4 个源（含两个镜像），所以「检查更新」总能拿到版本号；
- * 但资产以前只有 GitHub 一条路，国内直连 TLS 直接断，于是卡在
- * 「下载校验清单失败」——知道有新版本，却一个字节都下不来。
- */
-test('UpdateService：资产（安装包 / 校验清单）有镜像回退，直连排在第一位', () => {
-  const start = service.indexOf('private static readonly string[] AssetPrefixes');
-  assert.ok(start > 0, '没有资产源前缀列表 AssetPrefixes');
-  const block = service.slice(start, service.indexOf('};', start));
-
-  for (const host of ['gh-proxy.com', 'ghfast.top', 'ghproxy.net']) {
-    assert.ok(block.includes(host), `资产源里缺镜像 ${host}（与更新服务用的三家保持一致）`);
-  }
-  assert.match(block, /\{\s*"",/, '第一个前缀必须为空，先尝试 GitHub 直连');
-  assert.match(service, /mirror \+ Releases/, '镜像前缀必须拼接同一官方地址');
-});
-
-test('UpdateService：校验清单多源并行，哈希对不上就中止而不是挑一个用', () => {
-  assert.match(service, /Task\.WhenAll\(assetBases\.Select/, '校验清单没有多源并行拉取');
-  assert.match(service, /不一致，已中止/, '多个源的哈希冲突时没有中止（会装到被篡改的包）');
-  assert.match(service, /hash\.Length == 64/, '没有校验哈希格式，镜像的错误页会被当成哈希');
-});
-
-test('UpdateService：安装包最多 32 段并发，服务端不支持 Range 就退回单连接', () => {
-  assert.ok(service.includes('RangeHeaderValue'), '没有用 Range 分段下载');
-  assert.match(service, /SegmentCount = 32/, '最大分段数不是 32');
-  assert.match(service, /SegmentChunkBytes = 2L \* 1024 \* 1024/, '没有按 2MB 一段自适应切分');
-  assert.match(service, /HttpStatusCode\.PartialContent/, '没有检查 206（Range 是否真的被支持）');
-  assert.match(service, /ProbeLengthAsync/, '没有先探总长度就直接分段');
-  assert.match(
-    service,
-    /DownloadSegmentsAsync\([^;]*\)\)[\s\S]{0,120}return await DownloadSingleAsync/,
-    '分段失败后没有回退单连接'
-  );
-});
-
-test('UpdateService：单个源失败不影响整体——换源，并把每个源的原因汇总报出来', () => {
-  assert.match(service, /foreach \(var baseUrl in (?:assetBases|rankedBases)\)/, '没有逐源尝试');
-  assert.match(service, /tried\.Add\(/, '没有记录每个源的失败原因');
-  assert.ok(service.includes('的 SHA256 对不上'), '哈希不符时直接判死，没有换下一个源');
-  assert.match(service, /string\.Join\("；", tried\)/, '全部失败时没有把原因汇总给用户');
+  assert.ok(manifest.latest.length > 0);
+  assert.equal(typeof manifest.manifest_version, 'number');
 });

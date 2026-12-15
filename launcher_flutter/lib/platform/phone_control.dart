@@ -2,8 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+
+const int phoneControlMaxRequestBytes = 8 * 1024 * 1024;
+const int phoneControlUnauthenticatedBytes = 150 * 1024;
 
 /// Matches the existing PhoneControl loopback framing and discovery filename.
 class PhoneControl {
@@ -51,38 +55,64 @@ class PhoneControl {
 
   void _accept(Socket socket) {
     _clients.add(socket);
-    final bytes = <int>[];
+    final builder = BytesBuilder(copy: false);
+    final secretBytes = utf8.encode(_secret);
+    final prefix = <int>[];
+    var totalBytes = 0;
+    var authenticated = false;
     StreamSubscription<List<int>>? subscription;
     var handled = false;
-    final timer = Timer(const Duration(seconds: 2), () => socket.destroy());
+    late final Timer timer;
     void close() {
       timer.cancel();
       _clients.remove(socket);
       socket.destroy();
     }
 
+    timer = Timer(const Duration(seconds: 5), close);
+
     subscription = socket.listen((chunk) async {
       if (handled) return;
-      bytes.addAll(chunk);
-      if (bytes.length > 150 * 1024) {
+      final newline = chunk.indexOf(10);
+      final part = newline < 0 ? chunk : chunk.sublist(0, newline + 1);
+      if (!authenticated) {
+        final needed = secretBytes.length + 1 - prefix.length;
+        if (needed > 0) {
+          prefix.addAll(part.length <= needed ? part : part.sublist(0, needed));
+        }
+        if (prefix.length == secretBytes.length + 1) {
+          var difference = prefix[secretBytes.length] ^ 0x20;
+          for (var i = 0; i < secretBytes.length; i++) {
+            difference |= prefix[i] ^ secretBytes[i];
+          }
+          if (difference != 0) {
+            handled = true;
+            close();
+            return;
+          }
+          authenticated = true;
+        }
+      }
+      totalBytes += part.length;
+      final limit = authenticated
+          ? phoneControlMaxRequestBytes
+          : phoneControlUnauthenticatedBytes;
+      if (totalBytes > limit) {
         handled = true;
         close();
         return;
       }
-      final end = bytes.indexOf(10);
-      if (end < 0) return;
+      builder.add(part);
+      if (newline < 0) return;
       handled = true;
       timer.cancel();
       subscription?.pause();
       try {
-        final line = utf8.decode(bytes.sublist(0, end));
-        if (line.length <= 65 || line[64] != ' ') return;
-        var difference = 0;
-        for (var i = 0; i < 64; i++) {
-          difference |= line.codeUnitAt(i) ^ _secret.codeUnitAt(i);
-        }
-        if (difference != 0) return;
-        final request = jsonDecode(line.substring(65));
+        if (!authenticated) return;
+        final bytes = builder.takeBytes();
+        if (bytes.length < secretBytes.length + 2) return;
+        final request = jsonDecode(utf8
+            .decode(bytes.sublist(secretBytes.length + 1, bytes.length - 1)));
         if (request is! Map<String, dynamic> || request['action'] is! String) {
           return;
         }

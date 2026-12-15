@@ -31,6 +31,14 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
 
   LauncherAppController get c => widget.controller;
 
+  String get _kernelDetail {
+    final pid = c.snapshot.kernelPid;
+    final localIpc = c.api.usesDesktopIpc || c.api.localIpcResolver != null;
+    final connection =
+        localIpc ? '本地连接' : '端口 ${c.api.discoveredPort ?? c.snapshot.port}';
+    return pid > 0 ? '$connection · PID $pid' : connection;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -259,7 +267,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       context,
       title: '恢复记忆',
       body: '将恢复：${location.path}\n\n'
-          '恢复前会先停止由启动器接管的内核与桥接，并确认端口关闭。'
+          '恢复前会先停止由启动器接管的内核与桥接，并确认数据目录已空闲。'
           '外部启动的内核不会被强行终止。',
       confirm: '恢复',
       cancel: '取消',
@@ -267,12 +275,12 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     );
     if (!confirmed) return;
     await c.stopAll();
-    if (await _portStillOpen()) {
+    if (!await c.api.canUseOfflineData()) {
       if (!mounted) return;
       await showAppDialog(
         context,
         title: '恢复已取消',
-        body: '端口仍未关闭，未写入记忆。请关闭外部启动的内核后重试。',
+        body: '无法确认数据目录空闲，未写入记忆。请关闭外部启动的内核后重试。',
         confirm: '知道了',
         danger: true,
       );
@@ -330,12 +338,12 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       return;
     }
     await c.stopAll();
-    if (await _portStillOpen()) {
+    if (!await c.api.canUseOfflineData()) {
       if (!mounted) return;
       await showAppDialog(
         context,
         title: '重置已取消',
-        body: '端口仍未关闭，未删除数据。',
+        body: '无法确认数据目录空闲，未删除数据。',
         confirm: '知道了',
         danger: true,
       );
@@ -354,20 +362,6 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         '-NoStart',
       ],
     );
-  }
-
-  Future<bool> _portStillOpen() async {
-    try {
-      final socket = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        c.snapshot.port,
-        timeout: const Duration(milliseconds: 600),
-      );
-      socket.destroy();
-      return true;
-    } catch (_) {
-      return false;
-    }
   }
 
   List<String> _filteredLogs() {
@@ -497,7 +491,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           _CheckRow(
             ok: snap.nodeUp,
             title: '内核在跑',
-            detail: snap.nodeUp ? '端口 ${snap.port}' : '点顶栏启动',
+            detail: snap.nodeUp ? _kernelDetail : '点顶栏启动',
           ),
           _CheckRow(
             ok: snap.bridgeOnline,
@@ -693,7 +687,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           ),
           const SizedBox(height: 4),
           Small(
-            '端口 ${snap.port} · ${snap.provider.isEmpty ? '模型服务未声明' : '${snap.provider}/${snap.model}'}',
+            '$_kernelDetail · ${snap.provider.isEmpty ? '模型服务未声明' : '${snap.provider}/${snap.model}'}',
           ),
         ],
       ),

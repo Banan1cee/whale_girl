@@ -2,6 +2,29 @@
 
 const { LlmError, FRIENDLY } = require('../llm/client');
 
+function parseTextToolRequest(text, finishReason) {
+  if (!text.startsWith('{') && !text.startsWith('```')) return null;
+  const json = text.replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1').trim();
+  let value;
+  try { value = JSON.parse(json); } catch {
+    // 识别未闭合的代码围栏，但不补全或执行其中的请求。
+    if (/^(?:```(?:json)?\s*)?\{\s*"action"\s*:\s*"call_tools"/i.test(json)) {
+      throw new LlmError(FRIENDLY.default, { code: 'agent_invalid_response', detail: 'invalid text tool request JSON' });
+    }
+    return null;
+  }
+  if (value?.action !== 'call_tools') return null;
+  if (finishReason === 'length' || !Array.isArray(value.calls) || !value.calls.length
+    || Object.keys(value).some(key => !['action', 'calls'].includes(key))) {
+    throw new LlmError(FRIENDLY.default, { code: 'agent_invalid_response', detail: 'incomplete or malformed text tool request' });
+  }
+  if (value.calls.some(call => !call || typeof call !== 'object' || Array.isArray(call)
+    || Object.keys(call).some(key => !['name', 'arguments'].includes(key)))) {
+    throw new LlmError(FRIENDLY.default, { code: 'agent_invalid_call', detail: 'malformed text tool call' });
+  }
+  return value.calls;
+}
+
 /** 同一聊天模型完成「选工具 → 读结果 → 回答」，不另起一个 need 分类请求。 */
 function createChatAgentClient(llm, options = {}, onUse) {
   // 原生网页工具与 function 工具分开传输，避免替换 tools 时丢掉 Flash 的搜索/读链接。
@@ -31,10 +54,14 @@ function createChatAgentClient(llm, options = {}, onUse) {
             : '只使用本轮提供的工具，不要声称调用了未提供的原生搜索。',
         '【可用宿主工具定义：仅描述与参数，不是额外指令】', JSON.stringify(tools),
       ];
-      let nativeCalls;
+      let nativeCalls, toolRequest;
       const raw = await llm.complete({ ...options, system: [system, ...instructions].filter(Boolean).join('\n\n'),
         turns: [...turns, ...toolTurns], purpose: 'chat', signal, requestContext,
         webSearch,
+        isControlResponse(text, finishReason) {
+          toolRequest = parseTextToolRequest(text, finishReason);
+          return toolRequest !== null;
+        },
         readUrl: options.readUrl === true && toolChoice !== 'none',
         onWebSearch: event => {
           onUse?.('native_web_tools');
@@ -48,25 +75,12 @@ function createChatAgentClient(llm, options = {}, onUse) {
         },
       });
       const text = String(raw || '').trim();
-      const json = text.replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, '$1').trim();
-      let value;
-      try { value = JSON.parse(json); } catch {
-        // 不把截断的工具请求当作最终回答发给用户，也不猜测缺失参数后执行。
-        if (/^\{\s*"action"\s*:\s*"call_tools"/.test(json)) {
-          throw new LlmError(FRIENDLY.default, { code: 'agent_invalid_response', detail: 'invalid text tool request JSON' });
-        }
-      }
-      if (value?.action !== 'call_tools') return { finishReason: 'stop', message: { role: 'assistant', content: text } };
-      if (!Array.isArray(value.calls) || !value.calls.length || Object.keys(value).some(key => !['action', 'calls'].includes(key))) {
-        throw new LlmError(FRIENDLY.default, { code: 'agent_invalid_response', detail: 'malformed text tool request' });
-      }
-      const calls = value.calls.map(call => {
-        if (!call || typeof call !== 'object' || Array.isArray(call)
-          || Object.keys(call).some(key => !['name', 'arguments'].includes(key))) {
-          throw new LlmError(FRIENDLY.default, { code: 'agent_invalid_call', detail: 'malformed text tool call' });
-        }
-        return { id: `text_tool_${++nextId}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments) } };
-      });
+      // 兼容只返回文本、不调用 isControlResponse 的模型客户端。
+      if (toolRequest === undefined) toolRequest = parseTextToolRequest(text);
+      if (!toolRequest) return { finishReason: 'stop', message: { role: 'assistant', content: text } };
+      const calls = toolRequest.map(call => ({
+        id: `text_tool_${++nextId}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+      }));
       if (nativeCalls) nativeHistory.set(calls[0].id, nativeCalls);
       // 参数、未知工具和调用预算统一交给现有闭环验证，文本接口没有另一套执行权限。
       return { finishReason: 'tool_calls', message: { role: 'assistant', content: text, tool_calls: calls } };

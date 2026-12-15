@@ -93,7 +93,6 @@ test('queueOnly 走轻量路径：不扫库，但能看到维护进度', async (
   assert.ok(body.maintenance && typeof body.maintenance.phase === 'string');
 });
 
-
 test('保存频率后立即读取缓存也返回新值，包含 0 和 100%', async t => {
   const { cfg } = fixture(t);
   cfg.sticker.demandChance = 0.7;
@@ -108,11 +107,4 @@ test('保存频率后立即读取缓存也返回新值，包含 0 和 100%', asy
     assert.equal(status.ensureSend, chance === 1);
   }
   assert.equal(readdir.count, 0);
-});
-
-test('表情包频率草稿在轮询和保存时受到保护', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../launcher/Views/StickerPage.xaml.cs'), 'utf8');
-  assert.match(source, /!_demandDirty && !_savingDemand && demandRevision == _demandRevision/);
-  assert.match(source, /if \(res.Ok && revision == _demandRevision\)/);
-  assert.match(source, /SldDemand.IsEnabled = ChkEnsure.IsEnabled = true/);
 });

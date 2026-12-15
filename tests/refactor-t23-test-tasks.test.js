@@ -164,6 +164,7 @@ const jsonEntry = 'tests/refactor-t17-configuration.test.js';
 function nestedFixture({ entry = jsonEntry, projectPresent = true, entryPresent = true, declared = true,
   commands } = {}) {
   const plan = require(runner).loadPlan(ROOT);
+  plan.tasks = plan.tasks.filter(task => task.id !== 'launcher-json-checks');
   const nodeTask = plan.tasks.find((task) => task.id === 'node-tests');
   nodeTask.projectEntries = declared ? [{ project: jsonProject, entry }] : [];
   if (commands) nodeTask.commands = commands;
@@ -199,12 +200,19 @@ function nestedFixture({ entry = jsonEntry, projectPresent = true, entryPresent 
   return { plan, api: module.exports, errors: module.exports.validatePlan(plan, ROOT) };
 }
 
-test('known JsonChecks is explicitly delegated to its existing required Node entry', () => {
-  const plan = require(runner).loadPlan(ROOT);
-  assert.deepEqual(plan.tasks.find((task) => task.id === 'node-tests').projectEntries,
-    [{ project: jsonProject, entry: jsonEntry }]);
-  assert.equal(plan.tasks.some((task) => task.commands.some((command) => command.includes(jsonProject))), false,
-    'do not add a second dotnet invocation to satisfy inventory');
+test('historical C# projects require an explicit invocation', () => {
+  const { loadPlan, runTasks } = require(runner);
+  const plan = loadPlan(ROOT);
+  const options = { root: ROOT, platform: 'win32', spawn: () => ({ status: 0 }) };
+  const defaultRun = runTasks(plan, options);
+  assert.deepEqual(defaultRun.tasks.map(task => task.id),
+    plan.tasks.filter(task => !task.manual).map(task => task.id));
+  assert.ok(defaultRun.tasks.some(task => task.id === 'python-test-audit'));
+  assert.ok(defaultRun.tasks.every(task => task.commands.every(cmd => cmd.command[0] !== 'dotnet')));
+  const explicit = runTasks(plan, { ...options, ids: ['launcher-json-checks'] });
+  assert.equal(explicit.exitCode, 0);
+  assert.equal(explicit.tasks[0].commands[0].command[0], 'dotnet');
+  assert.ok(explicit.tasks[0].commands[0].command.includes(jsonProject));
 });
 
 test('an existing selected Node entry declares its nested C# project without source-call heuristics', () => {
