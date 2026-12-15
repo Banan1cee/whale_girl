@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 151 | 使用本地 IPC 时，内核在线仍能从命令行导入记忆 | 导入仅探测 TCP，服务不监听端口时检查失效 | 快照、导入和关闭存储期间持有与内核相同的数据目录锁 | 4.6.0 | user-experience.test.js |
 | 150 | Windows 桥接误报已有实例，切换端口后启动器仍显示离线 | 端口绑定失败一律当作重复启动，启动器固定访问默认端口并把子进程存在当作就绪 | 会话互斥量检查真实所有权，桌面本机监听冲突时由系统另分端口，客户端核对实际监听地址和进程，启动器启用父进程退出监控 | 4.6.0 | `tests/test_bridge_instance_lock.py`、`tests/test_bridge_endpoint.py`、`tests/server.test.js`、`tests/review-regressions.test.js` |
 | 149 | 网页/手机对话里问「你还记得我们聊过什么吗」，她翻不到刚聊过的内容，还会多出一个空的微信会话 | 记忆能力把会话键写死成 `wechat:` 前缀，而网页对话写在 `web:` 下；`memory_recall` 直接复用这个能力 | 记忆能力按可选 `platform`（wechat/web，默认 wechat）拼会话键，聊天工具传入当前消息的通道；网页会话召回正常且不再新建会话 | 4.5.2 | `tests/feature-capabilities-memory.test.js`、`tests/agent-host-tools.test.js` |
 | 148 | 问她「你有啥工具」时她按人设否认自己能查，或者把能查的说成不能；关掉联网后仍会说「我能搜网页」 | 工具只以接口层的 function 定义下发，system 提示词里没有任何工具清单；人设又写着「普通女生、不是助手」，走文本协议的接口看到的只是一段 JSON，更不会把它当成自己的能力 | 用同一份 `chatAgentTools.catalog()` 生成「你能用的工具」块随 system 下发：只列本轮真正会公布的工具、一句人话用途和每轮调用上限；关开关、撤授权、换模型时清单同步变化，不自述没有的工具 | 4.4.0 | `tests/agent-tool-selfawareness.test.js` |
