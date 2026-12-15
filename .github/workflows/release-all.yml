@@ -11,6 +11,8 @@ on:
         options:
           - all
           - windows
+          - linux
+          - docker
 
 permissions:
   actions: write
@@ -23,10 +25,15 @@ jobs:
     steps:
       - name: 触发所选平台构建
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ inputs.platform }}
           REF: ${{ github.ref_name }}
         run: |
           if [ "$PLATFORM" = "all" ] || [ "$PLATFORM" = "windows" ]; then
             gh workflow run installer.yml --ref "$REF"
+          fi
+          if [ "$PLATFORM" != "windows" ]; then
+            if [ "$PLATFORM" = "all" ]; then sleep 1; fi
+            gh workflow run linux.yml --ref "$REF" -f platform="$PLATFORM"
           fi

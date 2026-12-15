@@ -63,8 +63,7 @@ function catalogEntry(item, index) {
 
 async function fetchData(token = process.env.GH_TOKEN) {
   const api = name => `https://api.github.com/repos/${name}`;
-  const [latest, releases, head, repo] = await Promise.all([
-    getJson(`${api(APP)}/releases/latest`, token),
+  const [releases, head, repo] = await Promise.all([
     collectPages(page => getJson(`${api(APP)}/releases?per_page=100&page=${page}`, token)),
     getJson(`${api(MARKET)}/commits/main`, token),
     // Star 数缺失时仍发布官网，按钮继续链接至仓库。
@@ -82,6 +81,28 @@ async function fetchData(token = process.env.GH_TOKEN) {
     if (!Array.isArray(items)) throw new Error(`插件目录格式无效：${index}`);
     return items.map(item => catalogEntry(item, index));
   }));
+  const feeds = require('./platform-releases').platformFeeds(releases);
+  const windows = feeds.windows;
+  // 只读取入选标签的附加数据，旧版没有双包数据时沿用原附件。
+  for (const feed of [windows, feeds.docker]) {
+    const item = releases.find(r => r.tag_name === feed.tag);
+    if (!item || !feed.packages.slim) continue;
+    const name = feed.platform === 'windows' ? 'release-manifest.json' : 'docker-images.json';
+    const asset = item.assets.find(a => a.name === name);
+    if (!asset || asset.size > 524288) continue;
+    const response = await fetch('https://github.com/' + APP + '/releases/download/' + feed.tag + '/' + name,
+      { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error('无法读取 ' + feed.tag + '/' + name);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if ('sha256:' + require('node:crypto').createHash('sha256').update(bytes).digest('hex') !== asset.digest) {
+      throw new Error(name + ' 校验失败');
+    }
+    const metadata = JSON.parse(bytes.toString('utf8'));
+    if (feed.platform === 'windows') item.runtime_id = metadata.runtime_id;
+    else item.images = metadata.images;
+  }
+  const latest = releases.find(item => item.tag_name === windows.tag);
+  if (!latest) throw new Error('缺少可下载的 Windows 正式版');
   return { latest, releases, stars: repo?.stargazers_count, plugins: catalogs.flat(), sourceCommit: head.sha, fetchedAt: new Date().toISOString() };
 }
 

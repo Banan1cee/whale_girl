@@ -61,7 +61,33 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
   String _message = '';
 
-  Future<void> _apply(LauncherUpdate release) async {
+  bool _slim = false;
+  bool _checking = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _choosePackage();
+  }
+
+  Future<void> _choosePackage() async {
+    try {
+      final update = await widget.request;
+      if (update == null || !mounted) return;
+      final root = widget.controller.platform.rootDirectory;
+      final slim = Platform.isWindows
+          ? update.packages.containsKey('slim') &&
+              await WindowsUpdate.canReuseRuntime(root, update.runtimeId)
+          : await update.preferSlim(root);
+      if (mounted) setState(() => _slim = slim);
+    } catch (_) {
+      // 获取失败由更新弹窗统一展示。
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _apply(LauncherUpdate release, {bool full = false}) async {
     if (_busy) return;
     setState(() => _busy = true);
     final client = http.Client();
@@ -70,7 +96,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
     try {
       setup = await WindowsUpdate(release, client).download((value) {
         if (mounted && value != _message) setState(() => _message = value);
-      });
+      },
+          root: widget.controller.platform.rootDirectory,
+          forceFull: full || !_slim);
       if (!mounted || _client == null) return;
       setState(() {
         _installing = true;
@@ -114,6 +142,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
       builder: (context, snapshot) {
         final release = snapshot.data;
         final current = widget.controller.version;
+        final selected = release?.packages[_slim ? 'slim' : 'full'];
         return PopScope(
           canPop: !_busy,
           child: LauncherDialog(
@@ -128,9 +157,24 @@ class _UpdateDialogState extends State<UpdateDialog> {
               if (!_busy) ...[
                 LauncherButton('关闭', onPressed: () => Navigator.pop(context)),
                 LauncherButton('打开发布页',
-                    onPressed: () =>
-                        openLauncherLink(context, LauncherUpdate.releases)),
-                if (release != null && Platform.isWindows)
+                    onPressed: () => openLauncherLink(context,
+                        release?.releasePage ?? LauncherUpdate.releases)),
+                if (release != null &&
+                    !Platform.isWindows &&
+                    !_checking &&
+                    release.asset.isNotEmpty)
+                  LauncherButton('下载当前系统版本',
+                      onPressed: () => openLauncherLink(
+                          context,
+                          selected == null
+                              ? release.downloadUrl
+                              : '${LauncherUpdate.releases}/download/${release.platform}-v${release.version}/${selected.name}')),
+                if (release != null && _slim && !_checking)
+                  LauncherButton('下载完整包',
+                      onPressed: () => Platform.isWindows
+                          ? _apply(release, full: true)
+                          : openLauncherLink(context, release.downloadUrl)),
+                if (release != null && Platform.isWindows && !_checking)
                   LauncherButton('立即更新',
                       kind: LauncherButtonKind.primary,
                       onPressed: () => _apply(release)),
@@ -148,6 +192,14 @@ class _UpdateDialogState extends State<UpdateDialog> {
                     Small('当前版本 $current，暂无可用更新。')
                   else ...[
                     Small('当前版本 $current'),
+                    if (_checking)
+                      const Small('正在检查运行环境…')
+                    else if (selected != null) ...[
+                      Small(
+                          '更新方式  ${_slim ? "精简升级" : "完整包"}    下载大小  ${(selected.bytes / 1048576).toStringAsFixed(1)} MiB'),
+                      if (Platform.isWindows || Platform.isLinux)
+                        Small(_slim ? '可以复用已有运行环境' : '使用完整包更新运行环境'),
+                    ],
                     const SizedBox(height: 12),
                     SelectableText(release.notes),
                     if (Platform.isWindows)

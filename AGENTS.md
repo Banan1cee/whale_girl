@@ -29,7 +29,7 @@ pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launc
 
 ## 2. 代码与测试
 
-- CommonJS、**零 npm 运行时依赖**、Node ≥ 18；不要引入需要 `npm install` 的运行时依赖。
+- CommonJS、**零 npm 运行时依赖**、Node ≥ 22；不要引入需要 `npm install` 的运行时依赖。
 - 每个行为改动配一条能复现它的测试；修 bug 要「修复前失败、修复后通过」。
 - 测试逐文件跑：`node tests/xxx.test.js`。
   （沙箱里 `node --test "tests/*.test.js"` 可能因 spawn EPERM 失败，这不代表测试坏了。）
