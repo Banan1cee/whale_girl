@@ -59,7 +59,7 @@ jobs:
             return 'false'
           }
           $python = Matches @('^bridge/', '^vendor/wechatauto/', '\.py$', 'requirements.*\.txt$')
-          $flutter = Matches @('^launcher_flutter/', '^release-manifest\.json$', '^protocol\.json$', '^index(?:-v5)?\.json$', '^plugins/', '^scripts/export-windows-settings\.js$')
+          $flutter = Matches @('^launcher_flutter/', '^release-manifest\.json$', '^protocol\.json$', '^index(?:-v5)?\.json$', '^plugins/', '^config/', '^src/http/routes/(config|settings)\.js$', '^src/(infra/config|services/settings)\.js$')
           $update = Matches @('^launcher/Update', '^scripts/update', '^release-manifest\.json$', '^tests/launcher/UpdateChecks/')
           $voice = Matches @('^launcher/(Voice|Speech|BreezeSpeech)', '^launcher/Views/VoiceSend', '^tests/voice-send/')
           $diagnostics = Matches @('^launcher/(AgentDiagnostic|Views/DiagPage)', '^scripts/tools/uia-diag\.py$', '^tests/launcher/DiagPageSmoke/')
