@@ -30,9 +30,11 @@ class LauncherProcessInfo {
 }
 
 class LauncherPlatform {
-  LauncherPlatform(this.rootDirectory);
+  LauncherPlatform(this.rootDirectory, {Map<String, String>? environment})
+      : environment = environment ?? Platform.environment;
 
   final String rootDirectory;
+  final Map<String, String> environment;
   late final HostControl hostControl = HostControl(rootDirectory);
   late final LinuxRuntimeClient linuxRuntime = LinuxRuntimeClient();
 
@@ -47,12 +49,12 @@ class LauncherPlatform {
   bool get linuxRuntimeManaged => isLinux;
 
   String get dataDirectory {
-    if (!isLinux) return p.join(rootDirectory, 'data');
-    final configured = Platform.environment['WHALE_DATA_HOME'];
+    final configured = environment['WHALE_DATA_HOME'];
     if (configured != null && configured.isNotEmpty) return configured;
-    final xdg = Platform.environment['XDG_DATA_HOME'];
+    if (!isLinux) return p.join(rootDirectory, 'data');
+    final xdg = environment['XDG_DATA_HOME'];
     if (xdg != null && xdg.isNotEmpty) return p.join(xdg, 'whale-girl');
-    final home = Platform.environment['HOME'];
+    final home = environment['HOME'];
     if (home != null && home.isNotEmpty) {
       return p.join(home, '.local', 'share', 'whale-girl');
     }
@@ -65,9 +67,8 @@ class LauncherPlatform {
       isLinux ? linuxRuntime.kernelBaseUrl : 'http://127.0.0.1:8787';
 
   bool get bridgeSupported => isWindows || isLinux;
-  String get bridgeEntry => isWindows
-      ? p.join(rootDirectory, 'bridge', '__main__.py')
-      : p.join(rootDirectory, 'bridge_linux', '__main__.py');
+  String get bridgeEntry => p.normalize(p.absolute(p.join(
+      rootDirectory, isWindows ? 'bridge' : 'bridge_linux', '__main__.py')));
 
   String get bridgeRuntime {
     if (isWindows) {
@@ -82,8 +83,10 @@ class LauncherPlatform {
     return File(bundled).existsSync() ? bundled : 'node';
   }
 
-  bool get kernelAvailable =>
-      File(p.join(rootDirectory, 'server.js')).existsSync();
+  String get _kernelScript =>
+      p.normalize(p.absolute(p.join(rootDirectory, 'server.js')));
+
+  bool get kernelAvailable => File(_kernelScript).existsSync();
 
   Future<void> _localTail = Future<void>.value();
   Map<String, dynamic>? _localSnapshot;
@@ -146,14 +149,14 @@ class LauncherPlatform {
             : null;
       }
     }
+    final script = path == '/api/stickers/status'
+        ? 'launcher_flutter/scripts/local-stickers.cjs'
+        : 'src/services/launcherSnapshot.js';
+    if (!File(p.join(rootDirectory, script)).existsSync()) {
+      throw StateError('安装目录缺少本地配置脚本，请使用完整启动器目录。');
+    }
     final process = await Process.start(
-        nodeRuntime,
-        [
-          path == '/api/stickers/status'
-              ? 'launcher_flutter/scripts/local-stickers.cjs'
-              : 'src/services/launcherSnapshot.js',
-          if (body != null) '--save'
-        ],
+        nodeRuntime, [script, if (body != null) '--save'],
         workingDirectory: rootDirectory);
     final output = process.stdout.transform(utf8.decoder).join();
     final errors = process.stderr.transform(utf8.decoder).join();
@@ -191,10 +194,15 @@ class LauncherPlatform {
     if (!kernelAvailable) {
       throw StateError('安装目录缺少 server.js，请使用完整启动器目录。');
     }
-    final process = await Process.start(
+    final process = await spawnProcess(
       nodeRuntime,
-      const <String>['server.js', '--no-browser'],
-      workingDirectory: rootDirectory,
+      <String>[
+        _kernelScript,
+        '--no-browser',
+        if (isWindows) '--desktop-port-fallback',
+      ],
+      workingDirectory: p.absolute(rootDirectory),
+      environment: _managedProcessEnvironment(),
       runInShell: false,
     );
     final info = LauncherProcessInfo(process: process, label: '内核');
@@ -257,11 +265,15 @@ class LauncherPlatform {
       throw StateError(
           '安装目录缺少 ${isWindows ? 'bridge' : 'bridge_linux'}，桥接无法启动。');
     }
-    final process = await Process.start(
+    final process = await spawnProcess(
       bridgeRuntime,
       <String>['-u', bridgeEntry],
-      environment: const {'PYTHONIOENCODING': 'utf-8', 'PYTHONUTF8': '1'},
-      workingDirectory: rootDirectory,
+      environment: <String, String>{
+        ..._managedProcessEnvironment(),
+        'PYTHONIOENCODING': 'utf-8',
+        'PYTHONUTF8': '1',
+      },
+      workingDirectory: p.absolute(rootDirectory),
       runInShell: false,
     );
     final info = LauncherProcessInfo(process: process, label: '桥接');
@@ -292,6 +304,28 @@ class LauncherPlatform {
   }) =>
       linuxRuntime.logs(component: component, lines: lines);
   Future<String> linuxCloseAction() => linuxRuntime.closeAction();
+
+  Map<String, String> _managedProcessEnvironment() => <String, String>{
+        'WHALE_CONTROL_STDIN': '1',
+        'WHALE_PARENT_PID': '$pid',
+      };
+
+  Future<Process> spawnProcess(
+    String executable,
+    List<String> arguments, {
+    Map<String, String>? environment,
+    String? workingDirectory,
+    bool runInShell = false,
+  }) {
+    return Process.start(
+      executable,
+      arguments,
+      environment: environment,
+      workingDirectory: workingDirectory,
+      runInShell: runInShell,
+      includeParentEnvironment: true,
+    );
+  }
 
   void _pipe(Stream<List<int>> stream, LauncherProcessInfo info, String level) {
     stream

@@ -13,6 +13,7 @@
  */
 if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('鲸鲸需要 Node.js >=22，当前为 ' + process.version);
 const http = require('node:http');
+const { once } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -57,7 +58,7 @@ function createHandler(runtime) {
 /* 启动 / 停止                                                         */
 /* ------------------------------------------------------------------ */
 
-async function startServer({ root = projectRoot(), env = process.env, port, host } = {}) {
+async function startServer({ root = projectRoot(), env = process.env, port, host, desktopFallback = false } = {}) {
   const runtimePaths = resolveRuntimePaths(root, env);
   // 与离线迁移共用同一把 data 目录排他锁：先拿到所有权，再 recoverRestore / 开 Store。
   // 这样「服务先起 / 迁移先跑」两个方向都靠原子锁排序，而不是读一下锁再各自开库。
@@ -111,15 +112,26 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
     );
     listenHost = '127.0.0.1';
   }
+  const listen = async value => {
+    server.listen(value, listenHost);
+    await once(server, 'listening');
+  };
   try {
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(listenPort, listenHost, resolve);
+    await listen(listenPort).catch(async err => {
+      // 仅桌面自管的本机服务允许回退。复用当前数据锁和服务，避免探测空闲端口的竞争窗口。
+      if (!desktopFallback || port != null || !listenPort || listenHost !== '127.0.0.1'
+          || config.server.allowRemote || err.syscall !== 'listen'
+          || !['EACCES', 'EADDRINUSE'].includes(err.code)) throw err;
+      logger.warn(startupError(err) + '。本次由系统分配本机端口，配置保持不变。');
+      await listen(0);
     });
   } catch (err) {
     // listen 失败时服务从未对外可用；先关掉 runtime/store，再释放所有权。
     try { await runtime.plugins.stop(); } catch { /* 失败也要继续清理 */ }
+    try { runtime.stopConfigWatch?.(); } catch { /* 失败也要继续清理 */ }
+    try { runtime.loopProbe?.stop(); } catch { /* 失败也要继续清理 */ }
     try { runtime.store.close(); } catch { /* 失败也要继续清理 */ }
+    try { logger.close(); } catch { /* 失败也要继续清理 */ }
     releaseLock();
     throw err;
   }
@@ -320,7 +332,7 @@ async function main() {
 
   let instance;
   try {
-    instance = await startServer({ port });
+    instance = await startServer({ port, desktopFallback: args.includes('--desktop-port-fallback') });
   } catch (err) {
     console.error('❌ ' + startupError(err));
     process.exit(1);

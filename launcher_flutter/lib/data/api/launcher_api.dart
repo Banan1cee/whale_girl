@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import 'package:path/path.dart' as p;
 
 class LauncherApiException implements Exception {
   const LauncherApiException(this.message, {this.code});
@@ -49,6 +50,7 @@ class LauncherRuntimeSnapshot {
     this.wechatOnline = false,
     this.verifiedWechatAccount = '',
     this.port = 8787,
+    this.kernelPid = 0,
     this.uptimeSeconds = 0,
     this.provider = '',
     this.model = '',
@@ -72,6 +74,7 @@ class LauncherRuntimeSnapshot {
   final bool wechatOnline;
   final String verifiedWechatAccount;
   final int port;
+  final int kernelPid;
   final int uptimeSeconds;
   final String provider;
   final String model;
@@ -101,12 +104,20 @@ class LauncherRuntimeSnapshot {
           ? '待确认'
           : '未知';
 
-  factory LauncherRuntimeSnapshot.fromJson(Map<String, dynamic> json) {
+  factory LauncherRuntimeSnapshot.fromJson(
+    Map<String, dynamic> json, {
+    int fallbackPort = 8787,
+  }) {
     Map<String, dynamic> obj(Object? value) =>
         value is Map<String, dynamic> ? value : <String, dynamic>{};
     bool boolOf(Object? value) =>
         value == true || (value is String && value.toLowerCase() == 'true');
     int intOf(Object? value) => value is num ? value.toInt() : 0;
+    final rawPort = intOf(json['port']);
+    final port = rawPort >= 1 && rawPort <= 65535
+        ? rawPort
+        : (fallbackPort >= 1 && fallbackPort <= 65535 ? fallbackPort : 8787);
+    final rawPid = intOf(json['pid']);
     final probe = obj(json['probe']);
     final wechat = obj(json['wechat']);
     final gateways = json['gateways'];
@@ -131,7 +142,9 @@ class LauncherRuntimeSnapshot {
           ? obj(json['budget'])['lastUsage'] as Map<String, dynamic>
           : null,
       nodeUp: boolOf(json['nodeUp']) || nodeOk || boolOf(probe['ok']),
-      nodeReady: boolOf(json['nodeReady']) || nodeOk || boolOf(probe['ready']),
+      nodeReady: json.containsKey('nodeReady')
+          ? boolOf(json['nodeReady'])
+          : nodeOk || boolOf(probe['ready']),
       externalNode: boolOf(json['externalNode']),
       ownedNode: boolOf(json['ownedNode']),
       bridgeOnline: bridgeOnline,
@@ -139,7 +152,8 @@ class LauncherRuntimeSnapshot {
       wechatOnline: bridge.containsKey('accountOk') ? verified : legacyOnline,
       verifiedWechatAccount:
           verified ? '${bridge['account'] ?? ''}'.trim() : '',
-      port: intOf(json['port']) == 0 ? 8787 : intOf(json['port']),
+      port: port,
+      kernelPid: rawPid > 0 ? rawPid : 0,
       uptimeSeconds: intOf(json['uptimeSec']),
       provider: '${json['provider'] ?? probe['provider'] ?? ''}',
       model: '${json['model'] ?? probe['model'] ?? ''}',
@@ -157,11 +171,13 @@ class LauncherRuntimeSnapshot {
 
 class LauncherApi {
   LauncherApi({
-    this.baseUrl = 'http://127.0.0.1:8787',
+    String baseUrl = 'http://127.0.0.1:8787',
     http.Client? client,
     this.localRead,
     this.localWrite,
-  }) : _client = client ?? _createClient(baseUrl);
+    this.windowsDataDirectory,
+  })  : _baseUrl = baseUrl,
+        _client = client ?? _createClient(baseUrl);
 
   static http.Client _createClient(String baseUrl) {
     if (Uri.parse(baseUrl).host != '127.0.0.1') return http.Client();
@@ -171,14 +187,50 @@ class LauncherApi {
       ..connectionTimeout = const Duration(milliseconds: 100));
   }
 
-  final String baseUrl;
+  String _baseUrl;
   final http.Client _client;
   final Future<Map<String, dynamic>?> Function(String path)? localRead;
   final Future<Map<String, dynamic>?> Function(String path, Object? body)?
       localWrite;
+  final String? windowsDataDirectory;
+  int? _verifiedPort;
+  bool _isOffline = false;
+  bool _endpointVerified = false;
+  String? _livenessLockRaw;
+  bool? _livenessAlive;
+  DateTime? _livenessCheckedAt;
+
+  static const _livenessCacheFor = Duration(seconds: 5);
+
+  String get baseUrl => _baseUrl;
+  int? get discoveredPort => _verifiedPort;
+  bool get isOffline => _isOffline;
+  bool get endpointVerified =>
+      !_isOffline && (!_usesWindowsDiscovery || _endpointVerified);
+
+  bool get _usesWindowsDiscovery =>
+      windowsDataDirectory != null && windowsDataDirectory!.isNotEmpty;
+
+  int get _fallbackPort {
+    final known = _verifiedPort;
+    if (known != null) return known;
+    final parsed = Uri.tryParse(_baseUrl)?.port ?? 0;
+    return parsed >= 1 && parsed <= 65535 ? parsed : 8787;
+  }
+
+  Uri endpointUri(
+    String path, [
+    Map<String, String>? queryParameters,
+  ]) {
+    final uri = Uri.parse('$_baseUrl$path');
+    return queryParameters == null
+        ? uri
+        : uri.replace(queryParameters: queryParameters);
+  }
 
   Future<LauncherApiResult> _offline(
       String path, Object? body, bool write) async {
+    _goOffline();
     Map<String, dynamic>? data;
     try {
       data = write
@@ -194,6 +246,224 @@ class LauncherApi {
         ok: data['ok'] == true, data: data, error: data['error'] as String?);
   }
 
+  String? _goOffline() {
+    _isOffline = true;
+    _endpointVerified = false;
+    return null;
+  }
+
+  Never _endpointFailure(String message) {
+    _isOffline = false;
+    _endpointVerified = false;
+    throw LauncherApiException(message, code: 'endpoint');
+  }
+
+  // 恢复、重置前保守判断。最终写入仍由工具自身检查数据目录锁。
+  Future<bool> canUseOfflineData() async {
+    if (!_usesWindowsDiscovery) return !(await status()).nodeUp;
+    try {
+      if (await File(p.join(windowsDataDirectory!, '.data.lock.recover'))
+          .exists()) {
+        return false;
+      }
+      return await _resolveEndpoint() == null;
+    } on LauncherApiException {
+      return false;
+    }
+  }
+
+  Future<String?> _resolveEndpoint() async {
+    if (!_usesWindowsDiscovery) return _baseUrl;
+    final dataDir = windowsDataDirectory!;
+    final lockFile = File(p.join(dataDir, '.data.lock'));
+    String rawLock;
+    try {
+      if (!await lockFile.exists()) {
+        _livenessLockRaw = null;
+        _livenessAlive = null;
+        _livenessCheckedAt = null;
+        return _goOffline();
+      }
+      rawLock = await lockFile.readAsString();
+    } on FileSystemException {
+      _endpointFailure('无法读取数据目录锁，已停止连接内核。');
+    }
+    final lock = _parseDataLock(rawLock);
+    if (lock == null) {
+      _endpointFailure('数据目录锁无效，已停止连接内核。');
+    }
+    if (lock.purpose != 'server') {
+      _endpointFailure('数据目录正被其他任务占用，已停止连接内核。');
+    }
+    if (_livenessLockRaw == rawLock && _livenessAlive == false) {
+      return _goOffline();
+    }
+
+    int? port;
+    try {
+      final rawPort =
+          await File(p.join(dataDir, 'server-port.txt')).readAsString();
+      port = _parsePort(rawPort);
+    } on FileSystemException {
+      port = null;
+    }
+
+    if (port != null) {
+      final healthPid = await _probeHealth(port);
+      if (healthPid != null) {
+        if (healthPid != lock.pid) {
+          if (await _lockHolderAlive(rawLock, lock.pid) == false) {
+            return _goOffline();
+          }
+          _endpointFailure('端口对应的是另一套鲸鲸服务，已停止连接。');
+        }
+        _baseUrl = 'http://127.0.0.1:$port';
+        _verifiedPort = port;
+        _livenessLockRaw = null;
+        _livenessAlive = null;
+        _livenessCheckedAt = null;
+        _isOffline = false;
+        _endpointVerified = true;
+        return _baseUrl;
+      }
+      if (await _lockHolderAlive(rawLock, lock.pid) == false) {
+        return _goOffline();
+      }
+      _endpointFailure('内核健康校验失败，已停止连接以避免误触其他服务。');
+    }
+
+    if (await _lockHolderAlive(rawLock, lock.pid) == false) {
+      return _goOffline();
+    }
+    _endpointFailure('内核端口文件缺失或无效，已停止连接。');
+  }
+
+  _DataLock? _parseDataLock(String raw) {
+    Object? value;
+    try {
+      value = jsonDecode(raw);
+    } on FormatException {
+      return null;
+    }
+    if (value is! Map) return null;
+    final rawPid = value['pid'];
+    if (rawPid is! int || rawPid <= 0 || rawPid > 0x7fffffff) {
+      return null;
+    }
+    final purpose = value['purpose'];
+    if (purpose is! String) return null;
+    if (value.containsKey('version') && value['version'] != 1) return null;
+    final host = value['host'];
+    if (host != null) {
+      if (host is! String ||
+          host.isEmpty ||
+          host.toLowerCase() != Platform.localHostname.toLowerCase()) {
+        return null;
+      }
+    }
+    final token = value['token'];
+    if (token != null && (token is! String || token.length < 8)) return null;
+    final startedAt = value['startedAt'];
+    if (startedAt != null && (startedAt is! num || !startedAt.isFinite)) {
+      return null;
+    }
+    return _DataLock(pid: rawPid, purpose: purpose);
+  }
+
+  int? _parsePort(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty || !RegExp(r'^[0-9]+$').hasMatch(text)) return null;
+    final port = int.tryParse(text);
+    if (port == null || port < 1 || port > 65535) return null;
+    return port;
+  }
+
+  Future<int?> _probeHealth(int port) async {
+    final request = http.Request(
+      'GET',
+      Uri.parse('http://127.0.0.1:$port/healthz'),
+    )
+      ..followRedirects = false
+      ..headers['Accept'] = 'application/json';
+    try {
+      final streamed =
+          await _client.send(request).timeout(const Duration(seconds: 3));
+      final response = await http.Response.fromStream(streamed)
+          .timeout(const Duration(seconds: 3));
+      if (response.statusCode != 200) return null;
+      final value = jsonDecode(response.body);
+      if (value is! Map) return null;
+      if (value['ok'] != true ||
+          value['up'] != true ||
+          value['service'] != 'whale-girl') {
+        return null;
+      }
+      final rawPid = value['pid'];
+      if (rawPid is! int || rawPid <= 0 || rawPid > 0x7fffffff) {
+        return null;
+      }
+      return rawPid;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool?> _isProcessAlive(int processId) async {
+    if (processId <= 0) return false;
+    if (processId == pid) return true;
+    if (Platform.isWindows) {
+      try {
+        final result = await Process.run(
+          'tasklist',
+          <String>['/FI', 'PID eq $processId', '/FO', 'CSV', '/NH'],
+          runInShell: false,
+        ).timeout(const Duration(seconds: 3));
+        final output = '${result.stdout}'.trim();
+        final error = '${result.stderr}'.trim();
+        if (result.exitCode != 0 || error.isNotEmpty) return null;
+        if (RegExp('^"[^"]*","$processId",', multiLine: true)
+            .hasMatch(output)) {
+          return true;
+        }
+        if (output.isEmpty) return null;
+        final lower = output.toLowerCase();
+        if (lower.contains('error') ||
+            lower.contains('denied') ||
+            output.contains('错误') ||
+            output.contains('拒绝')) {
+          return null;
+        }
+        return false;
+      } catch (_) {
+        return null;
+      }
+    }
+    if (Platform.isLinux) {
+      try {
+        return await Directory('/proc/$processId').exists();
+      } on FileSystemException {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  Future<bool?> _lockHolderAlive(String rawLock, int lockPid) async {
+    final now = DateTime.now();
+    if (_livenessLockRaw == rawLock && _livenessAlive != null) {
+      if (_livenessAlive == false) return false;
+      final checked = _livenessCheckedAt;
+      if (checked != null && now.difference(checked) < _livenessCacheFor) {
+        return _livenessAlive;
+      }
+    }
+    final alive = await _isProcessAlive(lockPid);
+    _livenessLockRaw = rawLock;
+    _livenessAlive = alive;
+    _livenessCheckedAt = now;
+    return alive;
+  }
+
   static const timeoutText = '内核没响应（可能正在整理图库），等几秒再试；别重复上传。';
   static const refusedText = '内核没在运行（连接被拒绝）。先点顶栏「启动」，或者直接在分类文件夹里拖图片。';
 
@@ -201,18 +471,22 @@ class LauncherApi {
     String path, {
     int timeoutSeconds = 10,
   }) async {
+    final base = await _resolveEndpoint();
+    if (base == null) return _offline(path, null, false);
     try {
       final response =
-          await _client.get(Uri.parse('$baseUrl$path'), headers: const {
+          await _client.get(Uri.parse('$base$path'), headers: const {
         'Accept': 'application/json',
       }).timeout(Duration(seconds: timeoutSeconds));
+      _isOffline = false;
+      _endpointVerified = true;
       return _decode(response);
     } on TimeoutException {
       throw const LauncherApiException(timeoutText, code: 'timeout');
     } on SocketException {
-      return _offline(path, null, false);
+      return _afterTransportFailure(path, null, false);
     } on http.ClientException {
-      return _offline(path, null, false);
+      return _afterTransportFailure(path, null, false);
     }
   }
 
@@ -224,10 +498,12 @@ class LauncherApi {
     // 内核允许微信账号扫描运行 30 秒，另外留出返回结果的时间。
     final scanning = path == '/api/wechat/accounts/refresh';
     final seconds = timeoutSeconds ?? (scanning ? 35 : 10);
+    final base = await _resolveEndpoint();
+    if (base == null) return _offline(path, body, true);
     try {
       final response = await _client
           .post(
-            Uri.parse('$baseUrl$path'),
+            Uri.parse('$base$path'),
             headers: const {
               'Accept': 'application/json',
               'Content-Type': 'application/json; charset=utf-8',
@@ -235,6 +511,8 @@ class LauncherApi {
             body: jsonEncode(body),
           )
           .timeout(Duration(seconds: seconds));
+      _isOffline = false;
+      _endpointVerified = true;
       return _decode(response);
     } on TimeoutException {
       if (scanning) {
@@ -243,10 +521,25 @@ class LauncherApi {
       }
       throw const LauncherApiException(timeoutText, code: 'timeout');
     } on SocketException {
-      return _offline(path, body, true);
+      return _afterTransportFailure(path, body, true);
     } on http.ClientException {
-      return _offline(path, body, true);
+      return _afterTransportFailure(path, body, true);
     }
+  }
+
+  Future<LauncherApiResult> _afterTransportFailure(
+    String path,
+    Object? body,
+    bool write,
+  ) async {
+    if (!_usesWindowsDiscovery) return _offline(path, body, write);
+    _endpointVerified = false;
+    if (write) {
+      throw const LauncherApiException(refusedText, code: 'refused');
+    }
+    final nextBase = await _resolveEndpoint();
+    if (nextBase == null) return _offline(path, null, false);
+    throw const LauncherApiException(refusedText, code: 'refused');
   }
 
   LauncherApiResult _decode(http.Response response) {
@@ -311,11 +604,18 @@ class LauncherApi {
         return LauncherRuntimeSnapshot(
           error: result.error ?? '',
           nodeUp: false,
+          port: _fallbackPort,
         );
       }
-      return LauncherRuntimeSnapshot.fromJson(result.data);
+      return LauncherRuntimeSnapshot.fromJson(
+        result.data,
+        fallbackPort: _fallbackPort,
+      );
     } on LauncherApiException catch (error) {
-      return LauncherRuntimeSnapshot(error: error.message);
+      return LauncherRuntimeSnapshot(
+        error: error.message,
+        port: _fallbackPort,
+      );
     }
   }
 
@@ -466,4 +766,11 @@ class LauncherApi {
   }
 
   void close() => _client.close();
+}
+
+class _DataLock {
+  const _DataLock({required this.pid, required this.purpose});
+
+  final int pid;
+  final String purpose;
 }

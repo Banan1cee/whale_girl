@@ -151,6 +151,14 @@ class _StickersPageState extends State<StickersPage> {
       Map<String, dynamic> data;
       try {
         data = await c.api.stickersStatus();
+        online = !c.api.isOffline;
+      } on LauncherApiException catch (error) {
+        if (error.code == 'endpoint') rethrow;
+        online = false;
+        final local =
+            await c.platform.localConfiguration('/api/stickers/status');
+        if (local == null || local['ok'] != true) rethrow;
+        data = local;
       } catch (_) {
         online = false;
         final local =
@@ -884,8 +892,15 @@ class _StickersPageState extends State<StickersPage> {
     final name = emotion.startsWith('pack:')
         ? '${item['id'] ?? ''}'
         : '${item['id'] ?? item['name'] ?? ''}';
+    if (!c.api.endpointVerified) {
+      return const Icon(Icons.broken_image_outlined, size: 34);
+    }
+    final uri = c.api.endpointUri(
+      '/api/stickers/image',
+      <String, String>{'emotion': emotion, 'name': name},
+    );
     return Image.network(
-      '${c.api.baseUrl}/api/stickers/image?emotion=${Uri.encodeComponent(emotion)}&name=${Uri.encodeComponent(name)}',
+      uri.toString(),
       fit: BoxFit.contain,
       cacheWidth: 280,
       errorBuilder: broken,
