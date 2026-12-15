@@ -11,8 +11,11 @@ if [ "$(docker info --format '{{.OSType}}')" != linux ]; then
   exit 1
 fi
 
-echo '首次构建需要下载系统依赖和微信，完成后将等待控制台就绪。'
-if ! docker compose up -d --build --wait --wait-timeout 240; then
+if [ -f ./docker-update.sh ]; then
+  sh ./docker-update.sh --init
+elif [ -f compose.override.yaml ] && grep -qx '# whale-managed-image' compose.override.yaml; then
+  docker compose up -d --no-build --wait --wait-timeout 240
+elif ! docker compose up -d --build --wait --wait-timeout 240; then
   echo '启动失败。请检查上方报错、端口和网络，运行 docker compose logs --tail 60 查看日志。' >&2
   exit 1
 fi

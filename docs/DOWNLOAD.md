@@ -28,7 +28,7 @@ Runtime Supervisor、`bridge_linux/`、systemd 和 Docker 代码基线已恢复�
 
 Windows 启动器会先检查运行库标识和关键文件。旧版本缺少标识、运行库不匹配或没有精简包校验值时，自动选择完整包。下载后校验失败会停止安装。
 
-Linux 桌面端只提示有桌面文件的版本。服务端运行 `whale-linux check-update`，Docker 在部署目录运行 `docker compose exec whale-girl whale-linux check-update`。两者显示当前版本、最新正式版及对应下载地址，不自动重启服务。Docker 提供 Compose 构建包，首次构建需要联网。
+Linux 桌面端只提示有桌面文件的版本。服务端运行 `whale-linux check-update`，Docker 在部署目录运行 `docker compose exec whale-girl whale-linux check-update`。两者显示当前版本、最新正式版及对应下载地址，不自动重启服务。Docker 完整包用于在线部署，解压后运行 docker-start.cmd 或 docker-start.sh。升级时在原部署目录调用精简包中的 docker-update.cmd 或 docker-update.sh，保留 .env 和原有数据卷。请先核对 SHA256SUMS.txt 并备份数据。升级失败会尝试恢复旧镜像，镜像回退无法撤销应用已经写入的数据。源码开发者可以使用 docker compose up -d --build。
 
 ## 代码签名
 

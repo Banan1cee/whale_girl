@@ -347,9 +347,6 @@ jobs:
           node scripts/release-resources.js verify-tree installer . .
           if ($LASTEXITCODE -ne 0) { throw '安装器输入程序资源不完整' }
           $isccArgs = @("--define=AppVersion=$env:version")
-          if ($env:GITHUB_REF_TYPE -ne 'tag') {
-            $isccArgs += '--define=FastBuild=1'
-          }
           & $env:ISCC "installer\whale.iss" @isccArgs
           if ($LASTEXITCODE -ne 0) { Write-Output '::error title=安装包编译失败::ISCC 退出码非 0，看上面的编译日志'; exit 1 }
           & $env:ISCC "installer\whale.iss" @isccArgs '--define=Slim=1'
@@ -599,6 +596,10 @@ jobs:
           Set-Content -LiteralPath $checkFile -Encoding utf8 -Value @(
             'import wechatauto, psutil, win32com, win32crypt, uiautomation',
             'import winsdk.windows.devices.enumeration, winsdk.windows.media.playback',
+            'import cv2, numpy as np, imageio_ffmpeg, subprocess',
+            'gray = cv2.cvtColor(np.zeros((12,12,3), np.uint8), cv2.COLOR_RGB2GRAY)',
+            'assert cv2.matchTemplate(gray, cv2.resize(gray,(5,5)), cv2.TM_CCOEFF_NORMED).shape == (8,8)',
+            'subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-version"], check=True, stdout=subprocess.DEVNULL)',
             "print('imports ok')"
           )
           $pyOut = Join-Path $env:RUNNER_TEMP 'whale-smoke-import.log'
@@ -729,6 +730,8 @@ jobs:
 
       - name: 产物摘要与校验值
         id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $setup = Get-Item "artifacts/setup/whale-girl-$env:version-setup.exe"
@@ -742,8 +745,11 @@ jobs:
           $slim = Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe"
           if ($slim.Length -ge $setup.Length) { throw '精简包未减小' }
           if ($env:SIGNING_MODE -and (Get-AuthenticodeSignature $slim.FullName).Status -ne 'Valid') { throw '精简包签名无效' }
-          $slimHash = (Get-FileHash $slim.FullName -Algorithm SHA256).Hash
-          @("$hash  $($setup.Name)", "$slimHash  $($slim.Name)") | Set-Content -Path artifacts/setup/SHA256SUMS.txt -Encoding utf8
+          $history = Join-Path $env:RUNNER_TEMP 'history.json'
+          gh api --paginate --slurp repos/whalegirl12/whale_girl/releases?per_page=100 | Set-Content $history -Encoding utf8NoBOM
+          if ($LASTEXITCODE) { Set-Content $history '[]' }
+          node scripts/package-report.js windows artifacts/setup $history
+          if ($LASTEXITCODE) { throw '双包校验失败' }
 
           $sig = Get-AuthenticodeSignature $setup.FullName
           $launcherSig = Get-AuthenticodeSignature '.\WhaleLauncher.exe'
@@ -812,6 +818,9 @@ jobs:
           $manifest = Get-Content $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
           $manifest | Add-Member -NotePropertyName platform -NotePropertyValue windows -Force
           $manifest | Add-Member -NotePropertyName runtime_id -NotePropertyValue (Get-Content runtime/runtime-id.txt -Raw).Trim() -Force
+          $packages = (Get-Content artifacts/setup/packages.json -Raw | ConvertFrom-Json).windows
+          $manifest | Add-Member -NotePropertyName tag -NotePropertyValue $env:TAG -Force
+          $manifest | Add-Member -NotePropertyName packages -NotePropertyValue $packages -Force
           $manifest.latest = $env:version
           if ($manifest.legacy_latest) { $manifest.latest = $manifest.legacy_latest }
           $pkg = Get-Content package.json -Raw -Encoding utf8 | ConvertFrom-Json
@@ -830,7 +839,7 @@ jobs:
           $manifest | ConvertTo-Json -Depth 20 | Set-Content -Path $manifestPath -Encoding utf8NoBOM
           Get-Content $manifestPath
 
-          foreach ($file in @($setup, $sums, $manifestPath)) {
+          foreach ($file in @($setup, $sums, $manifestPath, (Join-Path 'artifacts/setup' $packages.slim.name))) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Release 资产缺失：$file" }
           }
 

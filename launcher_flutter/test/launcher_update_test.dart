@@ -26,9 +26,15 @@ void main() {
         'platform': entry.key,
         'latest': '1.2.3',
         'tag': '${entry.key}-v1.2.3',
-        'files': [entry.value]
+        'files': [entry.value],
+        'packages': {
+          'full': {'name': entry.value, 'bytes': 123, 'sha256': hash},
+          'slim': {'name': 'other.apk', 'bytes': 12, 'sha256': hash}
+        }
       };
       final update = LauncherUpdate.fromFeed(jsonEncode(feed), entry.key)!;
+      expect(update.packages.keys, ['full']);
+      expect(update.packages['full']!.bytes, 123);
       expect(
           update.downloadUrl, endsWith('/${entry.key}-v1.2.3/${entry.value}'));
       expect(
@@ -76,19 +82,29 @@ void main() {
     }
     const slim = 'whale-girl-4.4.1-slim.exe';
     final update = LauncherUpdate('4.4.1', 1, '', '', 0, hash);
-    Future<String> download(bool includeSlim) async {
+    Future<String> download(bool includeSlim,
+        {bool forceFull = false, int? size}) async {
       final client = MockClient((req) async => req.url.path.endsWith('.txt')
           ? http.Response(
               includeSlim ? '$hash  $name\n$hash  $slim' : '$hash  $name', 200)
           : http.Response.bytes(bytes, 200));
-      final file =
-          await WindowsUpdate(update, client).download((_) {}, root: root.path);
+      final file = await WindowsUpdate(
+              size == null
+                  ? update
+                  : LauncherUpdate('4.4.1', 1, '', '', 0, hash, 'windows', '',
+                      {'slim': ReleasePackage(slim, size, hash)}),
+              client)
+          .download((_) {}, root: root.path, forceFull: forceFull);
       addTearDown(() => file.parent.delete(recursive: true));
       return file.uri.pathSegments.last;
     }
 
     expect(await download(true), slim);
     expect(await download(false), name);
+    expect(await download(true, forceFull: true), name);
+    expect(await download(true, size: bytes.length), slim);
+    await expectLater(
+        download(true, size: bytes.length + 1), throwsFormatException);
     await write('node.exe', 'damaged');
     expect(await download(true), name);
   });

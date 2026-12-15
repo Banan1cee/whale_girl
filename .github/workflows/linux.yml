@@ -63,6 +63,7 @@ jobs:
           node tests/linux-web-console.test.js
           node tests/linux-certification.test.js
           node tests/linux-deployment.test.js
+          node tests/platform-bundles.test.js
           node tests/linux-plugin-manager.test.js
       - name: Bridge policy
         run: /usr/bin/python3 -B -c "from pathlib import Path; from bridge_linux.policy import assert_safe; assert_safe(Path('bridge_linux'))"
@@ -158,6 +159,15 @@ jobs:
           (cd launcher_flutter && flutter build linux --release --build-name="$version")
           bash installer/linux/build-server-package.sh
           bash installer/linux/build-desktop-package.sh
+      - name: Verify Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp 'repos/whalegirl12/whale_girl/releases?per_page=100' > history.json || echo '[]' > history.json
+          node scripts/package-report.js linux artifacts/linux history.json
+          cd artifacts/linux
+          sha256sum -c SHA256SUMS.txt
+          for file in *.tar.gz; do tar tzf "$file" >/dev/null; done
       - name: Attest Linux archives
         uses: actions/attest-build-provenance@v2
         with:
@@ -165,7 +175,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: whale-linux
+          compression-level: 0
           path: |
+            artifacts/linux/SHA256SUMS.txt
+            artifacts/linux/packages.json
             artifacts/linux/whale-linux-*.tar.gz
             artifacts/linux/whale-linux-*.sha256
 
@@ -173,24 +186,25 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/docker-v') || (github.ref_type == 'branch' && (inputs.platform == 'docker' || inputs.platform == 'all'))
     needs: static-and-unit
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24.24.0'
-      - name: Build Docker Compose bundle
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then node scripts/platform-version.js docker --tag "$GITHUB_REF_NAME"; fi
-          version=$(node -p "require('./scripts/platform-version').resolvePlatform('docker').version")
-          name="whale-docker-$version"
-          mkdir -p "$name"
-          git archive HEAD LICENSE package.json server.js compose.yaml docker-start.sh docker-start.cmd .dockerignore src assets bridge bridge_linux config linux tools/remote-console installer/linux scripts vendor docs | tar -x -C "$name"
-          node scripts/platform-version.js docker --stage "$name/package.json"
-          tar czf "$name.tar.gz" "$name"
-          sha256sum "$name.tar.gz" > SHA256SUMS.txt
+      - name: Verify both images and create online bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_IMAGES: ${{ github.event_name == 'push' && github.repository == 'whalegirl12/whale_girl' && startsWith(github.ref, 'refs/tags/docker-v') }}
+        run: bash installer/linux/docker/build-release.sh
       - uses: actions/upload-artifact@v4
         with:
           name: whale-docker
+          compression-level: 0
           path: |
-            whale-docker-*.tar.gz
-            SHA256SUMS.txt
+            artifacts/docker/whale-docker-*.tar.gz
+            artifacts/docker/SHA256SUMS.txt
+            artifacts/docker/docker-images.json
+            artifacts/docker/packages.json

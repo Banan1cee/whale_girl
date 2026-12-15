@@ -4,8 +4,17 @@ chcp 65001 >nul
 cd /d "%~dp0" || exit /b 1
 docker compose version >nul 2>&1 || goto :missing
 docker info --format "{{.OSType}}" | findstr /b linux >nul || goto :missing
-echo 首次构建需要下载系统依赖和微信，完成后将等待控制台就绪。
-docker compose up -d --build --wait --wait-timeout 240 || goto :failed
+if exist docker-update.cmd (
+  call docker-update.cmd -Init || goto :failed
+) else if exist compose.override.yaml (
+  findstr /x /c:"# whale-managed-image" compose.override.yaml >nul && (
+    docker compose up -d --no-build --wait --wait-timeout 240 || goto :failed
+  ) || (
+    docker compose up -d --build --wait --wait-timeout 240 || goto :failed
+  )
+) else (
+  docker compose up -d --build --wait --wait-timeout 240 || goto :failed
+)
 set "WHALE_ADDRESS="
 for /f "delims=" %%A in ('docker compose port whale-girl 8788') do set "WHALE_ADDRESS=%%A"
 if not defined WHALE_ADDRESS goto :failed

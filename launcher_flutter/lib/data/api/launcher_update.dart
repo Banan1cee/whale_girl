@@ -3,13 +3,67 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'remote_feed.dart';
 
+class ReleasePackage {
+  const ReleasePackage(this.name, this.bytes, this.sha256);
+  final String name;
+  final int bytes;
+  final String sha256;
+
+  static Map<String, ReleasePackage> read(Object? raw, String full) {
+    if (raw is! Map) return const {};
+    final slim = full.endsWith('-setup.exe')
+        ? full.replaceFirst('-setup.exe', '-slim.exe')
+        : full.replaceFirstMapped(
+            RegExp(r'(\.tar\.gz|\.dmg|\.apk)$'), (match) => '-slim${match[0]}');
+    final result = <String, ReleasePackage>{};
+    for (final entry in {'full': full, 'slim': slim}.entries) {
+      final item = raw[entry.key];
+      if (item is! Map || item['name'] != entry.value) continue;
+      final size = item['bytes'], hash = item['sha256'];
+      if (size is int &&
+          size > 0 &&
+          hash is String &&
+          RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
+        result[entry.key] = ReleasePackage(entry.value, size, hash);
+      }
+    }
+    return result;
+  }
+}
+
 class LauncherUpdate {
   const LauncherUpdate(this.version, this.epoch, this.notes,
       [this.details = '',
       this.manifestVersion = 0,
       this.runtimeId = '',
       this.platform = 'windows',
-      this.asset = '']);
+      this.asset = '',
+      this.packages = const {}]);
+  final Map<String, ReleasePackage> packages;
+  Future<bool> preferSlim(String root) async {
+    if (!packages.containsKey('slim')) return false;
+    if (platform == 'docker') return true;
+    if (platform != 'linux') return false;
+    final bundled = File(p.join(root, 'runtime', 'node'));
+    try {
+      final executable = await bundled.exists() ? bundled.path : 'node';
+      final process = await Process.start(executable, ['-v']);
+      final output = process.stdout.transform(utf8.decoder).join();
+      final errors = process.stderr.drain<void>();
+      final status = await process.exitCode.timeout(const Duration(seconds: 4),
+          onTimeout: () {
+        process.kill(ProcessSignal.sigkill);
+        return -1;
+      });
+      if (status != 0) return false;
+      await errors;
+      final major = RegExp(r'^v(\d+)\.').firstMatch((await output).trim())?[1];
+      return (int.tryParse(major ?? '') ?? 0) >= 22;
+    } catch (_) {
+      return false;
+    }
+  }
+
   final String runtimeId;
   final String platform;
   final String asset;
@@ -52,7 +106,10 @@ class LauncherUpdate {
         '${data['release_notes'] ?? ''}'.trim(),
         '${data['release_details'] ?? ''}'.trim(),
         manifestVersion,
-        data['runtime_id'] is String ? data['runtime_id'] as String : '');
+        data['runtime_id'] is String ? data['runtime_id'] as String : '',
+        'windows',
+        'whale-girl-$version-setup.exe',
+        ReleasePackage.read(data['packages'], 'whale-girl-$version-setup.exe'));
   }
 
   bool newerThan(String current, int localEpoch) {
@@ -119,8 +176,16 @@ class LauncherUpdate {
       _ => '',
     };
     if (asset.isEmpty || !(data['files'] as List).contains(asset)) return null;
-    return LauncherUpdate(version, 0, data['release_notes']?.toString() ?? '',
-        data['release_details']?.toString() ?? '', 0, '', platform, asset);
+    return LauncherUpdate(
+        version,
+        0,
+        data['release_notes']?.toString() ?? '',
+        data['release_details']?.toString() ?? '',
+        0,
+        '',
+        platform,
+        asset,
+        ReleasePackage.read(data['packages'], asset));
   }
 
   static Future<LauncherUpdate?> _platformRelease() async {
