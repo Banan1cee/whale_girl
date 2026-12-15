@@ -60,6 +60,8 @@ class _PluginsPageState extends State<PluginsPage> {
   final TextEditingController _search = TextEditingController();
   List<PluginCatalogEntry> _catalog = const <PluginCatalogEntry>[];
   List<InstalledPlugin> _installed = const <InstalledPlugin>[];
+  List<LegacyInstalledPlugin> _legacyInstalled = const [];
+  bool _pluginCatalogUnavailable = false;
   List<PersonaCatalogEntry> _personas = [];
   List<_StickerPackCatalogEntry> _stickerCatalog =
       const <_StickerPackCatalogEntry>[];
@@ -146,8 +148,9 @@ class _PluginsPageState extends State<PluginsPage> {
       await Future.wait([
         load('市场目录', market.catalog(force: forceCatalog), (value) {
           _catalog = value;
+          _pluginCatalogUnavailable = false;
           _loadActivity();
-        }),
+        }, onError: (_) => _pluginCatalogUnavailable = true),
         load('人设目录', market.personaCatalog(force: forceCatalog), (value) {
           _personas = [
             ...value,
@@ -156,6 +159,8 @@ class _PluginsPageState extends State<PluginsPage> {
           ];
         }),
         load('本地插件', market.listInstalled(), (value) => _installed = value),
+        load('旧版插件', market.listLegacyInstalled(),
+            (value) => _legacyInstalled = value),
         load('本地人设', market.installedPersonas(), (value) {
           _personas = [
             ..._personas,
@@ -2234,11 +2239,118 @@ class _PluginsPageState extends State<PluginsPage> {
     return entry == null ? null : _activity(entry);
   }
 
+  Future<void> _upgradeLegacyPlugin(
+      LegacyInstalledPlugin old, PluginCatalogEntry entry) async {
+    if (_busyId != null) return;
+    setState(() {
+      _busyId = old.id;
+      _status = '正在下载并校验新版插件…';
+    });
+    try {
+      final preview = await market.previewLegacyUpgrade(old, entry, c.version);
+      if (!mounted) return;
+      String summarize(List<String> names) {
+        final shown = names.take(6).map((name) {
+          final plain = name.replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '');
+          return plain.characters.take(32).join();
+        }).join('、');
+        return names.length <= 6 ? shown : '$shown 等 ${names.length} 项';
+      }
+
+      final confirmed = await showAppDialog(
+        context,
+        title: '升级旧版插件',
+        body: [
+          '${entry.name} · ${entry.author}\n${old.version} → ${entry.version} · ${entry.manifest.levelLabel}',
+          if (preview.importedFields.isNotEmpty)
+            '将保留的设置：${summarize(preview.importedFields)}',
+          if (preview.manualFields.isNotEmpty)
+            '需重新配置：${summarize(preview.manualFields)}',
+          if (preview.unreadableSettings) '原设置无法读取，原件将保存在备份中。',
+          '旧包和原设置会先备份。新版安装后处于停用状态，请在插件设置中重新授权。',
+        ].join('\n\n'),
+        confirm: '备份并升级',
+        cancel: '取消',
+      );
+      if (!mounted) return;
+      if (!confirmed) {
+        setState(() => _status = '已取消插件升级。');
+        return;
+      }
+      final installed = await market.applyLegacyUpgrade(preview);
+      if (!mounted) return;
+      setState(() {
+        _legacyInstalled =
+            _legacyInstalled.where((item) => item != old).toList();
+        _installed = [
+          ..._installed.where((item) => item.id != installed.id),
+          installed,
+        ];
+        _status = '已升级 ${entry.name}，等待重新授权。';
+      });
+    } catch (error) {
+      if (mounted) {
+        final detail = error is PluginMarketException
+            ? error.message
+            : '无法完成下载、备份或文件写入。请刷新后重试。';
+        setState(() => _status = '升级失败：$detail');
+        await showAppDialog(context,
+            title: '插件升级失败', body: detail, confirm: '确定');
+      }
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
+  Widget _legacyCard(LegacyInstalledPlugin old) {
+    final entry = market.legacyUpgradeCandidate(old, _catalog, c.version);
+    final info = old.recoveryPending
+        ? '检测到未完成的升级，正在保留恢复文件。刷新页面重试恢复。'
+        : !old.recognized
+            ? '旧包无法识别，原文件已保留。'
+            : entry != null
+                ? '兼容新版 ${entry.version}'
+                : _pluginCatalogUnavailable
+                    ? '市场目录暂不可用，请刷新后重试。'
+                    : '暂无同作者的兼容新版。';
+    return PluginMarketCard(
+      key: ValueKey('legacy-${old.id}'),
+      name: old.id,
+      author: old.author,
+      version: old.version,
+      description: info,
+      badge: const Small('旧版 · 已停用'),
+      primary: entry != null
+          ? LauncherButton(_busyId == old.id ? '正在升级…' : '预览升级',
+              onPressed: _busyId == null
+                  ? () => _upgradeLegacyPlugin(old, entry)
+                  : null,
+              kind: LauncherButtonKind.primary)
+          : const SizedBox.shrink(),
+      onOpen: () {
+        if (entry != null) {
+          _upgradeLegacyPlugin(old, entry);
+        } else {
+          showAppDialog(context, title: old.id, body: info, confirm: '确定');
+        }
+      },
+    );
+  }
+
   Widget _installedGrid() {
     final entries = _visibleInstalled;
     final personas = _visiblePersonas(true);
     final packs = _visibleStickerInstalled;
-    if (entries.isEmpty && personas.isEmpty && packs.isEmpty) {
+    final query = _search.text.trim().toLowerCase();
+    final legacy = _section == _MarketSection.overview ||
+            (_section == _MarketSection.plugins && _pluginCategory == null)
+        ? _legacyInstalled.where((old) =>
+            old.id.contains(query) || old.author.toLowerCase().contains(query))
+        : const <LegacyInstalledPlugin>[];
+    if (entries.isEmpty &&
+        personas.isEmpty &&
+        packs.isEmpty &&
+        legacy.isEmpty) {
       if (_showStickerPacks && !_stickersEnabled) {
         return _StickerPackNotice(
           message: '表情包总开关尚未开启。请先到「表情包」页开启，再查看已安装表情包。',
@@ -2271,6 +2383,7 @@ class _PluginsPageState extends State<PluginsPage> {
               : '从市场安装后会在这里显示。');
     }
     final grid = PluginMarketGrid(children: [
+      for (final old in legacy) _legacyCard(old),
       for (final item in entries)
         PluginMarketCard(
             key: ValueKey('installed-${item.id}'),
