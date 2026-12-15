@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 153 | 梗 Wiki 等工具可以手动运行，聊天时模型已经请求调用却未执行 | 文本协议的 JSON 在解析前被聊天质量检测判为异常，重试回答覆盖了原请求 | 在文本 Agent 中先识别工具请求，保留普通正文检测并拒绝截断的调用 | 4.6.0 | `tests/chat-agent-client.test.js`、`tests/agent-llm.test.js` |
 | 152 | 本机内核因系统保留端口或监听受限无法启动，切换端口后客户端仍可能找错服务 | 启动器与桥接通过 TCP 查找同机内核，业务通信依赖可用监听端口 | Windows 自管内核默认使用命名管道，Linux 和 macOS 桌面可显式使用 Unix 域套接字。每次重启更换地址与密钥，断开后不重发写请求 | 4.6.0 | `desktopPipe.test.js`、`localIpc.test.js`、`test_bridge_linux_kernel_ipc.py`、`desktop_kernel_integration_test.dart` |
 | 151 | 使用本地 IPC 时，内核在线仍能从命令行导入记忆 | 导入仅探测 TCP，服务不监听端口时检查失效 | 快照、导入和关闭存储期间持有与内核相同的数据目录锁 | 4.6.0 | user-experience.test.js |
 | 150 | Windows 桥接误报已有实例，切换端口后启动器仍显示离线 | 端口绑定失败一律当作重复启动，启动器固定访问默认端口并把子进程存在当作就绪 | 会话互斥量检查真实所有权，桌面本机监听冲突时由系统另分端口，客户端核对实际监听地址和进程，启动器启用父进程退出监控 | 4.6.0 | `tests/test_bridge_instance_lock.py`、`tests/test_bridge_endpoint.py`、`tests/server.test.js`、`tests/review-regressions.test.js` |
