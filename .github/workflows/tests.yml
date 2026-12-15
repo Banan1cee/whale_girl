@@ -80,7 +80,7 @@ jobs:
       # 也不能开 setup-node 的 cache：项目零依赖，没有 lock 文件。
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: '24.24.0'
 
       - uses: actions/setup-python@v5
         if: matrix.suite == 'node' || matrix.suite == 'python'

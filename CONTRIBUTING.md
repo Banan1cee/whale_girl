@@ -8,7 +8,7 @@
 ## 一、本地跑起来
 
 ```bash
-# 需要 Node.js 18+（只跑内核 / 单元测试就够）
+# 需要 Node.js 22+（发布使用 24.24.0）（只跑内核 / 单元测试就够）
 node -v
 npm start            # 只启动内核 HTTP API（127.0.0.1:8787）；界面请用 WhaleLauncher.exe
 
