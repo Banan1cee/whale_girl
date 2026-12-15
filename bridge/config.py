@@ -9,12 +9,18 @@ import json
 import os
 
 from bridge_log import log, log_error, log_warn
+from desktop_pipe import (
+    DesktopPipeIdentityError,
+    read_desktop_environment,
+    resolve_transport_mode,
+)
 from ffmpeg_runtime import configure_ffmpeg
 from runtime_config import runtime_snapshot, restart_fields
 
 ROOT = ""
 CONFIG_PATH = ""
 LOCAL_HTTP = None
+DESKTOP_ENVIRONMENT = None
 
 
 def configure(root, config_path):
@@ -26,6 +32,21 @@ def configure(root, config_path):
 def set_local_http(client):
     global LOCAL_HTTP
     LOCAL_HTTP = client
+
+
+def set_desktop_environment(environment):
+    global DESKTOP_ENVIRONMENT
+    DESKTOP_ENVIRONMENT = environment
+
+
+def _desktop_environment():
+    if DESKTOP_ENVIRONMENT is not None:
+        return DESKTOP_ENVIRONMENT
+    return read_desktop_environment(os.environ)
+
+
+def _transport_mode():
+    return resolve_transport_mode(_desktop_environment(), os.environ, os.name)
 
 
 def read_config(strict=False):
@@ -65,6 +86,12 @@ def _matches_server(pid):
 
 
 def build_bot_url(cfg):
+    explicit = os.environ.get("WHALE_BOT_URL")
+    if explicit:
+        return explicit
+    if _transport_mode() in ("desktop_pipe", "invalid"):
+        # 命名管道模式没有端口；这里只提供逻辑 URL，传输层固定走本机管道。
+        return "http://localhost/webhook/wechat"
     # 端口优先级：环境变量 > 服务写下的实际端口 > config.server.port
     # （服务用 --port= 启动时 config 里还是老端口，读文件才不会连错）
     port = (cfg.get("server") or {}).get("port", 8787)
@@ -75,7 +102,7 @@ def build_bot_url(cfg):
                 port = _p
     except Exception:
         pass
-    return os.environ.get("WHALE_BOT_URL", "http://127.0.0.1:%s/webhook/wechat" % port)
+    return "http://127.0.0.1:%s/webhook/wechat" % port
 
 
 def wait_for_server(url, timeout=30, *, cfg=None, token=None):
@@ -89,7 +116,17 @@ def wait_for_server(url, timeout=30, *, cfg=None, token=None):
     deadline = _t.monotonic() + max(5, timeout)
     waited = 0
     reason = '内核尚未响应'
-    local = cfg is not None and not os.environ.get('WHALE_BOT_URL')
+    local = False
+    pipe_mode = False
+    environment = None
+    if cfg is not None:
+        environment = _desktop_environment()
+        mode = resolve_transport_mode(environment, os.environ, os.name)
+        if mode == "invalid":
+            log_error('桌面内核命名管道配置无效，已拒绝回落到 TCP。')
+            return False
+        pipe_mode = mode == "desktop_pipe"
+        local = not os.environ.get('WHALE_BOT_URL')
     while _t.monotonic() < deadline:
         if cfg is not None:
             url = build_bot_url(cfg)
@@ -100,7 +137,12 @@ def wait_for_server(url, timeout=30, *, cfg=None, token=None):
             if not (isinstance(body, dict) and body.get("ok") is True
                     and body.get("up") is True and body.get("service") == "whale-girl"):
                 reason = '健康检查未通过（HTTP %d）' % r.status_code
-            elif local and not _matches_server(body.get('pid')):
+            elif pipe_mode and (
+                    environment.endpoint is None
+                    or type(body.get('pid')) is not int
+                    or body.get('pid') != environment.endpoint.pid):
+                reason = '内核进程与启动器交付的 PID 不符'
+            elif local and not pipe_mode and not _matches_server(body.get('pid')):
                 reason = '内核进程与当前数据目录不符'
             else:
                 if local:
@@ -117,13 +159,19 @@ def wait_for_server(url, timeout=30, *, cfg=None, token=None):
                         log("服务已就绪（等了 %d 秒）" % waited)
                     return url if cfg is not None else True
         except Exception as exc:
+            if cfg is not None and isinstance(exc, DesktopPipeIdentityError):
+                log_error('桌面内核进程身份不符，已拒绝连接。')
+                return False
             code = getattr(exc, 'winerror', None) or getattr(exc, 'errno', None)
             reason = type(exc).__name__ + ('（错误码 %s）' % code if code else '')
         if waited == 0:
             log("等服务起来（最多 %d 秒）…" % timeout)
         _t.sleep(1)
         waited += 1
-    log_error("[!] 内核等待超时（%d 秒）：%s。请检查内核启动日志和实际监听地址。" % (timeout, reason))
+    if pipe_mode:
+        log_error("[!] 内核等待超时（%d 秒）：%s。请检查启动器是否已启动内核。" % (timeout, reason))
+    else:
+        log_error("[!] 内核等待超时（%d 秒）：%s。请检查内核启动日志和实际监听地址。" % (timeout, reason))
     return False
 
 
