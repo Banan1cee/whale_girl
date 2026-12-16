@@ -61,6 +61,24 @@ class _MomentsPageState extends State<MomentsPage> {
   bool _commentSaving = false;
   String? _commentError;
   Timer? _commentPoll;
+  Map<String, dynamic> _autoCommentSettings = <String, dynamic>{
+    'enabled': false,
+    'maxPerDay': 3,
+    'minGapMinutes': 120,
+    'maxChars': 20,
+    'window': '09:00-23:00',
+    'useImage': true,
+    'targets': <String>[],
+  };
+  Map<String, dynamic> _autoCommentStatus = const <String, dynamic>{};
+  Map<String, String> _autoCommentTargets = <String, String>{};
+  final _autoCommentDaily = TextEditingController(text: '3');
+  final _autoCommentGap = TextEditingController(text: '120');
+  final _autoCommentChars = TextEditingController(text: '20');
+  final _autoCommentWindow = TextEditingController(text: '09:00-23:00');
+  bool _autoCommentSaving = false;
+  String _autoCommentMessage = '';
+  String _autoCommentPreview = '';
 
   LauncherAppController get c => widget.controller;
 
@@ -69,6 +87,7 @@ class _MomentsPageState extends State<MomentsPage> {
     super.initState();
     _loadSettings();
     _loadAutoSettings();
+    _loadAutoComment();
     _loadLatest();
     _loadCommentSnapshot();
   }
@@ -90,6 +109,10 @@ class _MomentsPageState extends State<MomentsPage> {
     _commentDaily.dispose();
     _commentStart.dispose();
     _commentEnd.dispose();
+    _autoCommentDaily.dispose();
+    _autoCommentGap.dispose();
+    _autoCommentChars.dispose();
+    _autoCommentWindow.dispose();
     _commentPoll?.cancel();
     super.dispose();
   }
@@ -240,6 +263,132 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Map<String, dynamic> _updatedCommentSettings(String key, dynamic value) =>
       <String, dynamic>{..._commentSettings, key: value};
+
+  Widget _buildAutoComment(LauncherColors colors) {
+    final enabled = _autoCommentSettings['enabled'] == true;
+    final useImage = _autoCommentSettings['useImage'] == true;
+    final count = _autoCommentStatus['count'] ?? 0;
+    final maxPerDay = _autoCommentSettings['maxPerDay'] ?? 3;
+    final inWindow = _autoCommentStatus['inWindow'] == true;
+    final accountReady = _autoCommentStatus['accountReady'] == true;
+    final targets = _autoCommentTargets.entries.toList(growable: false);
+    return LauncherCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const H2('朋友圈主动评论'),
+        const SizedBox(height: 4),
+        const Small(
+            '读取朋友圈快照后，挑一条名单内好友的新动态，用你的人设写一句评论。默认关闭；只评论本地缓存里已有的动态。'),
+        const SizedBox(height: 10),
+        Wrap(spacing: 18, runSpacing: 8, children: [
+          LauncherCheckbox(
+            value: enabled,
+            label: '启用主动评论',
+            onChanged: _autoCommentSaving
+                ? null
+                : (value) => _saveAutoComment(enabled: value),
+          ),
+          LauncherCheckbox(
+            value: useImage,
+            label: '有配图时先看图',
+            onChanged: _autoCommentSaving
+                ? null
+                : (value) => _saveAutoComment(useImage: value),
+          ),
+        ]),
+        const SizedBox(height: 6),
+        Small('今日已评论 $count / $maxPerDay'
+            ' · ${inWindow ? '在当前时段内' : '不在生效时段'}'
+            '${accountReady ? '' : ' · 桥接未确认账号'}'),
+        if (_autoCommentMessage.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Small(_autoCommentMessage),
+        ],
+        const SizedBox(height: 10),
+        LauncherExpander(
+          title: '主动评论设置与目标好友',
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Label('每天最多'),
+                  SizedBox(
+                      width: 72,
+                      child: LauncherField(
+                        key: const ValueKey('auto-comment-daily'),
+                        controller: _autoCommentDaily,
+                        keyboardType: TextInputType.number,
+                      )),
+                  const Label('最小间隔（分钟）'),
+                  SizedBox(
+                      width: 84,
+                      child: LauncherField(
+                        key: const ValueKey('auto-comment-gap'),
+                        controller: _autoCommentGap,
+                        keyboardType: TextInputType.number,
+                      )),
+                  const Label('每条最多字数'),
+                  SizedBox(
+                      width: 72,
+                      child: LauncherField(
+                        key: const ValueKey('auto-comment-chars'),
+                        controller: _autoCommentChars,
+                        keyboardType: TextInputType.number,
+                      )),
+                ]),
+            const SizedBox(height: 10),
+            Row(children: [
+              const Label('生效时段'),
+              const SizedBox(width: 8),
+              SizedBox(
+                  width: 95,
+                  child: LauncherField(
+                    key: const ValueKey('auto-comment-window'),
+                    controller: _autoCommentWindow,
+                    hint: '09:00-23:00',
+                  )),
+              const Spacer(),
+              LauncherButton('保存频率与时段',
+                  onPressed: _autoCommentSaving ? null : _saveAutoComment),
+            ]),
+            const Divider(),
+            const Small('目标好友为空时只评论主人；名单里的人按微信 ID 匹配，通讯录里没有的人不会被评论。'),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: LauncherButton('选择目标好友',
+                  onPressed:
+                      _autoCommentSaving ? null : _pickAutoCommentTargets),
+            ),
+            for (final entry in targets)
+              ListTile(
+                dense: true,
+                title: Text(entry.value),
+                subtitle: Text(entry.key),
+                trailing: IconButton(
+                  tooltip: '移出目标',
+                  icon: const Icon(Icons.close),
+                  onPressed: _autoCommentSaving
+                      ? null
+                      : () => _saveAutoComment(removeTarget: entry.key),
+                ),
+              ),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              LauncherButton('试写一条（不发送）',
+                  onPressed: _autoCommentSaving ? null : _previewAutoComment),
+            ]),
+            if (_autoCommentPreview.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Small(_autoCommentPreview),
+            ],
+          ]),
+        ),
+      ]),
+    );
+  }
 
   Widget _buildCommentAssistant(LauncherColors colors) {
     final pending = (_commentSnapshot['pending'] as List?)
@@ -581,6 +730,137 @@ class _MomentsPageState extends State<MomentsPage> {
     }
   }
 
+  Future<void> _loadAutoComment() async {
+    try {
+      final result = await c.api.get('/api/moments/auto-comment');
+      if (!result.ok) {
+        throw LauncherApiException(result.error ?? '读取主动评论设置失败');
+      }
+      final settings = result.data['settings'];
+      final status = result.data['status'];
+      if (!mounted) return;
+      setState(() {
+        if (settings is Map<String, dynamic>) {
+          _autoCommentSettings = Map<String, dynamic>.from(settings);
+          _autoCommentDaily.text = '${settings['maxPerDay'] ?? 3}';
+          _autoCommentGap.text = '${settings['minGapMinutes'] ?? 120}';
+          _autoCommentChars.text = '${settings['maxChars'] ?? 20}';
+          _autoCommentWindow.text = '${settings['window'] ?? '09:00-23:00'}';
+          final ids = (settings['targets'] as List?)
+                  ?.whereType<String>()
+                  .toList(growable: false) ??
+              const <String>[];
+          final known = Map<String, String>.from(_autoCommentTargets);
+          _autoCommentTargets = <String, String>{
+            for (final id in ids) id: known[id] ?? id,
+          };
+        }
+        if (status is Map<String, dynamic>) {
+          _autoCommentStatus = Map<String, dynamic>.from(status);
+        }
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() => _autoCommentMessage = '读取主动评论设置失败：$error');
+      }
+    }
+  }
+
+  Future<void> _saveAutoComment(
+      {bool? enabled, bool? useImage, String? removeTarget}) async {
+    if (_autoCommentSaving) return;
+    final targets = Map<String, String>.from(_autoCommentTargets);
+    if (removeTarget != null) targets.remove(removeTarget);
+    final nextEnabled = enabled ?? _autoCommentSettings['enabled'] == true;
+    final nextUseImage = useImage ?? _autoCommentSettings['useImage'] == true;
+    final window = _autoCommentWindow.text.trim();
+    final body = <String, dynamic>{
+      'moments.autoComment': nextEnabled,
+      'moments.autoCommentUseImage': nextUseImage,
+      'moments.autoCommentMaxPerDay':
+          int.tryParse(_autoCommentDaily.text.trim()) ?? 3,
+      'moments.autoCommentMinGapMinutes':
+          int.tryParse(_autoCommentGap.text.trim()) ?? 120,
+      'moments.autoCommentMaxChars':
+          int.tryParse(_autoCommentChars.text.trim()) ?? 20,
+      'moments.autoCommentWindow':
+          window.isEmpty ? '09:00-23:00' : window,
+      'moments.autoCommentTargets': targets.keys.join(' '),
+    };
+    setState(() {
+      _autoCommentSaving = true;
+      _autoCommentMessage = '';
+      _autoCommentSettings = <String, dynamic>{
+        ..._autoCommentSettings,
+        'enabled': nextEnabled,
+        'useImage': nextUseImage,
+      };
+      _autoCommentTargets = targets;
+    });
+    try {
+      final result = await c.api.post('/api/moments/settings', body);
+      if (!result.ok) {
+        throw LauncherApiException(result.error ?? '保存主动评论设置失败');
+      }
+      if (!mounted) return;
+      setState(() => _autoCommentMessage = '主动评论设置已保存。');
+      await _loadAutoComment();
+    } catch (error) {
+      if (mounted) setState(() => _autoCommentMessage = '保存失败：$error');
+    } finally {
+      if (mounted) setState(() => _autoCommentSaving = false);
+    }
+  }
+
+  Future<void> _pickAutoCommentTargets() async {
+    try {
+      final contacts = await c.api.contacts();
+      if (!mounted) return;
+      final selected = await showDialog<List<Map<String, dynamic>>>(
+        context: context,
+        builder: (context) => _CommentContactsDialog(contacts: contacts),
+      );
+      if (selected == null || !mounted || selected.isEmpty) return;
+      final targets = Map<String, String>.from(_autoCommentTargets);
+      for (final item in selected) {
+        final id = '${item['id'] ?? ''}'.trim();
+        if (id.isNotEmpty) targets[id] = '${item['name'] ?? id}';
+      }
+      setState(() => _autoCommentTargets = targets);
+      await _saveAutoComment();
+    } catch (error) {
+      if (mounted) setState(() => _autoCommentMessage = '读取联系人失败：$error');
+    }
+  }
+
+  Future<void> _previewAutoComment() async {
+    setState(() {
+      _autoCommentSaving = true;
+      _autoCommentPreview = '';
+      _autoCommentMessage = '';
+    });
+    try {
+      final result = await c.api
+          .post('/api/moments/auto-comment/preview', const <String, dynamic>{});
+      if (!result.ok) {
+        throw LauncherApiException(result.error ?? '试写失败');
+      }
+      final comment = '${result.data['comment'] ?? ''}';
+      final item = result.data['item'];
+      final nickname =
+          item is Map<String, dynamic> ? '${item['nickname'] ?? ''}' : '';
+      if (mounted) {
+        setState(() => _autoCommentPreview = comment.isEmpty
+            ? '没有可写评论的动态'
+            : '试写${nickname.isEmpty ? '' : '（$nickname 的动态）'}：$comment');
+      }
+    } catch (error) {
+      if (mounted) setState(() => _autoCommentPreview = '试写失败：$error');
+    } finally {
+      if (mounted) setState(() => _autoCommentSaving = false);
+    }
+  }
+
   Future<void> _loadLatest() async {
     try {
       final result = await c.api.get('/api/moments/latest');
@@ -792,6 +1072,8 @@ class _MomentsPageState extends State<MomentsPage> {
                 ),
                 const SizedBox(height: 12),
                 _buildCommentAssistant(colors),
+                const SizedBox(height: 12),
+                _buildAutoComment(colors),
                 const SizedBox(height: 12),
                 LauncherCard(
                   child: Column(

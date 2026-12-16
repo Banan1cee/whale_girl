@@ -92,6 +92,21 @@ class MomentCompatTest(unittest.TestCase):
         moment_compat.install()
         self.assertIs(Moment._target_idx, before)
 
+    def test_comment_assistant_patches_are_installed(self):
+        self.assertTrue(getattr(Moment._click_comment_send, '_whale_green_send', False))
+        self.assertTrue(getattr(Moment._comment_open, '_whale_right_of_like', False))
+        self.assertTrue(getattr(Moment._type_comment, '_whale_clear', False))
+
+    def test_comment_region_covers_timeline_bottom_and_skips_empty(self):
+        moment = SimpleNamespace(_time_line_rect=lambda: (100, 200, 800, 700))
+        box = moment_compat._comment_region(moment)
+        self.assertEqual(box[:2], (100, 380))
+        self.assertEqual(box[2], 800)
+        self.assertGreater(box[3], 700)
+        empty = SimpleNamespace(_time_line_rect=lambda: None,
+                                _wx=SimpleNamespace(_gui=SimpleNamespace(main_hwnd=0)))
+        self.assertIsNone(moment_compat._comment_region(empty))
+
     def test_multi_scale_template_match_accepts_bgr_screenshots(self):
         screen = np.zeros((40, 40, 3), dtype=np.uint8)
         template = (np.arange(8 * 8 * 3, dtype=np.uint8) % 251).reshape(8, 8, 3)

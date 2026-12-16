@@ -43,6 +43,15 @@ module.exports = function register(router) {
       return json(res, 200, runtime.momentComments.command(action, await readBody(req)));
     });
   }
+  // 主动评论的目标名单和发送记录含第三方信息，只在本机管理端提供，不进手机控制台。
+  router.get('/api/moments/auto-comment', async (runtime, req, res) => {
+    local(req);
+    return json(res, 200, { ok: true, settings: runtime.momentAutoComment.settings(), status: runtime.momentAutoComment.status() });
+  });
+  router.post('/api/moments/auto-comment/preview', async (runtime, req, res) => {
+    local(req);
+    return json(res, 200, await runtime.momentAutoComment.preview());
+  });
   const settings = async runtime => {
     const out = await hostCall(runtime, 'moments.settings@1', {});
     return { ok: true, ...out.settings };

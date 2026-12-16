@@ -1,4 +1,5 @@
 """按需读取当前桥接账号的朋友圈缓存；没有 UI 操作，也不下载媒体。"""
+import os
 import threading
 
 
@@ -21,6 +22,97 @@ def _error_code(exc, action):
     return 'interaction_failed' if action != 'read' else 'read_failed'
 
 
+def _cache_files(db):
+    """列出朋友圈图片缓存（路径 + 加密后大小）。每轮读取只建一次，别在循环里 glob。"""
+    import glob
+
+    account_dir = str(getattr(db, 'account_dir', '') or '')
+    if not account_dir:
+        return []
+    out = []
+    for path in glob.glob(os.path.join(account_dir, 'cache', '*', 'Sns', 'Img', '*', '*')):
+        try:
+            out.append((path, os.path.getsize(path)))
+        except OSError:
+            continue
+    return out
+
+
+def _save_image(out_dir, md5, data):
+    name = (str(md5 or '').lower() or 'x') + '.jpg'
+    out = os.path.join(out_dir, name)
+    if os.path.exists(out) and os.path.getsize(out) > 1024:
+        return out
+    os.makedirs(out_dir, exist_ok=True)
+    tmp = out + '.tmp'
+    with open(tmp, 'wb') as fh:
+        fh.write(data)
+    os.replace(tmp, out)
+    return out
+
+
+def _moment_image_file(db, md5, out_dir, meta=None, files=None):
+    """朋友圈配图：只认本地缓存（CDN 直链需要 tp token，直接下载会 400）。
+
+    缓存文件名和数据库里的 md5 对不上（实测交集 0），所以两条路：
+      1) 文件名正好等于 md5（少见，命中就很便宜）；
+      2) 用「图片字节数 + 宽高」反查：解密候选文件、比 JPEG 尺寸。
+    缓存是 .dat（V2 加密），用图片密钥解密后落成 jpg 给内核识图。
+    """
+    md5 = str(md5 or '').strip().lower()
+    if not md5 and not meta:
+        return ''
+    cached = os.path.join(out_dir, md5 + '.jpg') if md5 else ''
+    if cached and os.path.exists(cached) and os.path.getsize(cached) > 1024:
+        return cached
+    files = files if files is not None else _cache_files(db)
+    if not files:
+        return ''
+    try:
+        from wechatauto.media import MediaDownloader
+        dl = MediaDownloader(db)
+    except Exception:
+        return ''
+
+    # 1) 文件名即 md5
+    if md5:
+        for path, _size in files:
+            if os.path.basename(path).lower() == md5:
+                try:
+                    data = dl.decrypt_image(path)
+                    if len(data) > 1024:
+                        return _save_image(out_dir, md5, data)
+                except Exception:
+                    pass
+
+    # 2) 字节数 + 宽高反查
+    size = int((meta or {}).get('size') or 0)
+    width = int((meta or {}).get('width') or 0)
+    height = int((meta or {}).get('height') or 0)
+    if size <= 0:
+        return ''
+    cands = [path for path, enc in files if size - 8 <= enc <= size + 128]
+    if not cands:
+        return ''
+    try:
+        import io
+        from PIL import Image
+    except Exception:
+        return ''
+    for path in cands[:8]:
+        try:
+            data = dl.decrypt_image(path)
+            if abs(len(data) - size) > 8:
+                continue
+            with Image.open(io.BytesIO(data)) as img:
+                if width and height and tuple(img.size) != (width, height):
+                    continue
+            return _save_image(out_dir, md5 or os.path.basename(path), data)
+        except Exception:
+            continue
+    return ''
+
+
 def collect(db, query, factory=None):
     if factory is None:
         from wechatauto import MomentDB
@@ -34,6 +126,9 @@ def collect(db, query, factory=None):
     self_wxid = str(getattr(db, 'wxid', '') or '')
     rows = factory(db).get_moments(limit=limit, keyword=str(query.get('keyword') or '')[:100] or None,
                                   username=username[:120] or None)
+    _img_files = _cache_files(db) if query.get('withImage') else []
+    out_dir = query.get('imageDir') or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'moments', 'incoming')
     # 仅返回展示所需字段：不把媒体 URL、路径、定位或评论者信息一并送到内核。
     return [{
         'id': str(row.get('id') or row.get('tid') or '')[:120],
@@ -46,6 +141,19 @@ def collect(db, query, factory=None):
         'own': bool(self_wxid and str(row.get('username') or '') == self_wxid),
         'likedByMe': any(str((like or {}).get('username') or '') == self_wxid
                          for like in (row.get('likes') or []) if isinstance(like, dict)),
+        # 自动评论不能在已经留言过的动态下再发一条；同样只回布尔值。
+        'commentedByMe': bool(self_wxid and any(
+            isinstance(c, dict) and not c.get('b_deleted')
+            and str(c.get('username') or '') == self_wxid
+            for c in (row.get('comments') or []))),
+        # 自动评论要看图：内核明确要求时才解一张缓存图（路径给内核，不回传 URL）。
+        'imageFile': ('' if not query.get('withImage') else _moment_image_file(
+            db,
+            (((row.get('images') or [{}])[0] or {}).get('md5') if row.get('images') else ''),
+            out_dir,
+            meta=(((row.get('images') or [{}])[0] or {}) if row.get('images') else {}),
+            files=_img_files,
+        )),
     } for row in rows[:limit]]
 
 

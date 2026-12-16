@@ -32,6 +32,7 @@ const { MomentComments } = require('./services/momentComments');
 const { accountReady } = require('./services/features/moments');
 const { MomentsService } = require('./services/moments');
 const { MomentsPublisher } = require('./services/momentsPublisher');
+const { MomentAutoComment } = require('./services/momentAutoComment');
 const { ReminderService } = require('./services/reminderService');
 const { DiaryService } = require('./services/diary');
 const { DigestService } = require('./services/digest');
@@ -218,6 +219,12 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     transport: (...args) => runtime.moments.commentTask(...args), config, llm: runtime.llm,
   });
   runtime.scheduler.every('moments.comments', 30000, () => runtime.momentComments.tick());
+  // 主动评论好友动态：挂在读取完成之后，和自动点赞共用桥接的单任务槽。
+  runtime.momentAutoComment = new MomentAutoComment({
+    config, llm: runtime.llm, moments: runtime.moments, contacts: runtime.contacts,
+    logger: child('moments'), account: () => accountReady(runtime),
+  });
+  runtime.moments.onReadComplete = (job) => runtime.momentAutoComment.onRead(job);
   runtime.momentsPublisher = new MomentsPublisher({
     config, store, llm: runtime.llm, logger: child('moments'),
   });

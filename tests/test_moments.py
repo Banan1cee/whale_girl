@@ -417,6 +417,65 @@ class MomentsTest(unittest.TestCase):
         interact.assert_not_called()
         self.assertEqual(http.post.call_args_list[-1].kwargs['json']['error'], 'account_mismatch')
 
+    def test_collect_reports_commented_by_me_and_decodes_image_only_when_requested(self):
+        reader = Mock()
+        reader.get_moments.return_value = [{
+            'tid': 9, 'username': 'peer-id', 'nickname': 'Peer', 'text': 'hi',
+            'images': [{'md5': 'abc', 'size': 100, 'width': 10, 'height': 10}],
+            'comments': [{'username': 'self-id'}, {'username': 'other', 'b_deleted': 1}],
+        }]
+        factory = Mock(return_value=reader)
+        db = SimpleNamespace(wxid='self-id')
+        with patch('moments._cache_files', return_value=[]) as cache, \
+                patch('moments._moment_image_file', return_value='/incoming/abc.jpg') as decode:
+            plain = collect(db, {'limit': 1}, factory)
+            self.assertTrue(plain[0]['commentedByMe'])
+            self.assertEqual(plain[0]['imageFile'], '')
+            cache.assert_not_called()
+            decode.assert_not_called()
+            with_img = collect(db, {'limit': 1, 'withImage': True, 'imageDir': '/incoming'}, factory)
+            self.assertEqual(with_img[0]['imageFile'], '/incoming/abc.jpg')
+            cache.assert_called_once_with(db)
+            self.assertEqual(decode.call_args.args[2], '/incoming')
+
+    def test_collect_commented_by_me_ignores_deleted_comments(self):
+        reader = Mock()
+        reader.get_moments.return_value = [{
+            'tid': 9, 'username': 'peer-id', 'text': 'hi',
+            'comments': [{'username': 'self-id', 'b_deleted': 1}],
+        }]
+        items = collect(SimpleNamespace(wxid='self-id'), {'limit': 1}, Mock(return_value=reader))
+        self.assertFalse(items[0]['commentedByMe'])
+
+    @patch('moments_actions._bring_foreground', return_value=True)
+    def test_comment_failure_detail_is_logged_without_content(self, _foreground):
+        moment = Mock()
+        item = SimpleNamespace(nickname='Peer', content='spring', _ensure_parsed=lambda: None)
+        moment._wx._gui.main_hwnd = 0
+        moment.find_moment.return_value = item
+        moment.Comment.return_value = {'status': '失败', 'message': '粘贴 spring 失败 peer 机密评论'}
+        logs = []
+        result = perform(moment, 'comment', {
+            'publisher': 'Peer', 'keyword': 'spring', 'content': '机密评论',
+        }, log=logs.append)
+        self.assertEqual(result, 'interaction_failed')
+        text = '\n'.join(logs)
+        self.assertIn('failed reason=', text)
+        self.assertNotIn('spring', text)
+        self.assertNotIn('机密评论', text)
+
+    @patch('moments_actions._bring_foreground', return_value=True)
+    def test_perform_retries_location_after_reopening_moments(self, _foreground):
+        moment = Mock()
+        item = SimpleNamespace(nickname='Peer', content='spring', _ensure_parsed=lambda: None)
+        moment._wx._gui.main_hwnd = 0
+        moment.find_moment.side_effect = [None, item]
+        moment._read_visible_items.return_value = []
+        moment.Like.return_value = _ok()
+        with patch('time.sleep'):
+            self.assertIs(perform(moment, 'like', {'publisher': 'Peer', 'keyword': 'spring'}), True)
+        self.assertEqual(moment.find_moment.call_count, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

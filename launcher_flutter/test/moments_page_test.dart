@@ -32,6 +32,27 @@ void main() {
           result = {'ok': true, 'settings': <String, dynamic>{}};
         case 'GET /api/moments/settings':
           result = {'ok': true, 'settings': <String, dynamic>{}};
+        case 'GET /api/moments/auto-comment':
+          result = {
+            'ok': true,
+            'settings': {
+              'enabled': false,
+              'maxPerDay': 3,
+              'minGapMinutes': 120,
+              'maxChars': 20,
+              'window': '09:00-23:00',
+              'useImage': true,
+              'targets': <dynamic>[],
+            },
+            'status': {
+              'enabled': false,
+              'maxPerDay': 3,
+              'count': 0,
+              'inWindow': true,
+              'accountReady': true,
+              'busy': false,
+            },
+          };
         case 'GET /api/moments/latest':
           result = {
             'ok': true,
@@ -184,6 +205,27 @@ void main() {
             'autoReadEveryHours': 4,
             'autoLikeMaxPerDay': 3,
           };
+        case 'GET /api/moments/auto-comment':
+          result = {
+            'ok': true,
+            'settings': {
+              'enabled': false,
+              'maxPerDay': 3,
+              'minGapMinutes': 120,
+              'maxChars': 20,
+              'window': '09:00-23:00',
+              'useImage': true,
+              'targets': <dynamic>[],
+            },
+            'status': {
+              'enabled': false,
+              'maxPerDay': 3,
+              'count': 0,
+              'inWindow': true,
+              'accountReady': true,
+              'busy': false,
+            },
+          };
         case 'GET /api/moments/latest':
           result = {
             'ok': true,
@@ -293,6 +335,126 @@ void main() {
       'replyTo': '',
     });
     expect(find.textContaining('互动已执行'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('auto comment loads settings, saves dotted keys, and previews',
+      (tester) async {
+    tester.view.physicalSize = const Size(1240, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final writes = <Map<String, dynamic>>[];
+    final api = LauncherApi(client: MockClient((request) async {
+      final key = '${request.method} ${request.url.path}';
+      Map<String, dynamic> result;
+      switch (key) {
+        case 'GET /api/moments/publish-settings':
+          result = {'ok': true, 'settings': <String, dynamic>{}};
+        case 'GET /api/moments/settings':
+          result = {'ok': true, 'settings': <String, dynamic>{}};
+        case 'GET /api/moments/latest':
+          result = {
+            'ok': true,
+            'snapshot': {'items': <dynamic>[]}
+          };
+        case 'GET /api/moments/comments/snapshot':
+          result = {
+            'ok': true,
+            'account': 'wxid-current-account',
+            'settings': {
+              'enabled': false,
+              'auto': false,
+              'interval': 15,
+              'limit': 10,
+              'start': '08:00',
+              'end': '23:00',
+              'daily': 20,
+              'whitelist': <dynamic>[],
+              'prompt': '',
+            },
+            'pending': <dynamic>[],
+            'history': <dynamic>[],
+            'busy': false,
+            'revision': 1,
+          };
+        case 'GET /api/moments/auto-comment':
+          result = {
+            'ok': true,
+            'settings': {
+              'enabled': false,
+              'maxPerDay': 5,
+              'minGapMinutes': 60,
+              'maxChars': 20,
+              'window': '09:00-23:00',
+              'useImage': true,
+              'targets': ['wxid-alice'],
+            },
+            'status': {
+              'enabled': false,
+              'maxPerDay': 5,
+              'count': 1,
+              'inWindow': true,
+              'accountReady': true,
+              'busy': false,
+            },
+          };
+        case 'POST /api/moments/settings':
+          writes.add({
+            'path': request.url.path,
+            'body': jsonDecode(request.body) as Map<String, dynamic>,
+          });
+          result = {'ok': true};
+        case 'POST /api/moments/auto-comment/preview':
+          result = {
+            'ok': true,
+            'item': {'nickname': '阿鱼', 'text': '面馆新开张'},
+            'comment': '看起来好好吃，下次带我去',
+          };
+        default:
+          throw StateError('Unexpected request: $key');
+      }
+      return http.Response(jsonEncode(result), 200,
+          headers: const {'content-type': 'application/json; charset=utf-8'});
+    }));
+    final controller = LauncherAppController(
+      platform: LauncherPlatform(Directory.systemTemp.path),
+      api: api,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(LauncherTheme(
+      colors: LauncherColors.dark(),
+      config: const LauncherUiConfig(),
+      child: MaterialApp(
+          home: Scaffold(body: MomentsPage(controller: controller))),
+    ));
+    for (var i = 0; i < 8; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect(find.text('朋友圈主动评论'), findsOneWidget);
+    expect(find.textContaining('今日已评论 1 / 5'), findsOneWidget);
+    await tester.ensureVisible(find.text('启用主动评论'));
+    await tester.tap(find.text('启用主动评论'));
+    await tester.pumpAndSettle();
+    expect(writes, isNotEmpty);
+    final saved = writes.last['body'] as Map<String, dynamic>;
+    expect(saved['moments.autoComment'], isTrue);
+    expect(saved['moments.autoCommentUseImage'], isTrue);
+    expect(saved['moments.autoCommentMaxPerDay'], 5);
+    expect(saved['moments.autoCommentMinGapMinutes'], 60);
+    expect(saved['moments.autoCommentMaxChars'], 20);
+    expect(saved['moments.autoCommentWindow'], '09:00-23:00');
+    expect(saved['moments.autoCommentTargets'], 'wxid-alice');
+
+    await tester.ensureVisible(find.text('主动评论设置与目标好友'));
+    await tester.tap(find.text('主动评论设置与目标好友'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('试写一条（不发送）'));
+    await tester.tap(find.text('试写一条（不发送）'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('看起来好好吃，下次带我去'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
