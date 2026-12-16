@@ -82,6 +82,7 @@ class _StickersPageState extends State<StickersPage> {
   bool _ensureSend = false;
   bool _collectReceived = false;
   bool _online = false;
+  bool _lastNodeUp = false;
   bool _loading = true;
   bool _busy = false;
   bool _refreshing = false;
@@ -118,6 +119,7 @@ class _StickersPageState extends State<StickersPage> {
   void initState() {
     super.initState();
     c.addListener(_controllerChanged);
+    _lastNodeUp = c.snapshot.nodeUp;
     _load();
   }
 
@@ -131,7 +133,19 @@ class _StickersPageState extends State<StickersPage> {
   }
 
   void _controllerChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final nodeUp = c.snapshot.nodeUp;
+    final becameUp = !_lastNodeUp && nodeUp;
+    _lastNodeUp = nodeUp;
+    if (!nodeUp && _online) {
+      // 内核退出后不再等待手动刷新，立即回到只读状态。
+      setState(() => _online = false);
+    } else {
+      setState(() {});
+    }
+    if (becameUp && !_loading && !_refreshing) {
+      unawaited(_load(silent: true));
+    }
   }
 
   Future<void> _load({
@@ -150,8 +164,9 @@ class _StickersPageState extends State<StickersPage> {
     try {
       Map<String, dynamic> data;
       try {
-        data = await c.api.stickersStatus();
-        online = !c.api.isOffline;
+        final status = await c.api.stickersStatus();
+        data = status.data;
+        online = status.online;
       } on LauncherApiException catch (error) {
         if (error.code == 'endpoint') rethrow;
         online = false;

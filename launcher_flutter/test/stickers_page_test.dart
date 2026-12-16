@@ -172,4 +172,81 @@ void main() {
     expect(patch['sticker.ensureSend'], true);
     expect(patch['sticker.demandChance'], 0.4);
   });
+
+  testWidgets(
+      'sticker page follows kernel status changes without stale online pill',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 1060);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final temp = Directory.systemTemp.createTempSync('sticker-page-status-');
+    addTearDown(() => temp.delete(recursive: true));
+    var kernelUp = true;
+    final api = LauncherApi(
+      client: MockClient((request) async {
+        if (request.method == 'GET' && request.url.path == '/api/status') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'ok': kernelUp,
+              'nodeUp': kernelUp,
+              'nodeReady': kernelUp,
+              'port': 8787,
+              'pid': kernelUp ? 4321 : 0,
+            }),
+            200,
+          );
+        }
+        if (request.method == 'GET' &&
+            request.url.path == '/api/stickers/status' &&
+            kernelUp) {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'ok': true,
+              'enabled': true,
+              'fallback': false,
+              'ensureSend': false,
+              'demandChance': 0.7,
+              'dir': temp.path,
+              'emotions': <Map<String, dynamic>>[],
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          '{"ok":false,"error":"unexpected ${request.method} ${request.url.path}"}',
+          kernelUp ? 404 : 503,
+        );
+      }),
+    );
+    final controller = LauncherAppController(
+      platform: LauncherPlatform(temp.path),
+      api: api,
+    )..snapshot = const LauncherRuntimeSnapshot(nodeUp: true, nodeReady: true);
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      LauncherTheme(
+        colors: LauncherColors.dark(),
+        config: const LauncherUiConfig(),
+        child: MaterialApp(
+          home: Scaffold(body: StickersPage(controller: controller)),
+        ),
+      ),
+    );
+    await settleAsync(tester);
+    expect(find.text('内核在线'), findsOneWidget);
+
+    kernelUp = false;
+    await controller.refreshStatus();
+    await tester.pump();
+    expect(find.text('离线只读'), findsOneWidget);
+    expect(find.textContaining('内核未启动：'), findsWidgets);
+
+    kernelUp = true;
+    await controller.refreshStatus();
+    await settleAsync(tester);
+    expect(find.text('内核在线'), findsOneWidget);
+  });
 }

@@ -53,6 +53,25 @@ void main() {
     expect(await service.listInstalled(), isEmpty);
   });
 
+  test('lists residual plugin data directories without installed packages',
+      () async {
+    final pluginsRoot = '${directory.path}/data/plugins';
+    Directory('$pluginsRoot/orphan-tool/data').createSync(recursive: true);
+    Directory('$pluginsRoot/readme-cache').createSync(recursive: true);
+    File('$pluginsRoot/readme-cache/cache.md').writeAsStringSync('cache');
+
+    expect(service.residualPluginDataIds(), <String>['orphan-tool']);
+
+    await service.install(service.validatePackage(_pluginZip()));
+    expect(service.residualPluginDataIds(), <String>['orphan-tool']);
+
+    await service.uninstall('test-tool');
+    expect(
+      service.residualPluginDataIds(),
+      <String>['orphan-tool', 'test-tool'],
+    );
+  });
+
   test('rejects archive path traversal', () {
     final archive = Archive()
       ..addFile(ArchiveFile.string('plugin.json', _manifestJson()))
