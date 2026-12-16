@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
+from pathlib import Path
 from typing import Any
+
+from bridge.ffmpeg_runtime import find_ffmpeg
 
 CAPABILITIES = (
     ("status", "implemented", ""),
@@ -29,6 +32,11 @@ CAPABILITIES = (
 )
 
 
+def image_ffmpeg() -> str | None:
+    # 仅选取图片转换程序，保留系统 PATH 供 ffprobe 和其他音频工具使用。
+    return find_ffmpeg(Path(__file__).resolve().parents[1])
+
+
 def dependency_report() -> dict[str, bool]:
     return {
         "Xvfb": bool(shutil.which("Xvfb")),
@@ -36,7 +44,8 @@ def dependency_report() -> dict[str, bool]:
         "dbus-daemon": bool(shutil.which("dbus-daemon")),
         "xdotool": bool(shutil.which("xdotool")),
         "xclip": bool(shutil.which("xclip")),
-        "ffmpeg": bool(shutil.which("ffmpeg")),
+        "ffmpeg": bool(image_ffmpeg()),
+        "ffprobe": bool(shutil.which("ffprobe")),
         "opencv": importlib.util.find_spec("cv2") is not None,
     }
 

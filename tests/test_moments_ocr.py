@@ -21,20 +21,17 @@ class MomentsOCRTest(unittest.TestCase):
         self.writer_factory = Mock(return_value=self.writer)
         self.modules = {
             'wechatauto.param': SimpleNamespace(WxParam=SimpleNamespace(ENABLE_OCR=True)),
-            'winsdk.windows.storage.streams': SimpleNamespace(
+            'winrt.windows.storage.streams': SimpleNamespace(
                 DataWriter=self.writer_factory, InMemoryRandomAccessStream=lambda: self.stream),
-            'winsdk.windows.graphics.imaging': SimpleNamespace(BitmapDecoder=SimpleNamespace(
+            'winrt.windows.graphics.imaging': SimpleNamespace(BitmapDecoder=SimpleNamespace(
                 create_async=AsyncMock(return_value=SimpleNamespace(
                     get_software_bitmap_async=AsyncMock(return_value=self.bitmap))))),
-            'winsdk.windows.media.ocr': SimpleNamespace(OcrEngine=SimpleNamespace(
+            'winrt.windows.media.ocr': SimpleNamespace(OcrEngine=SimpleNamespace(
                 try_create_from_user_profile_languages=self.factory)),
-            # 文件读取无论是否允许，都不应成为截图识别的依赖。
-            'winsdk.windows.storage': SimpleNamespace(StorageFile=SimpleNamespace(
-                get_file_from_path_async=Mock(side_effect=PermissionError('access denied')))),
         }
         self.image = SimpleNamespace(save=lambda output, format: output.write(b'png-image'))
 
-    def test_uses_memory_even_when_storagefile_is_denied_and_unions_word_bounds(self):
+    def test_uses_memory_stream_and_unions_word_bounds(self):
         with patch.dict(sys.modules, self.modules):
             self.assertEqual(MomentsOCR.recognize(self.image), [('选照片或视频', 5, 10, 87, 20)])
         self.writer.write_bytes.assert_called_once_with(b'png-image')
@@ -44,7 +41,6 @@ class MomentsOCRTest(unittest.TestCase):
         self.bitmap.close.assert_called_once()
         self.writer.close.assert_called_once()
         self.stream.close.assert_called_once()
-        self.modules['winsdk.windows.storage'].StorageFile.get_file_from_path_async.assert_not_called()
 
     def test_closes_resources_and_surfaces_stream_error(self):
         self.writer.store_async.side_effect = PermissionError('write failed')

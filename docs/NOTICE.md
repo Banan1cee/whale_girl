@@ -56,9 +56,59 @@
 | wxauto | 上游项目 | Apache-2.0；`wechatauto-replica` 的 4.x 复刻来源 |
 | VB-CABLE | 安装包内的官方安装程序 | VB-Audio Donationware；按官方条款使用 |
 | Noto Sans SC | `website/fonts/` | SIL Open Font License 1.1；许可证见该目录 |
+| FFmpeg 9.1 | Windows 为 `runtime/ffmpeg/bin/ffmpeg.exe`，Unix 为 `runtime/ffmpeg/bin/ffmpeg` | LGPL-2.1-or-later；许可证原文见 `docs/licenses/FFmpeg-LGPL-2.1.txt` |
 | Node.js / Python / Flutter 运行时 | `runtime/`、`launcher_runtime/`、安装包 | 各自项目的许可证；随安装包按原条款分发 |
 
 如果你再分发本项目，请同时保留上述第三方组件的许可证和版权声明。
+
+### FFmpeg 9.1
+
+- 官方源码：<https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>
+- 源码长度：`12,557,532` 字节
+- 源码 SHA-256：`1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`
+- 许可：GNU Lesser General Public License version 2.1 or later（LGPL-2.1-or-later）
+- 完整许可文本：`docs/licenses/FFmpeg-LGPL-2.1.txt`，来自上述官方源码包中的 `COPYING.LGPLv2.1`
+
+Windows x64 由 Ubuntu 上的 MinGW-w64 交叉编译，Linux、Docker 和 macOS 在目标平台原生编译。所有构建均使用未修改的官方源码，将 FFmpeg 库静态链接到独立程序中，使用系统运行库。只处理本地 HEVC 文件的首帧，输出 JPEG。未启用 GPL、version3、nonfree 或外部编解码库。
+
+共用参数见 `scripts/ffmpeg/prepare.sh`。
+
+```text
+--enable-static
+--disable-shared
+--disable-gpl
+--disable-version3
+--disable-nonfree
+--disable-autodetect
+--disable-x86asm
+--disable-everything
+--disable-network
+--disable-avdevice
+--disable-doc
+--disable-debug
+--disable-ffplay
+--disable-ffprobe
+--enable-ffmpeg
+--enable-protocol=file
+--enable-demuxer=hevc
+--enable-parser=hevc
+--enable-decoder=hevc
+--enable-encoder=mjpeg
+--enable-muxer=image2
+--enable-swscale
+--enable-filter=scale,format
+```
+
+Windows 额外使用以下参数，链接后剥离符号。
+
+```text
+--target-os=mingw32
+--arch=x86_64
+--cross-prefix=x86_64-w64-mingw32-
+--extra-ldflags=-static
+```
+
+`ffmpeg` 命令行程序会自动选择部分基础滤镜和 `swresample`。Linux 和 Docker 的语音时长检测另用发行版提供的 `ffprobe`，由系统软件包管理。
 
 ## 4. 共同作者与许可一致性
 

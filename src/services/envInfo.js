@@ -137,7 +137,7 @@ function bridgeLine(msg) {
     else if (b.uia === false) parts.push('UIA 不可用，暂时发不出去');
     // 明确 true / false 才说；null 表示桥接自己还没报，不猜
     if (b.ffmpeg === true) parts.push('ffmpeg 已找到');
-    else if (b.ffmpeg === false) parts.push('ffmpeg 没找到，语音和动图会受影响');
+    else if (b.ffmpeg === false) parts.push('ffmpeg 没找到，微信 wxgf 图片会受影响');
   }
   return '【桥接】' + parts.join(' · ');
 }

@@ -14,9 +14,9 @@ class MomentsOCR:
         if not getattr(WxParam, 'ENABLE_OCR', True):
             return []
 
-        from winsdk.windows.media.ocr import OcrEngine
-        from winsdk.windows.graphics.imaging import BitmapDecoder
-        from winsdk.windows.storage.streams import DataWriter, InMemoryRandomAccessStream
+        from winrt.windows.media.ocr import OcrEngine
+        from winrt.windows.graphics.imaging import BitmapDecoder
+        from winrt.windows.storage.streams import DataWriter, InMemoryRandomAccessStream
 
         async def run():
             # StorageFile 无权读临时截图时会上报空结果。内存流不经过文件权限，

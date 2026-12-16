@@ -149,13 +149,12 @@ test('本机、PR 和发布的双包统一使用大字典固实压缩', () => {
   assert.match(workflow, /@isccArgs '--define=Slim=1'/);
 });
 
-test('runtime 排除未使用的视频插件和帮助文件，保留 Python 标准库、FFmpeg 和截图组件', () => {
+test('runtime 排除未使用的帮助文件和构建缓存，保留 Python 标准库、FFmpeg 和截图组件', () => {
   const files = section(iss, 'Files');
   const runtime = files.split(/^Source: /m).find((entry) => entry.startsWith('"..\\runtime\\*"'));
   const excludes = runtime.match(/Excludes: "([^"]+)"/)[1].split(',');
   assert.deepEqual(excludes.filter((item) => /python|win32|\.zip|\.pyd|\.chm/i.test(item)), [
     'python\\Lib\\site-packages\\PyWin32.chm',
-    'python\\Lib\\site-packages\\cv2\\opencv_videoio_ffmpeg500_64.dll',
   ]);
 });
 

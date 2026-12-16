@@ -26,6 +26,10 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 
 jobs:
+  ffmpeg:
+    name: FFmpeg 9.1
+    uses: ./.github/workflows/ffmpeg.yml
+
   checks:
     name: 回归 (${{ matrix.suite }})
     # 必须是 Windows：Node 回归会启动 Python 并按 Windows 语义探测路径，
@@ -93,7 +97,7 @@ jobs:
       - name: Python 依赖（Node / Python 桥接回归）
         if: always() && (matrix.suite == 'node' || matrix.suite == 'python')
         shell: pwsh
-        run: python -m pip install --disable-pip-version-check --quiet pillow cryptography requests winsdk==1.0.0b10
+        run: python -m pip install --disable-pip-version-check --quiet numpy pillow cryptography requests
       - name: 准备 actionlint（检查由共用任务执行）
         if: always() && matrix.suite == 'node'
         shell: pwsh
@@ -203,7 +207,7 @@ jobs:
   # 所以用这个只做汇总的 job 收口，子 job 的名字可以随便改。
   gate:
     name: 测试 / 分层 / 编译
-    needs: [checks]
+    needs: [checks, ffmpeg]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -213,5 +217,10 @@ jobs:
           echo "单元与启动器回归: ${{ needs.checks.result }}"
           if [ "${{ needs.checks.result }}" != "success" ]; then
             echo "::error title=测试 / 分层 / 编译::单元与启动器回归未通过，见上面的 checks job"
+            exit 1
+          fi
+          echo "FFmpeg 9.1: ${{ needs.ffmpeg.result }}"
+          if [ "${{ needs.ffmpeg.result }}" != "success" ]; then
+            echo "::error title=测试 / 分层 / 编译::FFmpeg 9.1 构建或真实转码验证未通过"
             exit 1
           fi

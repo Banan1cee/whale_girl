@@ -5,11 +5,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 # 这个测试直接从 vendor 导入，禁止生成 __pycache__（vendor 必须保持上游原样）
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'vendor'))
 sys.path.insert(0, str(ROOT / 'bridge'))
+sys.path.insert(0, str(ROOT / 'bridge' / 'compat'))
 
 AVAILABLE = True
 SKIP_REASON = ''
@@ -88,6 +91,17 @@ class MomentCompatTest(unittest.TestCase):
         before = Moment._target_idx
         moment_compat.install()
         self.assertIs(Moment._target_idx, before)
+
+    def test_multi_scale_template_match_accepts_bgr_screenshots(self):
+        screen = np.zeros((40, 40, 3), dtype=np.uint8)
+        template = (np.arange(8 * 8 * 3, dtype=np.uint8) % 251).reshape(8, 8, 3)
+        screen[12:20, 15:23] = template
+        hit = Moment._match_template_multi(
+            None, screen, template, 0, 0, 40, 40, scales=(1.0,), min_ncc=0.9)
+        self.assertIsNotNone(hit)
+        score, x, y, scale = hit
+        self.assertGreater(score, 0.99)
+        self.assertEqual((x, y, scale), (19, 16, 1.0))
 
 
 if __name__ == '__main__':
