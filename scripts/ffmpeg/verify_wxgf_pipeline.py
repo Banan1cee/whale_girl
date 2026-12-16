@@ -10,9 +10,6 @@ import os
 from pathlib import Path
 import shutil
 import sys
-import tempfile
-
-from PIL import Image, ImageStat
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,6 +19,50 @@ FIXTURES = (
     ("hevc8_64x64.hevc", "hevc8_64x64.reference.png", 64, 64),
     ("hevc10_64x64.hevc", "hevc10_64x64.reference.png", 64, 64),
 )
+
+
+def expected_executable_name(platform_name: str | None = None) -> str:
+    platform_name = sys.platform if platform_name is None else platform_name
+    return "ffmpeg.exe" if platform_name.startswith("win") else "ffmpeg"
+
+
+def require_executable_name(exe: Path, platform_name: str | None = None) -> Path:
+    expanded = exe.expanduser()
+    resolved = expanded.resolve()
+    platform_name = sys.platform if platform_name is None else platform_name
+    expected = expected_executable_name(platform_name)
+    actual = expanded.name
+    if platform_name.startswith("win"):
+        matches = actual.lower() == expected.lower()
+    else:
+        matches = actual == expected
+    if not matches:
+        raise ValueError(f"当前平台需要 {expected}，实际是 {actual}")
+    if not resolved.is_file():
+        raise FileNotFoundError(f"找不到 FFmpeg 可执行文件：{resolved}")
+    return resolved
+
+
+def _load_pillow():
+    try:
+        from PIL import Image, ImageStat
+    except ImportError as exc:
+        raise RuntimeError("wxgf 夹具验证需要 Pillow，当前环境未安装") from exc
+    return Image, ImageStat
+
+
+def _restore_path(old_path: str | None) -> None:
+    if old_path is None:
+        os.environ.pop("PATH", None)
+    else:
+        os.environ["PATH"] = old_path
+
+
+def _same_executable(candidate: str | os.PathLike[str], target: Path) -> bool:
+    try:
+        return Path(candidate).resolve() == target
+    except (OSError, TypeError, ValueError):
+        return False
 
 
 def load_vendor_converter(media_path: Path = DEFAULT_MEDIA):
@@ -53,7 +94,7 @@ def load_vendor_converter(media_path: Path = DEFAULT_MEDIA):
     raise RuntimeError("vendor 中找不到 MediaDownloader")
 
 
-def compute_ssim(left: Image.Image, right: Image.Image) -> float:
+def compute_ssim(left, right) -> float:
     left = left.convert("RGB")
     right = right.convert("RGB")
     if left.size != right.size:
@@ -81,20 +122,61 @@ def compute_ssim(left: Image.Image, right: Image.Image) -> float:
 
 
 def _converter_for_exe(exe: Path, media_path: Path):
-    exe = exe.resolve()
-    if exe.name.lower() != "ffmpeg.exe":
-        raise ValueError(f"Windows 验证需要 ffmpeg.exe，实际是 {exe.name}")
+    target = require_executable_name(exe)
+    launcher = exe.expanduser()
+    if not launcher.is_absolute():
+        launcher = Path.cwd() / launcher
     converter = load_vendor_converter(media_path)
     old_path = os.environ.get("PATH")
-    os.environ["PATH"] = str(exe.parent) + os.pathsep + (old_path or "")
-    resolved = shutil.which("ffmpeg")
-    if not resolved or Path(resolved).resolve() != exe:
-        if old_path is None:
-            os.environ.pop("PATH", None)
-        else:
-            os.environ["PATH"] = old_path
-        raise RuntimeError(f"未修改的 vendor 链路没有选中目标 FFmpeg：{resolved}")
+    prefix = str(launcher.parent)
+    os.environ["PATH"] = prefix + (os.pathsep + old_path if old_path else "")
+    try:
+        which_result = shutil.which("ffmpeg")
+        if not which_result or not _same_executable(which_result, target):
+            raise RuntimeError(
+                f"未修改的 vendor 链路没有选中目标 FFmpeg：{which_result}"
+            )
+        selected = converter._ffmpeg_exe()
+        if not selected or not _same_executable(selected, target):
+            raise RuntimeError(
+                f"未修改的 vendor 链路没有选中目标 FFmpeg：{selected}"
+            )
+    except Exception:
+        _restore_path(old_path)
+        raise
     return converter, old_path
+
+
+def _validate_jpeg_fixture(
+    jpeg: bytes,
+    reference_path: Path,
+    Image,
+    ImageStat,
+    *,
+    hevc_name: str,
+    reference_name: str,
+    width: int,
+    height: int,
+) -> tuple[int, float]:
+    if not jpeg or not jpeg.startswith(b"\xff\xd8\xff"):
+        raise RuntimeError(f"{hevc_name} 经 vendor 转码后不是有效 JPEG")
+    with Image.open(BytesIO(jpeg)) as output_image:
+        output_image.load()
+        actual = output_image.convert("RGB")
+    with Image.open(reference_path) as reference_image:
+        reference = reference_image.convert("RGB")
+    if actual.size != (width, height) or reference.size != (width, height):
+        raise RuntimeError(
+            f"{hevc_name} 尺寸不符：输出 {actual.size}，参考 {reference.size}"
+        )
+    if min(ImageStat.Stat(reference).stddev) < 1.0:
+        raise RuntimeError(f"{reference_name} 是纯色图，无法用于相似度比较")
+    similarity = compute_ssim(actual, reference)
+    if similarity < 0.99:
+        raise RuntimeError(
+            f"{hevc_name} 像素相似度 {similarity:.6f} 低于 0.99"
+        )
+    return len(jpeg), similarity
 
 
 def verify_fixtures(
@@ -105,44 +187,34 @@ def verify_fixtures(
     converter, old_path = _converter_for_exe(exe, media_path)
     rows: list[dict[str, object]] = []
     try:
+        Image, ImageStat = _load_pillow()
         for hevc_name, reference_name, width, height in FIXTURES:
             hevc = (fixtures_dir / hevc_name).read_bytes()
             if not hevc.startswith(b"\x00\x00\x00\x01"):
                 raise RuntimeError(f"{hevc_name} 不是 Annex-B 起始码开头")
             wxgf = b"wxgf-header-without-start-code" + hevc
             jpeg = converter._wxgf_to_jpg(wxgf)
-            if not jpeg or not jpeg.startswith(b"\xff\xd8\xff"):
-                raise RuntimeError(f"{hevc_name} 经 vendor 转码后不是有效 JPEG")
-            with Image.open(BytesIO(jpeg)) as output_image:
-                output_image.load()
-                actual = output_image.convert("RGB")
-            with Image.open(fixtures_dir / reference_name) as reference_image:
-                reference = reference_image.convert("RGB")
-            if actual.size != (width, height) or reference.size != (width, height):
-                raise RuntimeError(
-                    f"{hevc_name} 尺寸不符：输出 {actual.size}，参考 {reference.size}"
-                )
-            if min(ImageStat.Stat(reference).stddev) < 1.0:
-                raise RuntimeError(f"{reference_name} 是纯色图，无法用于相似度比较")
-            similarity = compute_ssim(actual, reference)
-            if similarity < 0.99:
-                raise RuntimeError(
-                    f"{hevc_name} 像素相似度 {similarity:.6f} 低于 0.99"
-                )
+            jpeg_bytes, similarity = _validate_jpeg_fixture(
+                jpeg,
+                fixtures_dir / reference_name,
+                Image,
+                ImageStat,
+                hevc_name=hevc_name,
+                reference_name=reference_name,
+                width=width,
+                height=height,
+            )
             rows.append(
                 {
                     "fixture": hevc_name,
                     "width": width,
                     "height": height,
-                    "jpegBytes": len(jpeg),
+                    "jpegBytes": jpeg_bytes,
                     "ssim": round(similarity, 6),
                 }
             )
     finally:
-        if old_path is None:
-            os.environ.pop("PATH", None)
-        else:
-            os.environ["PATH"] = old_path
+        _restore_path(old_path)
     return {"fixtures": rows}
 
 

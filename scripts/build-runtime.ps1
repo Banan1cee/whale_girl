@@ -93,10 +93,11 @@ function Assert-FFmpegBinary([string]$path, [string]$version) {
   if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) {
     Fail '构建 runtime 必须传入有效的 -FFmpegExe（Linux CI 构建的 FFmpeg 9.1 Windows x64 产物）'
   }
+  if ((Get-Item -LiteralPath $path).Length -gt 20MB) { Fail 'FFmpeg 超过 20 MiB，拒绝替换运行时' }
   $versionOut = & $path -version 2>&1
   if ($LASTEXITCODE -ne 0) { Fail "FFmpeg 无法运行：$path" }
   $first = [string]($versionOut | Select-Object -First 1)
-  if ($first -notmatch ("^ffmpeg version " + [regex]::Escape($version) + "(?:\D|$)")) {
+  if ($first -notmatch ("^ffmpeg version " + [regex]::Escape($version) + "(?:\s|$)")) {
     Fail "FFmpeg 版本不符，需要 $version，实际：$first"
   }
   return (Get-Sha256 $path)
@@ -138,6 +139,19 @@ function Get-Closure($packages) {
   Info "wheelhouse 现有 $n 个包"
 }
 
+# 旧缓存可能仍带有独立的版本化 EXE，命中缓存和新装依赖后都需要清理。
+function Remove-LegacyImageio {
+  if (Test-Path -LiteralPath $sitePackages) {
+    Get-ChildItem -LiteralPath $sitePackages -Force -ErrorAction Stop |
+      Where-Object { $_.Name -eq 'imageio_ffmpeg' -or $_.Name -like 'imageio_ffmpeg-*.dist-info' } |
+      ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop }
+  }
+  if (Test-Path -LiteralPath $wheelhouse) {
+    Get-ChildItem -LiteralPath $wheelhouse -File -Filter 'imageio_ffmpeg-*.whl' -ErrorAction Stop |
+      ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop }
+  }
+}
+
 # ---------------------------------------------------------------- 缓存快速通道
 # CI 每轮都会跑这个脚本，但依赖没变时没理由重装 380MB 的包。
 # runtime 目录整体命中缓存时，看指纹直接退出，把这一步从几十秒压到 1~2 秒。
@@ -153,6 +167,9 @@ if (-not $FFmpegExe) { Fail '构建 runtime 必须传入 -FFmpegExe（FFmpeg 9.1
 $ffmpegArtifact = (Resolve-Path -LiteralPath $FFmpegExe -ErrorAction SilentlyContinue).Path
 if (-not $ffmpegArtifact) { Fail "-FFmpegExe 指向的文件不存在：$FFmpegExe" }
 $ffmpegArtifactHash = Assert-FFmpegBinary $ffmpegArtifact ([string]$ffmpegLock.version)
+# 在复制或命中缓存之前校验真实转码，避免坏产物覆盖可用的运行环境。
+& python -B (Join-Path $root 'scripts\ffmpeg\verify_runtime.py') --exe $ffmpegArtifact
+if ($LASTEXITCODE -ne 0) { Fail 'FFmpeg 组件、依赖或 wxgf 转码验证未通过（构建机需要 Pillow）' }
 $vendorHash = (Get-FileHash $vendorManifest -Algorithm SHA256).Hash.ToLower()
 $nodeVersion = 'v24.24.0'
 $cv2Compat = Join-Path $root 'bridge\compat\cv2'
@@ -178,6 +195,7 @@ if (-not $Force -and (Test-Path (Join-Path $runtime 'runtime-id.txt')) -and
     $cachedFfmpegOk -and
     ((& (Join-Path $runtime 'node.exe') -v) -eq $nodeVersion) -and
     ((Get-Content $marker -Raw -ErrorAction SilentlyContinue).Trim() -eq $stamp)) {
+  Remove-LegacyImageio
   Info '运行环境已就绪（命中缓存），跳过构建'
   & $pythonExe -c $checkCode 2>&1 | Select-Object -Last 2
   if ($LASTEXITCODE -eq 0) { exit 0 }
@@ -288,18 +306,7 @@ if ($LASTEXITCODE -eq 0) { New-Item -ItemType File -Force -Path (Join-Path $whee
 & $pythonExe -m pip uninstall -y winsdk opencv-python *> $null
 Info '已清理旧的 winsdk / opencv-python'
 
-# FFmpeg 改由 runtime\ffmpeg 提供，清掉旧 runtime 和 wheelhouse 里的 imageio-ffmpeg，
-# 避免升级安装后仍被 Python 包、旧版本化 EXE 或离线轮子误用。
-if (Test-Path $sitePackages) {
-  Get-ChildItem -LiteralPath $sitePackages -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -eq 'imageio_ffmpeg' -or $_.Name -like 'imageio_ffmpeg-*.dist-info' } |
-    ForEach-Object {
-      Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop
-      Info "清理旧 imageio_ffmpeg：$($_.Name)"
-    }
-}
-Get-ChildItem -LiteralPath $wheelhouse -Filter 'imageio_ffmpeg-*.whl' -ErrorAction SilentlyContinue |
-  ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+Remove-LegacyImageio
 
 # ---------------------------------------------------------------- 4.5 vendored wechatauto
 # wechatauto-replica 不从 PyPI 装：仓库里 vendor/wechatauto 是固定版本的原样源码

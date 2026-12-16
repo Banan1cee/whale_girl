@@ -21,7 +21,7 @@
 - 完整包和精简包统一使用高压缩。更新弹窗显示下载类型与大小，复用运行库时可以手动改选完整包。
 - Windows 完整安装包移除全量 `winsdk` 与 OpenCV，改用轻量 WinRT 分包和本地模板匹配兼容层，保持 OCR、音频设备和朋友圈识别行为不变。
 - 发布环境升级至 Node.js 24.24.0，源码运行最低要求为 Node.js 22。
-- Windows 宿主内置 FFmpeg 升级至 9.1，源码经清华镜像 32 路分片拉取并校验 SHA-256；运行时改为直接携带 `runtime\ffmpeg\bin\ffmpeg.exe`，不再安装 imageio-ffmpeg wheel。
+- Windows 内置精简版 FFmpeg 9.1，仅用于将微信 wxgf 图片的 HEVC 首帧转换为 JPEG，支持 8 位和 10 位图片。移除 imageio-ffmpeg 安装包，首次升级请使用完整包。
 
 ### 修复
 

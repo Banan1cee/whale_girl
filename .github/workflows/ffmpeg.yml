@@ -42,16 +42,12 @@ jobs:
           id="${{ runner.os }}-gcc-$gcc_version-$(printf '%s|%s' "$ld_version" "$make_version" | sha256sum | cut -c1-16)"
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
-      - name: 用 32 路镜像分片获取 FFmpeg 9.1 源码
-        shell: bash
-        run: python scripts/ffmpeg/fetch_source.py --output-dir artifacts/ffmpeg-source
-
       - name: 恢复已验证的构建缓存
         id: ffmpeg-cache
         uses: actions/cache/restore@v4
         with:
           path: artifacts/ffmpeg
-          key: ffmpeg-9.1-${{ steps.toolchain.outputs.id }}-${{ hashFiles('scripts/ffmpeg/source.lock.json', 'scripts/ffmpeg/build_windows.sh', 'scripts/ffmpeg/verify_windows_exe.py') }}
+          key: ffmpeg-9.1-${{ steps.toolchain.outputs.id }}-${{ hashFiles('scripts/ffmpeg/source.lock.json', 'scripts/ffmpeg/build_windows.sh', 'scripts/ffmpeg/prepare.sh', 'scripts/ffmpeg/verify_windows_exe.py') }}
 
       - name: 重新校验缓存产物
         id: cached
@@ -85,6 +81,11 @@ jobs:
             rm -rf -- artifacts/ffmpeg
           fi
           echo "ok=$ok" >> "$GITHUB_OUTPUT"
+
+      - name: 用 32 路镜像分片获取 FFmpeg 9.1 源码
+        if: steps.cached.outputs.ok != 'true'
+        shell: bash
+        run: python scripts/ffmpeg/fetch_source.py --output-dir artifacts/ffmpeg-source
 
       - name: 从锁定的 9.1 源码构建
         if: steps.cached.outputs.ok != 'true'
@@ -120,13 +121,38 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: artifacts/ffmpeg
-          key: ffmpeg-9.1-${{ steps.toolchain.outputs.id }}-${{ hashFiles('scripts/ffmpeg/source.lock.json', 'scripts/ffmpeg/build_windows.sh', 'scripts/ffmpeg/verify_windows_exe.py') }}
+          key: ffmpeg-9.1-${{ steps.toolchain.outputs.id }}-${{ hashFiles('scripts/ffmpeg/source.lock.json', 'scripts/ffmpeg/build_windows.sh', 'scripts/ffmpeg/prepare.sh', 'scripts/ffmpeg/verify_windows_exe.py') }}
 
       - name: 上传 FFmpeg 9.1 产物
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.FFMPEG_ARTIFACT }}
           path: artifacts/ffmpeg
+          if-no-files-found: error
+
+  verify-native:
+    name: 原生 FFmpeg 9.1 与 wxgf (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check --quiet Pillow==13.0.0
+      - name: 构建并验证原生程序
+        run: |
+          bash scripts/ffmpeg/build_native.sh --fetch runtime/ffmpeg/bin
+          python -B -m unittest discover -s tests -p 'test_ffmpeg*.py'
+          tar -czf ffmpeg-9.1.tar.gz runtime/ffmpeg/bin/ffmpeg docs/licenses/FFmpeg-LGPL-2.1.txt docs/NOTICE.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whale-ffmpeg-9.1-${{ runner.os }}-${{ runner.arch }}
+          path: ffmpeg-9.1.tar.gz
           if-no-files-found: error
 
   verify-windows:

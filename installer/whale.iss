@@ -170,6 +170,13 @@ Type: files; Name: "{app}\src\http\static.js"
 Type: files; Name: "{app}\src\adapters\bilibili.js"
 ; 虚拟声卡安装包从 runtime\vb-cable 挪到安装目录根部
 Type: filesandordirs; Name: "{app}\runtime\vb-cable"
+#ifndef Slim
+; 完整包将重新写入 cv2 兼容层。旧的二进制扩展和 winsdk 会干扰导入。
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\cv2"
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\opencv_python-5.0.0.93.dist-info"
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\winsdk"
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\winsdk-1.0.0b10.dist-info"
+#endif
 ; FFmpeg 从 imageio-ffmpeg wheel 改为 runtime\ffmpeg\bin\ffmpeg.exe。
 ; 先删已知目录，ssPostInstall 再按通配清掉其他历史版本的 dist-info。
 Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\imageio_ffmpeg"

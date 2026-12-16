@@ -18,6 +18,8 @@ MACHINE_NAMES = {
     0xAA64: "arm64",
 }
 
+MAX_EXE_BYTES = 20 * 1024 * 1024
+
 # An FFmpeg executable built with MinGW must only import DLLs shipped with Windows.
 WINDOWS_SYSTEM_DLLS = frozenset(
     {
@@ -68,6 +70,14 @@ class PEError(ValueError):
     """The input is not a supported PE executable."""
 
 
+def validate_size(size: int, max_bytes: int = MAX_EXE_BYTES) -> None:
+    if size > max_bytes:
+        limit_mib = max_bytes / (1024 * 1024)
+        raise PEError(
+            f"文件大小 {size} 字节超过上限 {limit_mib:g} MiB（{max_bytes} 字节）"
+        )
+
+
 def _u16(data: bytes, offset: int) -> int:
     if offset < 0 or offset + 2 > len(data):
         raise PEError(f"PE 数据越界（offset={offset}）")
@@ -92,7 +102,8 @@ def _c_string(data: bytes, offset: int, limit: int = 512) -> str:
         raise PEError(f"PE 导入 DLL 名称不是 ASCII（offset={offset}）") from exc
 
 
-def parse_pe(path: Path) -> dict[str, object]:
+def parse_pe(path: Path, *, max_bytes: int = MAX_EXE_BYTES) -> dict[str, object]:
+    validate_size(path.stat().st_size, max_bytes)
     data = path.read_bytes()
     if len(data) < 0x40 or data[:2] != b"MZ":
         raise PEError("缺少 MZ 头")

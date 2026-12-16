@@ -6,57 +6,16 @@ if [[ $# -ne 2 ]]; then
   exit 2
 fi
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-LOCK="$ROOT/scripts/ffmpeg/source.lock.json"
-VERIFY="$ROOT/scripts/ffmpeg/verify_windows_exe.py"
-SOURCE_ARCHIVE="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
-OUTPUT_DIR="$2"
-MAKE_BIN="${MAKE_BIN:-make}"
-BUILD_JOBS="${FFMPEG_BUILD_JOBS:-4}"
+PYTHON="${PYTHON:-python}"
+source "$(dirname "$0")/prepare.sh"
 PREFIX="x86_64-w64-mingw32-"
-
-mkdir -p "$OUTPUT_DIR"
-OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
-
-EXPECTED_VERSION="$(python - "$LOCK" <<'PY'
-import json, sys
-print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])
-PY
-)"
-
-WORK="$(mktemp -d "$OUTPUT_DIR/build.XXXXXX")"
-trap 'rm -rf -- "$WORK"' EXIT
-mkdir -p "$WORK/src" "$WORK/out"
-tar --no-same-owner --no-same-permissions -xJf "$SOURCE_ARCHIVE" -C "$WORK/src"
-
-mapfile -t TOP_LEVEL < <(find "$WORK/src" -mindepth 1 -maxdepth 1 -type d -printf '%p\n')
-if [[ ${#TOP_LEVEL[@]} -ne 1 ]]; then
-  echo "unexpected source archive layout: ${#TOP_LEVEL[@]} top-level directories" >&2
-  exit 1
-fi
-SOURCE_DIR="${TOP_LEVEL[0]}"
-RELEASE="$(tr -d '\r\n' < "$SOURCE_DIR/RELEASE")"
-if [[ "$RELEASE" != "$EXPECTED_VERSION" ]]; then
-  echo "FFmpeg RELEASE is '$RELEASE', expected '$EXPECTED_VERSION'" >&2
-  exit 1
-fi
+VERIFY="$ROOT/scripts/ffmpeg/verify_windows_exe.py"
 
 CONFIGURE_ARGS=(
   --target-os=mingw32
   --arch=x86_64
   "--cross-prefix=$PREFIX"
-  --enable-static
-  --disable-shared
-  --disable-gpl
-  --disable-version3
-  --disable-nonfree
-  --disable-autodetect
-  --disable-x86asm
-  --disable-avdevice
-  --disable-doc
-  --disable-debug
-  --disable-ffplay
-  --disable-ffprobe
+  "${PROFILE[@]}"
   --extra-ldflags=-static
 )
 
@@ -70,14 +29,14 @@ printf '%s\n' "${CONFIGURE_ARGS[@]}" > "$OUTPUT_DIR/configure-args.txt"
 )
 
 cp "$SOURCE_DIR/ffmpeg.exe" "$WORK/out/ffmpeg.exe"
-python "$VERIFY" \
+"$PYTHON" "$VERIFY" \
   --exe "$WORK/out/ffmpeg.exe" \
   --machine x64 \
   --system-dlls-only \
   --json > "$WORK/out/pe.json"
 
 TOOLCHAIN="$("${PREFIX}gcc" --version | head -n 1)"
-python - "$LOCK" "$WORK/out" "$OUTPUT_DIR" "$TOOLCHAIN" "$BUILD_JOBS" <<'PY'
+"$PYTHON" - "$LOCK" "$WORK/out" "$OUTPUT_DIR" "$TOOLCHAIN" "$BUILD_JOBS" <<'PY'
 import hashlib
 import json
 from pathlib import Path
