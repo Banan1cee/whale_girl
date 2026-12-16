@@ -678,7 +678,7 @@ class LauncherAppController extends ChangeNotifier {
     notifyListeners();
     try {
       await _initialStatus;
-      if (platform.linuxRuntimeManaged) {
+      if (platform.usesManagedRuntime) {
         statusText = '正在启动 Linux runtime…';
         notifyListeners();
         _runtime = await platform.startLinuxRuntime();
@@ -806,7 +806,7 @@ class LauncherAppController extends ChangeNotifier {
     statusText = '正在停止内核与桥接…';
     notifyListeners();
     try {
-      if (platform.linuxRuntimeManaged) {
+      if (platform.usesManagedRuntime) {
         if (force || _runtime != null) {
           await platform.stopLinuxRuntime();
         }
@@ -852,7 +852,7 @@ class LauncherAppController extends ChangeNotifier {
     final phone = _phoneControl;
     _phoneControl = null;
     if (phone != null) unawaited(phone.dispose());
-    if (platform.linuxRuntimeManaged) {
+    if (platform.usesManagedRuntime) {
       final closeAction = await platform.linuxCloseAction();
       if (closeAction == 'stop-runtime' || stopLinuxRuntime) {
         try {
@@ -872,7 +872,7 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   Future<void> restartAll() async {
-    if (platform.linuxRuntimeManaged) {
+    if (platform.usesManagedRuntime) {
       await platform.restartLinuxKernel();
       await refreshStatus();
       statusText = 'Linux runtime 内核已重启';
@@ -889,7 +889,7 @@ class LauncherAppController extends ChangeNotifier {
     notifyListeners();
     try {
       if (!platform.bridgeSupported) throw StateError('当前平台暂无微信桥接');
-      if (platform.linuxRuntimeManaged) {
+      if (platform.usesManagedRuntime) {
         await platform.restartLinuxBridge();
         await refreshStatus();
         statusText = 'Linux 桥接已重启，正在重新核对状态…';
