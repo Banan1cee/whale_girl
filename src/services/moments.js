@@ -474,6 +474,30 @@ class MomentsService {
     this.expiry.unref?.();
     return this.result(this.job.id);
   }
+  // 评论任务共用桥接单任务锁，原始评论只交还给助手，不写入通用快照或插件结果。
+  async commentTask(action, query, allowed) {
+    const read = action === 'comments_read';
+    try { this.idle(); } catch (err) {
+      if (read) throw err;
+      return 'failed';
+    }
+    if (!allowed()) return 'failed';
+    this.start({ action, query, commentAllowed: allowed }, query.account);
+    const job = this.job;
+    while (['queued', 'reading', 'executing'].includes(job.status)) {
+      await delay(200);
+      if (!['queued', 'reading', 'executing'].includes(job.status)) break;
+      this.current(job.id);
+      if (job.status !== 'executing' && !allowed()) job.status = 'cancelled';
+    }
+    if (read) {
+      if (job.status !== 'done') throw fail('评论读取未完成', 409);
+      const items = job.comments;
+      delete job.comments;
+      return items;
+    }
+    return job.status === 'done' ? 'sent' : job.status === 'unconfirmed' ? 'uncertain' : 'failed';
+  }
   request(body = {}, authorization = null) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw fail('读取参数格式无效');
     this.idle();
@@ -504,6 +528,7 @@ class MomentsService {
       }
     }
     // 双开时两个桥接都会轮询；如果启动器点名了账号，其他账号不能把任务领走。
+    if (job.commentAllowed && (claimed !== confirmed || !job.commentAllowed())) return null;
     if (job.expectedAccount && claimed !== job.expectedAccount) return null;
     job.status = 'reading';
     job.account = claimed;
@@ -515,7 +540,8 @@ class MomentsService {
     const job = this.current(id);
     const claimed = clean(account, 120);
     const confirmed = clean(confirmedAccount, 120);
-    const authorized = this.pluginTaskAllowed(job);
+    const authorized = this.pluginTaskAllowed(job)
+      && (!job.commentAllowed || (claimed === confirmed && job.commentAllowed()));
     const accountCurrent = !job.pluginId || Boolean(confirmed && claimed === confirmed);
     if (!authorized || (job.pluginId && accountCurrent && claimed && claimed !== job.account)) {
       this.cancelUnauthorized(job);
@@ -551,6 +577,16 @@ class MomentsService {
     }
     if (job.status === 'reading' && body.performed !== true && !this.pluginTaskAllowed(job)) {
       this.cancelUnauthorized(job);
+      return this.result(job.id);
+    }
+    if (job.commentAllowed) {
+      if (job.action === 'comments_read') {
+        job.status = !body.error && Array.isArray(body.items) ? 'done' : 'failed';
+        if (job.status === 'done') job.comments = body.items.slice(0, job.query.limit);
+      } else {
+        const confirmed = job.status === 'executing' && body.status === 'sent' && !body.error;
+        job.status = confirmed ? 'done' : body.status === 'failed' ? 'failed' : 'unconfirmed';
+      }
       return this.result(job.id);
     }
     if (body.error) {

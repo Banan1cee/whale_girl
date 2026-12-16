@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bridge'))
-from moments import collect, MomentsReader
+from moments import collect, collect_own_comments, reply_to_comment, MomentsReader
 from moments_actions import perform
 
 
@@ -19,6 +19,155 @@ def _failed():
 
 
 class MomentsTest(unittest.TestCase):
+    def test_collect_own_comments_returns_stable_ids_and_milliseconds(self):
+        reader = Mock()
+        reader.get_moments.return_value = [{
+            'tid': 123, 'username': 'self-id', 'nickname': 'Me', 'text': 'post', 'create_time': 1700000000,
+            'comments': [
+                {'comment_id': 456, 'username': 'peer-id', 'nickname': 'Peer',
+                 'content': 'hello', 'create_time': 1700000001, 'ref_comment_id': 5},
+                {'comment_id': 789, 'username': 'self-id', 'nickname': 'Me',
+                 'content': 'own reply', 'create_time': 1700000002},
+                {'comment_id': 7, 'username': 'gone', 'b_deleted': 1},
+            ],
+        }]
+        items = collect_own_comments(SimpleNamespace(wxid='self-id'), {'limit': 1},
+                                     lambda db: reader)
+        reader.get_moments.assert_called_once_with(limit=1, username='self-id')
+        self.assertEqual(items, [{
+            'id': '123', 'text': 'post', 'time': 1700000000000,
+            'comments': [{'id': '456', 'authorId': 'peer-id', 'author': 'Peer',
+                          'text': 'hello', 'time': 1700000001000,
+                          'replyToId': '5', 'type': 0}],
+        }])
+
+    def test_collect_own_comments_requires_bounded_limit_and_account(self):
+        factory = Mock()
+        for account, limit in (('', 10), ('self', True), ('self', 51)):
+            with self.subTest(account=account, limit=limit):
+                with self.assertRaises(ValueError):
+                    collect_own_comments(SimpleNamespace(wxid=account), {'limit': limit}, factory)
+        factory.assert_not_called()
+
+    @patch('moments_actions._open_moments', return_value=True)
+    @patch('moments_actions._bring_foreground', return_value=True)
+    def test_comment_reply_confirms_only_matching_new_database_reply(self, _fg, _open):
+        target = {'comment_id': 'target', 'username': 'peer-id', 'nickname': 'Peer',
+                  'content': 'question', 'b_deleted': 0}
+        sent = {'comment_id': 'answer', 'username': 'self-id', 'nickname': 'Me',
+                'content': 'answer text', 'ref_comment_id': 'target'}
+        feed = {'tid': 123, 'username': 'self-id', 'nickname': 'Me', 'text': 'post'}
+        store = Mock()
+        store.get_moment.side_effect = [dict(feed, comments=[target]), dict(feed, comments=[target, sent])]
+        store.get_moments.return_value = [dict(feed, tid=123, comments=[target])]
+        item = SimpleNamespace(nickname='Me', content='post', _ensure_parsed=lambda: None)
+        moment = Mock()
+        moment._wx = SimpleNamespace(_db=SimpleNamespace(wxid='self-id'))
+        moment.find_moment.return_value = item
+        moment.ReplyComment.return_value = _ok()
+        with patch.dict('sys.modules', {'wechatauto': SimpleNamespace(MomentDB=lambda db: store)}):
+            result = reply_to_comment(moment, {'postId': '123', 'commentId': 'target',
+                                               'authorId': 'peer-id', 'text': 'question', 'content': 'answer text',
+                                               '_permission_allowed': lambda: True})
+        self.assertEqual(result, {'status': 'sent'})
+        moment.ReplyComment.assert_called_once_with(item, reply_to='Peer', content='answer text',
+                                                   target_text='question')
+
+    @patch('moments_actions._open_moments', return_value=True)
+    @patch('moments_actions._bring_foreground', return_value=True)
+    def test_comment_reply_unknown_receipt_is_uncertain_and_duplicate_target_never_sends(self, _fg, _open):
+        feed = {'tid': 123, 'username': 'self-id', 'nickname': 'Me', 'text': 'post',
+                'comments': [{'comment_id': 'target', 'username': 'peer-id', 'nickname': 'Peer'},
+                             {'comment_id': 'target', 'username': 'peer-id', 'nickname': 'Peer'}]}
+        store = Mock(get_moment=Mock(return_value=feed))
+        moment = Mock()
+        moment._wx = SimpleNamespace(_db=SimpleNamespace(wxid='self-id'))
+        with patch.dict('sys.modules', {'wechatauto': SimpleNamespace(MomentDB=lambda db: store)}):
+            result = reply_to_comment(moment, {'postId': '123', 'commentId': 'target', 'authorId': 'peer-id',
+                                               'text': '', 'content': 'answer'})
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['error'], 'target_ambiguous')
+        moment.ReplyComment.assert_not_called()
+
+    @patch('moments_actions._open_moments', return_value=True)
+    @patch('moments_actions._bring_foreground', return_value=True)
+    def test_comment_reply_rejects_changed_comment_identity_before_click(self, _fg, _open):
+        comment = {'comment_id': 'target', 'username': 'peer-id', 'nickname': 'Peer',
+                   'content': 'current text', 'b_deleted': 0}
+        store = Mock(get_moment=Mock(return_value={
+            'tid': 123, 'username': 'self-id', 'nickname': 'Me', 'text': 'post', 'comments': [comment],
+        }))
+        moment = Mock()
+        moment._wx = SimpleNamespace(_db=SimpleNamespace(wxid='self-id'))
+        with patch.dict('sys.modules', {'wechatauto': SimpleNamespace(MomentDB=lambda db: store)}):
+            result = reply_to_comment(moment, {'postId': '123', 'commentId': 'target',
+                                               'authorId': 'changed-peer', 'text': 'current text',
+                                               'content': 'answer'})
+        self.assertEqual(result, {'status': 'failed', 'error': 'target_mismatch'})
+        moment.ReplyComment.assert_not_called()
+
+    @patch('moments_actions._open_moments', return_value=True)
+    @patch('moments_actions._bring_foreground', return_value=True)
+    def test_comment_reply_preserves_negative_vendor_tid_without_abs_conversion(self, _fg, _open):
+        target = {'comment_id': 'target', 'username': 'peer-id', 'nickname': 'Peer',
+                  'content': 'question', 'b_deleted': 0}
+        feed = {'tid': -123, 'username': 'self-id', 'nickname': 'Me', 'text': 'post', 'comments': [target]}
+        store = Mock()
+        store.get_moment.side_effect = [feed, feed]
+        store.get_moments.return_value = [feed]
+        item = SimpleNamespace(nickname='Me', content='post', _ensure_parsed=lambda: None)
+        moment = Mock()
+        moment._wx = SimpleNamespace(_db=SimpleNamespace(wxid='self-id'))
+        moment.find_moment.return_value = item
+        moment.ReplyComment.return_value = _ok()
+        with patch.dict('sys.modules', {'wechatauto': SimpleNamespace(MomentDB=lambda db: store)}):
+            result = reply_to_comment(moment, {'postId': '-123', 'commentId': 'target',
+                                               'authorId': 'peer-id', 'text': 'question', 'content': 'answer',
+                                               '_permission_allowed': lambda: True})
+        self.assertEqual(result['status'], 'uncertain')
+        store.get_moment.assert_any_call(-123)
+        moment.ReplyComment.assert_called_once()
+
+    @patch('moments_actions._open_moments', return_value=True)
+    @patch('moments_actions._bring_foreground', return_value=True)
+    def test_comment_reply_rejects_automatic_multi_comment_author_and_duplicate_name_text(self, _fg, _open):
+        target = {'comment_id': 'target', 'username': 'peer-id', 'nickname': 'Peer',
+                  'content': 'same text', 'b_deleted': 0}
+        cases = [
+            ([target, {'comment_id': 'other', 'username': 'other-id', 'nickname': 'P eer',
+                       'content': 'same text twice', 'b_deleted': 0}], False),
+            ([target, {'comment_id': 'other', 'username': 'peer-id', 'nickname': 'Peer',
+                       'content': 'different', 'b_deleted': 0}], True),
+            ([target, {'comment_id': 'other', 'username': 'other-id', 'nickname': 'Peer',
+                       'content': 'same text', 'b_deleted': 0}], False),
+        ]
+        for comments, auto in cases:
+            store = Mock()
+            post = {'tid': 123, 'username': 'self-id', 'nickname': 'Me', 'text': 'post',
+                    'comments': comments}
+            store.get_moment.return_value = post
+            moment = Mock()
+            moment._wx = SimpleNamespace(_db=SimpleNamespace(wxid='self-id'))
+            with patch.dict('sys.modules', {'wechatauto': SimpleNamespace(MomentDB=lambda db: store)}):
+                result = reply_to_comment(moment, {'postId': '123', 'commentId': 'target',
+                                                   'authorId': 'peer-id', 'text': 'same text',
+                                                   'content': 'answer', 'auto': auto})
+            self.assertEqual(result, {'status': 'failed', 'error': 'target_ambiguous'})
+            moment.ReplyComment.assert_not_called()
+
+    def test_comment_reply_permission_is_rechecked_immediately_before_callback(self):
+        http = Mock()
+        interact = Mock(return_value={'status': 'sent'})
+        http.post.side_effect = [
+            SimpleNamespace(status_code=200, json=lambda: {'job': {'id': 'comments-3', 'action': 'comments_reply', 'query': {'account': 'self-id'}}}),
+            SimpleNamespace(status_code=200, json=lambda: {'allowed': True}),
+            SimpleNamespace(status_code=200, json=lambda: {'allowed': False}),
+        ]
+        MomentsReader(SimpleNamespace(wxid='self-id'), http, '', {}, Mock(), interact=interact).tick()
+        interact.assert_not_called()
+        self.assertEqual([call.args[0].rsplit('/', 1)[-1] for call in http.post.call_args_list],
+                         ['claim', 'permission', 'permission'])
+
     def test_interaction_checks_target_before_writing(self):
         moment = Mock()
         moment.find_moment.return_value = SimpleNamespace(nickname='Other', content='spring', _ensure_parsed=lambda: None)
@@ -201,6 +350,72 @@ class MomentsTest(unittest.TestCase):
         MomentsReader(SimpleNamespace(wxid='test'), http, '', {}, Mock(), Mock(), interact=interact).tick()
         interact.assert_not_called()
         self.assertEqual(http.post.call_count, 2)
+
+    def test_comments_read_and_reply_use_existing_claim_permission_complete_pipeline(self):
+        http = Mock()
+        feed = [{'id': 'post', 'comments': []}]
+        factory = Mock(return_value=SimpleNamespace(get_moments=Mock(return_value=[])))
+        http.post.side_effect = [
+            SimpleNamespace(status_code=200, json=lambda: {'job': {'id': 'comments-1', 'action': 'comments_read', 'query': {'account': 'account-dir', 'limit': 10}}}),
+            SimpleNamespace(status_code=200, json=lambda: {'allowed': True}),
+            SimpleNamespace(status_code=200),
+        ]
+        MomentsReader(SimpleNamespace(account='account-dir', wxid='self-id'), http, '', {}, Mock(), factory).tick()
+        self.assertEqual(http.post.call_args_list[-1].kwargs['json']['items'], [])
+        self.assertEqual([call.args[0].rsplit('/', 1)[-1] for call in http.post.call_args_list],
+                         ['claim', 'permission', 'complete'])
+
+    def test_comments_read_requires_matching_account_directory(self):
+        http = Mock()
+        http.post.side_effect = [
+            SimpleNamespace(status_code=200, json=lambda: {'job': {'id': 'comments-4', 'action': 'comments_read',
+                                                                      'query': {'account': 'other-dir', 'limit': 10}}}),
+            SimpleNamespace(status_code=200, json=lambda: {'allowed': True}),
+            SimpleNamespace(status_code=200),
+        ]
+        factory = Mock()
+        MomentsReader(SimpleNamespace(account='account-dir', wxid='self-id'), http, '', {}, Mock(), factory).tick()
+        factory.assert_not_called()
+        self.assertEqual(http.post.call_args_list[-1].kwargs['json']['error'], 'account_mismatch')
+
+    def test_comments_reply_missing_callback_completes_as_safe_failure(self):
+        http = Mock()
+        http.post.side_effect = [
+            SimpleNamespace(status_code=200, json=lambda: {'job': {'id': 'comments-2', 'action': 'comments_reply', 'query': {'account': 'self-id'}}}),
+            SimpleNamespace(status_code=200, json=lambda: {'allowed': True}),
+            SimpleNamespace(status_code=200, json=lambda: {'allowed': True}),
+            SimpleNamespace(status_code=200),
+        ]
+        MomentsReader(SimpleNamespace(wxid='self-id'), http, '', {}, Mock()).tick()
+        result = http.post.call_args_list[-1].kwargs['json']
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['error'], 'unsupported')
+
+    def test_comments_reply_permission_is_rechecked_before_interaction(self):
+        http = Mock()
+        interact = Mock(return_value={'status': 'sent'})
+        http.post.side_effect = [
+            SimpleNamespace(status_code=200, json=lambda: {'job': {'id': 'comments-3', 'action': 'comments_reply', 'query': {'account': 'self-id'}}}),
+            SimpleNamespace(status_code=200, json=lambda: {'allowed': True}),
+            SimpleNamespace(status_code=200, json=lambda: {'allowed': False}),
+        ]
+        MomentsReader(SimpleNamespace(wxid='self-id'), http, '', {}, Mock(), interact=interact).tick()
+        interact.assert_not_called()
+        self.assertEqual([call.args[0].rsplit('/', 1)[-1] for call in http.post.call_args_list],
+                         ['claim', 'permission', 'permission'])
+
+    def test_comments_reply_account_directory_mismatch_never_calls_interaction(self):
+        http = Mock()
+        interact = Mock()
+        http.post.side_effect = [
+            SimpleNamespace(status_code=200, json=lambda: {'job': {'id': 'comments-5', 'action': 'comments_reply',
+                                                                      'query': {'account': 'other-dir'}}}),
+            SimpleNamespace(status_code=200, json=lambda: {'allowed': True}),
+            SimpleNamespace(status_code=200),
+        ]
+        MomentsReader(SimpleNamespace(account='account-dir', wxid='self-id'), http, '', {}, Mock(), interact=interact).tick()
+        interact.assert_not_called()
+        self.assertEqual(http.post.call_args_list[-1].kwargs['json']['error'], 'account_mismatch')
 
 
 if __name__ == '__main__':
