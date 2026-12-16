@@ -15,6 +15,146 @@ import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
 void main() {
+  testWidgets(
+      'comment assistant submits settings with revision and polls async jobs',
+      (tester) async {
+    tester.view.physicalSize = const Size(1240, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final writes = <Map<String, dynamic>>[];
+    var snapshots = 0;
+    final api = LauncherApi(client: MockClient((request) async {
+      final key = '${request.method} ${request.url.path}';
+      Map<String, dynamic> result;
+      switch (key) {
+        case 'GET /api/moments/publish-settings':
+          result = {'ok': true, 'settings': <String, dynamic>{}};
+        case 'GET /api/moments/settings':
+          result = {'ok': true, 'settings': <String, dynamic>{}};
+        case 'GET /api/moments/latest':
+          result = {
+            'ok': true,
+            'snapshot': {'items': <dynamic>[]}
+          };
+        case 'GET /api/wechat/contacts':
+          result = {
+            'ok': true,
+            'contacts': [
+              {'wxid': 'wxid-alice', 'nickname': 'Alice', 'remark': '小艾'},
+              {'wxid': 'wxid-bob', 'nickname': 'Bob'},
+              {'wxid': 'group@chatroom', 'nickname': '测试群'},
+            ],
+          };
+        case 'POST /api/moments/publish-settings':
+          result = {'ok': true};
+        case 'GET /api/moments/comments/snapshot':
+          snapshots++;
+          result = {
+            'ok': true,
+            'account': 'wxid-current-account',
+            'settings': {
+              'enabled': false,
+              'auto': true,
+              'interval': 15,
+              'limit': 10,
+              'start': '08:00',
+              'end': '23:00',
+              'daily': 20,
+              'whitelist': <dynamic>[],
+              'prompt': '',
+            },
+            'pending': <dynamic>[],
+            'history': <dynamic>[],
+            'today': 2,
+            'ignored': 1,
+            'lastCheck': 0,
+            'initialized': true,
+            'busy': snapshots == 2,
+            'revision': 7,
+            if (snapshots > 2) 'error': '后台检查超时',
+          };
+        case 'POST /api/moments/comments/check':
+        case 'POST /api/moments/comments/settings':
+          writes.add({
+            'path': request.url.path,
+            'body': jsonDecode(request.body) as Map<String, dynamic>,
+          });
+          result = {'ok': true};
+        default:
+          throw StateError('Unexpected request: $key');
+      }
+      return http.Response(jsonEncode(result), 200,
+          headers: const {'content-type': 'application/json; charset=utf-8'});
+    }));
+    final controller = LauncherAppController(
+      platform: LauncherPlatform(Directory.systemTemp.path),
+      api: api,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(LauncherTheme(
+      colors: LauncherColors.dark(),
+      config: const LauncherUiConfig(),
+      child: MaterialApp(
+          home: Scaffold(body: MomentsPage(controller: controller))),
+    ));
+    for (var i = 0; i < 8; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect(find.text('朋友圈评论助手'), findsOneWidget);
+    expect(find.text('今日已回复 2'), findsOneWidget);
+    await tester.ensureVisible(find.text('立即检查新评论'));
+    await tester.tap(find.text('立即检查新评论'));
+    await tester.pump();
+    expect(
+        writes.any((entry) =>
+            entry['path'] == '/api/moments/comments/check' &&
+            (entry['body'] as Map)['account'] == 'wxid-current-account'),
+        isTrue);
+    expect(snapshots, greaterThanOrEqualTo(2));
+
+    await tester.ensureVisible(find.text('白名单自动回复'));
+    await tester.tap(find.text('白名单自动回复'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+    expect(snapshots, greaterThanOrEqualTo(3));
+    expect(find.textContaining('后台检查超时'), findsOneWidget);
+    final settingsWrite = writes.lastWhere(
+        (entry) => entry['path'] == '/api/moments/comments/settings');
+    expect(settingsWrite['body']['revision'], 7);
+    expect(settingsWrite['body']['settings']['auto'], isFalse);
+    expect(settingsWrite['body']['account'], 'wxid-current-account');
+
+    await tester.tap(find.text('自动回复设置与白名单'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('搜索并选择联系人'));
+    final pickerButton = find.ancestor(
+      of: find.text('搜索并选择联系人'),
+      matching: find.byType(LauncherButton),
+    );
+    await tester.ensureVisible(pickerButton);
+    await tester.tap(pickerButton);
+    await tester.pumpAndSettle();
+    expect(find.text('选择白名单联系人'), findsOneWidget);
+    expect(find.text('测试群'), findsNothing);
+    await tester.enterText(find.byType(LauncherField).last, '小艾');
+    await tester.pumpAndSettle();
+    expect(find.text('小艾'), findsNWidgets(2));
+    expect(find.text('Bob'), findsNothing);
+    await tester.tap(find.byType(CheckboxListTile).first);
+    await tester.tap(find.text('添加所选'));
+    await tester.pumpAndSettle();
+    final contactWrite = writes.lastWhere(
+        (entry) => entry['path'] == '/api/moments/comments/settings');
+    expect(contactWrite['body']['account'], 'wxid-current-account');
+    expect(contactWrite['body']['settings']['whitelist'], [
+      {'id': 'wxid-alice', 'name': '小艾'},
+    ]);
+  });
+
   testWidgets('moments restores auto policy and executes selected interaction',
       (tester) async {
     tester.view.physicalSize = const Size(1240, 1200);

@@ -28,6 +28,8 @@ const stickersAdapter = require('./adapters/stickers');
 const probe = require('./infra/probe');
 const { Scheduler } = require('./infra/scheduler');
 const { ContactsCache } = require('./services/contacts');
+const { MomentComments } = require('./services/momentComments');
+const { accountReady } = require('./services/features/moments');
 const { MomentsService } = require('./services/moments');
 const { MomentsPublisher } = require('./services/momentsPublisher');
 const { ReminderService } = require('./services/reminderService');
@@ -211,6 +213,11 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   // 聊天工具要查通讯录：和 diary/moments 一样挂到 bot 上，工具只读这份缓存。
   runtime.bot.contacts = runtime.contacts;
   runtime.moments.startAutoRead();
+  runtime.momentComments = new MomentComments({
+    dir: runtime.moments.dir, account: () => accountReady(runtime),
+    transport: (...args) => runtime.moments.commentTask(...args), config, llm: runtime.llm,
+  });
+  runtime.scheduler.every('moments.comments', 30000, () => runtime.momentComments.tick());
   runtime.momentsPublisher = new MomentsPublisher({
     config, store, llm: runtime.llm, logger: child('moments'),
   });
