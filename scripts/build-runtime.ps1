@@ -7,6 +7,7 @@
 
     runtime\node.exe        Node 内核
     runtime\python\         CPython 3.12 embeddable（已装好桥接依赖）
+    runtime\ffmpeg\bin\     经校验的 FFmpeg 9.1（由 -FFmpegExe 传入）
     runtime\wheelhouse\     离线轮子（构建用，打进安装包前要排除）
     runtime\manifest.json   版本与文件指纹
 
@@ -19,8 +20,8 @@
      再让 runtime 的 pip 用 --no-index 离线装」。
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1
-  powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1 -Force
+  powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1 -FFmpegExe artifacts\ffmpeg\ffmpeg.exe
+  powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1 -FFmpegExe artifacts\ffmpeg\ffmpeg.exe -Force
 #>
 param(
   [string]$PythonVersion = '3.12.10',
@@ -32,11 +33,12 @@ param(
     'psutil==7.2.2', 'pywin32==312', 'requests==2.34.2',
     'uiautomation==2.0.29', 'comtypes==1.4.17',
     'colorama==0.4.6', 'Pillow==13.0.0', 'pyperclip==1.11.0',
-    'cryptography==50.0.2', 'winsdk==1.0.0b10', 'imageio-ffmpeg==0.8.1',
+    'cryptography==50.0.2', 'winsdk==1.0.0b10',
     'winrt-runtime==3.2.1', 'winrt-Windows.Media.Ocr==3.2.1',
     'winrt-Windows.Graphics.Imaging==3.2.1', 'winrt-Windows.Storage==3.2.1',
     'typing-extensions==4.15.0',
     'zstandard==0.25.0', 'opencv-python==5.0.0.93', 'pyautogui==0.9.54', 'silk-python==0.2.9'),
+  [string]$FFmpegExe = '',
   [string]$Mirror = 'https://pypi.tuna.tsinghua.edu.cn/simple',
   [switch]$Force,
   [switch]$SkipNode
@@ -51,6 +53,9 @@ $pythonDir = Join-Path $runtime 'python'
 $wheelhouse = Join-Path $runtime 'wheelhouse'
 $sitePackages = Join-Path $pythonDir 'Lib\site-packages'
 $pythonExe = Join-Path $pythonDir 'python.exe'
+$ffmpegDir = Join-Path $runtime 'ffmpeg\bin'
+$ffmpegDest = Join-Path $ffmpegDir 'ffmpeg.exe'
+$ffmpegLockPath = Join-Path $root 'scripts\ffmpeg\source.lock.json'
 $pyTag = ($PythonVersion -split '\.')[0..1] -join ''          # 3.12 -> 312
 # pip download 必须按「目标解释器」挑轮子：构建机的系统 Python 可能不是 3.12，
 # 直接下会拿到 cp313 的 pywin32 / charset_normalizer，装进 3.12 时报「没有匹配的版本」。
@@ -72,6 +77,24 @@ $mirrorHost = ([uri]$Mirror).Host
 function Step($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
 function Info($msg) { Write-Host "  $msg" }
 function Fail($msg) { Write-Host "  [x] $msg" -ForegroundColor Red; exit 1 }
+
+function Get-Sha256([string]$path) {
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Fail "文件不存在：$path" }
+  return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower()
+}
+
+function Assert-FFmpegBinary([string]$path, [string]$version) {
+  if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+    Fail '构建 runtime 必须传入有效的 -FFmpegExe（Linux CI 构建的 FFmpeg 9.1 Windows x64 产物）'
+  }
+  $versionOut = & $path -version 2>&1
+  if ($LASTEXITCODE -ne 0) { Fail "FFmpeg 无法运行：$path" }
+  $first = [string]($versionOut | Select-Object -First 1)
+  if ($first -notmatch ("^ffmpeg version " + [regex]::Escape($version) + "(?:\D|$)")) {
+    Fail "FFmpeg 版本不符，需要 $version，实际：$first"
+  }
+  return (Get-Sha256 $path)
+}
 
 function Get-File($url, $out) {
   if ((Test-Path $out) -and ((Get-Item $out).Length -gt 0)) { Info "已存在，跳过下载：$(Split-Path -Leaf $out)"; return }
@@ -115,12 +138,24 @@ function Get-Closure($packages) {
 # vendor/wechatauto 也要进指纹：换了 vendored 源码必须重新构建，不能命中旧 runtime
 $vendorManifest = Join-Path $root 'vendor\MANIFEST.sha256'
 if (-not (Test-Path $vendorManifest)) { Fail '缺少 vendor\MANIFEST.sha256；vendor/wechatauto 没有入库？' }
+if (-not (Test-Path $ffmpegLockPath)) { Fail '缺少 scripts\ffmpeg\source.lock.json；FFmpeg 源码未锁定？' }
+$ffmpegLock = Get-Content -LiteralPath $ffmpegLockPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ([string]$ffmpegLock.version -ne '9.1') {
+  Fail ("FFmpeg 源码锁版本是 {0}，构建脚本按 9.1 校验" -f $ffmpegLock.version)
+}
+if (-not $FFmpegExe) { Fail '构建 runtime 必须传入 -FFmpegExe（FFmpeg 9.1 Windows x64 产物）' }
+$ffmpegArtifact = (Resolve-Path -LiteralPath $FFmpegExe -ErrorAction SilentlyContinue).Path
+if (-not $ffmpegArtifact) { Fail "-FFmpegExe 指向的文件不存在：$FFmpegExe" }
+$ffmpegArtifactHash = Assert-FFmpegBinary $ffmpegArtifact ([string]$ffmpegLock.version)
 $vendorHash = (Get-FileHash $vendorManifest -Algorithm SHA256).Hash.ToLower()
 $nodeVersion = 'v24.24.0'
-$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|node=$nodeVersion|schema=4"
+$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|node=$nodeVersion|ffmpeg=$($ffmpegLock.version):$ffmpegArtifactHash|schema=5"
 $marker = Join-Path $runtime '.built'
+$cachedFfmpegOk = (Test-Path -LiteralPath $ffmpegDest -PathType Leaf) -and
+  ((Get-FileHash -LiteralPath $ffmpegDest -Algorithm SHA256).Hash.ToLower() -eq $ffmpegArtifactHash)
 if (-not $Force -and (Test-Path (Join-Path $runtime 'runtime-id.txt')) -and
     (Test-Path $marker) -and (Test-Path $pythonExe) -and (Test-Path (Join-Path $runtime 'node.exe')) -and
+    $cachedFfmpegOk -and
     ((& (Join-Path $runtime 'node.exe') -v) -eq $nodeVersion) -and
     ((Get-Content $marker -Raw -ErrorAction SilentlyContinue).Trim() -eq $stamp)) {
   Info '运行环境已就绪（命中缓存），跳过构建'
@@ -131,11 +166,21 @@ if (-not $Force -and (Test-Path (Join-Path $runtime 'runtime-id.txt')) -and
 
 # ---------------------------------------------------------------- 0. 目录
 Step '0/6 准备目录'
-New-Item -ItemType Directory -Force -Path $runtime, $wheelhouse | Out-Null
+New-Item -ItemType Directory -Force -Path $runtime, $wheelhouse, $ffmpegDir | Out-Null
 foreach ($junk in @('.temp', '.uv-cache')) {
   $p = Join-Path $runtime $junk
   if (Test-Path $p) { try { Remove-Item $p -Recurse -Force -ErrorAction Stop; Info "清掉遗留 $junk" } catch { Info "清不掉 $junk（被占用，忽略）" } }
 }
+
+# ---------------------------------------------------------------- 0.5 ffmpeg
+Step '0.5/6 FFmpeg 9.1'
+if (-not (Test-Path -LiteralPath $ffmpegDest -PathType Leaf) -or
+    ((Get-Sha256 $ffmpegDest) -ne $ffmpegArtifactHash)) {
+  Copy-Item -LiteralPath $ffmpegArtifact -Destination $ffmpegDest -Force
+}
+$installedFfmpegHash = Assert-FFmpegBinary $ffmpegDest ([string]$ffmpegLock.version)
+if ($installedFfmpegHash -ne $ffmpegArtifactHash) { Fail '复制后的 FFmpeg 哈希与输入产物不一致' }
+Info "runtime\ffmpeg\bin\ffmpeg.exe 9.1 sha256=$installedFfmpegHash"
 
 # ---------------------------------------------------------------- 1. node
 Step '1/6 node.exe'
@@ -220,6 +265,19 @@ for ($round = 1; $round -le 20; $round++) {
 if ($LASTEXITCODE -ne 0) { $out | Select-Object -Last 20; Fail '依赖安装没在 20 轮内收敛' }
 # 装成功才留标记：下次命中缓存时就能跳过整段下载
 if ($LASTEXITCODE -eq 0) { New-Item -ItemType File -Force -Path (Join-Path $wheelhouse 'wheelhouse.ok') | Out-Null }
+
+# FFmpeg 改由 runtime\ffmpeg 提供，清掉旧 runtime 和 wheelhouse 里的 imageio-ffmpeg，
+# 避免升级安装后仍被 Python 包、旧版本化 EXE 或离线轮子误用。
+if (Test-Path $sitePackages) {
+  Get-ChildItem -LiteralPath $sitePackages -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -eq 'imageio_ffmpeg' -or $_.Name -like 'imageio_ffmpeg-*.dist-info' } |
+    ForEach-Object {
+      Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop
+      Info "清理旧 imageio_ffmpeg：$($_.Name)"
+    }
+}
+Get-ChildItem -LiteralPath $wheelhouse -Filter 'imageio_ffmpeg-*.whl' -ErrorAction SilentlyContinue |
+  ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 
 # ---------------------------------------------------------------- 4.5 vendored wechatauto
 # wechatauto-replica 不从 PyPI 装：仓库里 vendor/wechatauto 是固定版本的原样源码
@@ -339,6 +397,12 @@ $manifest = [ordered]@{
   builtAt  = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
   node     = [ordered]@{ version = (& $nodeExe -v).Trim(); sha256 = (& $hash $nodeExe) }
   python   = [ordered]@{ version = $PythonVersion; tag = $pyTag; url = $PythonUrl; sha256 = (& $hash $pythonExe) }
+  ffmpeg   = [ordered]@{
+    version      = [string]$ffmpegLock.version
+    sourceSha256 = [string]$ffmpegLock.sha256
+    sha256       = $installedFfmpegHash
+    path         = 'runtime/ffmpeg/bin/ffmpeg.exe'
+  }
   packages = $packagesObj
   sizes    = [ordered]@{
     pythonMB     = [math]::Round($pyFiles.Sum / 1MB, 1)
@@ -349,7 +413,7 @@ $manifestPath = Join-Path $runtime 'manifest.json'
 [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
 
 # 排除构建时间，只有依赖、供应商源码或运行时二进制变化才需要重新下载完整包。
-$identity = "$stamp|$($manifest.node.sha256)|$($manifest.python.sha256)|$($manifest.packages | ConvertTo-Json -Compress -Depth 5)"
+$identity = "$stamp|$($manifest.node.sha256)|$($manifest.python.sha256)|$($manifest.ffmpeg.sha256)|$($manifest.packages | ConvertTo-Json -Compress -Depth 5)"
 $sha = [Security.Cryptography.SHA256]::Create()
 $id = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity))).Replace('-', '').ToLowerInvariant()
 [IO.File]::WriteAllText((Join-Path $runtime 'runtime-id.txt'), $id, [Text.Encoding]::ASCII)
@@ -358,6 +422,7 @@ $id = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($
 Write-Host "`n✓ runtime 就绪" -ForegroundColor Green
 Info "python : $(& $pythonExe -c 'import sys;print(sys.version.split()[0])')（$($manifest.sizes.pythonMB) MB）"
 Info "node   : $(& $nodeExe -v)"
+Info "ffmpeg : $($manifest.ffmpeg.version)（$installedFfmpegHash）"
 Info "包数量 : $($packagesObj.Count)"
 Info "manifest: runtime\manifest.json"
 Info "提醒：wheelhouse（$($manifest.sizes.wheelhouseMB) MB）只是构建缓存，打安装包时要排除。"

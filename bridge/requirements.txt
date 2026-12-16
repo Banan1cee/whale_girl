@@ -20,7 +20,6 @@ winrt-Windows.Media.Ocr==3.2.1
 winrt-Windows.Graphics.Imaging==3.2.1
 winrt-Windows.Storage==3.2.1
 typing-extensions==4.15.0
-imageio-ffmpeg==0.8.1
 zstandard==0.25.0
 opencv-python==5.0.0.93
 pyautogui==0.9.54

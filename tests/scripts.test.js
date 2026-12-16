@@ -213,7 +213,11 @@ test('发行包自带 ffmpeg（微信 4.x 图片是 wxHEVC，没它看不了图�
     // 源码树没有 runtime，跳过（发行包才带）
     return;
   }
-  assert.ok(fs.statSync(probe).size > 10 * 1024 * 1024, 'ffmpeg.exe 应该是完整二进制');
+  const exe = fs.readFileSync(probe);
+  assert.ok(exe.length > 0 && exe[0] === 0x4d && exe[1] === 0x5a, 'ffmpeg.exe 不是完整 PE 文件');
+  const pe = exe.readUInt32LE(0x3c);
+  assert.equal(exe.subarray(pe, pe + 4).toString('latin1'), 'PE\0\0', 'ffmpeg.exe 缺少 PE 头');
+  assert.equal(exe.readUInt16LE(pe + 4), 0x8664, 'ffmpeg.exe 必须是 Windows x64');
 });
 
 test('服务把实际端口写盘，桥接优先读（换端口不至于满屏积极拒绝）', () => {

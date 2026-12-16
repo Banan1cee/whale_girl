@@ -5,7 +5,8 @@
 ;   2. 仅 data\ 授予普通用户修改权限，程序文件保持管理员保护；
 ;   3. runtime\wheelhouse 只是构建缓存，不进包（省 117MB）；
 ;   4. 安装目录仅保留运行所需文件，包括内核与离线记忆转换工具；
-;   5. 运行环境全在包里：runtime\node.exe、runtime\python\（CPython 3.12 + 依赖）。
+;   5. 运行环境全在包里：runtime\node.exe、runtime\python\（CPython 3.12 + 依赖）、
+;      runtime\ffmpeg\bin\ffmpeg.exe（FFmpeg 9.1）。
 ;      语音适配器由包内 Python + WinRT 实现，不再安装 .NET 桌面运行时。
 ;      Flutter DLL 放在 EXE 同级，Flutter 资源放在 launcher_runtime\；
 ;      用户配置、主题和插件仍只在 data\。
@@ -169,6 +170,10 @@ Type: files; Name: "{app}\src\http\static.js"
 Type: files; Name: "{app}\src\adapters\bilibili.js"
 ; 虚拟声卡安装包从 runtime\vb-cable 挪到安装目录根部
 Type: filesandordirs; Name: "{app}\runtime\vb-cable"
+; FFmpeg 从 imageio-ffmpeg wheel 改为 runtime\ffmpeg\bin\ffmpeg.exe。
+; 先删已知目录，ssPostInstall 再按通配清掉其他历史版本的 dist-info。
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\imageio_ffmpeg"
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\imageio_ffmpeg-0.8.1.dist-info"
 ; 旧测试版把 Key 放在独立的第 3 步，新版在第 2 步显示 Key。
 Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"
 
@@ -216,7 +221,7 @@ Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\p
 ; runtime：内置 node.exe + CPython；wheelhouse 是构建缓存，旧的 dotnet/ 不进包
 ; （它也是 CPython 标准库 python312.zip 所在目录，所以绝不能整体排除 *.zip）
 ; 注意：pythonwin 目录里放着 win32ui.pyd / win32uiole.pyd，wechatauto 截图要用，绝不能整目录排除。
-; OpenCV 只用于静态图像匹配。媒体转换使用 imageio_ffmpeg 的独立程序，省去未使用的 VideoCapture 插件。
+; OpenCV 只用于静态图像匹配。媒体转换使用随包 runtime\ffmpeg\bin\ffmpeg.exe，省去未使用的 VideoCapture 插件。
 #ifndef Slim
 Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs; \
     Excludes: "python\Lib\site-packages\PyWin32.chm,python\Lib\site-packages\cv2\opencv_videoio_ffmpeg500_64.dll,*.pdb,*.pyc,wheelhouse\*,.temp\*,.uv-cache\*,.built,__pycache__\*,vb-cable\*,dotnet\*"
@@ -398,10 +403,12 @@ begin
   try
     Result := FileExists(Dir + 'python\Lib\site-packages\wechatauto\__init__.py') and
       FileExists(Dir + 'manifest.json') and
+      FileExists(Dir + 'ffmpeg\bin\ffmpeg.exe') and
       (CompareText(GetSHA256OfFile(Dir + 'runtime-id.txt'), '{#GetSHA256OfFile("..\runtime\runtime-id.txt")}') = 0) and
       (CompareText(GetSHA256OfFile(Dir + 'node.exe'), '{#GetSHA256OfFile("..\runtime\node.exe")}') = 0) and
       (CompareText(GetSHA256OfFile(Dir + 'python\python.exe'), '{#GetSHA256OfFile("..\runtime\python\python.exe")}') = 0) and
-      (CompareText(GetSHA256OfFile(Dir + 'python\python312.zip'), '{#GetSHA256OfFile("..\runtime\python\python312.zip")}') = 0);
+      (CompareText(GetSHA256OfFile(Dir + 'python\python312.zip'), '{#GetSHA256OfFile("..\runtime\python\python312.zip")}') = 0) and
+      (CompareText(GetSHA256OfFile(Dir + 'ffmpeg\bin\ffmpeg.exe'), '{#GetSHA256OfFile("..\runtime\ffmpeg\bin\ffmpeg.exe")}') = 0);
   except
     Result := False;
   end;
@@ -442,6 +449,22 @@ begin
               '请手动退出鲸鲸（任务管理器结束 WhaleLauncher.exe）后重试。';
 end;
 
+procedure RemoveLegacyImageioFFmpeg();
+var
+  SitePackages: String;
+  FindRec: TFindRec;
+begin
+  SitePackages := ExpandConstant('{app}\runtime\python\Lib\site-packages\');
+  DelTree(SitePackages + 'imageio_ffmpeg', True, True, True);
+  if FindFirst(SitePackages + 'imageio_ffmpeg-*.dist-info', FindRec) then
+  begin
+    repeat
+      DelTree(SitePackages + FindRec.Name, True, True, True);
+    until not FindNext(FindRec);
+    FindClose(FindRec);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   Log('CurStepChanged 触发，CurStep=' + IntToStr(Ord(CurStep)));
@@ -462,6 +485,7 @@ begin
     DelTree(ExpandConstant('{app}\runtime\dotnet'), True, True, True);
 
     { 安装标记：启动器只读它来区分“安装目录”和源码 checkout，不据此判断版本。 }
+    RemoveLegacyImageioFFmpeg();
     if not SaveStringToFile(ExpandConstant('{app}\.whale-installed.json'),
       '{"schemaVersion":1,"installer":"whale-girl"}', False) then
       Log('写入 .whale-installed.json 失败');
