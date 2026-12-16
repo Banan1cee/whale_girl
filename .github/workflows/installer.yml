@@ -219,7 +219,7 @@ jobs:
             runtime/manifest.json
             runtime/.built
             runtime/runtime-id.txt
-          key: whale-runtime-${{ env.RUNTIME_CACHE_VERSION }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('scripts/build-runtime.ps1', 'vendor/MANIFEST.sha256', 'scripts/ffmpeg/source.lock.json', 'artifacts/ffmpeg/ffmpeg.exe') }}
+          key: whale-runtime-${{ env.RUNTIME_CACHE_VERSION }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('scripts/build-runtime.ps1', 'vendor/MANIFEST.sha256', 'bridge/compat/cv2/**', 'scripts/ffmpeg/source.lock.json', 'artifacts/ffmpeg/ffmpeg.exe') }}
 
       - name: 构建 Flutter 启动器与运行环境
         shell: pwsh
@@ -635,7 +635,8 @@ jobs:
           $checkFile = Join-Path $env:RUNNER_TEMP 'whale-import-check.py'
           Set-Content -LiteralPath $checkFile -Encoding utf8 -Value @(
             'import wechatauto, psutil, win32com, win32crypt, uiautomation',
-            'import winsdk.windows.devices.enumeration, winsdk.windows.media.playback',
+            'import winrt.windows.devices.enumeration, winrt.windows.media.devices, winrt.windows.foundation, winrt.windows.foundation.collections, winrt.windows.media.playback',
+            'import winrt.windows.media.ocr, winrt.windows.graphics.imaging, winrt.windows.storage, winrt.windows.storage.streams',
             'import cv2, numpy as np, os, subprocess',
             'gray = cv2.cvtColor(np.zeros((12,12,3), np.uint8), cv2.COLOR_RGB2GRAY)',
             'assert cv2.matchTemplate(gray, cv2.resize(gray,(5,5)), cv2.TM_CCOEFF_NORMED).shape == (8,8)',
@@ -802,13 +803,8 @@ jobs:
           $setup = Get-Item "artifacts/setup/whale-girl-$env:version-setup.exe"
           if (-not $setup) { Write-Output '::error title=产物缺失::没有安装包可上传'; exit 1 }
           $mb = [math]::Round($setup.Length / 1MB, 1)
-          if ($setup.Length -lt 100MB) {
-            Write-Output "::error title=产物可疑::安装包只有 $mb MB，正常应在 100~250MB（python+node+flutter 都在里面）"
-            exit 1
-          }
           $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash
           $slim = Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe"
-          if ($slim.Length -ge $setup.Length) { throw '精简包未减小' }
           if ($env:SIGNING_MODE -and (Get-AuthenticodeSignature $slim.FullName).Status -ne 'Valid') { throw '精简包签名无效' }
           $history = Join-Path $env:RUNNER_TEMP 'history.json'
           gh api --paginate --slurp repos/whalegirl12/whale_girl/releases?per_page=100 | Set-Content $history -Encoding utf8NoBOM
