@@ -23,6 +23,8 @@ COSY_MODEL = "FunAudioLLM/CosyVoice2-0.5B"
 MOSS_MODEL = "fnlp/MOSS-TTSD-v0.5"
 DEEPSEEK_MODEL = "deepseek-tts"
 DEEPSEEK_DEFAULT_VOICE = "stella"
+VOLCENGINE_BASE = "https://openspeech.bytedance.com/api/v3/tts/unidirectional"
+VOLCENGINE_STANDARD_VOICE = "zh_female_vv_uranus_bigtts"
 
 PROVIDERS = {
     "breezeblue": {
@@ -53,6 +55,13 @@ PROVIDERS = {
         "model": DEEPSEEK_MODEL,
         "voice": DEEPSEEK_DEFAULT_VOICE,
     },
+    "volcengine": {
+        "name": "火山引擎·豆包语音",
+        "base": VOLCENGINE_BASE,
+        "key_url": "https://console.volcengine.com/speech/app",
+        "model": "standard",
+        "voice": VOLCENGINE_STANDARD_VOICE,
+    },
 }
 
 DEFAULT_SETTINGS = {
@@ -64,6 +73,9 @@ DEFAULT_SETTINGS = {
     "Address": BREEZE_BASE,
     "Model": BREEZE_DEFAULT_MODEL,
     "Voice": BREEZE_DEFAULT_VOICE,
+    "StandardVoice": VOLCENGINE_STANDARD_VOICE,
+    "CloneVoice": "",
+    "Speed": 1.0,
     "Profiles": {},
     "Device": "",
     "Instructions": "",
@@ -149,16 +161,29 @@ def normalize_settings(raw: Any) -> dict[str, Any]:
         value["SynthTimeoutSec"] = 85
     profiles = value.get("Profiles")
     value["Profiles"] = profiles if isinstance(profiles, dict) else {}
-    for key in ("Provider", "Address", "Model", "Voice", "Device", "Instructions", "RecordingHotkey"):
+    for key in ("Provider", "Address", "Model", "Voice", "Device", "Instructions", "RecordingHotkey", "StandardVoice", "CloneVoice"):
         value[key] = str(value.get(key) or "")
+    try:
+        value["Speed"] = float(value.get("Speed", 1.0))
+    except (TypeError, ValueError):
+        value["Speed"] = 1.0
     provider_id = value["Provider"] or "breezeblue"
     provider(provider_id)
     value["Provider"] = provider_id
+    if provider_id == "volcengine":
+        if value["Model"] not in ("standard", "clone"):
+            value["Model"] = "standard"
+        # 老版界面只保存 Voice。把它迁到对应模式字段，避免升级后自定义音色丢失。
+        if value["Model"] == "clone" and "CloneVoice" not in source:
+            value["CloneVoice"] = value["Voice"]
+        if value["Model"] == "standard" and "StandardVoice" not in source and value["Voice"]:
+            value["StandardVoice"] = value["Voice"]
+        value["Voice"] = value["CloneVoice"] if value["Model"] == "clone" else value["StandardVoice"]
     if not value["Address"]:
         value["Address"] = PROVIDERS[provider_id]["base"]
     if not value["Model"]:
         value["Model"] = PROVIDERS[provider_id]["model"]
-    if not value["Voice"]:
+    if not value["Voice"] and not (provider_id == "volcengine" and value["Model"] == "clone"):
         value["Voice"] = PROVIDERS[provider_id]["voice"]
     if not value["RecordingHotkey"]:
         value["RecordingHotkey"] = "Ctrl+Alt"
@@ -196,12 +221,16 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
     probability = value["Probability"]
     if not math.isfinite(probability) or probability < 0 or probability > 100:
         raise ValueError("概率必须为 0～100")
+    if not math.isfinite(value["Speed"]) or value["Speed"] < 0.5 or value["Speed"] > 2.0:
+        raise ValueError("语速必须为 0.5～2.0 倍")
     timeout = value["SynthTimeoutSec"]
     if not math.isfinite(timeout) or timeout < 5 or timeout > 90:
         raise ValueError("合成超时必须为 5～90 秒")
     value["RecordingHotkey"] = shortcut_label(value["RecordingHotkey"])
     item = provider(value["Provider"])
     value["Address"] = item["base"]
+    if value["Provider"] == "volcengine" and value["Model"] == "clone" and not value["Voice"].strip():
+        raise ValueError("请填写已训练的复刻音色 ID")
     if value["Enabled"]:
         if not value["Model"] or not value["Voice"] or not value["Device"]:
             raise ValueError("请选择模型、音色和虚拟声卡")
@@ -215,6 +244,9 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
         "Model": value["Model"],
         "Voice": value["Voice"],
         "Instructions": value["Instructions"],
+        "StandardVoice": value["StandardVoice"],
+        "CloneVoice": value["CloneVoice"],
+        "Speed": value["Speed"],
         "ModelVoices": previous.get("ModelVoices", {}) if isinstance(previous, dict) else {},
     }
     path = Path(root) / "data" / "voice-send.json"
@@ -319,6 +351,8 @@ def _headers(provider_id: str, key: str) -> dict[str, str]:
         raise ValueError("请填写 " + PROVIDERS[provider_id]["name"] + " Key")
     if provider_id == "breezeblue":
         return {"xi-api-key": str(key).strip(), "Content-Type": "application/json"}
+    if provider_id == "volcengine":
+        return {"X-Api-Key": str(key).strip(), "Content-Type": "application/json"}
     return {"Authorization": "Bearer " + str(key).strip(), "Content-Type": "application/json"}
 
 
@@ -400,6 +434,22 @@ def validate_wave(path: str | os.PathLike[str]) -> float:
     return seconds
 
 
+def _volc_error(code, mode, message=""):
+    # 仅用服务端信息分类，不把可能包含正文和凭据的原始响应传给界面。
+    detail = str(message).lower()
+    if code in (401, 403) or "auth" in detail:
+        hint = "API Key 无效或服务未开通"
+    elif code == 402 or any(word in detail for word in ("quota", "balance", "insufficient", "欠费", "额度")):
+        hint = "火山引擎额度不足，请检查账户"
+    elif code == 429:
+        hint = "请求过于频繁，请稍后重试"
+    elif mode == "clone":
+        hint = "请检查复刻音色 ID 和资源授权"
+    else:
+        hint = "请检查音色版本与合成模式"
+    return RuntimeError(f"火山引擎合成失败（{code}）：{hint}")
+
+
 def synthesize(
     settings: dict[str, Any],
     key: str,
@@ -446,6 +496,28 @@ def synthesize(
                 timeout=timeout,
                 stream=True,
             )
+        elif provider_id == "volcengine":
+            mode = model if model in ("standard", "clone") else "standard"
+            resource = "seed-icl-2.0" if mode == "clone" else "seed-tts-2.0"
+            if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}", voice or ""):
+                raise ValueError("请填写有效的火山引擎音色 ID")
+            speed = float(settings.get("Speed", 1.0))
+            if not math.isfinite(speed) or speed < 0.5 or speed > 2.0:
+                raise ValueError("语速必须为 0.5～2.0 倍")
+            req_params: dict[str, Any] = {
+                "text": text,
+                "speaker": voice,
+                "audio_params": {"format": "pcm", "sample_rate": 24000, "speech_rate": round((speed - 1.0) * 100)},
+            }
+            if mode == "clone":
+                req_params["model"] = "seed-tts-2.0-standard"
+            response = session.post(
+                VOLCENGINE_BASE,
+                headers={**headers, "X-Api-Resource-Id": resource, "X-Api-Request-Id": str(uuid.uuid4())},
+                json={"req_params": req_params},
+                timeout=timeout,
+                stream=True,
+            )
         elif provider_id == "minimax":
             response = session.post(
                 item["base"] + "/t2a_v2",
@@ -486,6 +558,8 @@ def synthesize(
         headers_ms = int((time.monotonic() - started) * 1000)
         status = response.status_code
         if not 200 <= status < 300 or status == 202:
+            if provider_id == "volcengine":
+                raise _volc_error(status, model)
             raise RuntimeError(
                 f"{item['name']} HTTP {status}：请检查 Key、余额、模型和音色"
             )
@@ -502,6 +576,44 @@ def synthesize(
             audio = bytes.fromhex((payload.get("data") or {}).get("audio") or "")
         if provider_id in ("siliconflow", "deepseek"):
             audio = finalize_wave(audio)
+        if provider_id == "volcengine":
+            import base64
+            chunks: list[bytes] = []
+            try:
+                decoder = json.JSONDecoder()
+                payload = audio.decode("utf-8")
+                cursor = 0
+                while cursor < len(payload):
+                    if payload[cursor].isspace():
+                        cursor += 1
+                        continue
+                    event, cursor = decoder.raw_decode(payload, cursor)
+                    if not isinstance(event, dict):
+                        raise ValueError()
+                    code = int(event.get("code", -1))
+                    if code == 20000000:
+                        break
+                    if code != 0:
+                        raise _volc_error(code, mode, event.get("message"))
+                    if event.get("data"):
+                        chunks.append(base64.b64decode(event["data"], validate=True))
+                else:
+                    raise ValueError("缺少合成完成事件")
+            except RuntimeError:
+                raise
+            except (TypeError, ValueError) as exc:
+                raise ValueError("火山引擎返回了无法识别的音频数据") from exc
+            pcm = b"".join(chunks)
+            if not pcm or len(pcm) % 2:
+                raise ValueError("火山引擎返回了不完整的 PCM 音频")
+            import io
+            output = io.BytesIO()
+            with wave.open(output, "wb") as writer:
+                writer.setnchannels(1)
+                writer.setsampwidth(2)
+                writer.setframerate(24000)
+                writer.writeframes(pcm)
+            audio = output.getvalue()
         if not audio:
             raise ValueError("语音接口未返回音频")
         Path(file).write_bytes(audio)
@@ -557,6 +669,23 @@ def provider_choices(
             if voices
             else [{"Id": DEEPSEEK_MODEL, "Name": "DeepSeek 语音合成（按字符计费）"}]
         )
+    elif provider_id == "volcengine":
+        if voices:
+            selected = selected or (VOLCENGINE_STANDARD_VOICE if model != "clone" else "")
+            presets = ([
+                {"Id": VOLCENGINE_STANDARD_VOICE, "Name": "Vivi 2.0"},
+                {"Id": "zh_female_tuanzi_uranus_bigtts", "Name": "团子 2.0"},
+                {"Id": "zh_female_linjianvhai_uranus_bigtts", "Name": "邻家女孩 2.0"},
+                {"Id": "zh_female_qingxinnvsheng_uranus_bigtts", "Name": "清新女声 2.0"},
+                {"Id": "zh_male_shenyeboke_uranus_bigtts", "Name": "深夜播客 2.0"},
+            ]
+                       if model != "clone" else [])
+        else:
+            selected = selected or "standard"
+            presets = [
+                {"Id": "standard", "Name": "豆包语音合成 2.0"},
+                {"Id": "clone", "Name": "豆包声音复刻 2.0"},
+            ]
     else:
         selected = selected or (item["voice"] if voices else item["model"])
         model = model or item["model"]
@@ -582,15 +711,18 @@ def provider_choices(
             continue
         seen.add(choice_id)
         result.append({"Id": choice_id, "Name": str(choice.get("Name") or choice_id)})
-    if selected not in seen:
+    if selected and selected not in seen:
         result.append({"Id": selected, "Name": "已保存的自定义" + ("音色" if voices else "模型")})
     return result
 
 
 def catalog(provider_id: str, key: str, voices: bool, search: str = "", model: str = "") -> list[dict[str, str]]:
     provider(provider_id)
-    if provider_id == "deepseek":
-        return provider_choices(provider_id, [], "", voices)
+    if provider_id in ("deepseek", "volcengine"):
+        options = provider_choices(provider_id, [], "", voices, model)
+        if provider_id == "volcengine" and voices and search.strip():
+            return [v for v in options if search.strip().casefold() in (v["Id"] + v["Name"]).casefold()]
+        return options
     headers = _headers(provider_id, key)
     with _session() as session:
         if provider_id == "breezeblue":
@@ -659,6 +791,8 @@ def check_key(provider_id: str, key: str) -> tuple[bool, str]:
     provider(provider_id)
     if not str(key or "").strip():
         return False, "请先填写 " + PROVIDERS[provider_id]["name"] + " Key"
+    if provider_id == "volcengine":
+        return False, "火山引擎没有独立的鉴权探测接口，请通过试听验证 Key、资源权限和音色"
     try:
         if provider_id == "deepseek":
             response = _session().get(
