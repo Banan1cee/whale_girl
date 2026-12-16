@@ -44,14 +44,19 @@ function isDataLockError(err) {
 /* 主处理函数                                                          */
 /* ------------------------------------------------------------------ */
 
-function createHandler(runtime) {
+function createHandler(runtime, router = createRouter(runtime)) {
   const { logger } = runtime;
-  const router = createRouter(runtime);
   return function handler(req, res) {
-    return Promise.resolve(router.handle(req, res)).catch((err) => {
+    const handleError = (err) => {
       logger.error('未捕获错误：' + (err && err.stack ? err.stack : err));
       try { json(res, 500, { ok: false, error: 'internal error' }); } catch { /* ignore */ }
-    });
+    };
+    try {
+      return Promise.resolve(router.handle(req, res)).catch(handleError);
+    } catch (err) {
+      handleError(err);
+      return Promise.resolve();
+    }
   };
 }
 
@@ -106,10 +111,7 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
       res.setHeader('Connection', 'close');
       if (!localIpc.authorize(req, session)) return json(res, 403, { ok: false, error: '本地会话无效' });
     }
-    Promise.resolve(handler(req, res)).catch((err) => {
-      logger.error('未捕获错误：' + (err && err.stack ? err.stack : err));
-      try { json(res, 500, { ok: false, error: 'internal error' }); } catch { /* ignore */ }
-    });
+    handler(req, res);
   });
   server.keepAliveTimeout = 5000;
 
