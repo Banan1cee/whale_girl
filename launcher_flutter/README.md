@@ -16,7 +16,7 @@ Flutter 资源放在 `launcher_runtime/`，用户数据仍只在 `data/`。语�
 - 设置页、插件市场页、诊断页的基础结构
 - 现有 `data/launcher-ui.json` 和 `/api/*` 配置读取
 - Windows / Linux 内核与桥接进程入口，macOS 明确显示桥接不可用
-- 设置字段直接读取 WPF 导出的 `windows-settings.json`，覆盖 11 个分组、76 个字段
+- 设置字段由 Flutter 的 `assets/config/windows-settings.json` 定义。改动字段时同步核对内核的默认值、读取路径和保存接口，并运行 `node tests/flutter-settings-contract.test.js`（仓库根目录）和 Flutter 设置回归。
 - [表情资源包](../docs/表情包制作与分享.md)支持单图标注、按含义选图、整类或多选制包、本地 ZIP 导入及市场安装。进入表情包市场时读取独立的 `index-stickers.json`。
 - 插件市场读取真实 `index-v5.json`，支持镜像下载、大小和 SHA-256 校验
 - 普通插件 ZIP 只允许 `plugin.json` 与该等级入口；1 级可执行主题可带已声明的 `ui/` 与 `background/` 资源

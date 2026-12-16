@@ -12,8 +12,10 @@ import '../data/config/launcher_ui_config.dart';
 import '../data/plugins/plugin_market_service.dart';
 import '../data/theme/launcher_executable_theme.dart';
 import '../data/theme/launcher_theme_package.dart';
+import '../platform/desktop_endpoint.dart';
 import '../platform/launcher_platform.dart';
 import '../platform/phone_control.dart';
+import '../platform/phone_kernel_request.dart';
 
 part 'phone_features.dart';
 
@@ -34,7 +36,14 @@ enum LauncherPage {
   final String group;
 }
 
+enum _KernelWaitOutcome { ready, exited, external, timedOut }
+
 class LauncherAppController extends ChangeNotifier {
+  static const Duration _kernelReadyTimeout = Duration(seconds: 30);
+  static const Duration _kernelReadyPollInterval = Duration(milliseconds: 250);
+  static const Duration _kernelShutdownTimeout = Duration(seconds: 5);
+  static const Duration _kernelShutdownGrace = Duration(seconds: 1);
+
   LauncherAppController({
     required this.platform,
     LauncherApi? api,
@@ -44,7 +53,9 @@ class LauncherAppController extends ChangeNotifier {
   })  : api = api ??
             LauncherApi(
               baseUrl: platform.kernelBaseUrl,
-              portResolver: platform.isWindows ? platform.kernelPort : null,
+              windowsDataDirectory:
+                  platform.isWindows ? platform.dataDirectory : null,
+              localIpcResolver: platform.ipcResolver,
               localRead: (path) => platform.localConfiguration(path),
               localWrite: (path, body) =>
                   platform.localConfiguration(path, body),
@@ -68,6 +79,7 @@ class LauncherAppController extends ChangeNotifier {
   LauncherPage page = LauncherPage.status;
   bool compactSidebar = false;
   Future<void>? _initialStatus;
+  Future<void>? _refreshing;
   bool _disposed = false;
   bool loadingStatus = false;
   bool shuttingDown = false;
@@ -214,6 +226,9 @@ class LauncherAppController extends ChangeNotifier {
 
   Future<Map<String, dynamic>> handlePhoneAction(
       String action, Map<String, dynamic> payload) async {
+    if (action == 'kernel-request') {
+      return handlePhoneKernelRequest(api, payload);
+    }
     final host = platform.hostControl;
     if (action.startsWith('host-')) {
       if (action == 'host-state') {
@@ -363,16 +378,25 @@ class LauncherAppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refreshStatus() async {
-    if (loadingStatus) return;
+  Future<void> refreshStatus() {
+    final active = _refreshing;
+    if (active != null) return active;
+    final future = _refreshStatusNow();
+    _refreshing = future;
+    return future.whenComplete(() {
+      if (identical(_refreshing, future)) _refreshing = null;
+    });
+  }
+
+  Future<void> _refreshStatusNow() async {
     loadingStatus = true;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
     try {
       final next = await api.status();
-      final ownedNode = kernelOwned;
+      final ownedNode = _statusMatchesOwnedKernel(next);
       final ownedBridge = bridgeOwned;
       snapshot = LauncherRuntimeSnapshot(
-        nodeUp: next.nodeUp || ownedNode,
+        nodeUp: next.nodeUp,
         nodeReady: next.nodeReady,
         externalNode: next.nodeUp && !ownedNode,
         ownedNode: ownedNode,
@@ -382,6 +406,7 @@ class LauncherAppController extends ChangeNotifier {
         verifiedWechatAccount: next.verifiedWechatAccount,
         wechatAccountIssue: next.wechatAccountIssue,
         port: next.port,
+        kernelPid: next.kernelPid,
         uptimeSeconds: next.uptimeSeconds,
         provider: next.provider,
         model: next.model,
@@ -401,6 +426,36 @@ class LauncherAppController extends ChangeNotifier {
     }
   }
 
+  bool _statusMatchesOwnedKernel(LauncherRuntimeSnapshot next) {
+    final kernel = _kernel;
+    if (kernel == null || kernel.exitCode != null || !next.nodeUp) return false;
+    final process = kernel.process;
+    if (process == null) return false;
+    if (next.kernelPid > 0) return next.kernelPid == process.pid;
+    // 旧版状态没有 PID，保留对仍存活的启动器子进程的兼容。
+    return true;
+  }
+
+  void _adoptDesktopIpc(DesktopEndpoint? endpoint) {
+    if (endpoint == null) {
+      if (api.usesDesktopIpc) api.clearDesktopIpc();
+      return;
+    }
+    api.useDesktopIpc(
+      path: endpoint.path,
+      key: endpoint.key,
+      pid: endpoint.pid,
+    );
+  }
+
+  Future<void> _releaseDesktopIpc(LauncherProcessInfo? child) async {
+    if (child != null && _kernel != null && !identical(_kernel, child)) return;
+    _adoptDesktopIpc(null);
+    final endpoint = child?.desktopEndpoint ?? platform.desktopEndpoint;
+    await platform.clearDesktopEndpoint(endpoint);
+  }
+
+  LauncherProcessInfo? _bridgeKernel;
   Timer? _recoverTimer;
   int _bridgeGeneration = 0;
   int _consecutiveRetries = 0;
@@ -415,13 +470,135 @@ class LauncherAppController extends ChangeNotifier {
     _recoveries.clear();
   }
 
+  Future<_KernelWaitOutcome> _waitForKernelReady({
+    required bool requireOwned,
+  }) {
+    final completer = Completer<_KernelWaitOutcome>();
+    var stopped = false;
+    late final Timer timeoutTimer;
+
+    void finish(_KernelWaitOutcome outcome) {
+      if (completer.isCompleted) return;
+      stopped = true;
+      timeoutTimer.cancel();
+      completer.complete(outcome);
+    }
+
+    timeoutTimer = Timer(_kernelReadyTimeout, () {
+      finish(_KernelWaitOutcome.timedOut);
+    });
+
+    unawaited(() async {
+      try {
+        while (!stopped) {
+          await refreshStatus();
+          if (stopped) return;
+          if (requireOwned) {
+            if (snapshot.nodeReady && snapshot.ownedNode) {
+              finish(_KernelWaitOutcome.ready);
+              return;
+            }
+            if (!kernelOwned) {
+              await refreshStatus();
+              if (stopped) return;
+              finish(snapshot.nodeReady && snapshot.externalNode
+                  ? _KernelWaitOutcome.external
+                  : _KernelWaitOutcome.exited);
+              return;
+            }
+            if (snapshot.externalNode) {
+              finish(_KernelWaitOutcome.external);
+              return;
+            }
+          } else if (snapshot.nodeReady) {
+            finish(_KernelWaitOutcome.ready);
+            return;
+          }
+          if (_exiting || _disposed) {
+            finish(_KernelWaitOutcome.exited);
+            return;
+          }
+          await _waitForNextKernelPoll(requireOwned ? _kernel?.process : null);
+        }
+      } catch (error, stackTrace) {
+        if (completer.isCompleted) return;
+        stopped = true;
+        timeoutTimer.cancel();
+        completer.completeError(error, stackTrace);
+      }
+    }());
+
+    return completer.future;
+  }
+
+  Future<void> _waitForNextKernelPoll(Process? process) {
+    final done = Completer<void>();
+    final timer = Timer(_kernelReadyPollInterval, () {
+      if (!done.isCompleted) done.complete();
+    });
+    if (process != null) {
+      unawaited(process.exitCode.then((_) {
+        timer.cancel();
+        if (!done.isCompleted) done.complete();
+      }));
+    }
+    return done.future;
+  }
+
+  void _watchKernelExit(LauncherProcessInfo child) {
+    final process = child.process;
+    if (process == null) return;
+    unawaited(process.exitCode.then((code) async {
+      if (_disposed ||
+          child.stopping ||
+          _exiting ||
+          !identical(_kernel, child)) {
+        return;
+      }
+      await _releaseDesktopIpc(child);
+      // 桥接启动后会保留原内核地址。旧内核退出时不能继续向这个端口发消息。
+      if (identical(_bridgeKernel, child)) {
+        _cancelRecovery();
+        final bridge = _bridge;
+        _bridge = null;
+        _bridgeKernel = null;
+        await _stopProcess(bridge);
+        if (_disposed || _exiting || !identical(_kernel, child)) return;
+      }
+      if (starting) {
+        statusText = '内核已退出（退出码 $code）';
+        if (!_disposed) notifyListeners();
+        return;
+      }
+      await refreshStatus();
+      if (_disposed || _exiting || !identical(_kernel, child)) return;
+      statusText = snapshot.nodeReady && snapshot.externalNode
+          ? '自管内核已退出，连接到外部内核'
+          : '内核已退出（退出码 $code）';
+      if (!_disposed) notifyListeners();
+    }));
+  }
+
   Future<void> _launchBridge() async {
+    if (!snapshot.nodeReady) {
+      statusText = '内核尚未就绪，桥接未启动';
+      if (!_disposed) notifyListeners();
+      return;
+    }
     final generation = _bridgeGeneration;
+    final kernel = snapshot.ownedNode ? _kernel : null;
+    if (_disposed || _exiting || shuttingDown || kernel?.exitCode != null) {
+      return;
+    }
     final child = await platform.startBridge();
-    if (_disposed || _exiting || generation != _bridgeGeneration) {
+    if (_disposed ||
+        _exiting ||
+        generation != _bridgeGeneration ||
+        kernel?.exitCode != null) {
       await _stopProcess(child);
       return;
     }
+    _bridgeKernel = kernel;
     _bridge = child;
     final process = child.process;
     if (process == null) return;
@@ -459,10 +636,23 @@ class LauncherAppController extends ChangeNotifier {
     }
     starting = true;
     try {
-      if (File(p.join(platform.dataDirectory, 'PAUSED')).existsSync() ||
-          !(snapshot.ownedNode ? kernelOwned : snapshot.nodeUp)) {
+      if (File(p.join(platform.dataDirectory, 'PAUSED')).existsSync()) {
         statusText = '桥接已退出，内核未运行或已暂停';
         return;
+      }
+      await refreshStatus();
+      if (!snapshot.nodeReady) {
+        if (!kernelOwned && !snapshot.nodeUp) {
+          statusText = '桥接已退出，内核未运行或已暂停';
+          return;
+        }
+        statusText = '内核尚未就绪，等待后再重连桥接…';
+        notifyListeners();
+        final outcome = await _waitForKernelReady(requireOwned: kernelOwned);
+        if (outcome != _KernelWaitOutcome.ready) {
+          statusText = '桥接已退出，内核尚未就绪';
+          return;
+        }
       }
       final now = DateTime.now();
       _recoveries.removeWhere((time) => now.difference(time).inMinutes >= 10);
@@ -515,27 +705,6 @@ class LauncherAppController extends ChangeNotifier {
   bool _startCancelled(int generation) =>
       _disposed || _exiting || generation != _bridgeGeneration;
 
-  Future<bool> _waitForKernel(LauncherProcessInfo child, int generation) async {
-    // 进程创建成功时 HTTP 服务可能尚未监听，桥接只能连接到已就绪的内核。
-    final timer = Stopwatch()..start();
-    while (!_startCancelled(generation) && identical(child, _kernel)) {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      if (_startCancelled(generation)) return false;
-      await refreshStatus();
-      if (_startCancelled(generation)) return false;
-      if (child.exitCode != null) {
-        statusText = '内核启动失败（退出码 ${child.exitCode}），请查看诊断。';
-        return false;
-      }
-      if (snapshot.nodeReady && snapshot.ownedNode) return true;
-      if (timer.elapsed >= const Duration(seconds: 30)) {
-        statusText = '内核 30 秒内未就绪，未启动桥接。请查看诊断。';
-        return false;
-      }
-    }
-    return false;
-  }
-
   Future<void> startAll() async {
     if (isBusy || _disposed || _exiting) return;
     final generation = _bridgeGeneration;
@@ -554,7 +723,33 @@ class LauncherAppController extends ChangeNotifier {
             : 'Linux runtime 已启动，等待内核或微信就绪';
         return;
       }
-      if (!snapshot.nodeUp && !kernelOwned) {
+
+      if (_kernel != null && !kernelOwned) {
+        final exited = _kernel;
+        _kernel = null;
+        await _releaseDesktopIpc(exited);
+      }
+      if (_kernel == null) _adoptDesktopIpc(null);
+      await refreshStatus();
+      if (_startCancelled(generation)) return;
+
+      _KernelWaitOutcome? outcome;
+      var spawned = false;
+      if (snapshot.nodeReady) {
+        if (snapshot.externalNode) {
+          statusText = '检测到外部内核，将直接连接，不接管进程';
+        } else {
+          statusText = '内核已就绪';
+        }
+      } else if (kernelOwned) {
+        statusText = '正在等待内核就绪…';
+        notifyListeners();
+        outcome = await _waitForKernelReady(requireOwned: true);
+      } else if (snapshot.nodeUp) {
+        statusText = '检测到外部内核，正在等待就绪…';
+        notifyListeners();
+        outcome = await _waitForKernelReady(requireOwned: false);
+      } else {
         if (platform.isWindows) {
           await _prepareMemory(generation);
           if (_startCancelled(generation)) return;
@@ -563,37 +758,82 @@ class LauncherAppController extends ChangeNotifier {
         notifyListeners();
         final child = await platform.startKernel();
         if (_startCancelled(generation)) {
-          await _stopProcess(child);
+          await _shutdownKernel(child);
           return;
         }
+        spawned = true;
         _kernel = child;
-        if (!await _waitForKernel(child, generation)) return;
-      } else if (snapshot.externalNode) {
-        statusText = '检测到外部内核，将直接连接，不接管进程';
+        _adoptDesktopIpc(child.desktopEndpoint ?? platform.desktopEndpoint);
+        _watchKernelExit(child);
+        outcome = await _waitForKernelReady(requireOwned: true);
       }
-      await refreshStatus();
-      if (_startCancelled(generation)) return;
-      if (!snapshot.nodeReady) {
-        statusText = '内核尚未就绪，未启动桥接。请查看诊断。';
+
+      if (outcome == _KernelWaitOutcome.timedOut) {
+        if (spawned && kernelOwned) {
+          final child = _kernel;
+          _kernel = null;
+          await _shutdownKernel(child);
+          statusText = '内核启动超时，已停止本次启动的进程';
+        } else {
+          statusText = '等待内核就绪超时';
+        }
         return;
       }
-      if (platform.bridgeSupported && !snapshot.bridgeOnline && !bridgeOwned) {
+      if (outcome == _KernelWaitOutcome.exited) {
+        final exited = _kernel;
+        if (exited != null && !kernelOwned) {
+          _kernel = null;
+          await _releaseDesktopIpc(exited);
+        }
+        final code = exited?.exitCode ?? _kernel?.exitCode;
+        statusText = code == null ? '内核启动失败：进程提前退出' : '内核启动失败：进程已退出（退出码 $code）';
+        return;
+      }
+      if (outcome == _KernelWaitOutcome.external) {
+        if (_kernel != null && !kernelOwned) {
+          final exited = _kernel;
+          _kernel = null;
+          await _releaseDesktopIpc(exited);
+        } else if (_kernel == null) {
+          _adoptDesktopIpc(null);
+        }
+        await refreshStatus();
+        if (!snapshot.externalNode) {
+          statusText = '内核启动失败：未确认内核归属';
+          return;
+        }
+        statusText =
+            snapshot.nodeReady ? '检测到外部内核，将直接连接，不接管进程' : '检测到其他内核进程，启动器未接管';
+        if (!snapshot.nodeReady) return;
+      } else if (outcome == _KernelWaitOutcome.ready) {
+        statusText = snapshot.externalNode ? '检测到外部内核，将直接连接，不接管进程' : '内核已就绪';
+      }
+
+      if (snapshot.nodeReady &&
+          platform.bridgeSupported &&
+          !snapshot.bridgeOnline &&
+          !bridgeOwned) {
         try {
           _cancelRecovery();
           await _launchBridge();
-          if (bridgeOwned) statusText = '内核已启动，桥接正在连接微信…';
+          if (bridgeOwned) {
+            statusText =
+                snapshot.externalNode ? '检测到外部内核，桥接正在连接微信…' : '内核已启动，桥接正在连接微信…';
+          }
         } catch (error) {
           statusText = '内核已启动；桥接未启动：$error';
         }
       } else if (!platform.bridgeSupported) {
-        statusText = '内核已启动；macOS 微信桥接当前不可用';
+        statusText = snapshot.externalNode
+            ? '检测到外部内核；macOS 微信桥接当前不可用'
+            : '内核已启动；macOS 微信桥接当前不可用';
       }
       await refreshStatus();
     } catch (error) {
       if (!_startCancelled(generation)) statusText = '启动失败：$error';
     } finally {
       starting = false;
-      if (!_disposed && !_exiting) notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -601,6 +841,7 @@ class LauncherAppController extends ChangeNotifier {
     if (shuttingDown) return;
     _cancelRecovery();
     shuttingDown = true;
+    var stoppedNormally = false;
     statusText = '正在停止内核与桥接…';
     notifyListeners();
     try {
@@ -611,19 +852,33 @@ class LauncherAppController extends ChangeNotifier {
         _runtime = null;
         statusText = 'Linux runtime 已停止';
       } else {
-        if (force || _bridge != null) await _stopProcess(_bridge);
-        if (force || _kernel != null) await _stopProcess(_kernel);
+        final bridge = _bridge;
+        if (bridge != null) await _stopProcess(bridge);
         _bridge = null;
+        final kernel = _kernel;
+        if (kernel != null) {
+          if (force) {
+            await _stopProcess(kernel);
+          } else {
+            await _shutdownKernel(kernel);
+          }
+        }
         _kernel = null;
+        await _releaseDesktopIpc(null);
+        stoppedNormally = true;
         statusText = snapshot.externalNode ? '外部内核仍在运行；启动器未将它终止' : '已停止';
       }
     } catch (error) {
       statusText = '停止失败：$error';
     } finally {
       shuttingDown = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
     await refreshStatus();
+    if (stoppedNormally && !_disposed && !_exiting && snapshot.externalNode) {
+      statusText = '外部内核仍在运行；启动器未将它终止';
+      notifyListeners();
+    }
   }
 
   Future<void> shutdownForExit({bool stopLinuxRuntime = false}) async {
@@ -647,19 +902,12 @@ class LauncherAppController extends ChangeNotifier {
       return;
     }
     final bridge = _bridge;
-    if (bridge?.process != null && bridge!.exitCode == null) {
-      try {
-        Process.killPid(bridge.process!.pid, ProcessSignal.sigterm);
-      } catch (_) {}
-    }
-    final kernel = _kernel;
-    if (kernel?.process != null && kernel!.exitCode == null) {
-      try {
-        Process.killPid(kernel.process!.pid, ProcessSignal.sigterm);
-      } catch (_) {}
-    }
     _bridge = null;
+    await _stopProcess(bridge);
+    final kernel = _kernel;
     _kernel = null;
+    await _shutdownKernel(kernel);
+    await _releaseDesktopIpc(null);
   }
 
   Future<void> restartAll() async {
@@ -686,20 +934,36 @@ class LauncherAppController extends ChangeNotifier {
         statusText = 'Linux 桥接已重启，正在重新核对状态…';
         return;
       }
-      if (!snapshot.nodeUp) throw StateError('请先启动内核');
+      await _ensureKernelReadyForBridge();
       if (!bridgeOwned && snapshot.bridgeOnline && _bridge == null) {
         throw StateError('桥接由其他进程启动，请通过原入口重启');
       }
       _cancelRecovery();
       await _stopProcess(_bridge);
+      _bridge = null;
+      await _ensureKernelReadyForBridge();
       await _launchBridge();
       if (bridgeOwned) statusText = '桥接进程已启动，正在连接微信…';
     } catch (error) {
       statusText = '重启桥接失败：$error';
     } finally {
       starting = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
+  }
+
+  Future<void> _ensureKernelReadyForBridge() async {
+    await refreshStatus();
+    if (snapshot.nodeReady) return;
+    if (!kernelOwned && !snapshot.nodeUp) {
+      throw StateError('请先启动内核');
+    }
+    final outcome = await _waitForKernelReady(requireOwned: kernelOwned);
+    final ready = outcome == _KernelWaitOutcome.ready ||
+        (outcome == _KernelWaitOutcome.external &&
+            snapshot.nodeReady &&
+            snapshot.externalNode);
+    if (!ready) throw StateError('内核尚未就绪，请稍后再试');
   }
 
   Future<void> _stopProcess(LauncherProcessInfo? info) async {
@@ -708,18 +972,65 @@ class LauncherAppController extends ChangeNotifier {
     if (info.remote || process == null) return;
     info.stopping = true;
     try {
-      if (platform.isWindows) {
-        Process.killPid(process.pid, ProcessSignal.sigterm);
-        await process.exitCode.timeout(const Duration(seconds: 3));
-      } else {
+      process.kill(ProcessSignal.sigterm);
+      await process.exitCode.timeout(
+        platform.isWindows
+            ? const Duration(seconds: 3)
+            : const Duration(seconds: 5),
+      );
+      return;
+    } catch (_) {}
+    try {
+      process.kill(ProcessSignal.sigkill);
+      await process.exitCode.timeout(const Duration(seconds: 1));
+    } catch (_) {}
+  }
+
+  Future<void> _shutdownKernel(LauncherProcessInfo? info) async {
+    if (info == null) return;
+    if (info.exitCode != null) {
+      await _releaseDesktopIpc(info);
+      return;
+    }
+    final process = info.process;
+    if (info.remote || process == null) return;
+    info.stopping = true;
+    try {
+      try {
+        process.stdin.writeln('shutdown');
+        await process.stdin.flush().timeout(const Duration(seconds: 1));
+      } catch (_) {}
+      try {
+        await process.exitCode.timeout(_kernelShutdownTimeout);
+        await _closeProcessStdin(process);
+        return;
+      } on TimeoutException {
+        // 正常退出超时后再关闭管道，给内核一次收尾机会。
+      } catch (_) {}
+
+      await _closeProcessStdin(process);
+      try {
+        await process.exitCode.timeout(_kernelShutdownGrace);
+        return;
+      } catch (_) {}
+      try {
         process.kill(ProcessSignal.sigterm);
-        await process.exitCode.timeout(const Duration(seconds: 5));
-      }
-    } catch (_) {
+        await process.exitCode.timeout(const Duration(seconds: 2));
+        return;
+      } catch (_) {}
       try {
         process.kill(ProcessSignal.sigkill);
+        await process.exitCode.timeout(const Duration(seconds: 1));
       } catch (_) {}
+    } finally {
+      await _releaseDesktopIpc(info);
     }
+  }
+
+  Future<void> _closeProcessStdin(Process process) async {
+    try {
+      await process.stdin.close().timeout(const Duration(seconds: 1));
+    } catch (_) {}
   }
 
   Future<void> toggleTheme() async {
@@ -856,7 +1167,9 @@ class LauncherAppController extends ChangeNotifier {
     _pollTimer?.cancel();
     _logTimer?.cancel();
     unawaited(_phoneControl?.dispose() ?? Future<void>.value());
+    api.clearDesktopIpc();
     api.close();
+    unawaited(platform.clearDesktopEndpoint(_kernel?.desktopEndpoint));
     pluginMarket.close();
     super.dispose();
   }

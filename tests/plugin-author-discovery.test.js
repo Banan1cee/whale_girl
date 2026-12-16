@@ -6,14 +6,10 @@ const path = require('node:path');
 const { buildSite } = require('../scripts/build-website');
 const { initPromptCopy } = require('../website/author-skill');
 const root = path.resolve(__dirname, '..');
-const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const skillPath = 'scripts/skills/whale-plugin-author';
 const skillUrl = `https://github.com/Muzi0336/WG-plugins/tree/main/${skillPath}`;
 
 async function main() {
-  assert.match(read('launcher/WhaleLauncher.csproj'), /插件作者入门\.md.*WhaleLauncher\.PluginAuthorGuide\.md/);
-  assert.match(read('launcher/Views/PluginMarketPage.xaml.cs'), /OnAuthorGuide[^\n]*ShowGuide\("PluginAuthorGuide"\)/);
-  assert.match(read('launcher/Views/PluginMarketPage.xaml'), /下载插件作者 Skill/);
 
   const output = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-author-discovery-'));
   const latest = { tag_name: 'v4.2.1', published_at: '2026-11-28T00:00:00Z', assets: [] };

@@ -9,7 +9,7 @@ const ROOT = path.resolve(__dirname, '..');
 const read = relative => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 test('Linux archives include their installers and CLI resolves symlinks', () => {
   for (const flavor of ['server', 'desktop']) {
-    assert.match(read(`installer/linux/build-${flavor}-package.sh`), /for entry in [^\n]*\binstaller\b/);
+    assert.match(read(`installer/linux/build-${flavor}-package.sh`), /cp -a "\$ROOT\/installer\/linux" "\$STAGE\/\$NAME\/installer\/"/);
   }
   assert.match(read('linux/bin/whale-linux'), /readlink -f/);
   const wrapper = read('linux/bin/whale-linux-service.in');

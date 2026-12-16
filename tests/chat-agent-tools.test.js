@@ -33,6 +33,27 @@ test('兼容模型默认可用内置工具，第三方默认不授权', () => {
   assert.deepEqual(DEFAULT_CONFIG.agentTools, { enabled: true, webSearch: true, plugins: [] });
 });
 
+test('工具诊断区分未调用、已返回和执行失败，不记录参数、正文、结果或异常内容', async t => {
+  const bot = fixture(t);
+  const logs = [];
+  bot.logger = { debug: line => logs.push(line), info: line => logs.push(line) };
+  bot.searchForChat = async () => { throw Error('private-error'); };
+  const replies = [stop('private-chat'), call('a', 'slang_lookup', { term: 'private-query' }),
+    call('b', 'context_lookup', { kind: 'time', query: 'private-time' }), stop('private-answer')];
+  bot.llm.completeAgent = async () => replies.shift();
+  for (const text of ['private-chat', 'private-answer']) {
+    const decision = await bot.decide(msg);
+    assert.equal(await bot.completeChat(decision), text);
+  }
+  const diagnostic = logs.filter(line => line.startsWith('[agent]')).join('\n');
+  assert.match(diagnostic, /stage=request transport=native tools=\d+/);
+  assert.match(diagnostic, /stage=response calls=0\n\[agent\] stage=final usedTools=false/);
+  assert.match(diagnostic, /stage=response calls=1/);
+  assert.match(diagnostic, /stage=result tool=slang_lookup status=returned/);
+  assert.match(diagnostic, /stage=result tool=context_lookup status=failed/);
+  assert.doesNotMatch(diagnostic, /private-|found/);
+});
+
 test('只有读过不可信工具数据的回合才剥离模型动作标记', async t => {
   for (const useTool of [false, true]) {
     const bot = fixture(t); let steps = 0;

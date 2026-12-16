@@ -42,14 +42,14 @@ test('SignPath 上传/取件参数成对，且两轮签的都校验状态', () =
   // 裸 exe（不走 zip）→ 取件时也要 skip-decompress
   const uploads = [...wf.matchAll(/archive: false/g)].length;
   const skips = [...wf.matchAll(/skip-decompress: true/g)].length;
-  assert.equal(uploads, 2, '应该有两处 archive: false（启动器 + 安装包）');
-  assert.equal(skips, 2, '应该有两处 skip-decompress: true');
+  assert.equal(uploads, 3, '应该有三处 archive: false（启动器 + 完整包 + 精简包）');
+  assert.equal(skips, 3, '应该有三处 skip-decompress: true');
 
   assert.match(wf, /artifact-configuration-slug: whale-launcher/);
   assert.match(wf, /artifact-configuration-slug: whale-setup/);
   assert.match(wf, /signing-policy-slug: \$\{\{ github\.ref_type == 'tag' && 'release-signing' \|\| 'test-signing' \}\}/,
     'tag 用发版策略、其它用测试策略');
-  assert.equal((wf.match(/if \(\$sig\.Status -ne 'Valid'\)/g) || []).length >= 2, true,
+  assert.equal((wf.match(/if \(\$sig\.Status -ne 'Valid'\)/g) || []).length >= 3, true,
     '两轮签名都要回读校验，不能只看文件在不在');
 });
 
@@ -71,6 +71,7 @@ test('artifact configuration 的根是 <pe-file>，和裸 exe 上传一致', () 
   const dir = path.join(root, '.github/signpath');
   for (const [file, pattern] of [
     ['whale-launcher.xml', /<pe-file path="WhaleLauncher\.exe"[\s\S]*?<authenticode-sign \/>/],
+    ['whale-slim.xml', /<pe-file path="whale-girl-\*-slim\.exe"[\s\S]*?<authenticode-sign \/>/],
     ['whale-setup.xml', /<pe-file path="whale-girl-\*-setup\.exe"[\s\S]*?<authenticode-sign \/>/],
   ]) {
     const full = path.join(dir, file);
@@ -86,7 +87,7 @@ test('artifact configuration 带 metadata restrictions，版本号从 parameters
   // SignPath Foundation 要求用 file metadata restrictions 约束产品名/版本，
   // 否则审核不过；版本每次构建必须一致，所以走 ${version} 参数而不是写死。
   const dir = path.join(root, '.github/signpath');
-  for (const file of ['whale-launcher.xml', 'whale-setup.xml']) {
+  for (const file of ['whale-launcher.xml', 'whale-setup.xml', 'whale-slim.xml']) {
     const xml = fs.readFileSync(path.join(dir, file), 'utf8');
     assert.match(xml, /<parameter name="version" required="true" \/>/, `${file} 缺 version 参数定义`);
     assert.match(xml, /product-name="鲸鲸"/, `${file} 缺 product-name 约束`);
@@ -94,7 +95,7 @@ test('artifact configuration 带 metadata restrictions，版本号从 parameters
     assert.match(xml, /product-version="\$\{version\}"/, `${file} 缺 product-version 约束`);
   }
   // 两轮签名都要把 version 传进去
-  assert.equal((wf.match(/parameters: \|\n\s+version: \$\{\{ toJSON\(env\.version\) \}\}/g) || []).length, 2,
+  assert.equal((wf.match(/parameters: \|\n\s+version: \$\{\{ toJSON\(env\.version\) \}\}/g) || []).length, 3,
     '两轮签名请求都要传 version 参数');
 });
 

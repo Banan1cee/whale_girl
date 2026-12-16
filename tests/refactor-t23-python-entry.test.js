@@ -24,7 +24,7 @@ test('all seven old guards select an available CI Python without requiring bundl
         return require(id);
       } }, { filename: name });
   }
-  assert.equal(entries.length, 10, 'all original static and dynamic tests remain registered');
+  assert.equal(entries.length, 9, 'the current bridge guards remain registered');
   assert.equal(entries.filter((entry) => entry.skip).length, 0, 'installed CI Python must not leave seven skips');
 });
 
@@ -125,9 +125,11 @@ function nestedInventory({ filtered = false } = {}) {
     return [project, entry].some((name) => path.resolve(p) === path.join(root, name)) || fs.existsSync(p);
   }, readFileSync(p, ...args) {
     assert.notEqual(path.resolve(p), path.join(root, entry), 'source text cannot prove execution');
-    if (filtered && path.resolve(p) === path.join(root, 'scripts/test-tasks.json')) {
+    if (path.resolve(p) === path.join(root, 'scripts/test-tasks.json')) {
       const plan = JSON.parse(fs.readFileSync(p, ...args));
-      plan.tasks.find((task) => task.id === 'node-tests').commands[0].splice(2, 0, '--test-name-pattern=unrelated');
+      const node = plan.tasks.find((task) => task.id === 'node-tests');
+      node.projectEntries = [{ project, entry }];
+      if (filtered) node.commands[0].splice(2, 0, '--test-name-pattern=unrelated');
       return JSON.stringify(plan);
     }
     return fs.readFileSync(p, ...args);
@@ -143,7 +145,7 @@ test('inventory recognizes the explicitly selected nested project as a declarati
   assert.equal(inventory.executionVerified, false);
   assert.ok(inventory.projectEntries.some((item) => item.project === project && item.entry === entry && item.executionVerified === false));
 });
-test('inventory and task validation both reject a case-filtered nested entry', () => {
+test('inventory rejects a case-filtered nested entry', () => {
   const inventory = nestedInventory({ filtered: true });
   assert.equal(inventory.projects.has('tests/launcher/JsonChecks/JsonChecks.csproj'), false);
   assert.equal(inventory.projectEntries.length, 0);

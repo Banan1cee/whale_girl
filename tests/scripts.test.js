@@ -47,7 +47,9 @@ test('stop-all.ps1 会写暂停标记，并覆盖服务/桥接/守护', () => {
   assert.match(ps1, /bridge\\__main__\.py/);
   assert.match(ps1, /server\.js/);
   assert.match(ps1, /python/, '要按 python.exe 找桥接进程');
-  assert.match(ps1, /8787/, '要有按端口兜底');
+  assert.match(ps1, /server-port\.txt/, 'HTTP 服务必须读取本目录的实际监听端口');
+  assert.doesNotMatch(ps1, /\$port\s*=\s*8787\b/, '没有端口记录时不能猜测本地内核地址');
+  assert.match(ps1, /if \(-not \$port\) \{ throw [^}]*启动器/, '本地 IPC 应提示从启动器停止');
 });
 
 /* ---------------- 维护脚本（部署 / 出包） ---------------- */

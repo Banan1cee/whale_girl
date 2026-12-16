@@ -22,6 +22,7 @@ from .state_store import atomic_write_text, read_json, read_private_text, write_
 PROTOCOL_VERSION = 1
 MAX_MESSAGE_BYTES = 512 * 1024
 CONTROL_ACTIONS = frozenset({
+    "kernel-endpoint",
     "status",
     "start",
     "stop",
@@ -51,7 +52,7 @@ CONTROL_ACTIONS = frozenset({
     "control-status",
 })
 READ_ONLY_ACTIONS = frozenset({
-    "status", "diagnostics", "logs", "config-read", "login-status",
+    "kernel-endpoint", "status", "diagnostics", "logs", "config-read", "login-status",
     "login-qr", "control-status",
 })
 RECOVERY_CHECKS = ("account", "target", "focus", "draft", "queue", "control")

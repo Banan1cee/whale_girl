@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..');
-const launcherIcon = fs.readFileSync(path.join(root, 'launcher/Assets/app.png'));
+const launcherIcon = fs.readFileSync(path.join(root, 'launcher_flutter/assets/branding/app.png'));
 const websiteIcon = fs.readFileSync(path.join(root, 'website/images/launcher-icon.png'));
 
 // 网站品牌标识必须和启动器使用同一份图标，避免两处各自更新后形象分叉。

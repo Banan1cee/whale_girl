@@ -234,13 +234,20 @@ function guidePage() {
     </section>
     <section class="page-section" aria-labelledby="recovery">
       <h2 id="recovery">从 4.2.1 升级到 4.3：更新与恢复</h2>
-      <p>以下流程适用于 4.3。请先核对下载中心的正式发布版本；开发中的版本不等于已发布版本。</p>
+      <p>以下是 Windows WPF 启动器从 4.2.1 升到 4.3 的历史流程。直接使用 Flutter 启动器请参见<a href="#flutter-legacy-plugins">旧插件升级</a>。请先核对下载中心的正式发布版本；开发中的版本不等于已发布版本。</p>
       <ol>
         <li><strong>更新前备份。</strong>退出鲸鲸及桥接，复制完整安装目录，并保留这份升级前的完整备份。不要只备份启动器 EXE，也不要让两个版本同时使用同一份数据。</li>
         <li><strong>安装并首次启动。</strong>从启动器检查更新，或在<a href="../downloads/">下载中心</a>下载官方安装包并选择原安装目录。安装器保留用户数据，但首次启动会转换旧记忆，并扫描旧协议插件。</li>
         <li><strong>等待记忆转换。</strong>首次启动会在内核和桥接启动前自动检查旧记忆，校验备份 <code>data/backups/memory-pre-v3-*.zip</code>，默认保留 30 天。它只覆盖记忆文件，不能替代完整备份，也不包含全部配置和插件。转换失败时会保留备份、原目录和提示信息并阻止启动，下次启动自动重试；不要直接删除数据或锁文件。</li>
-        <li><strong>确认插件更新。</strong>旧协议插件会先停用，再按相同 ID、相同作者寻找兼容的新协议包；旧包与设置先备份到 <code>data/backups/plugin-pre-protocol/</code>。兼容设置自动保留，不兼容设置保存在备份中并提示重新配置。更新后需在插件设置中重新确认权限。断网或没有新版时保持停用，在插件市场点刷新重试。</li>
+        <li><strong>旧版插件迁移。</strong>此 Windows 历史版本由 WPF 启动器自动停用旧协议插件，并尝试换成同 ID、同作者的兼容包。直接升级至 Flutter 启动器时，请使用下方的批量升级步骤。</li>
         <li><strong>检查实际使用。</strong>核对模型与微信配置、记忆数量和插件设置，测试一条私聊回复，确认正常后再继续使用；妥善保留升级前备份。</li>
+      </ol>
+      <h3 id="flutter-legacy-plugins">Flutter 启动器的旧插件升级（4.6.0 起）</h3>
+      <ol>
+        <li>升级前退出鲸鲸、内核和桥接，备份整个安装目录。至少保留完整 <code>data/</code> 和旧版根目录的 <code>config.json</code>（若存在）。</li>
+        <li>在「插件市场 → 已安装」选择「预览全部升级」。市场需要提供同 ID、同作者且适用当前鲸鲸版本的新协议包。</li>
+        <li>核对可保留和需重填的设置，选择「备份并全部升级」。启动器逐项校验备份、安装停用的新版，并在列表中汇总结果。备份在插件所在数据目录的 <code>backups/plugin-pre-protocol/</code> 内。请在新版插件设置中重新配置密钥并确认权限。</li>
+        <li>旧包无法识别、没有兼容新版或下载失败时，原件会保留。升级中断后，重新打开市场并刷新以恢复或确认结果。</li>
       </ol>
       <h3>更新失败或需要手工恢复旧版</h3>
       <ol>
@@ -281,6 +288,13 @@ function downloads(releases, latest) {
     + `<div class="archive-list">${releases.map(item => `<article class="archive-row" data-filter-item data-search="${e(item.tag_name + ' ' + releaseTitle(item))}" data-year="${date(item.published_at).slice(0, 4)}" data-kind="${item.prerelease ? 'preview' : 'stable'}"><div class="archive-version"><span class="timeline-dot"></span><strong>${e(item.tag_name)}</strong><span>${item.prerelease ? '预览版' : item.tag_name === latest.tag_name ? '最新正式版' : '正式版'}</span></div><div class="archive-description"><h3><a href="./${releaseSlug(item.tag_name)}/">${e(releaseTitle(item))}</a></h3><span>${item.assets?.length || 0} 个发行文件</span></div><time datetime="${date(item.published_at)}">${date(item.published_at)}</time><a class="text-link" href="./${releaseSlug(item.tag_name)}/" aria-label="查看 ${e(item.tag_name)} 下载页面">版本详情 <span aria-hidden="true">↗</span></a></article>`).join('')}</div><p class="empty-state" id="filter-empty" hidden>没有找到符合条件的版本，试试其他关键词。</p></section>`;
 }
 
+function packageHint(name) {
+  if (!/\.(exe|tar\.gz|dmg|apk)$/.test(name)) return '';
+  const slim = /-slim\./.test(name);
+  if (name.startsWith('whale-docker-')) return slim ? '精简包 · 更新现有容器' : '完整包 · 首次在线部署';
+  return slim ? '精简包 · 复用已有运行环境' : '完整包 · 首次安装或修复运行环境';
+}
+
 function releasePage(item, latest) {
   const slug = releaseSlug(item.tag_name);
   const renderedNotes = notes(item.body);
@@ -297,7 +311,7 @@ function releasePage(item, latest) {
     + (item.prerelease ? '<div class="notice">这是预览版本，可能存在不稳定行为。安装前请备份配置与数据。</div>' : item.tag_name !== latest.tag_name ? '<div class="notice">这是历史版本，可能缺少后续修复。恢复旧版前请阅读<a href="../../guide/#recovery">升级与恢复步骤</a>，并使用配套的升级前完整备份。</div>' : '')
     + `<div class="release-layout"><section class="release-notes"><p class="eyebrow">WHAT CHANGED</p><h2>完整更新说明</h2>${renderedNotes.html}</section>
       <aside class="release-downloads info-panel"><p class="eyebrow">OFFICIAL RELEASE FILES</p><h2>下载 ${e(slug)}</h2><p>选择这个版本的官方发行文件。Windows 安装包通常以 <code>-setup.exe</code> 结尾。</p>
-      <div class="asset-list">${assets.length ? assets.map(asset => `<article class="asset-row"><div><h3>${e(asset.name)}</h3><p>${size(asset.size)}</p>${/^sha256:[a-f0-9]{64}$/i.test(asset.digest || '') ? `<p class="hash">SHA-256 <code>${e(asset.digest.slice(7))}</code></p>` : ''}</div>${link(asset.browser_download_url, '下载文件', 'button secondary')}</article>`).join('') : '<p class="empty-state">此版本未附带可下载文件，请查看原始发行页。</p>'}</div>
+      <div class="asset-list">${assets.length ? assets.map(asset => `<article class="asset-row"><div><h3>${e(asset.name)}</h3>${packageHint(asset.name) ? `<p>${packageHint(asset.name)}</p>` : ''}<p>${size(asset.size)}</p>${/^sha256:[a-f0-9]{64}$/i.test(asset.digest || '') ? `<p class="hash">SHA-256 <code>${e(asset.digest.slice(7))}</code></p>` : ''}</div>${link(asset.browser_download_url, '下载文件', 'button secondary')}</article>`).join('') : '<p class="empty-state">此版本未附带可下载文件，请查看原始发行页。</p>'}</div>
       <p>如提供 <code>SHA256SUMS.txt</code>，请一并下载并核对。</p><div class="stack-links">${link(`${APP}/releases/tag/${encodeURIComponent(slug)}`, '原始发行页')}${link(`${APP}/blob/main/docs/DOWNLOAD.md`, '下载与校验指南')}</div>
       <nav class="note-toc" aria-label="更新说明目录"><h3>本页目录</h3>${renderedNotes.headings.map(heading => `<a href="#${heading.id}">${e(heading.title)}</a>`).join('')}</nav></aside></div>`;
 }
@@ -485,6 +499,9 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
     if (tags.has(item.tag_name)) return false;
     tags.add(item.tag_name); return true;
   }).sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+  const feeds = require('./platform-releases').platformFeeds(releases);
+  const windows = releases.find(item => item.tag_name === feeds.windows.tag);
+  if (windows) data = { ...data, latest: windows };
   const plugins = validatePlugins(data.plugins, data.sourceCommit);
   const support = validateSupport(suppliedSupport || JSON.parse(fs.readFileSync(path.join(site, 'content/support.json'), 'utf8')), site);
   const rawTips = validateTips(suppliedTips || JSON.parse(fs.readFileSync(path.join(site, 'content/tips.json'), 'utf8')));
@@ -516,9 +533,14 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(folder, 'index.html'), layout(route, title, description, content, current));
   }
+  fs.mkdirSync(path.join(target, 'updates'), { recursive: true });
+  feeds['linux-desktop'] = require('./platform-releases').platformFeeds(releases, { desktop: true }).linux;
+  for (const [key, feed] of Object.entries(feeds)) {
+    fs.writeFileSync(path.join(target, 'updates', key + '.json'), JSON.stringify(feed));
+  }
   fs.writeFileSync(path.join(target, 'index.html'), home);
   write('downloads/', '下载中心与历史版本', '鲸鲸 Windows 下载与完整发行历史，每个版本都有独立下载页。', downloads(releases, data.latest), 'downloads/');
-  for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, data.latest), 'downloads/');
+  for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, Object.values(feeds).some(feed => feed.tag === item.tag_name) ? item : data.latest), 'downloads/');
   write('guide/', '使用教程', '安装鲸鲸、配置模型、接入微信、测试第一条回复并设置手机远程控制。', guidePage(), 'guide/');
   write('plugins/', '插件市场', '浏览鲸鲸社区插件，了解来源、权限与兼容范围。', pluginsPage(plugins, data), 'plugins/');
   for (const item of plugins) write(`plugins/${item.Id}/`, item.Name, item.Description, pluginDetail(item, data), 'plugins/');

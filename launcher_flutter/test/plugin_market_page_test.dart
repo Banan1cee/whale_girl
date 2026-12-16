@@ -49,6 +49,8 @@ class PageMarket extends PluginMarketService {
   Future<List<InstalledPlugin>> listInstalled() async =>
       [installedEntry(entries[0])];
   @override
+  Future<List<LegacyInstalledPlugin>> listLegacyInstalled() async => [];
+  @override
   Future<Map<String, MarketFavorite>> favorites(Iterable<String> ids) async =>
       {for (final id in ids) id: const MarketFavorite(12, false)};
   @override

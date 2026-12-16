@@ -15,6 +15,25 @@ function fixture(t) {
   return root;
 }
 
+test('启动器判断离线后内核抢先取得锁，不得重复写入配置', t => {
+  const root = fixture(t);
+  const dataDir = path.join(root, 'data');
+  const lock = require('../src/memory/dataLock').acquire({ dataDir, purpose: 'server' });
+  const request = { path: '/api/config', body: { patch: { 'group.requireAt': false } } };
+  const save = () => JSON.parse(execFileSync(process.execPath, [require.resolve('../src/services/launcherSnapshot'), '--save'], {
+    cwd: root, encoding: 'utf8', timeout: 15000, input: JSON.stringify(request),
+    env: { ...process.env, WHALE_DATA_HOME: dataDir, WHALE_CONFIG_HOME: root },
+  }));
+  try {
+    assert.equal(save().ok, false);
+    assert.equal(fs.existsSync(path.join(dataDir, 'config.json')), false);
+  } finally {
+    lock.releaseSync();
+  }
+  assert.equal(save().ok, true);
+  assert.equal(fs.existsSync(path.join(dataDir, '.data.lock')), false);
+});
+
 function write(root, file, value) { fs.writeFileSync(path.join(root, file), JSON.stringify(value)); }
 
 test('离线手动绑定只接受已识别的微信账号，错误输入保留原账号', async (t) => {

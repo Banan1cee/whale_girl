@@ -105,7 +105,7 @@ jobs:
         id: node
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: '24.24.0'
 
       - name: Python 3.12（构建机用，只负责抓轮子）
         uses: actions/setup-python@v5
@@ -191,6 +191,7 @@ jobs:
             runtime/node.exe
             runtime/manifest.json
             runtime/.built
+            runtime/runtime-id.txt
           key: whale-runtime-${{ env.RUNTIME_CACHE_VERSION }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('scripts/build-runtime.ps1', 'vendor/MANIFEST.sha256') }}
 
       - name: 构建 Flutter 启动器与运行环境
@@ -262,7 +263,7 @@ jobs:
       - name: 上传未签名启动器（SignPath 取件用）
         id: upload-unsigned-launcher
         if: github.event_name != 'pull_request' && env.SIGNING_MODE == 'signpath'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unsigned-launcher
           path: WhaleLauncher.exe
@@ -346,11 +347,10 @@ jobs:
           node scripts/release-resources.js verify-tree installer . .
           if ($LASTEXITCODE -ne 0) { throw '安装器输入程序资源不完整' }
           $isccArgs = @("--define=AppVersion=$env:version")
-          if ($env:GITHUB_REF_TYPE -ne 'tag') {
-            $isccArgs += '--define=FastBuild=1'
-          }
           & $env:ISCC "installer\whale.iss" @isccArgs
           if ($LASTEXITCODE -ne 0) { Write-Output '::error title=安装包编译失败::ISCC 退出码非 0，看上面的编译日志'; exit 1 }
+          & $env:ISCC "installer\whale.iss" @isccArgs '--define=Slim=1'
+          if ($LASTEXITCODE -ne 0) { throw '精简包编译失败' }
           Get-ChildItem artifacts/setup | Select-Object Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } } | Format-Table -AutoSize
 
       # ---------- 签名（第 2 轮：安装包）----------
@@ -358,10 +358,10 @@ jobs:
       - name: 上传未签名安装包（SignPath 取件用）
         id: upload-unsigned-setup
         if: github.event_name != 'pull_request' && env.SIGNING_MODE == 'signpath'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unsigned-setup
-          path: artifacts/setup/*.exe
+          path: artifacts/setup/*-setup.exe
           archive: false
           retention-days: 1
           if-no-files-found: error
@@ -400,6 +400,51 @@ jobs:
             exit 1
           }
 
+      - name: 上传未签名精简包（SignPath 取件用）
+        id: upload-unsigned-slim
+        if: github.event_name != 'pull_request' && env.SIGNING_MODE == 'signpath'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-slim
+          path: artifacts/setup/*-slim.exe
+          archive: false
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: 签精简包（SignPath）
+        id: signpath-slim
+        if: github.event_name != 'pull_request' && env.SIGNING_MODE == 'signpath'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ github.ref_type == 'tag' && 'release-signing' || 'test-signing' }}
+          artifact-configuration-slug: whale-slim
+          github-artifact-id: ${{ steps.upload-unsigned-slim.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed/slim
+          skip-decompress: true
+          parameters: |
+            version: ${{ toJSON(env.version) }}
+
+      - name: 换上签好名的精简包
+        if: github.event_name != 'pull_request' && env.SIGNING_MODE == 'signpath'
+        shell: pwsh
+        run: |
+          $signed = @(Get-ChildItem signed/slim -Recurse -Filter '*.exe' -File)
+          if ($signed.Count -ne 1) {
+            Write-Output "::error title=SignPath 回包不对::signed/slim 里应有 1 个 exe，实际 $($signed.Count)"
+            exit 1
+          }
+          Copy-Item $signed[0].FullName (Join-Path 'artifacts/setup' $signed[0].Name) -Force
+          $sig = Get-AuthenticodeSignature (Join-Path 'artifacts/setup' $signed[0].Name)
+          Write-Output "精简包签名：$($sig.Status) / $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') {
+            Write-Output '::error title=SignPath 签名无效::拿回来的精简包不是 Valid 签名'
+            exit 1
+          }
+
       - name: 签安装包（PFX 证书，没有证书就跳过）
         if: env.SIGNING_MODE != 'signpath'
         shell: pwsh
@@ -407,15 +452,17 @@ jobs:
           WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
           WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
         run: |
-          $exe = Get-ChildItem artifacts/setup/*.exe | Select-Object -First 1
-          if (-not $exe) { Write-Output '::error title=产物缺失::artifacts/setup 下没有安装包'; exit 1 }
-          pwsh -NoProfile -File scripts/sign-windows.ps1 -Path $exe.FullName
+          $installers = @(Get-ChildItem artifacts/setup/*.exe)
+          foreach ($exe in $installers) {
+            pwsh -NoProfile -File scripts/sign-windows.ps1 -Path $exe.FullName
+            if ($LASTEXITCODE -ne 0) { throw '签名失败' }
+          }
 
       # 真装一遍、逐个核对文件并测试 Python；后续覆盖测试沿用这份安装。
       - name: 安装烟测（静默安装 → 核对文件 → 验证运行时）
         shell: pwsh
         run: |
-          $setup = (Get-ChildItem artifacts/setup/*.exe | Select-Object -First 1).FullName
+          $setup = (Get-Item "artifacts/setup/whale-girl-$env:version-setup.exe").FullName
           if (-not (Test-Path $setup)) { Write-Output '::error title=产物缺失::找不到安装包'; exit 1 }
           $dir = Join-Path $env:RUNNER_TEMP 'whale-smoke'
           $log = Join-Path $env:RUNNER_TEMP 'whale-smoke-install.log'
@@ -549,6 +596,10 @@ jobs:
           Set-Content -LiteralPath $checkFile -Encoding utf8 -Value @(
             'import wechatauto, psutil, win32com, win32crypt, uiautomation',
             'import winsdk.windows.devices.enumeration, winsdk.windows.media.playback',
+            'import cv2, numpy as np, imageio_ffmpeg, subprocess',
+            'gray = cv2.cvtColor(np.zeros((12,12,3), np.uint8), cv2.COLOR_RGB2GRAY)',
+            'assert cv2.matchTemplate(gray, cv2.resize(gray,(5,5)), cv2.TM_CCOEFF_NORMED).shape == (8,8)',
+            'subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-version"], check=True, stdout=subprocess.DEVNULL)',
             "print('imports ok')"
           )
           $pyOut = Join-Path $env:RUNNER_TEMP 'whale-smoke-import.log'
@@ -576,7 +627,7 @@ jobs:
       - name: 覆盖升级烟测（模拟 4.0.1 残留 → 覆盖安装 → 核对数据 → 卸载）
         shell: pwsh
         run: |
-          $setup = (Get-ChildItem artifacts/setup/*.exe | Select-Object -First 1).FullName
+          $setup = (Get-Item "artifacts/setup/whale-girl-$env:version-setup.exe").FullName
           if (-not (Test-Path $setup)) { Write-Output '::error title=产物缺失::找不到安装包'; exit 1 }
           $dir = Join-Path $env:RUNNER_TEMP 'whale-smoke'
 
@@ -622,7 +673,9 @@ jobs:
           $configHash = (Get-FileHash "$dir\config.json" -Algorithm SHA256).Hash
 
           Write-Output '覆盖烟测：第 2 步，不卸载，直接再跑同一个安装包'
-          Invoke-Setup '覆盖安装' (Join-Path $env:RUNNER_TEMP 'whale-upgrade-reinstall.log')
+          Invoke-Setup '覆盖安装' (Join-Path $env:RUNNER_TEMP 'whale-full-reinstall.log')
+          $setup = (Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe").FullName
+          Invoke-Setup '精简覆盖安装' (Join-Path $env:RUNNER_TEMP 'whale-upgrade-reinstall.log')
 
           Write-Output '覆盖烟测：第 3 步，断言'
           . ./scripts/vb-cable-package.ps1
@@ -677,9 +730,11 @@ jobs:
 
       - name: 产物摘要与校验值
         id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $setup = Get-ChildItem artifacts/setup/*.exe | Select-Object -First 1
+          $setup = Get-Item "artifacts/setup/whale-girl-$env:version-setup.exe"
           if (-not $setup) { Write-Output '::error title=产物缺失::没有安装包可上传'; exit 1 }
           $mb = [math]::Round($setup.Length / 1MB, 1)
           if ($setup.Length -lt 100MB) {
@@ -687,7 +742,14 @@ jobs:
             exit 1
           }
           $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash
-          "$hash  $($setup.Name)" | Set-Content -Path artifacts/setup/SHA256SUMS.txt -Encoding utf8
+          $slim = Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe"
+          if ($slim.Length -ge $setup.Length) { throw '精简包未减小' }
+          if ($env:SIGNING_MODE -and (Get-AuthenticodeSignature $slim.FullName).Status -ne 'Valid') { throw '精简包签名无效' }
+          $history = Join-Path $env:RUNNER_TEMP 'history.json'
+          gh api --paginate --slurp repos/whalegirl12/whale_girl/releases?per_page=100 | Set-Content $history -Encoding utf8NoBOM
+          if ($LASTEXITCODE) { Set-Content $history '[]' }
+          node scripts/package-report.js windows artifacts/setup $history
+          if ($LASTEXITCODE) { throw '双包校验失败' }
 
           $sig = Get-AuthenticodeSignature $setup.FullName
           $launcherSig = Get-AuthenticodeSignature '.\WhaleLauncher.exe'
@@ -745,7 +807,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          $setup = (Get-ChildItem artifacts/setup/*.exe | Select-Object -First 1).FullName
+          $setup = (Get-Item "artifacts/setup/whale-girl-$env:version-setup.exe").FullName
           $sums = (Get-ChildItem artifacts/setup/SHA256SUMS.txt).FullName
 
           # 客户端的四个源里有一个读 Release 资产；不发这份清单，用户装完也永远看不到「有新版本」。
@@ -754,6 +816,11 @@ jobs:
           # 只生成候选资产，不提前修改公开清单；显式发布策略由同一个生成器应用。
           ./scripts/make-manifest.ps1 -Version $env:version -OutFile $manifestPath -TemplateFile 'release-manifest.json'
           $manifest = Get-Content $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
+          $manifest | Add-Member -NotePropertyName platform -NotePropertyValue windows -Force
+          $manifest | Add-Member -NotePropertyName runtime_id -NotePropertyValue (Get-Content runtime/runtime-id.txt -Raw).Trim() -Force
+          $packages = (Get-Content artifacts/setup/packages.json -Raw | ConvertFrom-Json).windows
+          $manifest | Add-Member -NotePropertyName tag -NotePropertyValue $env:TAG -Force
+          $manifest | Add-Member -NotePropertyName packages -NotePropertyValue $packages -Force
           $manifest.latest = $env:version
           if ($manifest.legacy_latest) { $manifest.latest = $manifest.legacy_latest }
           $pkg = Get-Content package.json -Raw -Encoding utf8 | ConvertFrom-Json
@@ -772,7 +839,7 @@ jobs:
           $manifest | ConvertTo-Json -Depth 20 | Set-Content -Path $manifestPath -Encoding utf8NoBOM
           Get-Content $manifestPath
 
-          foreach ($file in @($setup, $sums, $manifestPath)) {
+          foreach ($file in @($setup, $sums, $manifestPath, (Join-Path 'artifacts/setup' $packages.slim.name))) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Release 资产缺失：$file" }
           }
 

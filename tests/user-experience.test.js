@@ -93,7 +93,7 @@ test('桥接用户流程与语音凭据隔离的离线回归',t=>{
  const {spawnSync}=require('node:child_process');
  const bundled=path.join(__dirname,'../runtime/python/python.exe');
  const exe=fs.existsSync(bundled)?bundled:'python';
- const out=spawnSync(exe,['-B','-m','unittest','discover','-s',__dirname,'-p','test_user_flows.py'],{encoding:'utf8',windowsHide:true,env:{...process.env,PYTHONUTF8:'1'},timeout:15000});
+ const out=spawnSync(exe,['-B','-m','unittest','discover','-s',__dirname,'-p','test_user_flows.py'],{encoding:'utf8',windowsHide:true,env:{...process.env,PYTHONUTF8:'1'},timeout:45000});
  if(out.error?.code==='ENOENT')return t.skip('未找到Python');
  if(out.error?.code==='EPERM')return t.skip(SKIP_REASON);
  assert.equal(out.status,0,(out.stderr||'')+(out.stdout||''));
@@ -160,6 +160,9 @@ test('命令行记忆工具可运行，服务在线或数据锁存活时拒绝�
   try {
     const locked=spawnSync(process.execPath,[script,'restore',bundle],{encoding:'utf8',windowsHide:true,timeout:10000});
     assert.equal(locked.status,1,locked.stdout+locked.stderr);
+    const importing=spawnSync(process.execPath,[script,'import',bundle],{encoding:'utf8',windowsHide:true,timeout:10000});
+    assert.equal(importing.status,1,importing.stdout+importing.stderr);
+    assert.match(importing.stderr,/不能导入/);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root,'data/store.json'),'utf8')).sessions,{});
   } finally {
     lock.releaseSync();

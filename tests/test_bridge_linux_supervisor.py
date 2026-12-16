@@ -6,9 +6,10 @@ from pathlib import Path
 from unittest import mock
 
 from bridge_linux.contracts import validate_linux_config
+from bridge_linux.kernel_ipc import KernelEndpoint
 from bridge_linux.session import BaseSession, SessionStatus
 from bridge_linux.state_store import write_json
-from bridge_linux.supervisor import Supervisor, _job_counts
+from bridge_linux.supervisor import Supervisor, SupervisorError, _job_counts
 from bridge_linux.runtime_control import ControlError
 from bridge_linux.ui_jobs import UiJobStore
 
@@ -193,6 +194,168 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
         runtime._wait_bridge = lambda: 'running'
         runtime._wait_port = lambda *_args, **_kwargs: True
         return runtime, root, now
+
+    @staticmethod
+    def make_endpoint(directory: Path, key: str) -> KernelEndpoint:
+        directory.mkdir(parents=True)
+        return KernelEndpoint(str(directory / "kernel.sock"), key)
+
+    def test_private_kernel_session_rotates_and_does_not_leak_to_status(self):
+        runtime, root, _ = self.make_runtime(profile="desktop")
+        runtime.environ["WHALE_DESKTOP_IPC"] = "1"
+        with mock.patch.object(KernelEndpoint, "create", side_effect=[
+            KernelEndpoint(str(root / "first" / "kernel.sock"), "a" * 64),
+            KernelEndpoint(str(root / "next" / "kernel.sock"), "b" * 64),
+        ]):
+            runtime.start_components()
+            session = runtime.dispatch("kernel-endpoint", {})
+            self.assertEqual(session["key"], "a" * 64)
+            self.assertEqual(session["pid"], runtime._components["kernel"].pid)
+            self.assertIn("--desktop-ipc", runtime._components["kernel"].spec.argv)
+            self.assertNotIn(session["key"], str(runtime.status()))
+            self.assertNotIn("WHALE_DESKTOP_KEY", runtime._base_env())
+            runtime.dispatch("restart-kernel", {})
+            next_session = runtime.dispatch("kernel-endpoint", {})
+            self.assertNotEqual(session["key"], next_session["key"])
+            self.assertNotEqual(session["path"], next_session["path"])
+            with mock.patch.object(KernelEndpoint, "request", side_effect=OSError()), \
+                 mock.patch.object(runtime, "_local_configuration") as offline:
+                with self.assertRaises(ControlError):
+                    runtime._configuration("POST", "/api/config", {})
+                offline.assert_not_called()
+            runtime.dispatch("stop-kernel", {})
+            self.assertEqual(runtime.dispatch("kernel-endpoint", {}), {})
+
+    def test_dead_kernel_rotates_session_before_restarting_bridge(self):
+        runtime, root, _ = self.make_runtime(profile="desktop")
+        runtime.environ["WHALE_DESKTOP_IPC"] = "1"
+        first = self.make_endpoint(root / "first", "a" * 64)
+        second = self.make_endpoint(root / "next", "b" * 64)
+        launches = []
+        pid = [4300]
+
+        def launch(argv, **kwargs):
+            pid[0] += 1
+            launches.append((list(argv), dict(kwargs["env"])))
+            return FakeProcess(pid[0])
+
+        runtime.popen = launch
+        with mock.patch.object(KernelEndpoint, "create", side_effect=[first, second]):
+            runtime.start_components()
+            old_bridge = runtime._components["bridge"]
+            old_session = runtime.dispatch("kernel-endpoint", {})
+            old_bridge_launch = [
+                env for argv, env in launches if "--daemon" in argv
+            ][-1]
+            runtime._components["kernel"].process.returncode = 1
+
+            runtime.start_components()
+
+            self.assertIsNot(runtime._components["bridge"], old_bridge)
+            self.assertIsNotNone(old_bridge.process.poll())
+            new_session = runtime.dispatch("kernel-endpoint", {})
+            self.assertNotEqual(new_session["path"], old_session["path"])
+            self.assertNotEqual(new_session["key"], old_session["key"])
+            self.assertEqual(new_session["pid"], runtime._components["kernel"].pid)
+            self.assertFalse((root / "first").exists())
+            self.assertEqual(old_bridge_launch["WHALE_DESKTOP_PIPE"], old_session["path"])
+            self.assertEqual(old_bridge_launch["WHALE_DESKTOP_KEY"], old_session["key"])
+            new_bridge_launch = [
+                env for argv, env in launches if "--daemon" in argv
+            ][-1]
+            self.assertEqual(new_bridge_launch["WHALE_DESKTOP_PIPE"], new_session["path"])
+            self.assertEqual(new_bridge_launch["WHALE_DESKTOP_KEY"], new_session["key"])
+            self.assertEqual(new_bridge_launch["WHALE_DESKTOP_PID"], str(new_session["pid"]))
+
+    def test_exhausted_kernel_restart_clears_endpoint_and_stops_bridge(self):
+        runtime, root, now = self.make_runtime(profile="desktop")
+        runtime.environ["WHALE_DESKTOP_IPC"] = "1"
+        endpoint = self.make_endpoint(root / "stopped", "c" * 64)
+        runtime.config["restart"]["maxAttempts"] = 1
+        with mock.patch.object(KernelEndpoint, "create", return_value=endpoint):
+            runtime.start_components()
+            kernel = runtime._components["kernel"]
+            bridge = runtime._components["bridge"]
+            kernel.restarts = [now[0]]
+            kernel.process.returncode = 1
+
+            runtime._recover_components()
+
+            self.assertEqual(kernel.state, "restart-exhausted")
+            self.assertIsNone(runtime._endpoint)
+            self.assertFalse((root / "stopped").exists())
+            self.assertEqual(bridge.state, "stopped")
+            self.assertIsNotNone(bridge.process.poll())
+            self.assertEqual(runtime.dispatch("kernel-endpoint", {}), {})
+
+    def test_ipc_conflict_rejects_before_session_or_process_start(self):
+        for case in ("web", "remote", "bot-url", "profile"):
+            with self.subTest(case=case):
+                profile = "server-headless" if case == "profile" else "desktop"
+                runtime, _, _ = self.make_runtime(profile=profile)
+                runtime.environ["WHALE_DESKTOP_IPC"] = "1"
+                if case == "web":
+                    runtime.config["web"]["enabled"] = True
+                elif case == "remote":
+                    runtime.full_config["server"] = {"allowRemote": True}
+                elif case == "bot-url":
+                    runtime.environ["WHALE_BOT_URL"] = "http://127.0.0.1:8787"
+                runtime.session_factory = mock.Mock(side_effect=AssertionError("session started"))
+                runtime.popen = mock.Mock(side_effect=AssertionError("process started"))
+                runtime._pairing_create = mock.Mock(side_effect=AssertionError("pairing created"))
+                with mock.patch.object(KernelEndpoint, "create") as created:
+                    with self.assertRaises(SupervisorError) as raised:
+                        runtime.start_components()
+                self.assertEqual(raised.exception.code, "ipc_mode_conflict")
+                created.assert_not_called()
+                runtime.session_factory.assert_not_called()
+                runtime.popen.assert_not_called()
+                runtime._pairing_create.assert_not_called()
+
+    def test_failed_kernel_start_and_readiness_clean_endpoint(self):
+        for failure in ("spawn", "ready"):
+            with self.subTest(failure=failure):
+                runtime, root, _ = self.make_runtime(profile="desktop")
+                runtime.environ["WHALE_DESKTOP_IPC"] = "1"
+                endpoint = self.make_endpoint(root / failure, "d" * 64)
+                if failure == "spawn":
+                    runtime.popen = mock.Mock(side_effect=OSError("spawn failed"))
+                else:
+                    runtime._wait_kernel = lambda: False
+                with mock.patch.object(KernelEndpoint, "create", return_value=endpoint):
+                    with self.assertRaises((OSError, SupervisorError)):
+                        runtime.start_components()
+                self.assertIsNone(runtime._endpoint)
+                self.assertFalse((root / failure).exists())
+
+    def test_ipc_transport_failure_never_falls_back_to_loopback_tcp(self):
+        runtime, _, _ = self.make_runtime(profile="desktop")
+        runtime.environ["WHALE_DESKTOP_IPC"] = "1"
+        endpoint = KernelEndpoint("/tmp/example/kernel.sock", "e" * 64, 4321)
+        with mock.patch.object(KernelEndpoint, "create", return_value=endpoint):
+            runtime.start_components()
+        with mock.patch.object(KernelEndpoint, "request", side_effect=OSError("gone")), \
+             mock.patch("bridge_linux.supervisor.urllib.request.build_opener") as tcp:
+            with self.assertRaises(ControlError) as raised:
+                runtime._http_json("GET", "/api/status")
+        self.assertEqual(raised.exception.code, "kernel_disconnected")
+        tcp.assert_not_called()
+
+        runtime._endpoint = None
+        with mock.patch("bridge_linux.supervisor.urllib.request.build_opener") as tcp:
+            with self.assertRaises(ControlError) as raised:
+                runtime._http_json("GET", "/api/status")
+        self.assertEqual(raised.exception.code, "kernel_unavailable")
+        tcp.assert_not_called()
+
+    def test_ipc_bridge_does_not_spawn_without_a_live_kernel_session(self):
+        runtime, _, _ = self.make_runtime(profile="desktop")
+        runtime.environ["WHALE_DESKTOP_IPC"] = "1"
+        runtime.popen = mock.Mock(side_effect=AssertionError("bridge spawned"))
+        with self.assertRaises(SupervisorError) as raised:
+            runtime._start_component("bridge")
+        self.assertEqual(raised.exception.code, "kernel_unavailable")
+        runtime.popen.assert_not_called()
 
     def test_persisted_ui_jobs_do_not_break_status_or_state_save(self):
         runtime, root, _ = self.make_runtime()

@@ -1,5 +1,7 @@
 'use strict';
 
+const { isLocalRequest } = require('../infra/localIpc');
+
 const { sendDenial } = require('../core/wechatSendPolicy');
 const { describeError } = require('../infra/errors');
 const { tagName, textMeta } = require('../infra/privacy');
@@ -206,8 +208,7 @@ class Gateway {
     const expected = String(this.options.inboundToken || '');
     if (!expected.trim()) return false; // 空凭据不能变成免鉴权入口。
     if (/^change-me-wechat$/.test(expected)) {
-      const ip = String(req.socket && req.socket.remoteAddress || '');
-      if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip)) return false;
+      if (!isLocalRequest(req)) return false;
     }
     const header = req.headers['x-bot-token'] || req.headers['x-bot-signature'];
     const query = req.url && req.url.includes('token=')

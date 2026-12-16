@@ -68,13 +68,35 @@ if ($Restart) {
   Start-Sleep -Seconds 2
   $env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'; $env:WECHATAUTO_RHYTHM = 'off'
   $env:HTTP_PROXY = ''; $env:HTTPS_PROXY = ''; $env:ALL_PROXY = ''; $env:NO_PROXY = '*'
-  Start-Process -FilePath (Join-Path $Target 'runtime\node.exe') -ArgumentList 'server.js' -WorkingDirectory $Target -WindowStyle Hidden
+  $started = Start-Process -FilePath (Join-Path $Target 'runtime\node.exe') -ArgumentList 'server.js' -WorkingDirectory $Target -WindowStyle Hidden -PassThru
+  $startedPid = 0
+  if ($started -and $started.Id) { $startedPid = [int]$started.Id }
   # 桥接不在这里拉：它归启动器 RuntimeSupervisor 管（崩溃按 10 分钟窗口刹车重启）。
   # 命令行调试要手动起桥接时，见 README「没有图形入口时怎么办」。
   Remove-Item -LiteralPath (Join-Path $Target 'data\PAUSED') -Force -ErrorAction SilentlyContinue
-  Start-Sleep -Seconds 6
-  $listen = (netstat -ano | Select-String ':8787.*LISTENING')
-  Write-Host ("  8787 监听：{0}" -f $(if ($listen) { '是' } else { '否 ← 服务没起来' })) -ForegroundColor $(if ($listen) { 'Green' } else { 'Red' })
+  $portFile = Join-Path $Target 'data\server-port.txt'
+  $port = 0
+  $health = $null
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    try {
+      $rawPort = ([string](Get-Content -LiteralPath $portFile -Raw -ErrorAction Stop)).Trim()
+      $candidate = 0
+      if ([int]::TryParse($rawPort, [ref]$candidate) -and $candidate -gt 0 -and $candidate -lt 65536) {
+        $port = $candidate
+        $probe = Invoke-RestMethod -Uri "http://127.0.0.1:$port/healthz" -TimeoutSec 1 -ErrorAction Stop
+        if ($probe.ok -eq $true -and $probe.up -eq $true -and $probe.service -eq 'whale-girl' -and $startedPid -gt 0 -and [int]$probe.pid -eq $startedPid) {
+          $health = $probe
+          break
+        }
+      }
+    } catch { }
+    if ($attempt -lt 19) { Start-Sleep -Milliseconds 500 }
+  }
+  if ($health) {
+    Write-Host ("  服务就绪：http://127.0.0.1:{0}（/healthz 身份=whale-girl，pid={1}）" -f $port, $health.pid) -ForegroundColor Green
+  } else {
+    Write-Host '  ! 服务未就绪：未能从 data\server-port.txt 和 /healthz 确认本次启动的 whale-girl 身份' -ForegroundColor Red
+  }
   $log = Join-Path $Target 'data\wechat-bridge-4x.log'
   if (Test-Path $log) {
     Write-Host "  桥接日志最后的结论：" -ForegroundColor Cyan

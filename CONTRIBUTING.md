@@ -8,7 +8,7 @@
 ## 一、本地跑起来
 
 ```bash
-# 需要 Node.js 18+（只跑内核 / 单元测试就够）
+# 需要 Node.js 22+（发布使用 24.24.0）（只跑内核 / 单元测试就够）
 node -v
 npm start            # 只启动内核 HTTP API（127.0.0.1:8787）；界面请用 WhaleLauncher.exe
 
@@ -23,7 +23,7 @@ python -m pip install -r bridge/requirements.txt
 
 1. 先看 `docs/BUGS.md`：每个 bug 的现象 / 根因 / 修复 / 回归测试都记在里面，别重复踩
 2. 看 `docs/CHANGELOG.md`（Windows 主线）；Linux 和 Docker 分别看 `docs/linux/CHANGELOG.md`、`docs/docker/CHANGELOG.md`：确认你要改的东西没人正在做
-3. 按改动范围确认基线：`npm test` 只跑 Node 用例；Python 用例另用 `python -m unittest discover -s tests -p "test_*.py"`。CI 的 Node、Python 和 launcher 三组回归及具体命令见 `.github/workflows/tests.yml`、`scripts/test-tasks.json`。Flutter 改动还需在 `launcher_flutter/` 运行 `flutter analyze` 和 `flutter test`。
+3. 按改动范围确认基线：`npm test` 只跑 Node 用例；Python 用例另用 `python -m unittest discover -s tests -p "test_*.py"`。CI 的 Node、Python 和 Flutter 三组回归及具体命令见 `.github/workflows/tests.yml`、`scripts/test-tasks.json`。Flutter 改动还需在 `launcher_flutter/` 运行 `flutter analyze` 和 `flutter test`。
 
 ## 三、提交信息格式
 
@@ -148,7 +148,7 @@ git push origin fix/一句话说明
 
 ### UI 改动与本地验证
 
-「界面 / UI / 设置项 / 加个开关」默认改 `launcher_flutter/`，Windows 入口仍叫 `WhaleLauncher.exe`。`launcher/` 的 WPF 源码停止功能维护，仅作历史参考；CI 仍保留其回归检查。
+「界面 / UI / 设置项 / 加个开关」默认改 `launcher_flutter/`，Windows 入口仍叫 `WhaleLauncher.exe`。`launcher/` 的 WPF 源码停止功能维护，仅作历史参考；默认回归覆盖 Flutter、Node 与 Python。需要复查 WPF 历史行为时，在 `scripts/test-tasks.json` 查找 `manual: true` 的项目并用 `node scripts/test-tasks.js --task <id>` 单独执行。
 
 内核 `GET /` 返回 404 JSON。手机远程控制台位于 `tools/remote-console/`，用独立回环端口读取桌面配置。新增或调整手机设置时，核对桌面入口和共用配置接口。
 

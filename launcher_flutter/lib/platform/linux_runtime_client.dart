@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'desktop_endpoint.dart';
+
 class LinuxRuntimeException implements Exception {
   LinuxRuntimeException(this.code, this.message);
 
@@ -41,9 +43,15 @@ Map<String, dynamic> decodeRuntimeResponse(String raw) {
           : 'Linux runtime 拒绝了操作。',
     );
   }
-  return decoded['data'] is Map<String, dynamic>
-      ? Map<String, dynamic>.from(decoded['data'] as Map<String, dynamic>)
-      : <String, dynamic>{};
+  // 只有明确返回空对象才表示内核已停，格式错误不能放行离线保存。
+  final data = decoded['data'];
+  if (data is! Map<String, dynamic>) {
+    throw LinuxRuntimeException(
+      'runtime_response_invalid',
+      'Linux runtime 返回的数据结构无效。',
+    );
+  }
+  return data;
 }
 
 String? linuxCloseActionFromConfig(Object? value) {
@@ -257,6 +265,23 @@ class LinuxRuntimeClient {
     }
   }
 
+  Future<({String path, String key, int pid})?> kernelEndpoint() async {
+    final data = await request('kernel-endpoint');
+    if (data.isEmpty) return null;
+    final path = data['path'];
+    final key = data['key'];
+    final pid = data['pid'];
+    if (path is! String ||
+        !DesktopEndpoint.validUnixPath(path) ||
+        key is! String ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(key) ||
+        pid is! int ||
+        pid <= 0) {
+      throw LinuxRuntimeException('runtime_response_invalid', '内核连接信息无效');
+    }
+    return (path: path, key: key, pid: pid);
+  }
+
   Future<Map<String, dynamic>> status() => request('status');
   Future<Map<String, dynamic>> start({String? root}) async {
     try {
@@ -268,11 +293,13 @@ class LinuxRuntimeClient {
       final result = await Process.run(script, ['start'],
           workingDirectory: root, environment: environment);
       if (result.exitCode != 0) {
-        throw LinuxRuntimeException('runtime_start_failed', 'Linux runtime 启动失败，请查看启动日志。');
+        throw LinuxRuntimeException(
+            'runtime_start_failed', 'Linux runtime 启动失败，请查看启动日志。');
       }
       return request('status');
     }
   }
+
   Future<Map<String, dynamic>> stop() => request('stop-kernel');
   Future<Map<String, dynamic>> shutdown() => request('stop');
   Future<Map<String, dynamic>> restartKernel() => request('restart-kernel');

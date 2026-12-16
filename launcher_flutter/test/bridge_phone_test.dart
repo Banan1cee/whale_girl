@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/platform/host_control.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
@@ -53,6 +55,8 @@ class _Host extends HostControl {
 
 class _Process implements Process {
   final done = Completer<int>();
+  @override
+  int get pid => 4242;
   @override
   Future<int> get exitCode => done.future;
   @override
@@ -152,6 +156,29 @@ void main() {
     c.snapshot = const LauncherRuntimeSnapshot(nodeUp: true, nodeReady: true);
   });
   tearDown(() => c.dispose());
+  test('start and stop leave an existing external kernel running', () async {
+    final api = LauncherApi(client: MockClient((request) async {
+      expect(request.method, 'GET');
+      expect(request.url.path, '/api/status');
+      return http.Response('{"ok":true,"bridge":{"online":true}}', 200);
+    }));
+    final app = LauncherAppController(platform: env, api: api);
+    addTearDown(app.dispose);
+
+    await app.refreshStatus();
+    expect(app.snapshot.externalNode, isTrue);
+    expect(app.snapshot.ownedNode, isFalse);
+
+    await app.startAll();
+    expect(app.statusText, contains('检测到外部内核'));
+    expect(env.children, isEmpty);
+
+    await app.stopAll();
+    expect(app.snapshot.nodeReady, isTrue);
+    expect(app.snapshot.externalNode, isTrue);
+    expect(app.snapshot.ownedNode, isFalse);
+    expect(app.statusText, contains('外部内核仍在运行'));
+  });
   void offline() {
     (c.api as _Api).state = c.snapshot = const LauncherRuntimeSnapshot();
   }
@@ -165,8 +192,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 950));
     expect(env.calls, ['check', 'upgrade', 'check', 'kernel']);
     expect(env.children, isEmpty);
-    (c.api as _Api).state =
-        const LauncherRuntimeSnapshot(nodeUp: true, nodeReady: true);
+    (c.api as _Api).state = const LauncherRuntimeSnapshot(
+      nodeUp: true,
+      nodeReady: true,
+      kernelPid: 4242,
+    );
     await tester.pump(const Duration(seconds: 1));
     expect(c.isBusy, false);
     await task;

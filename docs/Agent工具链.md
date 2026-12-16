@@ -23,9 +23,10 @@
 
 模型只填它该填的字段。会话标识、说话人、桥接账号一律由宿主补：
 
-- `memory_recall` 自动带上当前 `chatId` / `chatType`，不能查别的会话；
-- `moments_interact` 的 `account` 取 `wechat.status@1` 里桥接**当前确认**的账号，模型填了也不认；
-- 朋友圈互动仍按原样要求「发布者准确昵称 + 正文关键词」定位动态，关键词应取自 `moments_read` 读到的正文，不允许凭记忆编。
+- `memory_recall` 自动带上当前 `chatId` / `chatType` / `platform`，不能查别的会话；网页会话按 `web:` 前缀召回，不会错查微信会话；
+- `moments_interact` 的 `account` 取 `wechat.status@1` 里桥接**当前确认**的账号，模型填了也不认；同一个动作类工具每轮只执行一次，重复调用只回 `already_called`；
+- `contact_lookup` 只投影显示名与备注，没有昵称/备注的联系人显示为「未命名」，`total` 是本次搜索命中条数；
+- 朋友圈互动仍按原样要求「发布者准确昵称 + 正文关键词」定位动态，关键词应取自 `moments_read` 读到的正文，不允许凭记忆编；主人说「取消赞」时不会把 `like` 当成同意。
 
 ## 动作类的同意语义
 
@@ -42,6 +43,12 @@
 - 语音：只回开关、概率、音色，厂商、模型名和「语气指令」留在宿主；
 - 桥接状态：只回在线、UIA、ffmpeg、最后心跳，去掉 `accountWxid` 等账号字段；
 - 记忆：最多 3 段、每段 800 字；日记正文最多 1200 字。
+
+## 诊断
+
+调试日志的 `[agent] stage=request` 标出本轮协议（`text` 或 `native`）和工具数量，`stage=response calls=N` 是适配器交给循环的调用数，尚未校验工具名、参数和预算。服务端原生联网单独记为 `stage=call tool=native_web_tools`。
+
+`stage=call` 表示尝试调用，`stage=result` 的 `returned` 表示执行函数返回，`failed` 表示抛错。插件可以正常返回无结果或业务错误，因此 `returned` 和 `stage=final usedTools=true` 都不能证明查到了资料。诊断不记录参数、聊天正文或返回内容。
 
 ## 回归
 

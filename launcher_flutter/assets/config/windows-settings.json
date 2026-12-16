@@ -1,72 +1,5 @@
 {
   "schema": "whale-girl/windows-settings/v1",
-  "generatedBy": "scripts/export-windows-settings.js",
-  "flutterUsage": "assets/config/windows-settings.json",
-  "source": {
-    "settingsPage": "launcher/Views/SettingsPage.xaml.cs",
-    "fieldSpecContract": {
-      "fields": [
-        "Path",
-        "Label",
-        "Kind",
-        "Hint",
-        "Min",
-        "Max",
-        "InputMin",
-        "InputMax",
-        "Options",
-        "IsInt",
-        "Unit"
-      ],
-      "defaults": {
-        "Kind": "text",
-        "Hint": "",
-        "IsInt": true,
-        "Unit": ""
-      }
-    },
-    "files": [
-      {
-        "path": "launcher/Views/SettingsPage.xaml.cs",
-        "sha256": "d196aa85aa4235b029285687c6cac031ee02f6fd734e036bb9a82681cee5969e",
-        "bytes": 169450
-      },
-      {
-        "path": "launcher/Appearance.cs",
-        "sha256": "49f17eb765def0b726ee3a498841aa5e218d494456fff88bf7c60c285c76bcd7",
-        "bytes": 52039
-      },
-      {
-        "path": "launcher/ConfigSaver.cs",
-        "sha256": "735f5209a8d44a0295bba8589eb3247a3d904234e79563c08b9cc01c586edd12",
-        "bytes": 2637
-      },
-      {
-        "path": "src/http/routes/config.js",
-        "sha256": "11530b45360f3468f02199d7c55d5a792bcbe8d769659c881c60f2d09a833939",
-        "bytes": 3657
-      },
-      {
-        "path": "src/http/routes/settings.js",
-        "sha256": "4620bdb4418714342551482159a75d6fbd76ab748abf86ded610f6af61d41a2d",
-        "bytes": 2281
-      },
-      {
-        "path": "src/services/settings.js",
-        "sha256": "db939240627010c1b46d1fa34bdb513529e1ade2766cbd5ed1de56e38c2d5fb7",
-        "bytes": 17507
-      }
-    ]
-  },
-  "coverage": {
-    "fieldSpecTotal": 48,
-    "fieldSpecStatic": 33,
-    "fieldSpecDynamic": 15,
-    "dynamicUiFields": 28,
-    "fieldTotal": 76,
-    "groups": 11,
-    "sourceFieldSpecMissing": 0
-  },
   "interfaces": {
     "config-patch": {
       "read": {
@@ -296,13 +229,6 @@
             "blankMeansUnchanged": false,
             "statusProjection": false
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2146,
-            "anchor": "Row(\"模型服务\""
-          },
-          "fieldSpecBacked": false,
           "group": "api.chat"
         },
         {
@@ -333,13 +259,6 @@
             "blankMeansUnchanged": false,
             "statusProjection": false
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2147,
-            "anchor": "Row(\"接口地址\""
-          },
-          "fieldSpecBacked": false,
           "group": "api.chat"
         },
         {
@@ -370,13 +289,6 @@
             "blankMeansUnchanged": false,
             "statusProjection": false
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2148,
-            "anchor": "Row(\"模型名\""
-          },
-          "fieldSpecBacked": false,
           "group": "api.chat"
         },
         {
@@ -407,13 +319,6 @@
             "blankMeansUnchanged": true,
             "statusProjection": true
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2149,
-            "anchor": "Row(\"API Key\""
-          },
-          "fieldSpecBacked": false,
           "group": "api.chat"
         },
         {
@@ -442,13 +347,6 @@
             "requestPath": "patch.deepseek.temperature",
             "readPath": "config.deepseek.temperature"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2163
-          },
-          "fieldSpecBacked": true,
           "group": "api.chat"
         },
         {
@@ -477,13 +375,6 @@
             "requestPath": "patch.deepseek.maxTokens",
             "readPath": "config.deepseek.maxTokens"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2164
-          },
-          "fieldSpecBacked": true,
           "group": "api.chat"
         },
         {
@@ -512,13 +403,6 @@
             "requestPath": "patch.deepseek.frequencyPenalty",
             "readPath": "config.deepseek.frequencyPenalty"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2166
-          },
-          "fieldSpecBacked": true,
           "group": "api.chat"
         },
         {
@@ -547,13 +431,6 @@
             "requestPath": "patch.deepseek.presencePenalty",
             "readPath": "config.deepseek.presencePenalty"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2167
-          },
-          "fieldSpecBacked": true,
           "group": "api.chat"
         },
         {
@@ -582,13 +459,6 @@
             "requestPath": "patch.deepseek.timeoutMs",
             "readPath": "config.deepseek.timeoutMs"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2169
-          },
-          "fieldSpecBacked": true,
           "group": "api.chat"
         },
         {
@@ -619,13 +489,6 @@
             "blankMeansUnchanged": false,
             "statusProjection": false
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2180,
-            "anchor": "\"深度思考\""
-          },
-          "fieldSpecBacked": false,
           "group": "api.chat"
         }
       ]
@@ -666,13 +529,6 @@
             "blankMeansUnchanged": false,
             "statusProjection": true
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2321,
-            "anchor": "var visionProviderRow"
-          },
-          "fieldSpecBacked": false,
           "group": "api.vision"
         },
         {
@@ -706,13 +562,6 @@
             "blankMeansUnchanged": false,
             "statusProjection": true
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2323,
-            "anchor": "visionUrlRow"
-          },
-          "fieldSpecBacked": false,
           "group": "api.vision"
         },
         {
@@ -746,13 +595,6 @@
             "blankMeansUnchanged": false,
             "statusProjection": true
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2322,
-            "anchor": "visionModelRow"
-          },
-          "fieldSpecBacked": false,
           "group": "api.vision"
         },
         {
@@ -781,13 +623,6 @@
             "requestPath": "patch.vision.timeoutMs",
             "readPath": "config.vision.timeoutMs"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2324
-          },
-          "fieldSpecBacked": true,
           "group": "api.vision"
         },
         {
@@ -821,13 +656,6 @@
             "blankMeansUnchanged": true,
             "statusProjection": true
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2325,
-            "anchor": "visionKeyRow"
-          },
-          "fieldSpecBacked": false,
           "group": "api.vision"
         }
       ]
@@ -866,13 +694,6 @@
             "requestPath": "patch.voice.enabled",
             "readPath": "config.voice.enabled"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2469,
-            "anchor": "Row(\"启用语音识别\""
-          },
-          "fieldSpecBacked": false,
           "group": "api.voice"
         },
         {
@@ -922,13 +743,6 @@
             "requestPath": "patch.voice.provider",
             "readPath": "config.voice.provider"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2476,
-            "anchor": "var voiceProviderChoices"
-          },
-          "fieldSpecBacked": false,
           "group": "api.voice"
         },
         {
@@ -962,13 +776,6 @@
               "requestPath": "paths[]"
             }
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2490
-          },
-          "fieldSpecBacked": true,
           "group": "api.voice"
         },
         {
@@ -997,13 +804,6 @@
             "requestPath": "patch.voice.baseUrl",
             "readPath": "config.voice.baseUrl"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2491
-          },
-          "fieldSpecBacked": true,
           "group": "api.voice"
         },
         {
@@ -1032,13 +832,6 @@
             "requestPath": "patch.voice.model",
             "readPath": "config.voice.model"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2492
-          },
-          "fieldSpecBacked": true,
           "group": "api.voice"
         },
         {
@@ -1067,13 +860,6 @@
             "requestPath": "patch.voice.timeoutMs",
             "readPath": "config.voice.timeoutMs"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2496
-          },
-          "fieldSpecBacked": true,
           "group": "api.voice"
         },
         {
@@ -1102,13 +888,6 @@
             "requestPath": "patch.voice.maxSeconds",
             "readPath": "config.voice.maxSeconds"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2497
-          },
-          "fieldSpecBacked": true,
           "group": "api.voice"
         }
       ]
@@ -1147,13 +926,6 @@
             "requestPath": "patch.websearch.api.enabled",
             "readPath": "config.websearch.api.enabled"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2555,
-            "anchor": "Row(\"启用搜索 API\""
-          },
-          "fieldSpecBacked": false,
           "group": "api.search"
         },
         {
@@ -1182,13 +954,6 @@
             "requestPath": "patch.websearch.api.followChat",
             "readPath": "config.websearch.api.followChat"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2562,
-            "anchor": "Row(\"跟随主模型\""
-          },
-          "fieldSpecBacked": false,
           "group": "api.search"
         },
         {
@@ -1226,13 +991,6 @@
             "requestPath": "patch.websearch.api.providers",
             "readPath": "config.websearch.api.providers"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2580,
-            "anchor": "var apiChoices"
-          },
-          "fieldSpecBacked": false,
           "group": "api.search"
         },
         {
@@ -1266,13 +1024,6 @@
               "requestPath": "paths[]"
             }
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2636
-          },
-          "fieldSpecBacked": true,
           "group": "api.search"
         },
         {
@@ -1306,13 +1057,6 @@
               "requestPath": "paths[]"
             }
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2639
-          },
-          "fieldSpecBacked": true,
           "group": "api.search"
         },
         {
@@ -1341,13 +1085,6 @@
             "requestPath": "patch.websearch.zhihu.dailyLimit",
             "readPath": "config.websearch.zhihu.dailyLimit"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 2640
-          },
-          "fieldSpecBacked": true,
           "group": "api.search"
         }
       ]
@@ -1392,13 +1129,6 @@
               "value": ""
             }
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 208,
-            "anchor": "var password"
-          },
-          "fieldSpecBacked": false,
           "group": "admin"
         },
         {
@@ -1427,13 +1157,6 @@
             "requestPath": "patch.admin.minutes",
             "readPath": "config.admin.minutes"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "dynamic",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 210
-          },
-          "fieldSpecBacked": true,
           "group": "admin"
         }
       ]
@@ -1474,13 +1197,6 @@
             "requestPath": "patch.group.requireAt",
             "readPath": "config.group.requireAt"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 359,
-            "anchor": "[\"group.requireAt\"]"
-          },
-          "fieldSpecBacked": false,
           "group": "advanced.group"
         },
         {
@@ -1511,13 +1227,6 @@
             "requestPath": "patch.group.freeChat",
             "readPath": "config.group.freeChat"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 360,
-            "anchor": "[\"group.freeChat\"]"
-          },
-          "fieldSpecBacked": false,
           "group": "advanced.group"
         },
         {
@@ -1546,13 +1255,6 @@
             "requestPath": "patch.group.freeChatChance",
             "readPath": "config.group.freeChatChance"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 104
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.group"
         },
         {
@@ -1581,13 +1283,6 @@
             "requestPath": "patch.group.cooldownSec",
             "readPath": "config.group.cooldownSec"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 105
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.group"
         },
         {
@@ -1616,13 +1311,6 @@
             "requestPath": "patch.group.maxRepliesPerMinute",
             "readPath": "config.group.maxRepliesPerMinute"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 106
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.group"
         },
         {
@@ -1651,13 +1339,6 @@
             "requestPath": "patch.group.masterAlwaysReply",
             "readPath": "config.group.masterAlwaysReply"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 107
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.group"
         },
         {
@@ -1686,13 +1367,6 @@
             "requestPath": "patch.group.engagedMinutes",
             "readPath": "config.group.engagedMinutes"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 108
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.group"
         },
         {
@@ -1721,13 +1395,6 @@
             "requestPath": "patch.group.silentMinutes",
             "readPath": "config.group.silentMinutes"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 109
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.group"
         },
         {
@@ -1756,13 +1423,6 @@
             "requestPath": "patch.chat.messageSettleMs",
             "readPath": "config.chat.messageSettleMs"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 110
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.group"
         },
         {
@@ -1791,13 +1451,6 @@
             "requestPath": "patch.chat.groupMaxBatchWaitMs",
             "readPath": "config.chat.groupMaxBatchWaitMs"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 111
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.group"
         }
       ]
@@ -1836,13 +1489,6 @@
             "requestPath": "patch.wechat.dbDir",
             "readPath": "config.wechat.dbDir"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 115
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.wechat"
         },
         {
@@ -1871,13 +1517,6 @@
             "requestPath": "patch.wechat.staleAfterSec",
             "readPath": "config.wechat.staleAfterSec"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 116
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.wechat"
         },
         {
@@ -1906,13 +1545,6 @@
             "requestPath": "patch.wechat.ignoreSenders",
             "readPath": "config.wechat.ignoreSenders"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 117
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.wechat"
         },
         {
@@ -1941,13 +1573,6 @@
             "requestPath": "patch.wechat.pipelineWorkers",
             "readPath": "config.wechat.pipelineWorkers"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 118
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.wechat"
         },
         {
@@ -1976,13 +1601,6 @@
             "requestPath": "patch.wechat.pipelineQueueLimit",
             "readPath": "config.wechat.pipelineQueueLimit"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 119
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.wechat"
         }
       ]
@@ -2021,13 +1639,6 @@
             "requestPath": "patch.websearch.city",
             "readPath": "config.websearch.city"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 124
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.web-links"
         },
         {
@@ -2056,13 +1667,6 @@
             "requestPath": "patch.agentTools.enabled",
             "readPath": "config.agentTools.enabled"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 125
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.web-links"
         },
         {
@@ -2091,13 +1695,6 @@
             "requestPath": "patch.agentTools.webSearch",
             "readPath": "config.agentTools.webSearch"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 126
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.web-links"
         },
         {
@@ -2126,13 +1723,6 @@
             "requestPath": "patch.agentTools.plugins",
             "readPath": "config.agentTools.plugins"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 127
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.web-links"
         },
         {
@@ -2161,13 +1751,6 @@
             "requestPath": "patch.websearch.timeoutMs",
             "readPath": "config.websearch.timeoutMs"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 128
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.web-links"
         },
         {
@@ -2196,13 +1779,6 @@
             "requestPath": "patch.links.enabled",
             "readPath": "config.links.enabled"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 129
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.web-links"
         },
         {
@@ -2231,13 +1807,6 @@
             "requestPath": "patch.links.timeoutMs",
             "readPath": "config.links.timeoutMs"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 130
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.web-links"
         },
         {
@@ -2266,13 +1835,6 @@
             "requestPath": "patch.links.cacheMinutes",
             "readPath": "config.links.cacheMinutes"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 131
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.web-links"
         }
       ]
@@ -2311,13 +1873,6 @@
             "requestPath": "patch.features.envContext",
             "readPath": "config.features.envContext"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 135
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.conversation"
         },
         {
@@ -2346,13 +1901,6 @@
             "requestPath": "patch.features.relations",
             "readPath": "config.features.relations"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 136
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.conversation"
         },
         {
@@ -2381,13 +1929,6 @@
             "requestPath": "patch.features.groupAddressGuard",
             "readPath": "config.features.groupAddressGuard"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 137
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.conversation"
         },
         {
@@ -2416,13 +1957,6 @@
             "requestPath": "patch.features.memorySnapshot",
             "readPath": "config.features.memorySnapshot"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 138
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.conversation"
         },
         {
@@ -2451,13 +1985,6 @@
             "requestPath": "patch.features.mediaCleanup",
             "readPath": "config.features.mediaCleanup"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 139
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.conversation"
         }
       ]
@@ -2496,13 +2023,6 @@
             "requestPath": "patch.memory.dialogueBudget",
             "readPath": "config.memory.dialogueBudget"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 143
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.runtime"
         },
         {
@@ -2531,13 +2051,6 @@
             "requestPath": "patch.env.timezone",
             "readPath": "config.env.timezone"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 144
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.runtime"
         },
         {
@@ -2566,13 +2079,6 @@
             "requestPath": "patch.server.host",
             "readPath": "config.server.host"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 145
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.runtime"
         },
         {
@@ -2618,13 +2124,6 @@
             "requestPath": "patch.server.port",
             "readPath": "config.server.port"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 146
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.runtime"
         },
         {
@@ -2666,13 +2165,6 @@
             "requestPath": "patch.log.level",
             "readPath": "config.log.level"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 147
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.runtime"
         },
         {
@@ -2701,13 +2193,6 @@
             "requestPath": "patch.storage.mediaKeepDays",
             "readPath": "config.storage.mediaKeepDays"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 148
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.runtime"
         },
         {
@@ -2736,13 +2221,6 @@
             "requestPath": "patch.storage.mediaMaxMB",
             "readPath": "config.storage.mediaMaxMB"
           },
-          "source": {
-            "kind": "field-spec",
-            "scope": "static",
-            "file": "launcher/Views/SettingsPage.xaml.cs",
-            "line": 149
-          },
-          "fieldSpecBacked": true,
           "group": "advanced.runtime"
         }
       ]
@@ -2789,13 +2267,6 @@
             "requestPath": "theme",
             "readPath": "theme"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Appearance.cs",
-            "line": 276,
-            "anchor": "theme = Theme"
-          },
-          "fieldSpecBacked": false,
           "group": "appearance"
         },
         {
@@ -2823,13 +2294,6 @@
             "requestPath": "backdrop",
             "readPath": "backdrop"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Appearance.cs",
-            "line": 277,
-            "anchor": "backdrop = Backdrop"
-          },
-          "fieldSpecBacked": false,
           "group": "appearance"
         },
         {
@@ -2870,13 +2334,6 @@
             "requestPath": "backdropFit",
             "readPath": "backdropFit"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Appearance.cs",
-            "line": 281,
-            "anchor": "backdropFit = BackdropFit"
-          },
-          "fieldSpecBacked": false,
           "group": "appearance"
         },
         {
@@ -2904,13 +2361,6 @@
             "requestPath": "backdropBlur",
             "readPath": "backdropBlur"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Appearance.cs",
-            "line": 278,
-            "anchor": "backdropBlur = BackdropBlur"
-          },
-          "fieldSpecBacked": false,
           "group": "appearance"
         },
         {
@@ -2942,13 +2392,6 @@
             "requestPath": "backdropOpacity",
             "readPath": "backdropOpacity"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Appearance.cs",
-            "line": 279,
-            "anchor": "backdropOpacity = BackdropOpacity"
-          },
-          "fieldSpecBacked": false,
           "group": "appearance"
         },
         {
@@ -2980,13 +2423,6 @@
             "requestPath": "surfaceOpacity",
             "readPath": "surfaceOpacity"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Appearance.cs",
-            "line": 280,
-            "anchor": "surfaceOpacity = SurfaceOpacity"
-          },
-          "fieldSpecBacked": false,
           "group": "appearance"
         },
         {
@@ -3014,13 +2450,6 @@
             "requestPath": "monet",
             "readPath": "monet"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Appearance.cs",
-            "line": 282,
-            "anchor": "monet = MonetEnabled"
-          },
-          "fieldSpecBacked": false,
           "group": "appearance"
         },
         {
@@ -3048,13 +2477,6 @@
             "requestPath": "accentColor",
             "readPath": "accentColor"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Appearance.cs",
-            "line": 284,
-            "anchor": "accentColor = AccentOverride"
-          },
-          "fieldSpecBacked": false,
           "group": "appearance"
         },
         {
@@ -3082,13 +2504,6 @@
             "requestPath": "tintColor",
             "readPath": "tintColor"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Appearance.cs",
-            "line": 285,
-            "anchor": "tintColor = TintOverride"
-          },
-          "fieldSpecBacked": false,
           "group": "appearance"
         },
         {
@@ -3116,13 +2531,6 @@
             "requestPath": "textColor",
             "readPath": "textColor"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Appearance.cs",
-            "line": 286,
-            "anchor": "textColor = TextOverride"
-          },
-          "fieldSpecBacked": false,
           "group": "appearance"
         },
         {
@@ -3150,13 +2558,6 @@
             "requestPath": "textHalo",
             "readPath": "textHalo"
           },
-          "source": {
-            "kind": "dynamic-ui",
-            "file": "launcher/Appearance.cs",
-            "line": 283,
-            "anchor": "textHalo = TextHaloEnabled"
-          },
-          "fieldSpecBacked": false,
           "group": "appearance"
         }
       ]
@@ -3189,13 +2590,7 @@
           }
         }
       ],
-      "interface": "config-patch",
-      "source": {
-        "kind": "dynamic-behavior",
-        "file": "launcher/Views/SettingsPage.xaml.cs",
-        "line": 357,
-        "anchor": "_saver.SaveAsync"
-      }
+      "interface": "config-patch"
     },
     {
       "id": "chat.providerSelection",
@@ -3208,13 +2603,7 @@
         "thinking"
       ],
       "interface": "settings",
-      "detail": "Selecting a provider fills baseUrl/model from /api/settings.providers and POSTs the whole chat form.",
-      "source": {
-        "kind": "dynamic-behavior",
-        "file": "launcher/Views/SettingsPage.xaml.cs",
-        "line": 2068,
-        "anchor": "cmb.SelectionChanged"
-      }
+      "detail": "Selecting a provider fills baseUrl/model from /api/settings.providers and POSTs the whole chat form."
     },
     {
       "id": "vision.modeVisibility",
@@ -3238,13 +2627,7 @@
           "visionProvider": "custom"
         }
       },
-      "interface": "mixed",
-      "source": {
-        "kind": "dynamic-behavior",
-        "file": "launcher/Views/SettingsPage.xaml.cs",
-        "line": 2344,
-        "anchor": "void ApplyVisionMode"
-      }
+      "interface": "mixed"
     },
     {
       "id": "voice.manualVisibility",
@@ -3260,13 +2643,7 @@
           "voice.provider": "follow"
         }
       },
-      "interface": "config-patch",
-      "source": {
-        "kind": "dynamic-behavior",
-        "file": "launcher/Views/SettingsPage.xaml.cs",
-        "line": 2500,
-        "anchor": "void PaintVoiceMode"
-      }
+      "interface": "config-patch"
     },
     {
       "id": "search.policyLock",
@@ -3278,13 +2655,7 @@
         "websearch.api.providers"
       ],
       "detail": "DeepSeek and supported Qwen models lock search route selection; the UI mirrors the server policy.",
-      "interface": "config-patch",
-      "source": {
-        "kind": "dynamic-behavior",
-        "file": "launcher/Views/SettingsPage.xaml.cs",
-        "line": 2658,
-        "anchor": "void SyncSearchPolicy"
-      }
+      "interface": "config-patch"
     },
     {
       "id": "search.removeProvider",
@@ -3295,13 +2666,7 @@
         "websearch.deepseek.apiKey",
         "websearch.zhihu.accessSecret"
       ],
-      "interface": "config-patch+clear-secrets",
-      "source": {
-        "kind": "dynamic-behavior",
-        "file": "launcher/Views/SettingsPage.xaml.cs",
-        "line": 2606,
-        "anchor": "remove.Click"
-      }
+      "interface": "config-patch+clear-secrets"
     }
   ],
   "actions": [
@@ -3407,8 +2772,7 @@
       "reason": "Theme packages are installed and toggled in the plugin market; Settings only previews the active package.",
       "files": [
         "data/launcher-theme.json"
-      ],
-      "managedBy": "launcher/LauncherTheme.cs and plugin market"
+      ]
     },
     {
       "id": "page.style",
@@ -3417,8 +2781,7 @@
       "reason": "Import/apply/cancel/disable is a dedicated JSON workflow, not a scalar launcher-ui.json field.",
       "files": [
         "data/launcher-pages.json"
-      ],
-      "managedBy": "launcher/PageAppearance.cs"
+      ]
     },
     {
       "id": "legacy.memory",
@@ -3427,8 +2790,7 @@
       "reason": "Automatic conversion/import actions need status, confirm, apply and ack UI rather than a normal field.",
       "files": [
         "data/memory/legacy/"
-      ],
-      "managedBy": "/api/memory/import endpoints"
+      ]
     },
     {
       "id": "search.policy",
@@ -3437,8 +2799,7 @@
       "reason": "The server-computed model policy can disable manual search controls and override the visible API route.",
       "files": [
         "src/infra/modelFollow.js"
-      ],
-      "managedBy": "/api/settings.status/search"
+      ]
     }
   ]
 }

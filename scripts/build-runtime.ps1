@@ -116,9 +116,12 @@ function Get-Closure($packages) {
 $vendorManifest = Join-Path $root 'vendor\MANIFEST.sha256'
 if (-not (Test-Path $vendorManifest)) { Fail '缺少 vendor\MANIFEST.sha256；vendor/wechatauto 没有入库？' }
 $vendorHash = (Get-FileHash $vendorManifest -Algorithm SHA256).Hash.ToLower()
-$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|schema=3"
+$nodeVersion = 'v24.24.0'
+$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|node=$nodeVersion|schema=4"
 $marker = Join-Path $runtime '.built'
-if ((Test-Path $marker) -and (Test-Path $pythonExe) -and (Test-Path (Join-Path $runtime 'node.exe')) -and
+if (-not $Force -and (Test-Path (Join-Path $runtime 'runtime-id.txt')) -and
+    (Test-Path $marker) -and (Test-Path $pythonExe) -and (Test-Path (Join-Path $runtime 'node.exe')) -and
+    ((& (Join-Path $runtime 'node.exe') -v) -eq $nodeVersion) -and
     ((Get-Content $marker -Raw -ErrorAction SilentlyContinue).Trim() -eq $stamp)) {
   Info '运行环境已就绪（命中缓存），跳过构建'
   & $pythonExe -c "import wechatauto, psutil, win32com, uiautomation, pysilk; print('imports ok')" 2>&1 | Select-Object -Last 2
@@ -139,14 +142,16 @@ Step '1/6 node.exe'
 $nodeExe = Join-Path $runtime 'node.exe'
 if ($SkipNode) {
   Info '按参数跳过（复用已有 node.exe）'
-} elseif ((Test-Path $nodeExe) -and -not $Force) {
+} elseif ((Test-Path $nodeExe) -and -not $Force -and ((& $nodeExe -v) -eq $nodeVersion)) {
   Info "已有 node.exe $(& $nodeExe -v)"
 } else {
   $sysNode = (Get-Command node -ErrorAction SilentlyContinue).Source
-  if (-not $sysNode) { Fail '本机没有 node，无法取 node.exe；装 Node 24 LTS 后重跑' }
+  if (-not $sysNode -or ((& $sysNode -v) -ne $nodeVersion)) { Fail "构建需要 Node $nodeVersion" }
   Copy-Item $sysNode $nodeExe -Force
   Info "从 $sysNode 复制，$(& $nodeExe -v)"
 }
+
+if ((& $nodeExe -v) -ne $nodeVersion) { Fail "内置 Node 版本必须为 $nodeVersion" }
 
 # ---------------------------------------------------------------- 2. python
 Step '2/6 CPython embeddable'
@@ -343,6 +348,11 @@ $manifest = [ordered]@{
 $manifestPath = Join-Path $runtime 'manifest.json'
 [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
 
+# 排除构建时间，只有依赖、供应商源码或运行时二进制变化才需要重新下载完整包。
+$identity = "$stamp|$($manifest.node.sha256)|$($manifest.python.sha256)|$($manifest.packages | ConvertTo-Json -Compress -Depth 5)"
+$sha = [Security.Cryptography.SHA256]::Create()
+$id = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity))).Replace('-', '').ToLowerInvariant()
+[IO.File]::WriteAllText((Join-Path $runtime 'runtime-id.txt'), $id, [Text.Encoding]::ASCII)
 [IO.File]::WriteAllText((Join-Path $runtime '.built'), $stamp)  # 下次命中缓存时据此跳过
 
 Write-Host "`n✓ runtime 就绪" -ForegroundColor Green
