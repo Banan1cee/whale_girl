@@ -3,10 +3,12 @@ import importlib.util
 import json
 import os
 import struct
+import sys
 import tempfile
 import unittest
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 
@@ -113,6 +115,17 @@ class VoiceMediaTest(unittest.TestCase):
                 {"action": "voices", "provider": "deepseek", "key": "fixture"},
             )
             self.assertEqual(choices["choices"][0]["Id"], "stella")
+
+    def test_audio_device_enumeration_uses_winrt(self):
+        device = SimpleNamespace(id="out", name="Output")
+        enumeration = SimpleNamespace(find_all_async_aqs_filter=mock.AsyncMock(return_value=[device]))
+        media_devices = SimpleNamespace(get_audio_render_selector=mock.Mock(return_value="selector"))
+        with mock.patch.dict(sys.modules, {
+            "winrt.windows.devices.enumeration": SimpleNamespace(DeviceInformation=enumeration),
+            "winrt.windows.media.devices": SimpleNamespace(MediaDevice=media_devices),
+        }):
+            self.assertEqual(media.list_audio_devices(), [{"id": "out", "name": "Output"}])
+        enumeration.find_all_async_aqs_filter.assert_awaited_once_with("selector")
 
     def test_unavailable_device_does_not_hide_settings(self):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(

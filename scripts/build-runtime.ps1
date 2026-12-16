@@ -32,11 +32,17 @@ param(
     'psutil==7.2.2', 'pywin32==312', 'requests==2.34.2',
     'uiautomation==2.0.29', 'comtypes==1.4.17',
     'colorama==0.4.6', 'Pillow==13.0.0', 'pyperclip==1.11.0',
-    'cryptography==50.0.2', 'winsdk==1.0.0b10', 'imageio-ffmpeg==0.8.1',
+    'cryptography==50.0.2', 'imageio-ffmpeg==0.8.1', 'numpy==2.5.5',
     'winrt-runtime==3.2.1', 'winrt-Windows.Media.Ocr==3.2.1',
     'winrt-Windows.Graphics.Imaging==3.2.1', 'winrt-Windows.Storage==3.2.1',
+    'winrt-Windows.Storage.Streams==3.2.1',
+    'winrt-Windows.Devices.Enumeration==3.2.1',
+    'winrt-Windows.Media.Devices==3.2.1',
+    'winrt-Windows.Foundation==3.2.1',
+    'winrt-Windows.Foundation.Collections==3.2.1',
+    'winrt-Windows.Media.Playback==3.2.1',
     'typing-extensions==4.15.0',
-    'zstandard==0.25.0', 'opencv-python==5.0.0.93', 'pyautogui==0.9.54', 'silk-python==0.2.9'),
+    'zstandard==0.25.0', 'pyautogui==0.9.54', 'silk-python==0.2.9'),
   [string]$Mirror = 'https://pypi.tuna.tsinghua.edu.cn/simple',
   [switch]$Force,
   [switch]$SkipNode
@@ -115,16 +121,29 @@ function Get-Closure($packages) {
 # vendor/wechatauto 也要进指纹：换了 vendored 源码必须重新构建，不能命中旧 runtime
 $vendorManifest = Join-Path $root 'vendor\MANIFEST.sha256'
 if (-not (Test-Path $vendorManifest)) { Fail '缺少 vendor\MANIFEST.sha256；vendor/wechatauto 没有入库？' }
+$cv2Compat = Join-Path $root 'bridge\compat\cv2'
+if (-not (Test-Path (Join-Path $cv2Compat '__init__.py'))) { Fail '缺少 bridge\compat\cv2\__init__.py' }
 $vendorHash = (Get-FileHash $vendorManifest -Algorithm SHA256).Hash.ToLower()
+$cv2Entries = @(Get-ChildItem -LiteralPath $cv2Compat -Recurse -File |
+  Where-Object { $_.FullName -notmatch '[\\/]__pycache__[\\/]' -and $_.Extension -ne '.pyc' } |
+  Sort-Object FullName | ForEach-Object {
+    $_.FullName.Substring($cv2Compat.Length + 1).Replace('\', '/') + ':' +
+      (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  })
+$cv2Sha = [Security.Cryptography.SHA256]::Create()
+$cv2Hash = [BitConverter]::ToString($cv2Sha.ComputeHash(
+  [Text.Encoding]::UTF8.GetBytes(($cv2Entries -join "`n"))
+)).Replace('-', '').ToLowerInvariant()
+$cv2Sha.Dispose()
 $nodeVersion = 'v24.24.0'
-$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|node=$nodeVersion|schema=4"
+$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|cv2=$cv2Hash|node=$nodeVersion|schema=5"
 $marker = Join-Path $runtime '.built'
 if (-not $Force -and (Test-Path (Join-Path $runtime 'runtime-id.txt')) -and
     (Test-Path $marker) -and (Test-Path $pythonExe) -and (Test-Path (Join-Path $runtime 'node.exe')) -and
     ((& (Join-Path $runtime 'node.exe') -v) -eq $nodeVersion) -and
     ((Get-Content $marker -Raw -ErrorAction SilentlyContinue).Trim() -eq $stamp)) {
   Info '运行环境已就绪（命中缓存），跳过构建'
-  & $pythonExe -c "import wechatauto, psutil, win32com, uiautomation, pysilk; print('imports ok')" 2>&1 | Select-Object -Last 2
+  & $pythonExe -c "import cv2, numpy as np, wechatauto, psutil, win32com, uiautomation, pysilk; import winrt.windows.media.ocr, winrt.windows.graphics.imaging, winrt.windows.storage.streams, winrt.windows.devices.enumeration, winrt.windows.media.devices, winrt.windows.foundation, winrt.windows.foundation.collections, winrt.windows.media.playback; print('imports ok')" 2>&1 | Select-Object -Last 2
   if ($LASTEXITCODE -eq 0) { exit 0 }
   Info '缓存里的依赖不完整，回退到完整构建'
 }
@@ -195,7 +214,7 @@ if (Test-Path (Join-Path $sitePackages 'pip')) {
 
 # ---------------------------------------------------------------- 4. 桥接依赖（离线装，缺什么补什么）
 Step '4/6 安装桥接依赖'
-# 一次把整个依赖闭包抓下来（含 numpy / opencv / pyautogui 那一串传递依赖）。
+# 一次把整个依赖闭包抓下来（含 numpy / pyautogui 那一串传递依赖）。
 # 老写法是「pip install --no-index 报第一个缺的 → 下载一个 → 再试」，
 # 31 个包要 31 轮 HTTP；现在一条 pip download 下完，下面的循环只当兜底。
 if (-not (Test-Path (Join-Path $wheelhouse 'wheelhouse.ok'))) {
@@ -220,6 +239,10 @@ for ($round = 1; $round -le 20; $round++) {
 if ($LASTEXITCODE -ne 0) { $out | Select-Object -Last 20; Fail '依赖安装没在 20 轮内收敛' }
 # 装成功才留标记：下次命中缓存时就能跳过整段下载
 if ($LASTEXITCODE -eq 0) { New-Item -ItemType File -Force -Path (Join-Path $wheelhouse 'wheelhouse.ok') | Out-Null }
+
+# 旧 runtime 复用时 pip install 不会自动卸载已经移出依赖表的包。
+& $pythonExe -m pip uninstall -y winsdk opencv-python *> $null
+Info '已清理旧的 winsdk / opencv-python'
 
 # ---------------------------------------------------------------- 4.5 vendored wechatauto
 # wechatauto-replica 不从 PyPI 装：仓库里 vendor/wechatauto 是固定版本的原样源码
@@ -297,9 +320,17 @@ if (-not $post) {
   else { Info '注册表写入被拒（非管理员）：不影响 import 与 UIA；安装器拿到管理员权限后可再补一次' }
 }
 
+# ---------------------------------------------------------------- 5.5 本地 cv2 兼容层
+Step '5.5/6 安装本地 cv2 兼容层'
+$destCv2 = Join-Path $sitePackages 'cv2'
+if (Test-Path $destCv2) { Remove-Item $destCv2 -Recurse -Force }
+Copy-Item -LiteralPath $cv2Compat -Destination $destCv2 -Recurse -Force
+Info "已复制 bridge\compat\cv2 → site-packages\cv2（sha256 $cv2Hash）"
+
 # ---------------------------------------------------------------- 6. 自检 + manifest
 Step '6/6 自检与 manifest'
-$check = & $pythonExe -c "import wechatauto, psutil, win32com, uiautomation, comtypes, pysilk; print('imports ok, wechatauto ' + str(getattr(wechatauto, '__version__', '')))" 2>&1
+$checkCode = "import cv2, numpy as np, wechatauto, psutil, win32com, uiautomation, comtypes, pysilk; import winrt.windows.media.ocr, winrt.windows.graphics.imaging, winrt.windows.storage.streams, winrt.windows.devices.enumeration, winrt.windows.media.devices, winrt.windows.foundation, winrt.windows.foundation.collections, winrt.windows.media.playback; gray = cv2.cvtColor(np.zeros((12, 12, 3), np.uint8), cv2.COLOR_RGB2GRAY); assert cv2.matchTemplate(gray, cv2.resize(gray, (5, 5)), cv2.TM_CCOEFF_NORMED).shape == (8, 8); print('imports ok, wechatauto ' + str(getattr(wechatauto, '__version__', '')))"
+$check = & $pythonExe -c $checkCode 2>&1
 if ($LASTEXITCODE -ne 0) { $check | Select-Object -Last 6; Fail '依赖导入失败' }
 Info $check
 
@@ -308,6 +339,9 @@ $packagesObj = [ordered]@{}
 foreach ($p in ($listJson | ConvertFrom-Json | Sort-Object name)) { $packagesObj[$p.name] = $p.version }
 # wechatauto 不是 pip 装的，pip list 里看不到；manifest 里补一行，方便事后核对版本
 $packagesObj['wechatauto-replica'] = $vendorVer
+foreach ($removed in @('opencv-python', 'winsdk')) {
+  if ($packagesObj.Keys -contains $removed) { Fail "$removed 仍在运行环境里，拒绝生成 manifest" }
+}
 
 # ---------------------------------------------------------------- 6.5 瘦身
 # 装进用户机器的东西越小越好。下面这些运行时一律用不到，删掉不损失任何功能：
@@ -340,6 +374,7 @@ $manifest = [ordered]@{
   node     = [ordered]@{ version = (& $nodeExe -v).Trim(); sha256 = (& $hash $nodeExe) }
   python   = [ordered]@{ version = $PythonVersion; tag = $pyTag; url = $PythonUrl; sha256 = (& $hash $pythonExe) }
   packages = $packagesObj
+  compat   = [ordered]@{ cv2 = $cv2Hash }
   sizes    = [ordered]@{
     pythonMB     = [math]::Round($pyFiles.Sum / 1MB, 1)
     wheelhouseMB = [math]::Round(((Get-ChildItem $wheelhouse -File | Measure-Object Length -Sum).Sum / 1MB), 1)

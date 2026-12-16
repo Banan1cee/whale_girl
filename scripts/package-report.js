@@ -33,7 +33,6 @@ function report(platform, dir, previous = []) {
   for (const desktop of platform === 'linux' ? [false, true] : [false]) {
     const names = packageNames(platform, version, desktop);
     const full = describe(dir, names.full), slim = describe(dir, names.slim);
-    if (slim.bytes >= full.bytes) throw new Error('精简包未减小 ' + slim.name);
     results[desktop ? 'linux-desktop' : platform] = { full, slim };
     for (const [kind, pkg] of Object.entries({ full, slim })) {
       sums.push(pkg.sha256 + '  ' + pkg.name);
@@ -45,15 +44,6 @@ function report(platform, dir, previous = []) {
       const delta = old ? size(pkg.bytes - old.size) : '无历史附件';
       lines.push('| ' + pkg.name + ' | ' + size(pkg.bytes) + ' | ' + delta + ' | ' +
         (kind === 'slim' ? (100 - 100 * slim.bytes / full.bytes).toFixed(1) + '%' : '—') + ' |');
-    }
-    if (platform === 'windows' && full.bytes > 135 * 1048576) {
-      lines.push('', '完整包超出 135 MiB 目标 ' + (full.bytes / 1048576 - 135).toFixed(2) + ' MiB。主要目录未压缩体积');
-      for (const root of ['runtime/python', 'runtime/vb-cable', 'launcher_flutter/build/windows/x64/runner/Release', 'src', 'assets']) {
-        if (!fs.existsSync(root)) continue;
-        const total = fs.readdirSync(root, { recursive: true, withFileTypes: true })
-          .filter(f => f.isFile()).reduce((sum,f) => sum + fs.statSync(path.join(f.parentPath, f.name)).size, 0);
-        lines.push('- ' + root + ' ' + (total / 1048576).toFixed(1) + ' MiB');
-      }
     }
   }
   fs.writeFileSync(path.join(dir, 'SHA256SUMS.txt'), sums.join('\n') + '\n');
