@@ -158,7 +158,7 @@ void main() {
       };
     };
     await library.mount(tester);
-    await _tap(tester, '识别全部待理解');
+    await _tap(tester, '识别未标注图片（2 张）');
     expect(find.textContaining('2 张图片'), findsWidgets);
     expect(find.textContaining('费用'), findsWidgets);
     expect(library.calls, isEmpty);
@@ -189,11 +189,74 @@ void main() {
       (tester) async {
     final library = _Library();
     await library.mount(tester);
-    await _tap(tester, '识别全部待理解');
+    await _tap(tester, '识别未标注图片（2 张）');
     await _tap(tester, '取消');
     expect(library.calls.every((call) => call.$1 == '/api/stickers/status'),
         isTrue);
     expect(find.text('开始识别'), findsNothing);
+  });
+
+  testWidgets('sticker page reloads when kernel becomes ready and after restart',
+      (tester) async {
+    final library = _Library();
+    library.handle = (path, body) async => {'ok': true, 'items': <_Json>[]};
+    final controller = await library.mount(tester, online: false);
+    expect(find.textContaining('请先启动内核'), findsWidgets);
+    await controller.refreshStatus();
+    await tester.pumpAndSettle();
+    expect(library.calls.where((row) => row.$1 == '/api/stickers/status'),
+        hasLength(1));
+    expect(find.text('内核在线'), findsOneWidget);
+    await controller.refreshStatus();
+    await tester.pumpAndSettle();
+    expect(library.calls.where((row) => row.$1 == '/api/stickers/status'),
+        hasLength(1));
+    library.calls.clear();
+    await _tap(tester, '识别未标注图片（2 张）');
+    expect(find.text('开始识别'), findsOneWidget);
+    expect(library.calls, isEmpty);
+    library.handle = (path, body) async => {'ok': true, 'nodeReady': false};
+    await controller.refreshStatus();
+    await tester.pumpAndSettle();
+    await _tap(tester, '开始识别');
+    expect(find.textContaining('未上传图片'), findsWidgets);
+    expect(library.calls.any((row) => row.$1 == '/api/stickers/recognize'),
+        isFalse);
+    library.handle = (path, body) async => {'ok': true, 'items': <_Json>[]};
+    await controller.refreshStatus();
+    await tester.pumpAndSettle();
+    expect(find.text('内核在线'), findsOneWidget);
+  });
+
+  testWidgets('filtered batch counts unique pending images even with tags',
+      (tester) async {
+    final library = _Library();
+    (library.items.first['metadata'] as _Json)['keywords'] = ['考试成功'];
+    await library.mount(tester);
+    final search = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.hintText == '搜索含义、动作或图中文字',
+    );
+    await tester.enterText(search, '考试成功');
+    await tester.pumpAndSettle();
+    await _tap(tester, '识别未标注图片（1 张）');
+    expect(find.textContaining('发送 1 张图片'), findsOneWidget);
+    expect(library.calls, isEmpty);
+    await _tap(tester, '取消');
+  });
+
+  testWidgets('annotated category and unreadable images explain what to do',
+      (tester) async {
+    final library = _Library();
+    library.items.removeRange(0, 3);
+    library.items.add({..._image('broken', 'd'), 'hash': ''});
+    await library.mount(tester);
+    await _tap(tester, '开心');
+    expect(find.textContaining('1 张无法读取'), findsWidgets);
+    await _tap(tester, '识别未标注图片（0 张）');
+    expect(find.text('没有待识别图片'), findsOneWidget);
+    expect(find.textContaining('重新扫描'), findsWidgets);
+    expect(library.calls, isEmpty);
   });
 
   testWidgets('single image recognition is a draft until saved',

@@ -13,7 +13,6 @@ const EMOTIONS = Object.freeze({
   angry: '炸毛',
   happy: '开心',
   dafeiyu: '大肥鱼',
-  huafalin: '华法林',
 });
 // 探针用 logger：由 stickerService/app 注入；子进程（stickerLibraryLocal）不注入 → 完全静默，
 // 免得往被当作 JSON 解析的 stdout 里掺东西。
@@ -34,7 +33,6 @@ const FOLDERS = Object.freeze({
   // 「开心」是硬编码内置分类；旧版本的 其他/通用 等目录里的图也归到这一类，不丢图
   happy: ['开心', 'happy', '通用', '其他', 'other', '嫌弃', 'meh', '敷衍', 'bored'],
   dafeiyu: ['大肥鱼'],
-  huafalin: ['华法林'],
 });
 const EXTRA_PREFIX = 'x:';
 
@@ -46,7 +44,7 @@ function cleanCategoryLabel(value) {
   return label === '.' || label === '..' ? '' : label;
 }
 
-/** 自定义分类 key：内置三类之外的用户分类统一用 x:<标签> */
+/** 自定义分类 key：内置分类之外的用户分类统一用 x:<标签> */
 function extraKey(label) {
   const clean = cleanCategoryLabel(label);
   return clean ? EXTRA_PREFIX + clean : '';
@@ -68,7 +66,6 @@ const LABEL_TO_KEY = Object.freeze({
   炸毛: 'angry',
   开心: 'happy',
   大肥鱼: 'dafeiyu',
-  华法林: 'huafalin',
   其他: 'happy',
 });
 function fail(message, statusCode = 400) { return Object.assign(new Error(message), { statusCode }); }
@@ -978,6 +975,20 @@ function imageType(bytes) {
   if (bytes.length >= 20 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' && bytes.readUInt32LE(4) + 8 === bytes.length) return '.webp';
   return '';
 }
+// 微信保存的部分 GIF 在结束符后附带账号标识。保留原文件的哈希，
+// 仅索引和识图时去掉可确认的尾标，其他非标准尾部仍按损坏处理。
+function stickerImageBytes(bytes) {
+  if (imageType(bytes)) return bytes;
+  if (bytes.length < 22 || bytes.toString('latin1', 0, 3) !== 'GIF') return null;
+  const tail = bytes.subarray(-38);
+  const trailer = tail.lastIndexOf(0x3b);
+  if (trailer < 0) return null;
+  const end = bytes.length - tail.length + trailer + 1;
+  if (bytes[end - 2] !== 0 || !/^wxid_[a-z0-9]{5,32}$/i.test(bytes.toString('latin1', end))) return null;
+  const image = bytes.subarray(0, end);
+  return imageType(image) === '.gif' ? image : null;
+}
+
 function upload(config, root, emotion, files) {
   if (!isOn(config)) throw fail('表情包功能未开启', 404);
   if (!hasEmotion(emotion)) throw fail('请选择有效的情绪');
@@ -1026,6 +1037,6 @@ function upload(config, root, emotion, files) {
 }
 module.exports = { EMOTIONS, categoryFolders, EXTRA_PREFIX, cleanCategoryLabel, extraKey, hasCategory, readExtraCategories, writeExtraCategories, categoryFile, discoverCategories, syncDiscoveredCategories, readIgnored, writeIgnored, normalizeEmotion, categoryFromName, resolveCategory, SYNONYMS, promptCategories, GENERIC, EXTS, MAX_FILE_BYTES, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES,
   hasEmotion, resolveImage, safeDirectory, migrateLegacy, migrateLegacyAsync, stickerDir, regularFile, listImages, listImagesAsync, categoryImages, categoryImagesAsync, categoryItems, categoryItemsAsync, categoryDir, targetForOpen, imagesFor, isOn,
-  invalidateScan, clearScanCache, choose, pick, isStickerRequest, imageType, upload,
+  invalidateScan, clearScanCache, choose, pick, isStickerRequest, imageType, stickerImageBytes, upload,
   isSeriousText, isLivelyText, SERIOUS_WINDOW_MS, SERIOUS_TURNS,
   isUsableCategory, defaultCategory, resolveUsableCategory, categoryInText, setProbeLogger, moodCategory };

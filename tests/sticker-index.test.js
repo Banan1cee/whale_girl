@@ -99,9 +99,9 @@ test('normalize keeps only the metadata contract and limits values', () => {
 
 test('official data comes only from stickerDescriptions hash-to-object entries', () => {
   const descriptions = require('../src/adapters/stickerDescriptions.json');
-  assert.equal(Object.keys(descriptions).length, 61);
+  assert.equal(Object.keys(descriptions).length, 43);
   const official = officialEntries(descriptions);
-  assert.equal(official.size, 61);
+  assert.equal(official.size, 43);
   const known = official.get('14e77ef7f247ceb264f0c4853c0906621a82efa763034e325b78f4536505ef66');
   assert.equal(known.source, 'official');
   assert.match(known.meaning, /夸奖|祝贺/);

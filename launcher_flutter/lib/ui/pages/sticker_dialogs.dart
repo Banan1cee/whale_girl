@@ -20,50 +20,21 @@ extension _StickerDialogs on _StickersPageState {
     if (changed == true && mounted) await _load();
   }
 
-  Future<void> _batchRecognize(List<Map<String, dynamic>> items) async {
-    final seen = <String>{};
-    // 同一个哈希的标注由所有副本共享，先保护整组，避免选中顺序影响结果。
-    final protected = <String>{
-      for (final item in items)
-        if ((_stickerDialogMetadata(item)['source'] ?? 'pending') != 'pending')
-          _stickerDialogHash(item),
-    };
-    final pending = <_StickerBatchTarget>[];
-    var missing = 0;
-    var alreadyAnnotated = 0;
-    var duplicates = 0;
-    for (final raw in items) {
-      final item = Map<String, dynamic>.from(raw);
-      final emotion = '${item['emotion'] ?? item['category'] ?? ''}'.trim();
-      final id = _stickerDialogId(item);
-      final hash = _stickerDialogHash(item);
-      if (emotion.isEmpty || id.isEmpty || hash.isEmpty) {
-        missing++;
-        continue;
-      }
-      if (!seen.add(hash)) {
-        duplicates++;
-        continue;
-      }
-      final target = _StickerBatchTarget(
-        emotion: emotion,
-        id: id,
-        hash: hash,
-        item: item,
-      );
-      if (protected.contains(hash) || !target.shouldSave) {
-        alreadyAnnotated++;
-        continue;
-      }
-      pending.add(target);
-    }
+  Future<void> _batchRecognize(_StickerBatchPlan batch) async {
+    final generation = _kernelGeneration;
+    final pending = batch.pending;
+    final missing = batch.missing;
+    final alreadyAnnotated = batch.alreadyAnnotated;
+    final duplicates = batch.duplicates;
     if (pending.isEmpty) {
       await showAppDialog(
         context,
         title: '没有待识别图片',
-        body: alreadyAnnotated > 0
-            ? '所选图片已经有语义标注。手动标注和已有的 AI 结果会保留。'
-            : '暂时没有可识别的图片，请重新扫描图库。',
+        body: missing > 0
+            ? '$missing 张图片无法读取，请检查图片是否完整，点「重新扫描」后重试。'
+            : alreadyAnnotated > 0
+                ? '这些图片已有含义。想重看某一张，请打开「编辑含义」，点「AI 识别预览」。'
+                : '当前范围没有图片。请添加图片或清除筛选后重试。',
         confirm: '知道了',
         cancel: '关闭',
       );
@@ -80,14 +51,20 @@ extension _StickerDialogs on _StickersPageState {
       confirm: '开始识别',
       cancel: '取消',
     );
-    if (!accepted || !mounted || !c.snapshot.nodeUp) return;
+    if (!accepted || !mounted) return;
+    bool connected() =>
+        mounted && _online && _enabled && generation == _kernelGeneration;
+    if (!connected()) {
+      _showRecognitionError('内核或图库状态已变化，未上传图片。请刷新后重新确认。');
+      return;
+    }
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _StickerBatchRecognitionDialog(
         api: c.api,
         targets: pending,
-        online: () => mounted && c.snapshot.nodeUp,
+        online: connected,
       ),
     );
     if (mounted) await _load();
@@ -194,13 +171,40 @@ class _StickerBatchTarget {
   bool failed = false;
   bool saved = false;
   Map<String, dynamic>? draft;
+}
 
-  bool get shouldSave {
-    final metadata = _stickerDialogMetadata(item);
-    final source = '${metadata['source'] ?? 'pending'}';
-    if (source == 'manual' || source == 'ai') return false;
-    return !_stickerDialogHasMeaning(metadata);
+// 计数、确认和提交共用同一批图片。仅有共同标签的图片仍需要识别。
+class _StickerBatchPlan {
+  _StickerBatchPlan(List<_Entry> entries) {
+    final protected = <String>{
+      for (final entry in entries)
+        if (entry.metadata['source'] != 'pending') _stickerDialogHash(entry.item),
+    };
+    final seen = <String>{};
+    for (final entry in entries) {
+      final id = _stickerDialogId(entry.item);
+      final hash = _stickerDialogHash(entry.item);
+      if (entry.emotion.isEmpty || id.isEmpty || hash.isEmpty) {
+        missing++;
+      } else if (!seen.add(hash)) {
+        duplicates++;
+      } else if (protected.contains(hash)) {
+        alreadyAnnotated++;
+      } else {
+        pending.add(_StickerBatchTarget(
+          emotion: entry.emotion,
+          id: id,
+          hash: hash,
+          item: entry.item,
+        ));
+      }
+    }
   }
+
+  final pending = <_StickerBatchTarget>[];
+  int missing = 0;
+  int duplicates = 0;
+  int alreadyAnnotated = 0;
 }
 
 class _StickerBatchRecognitionDialog extends StatefulWidget {
