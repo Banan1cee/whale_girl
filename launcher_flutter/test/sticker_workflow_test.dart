@@ -199,7 +199,7 @@ void main() {
   testWidgets('sticker page reloads when kernel becomes ready and after restart',
       (tester) async {
     final library = _Library();
-    library.handle = (path, body) async => {'ok': true, 'items': []};
+    library.handle = (path, body) async => {'ok': true, 'items': <_Json>[]};
     final controller = await library.mount(tester, online: false);
     expect(find.textContaining('请先启动内核'), findsWidgets);
     await controller.refreshStatus();
@@ -222,7 +222,7 @@ void main() {
     expect(find.textContaining('未上传图片'), findsWidgets);
     expect(library.calls.any((row) => row.$1 == '/api/stickers/recognize'),
         isFalse);
-    library.handle = (path, body) async => {'ok': true, 'items': []};
+    library.handle = (path, body) async => {'ok': true, 'items': <_Json>[]};
     await controller.refreshStatus();
     await tester.pumpAndSettle();
     expect(find.text('内核在线'), findsOneWidget);
