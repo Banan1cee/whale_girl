@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 154 | 高 DPI、透明渲染层或新版微信下，拍一拍仍可能点偏、右键落空或认不出菜单 | 桥接另维护旧版截图判行、固定 `+56/+40` 坐标、独立菜单窗 OCR 和 `AttachThreadInput` 抢前台，绕过 `wechatauto 1.3.0.10` 的 DPI 头像定位、`WS_EX_TRANSPARENT` 安全点击与原生 UIA 菜单 | 删除桥接重复实现：只读探测复用 `_find_friend_avatar`，点击复用 `poke()`，前台复用 `force_send_foreground`；保留账号/会话复核、`send_lock` 上下限、失败退避和 `/api/pat/ack` 回执 | 4.6.1 | `tests/test_pat_send.py`、`tests/vendor-wechatauto.test.js`、`tests/test_window_activation.py` |
 | 153 | 梗 Wiki 等工具可以手动运行，聊天时模型已经请求调用却未执行 | 文本协议的 JSON 在解析前被聊天质量检测判为异常，重试回答覆盖了原请求 | 在文本 Agent 中先识别工具请求，保留普通正文检测并拒绝截断的调用 | 4.6.0 | `tests/chat-agent-client.test.js`、`tests/agent-llm.test.js` |
 | 152 | 本机内核因系统保留端口或监听受限无法启动，切换端口后客户端仍可能找错服务 | 启动器与桥接通过 TCP 查找同机内核，业务通信依赖可用监听端口 | Windows 自管内核默认使用命名管道，Linux 和 macOS 桌面可显式使用 Unix 域套接字。每次重启更换地址与密钥，断开后不重发写请求 | 4.6.0 | `desktopPipe.test.js`、`localIpc.test.js`、`test_bridge_linux_kernel_ipc.py`、`desktop_kernel_integration_test.dart` |
 | 151 | 使用本地 IPC 时，内核在线仍能从命令行导入记忆 | 导入仅探测 TCP，服务不监听端口时检查失效 | 快照、导入和关闭存储期间持有与内核相同的数据目录锁 | 4.6.0 | user-experience.test.js |

@@ -470,265 +470,47 @@ class SenderMixin:
         G.log_throttled('send-policy-unavailable', '发言范围：内核未确认允许发送，已暂停', ttl=60)
         return False
 
-    # ---------- 拍一拍：定位对方消息行 + 右键菜单 ----------
+    # ---------- 拍一拍：复用 wechatauto.poke 的头像定位与原生菜单 ----------
 
     @staticmethod
-    def _pat_message_list(u):
-        """当前会话的消息列表控件。
+    def _pat_window_dpi(u):
+        """与 wechatauto.poke 使用同一窗口 DPI，供只读探测复用上游头像定位。"""
+        try:
+            import ctypes
+            import ctypes.wintypes as wt
+            hwnd = int(
+                getattr(getattr(u, '_win', None), 'NativeWindowHandle', 0)
+                or getattr(u, 'hwnd', 0) or 0
+            )
+            if hwnd:
+                return int(ctypes.windll.user32.GetDpiForWindow(wt.HWND(hwnd)) or 96)
+        except Exception:
+            pass
+        return 96
 
-        wechatauto 的 ``_message_list`` 优先；它的递归深度上限在 4.1.8 的
-        层级里刚好够，但换版本可能差一层，所以再兜底按类名找一次。
+    @staticmethod
+    def _pat_wechatauto_ready(u):
+        """确认当前 wechatauto 提供桥接复用的拍一拍入口。"""
+        return callable(getattr(u, 'poke', None)) and callable(
+            getattr(u, '_find_friend_avatar', None))
+
+    def _pat_find_avatar(self, u):
+        """只读探测：复用 wechatauto 的 DPI 头像定位，不在桥接里重写截图判行。"""
+        finder = getattr(u, '_find_friend_avatar', None)
+        if not callable(finder):
+            return None
+        return finder(self._pat_window_dpi(u))
+
+    def _pat_scroll_for_friend_row(self, u, rhythm=None):
+        """当前视口只有自己的消息时，往上翻一屏再复用上游头像定位。
+
+        只翻一屏：翻得越多，越容易把微信界面留在历史里，而且每翻一次都要
+        重新跑一遍定位。拍不到就不拍，比反复翻屏更重要（BUGS #127）。
         """
         try:
             lst = u._message_list()
         except Exception:
-            lst = None
-        if lst is not None:
-            return lst
-        win = getattr(u, '_win', None)
-        if win is None:
             return None
-
-        def walk(c, depth=0):
-            if depth > 25:
-                return None
-            try:
-                kids = c.GetChildren()
-            except Exception:
-                return None
-            for ch in kids:
-                try:
-                    if (ch.ClassName or '') == 'mmui::RecyclerListView':
-                        return ch
-                except Exception:
-                    continue
-                hit = walk(ch, depth + 1)
-                if hit is not None:
-                    return hit
-            return None
-
-        return walk(win)
-
-    def _pat_friend_row(self, u):
-        """找一条「对方」消息行（供右键头像）。
-
-        wechatauto 的 ``_find_friend_row`` 用「接近白色 = 背景」算内容重心，
-        暗色主题下整个背景都被当成内容，重心恒在中间，永远判不出对方行——
-        本机微信是暗色主题，所以这里改成「消息区出现最多的颜色 = 背景」，
-        再看每一行左半/右半的内容量：对方消息靠左，自己的靠右。
-        """
-        lst = self._pat_message_list(u)
-        if lst is None:
-            return None
-        try:
-            import numpy as np
-            from PIL import ImageGrab as IG
-        except Exception as exc:
-            G.log_warn('拍一拍失败：像素统计依赖不可用', repr(exc))
-            return None
-        try:
-            lr = lst.BoundingRectangle
-            img = IG.grab(bbox=(lr.left, lr.top, lr.right, lr.bottom)).convert('RGB')
-            arr = np.array(img)
-        except Exception as exc:
-            G.log_warn('拍一拍失败：消息区截不到图', repr(exc))
-            return None
-        try:
-            # 背景色取「出现最多的颜色」。整屏消息区上百万像素，np.unique(axis=0)
-            # 要排序，实测在 4K 窗口上能到数秒；隔行隔列采样估计背景色即可，
-            # 拿到背景后仍然按全分辨率做列投影，判行精度不受影响。
-            quant = (arr[::2, ::2] // 8).reshape(-1, 3)
-            values, counts = np.unique(quant, axis=0, return_counts=True)
-            background = values[int(counts.argmax())] * 8 + 4
-            mask = (np.abs(arr.astype(int) - background.astype(int)).max(axis=2) > 24)
-        except Exception:
-            return None
-        best = None
-        try:
-            children = lst.GetChildren()
-        except Exception:
-            return None
-        for ch in children:
-            try:
-                cls = ch.ClassName or ''
-                if not cls.startswith('mmui::Chat'):
-                    continue
-                # 系统提示行没有头像；ChatItemView 是分组容器
-                if cls in ('mmui::ChatItemView', 'mmui::ChatSystemInfoItemView'):
-                    continue
-                r = ch.BoundingRectangle
-                top = max(r.top, lr.top) - lr.top
-                bottom = min(r.bottom, lr.bottom) - lr.top
-                if bottom - top < 40:
-                    continue
-                cols = mask[top:bottom].sum(axis=0)
-                width = int(cols.shape[0])
-                if width <= 0:
-                    continue
-                left = int(cols[:width // 2].sum())
-                right = int(cols[width // 2:].sum())
-                if left < 1500 or left <= right * 1.25:
-                    continue
-                rank = (2 if cls == 'mmui::ChatTextItemView' else 1, left - right)
-                if best is None or rank > best[0]:
-                    best = (rank, (r.left, r.top, r.right, r.bottom))
-            except Exception:
-                continue
-        return best[1] if best is not None else None
-
-    @staticmethod
-    def _pat_popup_set(hwnd):
-        """微信进程当前可见的弹出窗句柄集合（菜单是独立的顶层窗）。"""
-        try:
-            import win32gui
-            import win32process
-        except Exception:
-            return set()
-        try:
-            _, pid = win32process.GetWindowThreadProcessId(hwnd)
-        except Exception:
-            return set()
-        found = set()
-
-        def cb(h, _):
-            try:
-                _, wpid = win32process.GetWindowThreadProcessId(h)
-                if wpid == pid and h != hwnd and win32gui.IsWindowVisible(h):
-                    found.add(h)
-            except Exception:
-                pass
-            return True
-
-        try:
-            win32gui.EnumWindows(cb, None)
-        except Exception:
-            return set()
-        return found
-
-    @classmethod
-    def _pat_menu_rects(cls, hwnd, before):
-        """右键之后新出现的菜单窗矩形（按大小过滤，排除提示气泡等）。"""
-        try:
-            import win32gui
-        except Exception:
-            return []
-        rects = []
-        for h in cls._pat_popup_set(hwnd) - set(before):
-            try:
-                left, top, right, bottom = win32gui.GetWindowRect(h)
-                width, height = right - left, bottom - top
-                if 40 <= width <= 600 and 30 <= height <= 800:
-                    rects.append((left, top, right, bottom))
-            except Exception:
-                continue
-        return rects
-
-    @staticmethod
-    def _pat_click_menu_item(rect, u, who):
-        """在菜单矩形里 OCR 找「拍一拍」并点它（2 倍/3 倍各试一次）。"""
-        try:
-            from PIL import Image, ImageGrab as IG
-            from wechatauto.guia import ScreenOCR
-        except Exception as exc:
-            G.log_warn('拍一拍失败：OCR 依赖不可用', repr(exc))
-            return False
-        seen = []
-        for scale in (2, 3):
-            try:
-                img = IG.grab(bbox=rect).convert('RGB')
-                big = img.resize((img.width * scale, img.height * scale), Image.LANCZOS)
-                items = ScreenOCR.recognize(big)
-            except Exception as exc:
-                G.log_warn('拍一拍菜单 OCR 异常（x%d）：' % scale, repr(exc))
-                continue
-            for text, x, y, width, height in items:
-                clean = (text or '').replace(' ', '')
-                if clean:
-                    seen.append(clean)
-                if '拍一拍' in clean:
-                    sx = rect[0] + (x + width / 2.0) / float(scale)
-                    sy = rect[1] + (y + height / 2.0) / float(scale)
-                    u._click_at(int(sx), int(sy))
-                    G.log('[pat] menu item clicked %s' % G.safe_name(who))
-                    return True
-        G.log('拍一拍菜单没认出「拍一拍」：%s' % (' / '.join(seen[:8]) or '（OCR 为空）'))
-        return False
-
-    def _pat_ensure_foreground(self):
-        """把微信拉到前台，成功才允许右键。
-
-        桥接的 ``window_activation.activate`` 只调 SetForegroundWindow，
-        刚点过启动器/浏览器时会被前台锁拒绝；这时右键会点到别的窗口上，
-        所以这里用 AttachThreadInput + 临时取消前台锁超时，结束后恢复全局值。
-        """
-        try:
-            import ctypes
-            import win32api
-            import win32con
-            import win32gui
-            hwnd = int(self.ACCOUNT.get('hwnd') or 0) or self.find_weixin_hwnd()
-            if not hwnd:
-                return False
-            user32 = ctypes.windll.user32
-            if user32.GetForegroundWindow() == hwnd:
-                return True
-            prev_lock = ctypes.c_uint32(0)
-            got_lock = user32.SystemParametersInfoW(0x2000, 0, ctypes.byref(prev_lock), 0)
-            user32.SystemParametersInfoW(0x2001, 0, ctypes.c_void_p(0), 0)
-            try:
-                for _ in range(6):
-                    if user32.GetForegroundWindow() == hwnd:
-                        break
-                    fg = user32.GetForegroundWindow()
-                    tid_fg = user32.GetWindowThreadProcessId(fg, None) if fg else 0
-                    tid_t = user32.GetWindowThreadProcessId(hwnd, None)
-                    if tid_fg:
-                        user32.AttachThreadInput(tid_fg, tid_t, True)
-                    try:
-                        if win32gui.IsIconic(hwnd):
-                            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                        user32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0,
-                                            0x2 | 0x1 | 0x40)  # TOPMOST, 不改大小, SHOW
-                        user32.SetForegroundWindow(hwnd)
-                        user32.SetActiveWindow(hwnd)
-                        user32.BringWindowToTop(hwnd)
-                    finally:
-                        if tid_fg:
-                            user32.AttachThreadInput(tid_fg, tid_t, False)
-                    if user32.GetForegroundWindow() != hwnd:
-                        # 用户正在操作别的窗口时，AttachThreadInput 也会被前台锁挡；
-                        # 按一下 ALT 再抢一次（实测这一下就能过）。
-                        try:
-                            win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)
-                            win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
-                        except Exception:
-                            pass
-                        try:
-                            user32.SetForegroundWindow(hwnd)
-                        except Exception:
-                            pass
-                    G.time.sleep(0.35)
-                if user32.GetForegroundWindow() != hwnd:
-                    try:
-                        user32.SwitchToThisWindow(hwnd, True)
-                    except Exception:
-                        pass
-                    G.time.sleep(0.2)
-            finally:
-                if got_lock:
-                    user32.SystemParametersInfoW(0x2001, 0, ctypes.c_void_p(prev_lock.value), 0)
-            return user32.GetForegroundWindow() == hwnd
-        except Exception as exc:
-            G.log_warn('拍一拍抢前台异常：', repr(exc))
-            return False
-
-    def _pat_scroll_for_friend_row(self, u, rhythm=None):
-        """当前视口只有自己的消息时，往上翻一屏再找对方消息行。
-
-        只翻一屏：翻得越多，越容易把微信界面留在历史里，而且每翻一次都要
-        重新截屏统计。拍不到就不拍，比反复翻屏更重要（BUGS #127）。
-        """
-        lst = self._pat_message_list(u)
         if lst is None:
             return None
         try:
@@ -739,7 +521,7 @@ class SenderMixin:
             rhythm.nap(0.6)
         else:
             G.time.sleep(0.6)
-        return self._pat_friend_row(u)
+        return self._pat_find_avatar(u)
 
     @staticmethod
     def _pat_expired(deadline):
@@ -762,9 +544,10 @@ class SenderMixin:
     def _pat_probe_row(self, resolved, keys, deadline):
         """只读探测：当前会话里有没有可右键的对方消息行。
 
-        这里只读控件树 / 截屏 / 最多翻一屏，**不碰键盘鼠标、不右键**，所以放在
-        后台线程里限时跑（见 ``_pat_probe_bounded``）：上游原生界面调用没有超时，
-        卡住也只丢掉这一条拍一拍，拖不住消息 worker，更不会占着 send_lock。
+        这里复用 wechatauto 的 ``_find_friend_avatar``，只读控件树 / 截屏 /
+        最多翻一屏，**不碰键盘鼠标、不右键**，所以放在后台线程里限时跑
+        （见 ``_pat_probe_bounded``）：上游原生界面调用没有超时，卡住也只丢掉
+        这一条拍一拍，拖不住消息 worker，更不会占着 send_lock。
         """
         try:
             from wechatauto import rhythm
@@ -790,32 +573,43 @@ class SenderMixin:
         u = gui._get_uia()
         if u is None:
             return None, None, 'uia_unavailable'
+        if not self._pat_wechatauto_ready(u):
+            return None, None, 'wechatauto_api_missing'
+        account_hwnd = int(self.ACCOUNT.get('hwnd') or 0)
+        bound_hwnd = int(getattr(u, 'hwnd', 0) or 0)
+        if account_hwnd and bound_hwnd and account_hwnd != bound_hwnd:
+            return None, None, 'window_mismatch'
         try:
             cur = u.current_chat() or ''
         except Exception:
             cur = ''
-        if cur not in keys:
+        if G._chat_identity_level(cur, keys) is None:
             # 切会话会改动微信界面：发送正在进行时不做，免得两边抢同一个窗口。
             if self.send_lock.locked():
                 return None, None, 'send_busy'
-            if not u.open_chat(keys[0]):
+            if not u.open_chat(keys):
                 return None, None, 'chat_not_opened'
             try:
                 cur = u.current_chat() or ''
             except Exception:
                 cur = ''
-            if cur not in keys:
+            if G._chat_identity_level(cur, keys) is None:
                 return None, None, 'chat_mismatch'
         if not u.ensure_window():
             return None, None, 'window_unavailable'
-        row = self._pat_friend_row(u)
+        avatar = self._pat_find_avatar(u)
         scrolled = False
-        if row is None and not self._pat_expired(deadline):
-            row = self._pat_scroll_for_friend_row(u, rhythm)
-            scrolled = row is not None
-        if row is None:
+        if avatar is None and not self._pat_expired(deadline):
+            avatar = self._pat_scroll_for_friend_row(u, rhythm)
+            scrolled = avatar is not None
+            if avatar is None:
+                try:
+                    u.scroll_message_list_to_bottom(max_rounds=3)
+                except Exception:
+                    pass
+        if avatar is None:
             return None, None, 'no_friend_row'
-        return u, (row, scrolled), ''
+        return u, (avatar, scrolled), ''
 
     def _pat_probe_bounded(self, resolved, keys, deadline):
         """在守护线程里跑探测，超时就放弃这一条。
@@ -848,17 +642,12 @@ class SenderMixin:
             return None, None, 'probe_error'
         return box.get('u'), box.get('probe'), box.get('reason') or ''
 
-    def _pat_click_row(self, u, row, who, deadline, scrolled=False):
-        """右键对方头像 → 找到菜单窗 → OCR 点「拍一拍」。
+    def _pat_click_row(self, u, who, deadline):
+        """复用 wechatauto.poke 完成右键头像与原生“拍一拍”菜单点击。
 
-        为什么不用 wechatauto 的 ``u.poke``：它把整屏丢给 Windows OCR，
-        暗色主题下「拍一拍」三个字经常认不出来；而且它依赖的
-        ``_find_friend_row`` 找不到暗色主题里的对方消息行。
-        这里：对方行已经由探测给出（按背景色 + 左右内容量判断），右键后按
-        「新出现的顶层小窗」锁定菜单矩形，只 OCR 菜单本身，2 倍/3 倍各试一次。
-
-        调用方必须已经拿到 ``send_lock`` 并核对过会话；这里每一步都看 deadline，
-        超时就放弃，不会把发送锁一直占下去（BUGS #127）。
+        头像定位、DPI 换算、透明层点击、窗口归属和菜单识别全部由
+        wechatauto 处理；桥接只在已拿到 send_lock、核对会话并确保微信在前台后
+        调用它，失败时关闭可能残留的菜单再重试一次。
         """
         try:
             from wechatauto import rhythm
@@ -866,79 +655,37 @@ class SenderMixin:
         except Exception as exc:
             G.log_warn('拍一拍失败：UIA/节奏依赖不可用', repr(exc))
             return False
-        try:
+        for attempt in range(2):
             if self._pat_expired(deadline):
-                G.log('拍一拍超时（右键前），放弃本次')
-                return False
-            if not self._pat_ensure_foreground():
-                G.log('拍一拍失败：微信没能抢到前台，这次不右键（避免点到别的窗口）')
+                G.log('拍一拍超时（第 %d 次调用前），放弃本次' % (attempt + 1))
                 return False
             try:
-                if not u.ensure_window():
-                    G.log('拍一拍失败：微信窗口不可用')
-                    return False
+                ok = bool(u.poke())
             except Exception as exc:
-                G.log_warn('拍一拍失败：ensure_window 异常', repr(exc))
-                return False
-            left, top, right, bottom = row
-            try:
-                hwnd = int(u._win.NativeWindowHandle or 0)
-            except Exception:
-                hwnd = 0
-            # 头像在消息行左上，实测微信 4.x：行内偏移 x≈+56、y≈+40
-            # （不能按行中心：带引用/多行的行很高，中心会点到气泡或空白）。
-            ax = int(left + 56)
-            ay = int(min(bottom - 15, top + 40))
-            for attempt in range(2):
-                if self._pat_expired(deadline):
-                    G.log('拍一拍超时（第 %d 次右键前），放弃本次' % (attempt + 1))
-                    return False
+                G.log_warn('拍一拍调用 wechatauto.poke 异常（第 %d 次）：' % (attempt + 1), repr(exc))
+                ok = False
+            if ok:
+                G.log('[pat] wechatauto.poke ok %s' % G.safe_name(who))
+                return True
+            if attempt == 0 and not self._pat_expired(deadline):
                 try:
-                    before = self._pat_popup_set(hwnd) if hwnd else set()
-                    u._set_cursor(ax, ay)
-                    rhythm.nap(0.2)
-                    u._right_click()
-                    rhythm.nap(0.9)
-                    rects = self._pat_menu_rects(hwnd, before) if hwnd else []
-                    if not rects:
-                        G.log('拍一拍：右键后没看到菜单窗（第 %d 次）' % (attempt + 1))
-                    for rect in rects:
-                        if self._pat_click_menu_item(rect, u, who):
-                            rhythm.nap(0.5)
-                            return True
-                except Exception as exc:
-                    G.log_warn('拍一拍菜单处理异常（第 %d 次）：' % (attempt + 1), repr(exc))
-                try:
-                    auto.SendKeys('{ESC}')
+                    import win32gui
+                    hwnd = int(getattr(getattr(u, '_win', None), 'NativeWindowHandle', 0)
+                               or getattr(u, 'hwnd', 0) or 0)
+                    if hwnd and win32gui.GetForegroundWindow() == hwnd:
+                        auto.SendKeys('{ESC}')
                 except Exception:
                     pass
-                rhythm.nap(0.4)
-            return False
-        finally:
-            if scrolled:
-                try:
-                    u.scroll_message_list_to_bottom(max_rounds=3)
-                except Exception:
-                    pass
-
-    def _pat_drop_topmost(self):
-        """撤销 _pat_ensure_foreground 加的置顶，别让微信一直挂在最前面。"""
-        try:
-            import ctypes
-            hwnd = int(self.ACCOUNT.get('hwnd') or 0) or self.find_weixin_hwnd()
-            if not hwnd:
-                return
-            ctypes.windll.user32.SetWindowPos(
-                hwnd, ctypes.c_void_p(-2), 0, 0, 0, 0, 0x2 | 0x1)  # HWND_NOTOPMOST
-        except Exception:
-            pass
+                rhythm.nap(0.25)
+        G.log('拍一拍失败：wechatauto.poke 未完成（窗口/头像/菜单校验未通过）')
+        return False
 
     def send_pat(self, chat_display_name, chat_username='', pat_id=''):
         """在微信里对当前会话的对方发起「拍一拍」，并把结果回执给内核。
 
-        拍一拍不是消息：它不经过输入框和发送按钮，走 wechatauto 的
-        「右键对方消息头像 + OCR 找拍一拍菜单」。失败只记日志，不补发文字，
-        避免把「没拍到」伪装成「拍到了」。
+        拍一拍不是消息：它不经过输入框和发送按钮，实际动作复用
+        ``wechatauto.poke()``（DPI 头像定位 + 原生 UIA 菜单）。失败只记日志，
+        不补发文字，避免把「没拍到」伪装成「拍到了」。
 
         两条硬约束（BUGS #127）：拍不到就跳过，绝不让它拖住别的消息。
           1. 找行这种只读探测放在守护线程里、带硬截止；上游原生界面调用
@@ -1004,7 +751,7 @@ class SenderMixin:
             G.log('拍一拍冷却中（%.0f 秒），跳过：%s' % (cooldown, G.safe_name(target)))
             return False, 'cooldown'
         # 失败退避：拍不到时（当前会话没有可右键的对方行等）不要每条消息都把
-        # 截屏/翻屏/OCR 这套重活重来一遍。
+        # 上游头像定位/窗口探测这套重活重来一遍。
         pat_fail = getattr(self, 'PAT_FAIL', None)
         if isinstance(pat_fail, dict):
             fail_at = float(pat_fail.get(key) or 0.0)
@@ -1034,18 +781,29 @@ class SenderMixin:
                 if str(k or '').strip()]
         if not keys:
             keys = [str(resolved)]
+        if self.send_lock.locked():
+            self._pat_note_skip(key, resolved, 'send_busy', backoff=False)
+            return False, 'send_busy'
         deadline = now + PAT_TOTAL_BUDGET
         # 第一段：只读探测，带硬截止，跑在守护线程里 —— 没有对方消息行、或上游
         # 原生调用卡住，都只丢掉这一条拍一拍，不动 send_lock、不挡别的消息。
-        u, probe, reason = self._pat_probe_bounded(resolved, keys, deadline)
+        # wechatauto 的头像定位靠屏幕像素判断收发方向，因此探测阶段也只复用现有
+        # 安全前台流程把微信摆到可见位置，结束后由 with_window_on_top 还原。
+        def probe_in_foreground():
+            got = self.force_send_foreground(
+                lambda: self._pat_probe_bounded(resolved, keys, deadline),
+                require_foreground=True, normalize=False)
+            return got if isinstance(got, tuple) else (None, None, 'foreground_required')
+
+        u, probe, reason = self.with_window_on_top(probe_in_foreground)
         if not probe:
             reason = reason or 'no_friend_row'
             self._pat_note_skip(key, resolved, reason,
                                 backoff=reason not in ('send_busy', 'pat_busy', 'gui_busy'))
             return False, reason
-        row, scrolled = probe
-        # 第二段：右键 + 点菜单必须和其它发送串行，但这只该是几十毫秒的动作。
-        # 等锁有上限，进锁后每一步都看截止时间；等不到就放弃，不排进发送队列。
+        _avatar, scrolled = probe
+        # 第二段：右键 + 点菜单必须和其它发送串行，但具体动作交给
+        # wechatauto.poke()；等锁有上限，进锁后每一步都看截止时间。
         if not self.send_lock.acquire(timeout=PAT_LOCK_WAIT):
             self._pat_note_skip(key, resolved, 'send_busy', backoff=False)
             return False, 'send_busy'
@@ -1057,14 +815,19 @@ class SenderMixin:
                 self._pat_note_skip(key, resolved, 'policy_denied', backoff=False)
                 return False, 'policy_denied'
             self._require_chat_identity(u, resolved, keys, '拍一拍')
-            # 拍一拍靠右键头像 + 菜单 OCR，必须让微信真的在前台；
-            # 抢前台由 _pat_click_row 自己做（前台锁下更可靠），抢不到就不右键。
+            # wechatauto.poke 会检查微信是否真的在前台；复用现有安全的
+            # force_send_foreground 准备窗口，不另写一套抢焦点/置顶逻辑。
             try:
                 ok = bool(self.with_window_on_top(
-                    lambda: self._pat_click_row(u, row, resolved, deadline, scrolled),
-                    require_foreground=False))
+                    lambda: self.force_send_foreground(
+                        lambda: self._pat_click_row(u, resolved, deadline),
+                        require_foreground=True, normalize=False)))
             finally:
-                self._pat_drop_topmost()
+                if scrolled:
+                    try:
+                        u.scroll_message_list_to_bottom(max_rounds=3)
+                    except Exception:
+                        pass
         except G.ChatIdentityError as exc:
             G.log_error('拍一拍会话核对没通过：%s' % exc)
             ok = False

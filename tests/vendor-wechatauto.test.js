@@ -99,6 +99,21 @@ test('dist-info 齐全：METADATA 有 Version，licenses 非空', () => {
   assert.ok(fs.readdirSync(licenses).length > 0, 'dist-info/licenses 不该是空目录');
 });
 
+test('vendored wechatauto 提供桥接复用的拍一拍接口', () => {
+  const source = fs.readFileSync(path.join(pkg, 'uia_driver.py'), 'utf8');
+  for (const name of ['poke', '_find_friend_avatar', '_poke_menu_item', '_uia_click_menu_item', '_click_at']) {
+    assert.match(source, new RegExp(`^    def ${name}\\(`, 'm'), `升级后缺少桥接复用的 ${name} 接口`);
+  }
+  const start = source.indexOf('    def poke(self,');
+  const end = source.indexOf('    def _row_content_point', start);
+  assert.ok(start > 0 && end > start, '找不到 poke 的实现范围');
+  const body = source.slice(start, end);
+  for (const token of ['_find_friend_avatar', '_click_at(*pos, right=True)', '_poke_menu_item', '_uia_click_menu_item']) {
+    assert.ok(body.includes(token), `poke 实现应继续复用 ${token}`);
+  }
+  assert.doesNotMatch(body, /ScreenOCR/, '拍一拍菜单应走原生 UIA，不应退回 OCR');
+});
+
 test('vendored moment.py 保持上游原样，朋友圈补丁只在 bridge/moment_compat.py', () => {
   const vendorMoment = fs.readFileSync(path.join(pkg, 'moment.py'), 'utf8');
   assert.doesNotMatch(vendorMoment, /if publisher and f\.get\('nickname'\) != publisher:/, 'vendor 里不该有发布者+关键词补丁');
