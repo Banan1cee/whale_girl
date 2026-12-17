@@ -33,14 +33,15 @@ function sha256(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
-test('官方表情语义库覆盖清单中全部 61 张图片且哈希真实匹配', () => {
+test('官方表情语义库覆盖清单中全部 43 张图片且哈希真实匹配', () => {
   const manifest = readJson(path.join(ASSETS, 'manifest.json'));
   const descriptions = readJson(path.join(ROOT, 'src', 'adapters', 'stickerDescriptions.json'));
 
   assert.equal(manifest.version, 1);
-  assert.equal(manifest.files.length, 61);
-  assert.equal(Object.keys(descriptions).length, 61);
-  assert.equal(new Set(manifest.files.map(item => item.file)).size, 61);
+  assert.ok(!manifest.files.some(item => item.sha256.startsWith('14c851985d3fe239')));
+  assert.equal(manifest.files.length, 43);
+  assert.equal(Object.keys(descriptions).length, 43);
+  assert.equal(new Set(manifest.files.map(item => item.file)).size, 43);
 
   for (const item of manifest.files) {
     const file = path.join(ASSETS, item.file);
@@ -48,8 +49,8 @@ test('官方表情语义库覆盖清单中全部 61 张图片且哈希真实匹�
     assert.ok(descriptions[item.sha256], item.file + ' 缺少按内容哈希建立的语义描述');
   }
 
-  assert.equal(new Set(Object.values(descriptions).map(item => item.summary)).size, 61);
-  assert.equal(new Set(Object.values(descriptions).map(item => item.meaning)).size, 61);
+  assert.equal(new Set(Object.values(descriptions).map(item => item.summary)).size, 43);
+  assert.equal(new Set(Object.values(descriptions).map(item => item.meaning)).size, 43);
 });
 
 test('每条官方语义都符合统一 metadata 契约并包含可检索信息', () => {
@@ -88,7 +89,7 @@ test('每条官方语义都符合统一 metadata 契约并包含可检索信息'
   }
 });
 
-test('五分类数量和随包资源目录一致', () => {
+test('四分类数量和随包资源目录一致', () => {
   const manifest = readJson(path.join(ASSETS, 'manifest.json'));
   const counts = {};
   for (const item of manifest.files) {
@@ -97,8 +98,7 @@ test('五分类数量和随包资源目录一致', () => {
   }
   assert.deepEqual(counts, {
     傲娇: 9,
-    大肥鱼: 17,
-    华法林: 17,
+    大肥鱼: 16,
     开心: 9,
     炸毛: 9,
   });

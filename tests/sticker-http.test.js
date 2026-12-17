@@ -155,6 +155,40 @@ test('识别只接受显式确认，检查配置和模型能力，草稿须再�
   assert.equal((await item()).metadata.meaning, '手写内容');
 });
 
+test('带微信尾标的本地 GIF 可识别，只发送图像，原文件和内容指纹不变', async t => {
+  const { request, item, file, calls } = fixture(t);
+  const tagged = Buffer.concat([gif, Buffer.from('wx' + 'id_' + 'a'.repeat(14))]);
+  fs.writeFileSync(file, tagged);
+  const row = await item();
+  assert.equal(row.hash, digest(tagged));
+  assert.equal(row.metadata.source, 'pending');
+  const identity = { ...target, hash: row.hash, pendingOnly: true };
+  assert.equal((await request('recognize', identity)).status, 403);
+  assert.equal(calls.length, 0);
+  const result = await request('recognize', { ...identity, confirm: true });
+  assert.equal(result.status, 200, result.error);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Buffer.from(calls[0].imageBase64, 'base64'), gif);
+  assert.equal((await request('meaning', { ...identity, metadata: result.metadata })).status, 200);
+  assert.equal((await item()).metadata.source, 'ai');
+  assert.deepEqual(fs.readFileSync(file), tagged);
+});
+
+test('GIF 尾部有未知内容或缺少结束符时仍拒绝识别', async t => {
+  const { request, item, file, calls } = fixture(t);
+  for (const bytes of [
+    Buffer.concat([gif, Buffer.from('unexpected')]),
+    Buffer.concat([gif.subarray(0, -1), Buffer.from('wx' + 'id_' + 'b'.repeat(14))]),
+  ]) {
+    fs.writeFileSync(file, bytes);
+    await request('rescan', {});
+    assert.equal((await item()).hash, undefined);
+    const result = await request('recognize', { ...target, hash: digest(bytes), confirm: true });
+    assert.notEqual(result.status, 200);
+  }
+  assert.equal(calls.length, 0);
+});
+
 test('识别异常与无效输出不泄漏模型原文，也不写入标注', async t => {
   const { request, item } = fixture(t);
   const first = await item();
