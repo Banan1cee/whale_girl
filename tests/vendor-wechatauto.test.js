@@ -90,7 +90,7 @@ test('dist-info 齐全：METADATA 有 Version，licenses 非空', () => {
   assert.ok(fs.existsSync(metadata), '缺少 dist-info/METADATA');
   const text = fs.readFileSync(metadata, 'utf8');
   assert.match(text, /^Name: wechatauto-replica$/m, 'METADATA 的包名不对');
-  assert.match(text, /^Version: 1\.3\.0\.3$/m, 'METADATA 的版本应是 1.3.0.3');
+  assert.match(text, /^Version: 1\.3\.0\.10$/m, 'METADATA 的版本应是 1.3.0.10');
   for (const f of ['WHEEL', 'RECORD', 'entry_points.txt', 'top_level.txt']) {
     assert.ok(fs.existsSync(path.join(distInfo, f)), '缺少 dist-info/' + f);
   }
@@ -200,7 +200,7 @@ $LASTEXITCODE = 0
   assert.equal(fs.existsSync(path.join(oldPackage, 'obsolete.py')), false, '旧源码文件不该留在 runtime');
   assert.equal(fs.existsSync(unrelated), true, '其他依赖不应受影响');
   assert.deepEqual(fs.readdirSync(sitePackages).filter(name => /^wechatauto_replica-.*\.dist-info$/.test(name)),
-    ['wechatauto_replica-1.3.0.3.dist-info']);
+    ['wechatauto_replica-1.3.0.10.dist-info']);
   assert.equal(fs.readFileSync(path.join(oldPackage, '__init__.py'), 'utf8'),
     fs.readFileSync(path.join(pkg, '__init__.py'), 'utf8'));
   assert.equal(fs.existsSync(path.join(oldPackage, 'dist-info')), false, '元数据只放 site-packages 顶层');
