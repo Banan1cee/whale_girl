@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 155 | 他人引用消息时，原文缺失、夹带 CDATA/XML，或多层引用被算到错误的人名下 | 验证 XML 后仍用正则取字段，无法正确处理 CDATA、带属性的引用节点与正文内的标签；多层引用跳过当前被引用者的回复，取成更早的原文 | 沿用 wechatauto 读库与正文解码，按已验证的 XML 节点读取字段；多层引用优先取本层回复，再限层回退；保留群发送者前缀处理、引用身份及后续资格检查 | 4.6.1 | `tests/test_receive_quote.py`、`tests/test_refactor_t14_upstream_guards.py`、`tests/bridge-quote-receive.test.js` |
 | 153 | 梗 Wiki 等工具可以手动运行，聊天时模型已经请求调用却未执行 | 文本协议的 JSON 在解析前被聊天质量检测判为异常，重试回答覆盖了原请求 | 在文本 Agent 中先识别工具请求，保留普通正文检测并拒绝截断的调用 | 4.6.0 | `tests/chat-agent-client.test.js`、`tests/agent-llm.test.js` |
 | 152 | 本机内核因系统保留端口或监听受限无法启动，切换端口后客户端仍可能找错服务 | 启动器与桥接通过 TCP 查找同机内核，业务通信依赖可用监听端口 | Windows 自管内核默认使用命名管道，Linux 和 macOS 桌面可显式使用 Unix 域套接字。每次重启更换地址与密钥，断开后不重发写请求 | 4.6.0 | `desktopPipe.test.js`、`localIpc.test.js`、`test_bridge_linux_kernel_ipc.py`、`desktop_kernel_integration_test.dart` |
 | 151 | 使用本地 IPC 时，内核在线仍能从命令行导入记忆 | 导入仅探测 TCP，服务不监听端口时检查失效 | 快照、导入和关闭存储期间持有与内核相同的数据目录锁 | 4.6.0 | user-experience.test.js |

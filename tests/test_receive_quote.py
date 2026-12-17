@@ -60,8 +60,55 @@ class ParseQuoteContentTests(unittest.TestCase):
         content = ('<msg><appmsg><title>收到</title><refermsg>'
                    '<displayname>阿明</displayname><content>%s</content>'
                    '</refermsg></appmsg></msg>' % inner)
-        self.assertEqual(self.parse(content), ('阿明', '带伞', '收到', None))
+        self.assertEqual(self.parse(content), ('阿明', '外面下雨', '收到', None))
+        self.assertEqual(self.text(content), '（引用阿明「外面下雨」）收到')
+
+    def test_cdata_fields_are_decoded_without_xml_wrappers(self):
+        content = ('<msg><appmsg><type>57</type><title><![CDATA[你怎么看？]]></title>'
+                   '<refermsg><type>1</type><displayname><![CDATA[阿明 & 小李]]></displayname>'
+                   '<content><![CDATA[这句话有 <标签> 和 & 符号]]></content>'
+                   '</refermsg></appmsg></msg>')
+        self.assertEqual(self.text(content),
+                         '（引用阿明 & 小李「这句话有 <标签> 和 & 符号」）你怎么看？')
+
+    def test_reference_attributes_do_not_hide_quoted_text(self):
+        content = ('<msg><appmsg><type>57</type><title>收到</title>'
+                   '<refermsg source="wechat"><displayname>阿明</displayname>'
+                   '<content>记得带伞</content></refermsg></appmsg></msg>')
+        self.assertEqual(self.text(content), '（引用阿明「记得带伞」）收到')
+
+    def test_cdata_nested_quote_reads_the_directly_quoted_reply(self):
+        inner = ('<msg><appmsg><type>57</type><title>外面下雨</title>'
+                 '<refermsg><displayname>小李</displayname><content>带伞</content>'
+                 '</refermsg></appmsg></msg>')
+        content = ('<msg><appmsg><type>57</type><title>收到</title><refermsg>'
+                   '<displayname>阿明</displayname><content><![CDATA[%s]]></content>'
+                   '</refermsg></appmsg></msg>' % inner)
+        self.assertEqual(self.text(content), '（引用阿明「外面下雨」）收到')
+
+    def test_nested_quote_without_reply_falls_back_to_its_original(self):
+        inner = ('<msg><appmsg><refermsg><content>带伞</content>'
+                 '</refermsg></appmsg></msg>')
+        content = ('<msg><appmsg><title>收到</title><refermsg>'
+                   '<displayname>阿明</displayname><content>%s</content>'
+                   '</refermsg></appmsg></msg>' % html.escape(inner))
         self.assertEqual(self.text(content), '（引用阿明「带伞」）收到')
+
+    def test_xml_looking_text_inside_cdata_cannot_override_envelope(self):
+        content = ('<msg><appmsg><type>57</type><title><![CDATA[看看 <refermsg>'
+                   '<displayname>假名字</displayname><content>假原话</content>'
+                   '</refermsg>]]></title><refermsg><displayname>阿明</displayname>'
+                   '<content>真实原话</content></refermsg></appmsg></msg>')
+        self.assertEqual(self.parse(content), (
+            '阿明', '真实原话',
+            '看看 <refermsg><displayname>假名字</displayname><content>假原话</content></refermsg>',
+            None))
+
+    def test_xml_entities_are_decoded_once(self):
+        content = ('<msg><appmsg><type>57</type><title>&amp;lt;title&amp;gt;</title>'
+                   '<refermsg><displayname>阿明</displayname>'
+                   '<content>&amp;lt;content&amp;gt;</content></refermsg></appmsg></msg>')
+        self.assertEqual(self.text(content), '（引用阿明「&lt;content&gt;」）&lt;title&gt;')
 
     def test_reply_without_quoted_text_still_reaches_the_model(self):
         content = ('<msg><appmsg><title>在吗</title><refermsg>'

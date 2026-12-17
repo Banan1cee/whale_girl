@@ -98,16 +98,27 @@ def image_dir_note(db, path):
 
 
 def _nested_quote_text(quoted):
-    """被引用的内容本身还是 XML（多层引用）时，往里剥最多两层拿纯文字。"""
+    """多层引用取被引用消息自己的回复，缺失时最多向内回退两层。"""
+    import xml.etree.ElementTree as _et
     for _ in range(2):
-        if quoted.startswith('<') and '<refermsg' in quoted:
-            inner = re.search(r'<refermsg>.*?</refermsg>', quoted, re.S)
-            if inner:
-                content = re.search(r'<content>(.*?)</content>', inner.group(0), re.S)
-                if content:
-                    quoted = html.unescape(content.group(1)).strip()
-                    continue
-        break
+        if not quoted.startswith('<') or '<refermsg' not in quoted:
+            break
+        try:
+            root = _et.fromstring(quoted)
+        except _et.ParseError:
+            break
+        if root.tag != 'msg' or len(root.findall('appmsg')) > 1:
+            break
+        app = root.find('appmsg')
+        envelope = app if app is not None else root
+        references = envelope.findall('refermsg')
+        if len(references) != 1 or envelope.findtext('type', '57').strip() != '57':
+            break
+        # 昵称属于当前被引用者；跳过他的回复去取更早的原文，会把别人说的话算到他头上。
+        reply = envelope.findtext('title', '').strip()
+        if reply:
+            return reply
+        quoted = references[0].findtext('content', '').strip()
     return quoted
 
 
@@ -146,19 +157,13 @@ def parse_quote_content(content, *, include_sender=False):
     quote_type = envelope.findtext('type')
     if quote_type is not None and quote_type.strip() != '57':
         return None
-    quoted_by = quoted = ''
-    block = re.search(r'<refermsg>.*?</refermsg>', content, re.S)
-    if block:
-        body = block.group(0)
-        name = re.search(r'<displayname>(.*?)</displayname>', body, re.S)
-        said = re.search(r'<content>(.*?)</content>', body, re.S)
-        quoted_by = html.unescape(name.group(1)).strip() if name else ''
-        quoted = html.unescape(said.group(1)).strip() if said else ''
-    quoted = _nested_quote_text(quoted)
-    tail = html.unescape(content.rsplit('</msg>', 1)[-1]).strip() if '</msg>' in content else ''
-    title = re.search(r'<title>(.*?)</title>', content, re.S)
-    reply = tail or (html.unescape(title.group(1)).strip() if title else '')
     reference = references[0]
+    # 复用已校验的 XML 节点：正则会把 CDATA 包装带进正文，也会误取 CDATA 内的假标签。
+    # ElementTree 已处理 CDATA 和 XML 实体，这里不能再 unescape 一次。
+    quoted_by = reference.findtext('displayname', '').strip()
+    quoted = _nested_quote_text(reference.findtext('content', '').strip())
+    tail = html.unescape(content[end + len('</msg>'):]).strip()
+    reply = tail or envelope.findtext('title', '').strip()
     image_id = reference.findtext('svrid', '').strip() if reference.findtext('type', '').strip() == '3' else None
     parsed = (quoted_by, quoted, reply, image_id)
     if not include_sender:

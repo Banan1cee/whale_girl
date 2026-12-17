@@ -237,6 +237,28 @@ class QuoteDiscriminationTests(unittest.TestCase):
                 self.assertEqual(payload['sender_id'], 'fixture-peer')
                 self.assertEqual(payload['chat_id'], 'fixture-chat')
 
+    def test_wechatauto_cdata_quote_preserves_third_party_text_and_identity(self):
+        # 执行内置上游的 UTF-8 正文解码，覆盖读库返回值到内核请求的衔接。
+        decode = functions('vendor/wechatauto/db.py', ['_friendly_content'], {})['_friendly_content']
+        text = ('<msg><appmsg><type>57</type><title><![CDATA[你觉得呢？]]></title>'
+                '<refermsg><type>1</type><fromusr>fixture-third</fromusr>'
+                '<displayname><![CDATA[第三位群友]]></displayname>'
+                '<content><![CDATA[明天 < 10 点见 & 带伞]]></content>'
+                '</refermsg></appmsg></msg>')
+        for chat in ('fixture-chat', 'fixture@chatroom'):
+            with self.subTest(chat=chat):
+                raw = ('fixture-peer:\n' if chat.endswith('@chatroom') else '') + text
+                decoded = decode(raw.encode('utf-8'), '文件/链接/卡片')
+                post = self.receive(decoded, '文件/链接/卡片', chat=chat)
+                post.assert_called_once()
+                payload = post.call_args.kwargs['json']
+                self.assertEqual(payload['text'],
+                                 '（引用第三位群友「明天 < 10 点见 & 带伞」）你觉得呢？')
+                self.assertEqual(payload['sender_id'], 'fixture-peer')
+                self.assertEqual(payload['reply_to_user_id'], 'fixture-third')
+                self.assertEqual(payload['reply_to_name'], '第三位群友')
+                self.assertFalse(payload['reply_to_bot'])
+
     def test_link_card_decodes_xml_url_entities(self):
         text = ('<msg><appmsg><type>5</type><title>fixture article</title>'
                 '<url>https://mp.weixin.qq.com/s?__biz=fixture&amp;mid=42&amp;idx=1</url>'
