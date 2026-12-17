@@ -56,6 +56,8 @@ class _Host extends HostControl {
 class _Process implements Process {
   final done = Completer<int>();
   @override
+  int get pid => 4242;
+  @override
   Future<int> get exitCode => done.future;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -92,12 +94,34 @@ class _Platform extends LauncherPlatform {
     throw StateError('unexpected real restart');
   }
 
+  final calls = <String>[];
+  String memory = 'idle';
+  String outcome = 'done';
+  Completer<void>? waitForUpgrade;
+  late final kernel = _Process();
+  @override
+  Future<LauncherProcessInfo> startKernel() async {
+    calls.add('kernel');
+    return LauncherProcessInfo(process: kernel, label: '内核');
+  }
+
+  @override
+  Future<Map<String, dynamic>> memoryUpgradeStatus() async {
+    calls.add('check');
+    return {'ok': true, 'status': memory, 'canAuto': memory == 'pending'};
+  }
+
+  @override
+  Future<Map<String, dynamic>> runAutoMemoryUpgrade() async {
+    calls.add('upgrade');
+    await waitForUpgrade?.future;
+    if (outcome == 'still_pending') return {'ok': true, 'status': 'done'};
+    if (outcome == 'done') memory = 'idle';
+    return {'ok': outcome == 'done', 'status': outcome};
+  }
+
   final children = <_Process>[];
   bool fail = false;
-  @override
-  Future<LauncherProcessInfo> startKernel() async =>
-      throw StateError('unexpected kernel start');
-
   @override
   Future<LauncherProcessInfo> startBridge() async {
     if (fail) throw StateError('模拟启动失败');
@@ -117,9 +141,10 @@ class _Api extends LauncherApi {
   Future<LauncherApiResult> post(String path, Object? body,
           {int? timeoutSeconds}) async =>
       LauncherApiResult(ok: true, data: {'dir': folder});
-  @override
-  Future<LauncherRuntimeSnapshot> status() async =>
+  LauncherRuntimeSnapshot state =
       const LauncherRuntimeSnapshot(nodeUp: true, nodeReady: true);
+  @override
+  Future<LauncherRuntimeSnapshot> status() async => state;
 }
 
 void main() {
@@ -154,6 +179,95 @@ void main() {
     expect(app.snapshot.ownedNode, isFalse);
     expect(app.statusText, contains('外部内核仍在运行'));
   });
+  void offline() {
+    (c.api as _Api).state = c.snapshot = const LauncherRuntimeSnapshot();
+  }
+
+  testWidgets('4.3.1 old memory is upgraded once before kernel and bridge',
+      (tester) async {
+    offline();
+    env.memory = 'pending';
+    final task = c.startAll();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 950));
+    expect(env.calls, ['check', 'upgrade', 'check', 'kernel']);
+    expect(env.children, isEmpty);
+    (c.api as _Api).state = const LauncherRuntimeSnapshot(
+      nodeUp: true,
+      nodeReady: true,
+      kernelPid: 4242,
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(c.isBusy, false);
+    await task;
+    expect(env.children, hasLength(1));
+    env.children.single.done.complete(2);
+    env.kernel.done.complete(0);
+    await tester.pump();
+  });
+  testWidgets(
+      'current memory skips conversion and early kernel exit never launches bridge',
+      (tester) async {
+    offline();
+    final task = c.startAll();
+    await tester.pump();
+    expect(env.calls, ['check', 'kernel']);
+    env.kernel.done.complete(1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(c.isBusy, false);
+    await task;
+    expect(env.children, isEmpty);
+    expect(c.statusText, contains('内核启动失败'));
+  });
+  for (final state in [
+    'future',
+    'invalid',
+    'busy',
+    'backup_failed',
+    'still_pending'
+  ]) {
+    testWidgets('startup stops safely on memory state $state', (tester) async {
+      offline();
+      env.memory = {'busy', 'backup_failed', 'still_pending'}.contains(state)
+          ? 'pending'
+          : state;
+      env.outcome = state;
+      final task = c.startAll();
+      await tester.pump();
+      expect(c.isBusy, false);
+      await task;
+      expect(env.calls, isNot(contains('kernel')));
+      expect(env.children, isEmpty);
+      expect(c.statusText, contains('记忆'));
+      if (state == 'future' || state == 'invalid') expect(env.calls, ['check']);
+    });
+  }
+  testWidgets('external kernel is attached without offline conversion',
+      (tester) async {
+    await c.refreshStatus();
+    expect(c.snapshot.externalNode, true);
+    await c.startAll();
+    expect(env.calls, isEmpty);
+    expect(env.children, hasLength(1));
+    env.children.single.done.complete(2);
+    await tester.pump();
+  });
+
+  testWidgets('shutdown during conversion cannot start the kernel',
+      (tester) async {
+    offline();
+    env.memory = 'pending';
+    env.waitForUpgrade = Completer<void>();
+    final task = c.startAll();
+    await tester.pump();
+    expect(env.calls, ['check', 'upgrade']);
+    c.shutdownForExit();
+    env.waitForUpgrade!.complete();
+    await tester.pump();
+    expect(env.calls, isNot(contains('kernel')));
+    await task;
+  });
+
   testWidgets('exit 7 reconnects and repeated crashes stop', (tester) async {
     await c.restartBridge();
     for (final code in [7, -1, 7, 7]) {

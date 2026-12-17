@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,6 +25,20 @@ class _BridgePageState extends State<BridgePage> {
   String _imageMode = '本地清晰取图（默认）';
   bool _switchingAccount = false;
   String _boundAccount = '';
+  String _waitingFor = '';
+  Timer? _switchTimeout;
+  bool get _switchLocked => _switchingAccount || _waitingFor.isNotEmpty;
+
+  // 重启进程会先返回，旧心跳还会保留几秒。等目标窗口确认，避免连点切回原账号。
+  void _awaitConfirmation(String target) {
+    if (target.isEmpty) return;
+    _waitingFor = target;
+    _switchTimeout?.cancel();
+    _switchTimeout = Timer(const Duration(seconds: 15), () {
+      if (mounted) setState(() => _waitingFor = '');
+    });
+  }
+
   bool _configLoaded = false;
   final _replyChance = TextEditingController();
   final _backChance = TextEditingController();
@@ -56,10 +72,14 @@ class _BridgePageState extends State<BridgePage> {
 
   // 桥接页会留在 IndexedStack 中。内核从离线恢复时重读账号列表，不主动触发耗时扫描。
   void _onKernelChanged() {
-    if (!mounted ||
-        _loadingAccounts ||
-        _scanningAccounts ||
-        _switchingAccount) {
+    if (!mounted) return;
+    if (_waitingFor.isNotEmpty &&
+        (c.snapshot.verifiedWechatAccount == _waitingFor ||
+            !c.snapshot.nodeUp)) {
+      _switchTimeout?.cancel();
+      setState(() => _waitingFor = '');
+    }
+    if (_loadingAccounts || _scanningAccounts || _switchingAccount) {
       return;
     }
     if (_nodeReady == c.snapshot.nodeReady) return;
@@ -72,6 +92,7 @@ class _BridgePageState extends State<BridgePage> {
 
   @override
   void dispose() {
+    _switchTimeout?.cancel();
     c.removeListener(_onKernelChanged);
     for (final field in [
       _replyChance,
@@ -83,6 +104,12 @@ class _BridgePageState extends State<BridgePage> {
       field.dispose();
     }
     super.dispose();
+  }
+
+  String _percentage(num fraction) {
+    final percent = fraction * 100;
+    if (percent == percent.round()) return percent.round().toString();
+    return percent.toStringAsFixed(10).replaceFirst(RegExp(r'\.?0+$'), '');
   }
 
   Future<void> _loadConfig() async {
@@ -103,10 +130,8 @@ class _BridgePageState extends State<BridgePage> {
             : bg['fallbackToForeground'] == false
                 ? '后台严格（原有设置）'
                 : '自动：后台优先，失败回前台';
-        _replyChance.text =
-            '${((pat['replyChance'] as num? ?? 1) * 100).round()}';
-        _backChance.text =
-            '${((pat['backChance'] as num? ?? 1) * 100).round()}';
+        _replyChance.text = _percentage(pat['replyChance'] as num? ?? 1);
+        _backChance.text = _percentage(pat['backChance'] as num? ?? 1);
         _patCooldown.text = '${pat['cooldownSec'] ?? 8}';
         _patMax.text = '${pat['maxPerHour'] ?? 0}';
         _charGap.text = '${bg['charGapMs'] ?? 40}';
@@ -123,16 +148,32 @@ class _BridgePageState extends State<BridgePage> {
 
   Future<void> _saveCompatibility() async {
     if (!_configLoaded) throw StateError('请先读取桥接设置');
+    double chance(TextEditingController field, String label) {
+      final value = double.tryParse(field.text.trim());
+      if (value == null || !value.isFinite || value < 0 || value > 100) {
+        throw FormatException('$label请填写 0 到 100 之间的数字');
+      }
+      return value / 100;
+    }
+
+    int integer(TextEditingController field, String label, int min, int max) {
+      final value = int.tryParse(field.text.trim(), radix: 10);
+      if (value == null || value < min || value > max) {
+        throw FormatException('$label请填写 $min 到 $max 之间的整数');
+      }
+      return value;
+    }
+
     final ok = await c.savePatch({
       'wechat.accountGuard': _guard,
       'wechat.imageFetchMode': _imageMode == '窗口截图' ? 'window' : 'clear',
       'features.pat': _snap,
-      'pat.replyChance': (double.tryParse(_replyChance.text) ?? 100) / 100,
-      'pat.backChance': (double.tryParse(_backChance.text) ?? 100) / 100,
-      'pat.cooldownSec': int.tryParse(_patCooldown.text) ?? 8,
-      'pat.maxPerHour': int.tryParse(_patMax.text) ?? 0,
+      'pat.replyChance': chance(_replyChance, '回话概率'),
+      'pat.backChance': chance(_backChance, '回拍概率'),
+      'pat.cooldownSec': integer(_patCooldown, '拍一拍间隔', 0, 3600),
+      'pat.maxPerHour': integer(_patMax, '每小时次数', 0, 200),
       'wechat.bgSend.charMode': _charMode,
-      'wechat.bgSend.charGapMs': int.tryParse(_charGap.text) ?? 40,
+      'wechat.bgSend.charGapMs': integer(_charGap, '打字间隔', 20, 80),
       'wechat.bgSend.unhideWindow': _unhide,
       'wechat.bgSend.verify': _verify,
       'wechat.bgSend.stripUnencodable': _strip,
@@ -144,7 +185,7 @@ class _BridgePageState extends State<BridgePage> {
   }
 
   Future<void> _refreshAccounts() async {
-    if (_scanningAccounts || _switchingAccount || _loadingAccounts) return;
+    if (_scanningAccounts || _switchLocked || _loadingAccounts) return;
     setState(() {
       _scanningAccounts = true;
       _accountError = null;
@@ -152,6 +193,10 @@ class _BridgePageState extends State<BridgePage> {
     try {
       if (!_configLoaded) await _loadConfig();
       if (!mounted || !_configLoaded) return;
+      if (!c.snapshot.nodeReady) {
+        await _loadAccounts();
+        return;
+      }
       final result = await c.api.post('/api/wechat/accounts/refresh', {});
       if (!result.ok || result.data['refreshed'] == false) {
         throw StateError('${result.error ?? result.data['error'] ?? '扫描失败'}');
@@ -179,29 +224,49 @@ class _BridgePageState extends State<BridgePage> {
     } on LauncherApiException catch (error) {
       if (!mounted) return;
       setState(() {
-        _accounts = const <Map<String, dynamic>>[];
         _loadingAccounts = false;
         _accountError =
             error.code == 'refused' ? '请先启动内核，启动后会自动读取微信账号。' : error.message;
       });
+    } finally {
+      if (mounted && !_scanningAccounts && !_switchingAccount) {
+        _onKernelChanged();
+      }
     }
   }
 
   String _accountName(Map<String, dynamic> item) {
-    for (final key in ['nick', 'name', 'nickname', 'wxid', 'account']) {
+    for (final key in ['nick', 'name', 'nickname']) {
       final value = item[key]?.toString().trim();
       if (value != null && value.isNotEmpty) return value;
     }
-    return '微信账号';
+    return '未读取到昵称';
+  }
+
+  ({String id, String identifier}) _identity(Map<String, dynamic> item) {
+    final wxid = '${item['wxid'] ?? ''}'.trim();
+    final folder = '${item['account'] ?? ''}'.trim();
+    final id = folder.isNotEmpty
+        ? folder
+        : wxid.isNotEmpty
+            ? wxid
+            : '${item['id'] ?? ''}'.trim();
+    final showFolder =
+        wxid.isEmpty || _accounts.where((a) => a['wxid'] == wxid).length > 1;
+    final identifier = showFolder ? id : wxid;
+    return (id: id, identifier: identifier);
   }
 
   Widget _accountCard(Map<String, dynamic> item, LauncherColors colors) {
-    final id = '${item['account'] ?? item['wxid'] ?? item['id'] ?? ''}'.trim();
+    final (:id, :identifier) = _identity(item);
+    final name = _accountName(item);
     // active 只表示配置里选了这个目录。实际连接的账号由桥接心跳确认。
     final selected = item['active'] == true;
-    final current = id.isNotEmpty && id == c.snapshot.verifiedWechatAccount;
+    final current = id.isNotEmpty &&
+        id == c.snapshot.verifiedWechatAccount &&
+        _waitingFor.isEmpty;
     final disabled = !_configLoaded ||
-        _switchingAccount ||
+        _switchLocked ||
         _scanningAccounts ||
         c.isBusy ||
         id.isEmpty ||
@@ -212,31 +277,24 @@ class _BridgePageState extends State<BridgePage> {
             ? '已选，待确认'
             : '点击切换';
     return SizedBox(
-        width: 180,
+        key: ValueKey(id),
+        width: 294,
         child: InkWell(
           onTap: disabled ? null : () => _switchAccount(id),
           borderRadius: BorderRadius.circular(10),
           child: LauncherCard(
             radius: 10,
             padding: const EdgeInsets.all(10),
-            color: current ? colors.accentDim : null,
-            child: Row(children: <Widget>[
-              CircleAvatar(
-                  radius: 18,
-                  backgroundColor: colors.surface3,
-                  child: Text(_accountName(item).characters.first,
-                      style: TextStyle(color: colors.text, fontSize: 14))),
-              const SizedBox(width: 9),
-              Expanded(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                    ValueText(_accountName(item), bold: true),
-                    const SizedBox(height: 2),
-                    Small('${item['wxid'] ?? id}', maxLines: 1),
-                    Small(label, color: current ? colors.accent : colors.muted),
-                  ])),
-            ]),
+            color: current || selected ? colors.accentDim : null,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                ValueText(name, bold: true),
+                const SizedBox(height: 2),
+                Small(identifier),
+                Small(label, color: current ? colors.accent : colors.muted),
+              ],
+            ),
           ),
         ));
   }
@@ -248,7 +306,7 @@ class _BridgePageState extends State<BridgePage> {
   }
 
   Future<void> _switchAccount(String accountId) async {
-    if (_switchingAccount || _scanningAccounts || !_configLoaded || c.isBusy) {
+    if (_switchLocked || _scanningAccounts || !_configLoaded || c.isBusy) {
       return;
     }
     setState(() {
@@ -261,22 +319,29 @@ class _BridgePageState extends State<BridgePage> {
           await c.api.post('/api/wechat/account', {'account': accountId});
       if (!result.ok) throw StateError(result.error ?? '切换失败');
       _boundAccount = result.data['wanted'] as String? ?? accountId;
-      if (result.data['offline'] == true) {
-        if (mounted) {
-          setState(() {
-            _accounts =
-                (result.data['accounts'] as List).cast<Map<String, dynamic>>();
-            _accountError = null;
-          });
-        }
-        return;
+      final rows = result.data['accounts'];
+      if (mounted && rows is List) {
+        setState(
+            () => _accounts = rows.whereType<Map<String, dynamic>>().toList());
       }
-      if (c.snapshot.nodeUp) await c.restartBridge();
-      if (mounted) await _loadAccounts();
+      if (result.data['offline'] == true) return;
+      if (c.snapshot.nodeUp) {
+        await c.restartBridge();
+        if (!mounted) return;
+        if (!c.platform.linuxRuntimeManaged && !c.bridgeOwned) {
+          setState(() => _accountError = '账号已保存，${c.statusText}');
+          return;
+        }
+        _awaitConfirmation(result.data['current'] as String? ?? accountId);
+      }
+      if (mounted && rows is! List) await _loadAccounts();
     } catch (error) {
       if (mounted) setState(() => _accountError = '$error');
     } finally {
-      if (mounted) setState(() => _switchingAccount = false);
+      if (mounted) {
+        setState(() => _switchingAccount = false);
+        _onKernelChanged();
+      }
     }
   }
 
@@ -374,11 +439,12 @@ class _BridgePageState extends State<BridgePage> {
                         label: _scanningAccounts ? '正在扫描…' : '刷新',
                         onPressed: _scanningAccounts ||
                                 _loadingAccounts ||
-                                _switchingAccount
+                                _switchLocked
                             ? null
                             : _refreshAccounts),
                     LauncherButton('↻ 重启桥接',
-                        onPressed: c.isBusy ? null : c.restartBridge),
+                        onPressed:
+                            c.isBusy || _switchLocked ? null : c.restartBridge),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -421,15 +487,33 @@ class _BridgePageState extends State<BridgePage> {
                     ]),
                   )
                 else if (_accounts.isEmpty)
-                  const Small('没有读到微信账号。确认微信已登录并启动桥接。')
-                else
+                  const Small('没有读到微信账号。确认微信已登录并启动桥接。'),
+                if (_accounts.isNotEmpty)
                   ListenableBuilder(
                       listenable: c,
-                      builder: (context, _) =>
-                          Wrap(spacing: 10, runSpacing: 10, children: [
-                            for (final item in _accounts)
-                              _accountCard(item, colors),
-                          ])),
+                      builder: (context, _) => Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(spacing: 10, runSpacing: 10, children: [
+                                  for (final item in _accounts)
+                                    _accountCard(item, colors),
+                                ]),
+                                if (_switchLocked)
+                                  const Small('正在切换，请等待微信确认账号…')
+                                else if (!c.snapshot.nodeReady)
+                                  const Small('可先选择账号，启动后再连接微信。')
+                                else if (c
+                                    .snapshot.wechatAccountIssue.isNotEmpty)
+                                  Small(
+                                      '微信未确认账号 · ${c.snapshot.wechatAccountIssue}',
+                                      color: colors.warn)
+                                else if (_accounts.any((item) =>
+                                    item['active'] == true &&
+                                    item['account'] !=
+                                        c.snapshot.verifiedWechatAccount))
+                                  Small('所选账号尚未连接，请打开该账号的微信主窗口。',
+                                      color: colors.warn),
+                              ])),
                 const SizedBox(height: 12),
                 LauncherCard(
                     padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
@@ -446,7 +530,7 @@ class _BridgePageState extends State<BridgePage> {
                               LauncherButton('手动绑定账号',
                                   onPressed: !_configLoaded ||
                                           _scanningAccounts ||
-                                          _switchingAccount ||
+                                          _switchLocked ||
                                           c.isBusy
                                       ? null
                                       : _bindManually),

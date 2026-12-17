@@ -30,6 +30,12 @@ function section(text, name) {
   return end >= 0 ? rest.slice(0, end) : rest;
 }
 
+test('Windows skips the window_manager native composition override', () => {
+  const entry = read('launcher_flutter/lib/main.dart');
+  assert.match(entry, /backgroundColor:\s*Platform\.isWindows\s*\?\s*null\s*:\s*Colors\.transparent/);
+  assert.doesNotMatch(entry, /windowManager\.setBackgroundColor\(/);
+});
+
 test('Flutter Windows entry keeps the WhaleLauncher.exe name', () => {
   assert.match(cmake, /^set\(BINARY_NAME "WhaleLauncher"\)$/m);
   assert.match(mainCpp, /window\.Create\(L"鲸鲸"/);

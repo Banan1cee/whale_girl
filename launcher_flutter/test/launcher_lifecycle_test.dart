@@ -139,6 +139,10 @@ class _LifecyclePlatform extends LauncherPlatform {
   bool get bridgeSupported => true;
 
   @override
+  Future<Map<String, dynamic>> memoryUpgradeStatus() async =>
+      <String, dynamic>{'ok': true, 'status': 'idle'};
+
+  @override
   Future<LauncherProcessInfo> startKernel() async {
     final process = createKernel(kernels.length);
     kernels.add(process);
