@@ -52,18 +52,24 @@ function temp(t) {
   t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
   return dir;
 }
-test('实际字节和摘要写入清单，缺包或精简包过大时停止', t => {
+test('实际字节和摘要写入清单，只报告大小不设体积门槛', t => {
   const dir = temp(t);
   const names = packageNames('docker',resolvePlatform('docker').version);
   fs.writeFileSync(path.join(dir,names.full),'abc');
   assert.throws(() => report('docker',dir), /ENOENT/);
-  fs.writeFileSync(path.join(dir,names.slim),'abc');
-  assert.throws(() => report('docker',dir), /精简包未减小/);
-  fs.writeFileSync(path.join(dir,names.slim),'a');
+  fs.writeFileSync(path.join(dir,names.slim),'abcd');
   const {docker} = report('docker',dir);
   assert.equal(docker.full.bytes,3);
+  assert.equal(docker.slim.bytes,4);
   assert.equal(docker.full.sha256,require('node:crypto').createHash('sha256').update('abc').digest('hex'));
   assert.ok(fs.readFileSync(path.join(dir,'SHA256SUMS.txt'),'utf8').includes(docker.slim.sha256));
+});
+
+test('安装包报告和 Windows CI 不按体积拦截或告警', () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/installer.yml'), 'utf8');
+  const reporter = fs.readFileSync(path.join(__dirname, '../scripts/package-report.js'), 'utf8');
+  assert.doesNotMatch(workflow, /Length\s+-lt\s+100MB|产物可疑|精简包未减小/);
+  assert.doesNotMatch(reporter, /135\s*\*\s*1048576|完整包超出 135 MiB/);
 });
 
 test('仅正式上游 Docker 标签允许发布', () => {

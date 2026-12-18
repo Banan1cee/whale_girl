@@ -1268,6 +1268,29 @@ class PluginMarketService {
     return List<InstalledPlugin>.unmodifiable(result);
   }
 
+  /// 找出只剩 `data/` 的插件目录。
+  ///
+  /// 卸载会删除包和入口，但保留用户数据；扫描结果为空时把它列出来，
+  /// 避免误以为插件还在而反复刷新。
+  List<String> residualPluginDataIds() {
+    final ids = <String>{};
+    for (final root in <String>{pluginsRoot, preferredPluginsRoot}) {
+      final directory = Directory(root);
+      if (!directory.existsSync()) continue;
+      for (final entity in directory.listSync(followLinks: false)) {
+        if (entity is! Directory) continue;
+        final id = p.basename(entity.path);
+        if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(id)) continue;
+        if (File(p.join(root, '$id.zip')).existsSync()) continue;
+        if (File(p.join(entity.path, 'plugin.json')).existsSync()) continue;
+        if (!Directory(p.join(entity.path, 'data')).existsSync()) continue;
+        ids.add(id);
+      }
+    }
+    final result = ids.toList()..sort();
+    return List<String>.unmodifiable(result);
+  }
+
   Future<void> _scanInstalledRoot(
     String root,
     List<InstalledPlugin> result,

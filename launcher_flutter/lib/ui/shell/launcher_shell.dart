@@ -62,7 +62,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     if (_closing) return;
     _closing = true;
     var stopLinuxRuntime = false;
-    if (controller.platform.linuxRuntimeManaged &&
+    if (controller.platform.usesManagedRuntime &&
         await controller.platform.linuxCloseAction() == 'ask') {
       if (!mounted) { _closing = false; return; }
       final choice = await showDialog<bool>(

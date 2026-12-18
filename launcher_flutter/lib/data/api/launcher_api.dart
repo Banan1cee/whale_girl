@@ -43,6 +43,21 @@ class LauncherApiResult {
   }
 }
 
+/// 贴纸状态连同本次响应的来源一起返回。
+///
+/// 在线判定不能读共享的 [LauncherApi.isOffline]：状态轮询和图片请求并发时，
+/// 另一个请求的超时或失败路径会把标志翻回去，页面就会在本地降级后仍显示在线。
+class LauncherStickerStatus {
+  const LauncherStickerStatus({required this.data, required this.online});
+
+  final Map<String, dynamic> data;
+  final bool online;
+}
+
+class _JsonSource {
+  bool? online;
+}
+
 class LauncherRuntimeSnapshot {
   const LauncherRuntimeSnapshot({
     this.nodeUp = false,
@@ -821,6 +836,7 @@ class LauncherApi {
     required Duration timeout,
     required bool write,
     bool scanning = false,
+    _JsonSource? source,
   }) async {
     final transport = await _prepareTransport();
     if (transport.kind == _LocalTransport.offline) {
@@ -830,6 +846,7 @@ class LauncherApi {
           code: 'refused',
         );
       }
+      source?.online = false;
       return _offline(
         path,
         body,
@@ -851,6 +868,7 @@ class LauncherApi {
       }
       final response = await _sendRequest(request, timeout, session: session);
       final result = _decode(response);
+      source?.online = true;
       if (session != null) {
         _recordIpcResponse(session, path: path, result: result);
       } else {
@@ -867,10 +885,13 @@ class LauncherApi {
       }
       throw const LauncherApiException(timeoutText, code: 'timeout');
     } on SocketException {
+      source?.online = false;
       return _afterTransportFailure(path, body, write, transport: transport);
     } on http.ClientException {
+      source?.online = false;
       return _afterTransportFailure(path, body, write, transport: transport);
     } on FileSystemException {
+      source?.online = false;
       return _afterTransportFailure(path, body, write, transport: transport);
     }
   }
@@ -1263,10 +1284,20 @@ class LauncherApi {
     return result.data;
   }
 
-  Future<Map<String, dynamic>> stickersStatus() async {
-    final result = await get('/api/stickers/status', timeoutSeconds: 8);
+  Future<LauncherStickerStatus> stickersStatus() async {
+    final source = _JsonSource();
+    final result = await _requestJson(
+      'GET',
+      '/api/stickers/status',
+      timeout: const Duration(seconds: 8),
+      write: false,
+      source: source,
+    );
     _throwIfFailed(result);
-    return result.data;
+    return LauncherStickerStatus(
+      data: result.data,
+      online: source.online ?? false,
+    );
   }
 
   Future<Map<String, dynamic>> settings({int timeoutSeconds = 8}) async {

@@ -46,7 +46,8 @@ class _ControllableLocalIpcApi extends LauncherApi {
   bool get endpointVerified => true;
 
   @override
-  Future<Map<String, dynamic>> stickersStatus() async => _status;
+  Future<LauncherStickerStatus> stickersStatus() async =>
+      LauncherStickerStatus(data: _status, online: !isOffline);
 
   @override
   Future<Uint8List> getBytes(

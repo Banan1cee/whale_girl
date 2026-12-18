@@ -216,10 +216,10 @@ Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\p
 ; runtime：内置 node.exe + CPython；wheelhouse 是构建缓存，旧的 dotnet/ 不进包
 ; （它也是 CPython 标准库 python312.zip 所在目录，所以绝不能整体排除 *.zip）
 ; 注意：pythonwin 目录里放着 win32ui.pyd / win32uiole.pyd，wechatauto 截图要用，绝不能整目录排除。
-; OpenCV 只用于静态图像匹配。媒体转换使用 imageio_ffmpeg 的独立程序，省去未使用的 VideoCapture 插件。
+; 静态图像匹配由 bridge/compat/cv2 的轻量实现完成，运行时不再携带 OpenCV。
 #ifndef Slim
 Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs; \
-    Excludes: "python\Lib\site-packages\PyWin32.chm,python\Lib\site-packages\cv2\opencv_videoio_ffmpeg500_64.dll,*.pdb,*.pyc,wheelhouse\*,.temp\*,.uv-cache\*,.built,__pycache__\*,vb-cable\*,dotnet\*"
+    Excludes: "python\Lib\site-packages\PyWin32.chm,*.pdb,*.pyc,wheelhouse\*,.temp\*,.uv-cache\*,.built,__pycache__\*,vb-cable\*,dotnet\*"
 #endif
 ; 虚拟声卡安装包放在安装目录根部：用户反馈在 runtime 深处根本找不到。
 ; 官方 Pack45 内文件必须同目录，所以整文件夹搬，不拆散。

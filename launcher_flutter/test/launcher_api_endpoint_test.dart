@@ -376,4 +376,34 @@ void main() {
     expect(snapshot.kernelPid, 4321);
     expect(LauncherRuntimeSnapshot.fromJson(<String, dynamic>{}).kernelPid, 0);
   });
+
+  test('sticker status distinguishes kernel HTTP from local fallback',
+      () async {
+    final offline = LauncherApi(
+      windowsDataDirectory: dataDir.path,
+      localRead: (_) async => <String, dynamic>{
+        'ok': true,
+        'origin': 'local',
+        'enabled': true,
+        'emotions': <Object>[],
+      },
+    );
+    addTearDown(offline.close);
+    final local = await offline.stickersStatus();
+    expect(local.online, isFalse);
+    expect(local.data['origin'], 'local');
+
+    final node = await _startNode(pid: pid);
+    addTearDown(node.close);
+    _writeLock(dataDir, pid: pid);
+    _writePort(dataDir, node.port);
+    final online = LauncherApi(
+      windowsDataDirectory: dataDir.path,
+      localRead: (_) async => throw StateError('unexpected offline read'),
+    );
+    addTearDown(online.close);
+    final remote = await online.stickersStatus();
+    expect(remote.online, isTrue);
+    expect(node.paths, contains('/api/stickers/status'));
+  });
 }

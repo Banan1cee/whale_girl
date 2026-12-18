@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import ctypes
+import array
 import glob
 import hashlib
 import hmac as hmac_mod
@@ -566,10 +567,128 @@ def extract_master_key_from_cfg(
 
 
 
-def extract_image_key_seed(pid: int) -> Optional[Tuple[int, Optional[str]]]:
-    """被动只读提取图片密钥派生种子 (cfgDword, imageDigestHex32|None)。
+def scan_cfg_dword_by_wxid(pid: int, wxid: str,
+                           validate: Optional[Callable[[int], bool]] = None
+                           ) -> Optional[int]:
+    """扫描内存中用 wxid 结构定位 cfgDword（4.2.1.52 单例链失效时的回退）。
 
-    4.2.0.53 适配（global_config+CFG_PTR_BACKS 旧链失效后的新链）::
+    cfg 对象布局：``+0x40`` 是 cfgDword(uint32)，``+0x48`` 是 wxId
+    ``std::string``（8 字节数据指针）。因此对每 8 字节对齐位置检查
+    「uint32 像 cfgDword 且紧随其后的指针指向 wxid 字符串」即可把候选从
+    上千万个 uint32 收缩到数百个，再用 ``validate``（派生 key 试解图片密文）
+    唯一确认。全程 ReadProcessMemory 只读；无注入、无写、无调试器。
+    """
+    if not wxid:
+        return None
+    h = _k32.OpenProcess(0x0010 | 0x0400, False, pid)
+    if not h:
+        return None
+    try:
+        wbytes = wxid.encode("ascii", "replace")
+        wlen = len(wbytes)
+
+        def _read(addr: int, n: int) -> Optional[bytes]:
+            buf = ctypes.create_string_buffer(n)
+            br = ctypes.c_size_t(0)
+            if _k32.ReadProcessMemory(h, ctypes.c_void_p(addr), buf, n,
+                                      ctypes.byref(br)) and br.value == n:
+                return buf.raw[:n]
+            return None
+
+        cands = set()
+        addr = 0
+        while True:
+            mbi = _MBI()
+            if not _k32.VirtualQueryEx(h, ctypes.c_void_p(addr),
+                                      ctypes.byref(mbi), ctypes.sizeof(mbi)):
+                break
+            if (mbi.State == 0x1000 and (mbi.Protect & 0xFF) & 0xE6
+                    and not (mbi.Protect & 0x100)
+                    and 0 < mbi.RegionSize < 0x2000000):
+                buf = _read(mbi.BaseAddress or 0, mbi.RegionSize)
+                if buf:
+                    for off in range(0, len(buf) - 16, 8):
+                        d = struct.unpack_from("<I", buf, off)[0]
+                        if not (100_000_000 <= d < 0x100000000):
+                            continue
+                        ptr = struct.unpack_from("<Q", buf, off + 8)[0]
+                        if not (0x10000 <= ptr < 0x800000000000):
+                            continue
+                        if _read(ptr, wlen) == wbytes:
+                            cands.add(d)
+            addr = (mbi.BaseAddress or 0) + mbi.RegionSize
+        if not cands:
+            return None
+        if validate is None:
+            return None
+        for d in cands:
+            try:
+                if validate(d):
+                    return d
+            except Exception:
+                continue
+        return None
+    finally:
+        _k32.CloseHandle(h)
+
+
+def scan_cfg_dword_by_xor(pid: int, xor_key: int,
+                          validate: Callable[[int], bool]) -> Optional[int]:
+    """全内存 uint32 兜底：cfgDword & 0xFF == 缩略图 XOR 密钥时派生验证。
+
+    不依赖 cfg 对象布局（比 wxid 结构扫描更鲁棒）。xor_key 来自缩略图末尾
+    FF D9 统计，能把候选缩到百万级，再用 ``validate``（派生 key 试解图片密文）
+    唯一确认。只读；无注入、无写、无调试器。
+    """
+    if not (0 <= xor_key <= 0xFF):
+        return None
+    h = _k32.OpenProcess(0x0010 | 0x0400, False, pid)
+    if not h:
+        return None
+    try:
+
+        def _read(addr: int, n: int) -> Optional[bytes]:
+            buf = ctypes.create_string_buffer(n)
+            br = ctypes.c_size_t(0)
+            if _k32.ReadProcessMemory(h, ctypes.c_void_p(addr), buf, n,
+                                      ctypes.byref(br)) and br.value == n:
+                return buf.raw[:n]
+            return None
+
+        cands = set()
+        addr = 0
+        while True:
+            mbi = _MBI()
+            if not _k32.VirtualQueryEx(h, ctypes.c_void_p(addr),
+                                       ctypes.byref(mbi), ctypes.sizeof(mbi)):
+                break
+            if (mbi.State == 0x1000 and (mbi.Protect & 0xFF) & 0xE6
+                    and not (mbi.Protect & 0x100)
+                    and 0 < mbi.RegionSize < 0x2000000):
+                buf = _read(mbi.BaseAddress or 0, mbi.RegionSize)
+                if buf:
+                    n = len(buf) // 4
+                    arr = array.array("I")
+                    arr.frombytes(buf[:n * 4])
+                    for v in arr:
+                        if v >= 1_000_000 and (v & 0xFF) == xor_key:
+                            cands.add(v)
+            addr = (mbi.BaseAddress or 0) + mbi.RegionSize
+        for d in cands:
+            try:
+                if validate(d):
+                    return d
+            except Exception:
+                continue
+        return None
+    finally:
+        _k32.CloseHandle(h)
+
+
+def extract_image_key_seed(pid: int, wxid: Optional[str] = None,
+                           validate: Optional[Callable[[int], bool]] = None
+                           ) -> Optional[Tuple[int, Optional[str]]]:
+    """被动只读提取图片密钥派生种子 (cfgDword, imageDigestHex32|None)。
 
         mgr      = *(weixin.dll + MGR_SINGLETON_RVA)
         account  = *(mgr + 0x68)
@@ -662,6 +781,10 @@ def extract_image_key_seed(pid: int) -> Optional[Tuple[int, Optional[str]]]:
             auto = extract_master_key_from_cfg(pid)
             if auto:
                 cfg_dword = auto[1]
+
+        # ── 4.2.1.52 回退：wxid 结构定位 cfgDword（单例/地标链全部失效时）──
+        if cfg_dword is None and wxid and validate is not None:
+            cfg_dword = scan_cfg_dword_by_wxid(pid, wxid, validate)
 
         if cfg_dword is None:
             return None
@@ -758,7 +881,7 @@ def _get_zstd_module():
     """
     global _ZSTD_MODULE
     if _ZSTD_MODULE is not None:
-        return _ZSTD_MODULE
+        return None if _ZSTD_MODULE is False else _ZSTD_MODULE
     for mod_name in ("zstandard", "zstd"):
         try:
             _ZSTD_MODULE = __import__(mod_name)
@@ -1793,7 +1916,7 @@ class WeChatDB:
                 if wal_path and wal_size > self.WAL_HEADER_SZ:
                     merged = tmp + ".wal"
                     ok_wal = False
-                    for attempt in (1, 3):
+                    for attempt in range(1, 4):
                         try:
                             shutil.copyfile(best, merged)
                             got = self._merge_wal(merged, wal_path, key, 0)
@@ -1865,7 +1988,20 @@ class WeChatDB:
                 wal_salt = wal_hdr[16:24]
                 wal_size = os.path.getsize(wal_path)
                 n = (wal_size - self.WAL_HEADER_SZ) // self.WAL_FRAME_SZ
+                # 第一遍只找最后一个「salt 匹配且带提交标记」的帧：帧头 [4:8]
+                # 非 0 表示它结束了一个事务。之后的帧属于未提交事务，合进去会用
+                # 半截页覆盖主库；quick_check 虽能事后发现，但会白白全量重建。
+                # 一个提交帧都找不到时保留旧的「全合并」行为，兼容异常 WAL。
+                last_commit = -1
                 for i in range(from_frame, n):
+                    wal.seek(self.WAL_HEADER_SZ + i * self.WAL_FRAME_SZ)
+                    hdr = wal.read(24)
+                    if len(hdr) < 24:
+                        break
+                    if hdr[8:16] == wal_salt and struct.unpack(">I", hdr[4:8])[0]:
+                        last_commit = i
+                merge_end = last_commit + 1 if last_commit >= 0 else n
+                for i in range(from_frame, merge_end):
                     wal.seek(self.WAL_HEADER_SZ + i * self.WAL_FRAME_SZ)
                     hdr = wal.read(24)
                     page = wal.read(PAGE_SZ)
@@ -3377,10 +3513,22 @@ class Listener:
         """
         self._all_callback = callback
         self._discover_new = discover
+        # 运行中 discover 到新会话时的水位基线：取当前所有会话最新 sort_seq 的
+        # 最大值。设为 0 会让刚上浮的 500 名之外老会话重放全部历史；用全局基线
+        # 则新会话此后第一条新消息（sort_seq 必然更大）仍会触发回调。
+        baseline = 0
         for s in self.db.get_sessions(limit=500):
-            self._add_global(s["username"])
+            try:
+                msgs = self.db.get_messages(s["username"], limit=1)
+                if msgs:
+                    baseline = max(baseline, int(msgs[0]["sort_seq"]))
+            except Exception:
+                pass
+        self._discover_baseline = baseline
+        for s in self.db.get_sessions(limit=500):
+            self._add_global(s["username"], use_baseline=False)
 
-    def _add_global(self, user: str) -> None:
+    def _add_global(self, user: str, use_baseline: bool = True) -> None:
         """把全局回调挂到某个会话上。
 
         注意**不能**因为「这个会话已经有回调」就跳过：``add_listener`` 是往列表
@@ -3395,7 +3543,14 @@ class Listener:
         existing = self._callbacks.get(user)
         if existing is not None and cb in existing:
             return
-        self.add_listener(user, cb)
+        baseline = getattr(self, '_discover_baseline', None) if use_baseline else None
+        if not getattr(self, '_discover_new', False) or baseline is None:
+            self.add_listener(user, cb)
+            return
+        self._callbacks.setdefault(user, []).append(cb)
+        # 已有更高水位（单独监听推进过或持久化加载）时不能回退到全局基线，
+        # 否则那条会话的历史消息会被重放一遍。
+        self._watermark[user] = max(self._watermark.get(user, 0), baseline)
 
     @property
     def watermark(self) -> Dict[str, int]:
