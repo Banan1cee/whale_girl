@@ -71,13 +71,14 @@ module.exports = async function semanticRequest(service, generation, action, bod
 
   // 不在扫描、导入或日常匹配中调用视觉接口。只发送本次被确认的文件内容。
   if (action !== 'recognize' || body.confirm !== true) fail('请先确认将选中的图片发送给看图模型', 403);
-  if (!stickers.imageType(bytes)) fail('图片格式无效或暂不支持');
+  const image = stickers.stickerImageBytes(bytes);
+  if (!image) fail('图片格式无效或暂不支持');
   const status = vision.status(config);
   if (!status.configured) fail('请先配置看图模型');
   if (status.supported === false) fail('当前服务不支持看图');
   let result;
   try {
-    result = await vision.describe(config, { imageBase64: bytes.toString('base64'), prompt });
+    result = await vision.describe(config, { imageBase64: image.toString('base64'), prompt });
   } catch {
     fail('看图请求失败，请检查服务配置和图片格式后重试', 502);
   }

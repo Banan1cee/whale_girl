@@ -123,7 +123,7 @@ class _LifecyclePlatform extends LauncherPlatform {
     required this.createKernel,
     this.createBridge,
     this.desktopIpc = false,
-  }) : super(Directory.systemTemp.path);
+  }) : super(Directory.systemTemp.path, hostPlatform: WindowsHostPlatform());
 
   final _FakeProcess Function(int index) createKernel;
   final _FakeProcess Function(int index)? createBridge;
@@ -133,13 +133,8 @@ class _LifecyclePlatform extends LauncherPlatform {
   final List<DesktopEndpoint> endpoints = <DesktopEndpoint>[];
 
   @override
-  bool get isWindows => true;
-
-  @override
-  bool get isLinux => false;
-
-  @override
-  bool get bridgeSupported => true;
+  Future<Map<String, dynamic>> memoryUpgradeStatus() async =>
+      <String, dynamic>{'ok': true, 'status': 'idle'};
 
   @override
   Future<LauncherProcessInfo> startKernel() async {

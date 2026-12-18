@@ -23,15 +23,15 @@ const rows = Object.entries(descriptions).map(([hash, metadata]) => {
   };
 });
 
-test('真实 61 张官方图覆盖五分类，指定动作与安慰场景可区分', () => {
-  assert.equal(manifest.files.length, 61);
-  assert.equal(rows.length, 61);
+test('真实 43 张官方图覆盖四分类，指定动作与安慰场景可区分', () => {
+  assert.equal(manifest.files.length, 43);
+  assert.equal(rows.length, 43);
   assert.deepEqual([...new Set(rows.map(row => row.label))].sort(),
-    ['华法林', '大肥鱼', '开心', '傲娇', '炸毛'].sort());
+    ['大肥鱼', '开心', '傲娇', '炸毛'].sort());
 
-  const punch = rank(rows, '大肥鱼挥拳');
-  assert.ok(punch[0]?.hash.startsWith('14c85198'));
-  assert.match(punch[0].reasons.join(' '), /挥拳/);
+  const salute = rank(rows, '大肥鱼敬礼');
+  assert.ok(salute[0]?.hash.startsWith('162bbca3'));
+  assert.match(salute[0].reasons.join(' '), /敬礼/);
 
   for (const query of ['我需要安慰', '我已经很难过了', '刚失恋很难过', '我想要一个拥抱']) {
     const hits = rank(rows, query);
@@ -65,10 +65,15 @@ test('一万张已建向量的图库仍能在一轮内完成检索', () => {
 });
 
 test('明确角色、动作、配字和避免场景约束全部候选', () => {
-  for (const text of ['大肥鱼挥拳鼓励我', '发一张写着BREAK THROUGH IMPACT的表情包']) {
-    assert.deepEqual(rank(rows, text).map(i => i.hash.slice(0, 8)), ['14c85198']);
-  }
-  assert.deepEqual(rank(rows, '华法林挥拳'), []);
+  assert.deepEqual(rank(rows, '大肥鱼挥拳鼓励我'), []);
+  const sample = {
+    ...rows[0], label: '测试角色',
+    metadata: { ...rows[0].metadata, summary: '挥拳', action: ['挥拳'], visibleText: ['GO GO'], keywords: ['加油'] },
+  };
+  sample.vector = vectorize(sample.metadata);
+  assert.deepEqual(rank([...rows, sample], '发一张写着GO GO的表情包').map(i => i.id), [sample.id]);
+  assert.deepEqual(rank([...rows, sample], '大肥鱼挥拳'), []);
+  assert.equal(rank([sample], '挥拳')[0]?.id, sample.id);
   assert.deepEqual(rank(rows, '对方正在悲伤，大肥鱼挥拳'), []);
   for (const text of ['我需要安慰', '不开心', '我已经很难过了']) {
     const hits = rank(rows, text);

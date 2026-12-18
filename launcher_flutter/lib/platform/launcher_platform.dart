@@ -142,6 +142,7 @@ class LauncherPlatform {
   Future<Map<String, dynamic>?> _runLocalConfiguration(
       String path, Object? body) async {
     const reads = {
+      '/api/wechat/accounts',
       '/api/config',
       '/api/settings',
       '/api/persona',
@@ -171,6 +172,7 @@ class LauncherPlatform {
       '/api/moments/publish-settings'
     };
     if (!(body == null ? reads : writes).contains(path)) return null;
+    if (!isWindows && path == '/api/wechat/accounts') return null;
     if (usesManagedRuntime) {
       return linuxRuntime.request(
         body == null ? 'config-read' : 'config-save',
@@ -180,7 +182,9 @@ class LauncherPlatform {
         },
       );
     }
-    if (body == null && path != '/api/stickers/status') {
+    final standalone =
+        path == '/api/stickers/status' || path == '/api/wechat/accounts';
+    if (body == null && !standalone) {
       final cached = _localSnapshot;
       if (cached != null &&
           DateTime.now().difference(_localSnapshotAt) <
@@ -197,7 +201,12 @@ class LauncherPlatform {
       throw StateError('安装目录缺少本地配置脚本，请使用完整启动器目录。');
     }
     final process = await Process.start(
-        nodeRuntime, [script, if (body != null) '--save'],
+        nodeRuntime,
+        [
+          script,
+          if (path == '/api/wechat/accounts') '--accounts',
+          if (body != null) '--save',
+        ],
         workingDirectory: rootDirectory);
     final output = process.stdout.transform(utf8.decoder).join();
     final errors = process.stderr.transform(utf8.decoder).join();
@@ -218,11 +227,11 @@ class LauncherPlatform {
     final data = jsonDecode(await output) as Map<String, dynamic>;
     if (body != null && data['ok'] == true) {
       _localSnapshot = null;
-    } else if (body == null && path != '/api/stickers/status') {
+    } else if (body == null && !standalone) {
       _localSnapshot = data;
       _localSnapshotAt = DateTime.now();
     }
-    return body != null || path == '/api/stickers/status'
+    return body != null || standalone
         ? data
         : data[path] as Map<String, dynamic>?;
   }
@@ -275,8 +284,15 @@ class LauncherPlatform {
     return info;
   }
 
-  Future<Map<String, dynamic>> runAutoMemoryUpgrade() async {
-    final script = p.join(rootDirectory, 'scripts', 'migrate-memory.js');
+  Future<Map<String, dynamic>> memoryUpgradeStatus() => _runMemoryTool(
+      p.join(rootDirectory, 'scripts', 'migrate', 'upgrade-maintenance.js'),
+      'status');
+
+  Future<Map<String, dynamic>> runAutoMemoryUpgrade() => _runMemoryTool(
+      p.join(rootDirectory, 'scripts', 'migrate-memory.js'), '--auto-upgrade');
+
+  Future<Map<String, dynamic>> _runMemoryTool(
+      String script, String operation) async {
     if (!File(script).existsSync()) {
       throw StateError('安装目录缺少记忆转换工具，请重新安装完整版本。');
     }
@@ -284,7 +300,7 @@ class LauncherPlatform {
       nodeRuntime,
       <String>[
         script,
-        '--auto-upgrade',
+        operation,
         '--json',
         '--data',
         dataDirectory,
@@ -301,18 +317,21 @@ class LauncherPlatform {
         throw TimeoutException('记忆转换超过 10 分钟，已终止，请检查备份后重试。');
       },
     );
-    final stderrText = await errors;
-    if (code != 0) {
-      throw StateError(
-        stderrText.trim().isEmpty
-            ? '记忆转换工具失败，请检查数据目录权限和备份。'
-            : '记忆转换工具失败：${stderrText.trim()}',
-      );
-    }
+    // 工具把失败状态写入 JSON，不能只看 stderr，也不向手机端转发本机路径。
+    await errors;
     final raw = (await output).trim();
-    final decoded = jsonDecode(raw);
+    final decoded = raw.isEmpty ? null : jsonDecode(raw);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('记忆转换工具返回无效结果。');
+    }
+    if (code != 0 || decoded['ok'] != true) {
+      throw StateError(switch (decoded['status']) {
+        'busy' => '记忆目录被占用，请关闭其他鲸鲸后重试。',
+        'backup_failed' => '记忆备份校验失败，请检查磁盘空间、权限和备份。',
+        'future' => '记忆来自更高版本，请更新鲸鲸。',
+        'cleanup_pending' => '记忆转换尚未完成，请保留备份并重试。',
+        _ => '记忆检查或转换失败，请检查数据目录和备份。',
+      });
     }
     return decoded;
   }

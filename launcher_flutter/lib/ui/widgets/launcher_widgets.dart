@@ -93,16 +93,19 @@ class AutoSaveFormState extends State<AutoSaveForm> {
 
   @override
   Widget build(BuildContext context) {
-    if (error == null) return widget.child;
-    final banner = Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Wrap(spacing: 8, runSpacing: 6, children: [
-        Small('尚未保存：$error', color: LauncherTheme.of(context).colors.bad),
-        LauncherButton('重试保存', onPressed: () {
-          flush();
-        }),
-      ]),
-    );
+    // Keep the form mounted on validation errors so focus, scroll position
+    // and expanded sections survive while the user corrects a field.
+    final banner = error == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(spacing: 8, runSpacing: 6, children: [
+              Small('尚未保存：$error', color: LauncherTheme.of(context).colors.bad),
+              LauncherButton('重试保存', onPressed: () {
+                flush();
+              }),
+            ]),
+          );
     return LayoutBuilder(builder: (context, constraints) {
       if (!constraints.hasBoundedHeight) {
         return Column(

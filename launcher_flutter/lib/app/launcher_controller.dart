@@ -404,6 +404,7 @@ class LauncherAppController extends ChangeNotifier {
         bridgeOwned: ownedBridge,
         wechatOnline: next.wechatOnline,
         verifiedWechatAccount: next.verifiedWechatAccount,
+        wechatAccountIssue: next.wechatAccountIssue,
         port: next.port,
         kernelPid: next.kernelPid,
         uptimeSeconds: next.uptimeSeconds,
@@ -672,12 +673,46 @@ class LauncherAppController extends ChangeNotifier {
     }
   }
 
+  // 与旧启动器一样先离线检查。转换工具负责目录锁、归档校验和中断恢复。
+  Future<void> _prepareMemory(int generation) async {
+    statusText = '正在检查记忆…';
+    notifyListeners();
+    var state = await platform.memoryUpgradeStatus();
+    if (_startCancelled(generation)) return;
+    if (state['ok'] == true &&
+        state['status'] == 'pending' &&
+        state['canAuto'] == true) {
+      statusText = '正在备份并转换旧版记忆，请勿退出…';
+      notifyListeners();
+      final result = await platform.runAutoMemoryUpgrade();
+      if (_startCancelled(generation)) return;
+      if (result['ok'] != true ||
+          !{'done', 'idle'}.contains(result['status'])) {
+        throw StateError('旧版记忆转换未完成，请检查备份后重试。');
+      }
+      // 转换进程退出并不保证归档、清理和完成记录已全部落盘。
+      state = await platform.memoryUpgradeStatus();
+    }
+    if (state['ok'] != true || state['status'] != 'idle') {
+      throw StateError(switch (state['status']) {
+        'future' => '记忆来自更高版本，请更新鲸鲸后再启动。',
+        'invalid' => '记忆格式标记损坏，请保留原文件并检查备份。',
+        _ => '记忆尚未准备好，请到「设置 → 旧版记忆」检查并转换。',
+      });
+    }
+  }
+
+  bool _startCancelled(int generation) =>
+      _disposed || _exiting || generation != _bridgeGeneration;
+
   Future<void> startAll() async {
-    if (isBusy) return;
+    if (isBusy || _disposed || _exiting) return;
+    final generation = _bridgeGeneration;
     starting = true;
     notifyListeners();
     try {
       await _initialStatus;
+      if (_startCancelled(generation)) return;
       if (platform.usesManagedRuntime) {
         statusText = '正在启动 Linux runtime…';
         notifyListeners();
@@ -696,6 +731,7 @@ class LauncherAppController extends ChangeNotifier {
       }
       if (_kernel == null) _adoptDesktopIpc(null);
       await refreshStatus();
+      if (_startCancelled(generation)) return;
 
       _KernelWaitOutcome? outcome;
       var spawned = false;
@@ -714,11 +750,14 @@ class LauncherAppController extends ChangeNotifier {
         notifyListeners();
         outcome = await _waitForKernelReady(requireOwned: false);
       } else {
+        if (platform.isWindows) {
+          await _prepareMemory(generation);
+          if (_startCancelled(generation)) return;
+        }
         statusText = '正在启动内核…';
         notifyListeners();
-        final generation = _bridgeGeneration;
         final child = await platform.startKernel();
-        if (_disposed || _exiting || generation != _bridgeGeneration) {
+        if (_startCancelled(generation)) {
           await _shutdownKernel(child);
           return;
         }
@@ -791,7 +830,7 @@ class LauncherAppController extends ChangeNotifier {
       }
       await refreshStatus();
     } catch (error) {
-      statusText = '启动失败：$error';
+      if (!_startCancelled(generation)) statusText = '启动失败：$error';
     } finally {
       starting = false;
       if (!_disposed) notifyListeners();

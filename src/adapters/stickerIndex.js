@@ -401,7 +401,7 @@ class StickerIndex {
 
   async _inspect(file) {
     const bytes = await fsp.readFile(file);
-    if (!bytes.length || bytes.length > stickers.MAX_FILE_BYTES || !stickers.imageType(bytes)) return null;
+    if (!bytes.length || bytes.length > stickers.MAX_FILE_BYTES || !stickers.stickerImageBytes(bytes)) return null;
     return crypto.createHash('sha256').update(bytes).digest('hex');
   }
 

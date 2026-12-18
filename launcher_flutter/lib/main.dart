@@ -28,7 +28,8 @@ Future<void> main() async {
       ),
       center: true,
       title: '鲸鲸',
-      backgroundColor: Colors.transparent,
+      // Windows 上传入透明色会启用系统透明合成。留空沿用普通 Win32 窗口。
+      backgroundColor: Platform.isWindows ? null : Colors.transparent,
       skipTaskbar: false,
     );
     // Windows keeps the native close path. Linux intercepts once so the
@@ -114,13 +115,21 @@ class LauncherApp extends StatelessWidget {
             theme: buildLauncherTheme(themed, tokens: tokens),
             builder: (context, child) {
               final media = MediaQuery.of(context);
+              final content = child ?? const SizedBox.shrink();
               return MediaQuery(
                 data: media.copyWith(
                   textScaler: TextScaler.linear(
                     media.textScaler.scale(1) * tokens.fontScale,
                   ),
                 ),
-                child: child ?? const SizedBox.shrink(),
+                // 背景和弹窗可以半透明，但窗口底层必须覆盖整个客户区。
+                child: Platform.isWindows
+                    ? ColoredBox(
+                        key: const ValueKey('windows-window-background'),
+                        color: themed.bg.withAlpha(255),
+                        child: content,
+                      )
+                    : content,
               );
             },
             home: LauncherShell(controller: controller),

@@ -184,6 +184,8 @@ void main() {
     final temp = Directory.systemTemp.createTempSync('sticker-page-status-');
     addTearDown(() => temp.delete(recursive: true));
     var kernelUp = true;
+    var ready = true;
+    var statusReads = 0;
     final api = LauncherApi(
       client: MockClient((request) async {
         if (request.method == 'GET' && request.url.path == '/api/status') {
@@ -191,7 +193,7 @@ void main() {
             jsonEncode(<String, dynamic>{
               'ok': kernelUp,
               'nodeUp': kernelUp,
-              'nodeReady': kernelUp,
+              'nodeReady': kernelUp && ready,
               'port': 8787,
               'pid': kernelUp ? 4321 : 0,
             }),
@@ -201,6 +203,7 @@ void main() {
         if (request.method == 'GET' &&
             request.url.path == '/api/stickers/status' &&
             kernelUp) {
+          statusReads++;
           return http.Response(
             jsonEncode(<String, dynamic>{
               'ok': true,
@@ -242,11 +245,19 @@ void main() {
     await controller.refreshStatus();
     await tester.pump();
     expect(find.text('离线只读'), findsOneWidget);
-    expect(find.textContaining('内核未启动：'), findsWidgets);
+    expect(find.textContaining('请先启动内核'), findsWidgets);
 
     kernelUp = true;
+    ready = false;
+    await controller.refreshStatus();
+    await settleAsync(tester);
+    expect(find.text('离线只读'), findsOneWidget);
+    expect(statusReads, 1);
+
+    ready = true;
     await controller.refreshStatus();
     await settleAsync(tester);
     expect(find.text('内核在线'), findsOneWidget);
+    expect(statusReads, 2);
   });
 }

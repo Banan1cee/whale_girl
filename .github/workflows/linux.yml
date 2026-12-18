@@ -136,7 +136,8 @@ jobs:
 
   macos-ipc:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    # PR 使用 Intel 池，避开 ARM64 排队超时。主线仍验证 Apple Silicon。
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

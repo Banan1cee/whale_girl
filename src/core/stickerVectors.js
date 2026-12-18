@@ -319,7 +319,7 @@ function queryVector(text, context = '') {
     textTokens: tokens(query).map(canonical),
     currentHasIntent,
     groupCounts,
-    character: current.match(/大肥鱼|华法林/)?.[0],
+    character: current.match(/大肥鱼/)?.[0],
     caption: current.match(/(?:写着|配字是|文字是|写有)[「“"]?([a-z0-9]+(?: +[a-z0-9]+)*)/i)?.[1],
     needsComfort: /不太?开心|心情不好|失恋|分手|我(?:已经)?很难过|好难过|求安慰|安慰我|需要安慰|想要安慰|想哭|我很伤心/.test(current),
     currentSerious: SERIOUS_RE.test(current),

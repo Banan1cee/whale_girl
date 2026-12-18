@@ -3,6 +3,7 @@ import ast
 import copy
 import html
 import re
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,14 @@ from unittest.mock import Mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def setUpModule():
+    # 与桥接入口一致，独立运行时也能找到 pat、send_input 和 message_content。
+    bridge = str(ROOT / 'bridge')
+    if bridge not in sys.path:
+        sys.path.insert(0, bridge)
+        unittest.addModuleCleanup(sys.path.remove, bridge)
 
 
 def functions(path, names, env):

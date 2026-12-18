@@ -82,7 +82,9 @@ class _StickersPageState extends State<StickersPage> {
   bool _ensureSend = false;
   bool _collectReceived = false;
   bool _online = false;
-  bool _lastNodeUp = false;
+  late bool _kernelReady;
+  int _loadGeneration = 0;
+  int _kernelGeneration = 0;
   bool _loading = true;
   bool _busy = false;
   bool _refreshing = false;
@@ -118,8 +120,8 @@ class _StickersPageState extends State<StickersPage> {
   @override
   void initState() {
     super.initState();
+    _kernelReady = c.snapshot.nodeReady;
     c.addListener(_controllerChanged);
-    _lastNodeUp = c.snapshot.nodeUp;
     _load();
   }
 
@@ -133,18 +135,14 @@ class _StickersPageState extends State<StickersPage> {
   }
 
   void _controllerChanged() {
-    if (!mounted) return;
-    final nodeUp = c.snapshot.nodeUp;
-    final becameUp = !_lastNodeUp && nodeUp;
-    _lastNodeUp = nodeUp;
-    if (!nodeUp && _online) {
-      // 内核退出后不再等待手动刷新，立即回到只读状态。
-      setState(() => _online = false);
-    } else {
-      setState(() {});
-    }
-    if (becameUp && !_loading && !_refreshing) {
+    if (!mounted || _kernelReady == c.snapshot.nodeReady) return;
+    _kernelReady = c.snapshot.nodeReady;
+    _kernelGeneration++;
+    if (_kernelReady) {
+      // 页面可能先显示了本地只读快照，内核就绪后必须重新取在线图库。
       unawaited(_load(silent: true));
+    } else {
+      setState(() => _online = false);
     }
   }
 
@@ -152,6 +150,7 @@ class _StickersPageState extends State<StickersPage> {
     bool silent = false,
     bool refreshPacks = true,
   }) async {
+    final generation = ++_loadGeneration;
     if (silent) {
       setState(() => _refreshing = true);
     } else {
@@ -166,7 +165,7 @@ class _StickersPageState extends State<StickersPage> {
       try {
         final status = await c.api.stickersStatus();
         data = status.data;
-        online = status.online;
+        online = _kernelReady && status.online;
       } on LauncherApiException catch (error) {
         if (error.code == 'endpoint') rethrow;
         online = false;
@@ -181,7 +180,7 @@ class _StickersPageState extends State<StickersPage> {
         if (local == null || local['ok'] != true) rethrow;
         data = local;
       }
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       final rawGroups = data['emotions'];
       final groups = rawGroups is List
           ? rawGroups
@@ -239,7 +238,7 @@ class _StickersPageState extends State<StickersPage> {
         unawaited(_reloadPackData());
       }
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _online = false;
         _loading = false;
@@ -724,24 +723,8 @@ class _StickersPageState extends State<StickersPage> {
     });
   }
 
-  Future<void> _recognize(List<_Entry> entries) async {
-    if (entries.isEmpty) {
-      setState(() => _notice = '当前范围没有需要识别的未标注图片');
-      return;
-    }
-    await _batchRecognize(<Map<String, dynamic>>[
-      for (final entry in entries)
-        <String, dynamic>{...entry.item, 'emotion': entry.emotion},
-    ]);
-  }
-
-  Future<void> _recognizeScope({required bool currentOnly}) async {
-    final group = _currentGroup;
-    final entries =
-        (group != null && currentOnly ? _entries(group) : _searchableEntries)
-            .where((entry) => !_annotated(entry.metadata))
-            .toList(growable: false);
-    await _recognize(entries);
+  void _showRecognitionError(String message) {
+    setState(() => _error = message);
   }
 
   Future<void> _importMeanings() async {
@@ -1068,7 +1051,7 @@ class _StickersPageState extends State<StickersPage> {
                   switch (_mode) {
                     'smart' => '在本地挑出最多 3 张候选，只把简短图意交给聊天模型。',
                     'strict' => '没有合适候选时不配图，也不会退回分类随机发送。',
-                    _ => '保持旧流程，由模型选择分类后随机挑一张。',
+                    _ => '按分类随机挑图。要按图片含义匹配聊天内容，请切到「智能选图」。',
                   },
                   maxLines: 2,
                   color: colors.text2,
@@ -1189,6 +1172,29 @@ class _StickersPageState extends State<StickersPage> {
   Widget _toolbar(LauncherColors colors) {
     final group = _currentGroup;
     final canWrite = _online && _enabled && !_busy;
+    final batch = _StickerBatchPlan(_filteredEntries());
+    final filtered = _search.text.trim().isNotEmpty ||
+        _statusFilter != 'all' ||
+        _sourceFilter != 'all';
+    final scope = filtered ? '筛选结果' : (group == null ? '全部分类' : _label(group));
+    final String hint;
+    if (_loading || _refreshing) {
+      hint = '正在读取图库…';
+    } else if (!_kernelReady) {
+      hint = '请先启动内核，启动后此页会自动刷新。';
+    } else if (!_enabled) {
+      hint = '请先勾选上方的「启用表情包」。';
+    } else if (!_online) {
+      hint = '图库连接中断，请点「重新扫描」重试。';
+    } else if (_busy) {
+      hint = '正在处理图库，请稍候。';
+    } else if (batch.missing > 0) {
+      hint = '$scope 中有 ${batch.missing} 张无法读取，请检查图片格式并重新扫描。';
+    } else if (batch.pending.isEmpty) {
+      hint = '$scope 没有待标注图片。重看单张图请点「编辑含义」里的「AI 识别预览」。';
+    } else {
+      hint = '$scope · 相同图片只识别一次，确认后才会发给看图模型。';
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -1317,12 +1323,13 @@ class _StickersPageState extends State<StickersPage> {
               onPressed: _exportMeanings,
             ),
             LauncherButton(
-              '识别全部待理解',
+              '识别未标注图片（${batch.pending.length} 张）',
               icon: Icons.auto_awesome_outlined,
-              onPressed: canWrite
-                  ? () => _recognizeScope(currentOnly: group != null)
+              onPressed: canWrite && !_refreshing && !_loading
+                  ? () => _batchRecognize(batch)
                   : null,
             ),
+            Small(hint, color: colors.text2, maxLines: 3),
             if (group != null)
               LauncherButton(
                 _isPackGroup(group) ? '打开数据目录' : '打开本分类',
@@ -1357,7 +1364,9 @@ class _StickersPageState extends State<StickersPage> {
                   icon: Icons.auto_awesome_outlined,
                   onPressed: _selectedEntries().isEmpty || !canWrite
                       ? null
-                      : () => _recognize(_selectedEntries()),
+                      : () => _batchRecognize(
+                            _StickerBatchPlan(_selectedEntries()),
+                          ),
                 ),
                 LauncherButton(
                   '制作分享',
@@ -1680,7 +1689,7 @@ class _StickersPageState extends State<StickersPage> {
         children: <Widget>[
           PageHeader(
             title: '表情包',
-            subtitle: '图和文件夹是事实来源，含义与向量索引由内核在后台维护。',
+            subtitle: '放入图片后点「重新扫描」。内置表情已有含义，自己的图片可以手写或用看图模型标注。',
             actions: <Widget>[
               LauncherButton(
                 '添加图片',
@@ -1760,12 +1769,6 @@ class _StickersPageState extends State<StickersPage> {
           ),
           const SizedBox(height: 10),
           _packManagerCard(colors),
-          if (!_online) ...<Widget>[
-            const SizedBox(height: 8),
-            const Small(
-              '内核未启动：可以继续查看本地图库和已有含义；新增、编辑、识别与重新扫描会在内核启动后开放。',
-            ),
-          ],
         ],
       ),
     );
