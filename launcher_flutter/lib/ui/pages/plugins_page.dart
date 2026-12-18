@@ -60,6 +60,7 @@ class _PluginsPageState extends State<PluginsPage> {
   final TextEditingController _search = TextEditingController();
   List<PluginCatalogEntry> _catalog = const <PluginCatalogEntry>[];
   List<InstalledPlugin> _installed = const <InstalledPlugin>[];
+  List<String> _pluginResidualIds = const <String>[];
   List<LegacyInstalledPlugin> _legacyInstalled = const [];
   List<String> _legacyUpgradeResults = const [];
   bool _pluginCatalogUnavailable = false;
@@ -159,7 +160,10 @@ class _PluginsPageState extends State<PluginsPage> {
                 .where((local) => !value.any((entry) => entry.id == local.id))
           ];
         }),
-        load('本地插件', market.listInstalled(), (value) => _installed = value),
+        load('本地插件', market.listInstalled(), (value) {
+          _installed = value;
+          _pluginResidualIds = market.residualPluginDataIds();
+        }),
         load('旧版插件', market.listLegacyInstalled(),
             (value) => _legacyInstalled = value),
         load('本地人设', market.installedPersonas(), (value) {
@@ -2471,6 +2475,19 @@ class _PluginsPageState extends State<PluginsPage> {
           body: '当前无法读取已安装内容。可通过「更多操作」菜单刷新。',
         );
       }
+      final residualIds = !_showStickerPacks &&
+              !_loading &&
+              _installed.isEmpty &&
+              _legacyInstalled.isEmpty
+          ? _pluginResidualIds
+          : const <String>[];
+      final emptyBody = _showStickerPacks && (_loading || _stickerLoading)
+          ? '正在加载已安装内容。'
+          : residualIds.isEmpty
+              ? '从市场安装后会在这里显示。'
+              : '从市场安装后会在这里显示。\n'
+                  '发现 ${residualIds.length} 个已卸载插件的残留数据'
+                  '（${residualIds.join('、')}），重新安装同名插件时会复用这些数据。';
       return _emptyState(
           icon: _showStickerPacks
               ? Icons.collections_bookmark_outlined
@@ -2482,9 +2499,7 @@ class _PluginsPageState extends State<PluginsPage> {
                           _pluginCategory != null)
                   ? '没有符合条件的已安装内容'
                   : '此分类下没有已安装内容',
-          body: _showStickerPacks && (_loading || _stickerLoading)
-              ? '正在加载已安装内容。'
-              : '从市场安装后会在这里显示。');
+          body: emptyBody);
     }
     final grid = PluginMarketGrid(children: [
       for (final old in legacy) _legacyCard(old),

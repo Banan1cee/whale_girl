@@ -225,6 +225,9 @@ def _run_selftest():
     # ---------------------------------------------------------------- 3. 补丁
     section("3. 打 uia_compat 补丁并认主窗")
     try:
+        from window_activation import install as install_safe_activation
+        install_safe_activation()
+        log.info("已安装安全窗口激活（不合并输入队列、不改全机前台锁）")
         import uia_compat
         uia_compat.apply()
     except Exception:                            # noqa: BLE001
@@ -237,6 +240,12 @@ def _run_selftest():
         log.error("wechatauto 导入失败：%s", traceback.format_exc())
         return 5
     log.info("库里认的顶层类名 MAIN_CLASSES = %s", MAIN_CLASSES)
+    need_pat = ('poke', '_find_friend_avatar', '_poke_menu_item', '_uia_click_menu_item', '_click_at')
+    missing_pat = [name for name in need_pat if not callable(getattr(WeChatUIA, name, None))]
+    if missing_pat:
+        fail("wechatauto 缺少桥接复用的拍一拍接口：%s" % "、".join(missing_pat))
+    else:
+        log.info("拍一拍复用接口齐全：%s", " / ".join(need_pat))
 
     uia = None
     win = None

@@ -10,6 +10,9 @@ import 'package:whale_launcher/app/launcher_controller.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/platform/desktop_endpoint.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
+import 'package:whale_launcher/platform/linux_host_platform.dart';
+import 'package:whale_launcher/platform/macos_host_platform.dart';
+import 'package:whale_launcher/platform/windows_host_platform.dart';
 
 class _FakeStdin implements IOSink {
   _FakeStdin({required this.label, required this.onEvent});
@@ -120,7 +123,7 @@ class _LifecyclePlatform extends LauncherPlatform {
     required this.createKernel,
     this.createBridge,
     this.desktopIpc = false,
-  }) : super(Directory.systemTemp.path);
+  }) : super(Directory.systemTemp.path, hostPlatform: WindowsHostPlatform());
 
   final _FakeProcess Function(int index) createKernel;
   final _FakeProcess Function(int index)? createBridge;
@@ -128,15 +131,6 @@ class _LifecyclePlatform extends LauncherPlatform {
   final List<_FakeProcess> kernels = <_FakeProcess>[];
   final List<_FakeProcess> bridges = <_FakeProcess>[];
   final List<DesktopEndpoint> endpoints = <DesktopEndpoint>[];
-
-  @override
-  bool get isWindows => true;
-
-  @override
-  bool get isLinux => false;
-
-  @override
-  bool get bridgeSupported => true;
 
   @override
   Future<Map<String, dynamic>> memoryUpgradeStatus() async =>
@@ -203,12 +197,24 @@ class _Launch {
 }
 
 class _CapturePlatform extends LauncherPlatform {
+  // The synthetic OS flags must also select the matching host adapter.
+  // ignore: use_super_parameters
   _CapturePlatform(
-    super.rootDirectory, {
-    super.environment,
-    this.windows = true,
-    this.macos = false,
-  });
+    String rootDirectory, {
+    Map<String, String>? environment,
+    bool windows = true,
+    bool macos = false,
+  })  : windows = windows,
+        macos = macos,
+        super(
+          rootDirectory,
+          environment: environment,
+          hostPlatform: windows
+              ? WindowsHostPlatform()
+              : macos
+                  ? MacOSHostPlatform()
+                  : LinuxHostPlatform(),
+        );
 
   final List<_Launch> launches = <_Launch>[];
   final bool windows;
@@ -711,28 +717,23 @@ void main() {
     _expectDesktopEnvironmentAbsent(platform.launches[1].environment);
   });
 
-  test('non-Windows and default macOS keep HTTP without desktop env', () async {
-    for (final macos in <bool>[false, true]) {
-      final root = await _createLifecycleRoot();
-      final platform = _CapturePlatform(
-        root.path,
-        windows: false,
-        macos: macos,
-        environment: const <String, String>{},
-      );
-      await platform.startKernel();
+  test('default macOS keeps HTTP without explicit desktop IPC opt-in',
+      () async {
+    final root = await _createLifecycleRoot();
+    final platform = _CapturePlatform(
+      root.path,
+      windows: false,
+      macos: true,
+      environment: const <String, String>{},
+    );
+    await platform.startKernel();
 
-      expect(platform.desktopEndpoint, isNull);
-      final kernel = platform.launches[0];
-      expect(kernel.arguments, isNot(contains('--desktop-pipe')));
-      expect(kernel.arguments, isNot(contains('--desktop-ipc')));
-      expect(kernel.arguments, isNot(contains('--desktop-port-fallback')));
-      _expectDesktopEnvironmentAbsent(kernel.environment);
-      if (!macos) {
-        await platform.startBridge();
-        _expectDesktopEnvironmentAbsent(platform.launches[1].environment);
-      }
-    }
+    expect(platform.desktopEndpoint, isNull);
+    final kernel = platform.launches[0];
+    expect(kernel.arguments, isNot(contains('--desktop-pipe')));
+    expect(kernel.arguments, isNot(contains('--desktop-ipc')));
+    expect(kernel.arguments, isNot(contains('--desktop-port-fallback')));
+    _expectDesktopEnvironmentAbsent(kernel.environment);
   });
 
   test('macOS explicit IPC creates a private socket and cleans it on exit',

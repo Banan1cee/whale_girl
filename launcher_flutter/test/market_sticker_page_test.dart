@@ -47,6 +47,14 @@ class _StickerPageMarket extends PluginMarketService {
   Future<List<InstalledPlugin>> listInstalled() async =>
       const <InstalledPlugin>[];
 
+  // 表情包用例不扫描旧插件，避免目录写入探测阻塞市场加载和临时目录清理。
+  @override
+  Future<List<LegacyInstalledPlugin>> listLegacyInstalled() async =>
+      const <LegacyInstalledPlugin>[];
+
+  @override
+  List<String> residualPluginDataIds() => const <String>[];
+
   @override
   Future<Map<String, MarketFavorite>> favorites(Iterable<String> ids) async =>
       <String, MarketFavorite>{};
@@ -169,9 +177,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    var configRead = false;
     final api = LauncherApi(
       client: MockClient((request) async {
         if (request.method == 'GET' && request.url.path == '/api/config') {
+          configRead = true;
           return _json(<String, dynamic>{
             'ok': true,
             'config': <String, dynamic>{
@@ -215,7 +225,12 @@ void main() {
         ),
       ),
     );
-    await _settle(tester);
+    // 等待真实免责声明文件读取完成，再进入表情包分类。
+    for (var i = 0; i < 20 && !configRead; i++) {
+      await _settle(tester);
+    }
+    expect(configRead, isTrue, reason: '市场未完成免责声明读取');
+    await tester.pumpAndSettle();
     return controller;
   }
 

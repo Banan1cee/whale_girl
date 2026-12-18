@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'desktop_endpoint.dart';
 import 'host_control.dart';
+import 'host_platform.dart';
+import 'host_platform_factory.dart';
 import 'linux_runtime_client.dart';
 import 'voice_host.dart';
 import 'windows_phone_actions.dart';
@@ -34,11 +36,14 @@ class LauncherProcessInfo {
 }
 
 class LauncherPlatform {
-  LauncherPlatform(this.rootDirectory, {Map<String, String>? environment})
-      : environment = environment ?? Platform.environment;
+  LauncherPlatform(this.rootDirectory,
+      {Map<String, String>? environment, HostPlatform? hostPlatform})
+      : environment = environment ?? Platform.environment,
+        hostPlatform = hostPlatform ?? createHostPlatform();
 
   final String rootDirectory;
   final Map<String, String> environment;
+  final HostPlatform hostPlatform;
   late final HostControl hostControl = HostControl(rootDirectory);
   late final LinuxRuntimeClient linuxRuntime =
       LinuxRuntimeClient(environment: environment);
@@ -51,69 +56,31 @@ class LauncherPlatform {
       runWindowsAction(rootDirectory, wechatPid: pid);
   Future<void> openVoiceDriver() => runWindowsAction(rootDirectory);
 
-  bool get isWindows => Platform.isWindows;
-  bool get isLinux => Platform.isLinux;
-  bool get isMacOS => Platform.isMacOS;
-  bool get linuxRuntimeManaged => isLinux;
+  bool get isWindows => hostPlatform.isWindows;
+  bool get isLinux => hostPlatform.isLinux;
+  bool get isMacOS => hostPlatform.isMacOS;
+  bool get usesManagedRuntime => hostPlatform.usesManagedRuntime;
 
-  String get dataDirectory {
-    final configured = environment['WHALE_DATA_HOME'];
-    if (configured != null && configured.isNotEmpty) return configured;
-    if (!isLinux) return p.join(rootDirectory, 'data');
-    final xdg = environment['XDG_DATA_HOME'];
-    if (xdg != null && xdg.isNotEmpty) return p.join(xdg, 'whale-girl');
-    final home = environment['HOME'];
-    if (home != null && home.isNotEmpty) {
-      return p.join(home, '.local', 'share', 'whale-girl');
-    }
-    return p.join(rootDirectory, 'data');
-  }
+  String get dataDirectory =>
+      hostPlatform.dataDirectory(rootDirectory, environment);
 
   String get uiConfigPath => p.join(dataDirectory, 'launcher-ui.json');
   String get logPath => p.join(dataDirectory, 'launcher.log');
   String get kernelBaseUrl =>
-      isLinux ? linuxRuntime.kernelBaseUrl : 'http://127.0.0.1:8787';
+      hostPlatform.kernelBaseUrl(linuxRuntime.kernelBaseUrl);
 
-  bool get bridgeSupported => isWindows || isLinux;
-  String get bridgeEntry => p.normalize(p.absolute(p.join(
-      rootDirectory, isWindows ? 'bridge' : 'bridge_linux', '__main__.py')));
-
-  String get bridgeRuntime {
-    if (isWindows) {
-      return p.join(rootDirectory, 'runtime', 'python', 'python.exe');
-    }
-    return 'python3';
-  }
-
-  String get nodeRuntime {
-    final bundled =
-        p.join(rootDirectory, 'runtime', isWindows ? 'node.exe' : 'node');
-    return File(bundled).existsSync() ? bundled : 'node';
-  }
+  bool get bridgeSupported => hostPlatform.bridgeSupported;
+  String get bridgeEntry => hostPlatform.bridgeEntry(rootDirectory);
+  String get bridgeRuntime => hostPlatform.bridgeRuntime(rootDirectory);
+  String get nodeRuntime => hostPlatform.nodeRuntime(rootDirectory);
 
   String get _kernelScript =>
       p.normalize(p.absolute(p.join(rootDirectory, 'server.js')));
 
   bool get kernelAvailable => File(_kernelScript).existsSync();
 
-  File get _runtimeConfigFile {
-    final configHome = environment['WHALE_CONFIG_HOME']?.trim() ?? '';
-    if (configHome.isNotEmpty) return File(p.join(configHome, 'config.json'));
-    final dataHome = environment['WHALE_DATA_HOME']?.trim() ?? '';
-    if (dataHome.isNotEmpty) {
-      final xdgConfig = environment['XDG_CONFIG_HOME']?.trim() ?? '';
-      final home = environment['HOME']?.trim() ??
-          environment['USERPROFILE']?.trim() ??
-          '';
-      final configRoot = xdgConfig.isNotEmpty
-          ? xdgConfig
-          : (home.isNotEmpty ? p.join(home, '.config') : '');
-      if (configRoot.isNotEmpty) {
-        return File(p.join(configRoot, 'whale-girl', 'config.json'));
-      }
-    }
-    return File(p.join(rootDirectory, 'data', 'config.json'));
-  }
+  File get _runtimeConfigFile =>
+      hostPlatform.runtimeConfigFile(rootDirectory, environment);
 
   bool get _allowRemote {
     final candidates = <File>[
@@ -137,22 +104,13 @@ class LauncherPlatform {
     return false;
   }
 
-  // macOS 没有外部内核发现协议，启动前和退出后都必须保持离线。
-  // 启动器和内核在本次启动器会话内使用同一选择。
-  late final bool _macIpc = isMacOS &&
-      environment['WHALE_DESKTOP_IPC'] == '1' &&
-      !_requiresHttp;
-
   Future<({String path, String key, int pid})?> Function()? get ipcResolver {
-    if (linuxRuntimeManaged && environment['WHALE_DESKTOP_IPC'] == '1') {
-      return linuxRuntime.kernelEndpoint;
-    }
-    if (!_macIpc) return null;
-    return () async {
-      final current = _desktopEndpoint;
-      if (current == null) return null;
-      return (path: current.path, key: current.key, pid: current.pid);
-    };
+    return hostPlatform.ipcResolver(
+      environment: environment,
+      linuxRuntime: linuxRuntime,
+      desktopEndpoint: () => _desktopEndpoint,
+      desktopIpcEnabled: _shouldUseDesktopIpc,
+    );
   }
 
   bool get _requiresHttp =>
@@ -160,10 +118,8 @@ class LauncherPlatform {
       (environment['WHALE_BOT_URL']?.isNotEmpty ?? false) ||
       _allowRemote;
 
-  bool get _shouldUseDesktopIpc {
-    if (isWindows) return !_requiresHttp;
-    return _macIpc;
-  }
+  bool get _shouldUseDesktopIpc =>
+      hostPlatform.shouldUseDesktopIpc(_requiresHttp, environment);
 
   Future<void> clearDesktopEndpoint([DesktopEndpoint? endpoint]) async {
     final current = _desktopEndpoint;
@@ -217,7 +173,7 @@ class LauncherPlatform {
     };
     if (!(body == null ? reads : writes).contains(path)) return null;
     if (!isWindows && path == '/api/wechat/accounts') return null;
-    if (isLinux) {
+    if (usesManagedRuntime) {
       return linuxRuntime.request(
         body == null ? 'config-read' : 'config-save',
         <String, dynamic>{
@@ -281,7 +237,7 @@ class LauncherPlatform {
   }
 
   Future<LauncherProcessInfo> startKernel() async {
-    if (isLinux) {
+    if (usesManagedRuntime) {
       throw StateError(
           'Linux 内核由 Runtime Supervisor 管理，请使用 startLinuxRuntime。');
     }
@@ -293,8 +249,7 @@ class LauncherPlatform {
     late final Process process;
     try {
       if (_shouldUseDesktopIpc) {
-        prepared =
-            isMacOS ? await DesktopEndpoint.macos() : DesktopEndpoint.windows();
+        prepared = await hostPlatform.createDesktopEndpoint();
       }
       process = await spawnProcess(
         nodeRuntime,
@@ -302,10 +257,8 @@ class LauncherPlatform {
           _kernelScript,
           '--no-browser',
           if (prepared != null)
-            isMacOS
-                ? DesktopEndpoint.macosArgument
-                : DesktopEndpoint.windowsArgument
-          else if (isWindows)
+            hostPlatform.desktopIpcArgument()
+          else if (hostPlatform.desktopPortFallback)
             '--desktop-port-fallback',
         ],
         workingDirectory: p.absolute(rootDirectory),
@@ -384,16 +337,15 @@ class LauncherPlatform {
   }
 
   Future<LauncherProcessInfo> startBridge() async {
-    if (isLinux) {
+    if (usesManagedRuntime) {
       throw StateError(
           'Linux 桥接由 Runtime Supervisor 管理，请使用 startLinuxRuntime。');
     }
-    if (isMacOS) {
-      throw StateError('macOS 暂无成熟的微信桥接实现，未伪造可用状态。');
+    if (!bridgeSupported) {
+      throw StateError('当前平台暂无微信桥接实现，未伪造可用状态。');
     }
     if (!File(bridgeEntry).existsSync()) {
-      throw StateError(
-          '安装目录缺少 ${isWindows ? 'bridge' : 'bridge_linux'}，桥接无法启动。');
+      throw StateError('安装目录缺少微信桥接入口，桥接无法启动。');
     }
     final endpoint = _desktopEndpoint;
     final process = await spawnProcess(
@@ -415,7 +367,7 @@ class LauncherPlatform {
   }
 
   Future<LauncherProcessInfo> startLinuxRuntime() async {
-    if (!isLinux) throw StateError('当前平台不是 Linux');
+    if (!usesManagedRuntime) throw StateError('当前平台不使用托管运行时');
     await linuxRuntime.start(root: rootDirectory);
     return LauncherProcessInfo.remote(label: 'Linux runtime');
   }
@@ -471,16 +423,7 @@ class LauncherPlatform {
   }
 
   Future<void> openPath(String path) async {
-    if (isWindows) {
-      await Process.start('explorer.exe', <String>[path],
-          mode: ProcessStartMode.detached);
-    } else if (isMacOS) {
-      await Process.start('open', <String>[path],
-          mode: ProcessStartMode.detached);
-    } else {
-      await Process.start('xdg-open', <String>[path],
-          mode: ProcessStartMode.detached);
-    }
+    await hostPlatform.openPath(path);
   }
 
   static Future<String> findRoot({String? start}) async {

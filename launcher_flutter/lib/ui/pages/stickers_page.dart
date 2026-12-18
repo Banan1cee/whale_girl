@@ -163,8 +163,9 @@ class _StickersPageState extends State<StickersPage> {
     try {
       Map<String, dynamic> data;
       try {
-        data = await c.api.stickersStatus();
-        online = _kernelReady && !c.api.isOffline;
+        final status = await c.api.stickersStatus();
+        data = status.data;
+        online = _kernelReady && status.online;
       } on LauncherApiException catch (error) {
         if (error.code == 'endpoint') rethrow;
         online = false;

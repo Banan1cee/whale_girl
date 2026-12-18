@@ -328,7 +328,7 @@ class _BridgePageState extends State<BridgePage> {
       if (c.snapshot.nodeUp) {
         await c.restartBridge();
         if (!mounted) return;
-        if (!c.platform.linuxRuntimeManaged && !c.bridgeOwned) {
+        if (!c.platform.usesManagedRuntime && !c.bridgeOwned) {
           setState(() => _accountError = '账号已保存，${c.statusText}');
           return;
         }

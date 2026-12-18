@@ -33,6 +33,7 @@ class PageMarket extends PluginMarketService {
   final personas = <PersonaCatalogEntry>[];
   int forcedRefreshes = 0;
   int saves = 0;
+  bool installedEmpty = false;
   @override
   Future<List<PluginCatalogEntry>> catalog({bool force = false}) async {
     if (force) forcedRefreshes++;
@@ -47,7 +48,7 @@ class PageMarket extends PluginMarketService {
   Future<List<PersonaCatalogEntry>> installedPersonas() async => [];
   @override
   Future<List<InstalledPlugin>> listInstalled() async =>
-      [installedEntry(entries[0])];
+      installedEmpty ? <InstalledPlugin>[] : [installedEntry(entries[0])];
   @override
   Future<List<LegacyInstalledPlugin>> listLegacyInstalled() async => [];
   @override
@@ -231,6 +232,21 @@ void main() {
     expect(market.forcedRefreshes, 1);
     expect(tester.takeException(), isNull);
     await capture(tester, 'overview-390');
+  });
+
+  testWidgets('empty installed view explains residual plugin data',
+      (tester) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    market.installedEmpty = true;
+    Directory('${root.path}/data/plugins/old-plugin/data')
+        .createSync(recursive: true);
+    await pumpPage(tester, const Size(960, 800));
+    await tester.tap(find.text('已安装').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('old-plugin'), findsOneWidget);
+    expect(find.textContaining('重新安装同名插件时会复用这些数据'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   setUpAll(() async {

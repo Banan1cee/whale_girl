@@ -200,7 +200,7 @@ class WindowMixin:
         except Exception as e:
             G.log_window_problem('调整微信窗口失败（继续发送）', e)
 
-    def force_send_foreground(self, fn, *, require_foreground=False):
+    def force_send_foreground(self, fn, *, require_foreground=False, normalize=True):
         """把微信拉到前台再发送（真正的兜底路径）。
 
         注意：实测下来大多数时候**不需要**这条路 —— 微信最小化、被别的窗口挡住、
@@ -227,7 +227,8 @@ class WindowMixin:
                         G.time.sleep(0.4)
                 except Exception as e:
                     G.log('拉出微信窗口失败：', repr(e))
-                self.normalize_window(hwnd)
+                if normalize:
+                    self.normalize_window(hwnd)
                 try:
                     fg = win32gui.GetForegroundWindow()
                 except Exception:

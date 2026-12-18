@@ -295,13 +295,13 @@ def shortcut_matches_button(text: str, value: str) -> bool:
 
 
 def list_audio_devices() -> list[dict[str, str]]:
-    from winsdk.windows.devices.enumeration import DeviceInformation
-    from winsdk.windows.media.devices import MediaDevice
+    from winrt.windows.devices.enumeration import DeviceInformation
+    from winrt.windows.media.devices import MediaDevice
 
     async def enumerate_devices() -> list[dict[str, str]]:
         # 枚举驱动可能挂起，不能拖住整个语音设置页和手机请求。
-        collection = await asyncio.wait_for(DeviceInformation.find_all_async(
-            MediaDevice.get_audio_render_selector(), []
+        collection = await asyncio.wait_for(DeviceInformation.find_all_async_aqs_filter(
+            MediaDevice.get_audio_render_selector()
         ), timeout=6)
         return [{"id": item.id, "name": item.name} for item in collection]
 
@@ -681,9 +681,9 @@ def _media_player_play(
     check: Callable[[], None],
     cancelled: Callable[[], bool],
 ) -> None:
-    from winsdk.windows.devices.enumeration import DeviceInformation
-    from winsdk.windows.foundation import Uri
-    from winsdk.windows.media.playback import MediaPlayer, MediaPlayerState
+    from winrt.windows.devices.enumeration import DeviceInformation
+    from winrt.windows.foundation import Uri
+    from winrt.windows.media.playback import MediaPlayer, MediaPlayerState
 
     async def play() -> None:
         device = await DeviceInformation.create_from_id_async(device_id)
