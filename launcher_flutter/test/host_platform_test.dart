@@ -6,7 +6,7 @@ import 'package:whale_launcher/platform/macos_host_platform.dart';
 import 'package:whale_launcher/platform/windows_host_platform.dart';
 
 void main() {
-  const root = r'C:\whale-girl';
+  final root = p.absolute('whale-girl');
 
   test('Windows adapter owns local process and bridge paths', () {
     final host = WindowsHostPlatform();

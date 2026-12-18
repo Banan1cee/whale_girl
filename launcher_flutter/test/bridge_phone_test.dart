@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
+import 'package:whale_launcher/platform/windows_host_platform.dart';
 import 'package:whale_launcher/platform/host_control.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/ui/pages/diagnostics_page.dart';
@@ -64,19 +65,14 @@ class _Process implements Process {
 }
 
 class _Platform extends LauncherPlatform {
-  _Platform([super.rootDirectory = 'build/isolated']);
+  _Platform([super.rootDirectory = 'build/isolated'])
+      : super(hostPlatform: WindowsHostPlatform());
   final _host = _Host();
   final _voice = _Voice();
   @override
   _Host get hostControl => _host;
   @override
   _Voice get voiceHost => _voice;
-  @override
-  bool get isWindows => true;
-  @override
-  bool get isLinux => false;
-  @override
-  bool get bridgeSupported => true;
   final opened = <String>[];
   bool driverOpened = false;
   @override
