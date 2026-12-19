@@ -205,8 +205,8 @@ test('Linux text publisher, diary and reminder commands reach the paired kernel'
   t.after(() => close(server));
   const { result } = await post(port, token, '/console/page', { page: 'moments' });
   assert.equal(result.moments.online, true);
-  assert.equal(result.moments.textOnly, true);
-  assert.equal(result.moments.readAvailable, false);
+  assert.equal(result.moments.nativeFeed, true);
+  assert.equal(result.moments.readAvailable, true);
   for (const [action, body, path] of [
     ['moments-publish-toggle', { enabled: true }, '/api/moments/publish-settings'],
     ['moments-publish-now', { confirm: true, withImage: false }, '/api/moments/publish-test'],
@@ -217,9 +217,9 @@ test('Linux text publisher, diary and reminder commands reach the paired kernel'
     assert.equal(reply.response.status, 200, action);
     assert.equal(calls.at(-1).url, path);
   }
-  const blocked = await post(port, token, '/console/page-command',
+  const image = await post(port, token, '/console/page-command',
     { action: 'moments-publish-now', body: { confirm: true, withImage: true } });
-  assert.equal(blocked.response.status, 409);
+  assert.equal(image.response.status, 200);
 });
 
 test('publish-only polling leaves other Moments tasks untouched and requires matching account', () => {

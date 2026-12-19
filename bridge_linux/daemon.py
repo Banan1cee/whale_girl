@@ -1656,6 +1656,16 @@ def run() -> int:
                 suffix = f" path={api_path}" if api_path else ""
                 print(f"[bridge] database poll failed code={code}{suffix}", flush=True)
 
+        if (sender_enabled and atspi_ready and control.auto_allowed()
+                and time.monotonic() >= next_moments):
+            next_moments = time.monotonic() + 5
+            try:
+                if same_account():
+                    poll_moments(lambda path, body: _post(path, body, token=token, timeout=4),
+                                 account.account, atspi, control, pid, same_account)
+            except Exception as exc:
+                print(f"[bridge] moments unavailable type={type(exc).__name__}", flush=True)
+
         if (
             workdir is not None
             and catalog is not None
@@ -1665,13 +1675,6 @@ def run() -> int:
             and control.auto_allowed()
         ):
             try:
-                if time.monotonic() >= next_moments:
-                    next_moments = time.monotonic() + 5
-                    try:
-                        poll_moments(lambda path, body: _post(path, body, token=token, timeout=4),
-                                     account.account, atspi, control, pid, same_account)
-                    except Exception as exc:
-                        print(f"[bridge] moments unavailable type={type(exc).__name__}", flush=True)
                 if process_due_reminders(
                     atspi=atspi,
                     navigator=navigator,

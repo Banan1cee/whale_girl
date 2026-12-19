@@ -29,7 +29,7 @@ class TextMoments(unittest.TestCase):
         def post(path, body):
             calls.append((path, body))
             if path.endswith("/claim"):
-                self.assertTrue(body["publishOnly"])
+                self.assertNotIn("publishOnly", body)
                 return {"job": {"id": "a", "action": "publish", "query": {"text": "鲸鲸 🐋"}}}
             if path.endswith("/publish-gate"):
                 return {"allowed": permissions.pop(0)}
@@ -54,3 +54,48 @@ class TextMoments(unittest.TestCase):
         self.assertEqual(self.run_job([True]), "failed")
         self.assertEqual(self.field.text, "保留草稿")
         self.assertEqual(self.submit.action_calls, 0)
+
+    def test_image_picker_checks_path_and_open(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory, patch.object(moments, "data_home", return_value=Path(directory)):
+            root = Path(directory) / "moments" / "post-images"
+            root.mkdir(parents=True)
+            path = root / "测试 图片.png"
+            path.touch()
+            field = FakeNode("文件名：", "text", editable=True)
+            button = FakeNode("打开", "button", action_count=1)
+            dialog = FakeNode("选择图片", "dialog", [field, button])
+            post = FakeNode("发表", "button", action_count=1)
+            post.do_action = lambda _: self.app.children.append(dialog) or True
+            outside = Path(directory) / "other.png"
+            outside.touch()
+            with self.assertRaises(ValueError):
+                moments.choose_image(self.app, outside, post)
+            moments.choose_image(self.app, path, post)
+            self.assertEqual(field.text, str(path))
+            self.assertEqual(button.action_calls, 1)
+
+    def test_feed_target_and_duplicate(self):
+        button = FakeNode("赞", "button", action_count=1)
+        row = FakeNode("朋友\n午后散步", "list item", [button])
+        self.frame.children.append(row)
+        self.assertEqual(moments.entries(self.frame)[0][1]["text"], "午后散步")
+        query = {"publisher": "朋友", "keyword": "散步"}
+        moments.interact(self.app, self.frame, "like", query, lambda: True)
+        self.frame.children.append(row)
+        with self.assertRaises(ValueError):
+            moments.interact(self.app, self.frame, "like", query, lambda: True)
+        self.assertEqual(button.action_calls, 1)
+
+    def test_comment_rechecks_before_submit(self):
+        button = FakeNode("评论", "button", action_count=1)
+        row = FakeNode("朋友\n午后散步", "list item", [button])
+        send = FakeNode("发送", "button", action_count=1)
+        self.frame.children.extend([row, send])
+        button.do_action = lambda _: self.frame.children.append(self.field) or True
+        query = {"publisher": "朋友", "keyword": "散步", "content": "天气好"}
+        auth = iter([True, False])
+        with self.assertRaises(ValueError):
+            moments.interact(self.app, self.frame, "comment", query, lambda: next(auth))
+        self.assertEqual(send.action_calls, 0)
