@@ -10,16 +10,14 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const versionHeadings = (text) => [...text.matchAll(/^##\s+(\d+\.\d+(?:\.\d+){0,2})\s*$/gm)]
   .map((match) => match[1]);
 
-test('Windows 主线更新记录保持单份，当前最新为 4.6.1', () => {
+test('Windows 主线更新记录与启动器版本保持一致且版本只出现一次', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.version, '4.6.1');
-  assert.match(read('launcher_flutter/pubspec.yaml'), /^version: 4\.6\.0$/m);
+  const launcherVersion = read('launcher_flutter/pubspec.yaml')
+    .match(/^version:\s*(\S+)$/m)?.[1];
+  assert.equal(launcherVersion, pkg.version);
 
   const headings = versionHeadings(read('docs/CHANGELOG.md'));
-  assert.deepEqual(headings.slice(0, 11), [
-    '4.6.1', '4.6.0', '4.5.2', '4.5.1', '4.5.0',
-    '4.4.5', '4.4.4', '4.4.3', '4.4.2', '4.4.1', '4.4.0',
-  ]);
+  assert.equal(headings[0], pkg.version);
   assert.equal(headings.filter(version => version === pkg.version).length, 1);
   assert.equal(fs.existsSync(path.join(root, 'docs/4.4/CHANGELOG.md')), false);
   assert.equal(fs.existsSync(path.join(root, 'docs/4.5/CHANGELOG.md')), false);

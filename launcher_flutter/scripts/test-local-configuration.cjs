@@ -41,11 +41,18 @@ const { readSnapshot, saveLocalConfiguration } = require('../../src/services/lau
     assert.equal(saved.ok, true);
     assert.equal(readSnapshot(root, {})['/api/config'].secrets['websearch.deepseek.apiKey'], false);
     const report = require('./diagnostic-report.cjs');
-    const redacted = report.collect(root, { logs: `apiKey=${testSecret} wxid_testaccount 13812345678` });
+    const redacted = report.collect(root, {
+      logs: `apiKey=${testSecret} wxid_testaccount 13812345678`,
+      status: { ok: true, apiKey: testSecret, port: 8787 },
+      doctor: `doctor apiKey=${testSecret}`,
+    });
     const text = JSON.stringify(redacted);
     assert.equal(text.includes(testSecret), false);
     assert.equal(text.includes('wxid_testaccount'), false);
     assert.equal(text.includes('13812345678'), false);
+    assert.equal(text.includes('status-redacted.json'), true);
+    assert.equal(text.includes('doctor.txt'), true);
+    assert.equal(text.includes('report.json'), true);
 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 })().catch(() => { process.exitCode = 1; });

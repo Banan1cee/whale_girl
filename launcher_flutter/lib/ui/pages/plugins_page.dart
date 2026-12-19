@@ -1275,6 +1275,104 @@ class _PluginsPageState extends State<PluginsPage> {
   int _compareVersions(String left, String right) =>
       comparePluginVersions(left, right);
 
+  Future<PluginInstallPermissions?> _choosePluginPermissions(
+      InstalledPlugin item) async {
+    final manifest = item.manifest;
+    final providers = manifest.provides.keys.toSet();
+    final calls = manifest.calls
+        .where((call) =>
+            call != 'message.sendCover@1' && call != 'message.sendImage@1')
+        .toSet();
+    final dataAccess = manifest.dataAccess.toSet();
+    var fullAccess = false;
+    var chatAccess = false;
+    return showDialog<PluginInstallPermissions>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => LauncherDialog(
+          width: 620,
+          danger: manifest.requiresFullAccess || manifest.requiresChatAccess,
+          title: H2('${item.enabled ? '更新权限' : '启用'} ${manifest.name}'),
+          actions: [
+            LauncherButton('取消', onPressed: () => Navigator.pop(dialogContext)),
+            LauncherButton('保存选择并启用',
+                kind: LauncherButtonKind.primary,
+                onPressed: (!manifest.requiresFullAccess || fullAccess) &&
+                        (!manifest.requiresChatAccess || chatAccess)
+                    ? () {
+                        Navigator.pop(
+                            dialogContext,
+                            PluginInstallPermissions(
+                              fullAccessApproved: fullAccess,
+                              chatAccessApproved: chatAccess,
+                              approvedProviders:
+                                  providers.toList(growable: false),
+                              approvedCalls: calls.toList(growable: false),
+                              approvedDataAccess:
+                                  dataAccess.toList(growable: false),
+                            ));
+                      }
+                    : null),
+          ],
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Small(manifest.requiresFullAccess
+                ? '4 级 Node 插件会以当前用户权限运行，可访问文件、网络和启动进程；下方选择只限制宿主能力，不能撤销系统权限。'
+                : '默认勾选清单声明的权限。取消单项后，宿主将拒绝对应调用或数据访问。'),
+            if (manifest.requiresFullAccess)
+              LauncherCheckbox(
+                value: fullAccess,
+                label: '我确认授予完整系统权限',
+                onChanged: (value) => update(() => fullAccess = value),
+              ),
+            if (manifest.requiresChatAccess)
+              LauncherCheckbox(
+                value: chatAccess,
+                label: '我确认允许访问聊天数据',
+                onChanged: (value) => update(() => chatAccess = value),
+              ),
+            if (providers.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const H2('扩展点'),
+              for (final key in manifest.provides.keys)
+                LauncherCheckbox(
+                  value: providers.contains(key),
+                  label: key,
+                  onChanged: (value) => update(
+                      () => value ? providers.add(key) : providers.remove(key)),
+                ),
+            ],
+            if (manifest.calls.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const H2('宿主调用'),
+              for (final key in manifest.calls)
+                LauncherCheckbox(
+                  value: calls.contains(key),
+                  label: key,
+                  enabled: key != 'message.sendCover@1' &&
+                      key != 'message.sendImage@1',
+                  onChanged: (value) =>
+                      update(() => value ? calls.add(key) : calls.remove(key)),
+                ),
+            ],
+            if (dataAccess.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const H2('额外数据访问'),
+              for (final key in manifest.dataAccess)
+                LauncherCheckbox(
+                  value: dataAccess.contains(key),
+                  label: key,
+                  onChanged: (value) => update(() =>
+                      value ? dataAccess.add(key) : dataAccess.remove(key)),
+                ),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
   Future<void> _enablePlugin(InstalledPlugin item) async {
     if (!_pluginsEnabled) {
       if (mounted) setState(() => _status = '请先启用插件、人设与主题总开关。');
@@ -1306,33 +1404,11 @@ class _PluginsPageState extends State<PluginsPage> {
       if (mounted) setState(() => _status = '已选中主题 ${manifest.name}。');
       return;
     }
-    final warnings = <String>[
-      if (manifest.provides.isNotEmpty)
-        '扩展点：${manifest.provides.keys.join('、')}',
-      if (manifest.calls.isNotEmpty) '宿主调用：${manifest.calls.join('、')}',
-      if (manifest.dataAccess.isNotEmpty)
-        '数据访问：${manifest.dataAccess.join('、')}',
-      if (manifest.requiresFullAccess) '此插件是 4 级 Node，以当前用户权限执行，不是沙箱。',
-      if (manifest.requiresChatAccess) '此插件会读取当前聊天内容，可能在发送前改写回复。',
-    ].join('\n');
-    final confirmed = await showAppDialog(
-      context,
-      title: '${item.enabled ? '更新权限并启用' : '启用'} ${manifest.name}',
-      body: '$warnings\n\n停用权限不能撤销插件已经产生的副作用。',
-      confirm: manifest.requiresFullAccess ? '确认完整权限并启用' : '确认并启用',
-      cancel: '取消',
-      danger: manifest.requiresFullAccess || manifest.requiresChatAccess,
-    );
-    if (!confirmed || !mounted) return;
+    final permissions = await _choosePluginPermissions(item);
+    if (permissions == null || !mounted) return;
     setState(() => _busyId = item.id);
     try {
-      await market.enable(
-        item.id,
-        PluginInstallPermissions(
-          fullAccessApproved: manifest.requiresFullAccess,
-          chatAccessApproved: manifest.requiresChatAccess,
-        ),
-      );
+      await market.enable(item.id, permissions);
       await _refresh();
       if (mounted) setState(() => _status = '已启用 ${manifest.name}。');
     } catch (error) {

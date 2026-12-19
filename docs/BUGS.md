@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 158 | Flutter 启动器迁移后状态、主人/群聊选择、提醒与日记反馈、记忆恢复、诊断包和插件授权细节缺失或不一致 | Flutter 页面未完整承接旧版展示、联系人选择、恢复选择及权限确认行为，部分写入与命令结果处理也不完整 | 补齐状态字段与服务端时间戳、联系人选择及旧配置兼容、待保存设置刷新、提醒目标和日记状态、自动快照与失败处理、脱敏诊断资料和逐项权限选择 | 4.6.2 | `launcher_flutter/test/launcher_api_test.dart`、`persona_page_test.dart`、`reminders_page_test.dart`、`plugin_market_service_test.dart`、`launcher_regressions_test.dart`、`scripts/test-local-configuration.cjs` |
 | 157 | 他人引用消息时，原文缺失、夹带 CDATA/XML，或多层引用被算到错误的人名下 | 验证 XML 后仍用正则取字段，无法正确处理 CDATA、带属性的引用节点与正文内的标签；多层引用跳过当前被引用者的回复，取成更早的原文 | 沿用 wechatauto 读库与正文解码，按已验证的 XML 节点读取字段；多层引用优先取本层回复，再限层回退；保留群发送者前缀处理、引用身份及后续资格检查 | 4.6.1 | `tests/test_receive_quote.py`、`tests/test_refactor_t14_upstream_guards.py`、`tests/bridge-quote-receive.test.js` |
 | 156 | 高 DPI、透明渲染层或新版微信下，拍一拍仍可能点偏、右键落空或认不出菜单 | 桥接另维护旧版截图判行、固定 `+56/+40` 坐标、独立菜单窗 OCR 和 `AttachThreadInput` 抢前台，绕过 `wechatauto 1.3.0.10` 的 DPI 头像定位、`WS_EX_TRANSPARENT` 安全点击与原生 UIA 菜单 | 删除桥接重复实现：只读探测复用 `_find_friend_avatar`，点击复用 `poke()`，前台复用 `force_send_foreground`；保留账号/会话复核、`send_lock` 上下限、失败退避和 `/api/pat/ack` 回执 | 4.6.1 | `tests/test_pat_send.py`、`tests/vendor-wechatauto.test.js`、`tests/test_window_activation.py` |
 | 155 | 部分微信 GIF 出现在图库却无法识别 | 结束符后附有账号尾标，校验失败导致未生成指纹 | 索引保留原文件指纹，确认识别时只提交图像部分，拒绝未知尾部 | 4.6.0 | `tests/sticker-http.test.js` |

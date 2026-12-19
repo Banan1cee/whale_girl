@@ -81,6 +81,9 @@ class LauncherRuntimeSnapshot {
     this.bridgeUia = false,
     this.bridgeListener = false,
     this.bridgeWechatPid = 0,
+    this.wechatWindow = '',
+    this.wechatAccountGuard = false,
+    this.gatewayStats = const <String, int>{},
     this.error = '',
     this.lastUsage,
   });
@@ -106,6 +109,9 @@ class LauncherRuntimeSnapshot {
   final bool bridgeUia;
   final bool bridgeListener;
   final int bridgeWechatPid;
+  final String wechatWindow;
+  final bool wechatAccountGuard;
+  final Map<String, int> gatewayStats;
   final String error;
   final Map<String, dynamic>? lastUsage;
 
@@ -174,8 +180,9 @@ class LauncherRuntimeSnapshot {
       wechatAccountIssue: bridgeOnline && bridge['accountOk'] == false
           ? '${bridge['accountWhy'] ?? ''}'.trim()
           : '',
-      verifiedWechatAccount:
-          verified ? '${bridge['account'] ?? ''}'.trim() : '',
+      verifiedWechatAccount: verified
+          ? '${bridge['accountNick'] ?? bridge['account'] ?? ''}'.trim()
+          : '',
       port: port,
       kernelPid: rawPid > 0 ? rawPid : 0,
       uptimeSeconds: intOf(json['uptimeSec']),
@@ -188,6 +195,17 @@ class LauncherRuntimeSnapshot {
       bridgeUia: boolOf(bridge['uia']),
       bridgeListener: boolOf(bridge['listener']),
       bridgeWechatPid: intOf(bridge['wechatPid']),
+      wechatWindow: '${bridge['window'] ?? ''}',
+      wechatAccountGuard: boolOf(bridge['accountGuard']),
+      gatewayStats: <String, int>{
+        for (final key in const <String>[
+          'received',
+          'replied',
+          'sent',
+          'failed'
+        ])
+          key: intOf(obj(gateway['stats'])[key]),
+      },
       error: '${json['error'] ?? probe['message'] ?? ''}',
     );
   }

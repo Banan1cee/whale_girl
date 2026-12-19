@@ -8,6 +8,7 @@ import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
 import '../../ui/widgets/launcher_widgets.dart';
+import '../../ui/widgets/contact_picker.dart';
 
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key, required this.controller});
@@ -144,9 +145,14 @@ class _PersonaPageState extends State<PersonaPage> {
                 100;
         _masterAccounts = entries.isEmpty
             ? <Map<String, String>>[
-                for (var index = 0; index < names.length; index++)
+                for (var index = 0;
+                    index <
+                        (names.length > wxids.length
+                            ? names.length
+                            : wxids.length);
+                    index++)
                   {
-                    'name': names[index],
+                    'name': index < names.length ? names[index] : '',
                     'wxid': index < wxids.length ? wxids[index] : '',
                     'wechatId': '',
                   }
@@ -245,8 +251,10 @@ class _PersonaPageState extends State<PersonaPage> {
         throw LauncherApiException(ownerResult.error ?? '称呼保存失败');
       }
       await c.api.patchConfig(<String, dynamic>{
-        'persona.master.names':
-            _masterAccounts.map((entry) => entry['name'] ?? '').toList(),
+        'persona.master.names': _masterAccounts
+            .map((entry) => entry['name'] ?? '')
+            .where((name) => name.trim().isNotEmpty)
+            .toList(),
         'persona.master.wxids':
             _masterAccounts.map((entry) => entry['wxid'] ?? '').toList(),
         'persona.master.ownerContacts': <String, dynamic>{
@@ -440,35 +448,43 @@ class _PersonaPageState extends State<PersonaPage> {
 
   Future<void> _editMasterAccount([int? index]) async {
     final current = index == null ? <String, String>{} : _masterAccounts[index];
-    final name = await showAppPrompt(
-      context,
-      title: index == null ? '添加主人账号' : '编辑主人账号',
-      label: '昵称',
-      initial: current['name'] ?? '',
-      maxLength: 80,
-    );
-    if (name == null || name.trim().isEmpty || !mounted) return;
-    final wxid = await showAppPrompt(
-      context,
-      title: index == null ? '添加主人账号' : '编辑主人账号',
-      label: '微信内部 ID（wxid_...）',
-      initial: current['wxid'] ?? '',
-      maxLength: 80,
-    );
-    if (wxid == null || wxid.trim().isEmpty || !mounted) return;
-    final entry = <String, String>{
-      'name': name.trim(),
-      'wxid': wxid.trim(),
-      'wechatId': current['wechatId'] ?? '',
-    };
-    setState(() {
-      if (index == null) {
-        _masterAccounts.add(entry);
-      } else {
-        _masterAccounts[index] = entry;
+    try {
+      final contacts = await c.api.contacts();
+      if (!mounted) return;
+      final selected = await showContactPicker(
+        context,
+        contacts: contacts.where((item) => !contactIsGroup(item)).toList(),
+        title: index == null ? '选择主人联系人' : '更换主人联系人',
+        selectedIds: current['wxid']?.isNotEmpty == true
+            ? <String>{current['wxid']!}
+            : const <String>{},
+      );
+      if (selected == null || selected.isEmpty || !mounted) return;
+      final contact = selected.first;
+      final wxid = '${contact['wxid'] ?? contact['id'] ?? ''}'.trim();
+      final name =
+          '${contact['name'] ?? contact['nickname'] ?? contact['remark'] ?? contact['label'] ?? ''}'
+              .trim();
+      if (wxid.isEmpty || name.isEmpty) {
+        setState(() => _error = '所选联系人缺少昵称或微信内部 ID，未修改主人名单。');
+        return;
       }
-    });
-    AutoSaveForm.of(context)?.changed(immediate: true);
+      final entry = <String, String>{
+        'name': name,
+        'wxid': wxid,
+        'wechatId': current['wechatId'] ?? '',
+      };
+      setState(() {
+        if (index == null) {
+          _masterAccounts.add(entry);
+        } else {
+          _masterAccounts[index] = entry;
+        }
+      });
+      AutoSaveForm.of(context)?.changed(immediate: true);
+    } catch (error) {
+      if (mounted) setState(() => _error = '读取联系人失败：$error');
+    }
   }
 
   void _removeMasterAccount(int index) {
@@ -684,8 +700,9 @@ class _PersonaPageState extends State<PersonaPage> {
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: <Widget>[
                                 ValueText(
-                                  '${_masterAccounts[index]['name']} · '
-                                  '${_masterAccounts[index]['wxid']}',
+                                  (_masterAccounts[index]['name'] ?? '').isEmpty
+                                      ? '${_masterAccounts[index]['wxid']}'
+                                      : '${_masterAccounts[index]['name']} · ${_masterAccounts[index]['wxid']}',
                                   bold: false,
                                 ),
                                 LauncherButton(

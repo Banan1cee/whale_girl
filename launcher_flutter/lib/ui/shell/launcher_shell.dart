@@ -617,7 +617,7 @@ class _TopBar extends StatelessWidget {
                   ? '暂时没有公告。'
                   : items
                       .map((item) =>
-                          '${item.title.isEmpty ? '公告' : item.title}\n${item.body}')
+                          '### ${item.title.isEmpty ? '公告' : item.title}\n\n${item.body}')
                       .join('\n\n');
             },
           ),
