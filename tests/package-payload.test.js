@@ -38,6 +38,7 @@ test('platform payload plans include runtime dependencies and exclude other syst
       'tools/remote-console/linux-adapter.js', 'config/plugin-contract.json', 'assets/slang.txt']) {
       assert.ok(payload.has(file), `${profile} missing ${file}`);
     }
+    assert.ok(payload.has('bridge/ffmpeg_runtime.py'));
     assert.ok(!payload.has('bridge/__main__.py'));
     assert.ok(!payload.has('vendor/wechatauto/README.md'));
     assert.ok(!payload.has('scripts/release-check.js'));
@@ -79,7 +80,8 @@ test('Linux server stage contains only Linux runtime files and its documentation
     .map(file => 'docs/' + String(file).replaceAll('\\', '/'))
     .sort();
   assert.deepEqual(markdown, documents('linux-server').sort());
-  for (const absent of ['bridge', 'vendor', 'runtime', 'launcher_flutter', 'tests', 'docs/CHANGELOG.md', 'docs/插件免责声明.md']) {
+  assert.deepEqual(fs.readdirSync(path.join(payload, 'bridge')), ['ffmpeg_runtime.py']);
+  for (const absent of ['vendor', 'runtime', 'launcher_flutter', 'tests', 'docs/CHANGELOG.md', 'docs/插件免责声明.md']) {
     assert.equal(fs.existsSync(path.join(payload, absent)), false, absent);
   }
   assert.equal(fs.existsSync(path.join(payload, 'linux/bin/whale-linux')), true);

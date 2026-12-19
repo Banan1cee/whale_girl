@@ -12,7 +12,7 @@ const modelForm = byId('model-form');
 let providers = [];
 const pages = new Map([
   ['status', '状态'], ['persona', '人设'], ['stickers', '表情包'], ['moments', '朋友圈'],
-  ['voice', '语音发送'], ['reminders', '主动与提醒'], ['account', '微信与登录'],
+  ['voice', '语音发送'], ['reminders', '日记与主动提醒'], ['account', '微信与登录'],
   ['bridge', '微信桥接'], ['diagnostics', '诊断'], ['plugins', '插件市场'],
   ['system', '系统与备份'], ['settings', '设置'],
 ]);
@@ -1014,8 +1014,8 @@ function momentsPanel(moments) {
   const commentsState = document.createElement('p');
   commentsState.textContent = '正在读取评论助手状态…';
   comments.append(commentsState);
-  panel.append(comments);
-  loadCommentsAssistant(comments).catch(error => { commentsState.textContent = error.message || '评论助手暂不可用。'; });
+  if (!moments.textOnly) panel.append(comments);
+  if (!moments.textOnly) loadCommentsAssistant(comments).catch(error => { commentsState.textContent = error.message || '评论助手暂不可用。'; });
   if (moments.available === false) {
     const state = featureSection(panel, '当前不可用');
     const reason = document.createElement('p');
@@ -1036,9 +1036,17 @@ function momentsPanel(moments) {
     return panel;
   }
   featureGate(panel, '启用朋友圈发表（总开关）', '发表会操作电脑上的微信窗口。', moments.featureEnabled, 'moments-publish-toggle');
-  const publish = featureSection(panel, '自动发表朋友圈（OCR 实验）');
+  const publish = featureSection(panel, moments.textOnly ? '文字朋友圈' : '自动发表朋友圈（OCR 实验）');
+  if (moments.textOnly) {
+    publish.classList.add('weixin-paper');
+    const hint = document.createElement('p');
+    hint.textContent = moments.online
+      ? '微信已连接。仅支持文字，发表后请到微信核对。'
+      : '请先登录微信并打开一个聊天窗口，再刷新此页。';
+    publish.append(hint);
+  }
   const automatic = featureInput(publish, '定时自动发表', moments.scheduled, 'checkbox');
-  const withImage = featureInput(publish, '按情绪配一张图片', moments.withImage, 'checkbox');
+  const withImage = moments.textOnly ? { checked: false } : featureInput(publish, '按情绪配一张图片', moments.withImage, 'checkbox');
   if (!moments.featureEnabled) automatic.dataset.unavailable = 'true';
   const interval = featureInput(publish, '每隔（小时）', moments.interval, 'number');
   Object.assign(interval, { min: '0.000001', step: 'any', required: true });
@@ -1062,10 +1070,11 @@ function momentsPanel(moments) {
         run(() => runPageCommand('moments-publish-now', undefined, { confirm: true, withImage: withImage.checked }));
       }
     }));
-    for (const [emotion, label] of [['happy', '开心'], ['cute', '傲娇'], ['angry', '炸毛']]) {
+    if (!moments.textOnly) for (const [emotion, label] of [['happy', '开心'], ['cute', '傲娇'], ['angry', '炸毛']]) {
       publish.append(featureButton(label + '图片目录', () => run(() => runPageCommand('moments-open-pictures', undefined, { emotion }))));
     }
   }
+  if (moments.textOnly) return panel;
   const read = featureSection(panel, '读取本地缓存');
   const like = featureInput(read, '自动点赞（模型判断）', moments.autoLike, 'checkbox');
   const hours = featureField(read, '自动读取', document.createElement('select'));
@@ -1545,6 +1554,8 @@ async function loadPageSummary(page) {
       cancelled: '已取消', failed: '发送失败', expired: '已过期', unconfirmed: '待确认' };
     for (const item of result.reminders) {
       const row = document.createElement('div');
+      row.className = 'reminder-line';
+      row.dataset.status = item.status;
       const description = document.createElement('p');
       const time = item.dueAt ? new Date(item.dueAt).toLocaleString('zh-CN') : '';
       description.textContent = [item.text, time, statusText[item.status] || item.status].filter(Boolean).join(' · ');
@@ -1556,13 +1567,15 @@ async function loadPageSummary(page) {
   if (result.diary) {
     const diary = document.createElement('section');
     const title = document.createElement('h3');
+    diary.className = 'weixin-paper';
     title.textContent = '日记';
     const state = document.createElement('p');
-    state.textContent = result.diary.message;
+    state.textContent = [result.diary.busy ? '正在写日记' : '',
+      result.diary.sendsToOwner ? '完成后发送给主人' : '仅保存，不发送', result.diary.message].filter(Boolean).join(' · ');
     const prompt = result.diary.sendsToOwner ? '按目前设置生成并发送日记给主人？' : '现在生成一篇日记？';
     diary.append(title, state);
     if (!result.diary.busy) diary.append(reportButton('立即写一篇', 'generate-diary', undefined, prompt));
-    rows.push(diary);
+    rows.unshift(diary);
   }
   if (!rows.length) {
     const empty = document.createElement('p');

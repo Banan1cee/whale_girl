@@ -48,6 +48,7 @@ function plan(profile, root = ROOT) {
     for (const file of files(path.join(root, dir))) if (accept(file)) add(dir + '/' + file);
   }
   tree('src', file => /\.(js|json)$/.test(file));
+  add('bridge/ffmpeg_runtime.py');
   tree('bridge_linux', file => file.endsWith('.py'));
   for (const file of [
     'bin/whale-linux', 'bin/whale-linux-service.in', 'openbox/rc.xml',
