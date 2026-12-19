@@ -110,6 +110,7 @@ class VoiceMediaTest(unittest.TestCase):
             with mock.patch.object(host.voice_media, "list_audio_devices", return_value=[]):
                 loaded = host.run(root, {"action": "load"})
             self.assertEqual(loaded["settings"]["RecordingHotkey"], "Ctrl+Alt")
+            self.assertEqual(loaded["deviceError"], "")
             choices = host.run(
                 root,
                 {"action": "voices", "provider": "deepseek", "key": "fixture"},
@@ -142,6 +143,13 @@ class VoiceMediaTest(unittest.TestCase):
                     action="voice-save", provider="deepseek", model="deepseek-tts", voice="stella",
                     device="out", probability=30, timeout=5, groups=True, privateChats=True, hotkey="Ctrl+Alt",
                 ))
+
+    def test_device_enumeration_error_is_available_to_launcher(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(
+                host.voice_media, "list_audio_devices", side_effect=OSError("fixture device enumeration failure")):
+            result = host.run(root, {"action": "load"})
+            self.assertEqual(result["devices"], [])
+            self.assertEqual(result["deviceError"], "OSError: fixture device enumeration failure")
 
     def test_phone_voice_fields_and_validation(self):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(

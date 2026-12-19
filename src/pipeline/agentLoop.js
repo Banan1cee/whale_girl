@@ -3,6 +3,7 @@
 const { performance } = require('node:perf_hooks');
 const { isDeepStrictEqual } = require('node:util');
 const { FRIENDLY, LlmError, stripThinking } = require('../llm/client');
+const { parseDsmlToolRequest } = require('./dsmlToolRequest');
 
 const MAX_CALLS = 2;
 const MAX_MS = 45000;
@@ -174,12 +175,20 @@ async function runAgentLoop({ llm, system, turns, tools = [], signal, requestCon
     const seen = new Set();
     while (true) {
       const remaining = definitions.length ? budget - seen.size : 0;
-      const { finishReason, message } = (await runStep(() => llm.completeAgent({
+      let { finishReason, message } = (await runStep(() => llm.completeAgent({
         system, turns, continuation: continuation.slice(), tools: definitions, toolChoice: remaining ? 'auto' : 'none',
         signal: controller.signal, requestContext: usageContext,
       }))) || {};
       if (finishReason === 'content_filter' || message?.refusal) {
         throw agentError('refusal', 'agent content_filter');
+      }
+      const dsml = parseDsmlToolRequest(message?.content, finishReason);
+      if (dsml && !message?.tool_calls?.length) {
+        message = { ...message, tool_calls: dsml.map((call, index) => ({
+          id: `dsml_tool_${seen.size}_${index}`, type: 'function',
+          function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+        })) };
+        finishReason = 'tool_calls';
       }
       if (message?.role !== 'assistant' || (message.tool_calls != null && !Array.isArray(message.tool_calls))
         || (message.server_tool_calls != null && (!Array.isArray(message.server_tool_calls) || message.server_tool_calls.length))

@@ -47,6 +47,9 @@ class _PersonaPageState extends State<PersonaPage> {
   bool _memoryBusy = false;
   double _emojiChance = 0;
   List<Map<String, String>> _masterAccounts = <Map<String, String>>[];
+  List<Map<String, dynamic>> _contacts = <Map<String, dynamic>>[];
+  bool _contactsLoading = false;
+  String _contactsError = '';
 
   LauncherAppController get c => widget.controller;
 
@@ -440,6 +443,94 @@ class _PersonaPageState extends State<PersonaPage> {
 
   Future<void> _editMasterAccount([int? index]) async {
     final current = index == null ? <String, String>{} : _masterAccounts[index];
+    if (_contacts.isEmpty && !_contactsLoading) {
+      setState(() {
+        _contactsLoading = true;
+        _contactsError = '';
+      });
+      try {
+        _contacts = await c.api.contacts();
+      } catch (error) {
+        _contactsError = '$error';
+      } finally {
+        _contactsLoading = false;
+      }
+      if (!mounted) return;
+    }
+    if (_contacts.isNotEmpty) {
+      final query = TextEditingController();
+      final selected = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, update) {
+            final search = query.text.trim().toLowerCase();
+            final matches = _contacts.where((item) {
+              final id = '${item['wxid'] ?? item['id'] ?? ''}';
+              final group = item['isGroup'] == true || id.endsWith('@chatroom');
+              return !group &&
+                  (search.isEmpty ||
+                      ['name', 'label', 'remark', 'wxid', 'wechatId'].any(
+                        (key) => '${item[key] ?? ''}'.toLowerCase().contains(search),
+                      ));
+            }).take(200).toList();
+            return LauncherDialog(
+              width: 560,
+              title: const H2('选择主人联系人'),
+              actions: [
+                LauncherButton(
+                  '取消',
+                  onPressed: () => Navigator.pop(dialogContext),
+                ),
+              ],
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LauncherField(
+                    controller: query,
+                    hint: '搜索昵称、备注或微信号',
+                    onChanged: (_) => update(() {}),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 260,
+                    child: ListView(
+                      children: [
+                        for (final item in matches)
+                          ListTile(
+                            title: Text(
+                              '${item['label'] ?? item['name'] ?? item['wxid']}',
+                            ),
+                            subtitle: Text('${item['wxid'] ?? item['id'] ?? ''}'),
+                            onTap: () => Navigator.pop(dialogContext, item),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+      query.dispose();
+      if (selected == null || !mounted) return;
+      final wxid = '${selected['wxid'] ?? selected['id'] ?? ''}'.trim();
+      if (wxid.isEmpty) return;
+      final entry = <String, String>{
+        'name': '${selected['label'] ?? selected['name'] ?? wxid}'.trim(),
+        'wxid': wxid,
+        'wechatId': '${selected['wechatId'] ?? ''}',
+      };
+      setState(() {
+        if (index == null) {
+          _masterAccounts.add(entry);
+        } else {
+          _masterAccounts[index] = entry;
+        }
+      });
+      AutoSaveForm.of(context)?.changed(immediate: true);
+      return;
+    }
     final name = await showAppPrompt(
       context,
       title: index == null ? '添加主人账号' : '编辑主人账号',
@@ -661,6 +752,9 @@ class _PersonaPageState extends State<PersonaPage> {
                     ]),
                     const SizedBox(height: 6),
                     const Small('内部 ID 用于授权核对；昵称用于提示词展示。'),
+                    if (_contactsLoading) const Small('正在读取微信联系人…'),
+                    if (_contactsError.isNotEmpty)
+                      Small('联系人读取失败，可继续手动填写：$_contactsError'),
                     if (_masterAccounts.isEmpty)
                       const Padding(
                         padding: EdgeInsets.only(top: 8),

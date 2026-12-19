@@ -238,4 +238,51 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('adding a master selects a contact and fills its internal ID', (
+    tester,
+  ) async {
+    final api = LauncherApi(client: MockClient((request) async {
+      final key = '${request.method} ${request.url.path}';
+      final Map<String, dynamic> body = switch (key) {
+        'GET /api/persona/presets' => {'ok': true, 'presets': <dynamic>[]},
+        'GET /api/persona' => {'ok': true, 'persona': {'name': '测试鲸鲸'}},
+        'GET /api/settings' => {'ok': true, 'userName': '主人'},
+        'GET /api/config' => {'ok': true, 'config': <String, dynamic>{}},
+        'GET /api/wechat/contacts' => {
+          'ok': true,
+          'contacts': <Map<String, dynamic>>[
+            {'wxid': 'wxid_fixture_master', 'name': '联系人主人', 'label': '我的备注'},
+            {'wxid': 'fixture@chatroom', 'name': '群聊', 'isGroup': true},
+          ],
+        },
+        _ => {'ok': true},
+      };
+      return http.Response(jsonEncode(body), 200,
+          headers: const {'content-type': 'application/json; charset=utf-8'});
+    }));
+    final controller = LauncherAppController(
+      platform: LauncherPlatform(Directory.systemTemp.path), api: api);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(LauncherTheme(
+      colors: LauncherColors.dark(), config: const LauncherUiConfig(),
+      child: MaterialApp(home: Scaffold(body: PersonaPage(controller: controller))),
+    ));
+    for (var i = 0; i < 12; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+    await tester.ensureVisible(find.text('添加主人'));
+    await tester.tap(find.text('添加主人'));
+    for (var i = 0; i < 8; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+    expect(find.text('选择主人联系人'), findsOneWidget);
+    expect(find.text('群聊'), findsNothing);
+    await tester.tap(find.text('wxid_fixture_master'));
+    await tester.pumpAndSettle();
+    expect(find.text('我的备注 · wxid_fixture_master'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
