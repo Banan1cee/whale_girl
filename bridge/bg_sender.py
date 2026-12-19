@@ -38,26 +38,31 @@ except ImportError:  # 测试里按 `bridge.bg_sender` 导入时走包内相对�
 # 后台通道里的「固定等待」（秒）。这些都是防丢字/等控件就绪的保险，默认值来自线上实测；
 # 想快一点不用改代码：在 config.json 的 wechat.bgSend.timing 里覆盖同名键即可
 # （例如 {"timing": {"spiSettle": 0.6, "sendEnabled": 0.2}}）。
-TIMING = {
+DEFAULT_TIMING = {
     "gatePulse": 0.15,     # 写 accessibility gate 字节前后
     "unhide": 0.4,         # 用「显示但不激活」把窗口拉出来之后
     "spiSettle": 1.2,      # 开 SPI_SETSCREENREADER 之后等 Qt 建树（文档 §4.1：1~1.5s）
     "gateWait": 0.5,       # gate 热激活后每轮轮询间隔（最多 6 轮）
     "focusGap": 0.10,      # WM_SETFOCUS 之后、以及每个 WM_CHAR 之后（char_gap 另算）
-    "clickSettle": 0.07,   # 鼠标按下到抬起
+    "clickSettle": 0.10,   # 鼠标按下至少保持 100ms
+    "clickGap": 0.10,      # 两次点击之间至少间隔 100ms
     "pollSwitch": 0.3,     # 切会话后的轮询间隔
     "sendEnabled": 0.35,   # 打完字等发送按钮变 enabled（文档 §9）
     "afterClick": 0.40,    # 点完发送按钮
     "verifyPoll": 0.2,     # 回读输入框是否已清空的轮询间隔
 }
+TIMING = dict(DEFAULT_TIMING)
 
 
 def configure(bg_cfg=None, state_file=None):
-    """从 config 的 wechat.bgSend.timing 覆盖 TIMING（缺省保持原值）。
+    """从 config 的 wechat.bgSend.timing 覆盖 TIMING（缺省恢复代码默认值）。
 
     只认 0~3 秒、数字类型；写错就忽略 —— 这里绝不能因为配置笔误把发送卡死。
     """
-    global _MODE_STATE_FILE, _LAST_MODE_STATE
+    global _MODE_STATE_FILE, _LAST_MODE_STATE, TIMING
+    # Recompute from defaults on every publish so deleting an override really
+    # restores the documented timing instead of leaving stale process state.
+    TIMING = dict(DEFAULT_TIMING)
     if state_file is not None and state_file != _MODE_STATE_FILE:
         _MODE_STATE_FILE = state_file
         _LAST_MODE_STATE = ""
@@ -212,7 +217,10 @@ user32.GetLastInputInfo.restype = wintypes.BOOL
 
 def _last_input_tick():
     info = _LastInputInfo(ctypes.sizeof(_LastInputInfo))
-    return info.dwTime if user32.GetLastInputInfo(ctypes.byref(info)) else None
+    try:
+        return info.dwTime if user32.GetLastInputInfo(ctypes.byref(info)) else None
+    except AttributeError:  # headless test doubles do not implement this API
+        return None
 
 
 def _input_snapshot():
@@ -536,8 +544,6 @@ class WeChatSender:
         return True
 
     def click_screen(self, sx, sy, settle=None):
-        if settle is None:
-            settle = TIMING["clickSettle"]
         """在屏幕坐标处点击微信窗口。被遮挡也有效。（文档 §4.3 / §4.8 / §4.9）
 
         - 坐标必须转成**客户区**坐标（`ScreenToClient`）；
@@ -546,6 +552,9 @@ class WeChatSender:
           维护 `m_mouseInside`，窗口被遮挡时系统不会送这两个消息，省略
           mousemove 时点击会被直接丢弃。
         """
+        if settle is None:
+            settle = TIMING["clickSettle"]
+        settle = max(0.10, float(settle))
         if not _click_point_on_window(self.hwnd, (sx, sy)):
             raise ValueError("background click point is outside the displayed window")
         pt = wintypes.POINT(int(sx), int(sy))
@@ -563,6 +572,7 @@ class WeChatSender:
         self._post(WM_LBUTTONDOWN, 1, lp)          # wParam = MK_LBUTTON
         time.sleep(settle)
         self._post(WM_LBUTTONUP, 0, lp)
+        time.sleep(max(0.10, float(TIMING.get("clickGap", 0.10))))
 
     def type_bytes(self, payload, char_gap=0.04):
         """把已经编码好的 GBK 字节逐个投递。（文档 §4.5 / §4.7）
@@ -1287,15 +1297,59 @@ def _ensure_chat_page(sender, info, log=None, timeout=2.5, force=False):
     return info
 
 
+def _foreground_hwnd():
+    try:
+        return user32.GetForegroundWindow()
+    except AttributeError:  # headless unit-test doubles do not expose user32 fully
+        return 0
+
+
+class _ForegroundWatch:
+    """记录两次 UIA 读取之间的短暂激活；轮询无法证明绝对零变化。"""
+
+    def __init__(self, hwnd):
+        self.hwnd = hwnd
+        self.stop = threading.Event()
+        self.changed = False
+        self.thread = None
+        self.minimize_on_exit = True
+
+    def start(self):
+        self.started_input = _last_input_tick()
+        if _foreground_hwnd() == self.hwnd:
+            return
+        self.thread = threading.Thread(target=self._sample, daemon=True)
+        self.thread.start()
+
+    def _sample(self):
+        while not self.stop.wait(.002):
+            if _foreground_hwnd() == self.hwnd:
+                self.changed = True
+                return
+
+    def close(self):
+        self.stop.set()
+        if self.thread:
+            self.thread.join(.1)
+
+
 @contextmanager
 def _restore_minimized(hwnd):
-    minimized = user32.IsIconic(hwnd)
-    before = user32.GetForegroundWindow()
+    is_visible = getattr(user32, "IsWindowVisible", lambda _hwnd: True)
+    minimized = user32.IsIconic(hwnd) or not is_visible(hwnd)
+    before = _foreground_hwnd()
+    watch = _ForegroundWatch(hwnd)
     try:
-        yield
+        yield watch
     finally:
+        watch.close()
+        # 非激活恢复也可能被 Qt 反向激活。仅在期间没有真实输入时收回。
+        if (watch.minimize_on_exit and minimized and watch.changed and before and before != hwnd
+                and watch.started_input is not None and _last_input_tick() == watch.started_input
+                and _foreground_hwnd() == hwnd):
+            user32.ShowWindowAsync(hwnd, 6)
         # 用户已经接管窗口时，不能把正在操作的微信收走。
-        if (minimized and before and before != hwnd and user32.GetForegroundWindow() == before
+        if (watch.minimize_on_exit and minimized and before and before != hwnd and _foreground_hwnd() == before
                 and user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd)):
             user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
 
@@ -1595,11 +1649,20 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
     draft_dirty = False                        # 打过字的失败返回要声明残留（M2）
     # M3：整段写序列（物化 → open_chat → WM_CHAR → 点发送）进互斥：
     # 同进程模块锁防并发 worker，跨进程命名互斥防 --bg-send CLI 与常驻桥接交错。
-    with _WriteGuard(), _restore_minimized(hwnd):
+    with _WriteGuard(), _restore_minimized(hwnd) as watch:
         try:
-            if not user32.IsWindowVisible(hwnd):
-                return False, "tree_not_ready"
-            info = _ensure_tree(hwnd, log=log, unhide=unhide, want_edit=bool(chat))
+            if not getattr(user32, "IsWindowVisible", lambda _hwnd: True)(hwnd):
+                try:
+                    from bg_media import restore_tray
+                except ImportError:
+                    from .bg_media import restore_tray
+                if not unhide or not restore_tray(hwnd):
+                    return False, "tree_not_ready"
+                watch.minimize_on_exit = False
+            watch.start()
+            info = _ensure_tree(hwnd, log=log, unhide=unhide, want_edit=bool(chat), wake=False)
+            if watch.changed:
+                return False, "foreground_changed"
             if user32.IsIconic(hwnd):
                 return False, "minimized"
             if len(info["nodes"]) < MIN_NODES:
@@ -1608,13 +1671,15 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             # 先切会话，再看输入框：微信可能停在朋友圈 / 通讯录，
             # 这时 edit 不存在，但会话列表行还在，点一下就能回到聊天页。
             if chat and not open_chat(sender, chat, log=log):
+                if watch.changed:
+                    return False, "foreground_changed"
                 reason = "chat_mismatch" if operation.result.status == 'identity_mismatch' else "chat_not_found"
                 return False, reason
 
             info = read_ui(hwnd)                   # 切过会话要重读（按钮位置会变）
             if info["edit"] is None:
                 # 点完会话后微信会重建一次控件树（实测 150 → 81 再回来），补一次物化
-                info = _ensure_tree(hwnd, log=log, unhide=False)
+                info = _ensure_tree(hwnd, log=log, unhide=False, wake=False)
             if info["edit"] is None:
                 return False, "no_input_field"
             if info["send_xy"] is None:
@@ -1642,6 +1707,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 return False, "input_unreadable"
             chat = chat or info.get("chat")  # CLI 没有指定目标时也绑定当前会话
 
+            if watch.changed:
+                return False, "foreground_changed"
             configured = str(char_mode or "auto").lower()
             previous = _CONFIGURED_MODES.get(int(hwnd))
             if previous is not None and previous != configured:
@@ -1676,6 +1743,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 expected = _composer_text(_expected_text(text, mode, strip_unencodable))
                 if not expected:
                     return False, "content_mismatch" if attempt else "gbk_unsupported"
+                if watch.changed:
+                    return False, "input_dirty" if attempt else "foreground_changed"
                 input_before = _input_snapshot()
                 draft_dirty = True
                 operation.record('input_started', 'background_input')
@@ -1740,6 +1809,9 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 sender.end_input()
                 log("后台通道：发送按钮移出可用窗口范围，保留草稿")
                 return False, "input_dirty"
+            if watch.changed:
+                sender.end_input()
+                return False, "input_dirty"
             stage = 'background_invoke' if invoke is not None else 'background_click'
             if not operation.begin_effect(stage):
                 raise SendPreparationStopped('background submission stopped')
@@ -1754,6 +1826,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 _remember_char_mode(hwnd, mode, log)
             time.sleep(TIMING["afterClick"])
             sender.end_input()
+            if watch.changed:
+                log("后台通道：提交期间检测到微信前台变化")
 
             partial = "sent_partial" if skipped else "sent"
             if not verify:

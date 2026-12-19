@@ -386,6 +386,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(patches.last['pat.replyChance'], 0);
+
+    await tester.ensureVisible(find.text('文字发送方式'));
+    await tester.tap(find.text('自动：后台优先，失败回前台'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仅前台：传统前台发送').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存兼容选项'));
+    await tester.tap(find.text('保存兼容选项'));
+    await tester.pumpAndSettle();
+    expect(patches.last['wechat.bgSend.enabled'], false);
+    expect(patches.last['wechat.backgroundSend'], false);
+    expect(patches.last['wechat.bgSend.fallbackToForeground'], false);
   });
 
   testWidgets('update dialog hides the full notes until expanded',

@@ -126,7 +126,7 @@ class _BridgePageState extends State<BridgePage> {
         _snap = (config['features'] as Map?)?['pat'] == true;
         _imageMode = wx['imageFetchMode'] == 'window' ? '窗口截图' : '本地清晰取图（默认）';
         _sendMethod = bg['enabled'] == false || wx['backgroundSend'] == false
-            ? '仅前台：剪贴板粘贴'
+            ? '仅前台：传统前台发送'
             : bg['fallbackToForeground'] == false
                 ? '后台严格（原有设置）'
                 : '自动：后台优先，失败回前台';
@@ -177,9 +177,9 @@ class _BridgePageState extends State<BridgePage> {
       'wechat.bgSend.unhideWindow': _unhide,
       'wechat.bgSend.verify': _verify,
       'wechat.bgSend.stripUnencodable': _strip,
-      'wechat.bgSend.enabled': _sendMethod != '仅前台：剪贴板粘贴',
+      'wechat.bgSend.enabled': _sendMethod != '仅前台：传统前台发送',
       'wechat.bgSend.fallbackToForeground': _sendMethod == '自动：后台优先，失败回前台',
-      if (_sendMethod != '仅前台：剪贴板粘贴') 'wechat.backgroundSend': true,
+      'wechat.backgroundSend': _sendMethod != '仅前台：传统前台发送',
     }, done: '桥接兼容选项已保存');
     if (!ok) throw LauncherApiException(c.statusText);
   }
@@ -460,7 +460,7 @@ class _BridgePageState extends State<BridgePage> {
                             value: _sendMethod,
                             items: const <String>[
                               '自动：后台优先，失败回前台',
-                              '仅前台：剪贴板粘贴',
+                              '仅前台：传统前台发送',
                               '后台严格（原有设置）'
                             ],
                             onChanged: (value) => setState(
@@ -468,7 +468,8 @@ class _BridgePageState extends State<BridgePage> {
                           )),
                     ]),
                 const SizedBox(height: 7),
-                const Small('表情包、语音和朋友圈会切到微信前台。'),
+                const Small(
+                    '图片、语音和表情包在微信 4.2+ 可尝试后台发送；不支持或失败时按前台兜底设置处理。朋友圈发布仍需前台。'),
                 const SizedBox(height: 12),
                 if (_loadingAccounts)
                   const LinearProgressIndicator(minHeight: 2)
