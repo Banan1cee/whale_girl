@@ -8,6 +8,7 @@ import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
 import '../../ui/widgets/launcher_widgets.dart';
+import '../widgets/persona_preset_picker.dart';
 
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key, required this.controller});
@@ -557,11 +558,11 @@ class _PersonaPageState extends State<PersonaPage> {
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: LauncherCombo(
+                        child: PersonaPresetPicker(
                           value: _preset,
                           items: _presets,
                           onChanged: (value) => setState(() {
-                            _preset = value ?? '';
+                            _preset = value;
                             _error = null;
                           }),
                         ),
