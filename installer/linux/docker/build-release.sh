@@ -12,6 +12,12 @@ for edition in browser headless; do
     test -x /opt/wechat/wechat
     test -x /usr/local/bin/whale-linux
     /usr/bin/python3 -B -c "import gi, cryptography"
+    test -f docs/linux-deployment.md
+    test -f docs/linux-docker-verification.md
+    test ! -e docs/CHANGELOG.md
+    test ! -e docs/插件免责声明.md
+    test ! -d bridge
+    test ! -d vendor
   ' sh "$version"
 done
 refs=-

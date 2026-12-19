@@ -217,6 +217,30 @@ jobs:
           cd artifacts/linux
           sha256sum -c SHA256SUMS.txt
           for file in *.tar.gz; do tar tzf "$file" >/dev/null; done
+          for file in whale-linux-server-*.tar.gz whale-linux-desktop-*.tar.gz; do
+            root=$(tar -tzf "$file" | awk -F/ 'NF > 1 { print $1; exit }')
+            case "$file" in
+              *desktop*) profile=linux-desktop ;;
+              *) profile=linux-server ;;
+            esac
+            expected=$(node -e 'process.stdout.write(require("./scripts/package-payload").documents(process.argv[1]).join("\n"))' "$profile")
+            actual=$(tar -tzf "$file" | sed -n "s#^$root/\(docs/.*\.md\)$#\1#p")
+            if ! diff -u <(printf '%s\n' "$expected" | LC_ALL=C sort) <(printf '%s\n' "$actual" | LC_ALL=C sort); then
+              echo "Unexpected documentation set in $file" >&2
+              exit 1
+            fi
+            tar -xOf "$file" "$root/docs/NOTICE.md" >/dev/null
+            tar -xOf "$file" "$root/docs/PRIVACY.md" >/dev/null
+            tar -xOf "$file" "$root/docs/linux-deployment.md" >/dev/null
+            if tar -tzf "$file" | grep -Eq "$root/docs/(BUGS|CHANGELOG|README\.en)\.md$"; then
+              echo "Unexpected Windows/root development docs in $file" >&2
+              exit 1
+            fi
+            if tar -tzf "$file" | grep -Eq "^$root/(bridge/|vendor/|runtime/python/)"; then
+              echo "Windows-only bridge or development vendor/runtime files in $file" >&2
+              exit 1
+            fi
+          done
       - name: Attest Linux archives
         uses: actions/attest-build-provenance@v2
         with:

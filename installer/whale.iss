@@ -20,6 +20,9 @@
 #endif
 #define AppExe "WhaleLauncher.exe"
 #define SrcDir ".."
+#ifndef DocsDir
+  #error 先运行 scripts/package-payload.js stage windows，再通过 --define=DocsDir 指定暂存目录中的 docs
+#endif
 
 [Setup]
 AppId={{7C1E2A54-9B3D-4E88-9A21-5D6F0C4B1A77}
@@ -151,6 +154,8 @@ Name: "{app}\data"; Permissions: users-modify
 ; 覆盖安装前先清掉「只有旧版本才有」的东西。Inno 在装文件之前统一处理这一段。
 ; 绝不能在这里放用户数据或运行期库：删不掉（进程占用）会让整次安装失败。
 [InstallDelete]
+; docs/ 是安装器管理的帮助文档，升级时先移除旧版整目录，避免旧的开发文档残留；用户数据只存 data\。
+Type: filesandordirs; Name: "{app}\docs"
 ; Flutter 测试包曾把引擎资源写进 data\，与用户数据混放。只清这三个已确认的运行时文件，
 ; 不得整目录删除 data\。
 Type: filesandordirs; Name: "{app}\data\flutter_assets"
@@ -187,6 +192,7 @@ Source: "..\launcher_flutter\build\windows\x64\runner\Release\*.dll"; DestDir: "
 Source: "..\launcher_flutter\build\windows\x64\runner\Release\launcher_runtime\*"; DestDir: "{app}\launcher_runtime"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\launcher_flutter\scripts\local-stickers.cjs"; DestDir: "{app}\launcher_flutter\scripts"; Flags: ignoreversion
+Source: "..\launcher_flutter\scripts\diagnostic-report.cjs"; DestDir: "{app}\launcher_flutter\scripts"; Flags: ignoreversion
 Source: "..\server.js"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 ; 诊断页入口会继续调用 uia-diag.py，两个脚本必须一起安装。
 Source: "..\scripts\tools\uia-check.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
@@ -198,10 +204,10 @@ Source: "..\scripts\migrate\archive.js"; DestDir: "{app}\scripts\migrate"; Flags
 Source: "..\scripts\migrate\upgrade-maintenance.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion
 Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 Source: "..\config\config.example.json"; DestDir: "{app}\config"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}\docs"; DestName: "LICENSE"; Flags: ignoreversion
-Source: "..\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 只收录独立暂存目录中的文档白名单，不递归复制仓库 docs。
+Source: "{#DocsDir}\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
-Source: "..\bridge\*"; DestDir: "{app}\bridge"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
+Source: "..\bridge\*"; DestDir: "{app}\bridge"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc,*.md"
 Source: "..\assets\personas\*"; DestDir: "{app}\assets\personas"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "persona-fight.json,persona-tieba.json"
       Source: "..\assets\*.txt"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\stickers\*"; DestDir: "{app}\assets\stickers"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -211,6 +217,8 @@ Source: "..\tools\remote-console\3 - 一键复制手机访问地址.cmd"; DestDi
 Source: "..\tools\remote-console\windows-setup.ps1"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
 Source: "..\tools\remote-console\server.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
 Source: "..\tools\remote-console\launcher-control.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\desktop-proxy.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\linux-adapter.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
 Source: "..\tools\remote-console\README.md"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
 Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\public"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; runtime：内置 node.exe + CPython；wheelhouse 是构建缓存，旧的 dotnet/ 不进包

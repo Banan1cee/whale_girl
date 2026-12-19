@@ -1,4 +1,10 @@
 FROM node:24.24.0-bookworm-slim AS whale_node
+# 只将当前 Docker 运行时所需文件复制进最终镜像。
+FROM whale_node AS whale_payload
+WORKDIR /source
+COPY . .
+RUN node scripts/package-payload.js stage docker /payload /source \
+    && node scripts/platform-version.js docker --stage /payload/package.json
 FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -43,19 +49,7 @@ ENV LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh LC_ALL=zh_CN.UTF-8 \
 COPY --from=whale_node /usr/local/bin/node /usr/local/bin/node
 ENV WHALE_PLATFORM=docker
 WORKDIR /opt/whale-girl
-COPY vendor ./vendor/
-COPY assets ./assets/
-COPY bridge ./bridge/
-COPY bridge_linux ./bridge_linux/
-COPY linux ./linux/
-COPY config ./config/
-COPY tools/remote-console ./tools/remote-console/
-COPY installer/linux ./installer/linux/
-COPY scripts ./scripts/
-COPY docs ./docs/
-COPY src ./src/
-COPY LICENSE package.json server.js release-manifest.json ./
-RUN node scripts/platform-version.js docker --stage package.json
+COPY --from=whale_payload /payload/ ./
 RUN python3 -B -c "from bridge_linux.version_gate import check_client_version; check_client_version()" \
     && ln -s /opt/whale-girl/linux/bin/whale-linux /usr/local/bin/whale-linux \
     && chmod 0755 /opt/whale-girl/installer/linux/docker/entrypoint.sh \

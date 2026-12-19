@@ -346,7 +346,10 @@ jobs:
           # Inno 7 的命令行定义是 --define=（6 时代的 /D 已经不在选项表里）
           node scripts/release-resources.js verify-tree installer . .
           if ($LASTEXITCODE -ne 0) { throw '安装器输入程序资源不完整' }
-          $isccArgs = @("--define=AppVersion=$env:version")
+          $docsStage = Join-Path $env:RUNNER_TEMP ('whale-docs-' + [guid]::NewGuid().ToString('N'))
+          node scripts/package-payload.js stage windows $docsStage .
+          if ($LASTEXITCODE -ne 0) { throw '安装包文档白名单暂存失败' }
+          $isccArgs = @("--define=AppVersion=$env:version", "--define=DocsDir=$docsStage/docs")
           & $env:ISCC "installer\whale.iss" @isccArgs
           if ($LASTEXITCODE -ne 0) { Write-Output '::error title=安装包编译失败::ISCC 退出码非 0，看上面的编译日志'; exit 1 }
           & $env:ISCC "installer\whale.iss" @isccArgs '--define=Slim=1'
@@ -522,6 +525,11 @@ jobs:
             'docs\插件下载指南.md',
             'docs\插件安全检测.md',
             'docs\NOTICE.md',
+            'docs\PRIVACY.md',
+            'docs\LICENSE',
+            'docs\表情包制作与分享.md',
+            'docs\人设打包与分享.md',
+            'docs\只读Agent插件工具.md',
             'src\core\master.js',
             'bridge\engine.py',
             'runtime\node.exe',
@@ -536,6 +544,8 @@ jobs:
             '手机远程控制\windows-setup.ps1',
             '手机远程控制\server.js',
             '手机远程控制\launcher-control.js',
+            '手机远程控制\desktop-proxy.js',
+            '手机远程控制\linux-adapter.js',
             '手机远程控制\README.md',
             '手机远程控制\public\index.html',
             '手机远程控制\public\app.js',
@@ -562,6 +572,10 @@ jobs:
 
           node scripts/release-resources.js verify-tree installer $dir . --payload
           if ($LASTEXITCODE -ne 0) { throw '安装后程序资源不完整' }
+          node scripts/package-payload.js verify-docs windows $dir
+          if ($LASTEXITCODE -ne 0) { throw '安装包混入额外文档或缺少必要文档' }
+          $legacyBridgeDocs = @(Get-ChildItem (Join-Path $dir 'bridge') -Filter '*.md' -Recurse -File -ErrorAction SilentlyContinue)
+          if ($legacyBridgeDocs.Count) { throw "安装包混入桥接开发文档：$($legacyBridgeDocs.Name -join '、')" }
 
           # 虚拟声卡整包在安装目录根部（用户反馈埋在 runtime 深处根本找不到）；
           . ./scripts/vb-cable-package.ps1
