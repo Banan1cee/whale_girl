@@ -11,6 +11,8 @@ for edition in browser headless; do
     node -e "process.exit(require(\"./package.json\").version === process.argv[1] ? 0 : 1)" "$1"
     test -x /opt/wechat/wechat
     test -x /usr/local/bin/whale-linux
+    ./runtime/ffmpeg/bin/ffmpeg -version | grep -q "^ffmpeg version 9\.1 "
+    ffprobe -version >/dev/null
     /usr/bin/python3 -B -c "import gi, cryptography"
     test -f docs/linux-deployment.md
     test -f docs/linux-docker-verification.md

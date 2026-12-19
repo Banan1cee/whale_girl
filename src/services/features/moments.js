@@ -145,4 +145,4 @@ function create(runtime) {
   };
 }
 
-module.exports = { create };
+module.exports = { create, accountReady };

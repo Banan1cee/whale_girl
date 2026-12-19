@@ -349,6 +349,8 @@ test('bridgeLine：在线但 UIA 不可用', () => {
   assert.match(line, /桥接在线/);
   assert.match(line, /UIA 不可用/);
   assert.match(line, /ffmpeg 没找到/);
+  assert.match(line, /wxgf/);
+  assert.doesNotMatch(line, /语音|动图/);
 });
 
 test('bridgeLine：离线', () => {

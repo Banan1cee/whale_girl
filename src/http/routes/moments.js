@@ -28,6 +28,30 @@ module.exports = function register(router) {
     local(req);
     if (!runtime.gateways.get('wechat')?.verifyToken(req, null)) throw Object.assign(new Error('桥接 token 不正确'), { statusCode: 403 });
   };
+  // 评论队列含第三方数据，仅在本机管理端提供，不加入插件能力目录。
+  for (const key of ['snapshot', 'settings', 'pending', 'history']) {
+    router.get('/api/moments/comments/' + key, async (runtime, req, res) => {
+      local(req);
+      const snapshot = runtime.momentComments.snapshot();
+      const { account, revision } = snapshot;
+      return json(res, 200, key === 'snapshot' ? snapshot : { ok: true, account, revision, [key]: snapshot[key] });
+    });
+  }
+  for (const action of ['settings', 'check', 'generate', 'reply', 'ignore']) {
+    router.post('/api/moments/comments/' + action, async (runtime, req, res) => {
+      local(req);
+      return json(res, 200, runtime.momentComments.command(action, await readBody(req)));
+    });
+  }
+  // 主动评论的目标名单和发送记录含第三方信息，只在本机管理端提供，不进手机控制台。
+  router.get('/api/moments/auto-comment', async (runtime, req, res) => {
+    local(req);
+    return json(res, 200, { ok: true, settings: runtime.momentAutoComment.settings(), status: runtime.momentAutoComment.status() });
+  });
+  router.post('/api/moments/auto-comment/preview', async (runtime, req, res) => {
+    local(req);
+    return json(res, 200, await runtime.momentAutoComment.preview());
+  });
   const settings = async runtime => {
     const out = await hostCall(runtime, 'moments.settings@1', {});
     return { ok: true, ...out.settings };
