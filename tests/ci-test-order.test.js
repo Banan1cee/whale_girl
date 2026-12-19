@@ -66,7 +66,8 @@ test('CI 并行执行 Node、Python 与 Flutter，并由原有必需检查汇总
   assert.ok(workflow.includes("$flutter = Matches @('^launcher_flutter/"), 'PR 改动检测必须覆盖 launcher_flutter');
   const gate = workflow.slice(workflow.indexOf('\n  gate:'));
   assert.match(gate, /name: 测试 \/ 分层 \/ 编译/);
-  assert.match(gate, /needs: \[checks\]/);
+  assert.match(gate, /needs: \[checks, ffmpeg\]/);
   assert.match(gate, /if: always\(\)/);
   assert.match(gate, /needs\.checks\.result \}\}" != "success"[^]+exit 1/);
+  assert.match(gate, /needs\.ffmpeg\.result \}\}" != "success"[^]+exit 1/);
 });

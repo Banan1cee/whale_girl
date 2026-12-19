@@ -4,17 +4,21 @@ import '../../platform/voice_host.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
 class VoicePage extends StatefulWidget {
-  const VoicePage({super.key, required this.controller});
+  const VoicePage({super.key, required this.controller, this.voiceHost});
   final LauncherAppController controller;
+  final VoiceHost? voiceHost;
   @override
   State<VoicePage> createState() => _VoicePageState();
 }
 
 class _VoicePageState extends State<VoicePage> {
-  late final host = VoiceHost(widget.controller.platform.rootDirectory);
+  late final host =
+      widget.voiceHost ?? VoiceHost(widget.controller.platform.rootDirectory);
   final _key = TextEditingController();
   final _model = TextEditingController();
   final _voice = TextEditingController();
+  final _preview = TextEditingController(text: '你好呀，我是鲸鲸。');
+  final _speed = TextEditingController();
   final _instructions = TextEditingController();
   final _hotkey = TextEditingController();
   final _timeout = TextEditingController();
@@ -43,6 +47,8 @@ class _VoicePageState extends State<VoicePage> {
       _key,
       _model,
       _voice,
+      _speed,
+      _preview,
       _instructions,
       _hotkey,
       _timeout,
@@ -67,6 +73,12 @@ class _VoicePageState extends State<VoicePage> {
         _devices = _maps(result['devices']);
         _model.text = '${_settings['Model'] ?? ''}';
         _voice.text = '${_settings['Voice'] ?? ''}';
+        if (_settings['Provider'] == 'volcengine') {
+          _model.text = '${_settings['Model'] ?? 'standard'}';
+          _voice.text =
+              '${_settings[_model.text == 'clone' ? 'CloneVoice' : 'StandardVoice'] ?? _settings['Voice'] ?? ''}';
+        }
+        _speed.text = '${_settings['Speed'] ?? 1.0}';
         _instructions.text = '${_settings['Instructions'] ?? ''}';
         _hotkey.text = '${_settings['RecordingHotkey'] ?? 'Ctrl+Alt'}';
         _timeout.text = '${_settings['SynthTimeoutSec'] ?? 85}';
@@ -87,16 +99,32 @@ class _VoicePageState extends State<VoicePage> {
   Map<String, dynamic> _snapshot() {
     final chance = double.tryParse(_probability.text);
     final timeout = double.tryParse(_timeout.text);
+    final speed = double.tryParse(_speed.text);
     if (chance == null || !chance.isFinite || chance < 0 || chance > 100) {
       throw const FormatException('概率须为 0～100');
     }
     if (timeout == null || !timeout.isFinite || timeout < 5 || timeout > 90) {
       throw const FormatException('合成超时须为 5～90 秒');
     }
+    if (provider == 'volcengine' &&
+        (speed == null || !speed.isFinite || speed < 0.5 || speed > 2)) {
+      throw const FormatException('火山引擎语速倍率须为 0.5～2.0');
+    }
+    final standardVoice = _model.text == 'standard'
+        ? _voice.text.trim()
+        : '${_settings['StandardVoice'] ?? ''}';
+    final cloneVoice = _model.text == 'clone'
+        ? _voice.text.trim()
+        : '${_settings['CloneVoice'] ?? ''}';
     return {
       ..._settings,
       'Model': _model.text.trim(),
       'Voice': _voice.text.trim(),
+      if (provider == 'volcengine') ...{
+        'StandardVoice': standardVoice,
+        'CloneVoice': cloneVoice,
+        'Speed': speed,
+      },
       'Instructions': _instructions.text.trim(),
       'RecordingHotkey': _hotkey.text.trim(),
       'Probability': chance,
@@ -144,6 +172,10 @@ class _VoicePageState extends State<VoicePage> {
         'provider': provider,
         'key': _key.text,
         'model': _model.text,
+        if (action == 'preview') ...{
+          'settings': _snapshot(),
+          'text': _preview.text
+        },
         'search': _search.text
       });
       if (!mounted) return;
@@ -167,7 +199,16 @@ class _VoicePageState extends State<VoicePage> {
     profiles[provider] = {
       'Model': _model.text,
       'Voice': _voice.text,
-      'Instructions': _instructions.text
+      'Instructions': _instructions.text,
+      if (provider == 'volcengine') ...{
+        'StandardVoice': _model.text == 'standard'
+            ? _voice.text
+            : '${_settings['StandardVoice'] ?? ''}',
+        'CloneVoice': _model.text == 'clone'
+            ? _voice.text
+            : '${_settings['CloneVoice'] ?? ''}',
+        'Speed': _speed.text,
+      },
     };
     final profile = profiles[next['Id']] ?? next['defaults'];
     setState(() {
@@ -180,6 +221,18 @@ class _VoicePageState extends State<VoicePage> {
         _model.text = '${profile['Model'] ?? ''}';
         _voice.text = '${profile['Voice'] ?? ''}';
         _instructions.text = '${profile['Instructions'] ?? ''}';
+      }
+      if (next['Id'] == 'volcengine') {
+        _model.text =
+            '${profile is Map ? profile['Model'] ?? 'standard' : 'standard'}';
+        _voice.text =
+            '${profile is Map ? profile[_model.text == 'clone' ? 'CloneVoice' : 'StandardVoice'] ?? profile['Voice'] ?? '' : ''}';
+        if (profile is Map) {
+          _settings['StandardVoice'] =
+              profile['StandardVoice'] ?? profile['Voice'] ?? '';
+          _settings['CloneVoice'] = profile['CloneVoice'] ?? '';
+        }
+        _speed.text = '${profile is Map ? profile['Speed'] ?? 1.0 : 1.0}';
       }
     });
   }
@@ -278,22 +331,71 @@ class _VoicePageState extends State<VoicePage> {
                   LauncherButton('打开当前厂商的 Key 页面',
                       onPressed: () => widget.controller.platform
                           .openPath('${providerInfo?['KeyUrl']}')),
-                  LauncherButton('测试 API Key 连接',
-                      onPressed: _busy ? null : () => _action('check-key')),
-                  LauncherButton('刷新模型',
-                      onPressed: _busy ? null : () => _action('models')),
-                  LauncherButton('刷新音色',
-                      onPressed: _busy ? null : () => _action('voices')),
+                  if (provider != 'volcengine')
+                    LauncherButton('测试 API Key 连接',
+                        onPressed: _busy ? null : () => _action('check-key')),
+                  if (provider != 'volcengine')
+                    LauncherButton('刷新模型',
+                        onPressed: _busy ? null : () => _action('models')),
+                  if (provider != 'volcengine')
+                    LauncherButton('刷新音色',
+                        onPressed: _busy ? null : () => _action('voices')),
                 ]),
                 const SizedBox(height: 10),
-                _choices('模型', _models, _model),
+                if (provider == 'volcengine') ...[
+                  FieldRow(
+                      label: '合成模式',
+                      child: LauncherCombo(
+                          value: _model.text,
+                          items: const ['standard', 'clone'],
+                          itemLabels: const {
+                            'standard': '标准音色 2.0',
+                            'clone': '已有复刻音色 2.0',
+                          },
+                          onChanged: (mode) {
+                            if (mode == null) return;
+                            setState(() {
+                              _settings[_model.text == 'clone'
+                                  ? 'CloneVoice'
+                                  : 'StandardVoice'] = _voice.text;
+                              _model.text = mode;
+                              _voice.text =
+                                  '${_settings[mode == 'clone' ? 'CloneVoice' : 'StandardVoice'] ?? ''}';
+                            });
+                          })),
+                  if (_model.text == 'clone')
+                    const Small('复刻音色需先在火山引擎控制台完成训练并取得音色 ID。'),
+                  if (_model.text == 'clone')
+                    LauncherField(label: '复刻音色 ID', controller: _voice)
+                  else ...[
+                    LauncherField(
+                        label: '音色搜索',
+                        controller: _search,
+                        hint: '输入名称或 ID，留空查看所有预设'),
+                    LauncherButton('查询标准音色',
+                        onPressed: _busy ? null : () => _action('voices')),
+                    _choices('标准音色 ID', _voices, _voice),
+                  ],
+                  LauncherField(
+                      label: '语速倍率（0.5～2.0）',
+                      controller: _speed,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true)),
+                  LauncherField(label: '试听文本', controller: _preview),
+                  const Small('试听会调用火山引擎并消耗合成额度，仅在本机播放。'),
+                  LauncherButton('本地试听',
+                      onPressed: _busy ? null : () => _action('preview')),
+                ] else ...[
+                  _choices('模型', _models, _model),
+                  const SizedBox(height: 10),
+                  LauncherField(label: '音色搜索', controller: _search),
+                  const SizedBox(height: 10),
+                  _choices('音色', _voices, _voice),
+                ],
                 const SizedBox(height: 10),
-                LauncherField(label: '音色搜索', controller: _search),
-                const SizedBox(height: 10),
-                _choices('音色', _voices, _voice),
-                const SizedBox(height: 10),
-                LauncherField(
-                    label: '语气指令', controller: _instructions, maxLines: 3),
+                if (provider != 'volcengine')
+                  LauncherField(
+                      label: '语气指令', controller: _instructions, maxLines: 3),
               ])),
           const SizedBox(height: 12),
           LauncherCard(

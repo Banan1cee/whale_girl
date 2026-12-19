@@ -19,6 +19,8 @@ const AUTO_LIKE_DELAY_MS = 15000;
 const AUTO_LIKE_CONFIDENCE = 0.82;
 const AUTO_LIKE_TIMEOUT_MS = 30000;
 const AUTO_LIKE_CANDIDATES = 12;
+// 自动评论看配图用的解密图片只放在这个子目录，内核只认目录内的绝对路径。
+const AUTO_COMMENT_IMAGE_DIR = 'incoming';
 // 明确不适合点赞的内容：宁可漏赞，也不要在丧事/求助/负面动态下点错。
 const AUTO_LIKE_SKIP_RE = /(去世|讣告|葬礼|追悼|筹款|水滴筹|求助|重病|住院|手术|生病|癌|车祸|事故|离婚|分手|家暴|自杀|抑郁|广告|推广|抽奖|扫码|加微信|代购|团购|优惠|招聘|转发|链接|https?:\/\/)/i;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -401,9 +403,14 @@ class MomentsService {
 
   // 可选的定时读取由服务自己管理，设置接口改完可以立即重排，不用重启内核。
   startAutoRead() {
-    this.stopAutoRead();
     const hours = Number(this.config && this.config.moments && this.config.moments.autoReadEveryHours) || 0;
-    if (hours <= 0) return;
+    if (hours <= 0) { this.stopAutoRead(); this.autoReadHours = 0; return; }
+    // 配置热重载会反复走到这里。以前每次都先取消再重排，几小时的定时永远从「现在」
+    // 重新开始，一次都跑不到。间隔没变且任务还在时什么都不做。
+    const scheduled = Boolean(this.scheduler && this.scheduler.jobs
+      && typeof this.scheduler.jobs.has === 'function' && this.scheduler.jobs.has('moments.autoRead'));
+    if (this.autoReadHours === hours && scheduled) return;
+    this.stopAutoRead();
     const run = () => {
       // 夜间不自动翻朋友圈，避免无人运行时半夜操作微信窗口。
       const hour = time.hourOfDay(this.now(), time.resolveTimeZone(this.config));
@@ -414,6 +421,7 @@ class MomentsService {
     };
     if (this.scheduler) {
       this.scheduler.every('moments.autoRead', hours * 3600 * 1000, run);
+      this.autoReadHours = hours;
       return;
     }
     const timer = setInterval(run, hours * 3600 * 1000);
@@ -474,16 +482,57 @@ class MomentsService {
     this.expiry.unref?.();
     return this.result(this.job.id);
   }
+  // 评论任务共用桥接单任务锁，原始评论只交还给助手，不写入通用快照或插件结果。
+  async commentTask(action, query, allowed) {
+    const read = action === 'comments_read';
+    try { this.idle(); } catch (err) {
+      if (read) throw err;
+      return 'failed';
+    }
+    if (!allowed()) return 'failed';
+    this.start({ action, query, commentAllowed: allowed }, query.account);
+    const job = this.job;
+    while (['queued', 'reading', 'executing'].includes(job.status)) {
+      await delay(200);
+      if (!['queued', 'reading', 'executing'].includes(job.status)) break;
+      this.current(job.id);
+      if (job.status !== 'executing' && !allowed()) job.status = 'cancelled';
+    }
+    if (read) {
+      if (job.status !== 'done') throw fail('评论读取未完成', 409);
+      const items = job.comments;
+      delete job.comments;
+      return items;
+    }
+    return job.status === 'done' ? 'sent' : job.status === 'unconfirmed' ? 'uncertain' : 'failed';
+  }
   request(body = {}, authorization = null) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw fail('读取参数格式无效');
     this.idle();
     const limit = body.limit === undefined ? 20 : Number(body.limit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw fail('读取条数应为 1～50');
-    const out = this.start({
-      query: { limit, keyword: clean(body.keyword, 100), username: clean(body.username, 120), own: body.own === true },
-    }, body.account, authorization);
+    const query = { limit, keyword: clean(body.keyword, 100), username: clean(body.username, 120), own: body.own === true };
+    // 自动评论要看配图：只有宿主自己的读取任务才让桥接解一张本地缓存图。
+    // 插件发起的读取不带这两个字段，否则插件能指定 imageDir 让桥接往任意目录写图片。
+    // 按关键词/发布者筛选过的读取只给主人查旧动态，不当作「刷到新动态」去评论。
+    const filtered = Boolean(query.keyword || query.username || query.own);
+    if (!authorization && this.autoCommentEnabled() && !filtered) {
+      Object.assign(query, { withImage: true, imageDir: path.join(this.dir, AUTO_COMMENT_IMAGE_DIR) });
+    }
+    const out = this.start({ query }, body.account, authorization);
     this.logger?.debug?.(`[moments] request id=${out.id} limit=${limit} own=${body.own === true} accountBound=${Boolean(out.expectedAccount)}`);
     return out;
+  }
+  autoCommentEnabled() {
+    return Boolean(this.dir && this.config && this.config.moments && this.config.moments.autoComment === true);
+  }
+  // 桥接解出的配图路径只接受 incoming 目录内的绝对路径，其它一律丢弃。
+  imageFileOf(value) {
+    const raw = clean(value, 400);
+    if (!raw || !this.dir || !path.isAbsolute(raw)) return '';
+    const base = path.resolve(path.join(this.dir, AUTO_COMMENT_IMAGE_DIR));
+    const abs = path.resolve(raw);
+    return abs.startsWith(base + path.sep) ? abs : '';
   }
   claim(account, confirmedAccount = '') {
     if (!account || !this.job) return null;
@@ -504,6 +553,7 @@ class MomentsService {
       }
     }
     // 双开时两个桥接都会轮询；如果启动器点名了账号，其他账号不能把任务领走。
+    if (job.commentAllowed && (claimed !== confirmed || !job.commentAllowed())) return null;
     if (job.expectedAccount && claimed !== job.expectedAccount) return null;
     job.status = 'reading';
     job.account = claimed;
@@ -515,7 +565,8 @@ class MomentsService {
     const job = this.current(id);
     const claimed = clean(account, 120);
     const confirmed = clean(confirmedAccount, 120);
-    const authorized = this.pluginTaskAllowed(job);
+    const authorized = this.pluginTaskAllowed(job)
+      && (!job.commentAllowed || (claimed === confirmed && job.commentAllowed()));
     const accountCurrent = !job.pluginId || Boolean(confirmed && claimed === confirmed);
     if (!authorized || (job.pluginId && accountCurrent && claimed && claimed !== job.account)) {
       this.cancelUnauthorized(job);
@@ -553,6 +604,16 @@ class MomentsService {
       this.cancelUnauthorized(job);
       return this.result(job.id);
     }
+    if (job.commentAllowed) {
+      if (job.action === 'comments_read') {
+        job.status = !body.error && Array.isArray(body.items) ? 'done' : 'failed';
+        if (job.status === 'done') job.comments = body.items.slice(0, job.query.limit);
+      } else {
+        const confirmed = job.status === 'executing' && body.status === 'sent' && !body.error;
+        job.status = confirmed ? 'done' : body.status === 'failed' ? 'failed' : 'unconfirmed';
+      }
+      return this.result(job.id);
+    }
     if (body.error) {
       job.status = job.status === 'executing' ? 'unconfirmed' : 'failed';
       // 桥接只传固定错误码，原始异常/本机路径不进入接口结果。
@@ -562,19 +623,31 @@ class MomentsService {
       job.error = body.performed === true ? '已执行界面操作，未核验微信服务器结果，请在微信中确认；不要重复点击。' : '操作未完成，请在微信中检查目标动态和可能留下的评论草稿。';
     } else {
       if (!Array.isArray(body.items)) throw fail('朋友圈结果格式无效');
-      job.items = body.items.slice(0, job.query.limit).filter(x => x && typeof x === 'object').map(x => ({
-        id: clean(x.id, 120), nickname: clean(x.nickname, 120),
-        text: cleanText(x.text, 6000), create_time: Number.isFinite(Number(x.create_time)) ? Number(x.create_time) : 0,
-        imageCount: Math.max(0, Math.min(100, Number(x.imageCount) || 0)),
-        videoCount: Math.max(0, Math.min(100, Number(x.videoCount) || 0)),
-        // 自动点赞要跳过自己的动态和已经点过赞的动态；这两个布尔值不能在这一层丢掉，
-        // 否则 autoLike() 里的 !own / !likedByMe 永远看到 undefined。
-        own: x.own === true,
-        likedByMe: x.likedByMe === true,
-      }));
+      const images = {};
+      job.items = body.items.slice(0, job.query.limit).filter(x => x && typeof x === 'object').map(x => {
+        const imageFile = this.imageFileOf(x.imageFile);
+        const id = clean(x.id, 120);
+        // 配图路径只留在内存里的这份任务上：latest.json 会长期落盘，不该带上本机图片路径。
+        if (imageFile && id) images[id] = imageFile;
+        return {
+          id, nickname: clean(x.nickname, 120),
+          text: cleanText(x.text, 6000), create_time: Number.isFinite(Number(x.create_time)) ? Number(x.create_time) : 0,
+          imageCount: Math.max(0, Math.min(100, Number(x.imageCount) || 0)),
+          videoCount: Math.max(0, Math.min(100, Number(x.videoCount) || 0)),
+          // 自动点赞要跳过自己的动态和已经点过赞的动态；这两个布尔值不能在这一层丢掉，
+          // 否则 autoLike() 里的 !own / !likedByMe 永远看到 undefined。
+          own: x.own === true,
+          likedByMe: x.likedByMe === true,
+          // 自动评论同样不能在已经留言过的动态下再发一条（状态文件丢失、或主人手动评过）。
+          commentedByMe: x.commentedByMe === true,
+        };
+      });
+      job.images = images;
       job.status = 'done';
       this.saveLatest(job);
       this.scheduleAutoLike(job);
+      // 自动评论挂在读取完成之后（app.js 注入），它的异常不能影响读取结果本身。
+      try { this.onReadComplete?.(job); } catch { /* 评论区调度失败不影响读取 */ }
     }
     this.logger?.debug?.(`[moments] complete id=${job.id} action=${job.action || 'read'} status=${job.status} items=${job.items.length}`);
     return this.result(job.id);

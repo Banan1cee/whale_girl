@@ -11,9 +11,17 @@
   },
   "moments": {
     "_说明": "朋友圈读取结果只保存最近一次快照到 data/moments/latest.json，不写聊天记忆。autoLike=true 时，读取后由模型判断是否点赞：只处理积极、非求助/丧事、正文足够长的动态，每天最多 autoLikeMaxPerDay 条，执行后不自动重试。autoReadEveryHours=0 表示只在主人问起或启动器手动读取；设为 4~12 会按小时定时读取，夜间 0~7 点不读。",
+    "_主动评论说明": "autoComment=true 时，读取完成后延迟 20 秒，按目标名单（autoCommentTargets 空格分隔的 wxid，留空只评论主人）挑一条好友新动态，用人设写一句评论发出；每天最多 autoCommentMaxPerDay 条、两次至少间隔 autoCommentMinGapMinutes 分钟、只在 autoCommentWindow 时段内、失败不自动重试。",
     "autoLike": true,
     "autoLikeMaxPerDay": 3,
-    "autoReadEveryHours": 0
+    "autoReadEveryHours": 0,
+    "autoComment": false,
+    "autoCommentMaxPerDay": 3,
+    "autoCommentMinGapMinutes": 120,
+    "autoCommentMaxChars": 20,
+    "autoCommentWindow": "09:00-23:00",
+    "autoCommentTargets": "",
+    "autoCommentUseImage": true
   },
   "server": {
     "host": "127.0.0.1",

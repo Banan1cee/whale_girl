@@ -35,6 +35,12 @@
 .sticker-row { margin-top: 8px; }
 .sticker-row span { overflow-wrap: anywhere; }
 .sticker-preview { width: auto; max-width: min(100%, 180px); max-height: 180px; object-fit: contain; }
+.comments-assistant { margin-top: 14px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: #f8fbff; }
+.comment-card { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: #fff; }
+.comment-card + .comment-card, .comments-whitelist-row + .comments-whitelist-row { margin-top: 8px; }
+.comment-card blockquote { margin: 0; padding: 8px 11px; border-left: 3px solid #a8bfd7; color: var(--ink); background: #f4f7fb; overflow-wrap: anywhere; }
+.comment-card textarea { width: 100%; min-height: 64px; resize: vertical; font: inherit; padding: 9px; border: 1px solid #aabccb; border-radius: 8px; }
+.comments-whitelist-row { justify-content: space-between; overflow-wrap: anywhere; }
 [aria-pressed="true"] { outline: 2px solid #253f59; }
 #identity-form textarea { width: 100%; font: inherit; padding: 8px; border: 1px solid #aabccb; border-radius: 8px; }
 .advanced { margin-top: 15px; }

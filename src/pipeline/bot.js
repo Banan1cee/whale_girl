@@ -557,6 +557,8 @@ class Bot {
       senderId: String(msg.senderId ?? 'anonymous').slice(0, 100),
       senderName: String(msg.senderName ?? '群友').slice(0, 60),
       text: String(msg.text ?? '').slice(0, 2000),
+      // 管理命令只接受桥接确认的微信原始文本，派生的媒体/引用描述没有此标记。
+      contentSource: msg.contentSource === 'text' ? 'text' : '',
       // 拍一拍不是消息：桥接把「谁拍了我」解析成这个标记，正文可能为空；被拍也算「点到她」。
       pat,
       atMe: at || pat,
@@ -880,13 +882,16 @@ class Bot {
     // 以前这里用 \s*（零空白也吞）："https://example.com" 被剥成 "//example.com"、
     // "Note: xxx" 也被截断，残缺文本进了提示词/搜索/记忆。wxid 前缀后面本来就有换行/空格，
     // 改成 \s+ 就够了（H8）。
-    const rawText = String(msg.text || '').replace(/^[A-Za-z0-9_\-]{4,}:\s+/, '');
+    const rawText = msg.chatType !== 'group' ? String(msg.text || '') : String(msg.text || '').replace(/^[A-Za-z0-9_\-]{4,}:\s+/, '');
     const spell = String(this.config.admin?.spell || '').trim();
-    const isAdminSpell = Boolean(spell && rawText.trim() === spell);
-    if (isAdminSpell) msg.text = '（已隐藏：管理员魔咒）';
+    const isRawPrivateWechatText = msg.platform === 'wechat' && msg.chatType === 'private'
+      && msg.contentSource === 'text' && !msg.replyToName && !msg.replyToUserId;
+    const containsAdminSpell = Boolean(spell && rawText.trim() === spell);
+    const isAdminSpell = Boolean(isRawPrivateWechatText && containsAdminSpell);
+    if (containsAdminSpell) msg.text = '（已隐藏：管理员魔咒）';
     const selfNames = addressing.herNames(this, msg);
-    const clean = persona.cleanIncomingForPersona(isAdminSpell ? msg.text : rawText, this.config, selfNames);
-    msg.cleanText = isAdminSpell ? msg.text : clean.text;
+    const clean = persona.cleanIncomingForPersona(containsAdminSpell ? msg.text : rawText, this.config, selfNames);
+    msg.cleanText = containsAdminSpell ? msg.text : clean.text;
     let atMe = msg.atMe || clean.atMe;
     const isGroup = msg.chatType === 'group';
     // 群里：@ 名单 + 文本里出现的别名；私聊：只认桥接明确给的提及名单（不做别名猜测）。
@@ -894,7 +899,7 @@ class Bot {
     const mentionedNames = isGroup
       ? addressing.filterSelfMentions([
         ...(Array.isArray(msg.mentionedNames) ? msg.mentionedNames : []),
-        ...extractMentionNames(isAdminSpell ? msg.text : rawText, persona.aliasList(this.config, selfNames)),
+        ...extractMentionNames(containsAdminSpell ? msg.text : rawText, persona.aliasList(this.config, selfNames)),
       ], selfNames).slice(0, 4)
       : addressing.filterSelfMentions(msg.mentionedNames, selfNames).slice(0, 4);
     msg.mentionedNames = mentionedNames;
@@ -1323,7 +1328,9 @@ class Bot {
   isAdminSpellMessage(msg = {}) {
     const spell = String(this.config.admin?.spell || '').trim();
     if (!spell) return false;
-    return String(msg.text || '').replace(/^[A-Za-z0-9_-]{4,}:\s+/, '').trim() === spell;
+    if (msg.platform !== 'wechat' || msg.chatType !== 'private' || msg.contentSource !== 'text'
+        || msg.replyToName || msg.replyToUserId) return false;
+    return String(msg.text || '').trim() === spell;
   }
 
   providerMessage(msg = {}) {
