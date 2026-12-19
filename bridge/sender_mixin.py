@@ -72,6 +72,9 @@ class SenderMixin:
         self.BG_STATS['lastAt'] = G.time.time()
         status = 'uncertain' if why == 'sent_unverified' else 'submitted' if ok else 'failed'
         G.log('[delivery] stage=background result=%s reason=%s' % (status, why))
+        if why == 'foreground_changed':
+            operation.record('cancelled', why)
+            return False
         if why == 'chat_mismatch':
             operation.record('identity_mismatch', why)
             raise G.ChatIdentityError('后台通道：当前会话不是目标 %s' % G.safe_name(chat_display_name))

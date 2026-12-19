@@ -77,10 +77,20 @@ class StickerMixin:
             if not self.account_send_allowed('表情包') or not self.ACCOUNT.get('verified') or (not self.wechat_window_alive()) or (not self.sticker_account_evidence_allowed()):
                 return G.sticker_result('failed', 'target account window could not be verified')
             hwnd = int(self.ACCOUNT.get('hwnd') or 0)
+            from contextlib import ExitStack
+            sessions = ExitStack()
+            sender = None
             snap = None
             try:
                 desktop = G.WindowsDesktop()
-                if not desktop.foreground(hwnd):
+                if (getattr(G, 'BACKGROUND_SEND', False) and G.BG_SEND.get('enabled', True)
+                        and not desktop.foreground(hwnd)):
+                    import bg_media
+                    if (bg_media.bg._running_wechat_version(hwnd) or ()) >= (4, 2):
+                        sender = sessions.enter_context(bg_media.session(hwnd, G.BG_SEND.get('unhide', True)))
+                    elif not G.BG_SEND.get('fallback', True):
+                        return G.sticker_result('failed', 'background images require WeChat 4.2')
+                if not sender and not desktop.foreground(hwnd):
                     snap = self.snapshot_win_state()
                     # 4.1.7 的表情包路径只尝试一次激活，并以实际前台窗口为准。
                     self.force_foreground(hwnd)
@@ -107,7 +117,7 @@ class StickerMixin:
                             return G.sticker_result('failed', 'an uncertain attachment draft must be cleared manually before further sends')
                         if not self.sticker_activity_allowed(canonical):
                             return G.sticker_result('failed', 'target or activity gate rejected the sticker')
-                        if not self.sticker_gate(generation, job_id) or not desktop.foreground(hwnd):
+                        if not self.sticker_gate(generation, job_id) or (not sender and not desktop.foreground(hwnd)):
                             return G.sticker_result('cancelled', 'send gates changed before binding')
                         if not current_gui.use_window(hwnd) or int(current_gui.main_hwnd) != hwnd:
                             return G.sticker_result('failed', 'unable to bind the verified account window')
@@ -119,7 +129,9 @@ class StickerMixin:
                             return G.sticker_result('failed', 'UIA target proof is unavailable; no OCR fallback')
                         search_keys = [chat_display_name] + [a for a in aliases if a and a != chat_display_name]
                         try:
-                            if not G.sticker_alias_match(uia.current_chat(), aliases):
+                            if sender:
+                                bg_media.navigate(sender, search_keys)
+                            elif not G.sticker_alias_match(uia.current_chat(), aliases):
                                 uia.open_chat(search_keys)
                                 for _ in range(8):
                                     G.time.sleep(0.25)
@@ -156,7 +168,8 @@ class StickerMixin:
                             return G.os.path.normcase(G.os.path.abspath(latest_dir)) == G.os.path.normcase(G.os.path.abspath(directory)) and wanted_hwnd in (0, hwnd)
                         G.SEND_STATE['start'] = G.time.time()
                         try:
-                            outcome = G.guarded_sticker_send(current_gui, uia, hwnd, aliases, path, directory, self.db, canonical, gate=transaction_gate, account_valid=pinned_account_valid, activity_allowed=lambda: self.sticker_activity_allowed(canonical), desktop=desktop)
+                            options = {'sender': sender} if sender else {}
+                            outcome = G.guarded_sticker_send(current_gui, uia, hwnd, aliases, path, directory, self.db, canonical, gate=transaction_gate, account_valid=pinned_account_valid, activity_allowed=lambda: self.sticker_activity_allowed(canonical), desktop=desktop, **options)
                             if not isinstance(outcome, dict) or outcome.get('status') not in {'confirmed', 'unconfirmed', 'failed', 'cancelled'}:
                                 raise ValueError('unknown attachment result')
                         except Exception:
@@ -167,6 +180,7 @@ class StickerMixin:
                     except Exception:
                         return G.sticker_result('failed', 'sticker safety checks are unavailable')
             finally:
+                sessions.close()
                 if snap:
                     try:
                         # 用户切走之后，仍去还原会再次抢焦点。

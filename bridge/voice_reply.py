@@ -164,7 +164,9 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
                 report('resolve_target', 'failed', 'VOICE_TARGET_NOT_VERIFIED')
                 raise RuntimeError("无法确认目标账号或会话")
             check_cancelled()
-            if allow_foreground is not None:
+            if isinstance(chat, dict):
+                pass  # 后台 worker 不授予前台权限。
+            elif allow_foreground is not None:
                 allow_foreground(process.pid)
             else:
                 try:
@@ -173,7 +175,7 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
                 except (ImportError, AttributeError):
                     pass
             with open(path + ".go.tmp", "x", encoding="utf-8") as f:
-                json.dump({"Chat": chat}, f, ensure_ascii=False)
+                json.dump(chat if isinstance(chat, dict) else {"Chat": chat}, f, ensure_ascii=False)
             os.replace(path + ".go.tmp", path + ".go")
             released = True
             stage = "录音发送"

@@ -2,8 +2,8 @@
 
 There is deliberately no navigation, visibility/foreground manipulation, OCR,
 retry, or dependency on WeChatGUI.send_image. The operator must already have
-opened the unique target in the pinned foreground main window. The transport
-may focus its verified empty input once. Missing UIA evidence means no Enter.
+opened the unique target in the pinned main window. Background mode uses
+the owned file picker; only foreground mode may focus the empty input.
 """
 import hashlib
 import json
@@ -414,7 +414,7 @@ def quarantined_input_value(gui, hwnd, aliases):
 
 def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                  account_valid, activity_allowed, desktop=None, image_check=None,
-                 sleep=time.sleep, confirm_timeout=5.0):
+                 sleep=time.sleep, confirm_timeout=5.0, sender=None):
     """One paste and at most one Enter; the caller owns send_lock + gui_lock.
 
     gate must reread disk and backend generation. Returns structured evidence,
@@ -440,7 +440,12 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
             # Potentially blocking HTTP/DB work precedes immediate window/title/focus reads.
             if not gate() or not activity_allowed() or not account_valid() or db_identity(db) != identity:
                 return None
-            if (not desktop.foreground(hwnd) or int(getattr(gui, 'main_hwnd', 0)) != hwnd
+            if sender:
+                import bg_media
+                bg_media.check_window(sender)
+                if sender.hwnd != hwnd:
+                    return None
+            if ((not sender and not desktop.foreground(hwnd)) or int(getattr(gui, 'main_hwnd', 0)) != hwnd
                     or not _uia_bound_to(uia, hwnd)
                     or uia._win is None or int(uia._win.NativeWindowHandle) != hwnd
                     or not _alias_match(uia.current_chat(), aliases)):
@@ -450,7 +455,7 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                     or not _alias_match(_input_title(getattr(control, 'Name', '')), aliases)):
                 return None
             aid = str(getattr(control, 'AutomationId', '') or '')
-            if 'chat_input_field' not in aid.split('.') or (require_focus and not desktop.focused(control, hwnd)):
+            if 'chat_input_field' not in aid.split('.') or (not sender and require_focus and not desktop.focused(control, hwnd)):
                 return None
             return control
 
@@ -515,25 +520,39 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
         control = guard(require_focus=False)
         if control is None:
             return result('cancelled', 'before paste: ' + (guard_problem() or 'send gates changed'))
-        if not desktop.focused(control, hwnd):
+        if sender:
+            import bg_media
+            chat = bg_media.exact_chat(bg_media.bg.read_ui(hwnd))
+
+            def verify():
+                if (validate_path(approved, root, image_check)[1] != fingerprint or not guard()):
+                    raise ValueError('attachment gate changed')
+                info = bg_media.bg.read_ui(hwnd)
+                if not _alias_match(chat, aliases) or bg_media.exact_chat(info) != chat or not _is_blank(info['value']):
+                    raise ValueError('attachment target changed')
+                return info
+
+            touched = True
+            bg_media.choose_image(sender, str(approved), verify)
+        elif not desktop.focused(control, hwnd):
             if not _is_blank(desktop.value(control)):
                 return result('cancelled', 'target or draft changed before focusing the chat input')
             desktop.focus(control)
             if guard() is None:
                 return result('failed', 'cannot send yet: ' + (guard_problem() or 'chat input focus could not be verified'))
-        control = guard()
-        if control is None:
-            return result('cancelled', 'before paste: ' + (guard_problem() or 'send gates changed'))
-        if not _is_blank(desktop.value(control)):
-            return result('cancelled', 'input acquired a draft before paste')
-        if not gui.copy_files_to_clipboard([approved]):
-            return result('failed', 'unable to prepare attachment clipboard')
-        control = guard()
-        if control is None or not _is_blank(desktop.value(control)) or not desktop.clipboard_matches(approved):
-            return result('cancelled', 'target/focus/switch/draft/clipboard changed before paste')
-        # Mark uncertain BEFORE calling a side-effectful function (it can partially act then raise).
-        touched = True
-        gui._input.key(0x56, ctrl=True)  # one Ctrl+V; no select-all/delete or paste retry
+        if not sender:
+            control = guard()
+            if control is None:
+                return result('cancelled', 'before paste: ' + (guard_problem() or 'send gates changed'))
+            if not _is_blank(desktop.value(control)):
+                return result('cancelled', 'input acquired a draft before paste')
+            if not gui.copy_files_to_clipboard([approved]):
+                return result('failed', 'unable to prepare attachment clipboard')
+            control = guard()
+            if control is None or not _is_blank(desktop.value(control)) or not desktop.clipboard_matches(approved):
+                return result('cancelled', 'target/focus/switch/draft/clipboard changed before paste')
+            touched = True
+            gui._input.key(0x56, ctrl=True)
         # 群聊缩略图可能晚于私聊出现。只等待已粘贴的同一份附件，不重放粘贴。
         # 每轮核对原账号、窗口、会话和焦点，一旦读到非预期草稿就立即停止。
         value = None
@@ -565,7 +584,12 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                           % evidence,
                           draft_may_remain=True, draft_observed=draft_observed)
         attempted_enter = True
-        gui._input.key(0x0D)  # exactly one Enter, never Ctrl+Enter or retry
+        if sender:
+            if validate_path(approved, root, image_check)[1] != fingerprint:
+                raise ValueError('attachment changed')
+            bg_media.submit_image(sender, chat)
+        else:
+            gui._input.key(0x0D)
         outcome = confirm_delivery(db, username, baseline, identity, gate,
                                    timeout=confirm_timeout, sleep=sleep,
                                    marker=_file_marker(approved))
