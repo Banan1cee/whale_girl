@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from .atspi import AtspiBridgeError, AtspiWechat, is_filehelper_title
+from .capabilities import image_ffmpeg
 from .catalog import CatalogError, ChatCatalog, contacts_from_workdir
 from .contracts import control_paths
 from .kernel_ipc import KernelEndpoint
@@ -321,7 +322,7 @@ def _heartbeat(
         # Current accessibility snapshots lack sender/direction metadata and
         # never reach the inbound webhook; only the database is a listener.
         "listener": db_ready,
-        "ffmpeg": False,
+        "ffmpeg": bool(image_ffmpeg()),
         "account": account.account if account else "",
         "account_wxid": account.account.rsplit("_", 1)[0] if account else "",
         "account_ok": bool(account),

@@ -28,8 +28,11 @@ const stickersAdapter = require('./adapters/stickers');
 const probe = require('./infra/probe');
 const { Scheduler } = require('./infra/scheduler');
 const { ContactsCache } = require('./services/contacts');
+const { MomentComments } = require('./services/momentComments');
+const { accountReady } = require('./services/features/moments');
 const { MomentsService } = require('./services/moments');
 const { MomentsPublisher } = require('./services/momentsPublisher');
+const { MomentAutoComment } = require('./services/momentAutoComment');
 const { ReminderService } = require('./services/reminderService');
 const { DiaryService } = require('./services/diary');
 const { DigestService } = require('./services/digest');
@@ -211,6 +214,17 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   // 聊天工具要查通讯录：和 diary/moments 一样挂到 bot 上，工具只读这份缓存。
   runtime.bot.contacts = runtime.contacts;
   runtime.moments.startAutoRead();
+  runtime.momentComments = new MomentComments({
+    dir: runtime.moments.dir, account: () => accountReady(runtime),
+    transport: (...args) => runtime.moments.commentTask(...args), config, llm: runtime.llm,
+  });
+  runtime.scheduler.every('moments.comments', 30000, () => runtime.momentComments.tick());
+  // 主动评论好友动态：挂在读取完成之后，和自动点赞共用桥接的单任务槽。
+  runtime.momentAutoComment = new MomentAutoComment({
+    config, llm: runtime.llm, moments: runtime.moments, contacts: runtime.contacts,
+    logger: child('moments'), account: () => accountReady(runtime),
+  });
+  runtime.moments.onReadComplete = (job) => runtime.momentAutoComment.onRead(job);
   runtime.momentsPublisher = new MomentsPublisher({
     config, store, llm: runtime.llm, logger: child('moments'),
   });

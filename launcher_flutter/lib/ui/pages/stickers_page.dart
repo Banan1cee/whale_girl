@@ -85,6 +85,7 @@ class _StickersPageState extends State<StickersPage> {
   late bool _kernelReady;
   int _loadGeneration = 0;
   int _kernelGeneration = 0;
+  bool _lastNodeUp = false;
   bool _loading = true;
   bool _busy = false;
   bool _refreshing = false;
@@ -121,6 +122,7 @@ class _StickersPageState extends State<StickersPage> {
   void initState() {
     super.initState();
     _kernelReady = c.snapshot.nodeReady;
+    _lastNodeUp = c.snapshot.nodeUp;
     c.addListener(_controllerChanged);
     _load();
   }
@@ -135,14 +137,24 @@ class _StickersPageState extends State<StickersPage> {
   }
 
   void _controllerChanged() {
-    if (!mounted || _kernelReady == c.snapshot.nodeReady) return;
+    if (!mounted) return;
+    final nodeUp = c.snapshot.nodeUp;
+    final becameUp = !_lastNodeUp && nodeUp;
+    _lastNodeUp = nodeUp;
+    final becameReady = _kernelReady != c.snapshot.nodeReady;
     _kernelReady = c.snapshot.nodeReady;
-    _kernelGeneration++;
-    if (_kernelReady) {
-      // 页面可能先显示了本地只读快照，内核就绪后必须重新取在线图库。
+    if (becameReady) _kernelGeneration++;
+    if (!nodeUp || !_kernelReady) {
+      if (_online) {
+        setState(() => _online = false);
+      } else {
+        setState(() {});
+      }
+      return;
+    }
+    setState(() {});
+    if ((becameUp || becameReady) && !_loading && !_refreshing) {
       unawaited(_load(silent: true));
-    } else {
-      setState(() => _online = false);
     }
   }
 
@@ -165,7 +177,7 @@ class _StickersPageState extends State<StickersPage> {
       try {
         final status = await c.api.stickersStatus();
         data = status.data;
-        online = _kernelReady && status.online;
+        online = c.snapshot.nodeUp && _kernelReady && status.online;
       } on LauncherApiException catch (error) {
         if (error.code == 'endpoint') rethrow;
         online = false;

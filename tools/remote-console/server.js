@@ -338,13 +338,13 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     throw fail(409, fallback?.error || '启动器无法处理离线设置。');
   }
 
-  async function whale(url, payload) {
+  async function whale(url, payload, query) {
     if (kernelViaLauncher) {
       let result;
       try {
         result = await controlLauncher('kernel-request', payload
           ? { method: 'POST', path: url, body: payload }
-          : { method: 'GET', path: url });
+          : { method: 'GET', path: url, ...(query ? { query } : {}) });
       } catch (error) {
         throw fail(503, cleanText(error?.message, 200) || '无法连接电脑上的鲸鲸启动器，请确认它已打开。');
       }
@@ -385,7 +385,8 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     const signal = AbortSignal.timeout(payload ? (url === '/api/wechat/accounts/refresh' ? 32000 : 25000) : 3500);
     let response, result;
     try {
-      response = await fetch('http://127.0.0.1:' + kernelPort() + url, {
+      const queryString = query ? '?' + new URLSearchParams(query) : '';
+      response = await fetch('http://127.0.0.1:' + kernelPort() + url + queryString, {
         method: payload ? 'POST' : 'GET',
         headers: payload ? { 'Content-Type': 'application/json' } : undefined,
         body: payload ? JSON.stringify(payload) : undefined,
@@ -994,6 +995,58 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     }
   }
 
+  async function momentsComments(req) {
+    const { action, account, revision, settings: nextSettings, id, content, q } = await parseBody(req, 32768);
+    const accountId = cleanText(account, 120);
+    if (action === 'snapshot') {
+      return whale('/api/moments/comments/snapshot');
+    }
+    if (action === 'contacts') {
+      if (!accountId) throw fail(400, '请先选择有效的微信账号。');
+      const snapshot = await whale('/api/moments/comments/snapshot');
+      if (snapshot.account !== accountId) throw fail(409, '当前微信账号已变化，请刷新评论助手。');
+      const query = typeof q === 'string' ? q.trim().slice(0, 80) : '';
+      const result = await whale('/api/wechat/contacts', undefined, { q: query, type: 'user' });
+      return { items: items(result.items, 300).map(item => ({
+        id: cleanText(item.wxid, 120), name: cleanText(item.remark || item.name || item.wxid, 120),
+      })).filter(item => item.id) };
+    }
+    if (!accountId) throw fail(400, '请先选择有效的微信账号。');
+    const snapshot = await whale('/api/moments/comments/snapshot');
+    if (snapshot.account !== accountId) throw fail(409, '当前微信账号已变化，请刷新评论助手。');
+    if (action === 'settings') {
+      if (!Number.isSafeInteger(revision) || !nextSettings || typeof nextSettings !== 'object' || Array.isArray(nextSettings)) {
+        throw fail(400, '评论助手设置或版本号无效。');
+      }
+      await whale('/api/moments/comments/settings', { account: accountId, revision, settings: nextSettings });
+      return { ok: true };
+    }
+    if (action === 'check') {
+      await whale('/api/moments/comments/check', { account: accountId });
+      return { ok: true };
+    }
+    if (!['generate', 'reply', 'ignore'].includes(action) || !stickerField(id, 160)) {
+      throw fail(400, '评论助手操作或评论编号无效。');
+    }
+    if (action === 'reply') {
+      // 未确认的发送结果不能再次发送，避免重复回复同一条朋友圈评论。
+      const item = [...items(snapshot.pending, 200), ...items(snapshot.history, 200)].find(entry => entry?.id === id);
+      if (item?.status === 'uncertain') throw fail(409, '这条回复结果待核实，请先刷新记录并手动忽略。');
+      if (typeof content !== 'string' || !content.trim() || content.length > 1000) throw fail(400, '请输入有效的回复内容。');
+    }
+    const payload = { account: accountId, id };
+    if (action === 'generate') {
+      if (typeof content === 'string') payload.content = content.slice(0, 1000);
+      await whale('/api/moments/comments/generate', payload);
+    } else if (action === 'reply') {
+      payload.content = content.trim();
+      await whale('/api/moments/comments/reply', payload);
+    } else {
+      await whale('/api/moments/comments/ignore', payload);
+    }
+    return { ok: true };
+  }
+
   async function identity(req) {
     if (req.method === 'GET') {
       const { persona } = await whale('/api/persona');
@@ -1119,6 +1172,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     const isControl = req.method === 'POST' && url === '/console/control';
     const isPage = req.method === 'POST' && url === '/console/page';
     const isPageCommand = req.method === 'POST' && url === '/console/page-command';
+    const isMomentsComments = req.method === 'POST' && url === '/console/moments-comments';
     // 主机端点同样属于配对 Key 之后的能力，必须先登记再进鉴权白名单，否则会先落到 404。
     const isHost = req.method === 'GET' && url === '/console/host';
     const isHostCommand = req.method === 'POST' && url === '/console/host-command';
@@ -1130,7 +1184,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     const isDesktopSession = req.method === 'POST' && url === '/console/desktop/session';
     const isPersona = req.method === 'POST' && url === '/console/persona';
     const isSetting = req.method === 'POST' && url === '/console/setting';
-    if (!(isDashboard || isEditor || isDiagnosis || isControl || isPage || isPageCommand || isIdentity ||
+    if (!(isDashboard || isEditor || isDiagnosis || isControl || isPage || isPageCommand || isMomentsComments || isIdentity ||
         isModelSettings || isPairingCheck || isPersona || isSetting || isStickerImage || isStickerUpload ||
         isHost || isHostCommand || isDesktopSession)) {
       req.resume();
@@ -1154,6 +1208,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       if (isEditor) return json(res, 200, await editor());
       if (isPage) return json(res, 200, await pageReport((await parseBody(req)).page));
       if (isPageCommand) return json(res, 200, await pageCommand(req));
+      if (isMomentsComments) return json(res, 200, await momentsComments(req));
       if (isHost) return json(res, 200, await hostReport());
       if (isHostCommand) return json(res, 200, await hostCommand(req));
       if (isStickerUpload) return json(res, 200, await uploadSticker(req));

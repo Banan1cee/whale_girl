@@ -994,6 +994,8 @@ class ReceiverMixin:
                     G.log('引用图片读取：%s' % ('已识别' if description else '未取到或未识别'))
                 content = quote_content_text(quote, description)
             payload = {'chat_id': username, 'chat_type': 'group' if is_group else 'private', 'user_id': sender or 'unknown', 'senderId': sender or 'unknown', 'sender_id': sender or 'unknown', 'senderName': nickname, 'nickname': nickname, 'text': content, 'msg_id': '%s:%s:%s' % (username, msg.get('shard') or '', msg.get('local_id')), 'at_me': addressed, 'mentioned_names': _mentioned_names, 'self_names': _payload_names, 'chat_title': self.display_name(username) if is_group else ''}
+            # 管理命令只能来自微信原始文本；媒体转写、图片说明和引用解析都不可作为命令。
+            payload['content_source'] = 'text' if mtype == '文本' and not _quote_parsed else 'derived'
             if _quote_parsed:
                 quoted_sender = quote[4]
                 payload['reply_to_user_id'] = quoted_sender

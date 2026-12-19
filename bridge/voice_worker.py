@@ -174,6 +174,32 @@ def run(root: str, path_text: str) -> int:
         if voice_media.load_settings(root).get("Enabled") is not True:
             raise RuntimeError("自动语音已关闭")
         hwnd = int(job.get("Hwnd") or 0)
+        if target.get('Background') is True:
+            import bg_media
+
+            def cancelled():
+                return (Path(str(path) + ".cancel").exists()
+                        or voice_media.load_settings(root).get("Enabled") is not True)
+
+            def play(check):
+                voice_media.play_audio(str(audio), settings["Device"], check, cancelled)
+
+            with bg_media.session(hwnd, target['Unhide']) as sender:
+                info = bg_media.bg.read_ui(hwnd)
+                if (sender.original_fg != target['Foreground'] or info['ctrl'].ProcessId != target['Pid']
+                        or not target['Chat'] or bg_media.exact_chat(info) != target['Chat']
+                        or not bg_media.bg._is_blank(info['value']) or cancelled()):
+                    raise RuntimeError('后台语音目标或窗口已变更')
+                start = bg_media.button(info, '发语音')
+                bg_media.check_window(sender)
+                recording = True
+                bg_media.record(sender, target['Chat'], start, play, cancelled)
+                time.sleep(.4)
+            _write_result(Path(str(path) + ".result"), {
+                "Status": "sent_unconfirmed",
+                **{k: metrics.get(k) for k in ("RequestMs", "HeadersMs", "HttpStatus")},
+            })
+            return 0
         user32.ShowWindow(hwnd, 9)
         user32.SetForegroundWindow(hwnd)
         time.sleep(0.2)

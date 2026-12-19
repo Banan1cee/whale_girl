@@ -299,6 +299,36 @@ test('朋友圈 HTTP 全链路：请求、鉴权领取、回传与读取', async
     assert.equal(patched.autoLike, false);
     assert.equal(patched.autoReadEveryHours, 6);
 
+    // 启动器按配置路径提交（moments.autoLike），在线路由也要认这种写法。
+    const dotted = await (await fetch(app.url + '/api/moments/settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ 'moments.autoLike': true, 'moments.autoReadEveryHours': 4 }),
+    })).json();
+    assert.equal(dotted.autoLike, true);
+    assert.equal(dotted.autoReadEveryHours, 4);
+
+    const auto = await (await fetch(app.url + '/api/moments/settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        'moments.autoComment': true, 'moments.autoCommentMaxPerDay': 2,
+        'moments.autoCommentMinGapMinutes': 30, 'moments.autoCommentMaxChars': 24,
+        'moments.autoCommentWindow': '08:00-22:00',
+        'moments.autoCommentTargets': 'wxid-a wxid-b',
+        'moments.autoCommentUseImage': false,
+      }),
+    })).json();
+    assert.equal(auto.ok, true);
+    const autoComment = await (await fetch(app.url + '/api/moments/auto-comment')).json();
+    assert.equal(autoComment.ok, true);
+    assert.equal(autoComment.settings.enabled, true);
+    assert.deepEqual(autoComment.settings.targets, ['wxid-a', 'wxid-b']);
+    assert.equal(autoComment.settings.maxPerDay, 2);
+    assert.equal(autoComment.settings.minGapMinutes, 30);
+    assert.equal(autoComment.settings.maxChars, 24);
+    assert.equal(autoComment.settings.window, '08:00-22:00');
+    assert.equal(autoComment.settings.useImage, false);
+    assert.equal(autoComment.status.enabled, true);
+
     const latest = await (await fetch(app.url + '/api/moments/latest')).json();
     assert.equal(latest.snapshot.items[0].text, '测试动态');
 

@@ -24,6 +24,26 @@ def _info(**kw):
 
 
 class ChatTabTest(unittest.TestCase):
+    def test_search_excludes_history_network_and_duplicate_names(self):
+        def row(cls, name='群A'):
+            return SimpleNamespace(ClassName='mmui::'+cls, Name=name, IsOffscreen=False)
+        hit = row('SearchContentCellView')
+        noise = [row('SearchMessageCellView'), row('XTableCell'), row('SearchContentCellView','群A2')]
+        self.assertIs(bg_sender._search_hit(noise+[hit], '群A'), hit)
+        self.assertIsNone(bg_sender._search_hit([hit, row('SearchContentCellView')], '群A'))
+        assistant = row('XTableCell', '文件传输助手')
+        self.assertIsNone(bg_sender._search_hit([assistant], assistant.Name))
+        self.assertIs(bg_sender._search_hit([row('XTableCell','功能'), assistant], assistant.Name), assistant)
+
+    def test_minimized_restored_on_failure_but_not_during_user_takeover(self):
+        for foreground, expected in [(12, 1), (42, 0)]:
+            with patch.object(bg_sender, 'user32') as api:
+                api.IsIconic.side_effect = [True, False]
+                api.GetForegroundWindow.side_effect = [12, foreground]
+                with self.assertRaises(ValueError), bg_sender._restore_minimized(42):
+                    raise ValueError()
+                self.assertEqual(api.ShowWindow.call_count, expected)
+
     def test_picks_wechat_tab_not_first(self):
         chat = _tab('微信')
         other = _tab('通讯录', left=100)

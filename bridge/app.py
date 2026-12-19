@@ -341,6 +341,7 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
 
             def moments_interact(action, query):
                 from moments_actions import perform
+                from moments import reply_to_comment
                 from wechatauto import WeChat
                 with self.send_lock:
                     # game_running 已随「打游戏就休息」一起删除（见 tests/scripts.test.js），
@@ -351,7 +352,11 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
                         if self.gui is None:
                             return False
                         self.bind_gui_window(self.gui)
-                        return perform(WeChat(gui=self.gui, db=self.db).Moment, action, query, log=G.log)
+                        moment = WeChat(gui=self.gui, db=self.db).Moment
+                        if action == 'comments_reply':
+                            outcome = reply_to_comment(moment, query, log=G.log)
+                            return outcome
+                        return perform(moment, action, query, log=G.log)
             def moments_publish(query, gate):
                 from moments_worker import publish_isolated
                 # 发表也属于发送临界区，心跳不能在菜单/编辑器打开时重建 UIA。

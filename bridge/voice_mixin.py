@@ -7,6 +7,22 @@ except ImportError:
     from . import cover_audio
 
 
+def _background_target(hwnd, keys, *, strict=False):
+    if not getattr(G, 'BACKGROUND_SEND', False) or not G.BG_SEND.get('enabled', True):
+        return None
+    import bg_media
+    bg = bg_media.bg
+    if bg.user32.GetForegroundWindow() == hwnd:
+        return None if G.BG_SEND.get('fallback', True) and not strict else ''
+    if (bg._running_wechat_version(hwnd) or ()) < (4, 2):
+        return None if G.BG_SEND.get('fallback', True) else ''
+    with bg_media.session(hwnd, G.BG_SEND.get('unhide', True)) as sender:
+        info = bg_media.navigate(sender, keys)
+        bg_media.button(info, '发语音')
+        return {'Chat': bg_media.exact_chat(info), 'Background': True, 'Pid': info['ctrl'].ProcessId,
+                'Foreground': sender.original_fg, 'Unhide': G.BG_SEND.get('unhide', True)}
+
+
 class VoiceMixin:
 
     def send_voice_reply(self, text, who, username, cancelled=None, outcome=None, diagnostic=None, turn=None):
@@ -30,6 +46,9 @@ class VoiceMixin:
             if (not self.group_is_alive(username) or not self.sticker_quarantine_allows(username, who) or (not self.account_send_allowed('自动语音发送前'))) or int(self.ACCOUNT.get('hwnd') or 0) != hwnd:
                 return ''
             with self.gui_lock:
+                target = _background_target(hwnd, self.aliases_for(username, who), strict=True)
+                if target is not None:
+                    return target
                 if self.gui is None:
                     self.gui = self.new_window_driver()
                 self.bind_gui_window(self.gui)
@@ -75,6 +94,9 @@ class VoiceMixin:
                     or int(self.ACCOUNT.get('hwnd') or 0) != hwnd):
                 return ''
             with self.gui_lock:
+                target = _background_target(hwnd, self.aliases_for(username, who))
+                if target is not None:
+                    return target
                 if self.gui is None:
                     self.gui = self.new_window_driver()
                 self.bind_gui_window(self.gui)

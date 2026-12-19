@@ -91,11 +91,21 @@ def _phone_voice(root, request):
                 profile = row["defaults"]
             model = profile.get("Model") or row["defaults"]["Model"]
             voice = profile.get("Voice") or row["defaults"]["Voice"]
+            standard_voice = profile.get("StandardVoice")
+            clone_voice = profile.get("CloneVoice")
+            if pid == "volcengine":
+                if not standard_voice:
+                    standard_voice = voice if model == "standard" and voice else voice_media.VOLCENGINE_STANDARD_VOICE
+                if not clone_voice:
+                    clone_voice = voice if model == "clone" else ""
             profiles.append({
                 "id": pid, "label": row["Name"], "keyUrl": row["KeyUrl"], "hasKey": row["hasKey"],
                 "model": model, "voice": voice, "instructions": profile.get("Instructions", ""),
                 "models": _choices(voice_media.provider_choices(pid, [], model, False)),
                 "voices": _choices(voice_media.provider_choices(pid, [], voice, True, model)),
+                "standardVoice": standard_voice or voice_media.VOLCENGINE_STANDARD_VOICE,
+                "cloneVoice": clone_voice or "",
+                "speed": profile.get("Speed", 1.0),
             })
         return {
             "ok": True, "profiles": profiles, "enabled": settings["Enabled"],
@@ -138,6 +148,15 @@ def _phone_voice(root, request):
                         Device=field("device", 512), RecordingHotkey=field("hotkey", 60),
                         Instructions=field("instructions", 1000, True), Probability=number("probability"),
                         SynthTimeoutSec=number("timeout"), Groups=flag("groups"), Private=flag("privateChats"))
+        if pid == "volcengine":
+            settings["StandardVoice"] = field("standardVoice", 160, True) or (
+                settings["Voice"] if settings["Model"] == "standard" else voice_media.VOLCENGINE_STANDARD_VOICE
+            )
+            settings["CloneVoice"] = field("cloneVoice", 160, True) or (
+                settings["Voice"] if settings["Model"] == "clone" else ""
+            )
+            settings["Speed"] = number("speed") if "speed" in request else 1.0
+            settings["Voice"] = settings["CloneVoice"] if settings["Model"] == "clone" else settings["StandardVoice"]
         voice_media.save_settings(root, settings, key)
         return {"ok": True, "message": "语音配置已保存。"}
     key = key or voice_media.load_key(voice_media.key_file(root, pid))
@@ -197,6 +216,28 @@ def run(root: str, request: dict) -> object:
                 _text(request, "model"),
             ),
         }
+    if action == "preview":
+        import tempfile
+        import winsound
+        settings = voice_media.normalize_settings(request.get("settings"))
+        if settings["Provider"] != "volcengine":
+            raise ValueError("请选择火山引擎语音")
+        text = _text(request, "text").strip()
+        if not 1 <= len(text) <= 200:
+            raise ValueError("试听文本应为 1～200 字")
+        key = _text(request, "key") or voice_media.load_key(voice_media.key_file(root, "volcengine"))
+        if not key:
+            raise ValueError("请先填写火山引擎 API Key")
+        with tempfile.TemporaryDirectory() as directory:
+            file = str(Path(directory) / "preview.wav")
+            try:
+                voice_media.synthesize(settings, key, text, file, timeout=settings["SynthTimeoutSec"])
+            except voice_media.requests.Timeout:
+                raise ValueError("语音合成超时，请稍后重试") from None
+            except voice_media.requests.RequestException:
+                raise ValueError("火山引擎连接失败，请检查网络") from None
+            winsound.PlaySound(file, winsound.SND_FILENAME | winsound.SND_NODEFAULT)
+        return {"ok": True, "message": "试听完成，未发送微信消息"}
     if action == "test":
         return {"ok": True, "message": _test(root)}
     raise ValueError("未知语音操作")

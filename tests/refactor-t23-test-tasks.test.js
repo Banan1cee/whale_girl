@@ -82,7 +82,7 @@ test('local keeps every C# project while CI uses the ordered required tasks', ()
   assert.ok(plan.tasks.findIndex((t) => t.id === 'flutter-test') <
     plan.tasks.findIndex((t) => t.id === 'launcher-build'));
   assert.match(workflow, /name: 测试 \/ 分层 \/ 编译/);
-  assert.match(workflow, /needs: \[checks\]/);
+  assert.match(workflow, /needs: \[checks, ffmpeg\]/);
   assert.match(workflow, /if: always\(\)/);
   for (const task of plan.tasks.filter((task) => task.ci !== false)) {
     const command = `run: node scripts/test-tasks.js --task ${task.id} `;

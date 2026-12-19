@@ -222,6 +222,10 @@ const DEFAULT_CONFIG = {
   // 不主动定时读取，只在主人问起或启动器手动读取时读。
   moments: {
     autoLike: true, autoLikeMaxPerDay: 3, autoReadEveryHours: 0,
+    // 主动评论默认关：会以鲸鲸的口吻在别人动态下留言，必须由主人明确打开。
+    autoComment: false, autoCommentMaxPerDay: 3, autoCommentMinGapMinutes: 120,
+    autoCommentMaxChars: 20, autoCommentTargets: '', autoCommentWindow: '09:00-23:00',
+    autoCommentUseImage: true,
     publishFeatureEnabled: false, publishEnabled: false, publishIntervalHours: 6, publishMaxPerDay: 1,
     publishAccount: '', publishWithImage: false,
   },

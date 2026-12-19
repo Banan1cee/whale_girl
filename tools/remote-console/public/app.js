@@ -1008,6 +1008,14 @@ function stickerPanel(sticker) {
 
 function momentsPanel(moments) {
   const panel = document.createElement('div');
+  const comments = document.createElement('section');
+  comments.className = 'feature-section comments-assistant';
+  comments.append(Object.assign(document.createElement('h3'), { textContent: '朋友圈评论助手' }));
+  const commentsState = document.createElement('p');
+  commentsState.textContent = '正在读取评论助手状态…';
+  comments.append(commentsState);
+  panel.append(comments);
+  loadCommentsAssistant(comments).catch(error => { commentsState.textContent = error.message || '评论助手暂不可用。'; });
   if (moments.available === false) {
     const state = featureSection(panel, '当前不可用');
     const reason = document.createElement('p');
@@ -1125,6 +1133,173 @@ function momentsPanel(moments) {
   output.append(check, taskStatus, results);
   panel.append(output);
   return panel;
+}
+
+async function loadCommentsAssistant(container) {
+  let data = null;
+  const call = (action, body = {}) => request(token, '/console/moments-comments', {
+    action, ...(action === 'snapshot' && data?.account ? { account: data.account } : {}), ...body,
+  });
+  const refreshButton = featureButton('刷新评论助手', () => run(async () => {
+    data = await call('snapshot'); draw();
+  }));
+  data = await call('snapshot');
+  const draw = () => {
+    const { account = '', settings = {}, pending = [], history = [], today = 0, ignored = 0,
+      lastCheck = 0, initialized = false, busy: processing = false, revision = 0, error = '' } = data || {};
+    const fragment = document.createDocumentFragment();
+    const status = document.createElement('p');
+    status.textContent = [account ? '账号已绑定' : '请先连接微信并确认账号',
+      processing ? '正在处理' : '空闲', initialized ? '已建立扫描基线' : '首次检查只记录现有评论',
+      lastCheck ? '上次检查 ' + new Date(lastCheck).toLocaleString('zh-CN') : '', error].filter(Boolean).join(' · ');
+    fragment.append(status);
+    const stats = document.createElement('p');
+    stats.textContent = `今日已回复 ${Number(today) || 0} · 待处理 ${pending.length} · 已忽略 ${Number(ignored) || 0}`;
+    fragment.append(stats);
+
+    const settingsBox = featureSection(fragment, '自动回复设置');
+    const enabled = featureInput(settingsBox, '启用评论助手', settings.enabled, 'checkbox');
+    const automatic = featureInput(settingsBox, '白名单自动回复', settings.auto, 'checkbox');
+    const interval = featureInput(settingsBox, '检查间隔（分钟）', settings.interval ?? 15, 'number');
+    Object.assign(interval, { min: 10, max: 120, step: 1, required: true });
+    const limit = featureInput(settingsBox, '扫描自己的最新动态数量', settings.limit ?? 10, 'number');
+    Object.assign(limit, { min: 1, max: 50, step: 1, required: true });
+    const start = featureInput(settingsBox, '自动回复开始时间', settings.start || '08:00', 'time');
+    const end = featureInput(settingsBox, '自动回复结束时间', settings.end || '23:00', 'time');
+    const daily = featureInput(settingsBox, '每日自动回复上限', settings.daily ?? 20, 'number');
+    Object.assign(daily, { min: 1, max: 100, step: 1, required: true });
+    const prompt = featureField(settingsBox, '自定义回复提示词（留空使用默认）', document.createElement('textarea'));
+    prompt.rows = 3;
+    prompt.maxLength = 4000;
+    prompt.value = settings.prompt || '';
+    settingsBox.append(featureButton('保存评论助手设置', () => run(async () => {
+      if (![interval, limit, daily].every(input => input.reportValidity()) || !start.value || !end.value) return;
+      const updated = { enabled: enabled.checked, auto: automatic.checked, interval: interval.valueAsNumber,
+        limit: limit.valueAsNumber, start: start.value, end: end.value, daily: daily.valueAsNumber,
+        whitelist: settings.whitelist || [], prompt: prompt.value };
+      if (updated.auto && !settings.auto && !window.confirm('开启后，白名单成员的新评论可能自动发送回复。确定开启？')) return;
+      await call('settings', { account, revision, settings: updated });
+      data = await call('snapshot');
+      draw();
+      notice('评论助手设置已保存。');
+    }), true));
+    settingsBox.append(featureButton('立即检查新评论', () => run(async () => {
+      await call('check', { account });
+      data = await call('snapshot');
+      draw();
+      notice('检查任务已提交，刷新状态查看结果。');
+    })));
+
+    const whitelistBox = featureSection(fragment, '自动回复白名单');
+    const contactQuery = featureInput(whitelistBox, '搜索联系人名称、备注或微信 ID', '');
+    contactQuery.maxLength = 80;
+    const contactResults = document.createElement('div');
+    whitelistBox.append(featureButton('搜索联系人', () => run(async () => {
+      const result = await call('contacts', { account, q: contactQuery.value.trim() });
+      contactResults.replaceChildren(...result.items.map(person => {
+        const row = document.createElement('div'); row.className = 'actions comments-whitelist-row';
+        const label = document.createElement('span'); label.textContent = `${person.name} · ${person.id}`;
+        row.append(label, featureButton(whitelist.some(item => item.id === person.id) ? '已在白名单' : '加入白名单', () => {
+          if (whitelist.some(item => item.id === person.id)) return;
+          run(async () => {
+            const next = { ...settings, whitelist: [...whitelist, person] };
+            await call('settings', { account, revision, settings: next });
+            data = await call('snapshot'); draw();
+          });
+        }));
+        return row;
+      }));
+      if (!result.items.length) {
+        const empty = document.createElement('p'); empty.textContent = '没有匹配的联系人。'; contactResults.replaceChildren(empty);
+      }
+    })));
+    whitelistBox.append(contactResults);
+    const personId = featureInput(whitelistBox, '微信 ID', '');
+    personId.maxLength = 120;
+    const personName = featureInput(whitelistBox, '备注名称', '');
+    personName.maxLength = 120;
+    const whitelist = Array.isArray(settings.whitelist) ? settings.whitelist : [];
+    for (const person of whitelist) {
+      const row = document.createElement('div');
+      row.className = 'actions comments-whitelist-row';
+      const label = document.createElement('span');
+      label.textContent = `${person.name || person.id} · ${person.id}`;
+      row.append(label, featureButton('移除', () => run(async () => {
+        const next = { ...settings, whitelist: whitelist.filter(item => item.id !== person.id) };
+        await call('settings', { account, revision, settings: next });
+        data = await call('snapshot'); draw();
+      })));
+      whitelistBox.append(row);
+    }
+    whitelistBox.append(featureButton('添加白名单成员', () => run(async () => {
+      const id = personId.value.trim();
+      if (!id) { personId.reportValidity(); return; }
+      const next = { ...settings, whitelist: [...whitelist.filter(item => item.id !== id),
+        { id, name: personName.value.trim() || id }] };
+      await call('settings', { account, revision, settings: next });
+      data = await call('snapshot'); draw();
+    })));
+
+    const pendingBox = featureSection(fragment, '待处理评论');
+    if (!pending.length) {
+      const empty = document.createElement('p'); empty.textContent = '暂无待处理评论。'; pendingBox.append(empty);
+    }
+    const statusNames = { pending: '待处理', sending: '发送中', uncertain: '结果待核实', sent: '已发送',
+      ignored: '已忽略', failed: '失败' };
+    for (const item of pending) {
+      const card = document.createElement('article'); card.className = 'comment-card';
+      const details = document.createElement('p');
+      details.textContent = [item.author, item.time ? new Date(item.time).toLocaleString('zh-CN') : '',
+        statusNames[item.status] || item.status, item.reason].filter(Boolean).join(' · ');
+      const post = document.createElement('p'); post.textContent = '我的朋友圈：' + (item.post || '（无文字）');
+      const original = document.createElement('blockquote'); original.textContent = item.text || '（无文字评论）';
+      const reply = document.createElement('textarea'); reply.rows = 2; reply.maxLength = 1000;
+      reply.setAttribute('aria-label', '回复 ' + (item.author || '评论者'));
+      reply.value = item.draft || '';
+      card.append(details, post, original, reply);
+      if (item.status === 'pending' || item.status === 'failed') {
+        card.append(featureButton('重新生成', () => run(async () => {
+          await call('generate', { account, id: item.id }); data = await call('snapshot'); draw();
+        })));
+        card.append(featureButton('确认发送', () => run(async () => {
+          if (!reply.value.trim()) { reply.reportValidity(); return; }
+          if (!window.confirm(`向 ${item.author || '该评论者'} 回复此内容？\n\n${reply.value.trim()}`)) return;
+          await call('reply', { account, id: item.id, content: reply.value.trim() });
+          data = await call('snapshot'); draw(); notice('回复任务已提交，请刷新核对发送结果。');
+        }), true));
+      }
+      if (item.status !== 'sending') card.append(featureButton('忽略', () => run(async () => {
+        await call('ignore', { account, id: item.id }); data = await call('snapshot'); draw();
+      })));
+      pendingBox.append(card);
+    }
+
+    const historyBox = featureSection(fragment, '回复记录');
+    if (!history.length) {
+      const empty = document.createElement('p'); empty.textContent = '暂无处理记录。'; historyBox.append(empty);
+    }
+    for (const item of history.slice(0, 50)) {
+      const row = document.createElement('article'); row.className = 'comment-card';
+      const line = document.createElement('p');
+      line.textContent = [item.author, item.text, item.draft, statusNames[item.status] || item.status,
+        item.reason, item.finished ? new Date(item.finished).toLocaleString('zh-CN') : ''].filter(Boolean).join(' · ');
+      row.append(line);
+      if (item.status === 'uncertain') row.append(featureButton('我已在微信核实，忽略此记录', () => run(async () => {
+        await call('ignore', { account, id: item.id }); data = await call('snapshot'); draw();
+      })));
+      historyBox.append(row);
+    }
+    container.replaceChildren(refreshButton, ...fragment.childNodes);
+    if (processing && !container.pollTimer) {
+      container.pollTimer = setTimeout(async function pollCommentsAssistant() {
+        container.pollTimer = 0;
+        if (!container.isConnected || selectedPage !== 'moments' || document.hidden) return;
+        try { data = await call('snapshot'); draw(); }
+        catch (error) { notice(error.message || '评论助手状态刷新失败。', true); }
+      }, 1500);
+    }
+  };
+  draw();
 }
 
 function loginPanel(login) {
