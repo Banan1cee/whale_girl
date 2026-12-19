@@ -18,7 +18,7 @@ import '../../ui/widgets/launcher_widgets.dart';
 import '../../ui/widgets/plugin_settings_form.dart';
 import '../../ui/widgets/plugin_readme_view.dart';
 import '../../ui/widgets/plugin_market_layout.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import '../widgets/launcher_markdown.dart';
 import '../../data/plugins/plugin_settings_validation.dart';
 
 part 'sticker_pack_market.dart';
@@ -1813,10 +1813,8 @@ class _PluginsPageState extends State<PluginsPage> {
                 children: [
               H1(_documentTitle!),
               const SizedBox(height: 12),
-              MarkdownBody(
-                  styleSheet: pluginMarkdownStyle(context),
+              LauncherMarkdown(
                   data: _documentText,
-                  selectable: true,
                   imageBuilder: (uri, title, alt) => Small(alt ?? '图片'),
                   onTapLink: (text, href, title) async {
                     try {
