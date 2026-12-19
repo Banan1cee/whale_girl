@@ -56,13 +56,16 @@ class BackgroundTests(unittest.TestCase):
         s = self.session
         s.find = Mock(return_value=object())
         s.verify_target = Mock()
-        like = NS(Name='赞')
+        menu = NS(NativeWindowHandle=17, ClassName='mmui::TimelineFloatMenu')
+        like = NS(Name='赞', GetParentControl=lambda: menu)
+        s.owned = Mock(side_effect=[set(), {17}, set(), {17}])
         s.more = Mock(return_value=[like, NS(Name='评论')])
         s.button = Mock()
         self.assertEqual(s.interact(None, 'unlike', 'a', 'b'), 'cancel_not_found')
         s.button.assert_not_called()
+        s.win.PostMessage.assert_called_once_with(17, 0x0100, 0x1B, 1)
         self.assertIs(s.interact(None, 'like', 'a', 'b'), True)
-        s.button.assert_called_once_with(like)
+        s.button.assert_called_once_with(like, 17)
 
     def test_changed_cell_is_rejected(self):
         c = NS(Name='edited', BoundingRectangle=NS(left=1, top=2, right=3, bottom=4))
@@ -91,9 +94,10 @@ class BackgroundTests(unittest.TestCase):
     def test_comment_requires_new_owned_editor_and_unmodified_draft(self):
         s = self.session
         s.find = Mock(return_value=object())
-        s.more = Mock(return_value=[NS(Name='评论')])
+        menu = NS(NativeWindowHandle=17, ClassName='mmui::TimelineFloatMenu')
+        s.more = Mock(return_value=[NS(Name='评论', GetParentControl=lambda: menu)])
         s.verify_target = Mock()
-        s.owned = Mock(side_effect=[set(), {19}])
+        s.owned = Mock(side_effect=[set(), {17}, {19}])
         s.win.GetClassName.return_value = 'Qt51514QWindowToolSaveBits'
         s.uia = Mock()
         edit = Mock(ControlTypeName='EditControl')

@@ -216,6 +216,16 @@ class Background:
             raise Unavailable()
         return buttons
 
+    def menu_window(self, button):
+        # 4.2.1 的菜单在主窗 UIA 树内，但实际接收鼠标消息的是独立的 Qt 弹窗。
+        parent = button.GetParentControl()
+        window = parent.NativeWindowHandle
+        if (parent.ClassName != 'mmui::TimelineFloatMenu' or not window
+                or window == self.hwnd or self.owned() != {window}):
+            raise Unavailable()
+        self.check(window)
+        return window
+
     def interact(self, moment, action, publisher, keyword, content='', reply_to='', text=''):
         if not publisher or not keyword or action not in ('like', 'unlike', 'comment', 'reply'):
             raise Unavailable()
@@ -241,10 +251,13 @@ class Background:
             buttons = self.more(moment, area)
             name = {'like': '赞', 'unlike': '取消', 'comment': '评论'}[action]
             choices = [c for c in buttons if c.Name == name]
-            if not choices and action == 'unlike':
-                return 'cancel_not_found'
+            if len(choices) != 1:
+                window = self.menu_window(buttons[0])
+                # Esc 仅投给本次打开的菜单，发给主窗口会让微信隐藏。
+                self.win.PostMessage(window, 0x0100, 0x1B, 1)
+                return 'cancel_not_found' if action == 'unlike' else 'interaction_failed'
             self.verify_target()
-            self.button(one(choices))
+            self.button(choices[0], self.menu_window(choices[0]))
             if action != 'comment':
                 if self.root.Control(ClassName='mmui::TimelineFloatMenu', searchDepth=2).Exists(.1):
                     raise Unavailable()
