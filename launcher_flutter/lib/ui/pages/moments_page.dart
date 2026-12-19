@@ -1086,7 +1086,7 @@ class _MomentsPageState extends State<MomentsPage> {
                         Wrap(spacing: 16, runSpacing: 8, children: <Widget>[
                           LauncherCheckbox(
                               value: _enabled,
-                              label: '启用朋友圈发表（强制前台）',
+                              label: '启用朋友圈发表',
                               onChanged: (value) =>
                                   setState(() => _enabled = value)),
                           LauncherCheckbox(
@@ -1101,7 +1101,7 @@ class _MomentsPageState extends State<MomentsPage> {
                                   setState(() => _moodImages = value)),
                         ]),
                         const SizedBox(height: 6),
-                        const Small('设置可手动保存，切换页面或退出时会暂存。启用发表后，微信消息会占用前台发送。'),
+                        const Small('后台模式仅支持手动纯文字发表，请预先打开空白的微信发表面板并确认可见范围。定时发表和配图需选择仅前台模式。'),
                         const SizedBox(height: 14),
                         Wrap(
                             spacing: 8,
@@ -1246,7 +1246,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
                         const Small(
-                          '用上方的正文关键词和下方发布者准确昵称定位动态。操作会切到微信前台。',
+                          '用上方的正文关键词和下方发布者准确昵称定位动态。后台模式不会主动唤醒微信，请保持窗口展开。',
                         ),
                         const SizedBox(height: 12),
                         ResponsiveColumns(
