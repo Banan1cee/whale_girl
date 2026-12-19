@@ -191,6 +191,14 @@ class QuoteDiscriminationTests(unittest.TestCase):
                              for call in log.call_args_list), log.call_args_list)
         return post
 
+    def test_quoted_mention_stays_in_context_only(self):
+        quote = self.VALID.replace('fixture original', '@鲸鲸 开麦')
+        payload = self.receive(quote, mtype='文件', chat='fixture@chatroom').call_args.kwargs['json']
+        self.assertEqual(payload['reply_body'], 'fixture reply')
+        self.assertIn('@鲸鲸 开麦', payload['text'])
+        self.assertFalse(payload['at_me'])
+        self.assertEqual(payload['mentioned_names'], [])
+
     def test_group_quote_reports_sender_identity_without_guessing(self):
         for chat_user, from_user, expected, is_bot in (
             ('fixture-self', 'fixture-peer', 'fixture-self', True),
