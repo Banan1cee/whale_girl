@@ -10,6 +10,10 @@ const web = require('../src/adapters/websearch');
 const { route } = require('../src/adapters/searchRouter');
 const { DeepSeekClient, LlmError } = require('../src/llm/client');
 
+function hostname(call) {
+  return new URL(call.url).hostname;
+}
+
 function fakeHttps(t, handler) {
   const calls = [];
   const timers = new Set();
@@ -287,7 +291,7 @@ test('named models survive cleaning and are never replaced by generic lineup que
 });
 
 test('weather geocoding and forecast use one total deadline', async (t) => {
-  const calls = fakeHttps(t, (call) => call.url.includes('geocoding-api')
+  const calls = fakeHttps(t, (call) => hostname(call) === 'geocoding-api.open-meteo.com'
     ? { delay: 60, body: JSON.stringify({ results: [{ name: '北京', latitude: 39.9, longitude: 116.4 }] }) }
     : { drip: true });
   const started = Date.now();
@@ -320,7 +324,7 @@ test('360 验证码与明确无结果分开报告', async t => {
 });
 
 test('首源失败后备用源恢复，并保留尝试原因和来源时间', async t => {
-  const calls = fakeHttps(t, call => call.url.includes('www.so.com')
+  const calls = fakeHttps(t, call => hostname(call) === 'www.so.com'
     ? { body: so('显卡行情', 'https://example.test/new') }
     : { status: 503 });
   const value = await web.searchResult('显卡行情', { timeoutMs: 1000 });
@@ -329,11 +333,11 @@ test('首源失败后备用源恢复，并保留尝试原因和来源时间', as
   assert.ok(Date.parse(value.items[0].fetchedAt));
   assert.equal(value.items[0].publishedAt, null);
   assert.ok(value.attempts.some(x => x.code === 'http_error' && x.status === 'failed' && x.error.status === 503));
-  assert.ok(calls.some(x => x.url.includes('www.so.com')));
+  assert.ok(calls.some(x => hostname(x) === 'www.so.com'));
 });
 
 test('首源全部过期时继续备用检索，旧资料仅保留为诊断证据', async t => {
-  fakeHttps(t, call => call.url.includes('www.so.com')
+  fakeHttps(t, call => hostname(call) === 'www.so.com'
     ? { body: so('显卡今日报价', 'https://example.test/new', '刚刚 显卡报价') }
     : { body: bing(['显卡报价', 'https://example.test/old', '2010年3月4日 显卡报价']) });
   const value = await web.searchResult('今天显卡价格', { timeoutMs: 1000, maxAgeDays: 2 });
@@ -343,7 +347,7 @@ test('首源全部过期时继续备用检索，旧资料仅保留为诊断证�
 });
 
 test('所有源只有旧资料时返回 stale_only，不伪造成功', async t => {
-  fakeHttps(t, call => call.url.includes('www.so.com') ? { body: '' }
+  fakeHttps(t, call => hostname(call) === 'www.so.com' ? { body: '' }
     : { body: bing(['显卡报价', 'https://example.test/old', '2010年3月4日 显卡报价']) });
   const value = await web.searchResult('今天显卡价格', { timeoutMs: 1000, maxAgeDays: 2 });
   assert.equal(value.status, 'empty');
@@ -352,7 +356,7 @@ test('所有源只有旧资料时返回 stale_only，不伪造成功', async t =
 });
 
 test('实际返回域名也必须符合平台约束，备用源不能绕过', async t => {
-  const calls = fakeHttps(t, call => call.url.includes('www.so.com')
+  const calls = fakeHttps(t, call => hostname(call) === 'www.so.com'
     ? { body: so('三体动画', 'https://www.bilibili.com/video/test') }
     : { body: bing(['三体动画', 'https://other.test/video']) });
   const value = await web.searchResult('三体动画 site:bilibili.com', { timeoutMs: 1000 });
@@ -383,15 +387,15 @@ test('传输调用者取消会销毁请求，零预算不会偷偷重置为八�
 
 test('天气超时仍有预算走搜索回退，底层天气连接确实关闭', async t => {
   const { search } = require('../src/services/search');
-  const calls = fakeHttps(t, call => call.url.includes('geocoding-api')
+  const calls = fakeHttps(t, call => hostname(call) === 'geocoding-api.open-meteo.com'
     ? { body: JSON.stringify({ results: [{ name: '测试城', latitude: 30, longitude: 120 }] }) }
-    : call.url.includes('api.open-meteo') ? { drip: true }
+    : hostname(call) === 'api.open-meteo.com' ? { drip: true }
       : { body: bing(['测试城明天天气', 'https://example.test/weather'], ['测试城天气预报', 'https://example.test/forecast']) });
   const value = await search({ text: '测试城明天天气', config: { timeoutMs: 700 },
     llm: { complete: async () => '{"need":true,"kind":"weather","query":"测试城 明天 天气","city":"测试城","timeRange":"tomorrow"}' } });
   assert.equal(value.status, 'ok');
   assert.equal(calls.find(x => new URL(x.url).hostname === 'api.open-meteo.com').destroyed, true);
-  assert.ok(calls.some(x => x.url.includes('bing.com')));
+  assert.ok(calls.some(x => hostname(x) === 'cn.bing.com'));
   assert.ok(value.attempts.some(x => x.provider === 'open-meteo' && x.code === 'deadline_exceeded'));
 });
 
