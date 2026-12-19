@@ -87,6 +87,8 @@ class AutoSaveFormState extends State<AutoSaveForm> {
   @override
   void dispose() {
     _timer?.cancel();
+    // 页面切换会销毁表单；把最后一次编辑同步提交，避免 debounce 尚未触发就丢失。
+    if (hasPendingChanges) unawaited(flush());
     AutoSaveForm._forms.remove(this);
     super.dispose();
   }

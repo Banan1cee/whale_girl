@@ -256,6 +256,7 @@ class _VoicePageState extends State<VoicePage> {
                     final picked = options
                         .firstWhere((e) => '${e['Name']}（${e['Id']}）' == value);
                     setState(() => editor.text = '${picked['Id']}');
+                    AutoSaveForm.of(context)?.changed(immediate: true);
                   }),
             LauncherField(controller: editor, hint: '$label ID'),
           ]));
@@ -362,6 +363,7 @@ class _VoicePageState extends State<VoicePage> {
                               _voice.text =
                                   '${_settings[mode == 'clone' ? 'CloneVoice' : 'StandardVoice'] ?? ''}';
                             });
+                            AutoSaveForm.of(context)?.changed(immediate: true);
                           })),
                   if (_model.text == 'clone')
                     const Small('复刻音色需先在火山引擎控制台完成训练并取得音色 ID。'),

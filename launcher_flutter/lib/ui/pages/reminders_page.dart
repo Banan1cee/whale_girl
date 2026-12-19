@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
+import '../../data/api/launcher_api.dart';
 import '../../ui/widgets/launcher_widgets.dart';
+import '../../ui/widgets/contact_picker.dart';
 
 class RemindersPage extends StatefulWidget {
   const RemindersPage({super.key, required this.controller});
@@ -30,6 +32,7 @@ class _RemindersPageState extends State<RemindersPage> {
   bool _onlyMaster = true, _groups = false, _others = false;
   bool _loading = true, _generating = false;
   String _status = '';
+  String _diaryProgress = '';
   List<Map<String, dynamic>> _items = [];
   LauncherAppController get c => widget.controller;
   @override
@@ -164,16 +167,73 @@ class _RemindersPageState extends State<RemindersPage> {
     setState(() => _generating = true);
     try {
       final result = await c.api.post('/api/diary/generate', {});
+      if (!result.ok) throw LauncherApiException(result.error ?? '生成失败');
       if (mounted) {
         setState(
-            () => _status = result.ok ? '日记生成已排队' : result.error ?? '生成失败');
+            () => _diaryProgress = '${result.data['message'] ?? '正在生成日记…'}');
       }
+      await _pollDiary();
     } catch (error) {
       if (mounted) setState(() => _status = '$error');
     } finally {
       if (mounted) setState(() => _generating = false);
     }
   }
+
+  Future<void> _pollDiary() async {
+    for (var attempt = 0; attempt < 120 && mounted; attempt++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final result = await c.api.get('/api/diary', timeoutSeconds: 8);
+      if (!result.ok) throw LauncherApiException(result.error ?? '读取日记状态失败');
+      final status = '${result.data['status'] ?? 'unknown'}';
+      final message = '${result.data['message'] ?? ''}';
+      if (mounted) {
+        setState(() => _diaryProgress = message.isEmpty ? status : message);
+      }
+      if (!{'running', 'pending', 'queued'}.contains(status)) {
+        return;
+      }
+    }
+    if (mounted) setState(() => _diaryProgress = '仍在生成；可稍后查看日记文件夹。');
+  }
+
+  Future<void> _pickGroups() async {
+    try {
+      final contacts = await c.api.contacts();
+      if (!mounted) return;
+      final selected = await showContactPicker(
+        context,
+        contacts: contacts,
+        title: '选择群聊',
+        groupsOnly: true,
+        multiple: true,
+        selectedIds: _idleGroups.text
+            .split(RegExp(r'[,，\n]'))
+            .map((value) => value.trim())
+            .where((value) => value.isNotEmpty)
+            .toSet(),
+      );
+      if (selected == null || !mounted) return;
+      setState(() => _idleGroups.text = selected
+          .map((item) => '${item['wxid'] ?? item['id'] ?? ''}')
+          .where((id) => id.isNotEmpty)
+          .join('\n'));
+      AutoSaveForm.of(context)?.changed(immediate: true);
+    } catch (error) {
+      if (mounted) setState(() => _status = '读取群聊失败：$error');
+    }
+  }
+
+  String _reminderStatus(Object? raw) => switch ('$raw') {
+        'pending' => '待发送',
+        'sending' => '发送中',
+        'retrying' => '重试中',
+        'done' => '已发送',
+        'failed' => '发送失败',
+        'cancelled' => '已取消',
+        'unconfirmed' => '结果待确认',
+        _ => '$raw',
+      };
 
   Future<void> _cancel(String id) async {
     if (!await showAppDialog(context,
@@ -244,6 +304,10 @@ class _RemindersPageState extends State<RemindersPage> {
                       onPressed: () => c.platform
                           .openPath(p.join(c.platform.dataDirectory, 'diary'))),
                 ]),
+                if (_diaryProgress.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Small('生成状态：$_diaryProgress'),
+                ],
               ])),
           const SizedBox(height: 12),
           LauncherCard(
@@ -348,6 +412,10 @@ class _RemindersPageState extends State<RemindersPage> {
                   minLines: 3,
                   maxLines: 6,
                 ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: LauncherButton('从联系人中选择群聊', onPressed: _pickGroups),
+                ),
                 const SizedBox(height: 12),
                 Align(
                   alignment: Alignment.centerLeft,
@@ -377,8 +445,12 @@ class _RemindersPageState extends State<RemindersPage> {
                               ValueText(
                                   '${item['time'] ?? item['dueAt'] ?? ''}',
                                   bold: false),
+                              Small(
+                                  '目标：${item['name'] ?? item['wxid'] ?? '（未知目标）'}'),
                               Small('${item['text'] ?? item['content'] ?? ''}'),
-                              Small('${item['status'] ?? '等待'}'),
+                              Small(_reminderStatus(item['status'] ?? '等待')),
+                              if ('${item['error'] ?? ''}'.isNotEmpty)
+                                Small('错误：${item['error']}'),
                             ])),
                         LauncherButton('取消',
                             onPressed: c.snapshot.nodeUp

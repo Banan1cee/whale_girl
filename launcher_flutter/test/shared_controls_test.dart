@@ -6,6 +6,7 @@ import 'package:whale_launcher/data/config/launcher_ui_config.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 import 'package:whale_launcher/ui/widgets/launcher_links.dart';
+import 'package:whale_launcher/ui/widgets/launcher_markdown.dart';
 
 Widget themed(Widget child) => LauncherTheme(
     colors: LauncherColors.dark(),
@@ -32,6 +33,18 @@ void main() {
     result.complete('已完成');
     await tester.pump();
     expect(find.text('已完成'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('announcement feed renders Markdown content', (tester) async {
+    await tester.pumpWidget(themed(Builder(
+        builder: (context) => LauncherButton('公告',
+            onPressed: () => showLauncherFeed(context,
+                title: '公告', load: () async => '### 维护通知\n\n- **服务**将短暂维护')))));
+    await tester.tap(find.text('公告'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LauncherMarkdown), findsOneWidget);
+    expect(find.text('### 维护通知'), findsNothing);
+    expect(find.text('- **服务**将短暂维护'), findsNothing);
     expect(tester.takeException(), isNull);
   });
   testWidgets('refresh action uses one shared label and icon', (tester) async {

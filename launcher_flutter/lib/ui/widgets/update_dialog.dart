@@ -7,6 +7,7 @@ import '../../app/launcher_controller.dart';
 import '../../data/api/launcher_update.dart';
 import '../../data/api/windows_update.dart';
 import 'launcher_links.dart';
+import 'launcher_markdown.dart';
 import 'launcher_widgets.dart';
 
 bool _showingUpdate = false;
@@ -201,14 +202,14 @@ class _UpdateDialogState extends State<UpdateDialog> {
                         Small(_slim ? '可以复用已有运行环境' : '使用完整包更新运行环境'),
                     ],
                     const SizedBox(height: 12),
-                    SelectableText(release.notes),
+                    LauncherMarkdown(data: release.notes),
                     if (Platform.isWindows)
                       const Small('校验通过后将退出鲸鲸，覆盖当前安装目录并重新启动。'),
                     if (release.details.isNotEmpty) ...[
                       LauncherButton(_expanded ? '收起详情' : '详细更新',
                           onPressed: () =>
                               setState(() => _expanded = !_expanded)),
-                      if (_expanded) SelectableText(release.details),
+                      if (_expanded) LauncherMarkdown(data: release.details),
                     ],
                   ],
                   if (_message.isNotEmpty) Small(_message),
