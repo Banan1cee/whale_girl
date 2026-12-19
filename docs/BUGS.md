@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 158 | 插件市场免责声明在深色模式下文字过暗，难以阅读 | Markdown 读取 Flutter 原生 Material 主题，无法继承 material_ui 启动器配色 | 文档页与插件图文介绍共用显式 Markdown 样式，标题、正文和链接使用启动器主题颜色 | 4.6.1 | `launcher_flutter/test/dialog_regressions_test.dart`（深色、浅色实际文字颜色及确认重试） |
 | 157 | 他人引用消息时，原文缺失、夹带 CDATA/XML，或多层引用被算到错误的人名下 | 验证 XML 后仍用正则取字段，无法正确处理 CDATA、带属性的引用节点与正文内的标签；多层引用跳过当前被引用者的回复，取成更早的原文 | 沿用 wechatauto 读库与正文解码，按已验证的 XML 节点读取字段；多层引用优先取本层回复，再限层回退；保留群发送者前缀处理、引用身份及后续资格检查 | 4.6.1 | `tests/test_receive_quote.py`、`tests/test_refactor_t14_upstream_guards.py`、`tests/bridge-quote-receive.test.js` |
 | 156 | 高 DPI、透明渲染层或新版微信下，拍一拍仍可能点偏、右键落空或认不出菜单 | 桥接另维护旧版截图判行、固定 `+56/+40` 坐标、独立菜单窗 OCR 和 `AttachThreadInput` 抢前台，绕过 `wechatauto 1.3.0.10` 的 DPI 头像定位、`WS_EX_TRANSPARENT` 安全点击与原生 UIA 菜单 | 删除桥接重复实现：只读探测复用 `_find_friend_avatar`，点击复用 `poke()`，前台复用 `force_send_foreground`；保留账号/会话复核、`send_lock` 上下限、失败退避和 `/api/pat/ack` 回执 | 4.6.1 | `tests/test_pat_send.py`、`tests/vendor-wechatauto.test.js`、`tests/test_window_activation.py` |
 | 155 | 部分微信 GIF 出现在图库却无法识别 | 结束符后附有账号尾标，校验失败导致未生成指纹 | 索引保留原文件指纹，确认识别时只提交图像部分，拒绝未知尾部 | 4.6.0 | `tests/sticker-http.test.js` |

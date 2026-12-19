@@ -1814,6 +1814,7 @@ class _PluginsPageState extends State<PluginsPage> {
               H1(_documentTitle!),
               const SizedBox(height: 12),
               MarkdownBody(
+                  styleSheet: pluginMarkdownStyle(context),
                   data: _documentText,
                   selectable: true,
                   imageBuilder: (uri, title, alt) => Small(alt ?? '图片'),
