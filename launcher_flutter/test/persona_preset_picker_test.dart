@@ -33,6 +33,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.check_rounded), findsOneWidget);
       expect(find.text(names.last), findsOneWidget);
+      final option = tester.element(find.text(names.last));
+      expect(DefaultTextStyle.of(option).style.fontFamily,
+          LauncherTheme.of(option).tokens.fontFamily);
       expect(tester.getTopRight(find.text('低攻击力')).dx,
           tester.getTopRight(find.text('高攻击力')).dx);
       await tester.tapAt(const Offset(5, 5));

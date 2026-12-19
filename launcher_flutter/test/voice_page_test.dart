@@ -1,3 +1,4 @@
+import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -93,7 +94,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(host.preview?['text'], '你好呀，我是鲸鲸。');
     final combo = find.byWidgetPredicate((widget) =>
-        widget is DropdownButton<String> && widget.value == 'standard');
+        widget is LauncherCombo && widget.value == 'standard');
     await tester.ensureVisible(combo);
     await tester.pumpAndSettle();
     await tester.tap(combo);
