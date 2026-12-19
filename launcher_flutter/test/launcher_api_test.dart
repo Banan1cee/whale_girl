@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart';
 import 'package:http/testing.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
+import 'package:whale_launcher/ui/pages/status_page.dart';
 
 void main() {
   test('WeChat status is derived from its own live, verified bridge', () {
@@ -23,8 +24,9 @@ void main() {
                 'accountOk': verified,
                 'uia': true,
                 'listener': true,
-                'lastSeenSec': 0
-              }
+                'lastSeenSec': 0,
+              },
+              'stats': {'received': 8, 'replied': 6, 'sent': 7, 'failed': 1},
             }
           ]
         });
@@ -32,9 +34,17 @@ void main() {
     expect(connected.wechatOnline, isTrue);
     expect(connected.bridgeUia, isTrue);
     expect(connected.bridgeLastSeenSeconds, 0);
+    expect(connected.gatewayStats,
+        {'received': 8, 'replied': 6, 'sent': 7, 'failed': 1});
     expect(read(false, true).wechatOnline, isFalse);
     expect(read(true, false).wechatOnline, isFalse);
     expect(LauncherRuntimeSnapshot.fromJson({}).bridgeLastSeenSeconds, -1);
+  });
+
+  test('recent activity formats the service timestamp field', () {
+    final local = DateTime(2026, 12, 19, 8, 7);
+    expect(formatRecentMessageTime(local.millisecondsSinceEpoch), '08:07');
+    expect(formatRecentMessageTime(0), '');
   });
 
   testWidgets('account scan may take 30 seconds, with a specific timeout',

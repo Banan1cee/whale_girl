@@ -113,12 +113,8 @@ void main() {
                 'aliases': ['鲸鲸', '小鲸'],
                 'master': {
                   'names': ['主人'],
-                  'wxids': ['wxid_owner'],
-                  'ownerContacts': {
-                    'entries': [
-                      {'name': '主人', 'wxid': 'wxid_owner', 'wechatId': ''}
-                    ]
-                  }
+                  'wxids': ['wxid_owner', 'wxid_extra'],
+                  'ownerContacts': {'entries': <dynamic>[]}
                 }
               },
               'chat': {'emojiChance': 0.25}
@@ -228,12 +224,13 @@ void main() {
     final patch = (master['body'] as Map<String, dynamic>)['patch']
         as Map<String, dynamic>;
     expect(patch['persona.master.names'], ['主人']);
-    expect(patch['persona.master.wxids'], ['wxid_owner']);
+    expect(patch['persona.master.wxids'], ['wxid_owner', 'wxid_extra']);
     expect(
       (patch['persona.master.ownerContacts']
           as Map<String, dynamic>)['entries'],
       [
-        {'name': '主人', 'wxid': 'wxid_owner', 'wechatId': ''}
+        {'name': '主人', 'wxid': 'wxid_owner', 'wechatId': ''},
+        {'name': '', 'wxid': 'wxid_extra', 'wechatId': ''},
       ],
     );
     expect(tester.takeException(), isNull);

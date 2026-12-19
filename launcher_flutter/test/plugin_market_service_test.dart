@@ -53,6 +53,26 @@ void main() {
     expect(await service.listInstalled(), isEmpty);
   });
 
+  test('an explicit empty permission selection grants no optional capability',
+      () async {
+    await service.install(service.validatePackage(_pluginZip()));
+    await service.enable(
+      'test-tool',
+      const PluginInstallPermissions(
+        approvedProviders: <String>[],
+        approvedCalls: <String>[],
+        approvedDataAccess: <String>[],
+      ),
+    );
+    final installed = (await service.listInstalled()).single;
+    final grant = jsonDecode(
+        await File('${installed.installDirectory}/grant.json')
+            .readAsString()) as Map<String, dynamic>;
+    expect(grant['approvedProviders'], isEmpty);
+    expect(grant['approvedCalls'], isEmpty);
+    expect(grant['approvedDataAccess'], isEmpty);
+  });
+
   test('lists residual plugin data directories without installed packages',
       () async {
     final pluginsRoot = '${directory.path}/data/plugins';

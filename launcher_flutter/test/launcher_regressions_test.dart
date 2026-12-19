@@ -10,6 +10,7 @@ import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/config/launcher_ui_config.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
+import 'package:whale_launcher/ui/widgets/launcher_markdown.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 import 'package:whale_launcher/ui/pages/diagnostics_page.dart';
 import 'package:whale_launcher/ui/pages/reminders_page.dart';
@@ -408,13 +409,17 @@ void main() {
     addTearDown(c.dispose);
     await tester.pumpWidget(themed(UpdateDialog(
         controller: c,
-        request:
-            Future.value(const LauncherUpdate('4.4.1', 1, '简短说明', '完整说明')))));
+        request: Future.value(const LauncherUpdate(
+            '4.4.1', 1, '- 简短说明\n- 支持 **Markdown**', '### 修复\n\n- 完整说明')))));
     await tester.pumpAndSettle();
     expect(find.text('简短说明'), findsOneWidget);
+    expect(find.byType(LauncherMarkdown), findsOneWidget);
+    expect(find.text('- 简短说明'), findsNothing);
+    expect(find.text('### 修复'), findsNothing);
     expect(find.text('完整说明'), findsNothing);
     await tester.tap(find.text('详细更新'));
     await tester.pumpAndSettle();
+    expect(find.text('修复'), findsOneWidget);
     expect(find.text('完整说明'), findsOneWidget);
     await tester.tap(find.text('收起详情'));
     await tester.pumpAndSettle();
@@ -499,6 +504,24 @@ void main() {
     expect(await tester.runAsync(() => AutoSaveForm.flushAll()), isTrue);
     expect(saves, 1);
     expect(key.currentState!.hasPendingChanges, isFalse);
+  });
+
+  testWidgets('disposing a form flushes the last edit before navigation',
+      (tester) async {
+    var saves = 0;
+    await tester.pumpWidget(themed(AutoSaveForm(
+      save: () async {
+        saves++;
+      },
+      child: Builder(
+          builder: (context) => LauncherButton('编辑', onPressed: () {
+                AutoSaveForm.of(context)?.changed();
+              })),
+    )));
+    await tester.tap(find.text('编辑'));
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(saves, 1);
   });
 
   testWidgets(

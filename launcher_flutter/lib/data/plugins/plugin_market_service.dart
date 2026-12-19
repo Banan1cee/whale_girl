@@ -477,16 +477,19 @@ class PluginInstallPermissions {
   const PluginInstallPermissions({
     this.fullAccessApproved = false,
     this.chatAccessApproved = false,
-    this.approvedProviders = const <String>[],
-    this.approvedCalls = const <String>[],
-    this.approvedDataAccess = const <String>[],
+    this.approvedProviders,
+    this.approvedCalls,
+    this.approvedDataAccess,
   });
 
   final bool fullAccessApproved;
   final bool chatAccessApproved;
-  final List<String> approvedProviders;
-  final List<String> approvedCalls;
-  final List<String> approvedDataAccess;
+
+  /// Null preserves the service's legacy default for non-UI callers; an empty
+  /// list is an explicit choice to grant none of that permission category.
+  final List<String>? approvedProviders;
+  final List<String>? approvedCalls;
+  final List<String>? approvedDataAccess;
 }
 
 class PersonaCatalogEntry {
@@ -1384,25 +1387,22 @@ class PluginMarketService {
       'fullAccess': manifest.requiresFullAccess,
       'nodeFullConfirmed': manifest.requiresFullAccess,
       'chatConfirmed': manifest.requiresChatAccess,
-      'approvedDataAccess': permissions.approvedDataAccess.isEmpty
-          ? manifest.dataAccess
-          : permissions.approvedDataAccess,
+      'approvedDataAccess':
+          permissions.approvedDataAccess ?? manifest.dataAccess,
       'epoch': _uuidLike(),
       'packageHash': item.bundle.packageSha256,
       'manifestHash': item.bundle.manifestSha256,
       'entryHash': item.bundle.entrySha256,
-      'approvedCalls': permissions.approvedCalls.isEmpty
-          ? manifest.calls
+      'approvedCalls': permissions.approvedCalls ??
+          manifest.calls
               .where(
                 (call) =>
                     call != 'message.sendCover@1' &&
                     call != 'message.sendImage@1',
               )
-              .toList(growable: false)
-          : permissions.approvedCalls,
-      'approvedProviders': permissions.approvedProviders.isEmpty
-          ? manifest.provides.keys.toList(growable: false)
-          : permissions.approvedProviders,
+              .toList(growable: false),
+      'approvedProviders': permissions.approvedProviders ??
+          manifest.provides.keys.toList(growable: false),
       'settings': settings,
     };
     await _atomicWrite(

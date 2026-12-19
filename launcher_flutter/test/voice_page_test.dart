@@ -103,11 +103,8 @@ void main() {
     expect(find.text('复刻音色 ID'), findsOneWidget);
     expect(find.text('S_custom_clone'), findsOneWidget);
 
-    final pageScrollable = find.byType(SingleChildScrollView).first;
-    await tester.drag(pageScrollable, const Offset(0, -1800));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('保存语音配置'));
-    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
 
     expect(host.saved?['Provider'], 'volcengine');
     expect(host.saved?['Model'], 'clone');
