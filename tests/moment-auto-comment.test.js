@@ -17,6 +17,9 @@ function fixture(t, { moments: overrides = {}, contacts = [], reply = COMMENT } 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moment-auto-comment-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+  // NOON is fixed at 12:00 China time; pin the configured zone so CI host locale
+  // (for example Windows runners in UTC) cannot move these cases outside the window.
+  config.env.timezone = 'Asia/Shanghai';
   Object.assign(config.moments, { autoComment: true, autoCommentTargets: 'wx_peer', autoCommentMinGapMinutes: 5 }, overrides);
   const calls = [];
   const prompts = [];

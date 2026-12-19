@@ -145,8 +145,11 @@ class _StickersPageState extends State<StickersPage> {
     _kernelReady = c.snapshot.nodeReady;
     if (becameReady) _kernelGeneration++;
     if (!nodeUp || !_kernelReady) {
-      if (_online) setState(() => _online = false);
-      else setState(() {});
+      if (_online) {
+        setState(() => _online = false);
+      } else {
+        setState(() {});
+      }
       return;
     }
     setState(() {});
