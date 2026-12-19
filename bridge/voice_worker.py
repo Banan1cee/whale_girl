@@ -29,8 +29,16 @@ class KEYBDINPUT(ctypes.Structure):
     ]
 
 
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG), ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
 class INPUT_UNION(ctypes.Union):
-    _fields_ = [("ki", KEYBDINPUT)]
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT)]
 
 
 class INPUT(ctypes.Structure):
@@ -56,6 +64,23 @@ def _key(vk: int, up: bool) -> None:
     event = INPUT(type=1, u=INPUT_UNION(ki=KEYBDINPUT(vk, 0, flags, 0, 0)))
     if user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)) != 1:
         raise RuntimeError("录音按键操作失败，请检查程序权限")
+
+
+def _activate_window(hwnd: int) -> None:
+    """Work around Windows foreground lock, then verify activation in caller."""
+    user32.ShowWindow(hwnd, 9)
+    user32.SetForegroundWindow(hwnd)
+    if int(user32.GetForegroundWindow()) == hwnd:
+        return
+    user32.keybd_event(0x12, 0, 0, 0)
+    user32.keybd_event(0x12, 0, 2, 0)
+    user32.SetForegroundWindow(hwnd)
+    try:
+        user32.SwitchToThisWindow(hwnd, True)
+    except Exception:
+        pass
+    if int(user32.GetForegroundWindow()) != hwnd:
+        raise RuntimeError("无法将微信窗口切到前台，请手动切换到目标聊天后重试")
 
 
 def _shortcut_pressed(keys: list[int]) -> bool:
@@ -174,8 +199,7 @@ def run(root: str, path_text: str) -> int:
         if voice_media.load_settings(root).get("Enabled") is not True:
             raise RuntimeError("自动语音已关闭")
         hwnd = int(job.get("Hwnd") or 0)
-        user32.ShowWindow(hwnd, 9)
-        user32.SetForegroundWindow(hwnd)
+        _activate_window(hwnd)
         time.sleep(0.2)
         chat = _capture(hwnd, settings["RecordingHotkey"])
         if chat != str(target.get("Chat") or ""):

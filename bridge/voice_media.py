@@ -692,26 +692,48 @@ def _media_player_play(
         player.real_time_playback = True
         player.set_uri_source(Uri(Path(file).resolve().as_uri()))
         ended = asyncio.Event()
+        failed = {"message": ""}
+        loop = asyncio.get_running_loop()
+        expected_seconds = validate_wave(file)
 
         def on_ended(_sender: Any, _args: Any) -> None:
-            ended.set()
+            loop.call_soon_threadsafe(ended.set)
 
         def on_failed(_sender: Any, args: Any) -> None:
-            raise RuntimeError("播放失败：" + str(args.error_message))
+            message = str(args.error_message)
+            def publish_failure() -> None:
+                failed["message"] = message
+                ended.set()
+            loop.call_soon_threadsafe(publish_failure)
 
         player.add_media_ended(on_ended)
         player.add_media_failed(on_failed)
         player.play()
-        deadline = time.monotonic() + validate_wave(file) + 20
-        while not ended.is_set() and player.current_state != MediaPlayerState.CLOSED:
-            if cancelled():
-                raise RuntimeError("语音发送已取消")
-            if time.monotonic() > deadline:
-                raise RuntimeError("音频设备播放超时")
-            check()
-            await asyncio.sleep(0.08)
-        player.pause()
-        player.close()
+        deadline = time.monotonic() + expected_seconds + 8
+        saw_playback = False
+        try:
+            while not ended.is_set() and player.current_state != MediaPlayerState.CLOSED:
+                if failed["message"]:
+                    raise RuntimeError("播放失败：" + failed["message"])
+                if cancelled():
+                    raise RuntimeError("语音发送已取消")
+                if time.monotonic() > deadline:
+                    raise RuntimeError("音频设备播放超时")
+                check()
+                session = player.playback_session
+                position = session.position.total_seconds()
+                if position > 0:
+                    saw_playback = True
+                # Some WinRT worker processes never deliver MediaEnded. WAV duration
+                # plus playback position is an independent completion signal.
+                if saw_playback and position >= expected_seconds - 0.08:
+                    break
+                await asyncio.sleep(0.08)
+            if failed["message"]:
+                raise RuntimeError("播放失败：" + failed["message"])
+        finally:
+            player.pause()
+            player.close()
 
     asyncio.run(play())
 

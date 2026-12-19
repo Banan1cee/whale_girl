@@ -1,4 +1,5 @@
 import hashlib
+import ctypes
 import importlib.util
 import json
 import os
@@ -27,6 +28,40 @@ HOST_SPEC.loader.exec_module(host)
 
 
 class VoiceMediaTest(unittest.TestCase):
+    def test_win64_input_union_matches_windows_input_size(self):
+        if ctypes.sizeof(ctypes.c_void_p) == 8:
+            self.assertEqual(ctypes.sizeof(worker.INPUT), 40)
+        self.assertIn("mi", worker.INPUT_UNION._fields_[0])
+
+    def test_playback_position_finishes_when_media_ended_is_missing(self):
+        from datetime import timedelta
+        class Player:
+            def __init__(self):
+                self.playback_session = SimpleNamespace(position=timedelta(0))
+                self.current_state = "playing"
+                self.closed = False
+            def add_media_ended(self, callback): self.ended = callback
+            def add_media_failed(self, callback): self.failed = callback
+            def set_uri_source(self, uri): pass
+            def play(self): self.playback_session.position = timedelta(seconds=1.0)
+            def pause(self): pass
+            def close(self): self.closed = True
+        player = Player()
+        devices = SimpleNamespace(create_from_id_async=mock.AsyncMock(return_value=SimpleNamespace()))
+        playback = SimpleNamespace(MediaPlayer=lambda: player, MediaPlayerState=SimpleNamespace(CLOSED="closed"))
+        with tempfile.TemporaryDirectory() as root:
+            audio = Path(root) / "short.wav"
+            with wave.open(str(audio), "wb") as output:
+                output.setnchannels(1); output.setsampwidth(2); output.setframerate(16000)
+                output.writeframes(b"\0\0" * 16000)
+            with mock.patch.dict(sys.modules, {
+                "winrt.windows.devices.enumeration": SimpleNamespace(DeviceInformation=devices),
+                "winrt.windows.foundation": SimpleNamespace(Uri=lambda value: value),
+                "winrt.windows.media.playback": playback,
+            }), mock.patch.object(media, "validate_wave", return_value=1.0):
+                media._media_player_play(str(audio), "device", lambda: None, lambda: False)
+        self.assertTrue(player.closed)
+
     def test_synthesis_timeout_matches_worker(self):
         with tempfile.TemporaryDirectory() as root:
             for seconds in (5, 85, 90):
