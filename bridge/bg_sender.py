@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""微信 4.x 零焦点发送通道。
+"""微信 4.x 后台文字发送通道。
 
 按 `docs/微信消息后台发送.md` 实现，三条腿全部走窗口消息：
 
@@ -8,16 +8,13 @@
     读    UIA FindAll(Descendants)，认 AutomationId=chat_input_field / Name=发送
     写    优先 UIA ValuePattern.SetValue()；失败才回退 WM_CHAR 逐字投递
 
-全程不调用 `SetForegroundWindow` / `SetWindowPos` / `SetFocus` / `SendInput` /
-`keybd_event`，所以是**结构上不碰前台**，不是「碰完再还原」。
-唯一会动的全局状态是 `SPI_SETSCREENREADER`，进程退出时还原（见 `shutdown()`）。
+微信可能自行激活窗口，尤其不能在最小化时直接点击搜索结果。
 
 相对文档的三处补充（都是本机实测逼出来的）：
 
 1. **物化兜底**：微信 4.2 上单独设 SPI 只长到 2 个节点，必须再走
    `wechatauto.accessibility.wake()` 的 gate RVA 热激活。这里自动降级。
-2. **`open_chat()`**：文档假设「已切到目标会话」，桥接要自己切，所以多点一次
-   会话列表行（只点列表，不碰搜索框）。
+2. **`open_chat()`**：先按会话行定位，再尝试后台搜索并交叉核对标题与输入框。
 3. **权限**：`PostMessage` 受 UIPI 约束。微信提权、桥接不提权时全部静默失败，
    这里把 `ERROR_ACCESS_DENIED` 翻译成 `uipi_denied`，让调用方能给出人话提示。
 
@@ -26,6 +23,7 @@
 """
 
 import ctypes
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -1289,16 +1287,118 @@ def _ensure_chat_page(sender, info, log=None, timeout=2.5, force=False):
     return info
 
 
+@contextmanager
+def _restore_minimized(hwnd):
+    minimized = user32.IsIconic(hwnd)
+    before = user32.GetForegroundWindow()
+    try:
+        yield
+    finally:
+        # 用户已经接管窗口时，不能把正在操作的微信收走。
+        if (minimized and before and before != hwnd and user32.GetForegroundWindow() == before
+                and user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd)):
+            user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+
+
+def _search_hit(nodes, query):
+    hits = []
+    functions = False
+    for node in nodes:
+        cls, name = node.ClassName, node.Name
+        if cls == "mmui::XTableCell":
+            if functions and name == query == "文件传输助手":
+                hits.append(node)
+            functions = name == "功能"
+        elif cls == "mmui::SearchContentCellView" and name == query:
+            hits.append(node)
+    return hits[0] if len(hits) == 1 and not hits[0].IsOffscreen else None
+
+
+def _search_chat(sender, info, query, operation, timeout):
+    # 最小化时点浮层会把微信带到前台；只在已恢复的后台主窗口操作。
+    hwnd = sender.hwnd
+    if (not info.get("nodes") or info.get("value") != "" or not query or not query.isprintable()
+            or user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd)
+            or (_running_wechat_version(hwnd) or ()) < (4, 2)):
+        return False
+    import win32gui
+    import win32process
+    pid = info["ctrl"].ProcessId
+    before = user32.GetForegroundWindow()
+
+    def ready():
+        return (before and before != hwnd and user32.GetForegroundWindow() == before
+                and not user32.IsIconic(hwnd) and user32.IsWindowVisible(hwnd)
+                and win32process.GetWindowThreadProcessId(hwnd)[1] == pid
+                and operation.can_continue())
+
+    def popup():
+        windows = []
+        def collect(h, _):
+            if (win32gui.IsWindowVisible(h) and win32gui.GetClassName(h).endswith("QWindowToolSaveBits")
+                    and win32process.GetWindowThreadProcessId(h)[1] == pid):
+                root = _uia().ControlFromHandle(h)
+                if root.ClassName == "mmui::SearchContentPopover":
+                    windows.append((h, root))
+            return True
+        win32gui.EnumWindows(collect, None)
+        return windows[0] if len(windows) == 1 else (None, None)
+
+    def click(driver, control):
+        r = control.BoundingRectangle
+        driver.click_screen((r.left+r.right)//2, (r.top+r.bottom)//2)
+
+    boxes = [c for c in info["nodes"] if c.ClassName == "mmui::XValidatorTextEdit"
+             and c.Name == "搜索" and not c.IsOffscreen]
+    if len(boxes) != 1 or not ready() or popup()[0]:
+        return False
+    box = boxes[0]
+    value = box.GetValuePattern()
+    if value.Value != "" or box.HasKeyboardFocus:
+        return False
+    sender._post(WM_SETFOCUS, 0, 0)
+    try:
+        time.sleep(TIMING["focusGap"])
+        if not ready():
+            return False
+        click(sender, box)
+        time.sleep(0.35)
+        h, root = popup()
+        if not h or not box.HasKeyboardFocus or value.Value != "" or not ready():
+            return False
+        if value.Value != "" or not box.HasKeyboardFocus:
+            return False
+        for unit in encode_utf16(query):
+            sender._post(WM_CHAR, unit, 1)
+        deadline = time.monotonic() + timeout
+        time.sleep(0.6)
+        while time.monotonic() < deadline and ready():
+            if value.Value != query or not box.HasKeyboardFocus or popup()[0] != h:
+                return False
+            hit = _search_hit(_descendants(root), query)
+            if hit and ready() and popup()[0] == h and value.Value == query:
+                click(WeChatSender(h), hit)
+                time.sleep(0.35)
+                return True
+            time.sleep(0.15)
+        return False
+    finally:
+        if user32.GetForegroundWindow() == before:
+            try:
+                if box.HasKeyboardFocus and value.Value in ("", query) and popup()[0]:
+                    sender._post(0x100, 27, 1)
+                    sender._post(0x101, 27, 0xC0000001)
+            finally:
+                sender.end_input()
+
+
 def open_chat(sender, aliases, timeout=6.0, log=None):
     """在会话列表里点开目标会话。返回是否已切过去。
 
-    只点列表行、不碰搜索框：4.1.15+ 搜索入口是收起的，展开要额外点一次；
-    而机器人回消息时，那个会话本来就在列表最上面。
+    优先会话行；列表缺失时尝试微信 4.2 的后台搜索浮层。
 
     只接受精确行名。已绑定群 ID 时允许完整成员名顺序不同，按共享的身份核对判断。
 
-    会话列表只有最近 9~12 个会话，更早的找不到 —— 这时返回 False，
-    调用方退回前台通道（那边会自己搜索）。
     """
     log = log or _noop
     if isinstance(aliases, str):
@@ -1325,15 +1425,24 @@ def open_chat(sender, aliases, timeout=6.0, log=None):
                                  force=bool(info.get("edit") is not None))
 
     candidates = [(name, control) for name, control in info["rows"] if matches(name)]
-    if bound_group and len(candidates) > 1:
+    if len(candidates) > 1:
         # 界面发现两个同名候选后，换前台搜索也不能证实是哪一个群。
         operation.record('identity_mismatch', 'ambiguous_group_rows')
-        log("后台通道：有多个同名群聊候选，无法确认目标")
+        log("后台通道：有多个同名会话候选，无法确认目标")
         return False
     if matches(info["chat"]):
         return True
     if not candidates:
-        log("后台通道：会话列表里没有目标 %r 的精确行，交给前台通道搜索" % ([safe_name(x) for x in aliases],))
+        if not _search_chat(sender, info, aliases[0], operation, timeout):
+            return False
+        for _ in range(10):
+            current = read_ui(sender.hwnd)
+            titles = [norm_chat_name(c.Name) for c in current["nodes"]
+                      if (c.AutomationId or "").endswith("current_chat_name_label")]
+            if (current["chat"] and titles == [current["chat"]] and matches(current["chat"])
+                    and operation.can_continue() and not user32.IsIconic(sender.hwnd)):
+                return True
+            time.sleep(0.1)
         return False
     nm, ctrl = candidates[0]
     try:
@@ -1486,8 +1595,10 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
     draft_dirty = False                        # 打过字的失败返回要声明残留（M2）
     # M3：整段写序列（物化 → open_chat → WM_CHAR → 点发送）进互斥：
     # 同进程模块锁防并发 worker，跨进程命名互斥防 --bg-send CLI 与常驻桥接交错。
-    with _WriteGuard():
+    with _WriteGuard(), _restore_minimized(hwnd):
         try:
+            if not user32.IsWindowVisible(hwnd):
+                return False, "tree_not_ready"
             info = _ensure_tree(hwnd, log=log, unhide=unhide, want_edit=bool(chat))
             if user32.IsIconic(hwnd):
                 return False, "minimized"
