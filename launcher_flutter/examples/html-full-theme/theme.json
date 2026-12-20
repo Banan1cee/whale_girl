@@ -1,0 +1,27 @@
+{
+  "schema": 2,
+  "id": "html-full-example",
+  "name": "HTML 完整主题示例",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "colors": {
+    "accent": "#75E0C1",
+    "background": "#081410",
+    "surface": "#10231D",
+    "text": "#EFFBF6",
+    "muted": "#9AB7AA",
+    "border": "#26483A",
+    "field": "#0B1B15"
+  },
+  "ui": {
+    "layout": "full",
+    "engine": "html",
+    "entry": "ui/index.html",
+    "script": "ui/app.js",
+    "fallback": "native",
+    "assets": [
+      "ui/style.css",
+      "ui/whale.svg"
+    ]
+  }
+}

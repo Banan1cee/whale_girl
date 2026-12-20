@@ -1,0 +1,14 @@
+{
+  "format": "whale-plugin/1",
+  "kind": "theme",
+  "id": "html-full-example",
+  "name": "HTML 完整主题示例",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "minAppVersion": "4.9.0",
+  "description": "展示 HTML、CSS、JavaScript 完整界面主题及原生页面导航。",
+  "entry": "theme.json",
+  "runtime": "theme-runtime",
+  "provides": {},
+  "calls": []
+}

@@ -1,32 +1,48 @@
 # 统一主题包协议
 
-Flutter 启动器的主题是 `whale-plugin/1` 中独立的 `kind: "theme"` 类型，不属于数字等级。旧 `level: 0` 和 `level: 1 + theme-runtime` 清单不再接受；无需为旧客户端提供兼容层。插件市场当前没有已发布的 0 级主题包，因此无现存包需要迁移。
+鲸鲸 Flutter 启动器使用 `whale-plugin/1` 清单分发主题。主题清单声明 `kind: "theme"`、`runtime: "theme-runtime"` 和 `entry: "theme.json"`，不写数字 `level`。ZIP 只能包含 `plugin.json`、`theme.json` 与主题入口声明的资源；未声明文件、路径越界、符号链接及缺失文件都会被拒绝。
 
-## 清单与包
+## Schema 1：现有主题
 
-主题清单使用 `entry: "theme.json"`、`runtime: "theme-runtime"`，不得写 `level`、`provides`、`calls` 非空、`settingsSchema` 或 `dataAccess`。ZIP 根目录含 `plugin.json`、`theme.json` 及其声明的 `background/`、`ui/` 资源。未声明、路径越界、符号链接或额外根文件均拒绝。
-
-主题入口支持颜色 token、字体、间距、圆角、对话框、静态/动态壁纸，以及覆盖页面内容的 UI surfaces。页面名为 `status`、`persona`、`stickers`、`voice`、`moments`、`reminders`、`bridge`、`diagnostics`、`plugins`、`settings`；`pages: ["*"]` 可覆盖全部页面。shell 导航和确认控件仍由宿主掌管，不允许主题移除安全门。
+Schema 1 保持颜色、字体、布局 token、壁纸和页面 surface 的既有格式。surface 可替换一个或多个原生页面，未覆盖的页面继续由 Flutter 绘制。HTML 页面入口可加载同一包内的 CSS、脚本和图片，且获得主题 SDK 的只读状态与原生页面导航接口。
 
 ```json
 {
-  "schema": 1, "id": "my-theme", "name": "我的主题",
-  "background": {"html": "background/wallpaper.html", "script": "background/wallpaper.js"},
-  "ui": {"surfaces": [{"pages": ["*"], "engine": "html", "entry": "ui/page.html", "mode": "replace"}]}
+  "schema": 1,
+  "id": "my-theme",
+  "name": "我的主题",
+  "ui": {
+    "surfaces": [
+      { "pages": ["status"], "engine": "html", "entry": "ui/status.html", "mode": "replace" }
+    ]
+  }
 }
 ```
 
-`background` 可用 `image` 或 `html` 二选一，也可为动态 HTML 壁纸指定 `script`。HTML/JS 在隔离 WebView 中运行：宿主注入 CSP（禁用网络连接、远程内容、表单、iframe 和对象），外部导航被阻断，`file://` 页面跨文件读取关闭，文件请求仅限主题安装目录；壁纸不注入宿主通信通道，HTML 页面仅提供固定的只读状态与原生导航 SDK，接口范围见 `theme-sdk.md`。动态壁纸应使用包内动画/脚本，不支持联网取数。HTML/JS 是可执行内容，市场只做静态解析，绝不执行候选代码；安装和启用前须由用户明确确认。
+## Schema 2：完整 HTML 界面
 
-## 资源限制
+完整主题用一个 HTML 文档绘制启动器内容区。Flutter 仍提供系统窗口顶栏与独立的“打开原生界面”恢复入口，主题可通过 SDK 请求切换到原生业务页。原生页提供“返回主题界面”入口。此版本不允许混合声明 schema 1 surfaces，且要求显式声明 HTML 引擎与原生回退。
 
-- `theme.json` ≤64 KiB；单个 UI 资源 ≤2 MiB，Widget JSON ≤512 KiB。
-- 壁纸图片 ≤5 MiB；单资源 ≤2 MiB（壁纸图片例外）；ZIP ≤16 MiB，最多 62 个资源。
-- 壁纸图片接受 PNG/JPEG/WebP/GIF；HTML、JS、CSS 必须 UTF-8。
-- 所有资源路径为相对路径，禁止 `..`、绝对路径、反斜线、链接及未声明文件。
+```json
+{
+  "schema": 2,
+  "id": "my-full-theme",
+  "name": "我的完整主题",
+  "ui": {
+    "layout": "full",
+    "engine": "html",
+    "entry": "ui/index.html",
+    "script": "ui/app.js",
+    "fallback": "native",
+    "assets": ["ui/style.css", "ui/logo.svg"]
+  }
+}
+```
 
-## 页面引擎
+`entry` 必须是 HTML 文件；可选的 `script` 必须是 JS 文件。`assets` 是最多 50 个额外资源的显式清单，支持 CSS、JS、常见图片和字体文件。所有资源单项不超过 2 MiB，ZIP 不超过 16 MiB 且最多 62 个条目。CSS、JS、SVG 以 UTF-8 校验。资源路径相对主题安装目录，禁止绝对路径、反斜线、`..`、重复声明、链接和未声明文件。WebView CSP 与包目录限制仍然生效；HTML/JS 由主题作者提供，用户应用前需确认信任该主题。
 
-`widget` 使用声明式安全 Flutter Widget；`dart` 由受限 Flutter evaluator 编译；`html` 使用 WebView。`replace` 替换页面主体，`overlay` 在主体上叠加；顶栏、侧栏、导航、底栏和危险操作确认由宿主控制，但主题 token 与全局壁纸作用于整套启动器。
+SDK 接口、事件和状态字段见 [主题 SDK](theme-sdk.md)。HTML 完整布局仍由 Flutter 宿主保留系统窗口操作和原生恢复控件；当前完整布局协议还未实现计划书中的主题权限申请、主题存储、配置写操作、预加载原子切换及异常自动回滚。
 
-验证：`test/launcher_theme_html_test.dart`、`test/launcher_theme_package_test.dart`、`test/launcher_theme_surface_test.dart`、`test/plugin_market_service_test.dart`。
+## 验证范围
+
+Flutter 单元/组件测试覆盖协议校验、主题包安装与重启读取、壳层恢复入口及 JS SDK 契约。当前 Windows 源码验证不能替代 Linux/macOS 原生 WebView、输入法与安装包实测；完整跨平台发布验收仍待完成。

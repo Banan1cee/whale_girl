@@ -10,6 +10,7 @@ import 'package:whale_launcher/app/launcher_theme.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/config/launcher_ui_config.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
+import 'package:whale_launcher/data/theme/launcher_executable_theme.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/shell/launcher_shell.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
@@ -94,6 +95,57 @@ LauncherAppController _controller(Directory directory) {
 }
 
 void main() {
+  testWidgets(
+      'full HTML theme keeps recovery outside the document and can return',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final directory =
+        Directory.systemTemp.createTempSync('full-theme-recovery-');
+    final controller = _controller(directory);
+    addTearDown(() {
+      controller.dispose();
+      directory.deleteSync(recursive: true);
+    });
+    final package = LauncherThemePackage.parse(
+        utf8.encode(jsonEncode({
+          'schema': 2,
+          'id': 'full-theme-test',
+          'name': 'Full Theme Test',
+          'ui': {
+            'layout': 'full',
+            'engine': 'html',
+            'entry': 'ui/missing.html',
+            'fallback': 'native'
+          },
+        })),
+        allowExecutable: true);
+    controller.activeTheme = package;
+    controller.activeExecutableTheme = LauncherExecutableTheme.parse(
+        package: package,
+        installDirectory: directory.path,
+        archiveFiles: {'ui/missing.html'});
+    controller.snapshot =
+        const LauncherRuntimeSnapshot(nodeUp: true, kernelPid: 4242);
+    await tester.pumpWidget(_shell(controller, const LauncherChromeTokens()));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('full-theme-native-recovery')),
+        findsOneWidget);
+    expect(find.textContaining('主题界面加载失败'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('full-theme-native-recovery')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('full-theme-return')), findsOneWidget);
+    expect(controller.page, LauncherPage.settings);
+    expect(controller.snapshot.kernelPid, 4242);
+    await tester.tap(find.byKey(const ValueKey('full-theme-return')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('full-theme-native-recovery')),
+        findsOneWidget);
+    expect(controller.snapshot.kernelPid, 4242);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('theme navigation renders custom labels, icons and groups',
       (tester) async {
     tester.view.physicalSize = const Size(1440, 900);

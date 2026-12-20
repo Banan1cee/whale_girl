@@ -86,7 +86,7 @@ class LauncherThemePackage {
   final Map<String, dynamic> runtime;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'schema': schemaVersion,
+        'schema': schema,
         'id': id,
         'name': name,
         if (author.isNotEmpty) 'author': author,
@@ -163,8 +163,8 @@ class LauncherThemePackage {
       '主题包',
     );
     final schema = _integer(decoded['schema'], 'schema');
-    if (schema != schemaVersion) {
-      throw const LauncherThemeException('主题包 schema 必须是 1。');
+    if (schema != 1 && schema != 2) {
+      throw const LauncherThemeException('主题包 schema 必须是 1 或 2。');
     }
     final id = _string(decoded['id'], 'id').trim();
     if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(id)) {

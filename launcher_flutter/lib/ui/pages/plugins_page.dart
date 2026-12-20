@@ -861,6 +861,7 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _togglePlugins() async {
     if (_busyId != null || !_featuresLoaded) return;
     final target = !_pluginsEnabled;
+    if (!target && !await AutoSaveForm.flushAll()) return;
     setState(() => _busyId = 'feature-switch');
     try {
       final result = await c.api
@@ -1384,16 +1385,16 @@ class _PluginsPageState extends State<PluginsPage> {
         final approved = await showAppDialog(
           context,
           title: '应用可执行主题',
-          body: '这个 1 级主题会在启动器页面中运行包内 Dart/Flutter Widget、'
-              'HTML 与脚本，并加载包内背景图片。\n\n'
-              '运行环境不会自动获得宿主文件、网络或方法通道权限；'
-              '但主题内容仍由插件作者提供，请只应用你信任的包。',
+          body: '这个主题会在启动器内显示包中的 Widget 或 HTML 界面，并加载主题资源。'
+              '\n\nHTML 主题只可通过受限接口读取应用与运行状态、请求打开原生页面。'
+              '主题内容由作者提供，请只应用你信任的主题。',
           confirm: '允许并应用',
           cancel: '取消',
           danger: true,
         );
         if (!approved || !mounted) return;
       }
+      if (!await AutoSaveForm.flushAll() || !mounted) return;
       await market.enable(item.id);
       await c.applyThemePackage(
         item.id,
@@ -1420,6 +1421,11 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _disablePlugin(InstalledPlugin item) async {
+    if (item.manifest.isTheme &&
+        c.activeThemePluginId == item.id &&
+        !await AutoSaveForm.flushAll()) {
+      return;
+    }
     setState(() => _busyId = item.id);
     try {
       await market.disable(item.id);
@@ -1446,6 +1452,11 @@ class _PluginsPageState extends State<PluginsPage> {
       danger: true,
     );
     if (!confirmed) return;
+    if (item.manifest.isTheme &&
+        c.activeThemePluginId == item.id &&
+        !await AutoSaveForm.flushAll()) {
+      return;
+    }
     setState(() => _busyId = item.id);
     try {
       if (item.manifest.isTheme && c.activeThemePluginId == item.id) {

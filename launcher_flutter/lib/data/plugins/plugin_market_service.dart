@@ -1044,75 +1044,100 @@ class PluginMarketService {
     final entryBytes = Uint8List.fromList(entryFile.content);
     final bundleFiles = <String, Uint8List>{};
     if (manifest.isTheme) {
-      final theme = LauncherThemePackage.parse(
-        entryBytes,
-        allowExecutable: manifest.isExecutableTheme,
-      );
-      if (theme.id != manifest.id) {
-        throw const PluginMarketException(
-          'theme.json 的 id 必须与插件清单 id 一致。',
+      try {
+        final theme = LauncherThemePackage.parse(
+          entryBytes,
+          allowExecutable: manifest.isExecutableTheme,
         );
-      }
-      final expectedFiles = <String>{'plugin.json', manifest.entry};
-      if (manifest.isExecutableTheme) {
-        final executable = LauncherExecutableTheme.parse(
-          package: theme,
-          installDirectory: '',
-          archiveFiles: files.keys.toSet(),
-        );
-        for (final surface in executable.surfaces) {
-          expectedFiles.add(surface.entry);
-          if (surface.script.isNotEmpty) expectedFiles.add(surface.script);
-          final limit = surface.engine == LauncherThemeSurfaceEngine.widget
-              ? LauncherExecutableTheme.maxWidgetBytes
-              : LauncherExecutableTheme.maxSurfaceBytes;
-          final asset = files[surface.entry]!;
-          if (asset.size <= 0 || asset.size > limit) {
-            throw PluginMarketException('主题界面资源大小无效：${surface.entry}');
+        if (theme.id != manifest.id) {
+          throw const PluginMarketException(
+            'theme.json 的 id 必须与插件清单 id 一致。',
+          );
+        }
+        final expectedFiles = <String>{'plugin.json', manifest.entry};
+        if (manifest.isExecutableTheme) {
+          final executable = LauncherExecutableTheme.parse(
+            package: theme,
+            installDirectory: '',
+            archiveFiles: files.keys.toSet(),
+          );
+          for (final surface in executable.surfaces) {
+            expectedFiles.add(surface.entry);
+            if (surface.script.isNotEmpty) expectedFiles.add(surface.script);
+            final limit = surface.engine == LauncherThemeSurfaceEngine.widget
+                ? LauncherExecutableTheme.maxWidgetBytes
+                : LauncherExecutableTheme.maxSurfaceBytes;
+            final asset = files[surface.entry]!;
+            if (asset.size <= 0 || asset.size > limit) {
+              throw PluginMarketException('主题界面资源大小无效：${surface.entry}');
+            }
+            if (surface.script.isNotEmpty) {
+              final script = files[surface.script]!;
+              if (script.size <= 0 ||
+                  script.size > LauncherExecutableTheme.maxSurfaceBytes) {
+                throw PluginMarketException('主题脚本大小无效：${surface.script}');
+              }
+            }
           }
-          if (surface.script.isNotEmpty) {
-            final script = files[surface.script]!;
+          for (final resource in executable.assets) {
+            expectedFiles.add(resource);
+            final file = files[resource]!;
+            if (file.size <= 0 ||
+                file.size > LauncherExecutableTheme.maxSurfaceBytes) {
+              throw PluginMarketException('主题附加资源大小无效：$resource');
+            }
+            if (RegExp(r'\.(?:css|js|svg)$', caseSensitive: false)
+                .hasMatch(resource)) {
+              try {
+                utf8.decode(file.content);
+              } on FormatException {
+                throw PluginMarketException('主题文本资源必须为 UTF-8：$resource');
+              }
+            }
+          }
+          if (theme.backgroundImage.isNotEmpty) {
+            expectedFiles.add(theme.backgroundImage);
+            final background = files[theme.backgroundImage]!;
+            if (background.size <= 0 ||
+                background.size > LauncherExecutableTheme.maxBackgroundBytes) {
+              throw PluginMarketException('主题背景图大小无效：${theme.backgroundImage}');
+            }
+          }
+          if (theme.backgroundHtml.isNotEmpty) {
+            expectedFiles.add(theme.backgroundHtml);
+            final wallpaper = files[theme.backgroundHtml]!;
+            if (wallpaper.size <= 0 ||
+                wallpaper.size > LauncherExecutableTheme.maxSurfaceBytes) {
+              throw PluginMarketException(
+                  'HTML 壁纸大小无效：${theme.backgroundHtml}');
+            }
+          }
+          if (theme.backgroundScript.isNotEmpty) {
+            expectedFiles.add(theme.backgroundScript);
+            final script = files[theme.backgroundScript]!;
             if (script.size <= 0 ||
                 script.size > LauncherExecutableTheme.maxSurfaceBytes) {
-              throw PluginMarketException('主题脚本大小无效：${surface.script}');
+              throw PluginMarketException('壁纸脚本大小无效：${theme.backgroundScript}');
             }
           }
         }
-        if (theme.backgroundImage.isNotEmpty) {
-          expectedFiles.add(theme.backgroundImage);
-          final background = files[theme.backgroundImage]!;
-          if (background.size <= 0 ||
-              background.size > LauncherExecutableTheme.maxBackgroundBytes) {
-            throw PluginMarketException('主题背景图大小无效：${theme.backgroundImage}');
+        if (files.keys.toSet().length != expectedFiles.length ||
+            !files.keys.toSet().containsAll(expectedFiles)) {
+          throw const PluginMarketException(
+            '主题 ZIP 含未声明文件或缺少已声明资源。',
+          );
+        }
+        for (final name in expectedFiles) {
+          if (name != 'plugin.json' && name != manifest.entry) {
+            bundleFiles[name] = Uint8List.fromList(files[name]!.content);
           }
         }
-        if (theme.backgroundHtml.isNotEmpty) {
-          expectedFiles.add(theme.backgroundHtml);
-          final wallpaper = files[theme.backgroundHtml]!;
-          if (wallpaper.size <= 0 ||
-              wallpaper.size > LauncherExecutableTheme.maxSurfaceBytes) {
-            throw PluginMarketException('HTML 壁纸大小无效：${theme.backgroundHtml}');
-          }
-        }
-        if (theme.backgroundScript.isNotEmpty) {
-          expectedFiles.add(theme.backgroundScript);
-          final script = files[theme.backgroundScript]!;
-          if (script.size <= 0 ||
-              script.size > LauncherExecutableTheme.maxSurfaceBytes) {
-            throw PluginMarketException('壁纸脚本大小无效：${theme.backgroundScript}');
-          }
-        }
-      }
-      if (files.keys.toSet().length != expectedFiles.length ||
-          !files.keys.toSet().containsAll(expectedFiles)) {
-        throw const PluginMarketException(
-          '主题 ZIP 含未声明文件或缺少已声明资源。',
-        );
-      }
-      for (final name in expectedFiles) {
-        if (name != 'plugin.json' && name != manifest.entry) {
-          bundleFiles[name] = Uint8List.fromList(files[name]!.content);
-        }
+      } on PluginMarketException {
+        rethrow;
+      } on LauncherThemeException catch (error) {
+        throw PluginMarketException('主题包格式无效：${error.message}');
+      } on FormatException catch (error) {
+        throw PluginMarketException('主题包格式无效：$error');
       }
     } else if (files.length != 2 ||
         !files.keys.toSet().containsAll(<String>[

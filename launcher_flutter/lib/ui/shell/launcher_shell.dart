@@ -93,6 +93,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   LauncherAppController get controller => widget.controller;
   final Map<LauncherPage, Widget> _pages = {};
   final Set<LauncherPage> _nativePages = {};
+  bool _fullThemeBypassed = false;
   String _themePageKey = '';
 
   @override
@@ -105,9 +106,50 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       _themePageKey = nextThemePageKey;
       _pages.clear();
       _nativePages.clear();
+      _fullThemeBypassed = false;
     }
     _pages.putIfAbsent(controller.page, () => _pageFor(controller.page));
     final colors = LauncherTheme.of(context).colors;
+    final executable = controller.activeExecutableTheme;
+    final full = executable?.fullSurface;
+    if (executable != null && full != null && !_fullThemeBypassed) {
+      final bridge = ThemeBridge(
+        controller,
+        isActive: () =>
+            mounted &&
+            !_fullThemeBypassed &&
+            identical(controller.activeExecutableTheme, executable),
+        openNative: (target) {
+          setState(() => _fullThemeBypassed = true);
+          controller.selectPage(target);
+        },
+      );
+      return Scaffold(
+          backgroundColor: colors.bg,
+          body: Column(children: <Widget>[
+            _TopBar(controller: controller),
+            Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  key: const ValueKey('full-theme-native-recovery'),
+                  onPressed: () {
+                    setState(() => _fullThemeBypassed = true);
+                    controller.selectPage(LauncherPage.settings);
+                  },
+                  child: const Text('打开原生界面'),
+                )),
+            Expanded(
+                child: LauncherThemeSurfaceHost(
+              key: ValueKey('full-theme:$_themePageKey'),
+              theme: executable,
+              surface: full,
+              page: controller.page.name,
+              stateChanges: controller,
+              onThemeRequest: bridge.call,
+              onNavigate: (_) {},
+            )),
+          ]));
+    }
     return Scaffold(
       backgroundColor: colors.bg,
       body: Stack(
@@ -120,6 +162,22 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
           Column(
             children: <Widget>[
               _TopBar(controller: controller),
+              if (full != null && _fullThemeBypassed)
+                Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      key: const ValueKey('full-theme-return'),
+                      onPressed: () async {
+                        final saved = await AutoSaveForm.flushAll();
+                        if (saved &&
+                            mounted &&
+                            identical(
+                                controller.activeExecutableTheme, executable)) {
+                          setState(() => _fullThemeBypassed = false);
+                        }
+                      },
+                      child: const Text('返回主题界面'),
+                    )),
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
@@ -196,9 +254,13 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     };
     final executable = controller.activeExecutableTheme;
     final surface = executable?.surfaceFor(page.name);
-    if (executable == null || surface == null || _nativePages.contains(page)) return builtIn;
-    final bridge = ThemeBridge(controller,
-      isActive: () => mounted && identical(controller.activeExecutableTheme, executable),
+    if (executable == null || surface == null || _nativePages.contains(page)) {
+      return builtIn;
+    }
+    final bridge = ThemeBridge(
+      controller,
+      isActive: () =>
+          mounted && identical(controller.activeExecutableTheme, executable),
       openNative: (target) {
         setState(() {
           _nativePages.add(target);
