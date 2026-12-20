@@ -24,6 +24,7 @@ test('systemd service is single-process, private, and restart bounded', () => {
   assert.match(unit, /ExecStart=.*bridge_linux\.supervisor/);
   assert.match(unit, /NoNewPrivileges=yes/);
   assert.match(unit, /PrivateTmp=yes/);
+  assert.match(read('linux/systemd/whale-girl-user.service.in'), /PrivateTmp=no/);
   assert.match(unit, /StartLimitBurst=3/);
   assert.match(unit, /UMask=0077/);
 });
