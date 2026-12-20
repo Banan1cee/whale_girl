@@ -282,3 +282,12 @@ section.highlights .highlights-list .story-caption {
   .supporters ol { grid-template-columns: 1fr; }
   .supporters li + li { border-top: 1px solid var(--line); }
 }
+
+.android-entry {
+  display: inline-flex; align-items: center; gap: 8px; margin-top: 6px;
+  min-height: 44px; font-size: 15px; font-weight: 600; color: var(--text);
+}
+.android-entry svg { width: 19px; height: 19px; }
+.android-entry span { padding: 2px 8px; font-size: 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }
+.android-entry:hover { text-decoration: underline; text-underline-offset: 4px; }
+.android-entry:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; border-radius: 6px; }

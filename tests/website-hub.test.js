@@ -45,6 +45,13 @@ async function main() {
     assert.match(home, /class="release-version">4\.3\.0/);
     assert.match(latestPage, /github\.com\/whalegirl12\/whale_girl\/releases\/download\/windows-v4\.3\.0\//);
     const archive = read('downloads/index.html');
+    assert.ok(home.includes('href="./downloads/#android"'));
+    assert.ok(archive.includes('id="android"'));
+    assert.ok(archive.includes('仍在测试阶段，尚非正式版'));
+    assert.ok(archive.includes('同时长按音量＋和音量－约 3 秒'));
+    for (const suffix of ['.apk', '-arm64-v8a.apk']) {
+      assert.ok(archive.includes('https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.3/WhaleGirl-0.7.3' + suffix + '"'));
+    }
     const oldPage = read('downloads/v3.60/index.html');
     const guide = read('guide/index.html');
     assert.ok(oldPage.includes('href="../../guide/#recovery"'));
