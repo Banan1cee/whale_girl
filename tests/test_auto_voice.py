@@ -108,7 +108,8 @@ class LatencyTests(unittest.TestCase):
         fn=next(n for _p, tree in _TREES for n in ast.walk(tree)
                 if isinstance(n,ast.FunctionDef) and n.name=='send_voice_reply')
         self.assertFalse(any(isinstance(n,ast.With) for n in fn.body))
-        call=fn.body[-1].value
+        call=next(n for n in ast.walk(fn) if isinstance(n, ast.Call)
+                  and isinstance(n.func, ast.Attribute) and n.func.attr == 'deliver')
         self.assertTrue(any(k.arg=='send_lock' for k in call.keywords))
 
     def test_other_chat_can_send_while_synthesizing_and_recording_is_exclusive(self):

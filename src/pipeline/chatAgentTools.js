@@ -30,12 +30,12 @@ function catalog(bot, onUse, msg) {
     parameters: field('query', 500), execute: ({ query }) => ({ items: require('../memory/knowledge').recall(bot.config, msg, query)
       .map(({ text, title, source, updatedAt, scope }) => ({ text, title, source, updatedAt, scope })) }) });
   if (netOn() && !bot.llm.supportsWebSearch?.()) tools.push({ name: 'web_search', brief: '网页搜索：用简短查询词查公开网页，不要发聊天记录、账号或私密信息',
-    description: '用简短查询词搜索公开网页。不要发送聊天记录、账号或私密信息。',
+    description: '用简短查询词搜索公开网页。榜单、排名、销量、冠军等时效问题必须检索。保留用户指定年份。不要发送聊天记录、账号或私密信息。',
     parameters: field('query', 100), async execute({ query }, { signal }) {
       if (!netOn()) throw new Error('agent_tool_disabled');
       const { status, items } = await bot.capabilities.invokeHost('search.query@1', { query }, { signal });
       return { status, items: items.slice(0, 4).map(({ title, url, snippet }) =>
-        ({ title: title.slice(0, 160), url: url.slice(0, 768), snippet: snippet.slice(0, 600) })) };
+        ({ title: title.slice(0, 160), url: url.slice(0, 768), snippet: snippet.slice(0, 10000) })) };
     } });
   tools.push({ name: 'context_lookup',
     brief: netOn()
