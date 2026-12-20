@@ -3013,6 +3013,7 @@
       "permissions": [
         "runtime.read", "runtime.control", "settings.read", "settings.write",
         "persona.read", "persona.write", "reminders.read", "reminders.write",
+        "stickers.read", "stickers.write", "diagnostics.read", "plugins.read",
         "navigation", "storage", "window"
       ],
       "settings": {

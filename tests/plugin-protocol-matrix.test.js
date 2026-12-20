@@ -49,6 +49,9 @@ test('theme package policy describes the single Schema 1 layout contract', () =>
   assert.ok(policy.optionalFields.includes('preview'));
   assert.ok(policy.permissions.includes('reminders.read'));
   assert.ok(policy.permissions.includes('reminders.write'));
+  for (const permission of ['stickers.read', 'stickers.write', 'diagnostics.read', 'plugins.read']) {
+    assert.ok(policy.permissions.includes(permission), permission);
+  }
   assert.equal(registry.themes.minAppVersion, '4.5.0');
   assert.deepEqual(policy.typeValues, ['light', 'partial', 'full']);
   assert.deepEqual(policy.platforms, ['windows', 'linux', 'macos']);
