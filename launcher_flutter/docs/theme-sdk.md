@@ -1,6 +1,6 @@
 # HTML 主题 SDK
 
-当前 SDK 为 1.0.0 的基础只读接口。宿主在页面脚本执行前注入 `window.whale`，主题包不需要携带 SDK 文件。SDK 可用于 schema 1 的 HTML surface，也可用于 schema 2 的完整 HTML 布局。schema 2 包格式和当前宿主保留的顶栏、恢复按钮见 [主题包协议](theme-packages.md)。
+当前 SDK 为 1.0.0。宿主在页面脚本执行前注入 `window.whale`，主题包不需要携带 SDK 文件。主题可读取固定应用和运行状态、订阅状态变化、导航到原生页面；声明相应权限后，可调用主题独立存储、有限外观设置、运行控制、人设预设、提醒和桌面窗口接口。schema 1 包格式、权限和切换握手见 [主题包协议](theme-packages.md) 与 [异步接口说明](theme-sdk-operations.md)。
 
 ```javascript
 async function main() {
@@ -20,9 +20,22 @@ main().catch(error => console.error(error.code));
 | `whale.app.getInfo()` | `version`、`sdkVersion`、`platform` |
 | `whale.runtime.getStatus()` | `running`、`ready`、`bridgeConnected`、`wechatConnected`、`uptimeSeconds`、`busy` |
 | `whale.capabilities.get()` | 当前已实现能力的布尔值 |
+| `whale.navigation.getCurrent()` | 返回 `{page}` 宿主当前选中页 |
+| `whale.navigation.navigate(page)` | 切换主题页面，保留主题呈现方式 |
 | `whale.navigation.openNative(page)` | 打开指定的原生业务页面 |
+| `whale.theme.ready()` | 首屏初始化完成后确认候选主题可显示 |
+| `whale.storage.*` | 读写当前主题隔离的 JSON 偏好 |
+| `whale.settings.get/update()` | 读取或更新宿主共用的有限外观设置；写入逐次原生确认 |
+| `whale.runtime.start/stop/restart()` | 经原生确认后控制运行状态 |
+| `whale.persona.list/select(id)` | 读取预设名称并经原生确认选择预设 |
+| `whale.reminders.list({limit?})` | 需 `reminders.read`，返回精简提醒字段 |
+| `whale.reminders.create(options)/cancel(id)` | 需 `reminders.write`，逐次原生确认后创建或取消提醒 |
+| `whale.window.minimize/maximize/restore()` | 执行受限窗口操作 |
 | `whale.events.on('runtime.changed', callback)` | 订阅运行状态，返回取消订阅函数 |
 | `whale.events.off('runtime.changed', callback)` | 取消指定回调 |
+| `whale.events.on('navigation.changed', callback)` | 订阅 `{page}` 选中页变更，主题自行渲染相应 HTML 面板 |
+| `whale.events.on('settings.changed', callback)` | 有 `settings.read` 权限时订阅宿主外观设置快照 |
+| `whale.events.on('storage.changed', callback)` | 订阅当前主题自己的存储变更元数据 |
 
 ```javascript
 const unsubscribe = whale.events.on('runtime.changed', status => {
@@ -32,16 +45,24 @@ const unsubscribe = whale.events.on('runtime.changed', status => {
 // unsubscribe();
 ```
 
-宿主在文档完成加载后发送首次状态，之后只推送变化。较晚注册的订阅者可以用 `getStatus()` 主动获取当前快照。事件字段与 `getStatus()` 相同，不携带配置及日志正文。重复注册同一函数仅保留一份，回调拿到只读快照。回调抛错不会中断其他回调。重载、加载失败和销毁时宿主解除监听，主题失效时停止推送。
+宿主在文档完成加载后发送首次运行状态和有权限读取的外观设置，之后只推送变化。较晚注册的订阅者可以分别调用 `runtime.getStatus()` 与 `settings.get()` 获取当前快照。运行状态事件不携带配置及日志正文。`storage.changed` 只包含递增序号、操作类型和可选键名，不包含值；主题可在事件后调用 `storage.get(key)` 读取自己的最新值。重复注册同一函数仅保留一份，回调拿到只读快照。回调抛错不会中断其他回调。重载、加载失败和销毁时宿主解除监听，主题失效时停止推送。
 
-页面名沿用 `status`、`persona`、`stickers`、`voice`、`moments`、`reminders`、`bridge`、`diagnostics`、`plugins`、`settings`。打开原生页面后，该页面在本次主题会话内使用原生实现，切换主题后清除这个覆盖。宿主导航仍然保留。
+页面名沿用 `status`、`persona`、`stickers`、`voice`、`moments`、`reminders`、`bridge`、`diagnostics`、`plugins`、`themes`、`settings`。打开原生页面后，该页面在本次主题会话内使用原生实现，切换主题后清除这个覆盖。宿主导航仍然保留。`navigation.navigate(page)` 只改变宿主选中页，并保持目标页使用主题；局部主题会移除该页已有的原生覆盖。完整主题保持同一 HTML 文档，由主题监听 `navigation.changed` 后自行切换面板。`getCurrent()` 可在候选初始化期间读取，`navigate()` 必须在激活后调用；接口不维护 HTML 路由历史，也不恢复任意 DOM 草稿。
 
-完整主题示例位于 [`examples/html-full-theme`](../examples/html-full-theme)。HTML 用普通相对路径加载 CSS 和 SVG，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。点击“打开设置”通过 SDK 显示 Flutter 原生设置页，宿主顶栏的恢复入口始终可用。主题入口、脚本或主文档加载失败时 shell 会自动显示原生设置页。文档及清单脚本在 5 秒内未完成加载也会触发恢复；此计时不代表主题业务界面已完成初始化，当前尚未实现应用就绪握手和原子切换。主题应用时会先刷新启动器中有未保存改动的表单。
+```js
+const renderPage = ({page}) => showPanel(page);
+renderPage(await whale.navigation.getCurrent());
+const stopNavigation = whale.events.on('navigation.changed', renderPage);
+remindersTab.onclick = () => whale.navigation.navigate('reminders');
+// 组件卸载后 stopNavigation();
+```
 
-每次调用返回 Promise，等待超过 5 秒后拒绝并返回 `THEME_TIMEOUT`。其他错误码包括 `INVALID_REQUEST`、`INVALID_PARAMS`、`METHOD_NOT_ALLOWED`、`THEME_INACTIVE`。过期主题不能调用宿主。调用超时后，不会在平台迟到就绪时再补发请求。
+完整主题示例位于 [`examples/html-full-theme`](../examples/html-full-theme)。HTML 用普通相对路径加载 CSS 和 SVG，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。点击“打开设置”通过 SDK 显示 Flutter 原生设置页，宿主顶栏的恢复入口始终可用。候选完整主题先预加载，待 `whale.theme.ready()` 后再保存并激活；主题入口、脚本、主文档或就绪超时失败时保留旧主题并回到原生恢复界面。启动时若上次主题未能完成就绪握手，宿主进入原生安全模式。
 
-SDK 不返回配置、凭据、聊天、人设内容、微信账号和窗口标题，也不提供启停进程或修改设置的接口。主题只获得固定的状态字段和原生导航。HTML 动态壁纸继续不注入宿主通信通道。网络及文件隔离策略保持生效。
+每次调用返回 Promise；默认等待上限为 5 秒，运行控制、设置更新、人设选择及提醒创建/取消为 60 秒。超时后不会补发请求。其他错误码包括 `INVALID_REQUEST`、`INVALID_PARAMS`、`METHOD_NOT_ALLOWED`、`THEME_INACTIVE`、`PERMISSION_DENIED`、`BUSY`。过期主题不能调用宿主。
+
+SDK 不返回凭据、聊天记录、人设正文或窗口标题。默认运行状态不包含微信账号；声明 `reminders.read` 后可读取精简提醒中的会话标识、提醒正文、时间和状态。外观设置只允许固定字段，主题存储仅访问自身命名空间；所有可变更业务操作都需声明能力，写操作按接口要求由原生宿主确认。HTML 动态壁纸继续不注入宿主通信通道。网络及文件隔离策略保持生效。
 
 HTML 入口位于 `ui/index.html` 时，`style.css`、`js/app.js` 等相对资源按 `ui/` 解析。资源仍必须位于已安装主题目录中。
 
-当前验证包括 Dart 通信契约测试、JavaScript SDK 执行测试、路径测试、schema 2 主题安装/重启读取及壳层恢复组件测试。Windows、Linux、macOS 原生 WebView 的通信时序、输入法、资源加载和安装环境仍需实机验收。
+当前验证包括 Dart 通信契约测试、JavaScript SDK 执行测试、路径测试、schema 1 主题安装/重启读取及壳层恢复组件测试。Windows、Linux、macOS 原生 WebView 的通信时序、输入法、资源加载和安装环境仍需实机验收。

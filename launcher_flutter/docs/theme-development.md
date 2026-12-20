@@ -1,6 +1,6 @@
 # 开发和打包 HTML 主题
 
-当前工具适用于 Schema 2 完整 HTML 主题。先复制 [完整示例](../examples/html-full-theme)，修改 plugin.json 与 theme.json 的 id、名称和版本，保持两个 id 一致。布局入口是 ui/index.html，样式和图片通过相对路径加载，ui.script 由宿主加载后执行，HTML 不要再重复引用该脚本。
+当前工具适用于 Schema 1 完整 HTML 主题。先复制 [完整示例](../examples/html-full-theme)，修改 plugin.json 与 theme.json 的 id、名称和版本，保持两个 id 一致。布局入口是 ui/index.html，样式和图片通过相对路径加载，ui.script 由宿主加载后执行，HTML 不要再重复引用该脚本。
 
 在仓库根目录运行以下命令，只需要 Node 22 或更新版本，无需安装 npm 依赖。
 
@@ -14,7 +14,7 @@ node scripts/theme-dev.js serve launcher_flutter/examples/html-full-theme 4173
 
 ## 浏览器预览
 
-开发时可创建独立 preview.html，复制入口 HTML 的结构，在 body 末尾按顺序加载 [mock-sdk.js](../examples/theme-dev/mock-sdk.js) 和主题 app.js。这个模拟 SDK 提供当前只读接口与原生导航请求事件。不要将预览脚本加入发布清单。
+开发时可创建独立 preview.html，复制入口 HTML 的结构，在 body 末尾按顺序加载 [mock-sdk.js](../examples/theme-dev/mock-sdk.js) 和主题 app.js。模拟 SDK 提供应用与运行状态读取、事件模拟、首屏就绪、原生导航，以及内存版的运行控制、设置读写、人设选择、提醒列表与创建/取消和主题存储操作。运行控制、人设选择和设置更新会派发 `whale-preview:operation` 事件，主题可用 `whalePreview.onOperation()` 观察；模拟环境不会执行真实内核操作，也不模拟宿主权限确认、拒绝或写入失败。不要将预览脚本加入发布清单。
 
 完成首屏初始化后调用 `await whale.theme.ready()` 通知宿主。浏览器模拟环境会立即确认该通知。
 
@@ -38,4 +38,6 @@ window.addEventListener('whale-preview:navigate', event => console.log(event.det
 
 在鲸鲸插件管理页选择本地导入 ZIP，检查主题信息后应用。初次应用前确认来源可信。用原生恢复入口验证发生错误后仍可管理主题。只有 HTML、CSS 和 JavaScript 的变更无需编译 Flutter。
 
-发布到 WG-plugins 前，保留 ZIP、版本号和测试记录，按该仓库当前贡献说明提交主题及市场元数据。当前文档没有承诺市场自动收录或在线更新兼容，正式发布流程仍需在市场协议完成后验收。
+鲸鲸仅使用 Schema 1。WG-plugins 本地维护分支已同步完整 HTML 布局、扩展元数据和声明资源的打包与校验，尚未推送或部署到市场主线。发布制作步骤统一见 [主题作者指南](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/references/authoring.md)，投稿边界见 [投稿指南](https://github.com/Muzi0336/WG-plugins/blob/main/docs/submission.md)；远端指南在维护分支合并后才包含本轮扩展。完整主题清单应声明 `minAppVersion: "4.9.0"`，省略功能插件专用的 `provides` 和 `calls`。
+
+同一 ID 的更新需要提高主题版本号，保留 ZIP 与测试记录。本地已有目录下载、校验失败保留旧版、成功升级和恢复上一版的自动化回归；市场暂无上架主题，不能将本地模拟目录测试计为正式在线安装或更新验收。

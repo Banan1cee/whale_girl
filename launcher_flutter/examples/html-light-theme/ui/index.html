@@ -32,8 +32,29 @@
     </section>
     <section aria-labelledby="pages-heading">
       <div class="section-heading"><h2 id="pages-heading">更多功能</h2><span>打开 Flutter 原生页面</span></div>
-      <div class="page-links"><button data-page="stickers">表情包</button><button data-page="voice">语音</button><button data-page="moments">朋友圈</button><button data-page="diagnostics">诊断</button><button data-page="plugins">插件与主题</button></div>
-      <p class="help">此示例提供运行状态与页面导航。启停内核、编辑配置及其他业务操作在原生页面完成。</p>
+      <div class="page-links"><button data-page="stickers">表情包</button><button data-page="voice">语音</button><button data-page="moments">朋友圈</button><button data-page="diagnostics">诊断</button><button data-page="plugins">插件市场</button><button data-page="themes">外观与主题</button></div>
+      <p class="help">此示例提供运行状态、提醒、人设选择和外观操作，其他功能可打开原生页面。</p>
+    </section>
+<section class="reminder-panel" aria-labelledby="reminder-heading">
+  <h2 id="reminder-heading">提醒管理</h2>
+  <p>提醒将由鲸鲸发送给指定会话，创建与取消都需要宿主确认。</p>
+  <label for="reminder-chat">会话 ID</label><input id="reminder-chat" maxlength="120" required>
+  <label for="reminder-text">提醒内容</label><input id="reminder-text" maxlength="200" required>
+  <label for="reminder-at">发送时间</label><input id="reminder-at" type="datetime-local" required>
+  <label for="reminder-type">会话类型</label><select id="reminder-type"><option value="private">私聊</option><option value="group">群聊</option></select>
+  <div class="actions"><button id="create-reminder">创建提醒</button><button id="refresh-reminders">刷新列表</button></div>
+  <p id="reminder-notice" role="status" aria-live="polite">等待主题激活…</p><ul id="reminder-list"></ul>
+</section>
+    <section aria-labelledby="actions-heading">
+      <div class="section-heading"><h2 id="actions-heading">主题 SDK 操作</h2><span>写入操作由鲸鲸原生界面确认</span></div>
+      <div class="operation-grid">
+        <article><h3>运行控制</h3><p>每次请求都会弹出宿主确认。</p><div class="actions"><button id="start-runtime">启动</button><button id="stop-runtime">停止</button></div></article>
+        <article><h3>窗口操作</h3><p>调用桌面宿主的受限窗口接口。</p><div class="actions"><button id="minimize-window">最小化</button><button id="maximize-window">最大化</button><button id="restore-window">还原</button></div></article>
+        <article><h3>有限外观设置</h3><p id="appearance-state">读取中</p><button id="toggle-appearance">切换深浅色</button></article>
+        <article><h3>人设预设</h3><label for="persona-list">预设名称</label><select id="persona-list"><option>读取中</option></select><button id="select-persona">应用预设</button></article>
+        <article><h3>主题独立偏好</h3><label for="display-name">本机显示名称</label><input id="display-name" maxlength="48"><button id="save-display-name">保存到本主题</button></article>
+      </div>
+      <p class="help">此页不读取聊天、人设正文、账号或凭据。外观设置属于鲸鲸宿主共用配置；显示名称只写入本主题隔离存储。</p>
     </section>
     <footer><span id="version">等待版本信息</span><span>HTML · CSS · JavaScript</span></footer>
   </main>

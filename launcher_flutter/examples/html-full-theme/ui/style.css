@@ -29,3 +29,25 @@ button { border: 0; border-radius: 8px; padding: 14px 18px; font: inherit; curso
 .primary:hover { background: #a0f1d7; }
 footer { border-top: 1px solid #26483a; padding-top: 18px; }
 @media (max-width: 560px) { .layout { grid-template-columns: 54px minmax(0, 1fr); } .rail { padding-inline: 7px; } .content { padding-inline: 22px; } }
+
+.business { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.business article { border: 1px solid #26483a; border-radius: 12px; padding: 18px; background: #10231d; }
+.business h2 { margin: 0 0 16px; font-size: 17px; }
+.business p, .business label, #notice { font-size: 13px; color: #9ab7aa; line-height: 1.7; }
+.business label { display: block; }
+.business select { width: 100%; padding: 10px; margin: 8px 0; background: #081410; color: #effbf6; border: 1px solid #26483a; border-radius: 6px; }
+.business button { background: #26483a; color: #effbf6; padding: 10px 14px; }
+button:disabled { opacity: .5; cursor: default; }
+#notice.error { color: #ffc2a3; }
+
+.reminder-panel { padding: 20px; margin: 20px 0; border: 1px solid currentColor; border-radius: 10px; }
+.reminder-panel label { display: block; font-size: 13px; margin-top: 10px; }
+.reminder-panel input, .reminder-panel select { width: 100%; font: inherit; padding: 9px; margin: 6px 0; }
+.reminder-panel li { margin: 12px 0; overflow-wrap: anywhere; }
+.reminder-panel li button { margin-left: 12px; }
+
+.rail-nav { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.rail-nav button { background: transparent; color: #c5ded2; padding: 10px 2px; font-size: 12px; }
+.rail-nav button:hover, .rail-nav button:focus-visible { background: #26483a; }
+[hidden] { display: none !important; }
+.rail-nav button[aria-current="page"] { color: #081410; background: #75e0c1; }

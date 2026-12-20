@@ -1,6 +1,6 @@
 # 极简白 HTML 主题
 
-此示例使用顶部导航、白色背景和紧凑状态表格，与潮汐工作台采用不同布局。提供真实宿主运行快照、状态事件、版本信息与十个原生业务页面的入口。业务写操作通过 Flutter 原生页面完成。
+此示例使用顶部导航、白色背景和紧凑状态表格，与潮汐工作台采用不同布局。除了真实宿主运行快照、状态事件、版本信息和十个原生业务页面入口，它还演示已声明 SDK 的运行启停、宿主外观更新、人设预设选择、桌面窗口与主题独立存储。提醒管理提供 HTML 列表、创建和取消；创建与取消逐次交由宿主确认，拒绝后保留输入。提醒列表会读取会话 ID 与正文，须声明 reminders.read；写入须声明 reminders.write。业务写操作由鲸鲸原生宿主逐次确认；没有声明的能力和拒绝授权仍需在主题中处理错误。
 
 清单脚本完成首屏初始化后调用 `whale.theme.ready()`，供宿主确认候选界面可显示。HTML 不直接引用该脚本。
 
@@ -12,4 +12,4 @@ node scripts/theme-dev.js validate launcher_flutter/examples/html-light-theme
 node scripts/theme-dev.js pack launcher_flutter/examples/html-light-theme artifacts/html-light-theme.zip
 ```
 
-打包工具仅打包清单声明的五个文件，不包含 README。浏览器预览中的数据是模拟值，实际平台兼容、安装、微信连接及持续切换仍需客户端验收。
+打包工具仅打包清单声明的五个文件，不包含 README。浏览器预览中的状态和写入操作均为模拟，不会调用真实内核、修改启动器设置或连接微信；实际平台兼容、安装和持续切换仍需客户端验收。

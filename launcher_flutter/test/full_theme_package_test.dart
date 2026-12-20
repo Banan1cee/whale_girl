@@ -4,7 +4,7 @@ import 'package:whale_launcher/data/theme/launcher_executable_theme.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 
 void main() {
-  LauncherThemePackage package({int schema = 2, Map<String, Object?>? ui}) =>
+  LauncherThemePackage package({int schema = 1, Map<String, Object?>? ui}) =>
       LauncherThemePackage.parse(
           utf8.encode(jsonEncode({
             'schema': schema,
@@ -29,10 +29,10 @@ void main() {
       LauncherExecutableTheme.parse(
           package: value, installDirectory: '', archiveFiles: files);
 
-  test('schema 2 full document retains schema and asset declarations on save',
+  test('schema 1 full document retains schema and asset declarations on save',
       () {
     final value = package();
-    expect(value.toJson()['schema'], 2);
+    expect(value.toJson()['schema'], 1);
     final restored = LauncherThemePackage.parse(
         utf8.encode(jsonEncode(value.toJson())),
         allowExecutable: true);
@@ -42,8 +42,8 @@ void main() {
     expect(full.surfaceFor('settings'), isNull);
     expect(full.assets, ['ui/style.css', 'ui/app.js']);
   });
-  test('schema 1 cannot request a full layout', () {
-    expect(() => executable(package(schema: 1)),
+  test('unsupported schema is rejected before loading a full layout', () {
+    expect(() => executable(package(schema: 2)),
         throwsA(isA<LauncherThemeException>()));
   });
   test(

@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 
 void main() {
-  LauncherThemePackage parse(Map<String, Object?> fields, {int schema = 2}) =>
+  LauncherThemePackage parse(Map<String, Object?> fields, {int schema = 1}) =>
       LauncherThemePackage.parse(utf8.encode(jsonEncode({
         'schema': schema,
         'id': 'metadata-test',
@@ -11,7 +11,7 @@ void main() {
         'metrics': {'corner': 8},
         ...fields
       })));
-  test('metadata survives roundtrip and requires schema 2', () {
+  test('metadata survives roundtrip and requires schema 1', () {
     final fields = <String, Object?>{
       'type': 'full',
       'compatibility': {
@@ -32,7 +32,7 @@ void main() {
     };
     expect(parse(parse(fields).toJson()).metadata, fields);
     expect(
-        () => parse(fields, schema: 1), throwsA(isA<LauncherThemeException>()));
+        () => parse(fields, schema: 2), throwsA(isA<LauncherThemeException>()));
   });
   test('compatibility checks platform and caret SDK boundaries', () {
     final theme = parse({

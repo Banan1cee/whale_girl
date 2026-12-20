@@ -190,6 +190,7 @@ class LauncherThemePackage {
         'compatibility',
         'permissions',
         'settings',
+        'preview',
         'id',
         'name',
         'author',
@@ -203,10 +204,10 @@ class LauncherThemePackage {
       '主题包',
     );
     final schema = _integer(decoded['schema'], 'schema');
-    if (schema != 1 && schema != 2) {
-      throw const LauncherThemeException('主题包 schema 必须是 1 或 2。');
+    if (schema != schemaVersion) {
+      throw const LauncherThemeException('主题包 schema 必须是 1。');
     }
-    final metadata = _parseMetadata(decoded, schema);
+    final metadata = _parseMetadata(decoded);
     final id = _string(decoded['id'], 'id').trim();
     if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(id)) {
       throw const LauncherThemeException(
@@ -410,14 +411,18 @@ class LauncherThemePackage {
     return package;
   }
 
-  static Map<String, dynamic> _parseMetadata(
-      Map<String, dynamic> data, int schema) {
+  static Map<String, dynamic> _parseMetadata(Map<String, dynamic> data) {
     final result = <String, dynamic>{};
-    for (final key in ['type', 'compatibility', 'permissions', 'settings']) {
+    for (final key in [
+      'type',
+      'compatibility',
+      'permissions',
+      'settings',
+      'preview'
+    ]) {
       if (data.containsKey(key)) result[key] = data[key];
     }
     if (result.isEmpty) return const {};
-    if (schema != 2) throw const LauncherThemeException('扩展元数据需要 schema 2。');
     final type = result['type'];
     if (type != null && !['light', 'partial', 'full'].contains(type)) {
       throw const LauncherThemeException('type 必须是 light、partial 或 full。');
@@ -451,6 +456,8 @@ class LauncherThemePackage {
       'settings.write',
       'persona.read',
       'persona.write',
+      'reminders.read',
+      'reminders.write',
       'navigation',
       'storage',
       'window'
@@ -505,6 +512,19 @@ class LauncherThemePackage {
           throw const LauncherThemeException('设置类型必须是 boolean 或 number。');
         }
       }
+    }
+    final preview = result['preview'];
+    if (preview != null &&
+        (preview is! String ||
+            preview.isEmpty ||
+            preview.startsWith('/') ||
+            preview.contains('\\') ||
+            preview
+                .split('/')
+                .any((part) => part.isEmpty || part == '.' || part == '..') ||
+            !RegExp(r'\.(?:png|jpe?g|webp|gif)$', caseSensitive: false)
+                .hasMatch(preview))) {
+      throw const LauncherThemeException('preview 必须是安全的包内图片相对路径。');
     }
     Object? freeze(Object? value) {
       if (value is Map<String, dynamic>) {

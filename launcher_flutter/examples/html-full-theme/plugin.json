@@ -6,9 +6,7 @@
   "author": "Whale Girl",
   "version": "1.0.0",
   "minAppVersion": "4.9.0",
-  "description": "展示 HTML、CSS、JavaScript 完整界面主题及原生页面导航。",
+  "description": "HTML 工作台，提供连接状态、人设选择、外观设置和主题业务操作。",
   "entry": "theme.json",
-  "runtime": "theme-runtime",
-  "provides": {},
-  "calls": []
+  "runtime": "theme-runtime"
 }

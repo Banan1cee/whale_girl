@@ -9,35 +9,48 @@ const themeSdkScript = r'''
   };
   window.addEventListener('flutterInAppWebViewPlatformReady', initialize);
   initialize();
-  const listeners = new Set();
-  window.addEventListener('whale:runtime.changed', event => {
-    for (const listener of [...listeners]) {
-      try { listener(Object.freeze({...event.detail})); }
-      catch (_) { /* One theme callback must not break other subscribers. */ }
-    }
-  });
+  const listeners = new Map([
+    ['runtime.changed', new Set()],
+    ['settings.changed', new Set()],
+    ['navigation.changed', new Set()],
+    ['storage.changed', new Set()]
+  ]);
+  const requestPrefix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  let requestSequence = 0;
+  for (const name of listeners.keys()) {
+    window.addEventListener(`whale:${name}`, event => {
+      const value = Object.freeze({...event.detail});
+      for (const listener of [...listeners.get(name)]) {
+        try { listener(value); }
+        catch (_) { /* One theme callback must not break other subscribers. */ }
+      }
+    });
+  }
   function on(name, listener) {
-    if (name !== 'runtime.changed' || typeof listener !== 'function') {
+    if (!listeners.has(name) || typeof listener !== 'function') {
       throw Object.assign(new Error('INVALID_EVENT'), {code: 'INVALID_EVENT'});
     }
-    listeners.add(listener);
-    return () => listeners.delete(listener);
+    listeners.get(name).add(listener);
+    return () => listeners.get(name).delete(listener);
   }
-  async function call(method, params = {}) {
+  async function call(method, params = {}, timeoutMs = 5000) {
+    const id = `${requestPrefix}-${++requestSequence}`;
     let timer;
     let expired = false;
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(() => {
         expired = true;
         reject(Object.assign(new Error('THEME_TIMEOUT'), {code: 'THEME_TIMEOUT'}));
-      }, 5000);
+      }, timeoutMs);
     });
     try {
       return await Promise.race([timeout, (async () => {
         await ready;
         if (expired) return;
         const response = await window.flutter_inappwebview.callHandler(
-          'whaleTheme', {method, params});
+          'whaleTheme', {id, method, params});
+        if (response?.id !== id) throw Object.assign(
+          new Error('INVALID_RESPONSE_ID'), {code: 'INVALID_RESPONSE_ID'});
         if (!response?.ok) throw Object.assign(
           new Error(response?.error?.code || 'HOST_ERROR'), response?.error);
         return response.result;
@@ -46,13 +59,31 @@ const themeSdkScript = r'''
   }
   Object.defineProperty(window, 'whale', {value: Object.freeze({
     ready: () => call('app.getInfo'),
+    theme: Object.freeze({ready: () => call('theme.ready')}),
     app: Object.freeze({getInfo: () => call('app.getInfo')}),
-    runtime: Object.freeze({getStatus: () => call('runtime.getStatus')}),
+    runtime: Object.freeze({getStatus: () => call('runtime.getStatus'),
+      start: () => call('runtime.start', {}, 60000), stop: () => call('runtime.stop', {}, 60000),
+      restart: () => call('runtime.restart', {}, 60000)}),
+    storage: Object.freeze({get: key => call('storage.get', {key}),
+      set: (key, value) => call('storage.set', {key, value}),
+      remove: key => call('storage.remove', {key}), clear: () => call('storage.clear')}),
+    settings: Object.freeze({get: () => call('settings.get'),
+      update: patch => call('settings.update', {patch}, 60000)}),
+    persona: Object.freeze({list: () => call('persona.list'),
+      select: id => call('persona.select', {id}, 60000)}),
+    reminders: Object.freeze({list: ({limit} = {}) => call('reminders.list',
+      limit === undefined ? {} : {limit}),
+      create: reminder => call('reminders.create', reminder, 60000),
+      cancel: id => call('reminders.cancel', {id}, 60000)}),
+    window: Object.freeze({minimize: () => call('window.minimize'),
+      maximize: () => call('window.maximize'), restore: () => call('window.restore')}),
     capabilities: Object.freeze({get: () => call('capabilities.get')}),
     events: Object.freeze({on, off: (name, listener) => {
-      if (name === 'runtime.changed') listeners.delete(listener);
+      if (listeners.has(name)) listeners.get(name).delete(listener);
     }}),
-    navigation: Object.freeze({openNative: page => call('navigation.openNative', {page})})
+    navigation: Object.freeze({getCurrent: () => call('navigation.getCurrent'),
+      navigate: page => call('navigation.navigate', {page}),
+      openNative: page => call('navigation.openNative', {page})})
   }), writable: false, configurable: false});
 })();
 ''';

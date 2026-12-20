@@ -11,6 +11,8 @@ async function main() {
   let onReady;
   let timeout;
   const requests = [];
+  const responseFor = request => ({id: request.id, ok: true,
+    result: {running: true}});
   const events = new Map();
   const window = {addEventListener: (name, listener) => {
     events.set(name, listener);
@@ -23,16 +25,22 @@ async function main() {
   assert.equal(requests.length, 0);
   window.flutter_inappwebview = {callHandler: async (handler, request) => {
     requests.push({handler, request});
-    return {ok: true, result: {running: true}};
+    return responseFor(request);
   }};
   onReady();
   assert.equal((await pending).running, true);
   assert.equal(requests[0].handler, 'whaleTheme');
   assert.equal(requests[0].request.method, 'runtime.getStatus');
+  assert.match(requests[0].request.id, /^[a-z0-9-]+$/);
   await window.whale.navigation.openNative('settings');
   assert.equal(requests[1].request.params.page, 'settings');
-  window.flutter_inappwebview.callHandler = async () => ({ok: false,
-    error: {code: 'THEME_INACTIVE'}});
+  await window.whale.navigation.getCurrent();
+  await window.whale.navigation.navigate('themes');
+  assert.equal(requests[2].request.method, 'navigation.getCurrent');
+  assert.equal(requests[3].request.method, 'navigation.navigate');
+  assert.equal(requests[3].request.params.page, 'themes');
+  window.flutter_inappwebview.callHandler = async (_, request) => ({
+    id: request.id, ok: false, error: {code: 'THEME_INACTIVE'}});
   await assert.rejects(window.whale.app.getInfo(), {code: 'THEME_INACTIVE'});
   assert.equal(Object.isFrozen(window.whale), true);
   let changes = 0;
@@ -53,8 +61,35 @@ async function main() {
   events.get('whale:runtime.changed')({detail: {running: true}});
   assert.equal(changes, 1);
   assert.equal(secondChanges, 1);
-  assert.throws(() => window.whale.events.on('settings.changed', () => {}),
-    {code: 'INVALID_EVENT'});
+  const changedSettings = [];
+  const changedStorage = [];
+  const changedNavigation = [];
+  const stopNavigation = window.whale.events.on('navigation.changed', value => {
+    assert.equal(Object.isFrozen(value), true);
+    changedNavigation.push(value);
+  });
+  events.get('whale:navigation.changed')({detail: {page: 'themes'}});
+  stopNavigation();
+  events.get('whale:navigation.changed')({detail: {page: 'status'}});
+  assert.deepEqual(JSON.parse(JSON.stringify(changedNavigation)), [{page: 'themes'}]);
+  const stopSettings = window.whale.events.on('settings.changed', value => {
+    assert.equal(Object.isFrozen(value), true);
+    changedSettings.push(value);
+  });
+  const storageListener = value => {
+    assert.equal(Object.isFrozen(value), true);
+    changedStorage.push(value);
+  };
+  const stopStorage = window.whale.events.on('storage.changed', storageListener);
+  events.get('whale:settings.changed')({detail: {theme: 'light'}});
+  events.get('whale:storage.changed')({detail: {revision: 1, operation: 'set', key: 'density'}});
+  stopSettings();
+  window.whale.events.off('storage.changed', storageListener);
+  events.get('whale:settings.changed')({detail: {theme: 'dark'}});
+  events.get('whale:storage.changed')({detail: {revision: 2, operation: 'clear'}});
+  assert.deepEqual(JSON.parse(JSON.stringify(changedSettings)), [{theme: 'light'}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(changedStorage)),
+    [{revision: 1, operation: 'set', key: 'density'}]);
 
   const delayedWindow = {addEventListener: (name, callback) => {
     if (name === 'flutterInAppWebViewPlatformReady') onReady = callback;
@@ -69,6 +104,48 @@ async function main() {
   onReady();
   await Promise.resolve();
   assert.equal(lateCalls, 0);
+  const calls = [];
+  window.flutter_inappwebview.callHandler = async (_, request) => {
+    calls.push(JSON.parse(JSON.stringify(request)));
+    return responseFor(request);
+  };
+  await window.whale.theme.ready();
+  await window.whale.runtime.start();
+  await window.whale.runtime.stop();
+  await window.whale.runtime.restart();
+  await window.whale.storage.set('density', 'compact');
+  await window.whale.storage.get('density');
+  await window.whale.storage.remove('density');
+  await window.whale.storage.clear();
+  assert.deepEqual(calls.map(item => item.method), ['theme.ready', 'runtime.start',
+    'runtime.stop', 'runtime.restart', 'storage.set', 'storage.get', 'storage.remove', 'storage.clear']);
+  assert.deepEqual(calls[4].params, {key: 'density', value: 'compact'});
+  await window.whale.settings.get();
+  await window.whale.settings.update({theme: 'light'});
+  await window.whale.persona.list();
+  await window.whale.persona.select('default');
+  await window.whale.reminders.list({limit: 20});
+  await window.whale.reminders.create({chatId: 'peer', text: '开会', dueAt: 123456, chatType: 'group'});
+  await window.whale.reminders.cancel('reminder-1');
+  await window.whale.window.minimize();
+  await window.whale.window.maximize();
+  await window.whale.window.restore();
+  assert.deepEqual(calls.slice(8).map(item => item.method), ['settings.get',
+    'settings.update', 'persona.list', 'persona.select', 'reminders.list',
+    'reminders.create', 'reminders.cancel', 'window.minimize',
+    'window.maximize', 'window.restore']);
+  assert.deepEqual(calls[9].params, {patch: {theme: 'light'}});
+  assert.deepEqual(calls[11].params, {id: 'default'});
+  assert.deepEqual(calls[12].params, {limit: 20});
+  assert.deepEqual(calls[13].params, {chatId: 'peer', text: '开会', dueAt: 123456, chatType: 'group'});
+  assert.deepEqual(calls[14].params, {id: 'reminder-1'});
+  await Promise.all([
+    window.whale.storage.get('density'),
+    window.whale.settings.get(),
+    window.whale.runtime.getStatus()
+  ]);
+  assert.equal(new Set(calls.map(item => item.id)).size, calls.length,
+    'concurrent and sequential SDK operations must have unique request IDs');
   console.log('Theme SDK tests passed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

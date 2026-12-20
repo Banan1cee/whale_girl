@@ -110,7 +110,7 @@ void main() {
     });
     final package = LauncherThemePackage.parse(
         utf8.encode(jsonEncode({
-          'schema': 2,
+          'schema': 1,
           'id': 'full-theme-test',
           'name': 'Full Theme Test',
           'ui': {

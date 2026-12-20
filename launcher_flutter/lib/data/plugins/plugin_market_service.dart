@@ -28,6 +28,8 @@ const int pluginWasmLimit = 512 * 1024;
 const int pluginNodeLimit = 8 * 1024 * 1024;
 const int pluginSettingsLimit = 64 * 1024;
 const int pluginMaxInstalled = 16;
+// Mirrors registry.themes.packageSchema.fullLayout.minAppVersion.
+const String pluginFullThemeMinAppVersion = '4.9.0';
 
 String _textValue(Object? value) => value is String ? value.trim() : '';
 
@@ -182,19 +184,15 @@ class PluginManifest {
             .hasMatch(minAppVersion)) {
       throw const PluginMarketException('minAppVersion 无效。');
     }
-    if (isTheme && _compareNumericVersions(minAppVersion, '4.4.3') < 0) {
-      throw const PluginMarketException('独立主题要求鲸鲸 4.4.3 或更新版本。');
+    if (isTheme && _compareNumericVersions(minAppVersion, '4.5.0') < 0) {
+      throw const PluginMarketException('独立主题要求鲸鲸 4.5.0 或更新版本。');
     }
     final provides = _stringMap(raw['provides'], 'provides');
     final calls = _stringList(raw['calls'], 'calls');
     final dataAccess =
         _stringList(raw['dataAccess'] ?? <Object?>[], 'dataAccess');
-    if (isTheme &&
-        (!raw.containsKey('provides') ||
-            !raw.containsKey('calls') ||
-            provides.isNotEmpty ||
-            calls.isNotEmpty)) {
-      throw const PluginMarketException('主题必须声明空 provides 与 calls。');
+    if (isTheme && (provides.isNotEmpty || calls.isNotEmpty)) {
+      throw const PluginMarketException('主题不得声明插件能力。');
     }
     if (isTheme &&
         const <String>{
@@ -1061,6 +1059,13 @@ class PluginMarketService {
             installDirectory: '',
             archiveFiles: files.keys.toSet(),
           );
+          if (executable.fullSurface != null &&
+              _compareNumericVersions(
+                      manifest.minAppVersion, pluginFullThemeMinAppVersion) <
+                  0) {
+            throw const PluginMarketException(
+                '完整 HTML 主题要求 minAppVersion 至少为 $pluginFullThemeMinAppVersion。');
+          }
           for (final surface in executable.surfaces) {
             expectedFiles.add(surface.entry);
             if (surface.script.isNotEmpty) expectedFiles.add(surface.script);
@@ -1195,6 +1200,11 @@ class PluginMarketService {
       }
     }
 
+    if (manifest.isTheme) {
+      return _installVersionedTheme(bundle,
+          old: installed.where((item) => item.id == manifest.id).firstOrNull);
+    }
+
     final installDir = Directory(_installPath(manifest.id));
     if (FileSystemEntity.typeSync(installDir.path, followLinks: false) ==
         FileSystemEntityType.link) {
@@ -1284,9 +1294,145 @@ class PluginMarketService {
     );
   }
 
+  Future<InstalledPlugin> _installVersionedTheme(
+    PluginPackageBundle bundle, {
+    InstalledPlugin? old,
+  }) async {
+    final id = bundle.manifest.id;
+    final themeRoot = Directory(_installPath(id));
+    final versions = Directory(p.join(themeRoot.path, 'versions'));
+    for (final directory in [themeRoot, versions]) {
+      if (FileSystemEntity.typeSync(directory.path, followLinks: false) ==
+          FileSystemEntityType.link) {
+        throw const PluginMarketException('主题版本目录不能是符号链接。');
+      }
+      await directory.create(recursive: true);
+    }
+    final destination = Directory(p.join(versions.path, bundle.packageSha256));
+    if (FileSystemEntity.typeSync(destination.path, followLinks: false) ==
+        FileSystemEntityType.link) {
+      throw const PluginMarketException('主题版本目录不能是符号链接。');
+    }
+    final expected = <String, Uint8List>{
+      'plugin.json': bundle.manifestBytes,
+      bundle.manifest.entry: bundle.entryBytes,
+      ...bundle.files,
+    };
+    if (await destination.exists()) {
+      for (final entry in expected.entries) {
+        final file = File(p.join(destination.path, entry.key));
+        if (!await file.exists() ||
+            _sha256(await file.readAsBytes()) != _sha256(entry.value)) {
+          throw const PluginMarketException('已有主题版本资源损坏，拒绝复用。');
+        }
+      }
+    } else {
+      final staging = await versions.createTemp('.theme-staging-');
+      try {
+        for (final entry in expected.entries) {
+          final file = File(p.join(staging.path, entry.key));
+          await file.parent.create(recursive: true);
+          await file.writeAsBytes(entry.value, flush: true);
+        }
+        await staging.rename(destination.path);
+      } finally {
+        if (await staging.exists()) await staging.delete(recursive: true);
+      }
+    }
+    if (old != null && old.bundle.packageSha256 != bundle.packageSha256) {
+      await _commitThemeFile(File(p.join(pluginsRoot, '$id.previous.zip')),
+          old.bundle.archiveBytes);
+    }
+    await _commitThemeFile(File(_zipPath(id)), bundle.archiveBytes);
+    return InstalledPlugin(
+        manifest: bundle.manifest,
+        bundle: bundle,
+        enabled: false,
+        installDirectory: destination.path);
+  }
+
+  Future<InstalledPlugin> rollbackTheme(String id) async {
+    _requireId(id);
+    final installed =
+        (await listInstalled()).where((item) => item.id == id).firstOrNull;
+    if (installed == null || !installed.manifest.isTheme) {
+      throw const PluginMarketException('主题尚未安装。');
+    }
+    final versioned =
+        p.basename(p.dirname(installed.installDirectory)) == 'versions';
+    final themeRoot = versioned
+        ? p.dirname(p.dirname(installed.installDirectory))
+        : installed.installDirectory;
+    final previous = File(p.join(p.dirname(themeRoot), '$id.previous.zip'));
+    if (!await previous.exists()) {
+      throw const PluginMarketException('没有可恢复的上一版主题。');
+    }
+    final bundle = validatePackage(await previous.readAsBytes());
+    if (!bundle.manifest.isTheme ||
+        bundle.manifest.id != id ||
+        bundle.manifest.author.trim().toLowerCase() !=
+            installed.manifest.author.trim().toLowerCase()) {
+      throw const PluginMarketException('主题回滚包身份不一致。');
+    }
+    return install(bundle, replaceExisting: true);
+  }
+
+  Future<void> _commitThemeFile(File target, Uint8List bytes) async {
+    final backup = File('${target.path}.theme-backup');
+    final temporary = File('${target.path}.theme-pending');
+    for (final file in [target, backup, temporary]) {
+      if (FileSystemEntity.typeSync(file.path, followLinks: false) ==
+          FileSystemEntityType.link) {
+        throw const PluginMarketException('主题事务文件不能是符号链接。');
+      }
+    }
+    await temporary.writeAsBytes(bytes, flush: true);
+    if (await target.exists()) {
+      if (await backup.exists()) await backup.delete();
+      await target.rename(backup.path);
+    }
+    try {
+      await temporary.rename(target.path);
+    } catch (_) {
+      if (!await target.exists() && await backup.exists()) {
+        await backup.rename(target.path);
+      }
+      rethrow;
+    } finally {
+      if (await temporary.exists()) await temporary.delete();
+    }
+    if (await backup.exists()) await backup.delete();
+  }
+
+  Future<void> _recoverThemeTransactions() async {
+    for (final root in <String>{pluginsRoot, preferredPluginsRoot}) {
+      final directory = Directory(root);
+      if (!await directory.exists()) continue;
+      await for (final file in directory.list(followLinks: false)) {
+        if (file is! File ||
+            !RegExp(r'^[a-z][a-z0-9-]{0,47}(?:\.previous)?\.zip\.theme-backup$')
+                .hasMatch(p.basename(file.path))) {
+          continue;
+        }
+        final target = File(
+            file.path.substring(0, file.path.length - '.theme-backup'.length));
+        if (FileSystemEntity.typeSync(target.path, followLinks: false) ==
+            FileSystemEntityType.link) {
+          continue;
+        }
+        if (await target.exists()) {
+          await file.delete();
+        } else {
+          await file.rename(target.path);
+        }
+      }
+    }
+  }
+
   Future<List<InstalledPlugin>> listInstalled() async {
     await _ensurePluginsRoot();
     _recoverLegacyUpgrades();
+    await _recoverThemeTransactions();
     final result = <InstalledPlugin>[];
     final roots = <String>{pluginsRoot, preferredPluginsRoot};
     for (final root in roots) {
@@ -1334,7 +1480,12 @@ class PluginMarketService {
         final bundle = validatePackage(await entity.readAsBytes());
         if (bundle.manifest.id != id) continue;
         if (result.any((item) => item.id == id)) continue;
-        final installDir = p.join(root, id);
+        final versionDirectory =
+            p.join(root, id, 'versions', bundle.packageSha256);
+        final installDir = bundle.manifest.isTheme &&
+                await Directory(versionDirectory).exists()
+            ? versionDirectory
+            : p.join(root, id);
         final installedManifest = File(p.join(installDir, 'plugin.json'));
         final installedEntry = File(p.join(installDir, bundle.manifest.entry));
         if (!await installedManifest.exists() ||
@@ -1450,6 +1601,26 @@ class PluginMarketService {
         (await listInstalled()).where((item) => item.id == id);
     if (installedPlugins.isEmpty) return;
     final installedPlugin = installedPlugins.first;
+    if (installedPlugin.manifest.isTheme) {
+      final versioned =
+          p.basename(p.dirname(installedPlugin.installDirectory)) == 'versions';
+      final themeRoot = versioned
+          ? p.dirname(p.dirname(installedPlugin.installDirectory))
+          : installedPlugin.installDirectory;
+      final root = p.dirname(themeRoot);
+      for (final suffix in [
+        '.zip',
+        '.previous.zip',
+        '.zip.theme-backup',
+        '.previous.zip.theme-backup'
+      ]) {
+        final file = File(p.join(root, '$id$suffix'));
+        if (await file.exists()) await file.delete();
+      }
+      final directory = Directory(themeRoot);
+      if (await directory.exists()) await directory.delete(recursive: true);
+      return;
+    }
     final root = p.dirname(installedPlugin.installDirectory);
     final zip = File(p.join(root, '$id.zip'));
     if (await zip.exists()) await zip.delete();

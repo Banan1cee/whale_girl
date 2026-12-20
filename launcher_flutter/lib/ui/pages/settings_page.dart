@@ -26,6 +26,7 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   static const List<String> _tabs = <String>['聊天', '看图', '语音', '搜索'];
+  static const String _appearanceDraftScope = 'launcher/settings/appearance';
 
   final TextEditingController _provider = TextEditingController();
   final TextEditingController _baseUrl = TextEditingController();
@@ -73,8 +74,30 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    _appearance = c.config;
+    c.themeSettingsDrafts.open(
+        _appearanceDraftScope, Map<String, Object?>.from(c.config.toJson()));
+    _restoreAppearanceDraft();
     _load();
+  }
+
+  void _restoreAppearanceDraft() {
+    _appearance = LauncherUiConfig.fromJson(Map<String, dynamic>.from(
+        c.themeSettingsDrafts.read(_appearanceDraftScope)));
+    _fill(_accentColor, _appearance.accentColor);
+    _fill(_tintColor, _appearance.tintColor);
+    _fill(_textColor, _appearance.textColor);
+  }
+
+  void _stageAppearanceDraft() {
+    _appearance = _appearance.copyWith(
+      accentColor: _accentColor.text.trim(),
+      tintColor: _tintColor.text.trim(),
+      textColor: _textColor.text.trim(),
+    );
+    c.themeSettingsDrafts.update(
+      _appearanceDraftScope,
+      Map<String, Object?>.from(_appearance.toJson()),
+    );
   }
 
   @override
@@ -177,10 +200,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _thinking = _read('thinking') == 'true';
       final secrets = configResult['secrets'];
       _adminConfigured = secrets is Map && secrets['admin.spell'] == true;
-      _appearance = c.config;
-      _fill(_accentColor, _appearance.accentColor);
-      _fill(_tintColor, _appearance.tintColor);
-      _fill(_textColor, _appearance.textColor);
+      _restoreAppearanceDraft();
       _loadFieldValues();
       if (!mounted) return;
       setState(() {
@@ -622,13 +642,11 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _saveAppearance() async {
-    _appearance = _appearance.copyWith(
-      accentColor: _accentColor.text.trim(),
-      tintColor: _tintColor.text.trim(),
-      textColor: _textColor.text.trim(),
-    );
+    _stageAppearanceDraft();
     final appearance = _appearance;
     await _enqueueSave(() => c.updateConfig(appearance, message: '外观设置已保存'));
+    c.themeSettingsDrafts.commit(
+        _appearanceDraftScope, Map<String, Object?>.from(appearance.toJson()));
     if (!mounted) return;
     setState(() => _status = '外观设置已保存。');
   }
@@ -644,6 +662,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (file == null || !mounted) return;
     setState(() {
       _appearance = _appearance.copyWith(backdrop: file.path);
+      _stageAppearanceDraft();
     });
     await _saveAppearance();
   }
@@ -1624,11 +1643,12 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 12),
           LauncherCheckbox(
             value: _appearance.isDark,
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(
+            onChanged: (value) => setState(() {
+              _appearance = _appearance.copyWith(
                 theme: value ? 'dark' : 'light',
-              ),
-            ),
+              );
+              _stageAppearanceDraft();
+            }),
             label: '深色模式（关闭后使用浅色）',
           ),
           const SizedBox(height: 10),
@@ -1679,11 +1699,11 @@ class _SettingsPageState extends State<SettingsPage> {
                         icon: Icons.hide_image_outlined,
                         onPressed: _appearance.backdrop.isEmpty
                             ? null
-                            : () => setState(
-                                  () => _appearance = _appearance.copyWith(
-                                    backdrop: '',
-                                  ),
-                                ),
+                            : () => setState(() {
+                                  _appearance =
+                                      _appearance.copyWith(backdrop: '');
+                                  _stageAppearanceDraft();
+                                }),
                       ),
                     ],
                   ),
@@ -1730,9 +1750,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   '拉伸铺满' => 'stretch',
                   _ => 'fill',
                 };
-                setState(
-                  () => _appearance = _appearance.copyWith(backdropFit: fit),
-                );
+                setState(() {
+                  _appearance = _appearance.copyWith(backdropFit: fit);
+                  _stageAppearanceDraft();
+                });
               },
             ),
           ),
@@ -1744,9 +1765,10 @@ class _SettingsPageState extends State<SettingsPage> {
             min: 0,
             max: 60,
             text: '${_appearance.backdropBlur.round()} px',
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(backdropBlur: value),
-            ),
+            onChanged: (value) => setState(() {
+              _appearance = _appearance.copyWith(backdropBlur: value);
+              _stageAppearanceDraft();
+            }),
           ),
           _sliderRow(
             colors,
@@ -1755,11 +1777,12 @@ class _SettingsPageState extends State<SettingsPage> {
             min: 0,
             max: 100,
             text: '${((1 - _appearance.backdropOpacity) * 100).round()}%',
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(
+            onChanged: (value) => setState(() {
+              _appearance = _appearance.copyWith(
                 backdropOpacity: 1 - value / 100,
-              ),
-            ),
+              );
+              _stageAppearanceDraft();
+            }),
           ),
           _sliderRow(
             colors,
@@ -1768,25 +1791,26 @@ class _SettingsPageState extends State<SettingsPage> {
             min: 0,
             max: 100,
             text: '${(_appearance.surfaceOpacity * 100).round()}%',
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(
-                surfaceOpacity: value / 100,
-              ),
-            ),
+            onChanged: (value) => setState(() {
+              _appearance = _appearance.copyWith(surfaceOpacity: value / 100);
+              _stageAppearanceDraft();
+            }),
           ),
           const SizedBox(height: 4),
           LauncherCheckbox(
             value: _appearance.monet,
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(monet: value),
-            ),
+            onChanged: (value) => setState(() {
+              _appearance = _appearance.copyWith(monet: value);
+              _stageAppearanceDraft();
+            }),
             label: '从背景图自动取色（莫奈）',
           ),
           LauncherCheckbox(
             value: _appearance.textHalo,
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(textHalo: value),
-            ),
+            onChanged: (value) => setState(() {
+              _appearance = _appearance.copyWith(textHalo: value);
+              _stageAppearanceDraft();
+            }),
             label: '文字描边（有背景图时提高可读性）',
           ),
           const SizedBox(height: 8),
@@ -1835,7 +1859,7 @@ class _SettingsPageState extends State<SettingsPage> {
             child: LauncherField(
               controller: controller,
               hint: '#RRGGBB',
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(_stageAppearanceDraft),
             ),
           ),
         ],

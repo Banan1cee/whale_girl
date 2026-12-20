@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 1,
   "id": "html-full-example",
   "name": "HTML 完整主题示例",
   "author": "Whale Girl",
@@ -23,5 +23,22 @@
       "ui/style.css",
       "ui/whale.svg"
     ]
-  }
+  },
+  "type": "full",
+  "compatibility": {
+    "sdk": "^1.0.0",
+    "platforms": [
+      "windows",
+      "linux",
+      "macos"
+    ]
+  },
+  "permissions": [
+    "settings.read",
+    "settings.write",
+    "persona.read",
+    "persona.write",
+    "reminders.read",
+    "reminders.write"
+  ]
 }

@@ -6,13 +6,14 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app/launcher_controller.dart';
 import 'app/launcher_theme.dart';
+import 'app/theme/theme_startup_guard.dart';
 import 'app/window_geometry.dart';
 import 'data/theme/launcher_theme_package.dart';
 import 'platform/launcher_platform.dart';
 import 'ui/shell/launcher_shell.dart';
 import 'ui/tokens/launcher_tokens.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   final runningInTest = Platform.environment.containsKey('FLUTTER_TEST');
   if (!runningInTest &&
@@ -42,8 +43,18 @@ Future<void> main() async {
   }
   final root = await LauncherPlatform.findRoot();
   final platform = LauncherPlatform(root);
-  final controller = LauncherAppController(platform: platform);
-  await controller.initialize();
+  final startupGuard = ThemeStartupGuard(platform.dataDirectory);
+  final safeMode =
+      ThemeStartupGuard.explicitlyRequested(arguments, Platform.environment) ||
+          startupGuard.needsRecovery;
+  final controller = LauncherAppController(
+    platform: platform,
+    themeStartupGuard: startupGuard,
+  );
+  await controller.initialize(skipThirdPartyThemes: safeMode);
+  if (safeMode) {
+    controller.statusText = '主题安全模式：已跳过第三方主题，可在原生页面重新应用主题';
+  }
   final requestedPage = Platform.environment['WHALE_LAUNCHER_PAGE'];
   if (requestedPage != null) {
     for (final page in LauncherPage.values) {

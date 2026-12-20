@@ -112,8 +112,7 @@ class LauncherExecutableTheme {
             : const <String>{'surfaces', 'chrome'},
         'ui');
     if (full &&
-        (package.schema != 2 ||
-            ui['engine'] != 'html' ||
+        (ui['engine'] != 'html' ||
             ui['fallback'] != 'native' ||
             ui['entry'] is! String ||
             !(ui['entry'] as String).toLowerCase().endsWith('.html') ||
@@ -123,7 +122,7 @@ class LauncherExecutableTheme {
                         .toLowerCase()
                         .endsWith('.js'))))) {
       throw const LauncherThemeException(
-          '完整主题要求 schema 2、HTML 入口、JavaScript 脚本及 native 回退。');
+          '完整主题要求 HTML 入口、JavaScript 脚本及 native 回退。');
     }
     final assets = <String>[];
     final rawAssets = ui['assets'] ?? const <Object?>[];
@@ -286,6 +285,21 @@ class LauncherExecutableTheme {
           _checkFileSize(
               installDirectory, package.backgroundScript, maxSurfaceBytes);
         }
+      }
+    }
+    final previewPath = package.metadata['preview'];
+    if (previewPath != null) {
+      final declared = <String>{
+        ...assets,
+        package.backgroundImage,
+      };
+      if (previewPath is! String ||
+          !declared.contains(previewPath) ||
+          !archiveFiles.contains(previewPath)) {
+        throw const LauncherThemeException('主题预览图片必须是已声明且存在的图片资源。');
+      }
+      if (checkFiles) {
+        _checkFileSize(installDirectory, previewPath, maxBackgroundBytes);
       }
     }
     if (surfaces.isEmpty && !hasBackground && !hasChrome) {

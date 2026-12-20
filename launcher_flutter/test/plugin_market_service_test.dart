@@ -255,11 +255,12 @@ void main() {
     }
   });
 
-  test('schema 2 full HTML theme retains declared assets after restart',
+  test('schema 1 full HTML theme retains declared assets after restart',
       () async {
     final archive = Archive()
       ..addFile(
-        ArchiveFile.string('plugin.json', _executableThemeManifestJson()),
+        ArchiveFile.string('plugin.json',
+            _executableThemeManifestJson(minAppVersion: '4.9.0')),
       )
       ..addFile(ArchiveFile.string('theme.json', _fullThemeJson()))
       ..addFile(ArchiveFile.string('ui/index.html', '<!doctype html>'))
@@ -287,7 +288,7 @@ void main() {
       final theme = jsonDecode(
         await File('${installed.installDirectory}/theme.json').readAsString(),
       ) as Map<String, dynamic>;
-      expect(theme['schema'], 2);
+      expect(theme['schema'], 1);
       for (final asset in <String>[
         'ui/index.html',
         'ui/theme.css',
@@ -342,17 +343,39 @@ void main() {
     expect(bundle.files.keys, containsAll(paths.skip(2)));
   });
 
-  test('schema 2 full theme rejects missing and invalid declared assets', () {
+  test('full HTML theme requires a 4.9.0 minimum host version', () {
+    for (final minimum in ['4.5.0', '4.8.99', '4.9.0']) {
+      final archive = Archive()
+        ..addFile(ArchiveFile.string('plugin.json',
+            _executableThemeManifestJson(minAppVersion: minimum)))
+        ..addFile(ArchiveFile.string('theme.json', _fullThemeJson()))
+        ..addFile(ArchiveFile.string('ui/index.html', '<html></html>'))
+        ..addFile(ArchiveFile.string('ui/theme.css', 'body {}'))
+        ..addFile(ArchiveFile.string('ui/theme.js', 'document.title="sample";'))
+        ..addFile(ArchiveFile.bytes('ui/logo.png', _pngBytes));
+      final bytes = Uint8List.fromList(ZipEncoder().encodeBytes(archive));
+      if (minimum == '4.9.0') {
+        expect(service.validatePackage(bytes).manifest.minAppVersion, minimum);
+      } else {
+        expect(
+            () => service.validatePackage(bytes),
+            throwsA(isA<PluginMarketException>().having(
+                (error) => error.message, 'message', contains('4.9.0'))));
+      }
+    }
+  });
+
+  test('schema 1 full theme rejects missing and invalid declared assets', () {
     for (final archive in <Archive>[
       Archive()
-        ..addFile(
-            ArchiveFile.string('plugin.json', _executableThemeManifestJson()))
+        ..addFile(ArchiveFile.string('plugin.json',
+            _executableThemeManifestJson(minAppVersion: '4.9.0')))
         ..addFile(ArchiveFile.string('theme.json', _fullThemeJson()))
         ..addFile(ArchiveFile.string('ui/index.html', '<html></html>'))
         ..addFile(ArchiveFile.string('ui/theme.css', 'body {}')),
       Archive()
-        ..addFile(
-            ArchiveFile.string('plugin.json', _executableThemeManifestJson()))
+        ..addFile(ArchiveFile.string('plugin.json',
+            _executableThemeManifestJson(minAppVersion: '4.9.0')))
         ..addFile(ArchiveFile.string('theme.json', _fullThemeJson()))
         ..addFile(ArchiveFile.string('ui/index.html', '<html></html>'))
         ..addFile(ArchiveFile.bytes('ui/theme.css', <int>[0xff, 0xfe]))
@@ -429,14 +452,15 @@ Uint8List _executableThemeZip() {
   return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
 }
 
-String _executableThemeManifestJson() => jsonEncode(<String, dynamic>{
+String _executableThemeManifestJson({String minAppVersion = '4.5.0'}) =>
+    jsonEncode(<String, dynamic>{
       'format': 'whale-plugin/1',
       'kind': 'theme',
       'id': 'test-exec-theme',
       'name': '测试可执行主题',
       'author': 'Codex',
       'version': '1.0.0',
-      'minAppVersion': '4.5.0',
+      'minAppVersion': minAppVersion,
       'description': '测试可执行主题。',
       'entry': 'theme.json',
       'runtime': 'theme-runtime',
@@ -480,7 +504,7 @@ String _executableThemeJson() => jsonEncode(<String, dynamic>{
     });
 
 String _fullThemeJson() => jsonEncode(<String, dynamic>{
-      'schema': 2,
+      'schema': 1,
       'id': 'test-exec-theme',
       'name': 'Full HTML Theme',
       'ui': <String, dynamic>{

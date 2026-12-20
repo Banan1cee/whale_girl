@@ -45,14 +45,10 @@ void main() {
     expect(result.toString(), isNot(contains('private')));
   });
   test('unrecognized and write operations are denied', () {
-    for (final method in [
-      'runtime.start',
-      'settings.get',
-      'settings.update',
-      'process.exec'
-    ]) {
+    for (final method in ['runtime.start', 'settings.update', 'process.exec']) {
       expect(call(method)['error'], {'code': 'METHOD_NOT_ALLOWED'});
     }
+    expect(call('settings.get')['error'], {'code': 'PERMISSION_DENIED'});
   });
   test('native navigation accepts known routes only', () {
     expect(call('navigation.openNative', {'page': 'settings'})['ok'], true);
@@ -60,6 +56,42 @@ void main() {
     expect(call('navigation.openNative', {'page': '../secret'})['ok'], false);
     expect(call('navigation.openNative', {'page': 'status', 'extra': 1})['ok'],
         false);
+  });
+  test('theme navigation shares selected page without opening native UI', () {
+    expect(call('navigation.getCurrent')['result'], {'page': 'status'});
+    expect(call('navigation.navigate', {'page': 'themes'})['ok'], true);
+    expect(host.page, LauncherPage.themes);
+    expect(selected, isNull);
+    expect(call('navigation.getCurrent')['result'], {'page': 'themes'});
+    expect(call('navigation.getCurrent', {'page': 'status'})['ok'], false);
+    expect(call('navigation.navigate', {'page': '../secret'})['ok'], false);
+    expect(call('navigation.navigate', {'page': 'status', 'extra': 1})['ok'],
+        false);
+    active = false;
+    expect(call('navigation.navigate', {'page': 'status'})['error'],
+        {'code': 'THEME_INACTIVE'});
+    expect(host.page, LauncherPage.themes);
+  });
+
+  test('candidate may read the route but cannot navigate', () async {
+    final candidate = ThemeBridge(host,
+        isActive: () => true, openNative: (_) {}, initializationOnly: true);
+    addTearDown(candidate.dispose);
+    host.selectPage(LauncherPage.reminders);
+    final read = {
+      'method': 'navigation.getCurrent',
+      'params': <String, Object?>{}
+    };
+    final write = {
+      'method': 'navigation.navigate',
+      'params': {'page': 'themes'}
+    };
+    expect(candidate.call(read)['result'], {'page': 'reminders'});
+    expect((await candidate.callAsync(read))['result'], {'page': 'reminders'});
+    expect(candidate.call(write)['error'], {'code': 'METHOD_NOT_ALLOWED'});
+    expect((await candidate.callAsync(write))['error'],
+        {'code': 'METHOD_NOT_ALLOWED'});
+    expect(host.page, LauncherPage.reminders);
   });
   test('stale and disposed themes cannot call the host', () {
     active = false;

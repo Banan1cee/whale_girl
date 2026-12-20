@@ -25,6 +25,7 @@ import '../pages/reminders_page.dart';
 import '../pages/settings_page.dart';
 import '../pages/status_page.dart';
 import '../pages/stickers_page.dart';
+import '../pages/themes_page.dart';
 import '../pages/voice_page.dart';
 import '../widgets/launcher_widgets.dart';
 import '../widgets/launcher_theme_surface.dart';
@@ -100,14 +101,175 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     exit(0);
   }
 
+  Future<bool> _confirmPersonaSelect(String id) async {
+    if (!await AutoSaveForm.flushAll() || !mounted) return false;
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('主题请求切换人设'),
+            content: const Text('确认后将切换当前使用的人设。可在原生人设页面查看和编辑预设。'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('取消')),
+              TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('确认')),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> _themeWindowOperation(String method) async {
+    switch (method) {
+      case 'window.minimize':
+        await windowManager.minimize();
+      case 'window.maximize':
+        await windowManager.maximize();
+      case 'window.restore':
+        await windowManager.unmaximize();
+        await windowManager.restore();
+    }
+  }
+
+  Future<bool> _confirmSettingsUpdate(Map<String, Object?> patch) async {
+    if (!await AutoSaveForm.flushAll() || !mounted) return false;
+    const labels = {
+      'theme': '明暗模式',
+      'monet': '背景取色',
+      'textHalo': '文字光晕',
+      'backdropOpacity': '背景不透明度',
+      'surfaceOpacity': '面板不透明度'
+    };
+    String display(Object? value) => value is bool
+        ? (value ? '开启' : '关闭')
+        : value == 'dark'
+            ? '深色'
+            : value == 'light'
+                ? '浅色'
+                : '$value';
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('主题请求修改界面设置'),
+            content: Text(patch.entries
+                .map((entry) => '${labels[entry.key]}：${display(entry.value)}')
+                .join('\n')),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('取消')),
+              TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('确认')),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<bool> _confirmRuntimeControl(String method) async {
+    final label = switch (method) {
+      'runtime.start' => '启动鲸鲸内核',
+      'runtime.stop' => '停止鲸鲸内核',
+      _ => '重启鲸鲸内核',
+    };
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('主题请求$label'),
+            content: Text('当前主题请求$label。确认后将执行此操作。'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('取消')),
+              TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('确认')),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<bool> _confirmReminderOperation(
+      String method, Map<String, Object?> params) async {
+    final creating = method == 'reminders.create';
+    final action = creating ? '创建提醒' : '取消提醒';
+    final details = creating
+        ? '发送对象：${params['chatId']}\n提醒内容：${params['text']}\n'
+            '时间：${DateTime.fromMillisecondsSinceEpoch((params['dueAt'] as num).toInt()).toLocal()}'
+        : '提醒编号：${params['id']}';
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('主题请求$action'),
+            content: Text('$details\n\n确认后将执行此操作。'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('取消')),
+              TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('确认')),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
   LauncherAppController get controller => widget.controller;
   final Map<LauncherPage, Widget> _pages = {};
   final Set<LauncherPage> _nativePages = {};
   bool _fullThemeBypassed = false;
   String _themePageKey = '';
+  final Map<LauncherExecutableTheme, GlobalKey> _fullThemeKeys = {};
+
+  GlobalKey _fullThemeKey(LauncherExecutableTheme theme) =>
+      _fullThemeKeys.putIfAbsent(theme, () => GlobalKey());
 
   @override
   Widget build(BuildContext context) {
+    final candidate = controller.pendingTheme;
+    _fullThemeKeys.removeWhere((theme, _) =>
+        !identical(theme, candidate) &&
+        !identical(theme, controller.activeExecutableTheme));
+    if (candidate == null) return _buildActive(context);
+    final bridge = ThemeBridge(controller,
+        isActive: () =>
+            mounted && identical(controller.pendingTheme, candidate),
+        openNative: (_) {},
+        initializationPackage: candidate.package,
+        initializationOnly: true);
+    return Stack(children: [
+      _buildActive(context),
+      Positioned.fill(
+          child: IgnorePointer(
+              child: Opacity(
+                  opacity: 0,
+                  child: LauncherThemeSurfaceHost(
+                    key: _fullThemeKey(candidate),
+                    theme: candidate,
+                    surface: candidate.fullSurface!,
+                    page: controller.page.name,
+                    onNavigate: (_) {},
+                    onThemeRequest: bridge.call,
+                    onThemeAsyncRequest: bridge.callAsync,
+                    onThemeReady: () async {
+                      try {
+                        await controller.confirmPendingTheme(candidate);
+                      } catch (_) {
+                        controller.rejectPendingTheme(candidate);
+                      }
+                    },
+                    onThemeFailure: () =>
+                        controller.rejectPendingTheme(candidate),
+                  )))),
+    ]);
+  }
+
+  Widget _buildActive(BuildContext context) {
     final nextThemePageKey = '${controller.activeThemePluginId}:'
         '${identityHashCode(controller.activeExecutableTheme)}:'
         '${controller.activeTheme?.visualDigest() ?? ''}:'
@@ -125,6 +287,11 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     if (executable != null && full != null && !_fullThemeBypassed) {
       final bridge = ThemeBridge(
         controller,
+        confirmRuntimeControl: _confirmRuntimeControl,
+        confirmSettingsUpdate: _confirmSettingsUpdate,
+        windowOperation: _themeWindowOperation,
+        confirmPersonaSelect: _confirmPersonaSelect,
+        confirmReminderOperation: _confirmReminderOperation,
         isActive: () =>
             mounted &&
             !_fullThemeBypassed &&
@@ -150,18 +317,24 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                 )),
             Expanded(
                 child: LauncherThemeSurfaceHost(
-              key: ValueKey('full-theme:$_themePageKey'),
+              key: _fullThemeKey(executable),
               theme: executable,
               surface: full,
               page: controller.page.name,
               stateChanges: controller,
+              readStorageChange: () =>
+                  controller.themeStorageChange(executable.package.id),
               onThemeRequest: bridge.call,
+              onThemeAsyncRequest: bridge.callAsync,
+              onThemeReady: () => controller.themeStartupGuard
+                  ?.markReady(executable.package.id),
               onThemeFailure: () {
                 if (!mounted ||
                     _fullThemeBypassed ||
                     !identical(controller.activeExecutableTheme, executable)) {
                   return;
                 }
+                controller.themeStartupGuard?.markFailed(executable.package.id);
                 setState(() => _fullThemeBypassed = true);
                 controller.selectPage(LauncherPage.settings);
               },
@@ -269,6 +442,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       LauncherPage.bridge => BridgePage(controller: controller),
       LauncherPage.diagnostics => DiagnosticsPage(controller: controller),
       LauncherPage.plugins => PluginsPage(controller: controller),
+      LauncherPage.themes => ThemesPage(controller: controller),
       LauncherPage.settings => SettingsPage(controller: controller),
     };
     final executable = controller.activeExecutableTheme;
@@ -278,6 +452,11 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     }
     final bridge = ThemeBridge(
       controller,
+      confirmRuntimeControl: _confirmRuntimeControl,
+      confirmSettingsUpdate: _confirmSettingsUpdate,
+      windowOperation: _themeWindowOperation,
+      confirmPersonaSelect: _confirmPersonaSelect,
+      confirmReminderOperation: _confirmReminderOperation,
       isActive: () =>
           mounted && identical(controller.activeExecutableTheme, executable),
       openNative: (target) {
@@ -287,13 +466,25 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
         });
         controller.selectPage(target);
       },
+      navigate: (target) {
+        if (_nativePages.contains(target)) {
+          setState(() {
+            _nativePages.remove(target);
+            _pages.remove(target);
+          });
+        }
+        controller.selectPage(target);
+      },
     );
     final themed = LauncherThemeSurfaceHost(
       key: ValueKey('theme:${executable.package.id}:${page.name}'),
       theme: executable,
       surface: surface,
       page: page.name,
+      readStorageChange: () =>
+          controller.themeStorageChange(executable.package.id),
       onThemeRequest: bridge.call,
+      onThemeAsyncRequest: bridge.callAsync,
       stateChanges: controller,
       onNavigate: (name) {
         for (final target in LauncherPage.values) {
@@ -1000,6 +1191,7 @@ class _NavItem extends StatelessWidget {
         LauncherPage.bridge => Icons.chat_bubble_outline_rounded,
         LauncherPage.diagnostics => Icons.monitor_heart_outlined,
         LauncherPage.plugins => Icons.storefront_outlined,
+        LauncherPage.themes => Icons.palette_outlined,
         LauncherPage.settings => Icons.settings_outlined,
       };
 

@@ -10,6 +10,13 @@
     <main class="layout">
       <aside class="rail">
         <img class="mark" src="whale.svg" alt="鲸鲸">
+        <nav class="rail-nav" aria-label="原生业务页面">
+          <button data-theme-page="status">概览</button><button data-theme-page="persona">人设</button>
+          <button data-theme-page="reminders">提醒</button><button data-theme-page="bridge">桥接</button>
+          <button data-theme-page="settings">外观</button><button data-page="stickers">表情</button><button data-page="voice">语音</button>
+          <button data-page="moments">朋友圈</button><button data-page="diagnostics">诊断</button>
+          <button data-page="settings">全部设置</button><button data-page="plugins">市场</button><button data-page="themes">主题</button>
+        </nav>
         <span class="rail-label">TIDE / 01</span>
       </aside>
       <section class="content">
@@ -17,7 +24,7 @@
           <p class="eyebrow">WHALE GIRL · DESKTOP</p>
           <span class="pill"><i></i><span id="runtime-label">正在连接</span></span>
         </header>
-        <div class="hero">
+        <div class="hero" data-theme-section="status">
           <h1>让每次对话，<br><em>都有回响。</em></h1>
           <p class="copy">这是一个完全由 HTML、CSS 与 JavaScript 绘制的主题界面。窗口管理与业务能力仍由鲸鲸桌面宿主提供。</p>
           <div class="actions">
@@ -25,6 +32,22 @@
             <span id="app-version" class="version">等待鲸鲸 SDK…</span>
           </div>
         </div>
+        <section class="business" aria-label="工作台操作">
+          <article data-theme-section="status bridge"><h2>连接状态</h2><p id="connection-state">正在读取连接状态…</p></article>
+          <article data-theme-section="status persona"><h2>人设预设</h2><label for="persona-list">选择预设</label><select id="persona-list"></select><button id="select-persona" disabled>应用人设</button></article>
+          <article data-theme-section="status settings"><h2>常用外观</h2><p id="appearance-state">正在读取外观…</p><button id="toggle-appearance" disabled>切换深浅色</button></article>
+        </section>
+        <p id="notice" role="status" aria-live="polite">正在连接宿主…</p>
+<section data-theme-section="status reminders" class="reminder-panel" aria-labelledby="reminder-heading">
+  <h2 id="reminder-heading">提醒管理</h2>
+  <p>提醒将由鲸鲸发送给指定会话，创建与取消都需要宿主确认。</p>
+  <label for="reminder-chat">会话 ID</label><input id="reminder-chat" maxlength="120" required>
+  <label for="reminder-text">提醒内容</label><input id="reminder-text" maxlength="200" required>
+  <label for="reminder-at">发送时间</label><input id="reminder-at" type="datetime-local" required>
+  <label for="reminder-type">会话类型</label><select id="reminder-type"><option value="private">私聊</option><option value="group">群聊</option></select>
+  <div class="actions"><button id="create-reminder">创建提醒</button><button id="refresh-reminders">刷新列表</button></div>
+  <p id="reminder-notice" role="status" aria-live="polite">等待主题激活…</p><ul id="reminder-list"></ul>
+</section>
         <footer><span>THEME RUNTIME / 1.0</span><span>CSS · HTML · JS</span></footer>
       </section>
     </main>

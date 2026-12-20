@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -17,6 +18,42 @@ import '../../data/theme/theme_resource_uri.dart';
 import '../../data/theme/theme_sdk.dart';
 import 'launcher_widgets.dart';
 
+class ThemeHostRequest {
+  const ThemeHostRequest({required this.id, required this.payload});
+
+  final String id;
+  final Map<String, Object?> payload;
+}
+
+ThemeHostRequest? parseThemeHostRequest(Object? value) {
+  if (value is! Map ||
+      value.length != 3 ||
+      value['id'] is! String ||
+      !RegExp(r'^[a-zA-Z0-9_-]{1,96}$').hasMatch(value['id'] as String) ||
+      value['method'] is! String ||
+      value['params'] is! Map) {
+    return null;
+  }
+  return ThemeHostRequest(
+    id: value['id'] as String,
+    payload: <String, Object?>{
+      'method': value['method'],
+      'params': value['params'],
+    },
+  );
+}
+
+Map<String, Object?> correlateThemeHostResponse(String id, Object? value) {
+  if (value is! Map || value.keys.any((key) => key is! String)) {
+    return <String, Object?>{
+      'id': id,
+      'ok': false,
+      'error': <String, Object?>{'code': 'INVALID_RESPONSE'},
+    };
+  }
+  return <String, Object?>{...Map<String, Object?>.from(value), 'id': id};
+}
+
 class LauncherThemeSurfaceHost extends StatelessWidget {
   const LauncherThemeSurfaceHost({
     super.key,
@@ -25,8 +62,11 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
     required this.page,
     required this.onNavigate,
     this.onThemeRequest,
+    this.onThemeAsyncRequest,
     this.onThemeFailure,
+    this.onThemeReady,
     this.stateChanges,
+    this.readStorageChange,
   });
 
   final LauncherExecutableTheme theme;
@@ -34,8 +74,11 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
   final String page;
   final ValueChanged<String> onNavigate;
   final Map<String, Object?> Function(Object?)? onThemeRequest;
+  final FutureOr<Map<String, Object?>> Function(Object?)? onThemeAsyncRequest;
   final VoidCallback? onThemeFailure;
+  final FutureOr<void> Function()? onThemeReady;
   final Listenable? stateChanges;
+  final Map<String, Object?>? Function()? readStorageChange;
 
   @override
   Widget build(BuildContext context) {
@@ -49,9 +92,12 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
           theme: theme,
           surface: surface,
           onThemeRequest: onThemeRequest,
+          onThemeAsyncRequest: onThemeAsyncRequest,
           onThemeFailure: onThemeFailure,
+          onThemeReady: onThemeReady,
           page: page,
           stateChanges: stateChanges,
+          readStorageChange: readStorageChange,
         ),
       LauncherThemeSurfaceEngine.widget => _WidgetSpecSurface(
           theme: theme,
@@ -108,24 +154,46 @@ class _HtmlSurface extends StatefulWidget {
       {required this.theme,
       required this.surface,
       this.onThemeRequest,
+      this.onThemeAsyncRequest,
       this.onThemeFailure,
+      this.onThemeReady,
       this.stateChanges,
+      this.readStorageChange,
       required this.page});
 
   final LauncherExecutableTheme theme;
   final LauncherThemeSurface surface;
   final Map<String, Object?> Function(Object?)? onThemeRequest;
+  final FutureOr<Map<String, Object?>> Function(Object?)? onThemeAsyncRequest;
   final VoidCallback? onThemeFailure;
+  final FutureOr<void> Function()? onThemeReady;
 
   final String page;
 
   final Listenable? stateChanges;
+  final Map<String, Object?>? Function()? readStorageChange;
 
   @override
   State<_HtmlSurface> createState() => _HtmlSurfaceState();
 }
 
 class _HtmlSurfaceState extends State<_HtmlSurface> {
+  InAppWebViewController? _controller;
+
+  @override
+  void didUpdateWidget(covariant _HtmlSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final controller = _controller;
+    // 壳层每次重建都会生成桥接回调，订阅读取最新 widget 即可；重订阅会重复发送初始事件。
+    if (controller != null &&
+        !_failureReported &&
+        (oldWidget.stateChanges != widget.stateChanges ||
+            (oldWidget.onThemeRequest == null) !=
+                (widget.onThemeRequest == null))) {
+      _subscribe(controller);
+    }
+  }
+
   late final ThemeLoadDeadline _loadDeadline;
   ThemeRuntimeSubscription? _subscription;
   String? _script;
@@ -158,14 +226,43 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
     if (!mounted || source == null || request == null) return;
     _subscription = ThemeRuntimeSubscription(
       source: source,
-      readStatus: () => request(
+      readStatus: () => widget.onThemeRequest!(
           {'method': 'runtime.getStatus', 'params': <String, Object?>{}}),
+      readSettings: () => widget.onThemeRequest!(
+          {'method': 'settings.get', 'params': <String, Object?>{}}),
+      readNavigation: () => widget.onThemeRequest!(
+          {'method': 'navigation.getCurrent', 'params': <String, Object?>{}}),
+      readStorageChange: () => widget.readStorageChange?.call(),
       emit: (status) {
         if (!mounted) return;
         controller
             .evaluateJavascript(
                 source:
                     "window.dispatchEvent(new CustomEvent('whale:runtime.changed', {detail: ${jsonEncode(status)}}));")
+            .catchError((Object _) => null);
+      },
+      emitSettings: (settings) {
+        if (!mounted) return;
+        controller
+            .evaluateJavascript(
+                source:
+                    "window.dispatchEvent(new CustomEvent('whale:settings.changed', {detail: ${jsonEncode(settings)}}));")
+            .catchError((Object _) => null);
+      },
+      emitNavigation: (navigation) {
+        if (!mounted) return;
+        controller
+            .evaluateJavascript(
+                source:
+                    "window.dispatchEvent(new CustomEvent('whale:navigation.changed', {detail: ${jsonEncode(navigation)}}));")
+            .catchError((Object _) => null);
+      },
+      emitStorageChange: (change) {
+        if (!mounted) return;
+        controller
+            .evaluateJavascript(
+                source:
+                    "window.dispatchEvent(new CustomEvent('whale:storage.changed', {detail: ${jsonEncode(change)}}));")
             .catchError((Object _) => null);
       },
     )..start();
@@ -179,7 +276,8 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       _subscription?.stop();
       setState(() => _error = '主题页面加载超过 5 秒，请检查入口及脚本');
       _reportFailure();
-    })..start();
+    })
+      ..start();
     try {
       var source = File(widget.theme.absolutePath(widget.surface.entry))
           .readAsStringSync();
@@ -244,17 +342,44 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
     }
     return InAppWebView(
       onWebViewCreated: (controller) {
+        _controller = controller;
         if (widget.onThemeRequest != null) {
           controller.addJavaScriptHandler(
               handlerName: 'whaleTheme',
-              callback: (List<dynamic> args) {
+              callback: (List<dynamic> args) async {
                 if (!mounted || args.length != 1) {
                   return {
                     'ok': false,
                     'error': {'code': 'INVALID_REQUEST'}
                   };
                 }
-                return widget.onThemeRequest!(args.single);
+                final request = parseThemeHostRequest(args.single);
+                if (request == null) {
+                  return {
+                    'ok': false,
+                    'error': {'code': 'INVALID_REQUEST'}
+                  };
+                }
+                final id = request.id;
+                final payload = request.payload;
+                if (widget.onThemeReady != null &&
+                    payload['method'] == 'theme.ready' &&
+                    (payload['params'] as Map).isEmpty) {
+                  if (_failureReported) {
+                    return {
+                      'id': id,
+                      'ok': false,
+                      'error': {'code': 'THEME_INACTIVE'}
+                    };
+                  }
+                  _loadDeadline.cancel();
+                  await widget.onThemeReady!();
+                  return {'id': id, 'ok': true, 'result': null};
+                }
+                final response =
+                    await (widget.onThemeAsyncRequest?.call(payload) ??
+                        widget.onThemeRequest!(payload));
+                return correlateThemeHostResponse(id, response);
               });
         }
       },
@@ -305,7 +430,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
           }
         }
         if (!mounted || _failureReported) return;
-        _loadDeadline.cancel();
+        if (widget.onThemeReady == null) _loadDeadline.cancel();
         _subscribe(controller);
       },
       onLoadStart: (controller, url) {

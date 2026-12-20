@@ -14,6 +14,7 @@ class RemindersPage extends StatefulWidget {
 }
 
 class _RemindersPageState extends State<RemindersPage> {
+  static const _draftScope = 'launcher/settings/reminders';
   final _time = TextEditingController();
   final _max = TextEditingController();
   final _quiet = TextEditingController();
@@ -34,10 +35,69 @@ class _RemindersPageState extends State<RemindersPage> {
   String _status = '';
   String _diaryProgress = '';
   List<Map<String, dynamic>> _items = [];
+  bool _draftReady = false;
+  bool _restoringDraft = false;
   LauncherAppController get c => widget.controller;
+
+  Map<String, TextEditingController> get _draftFields => {
+        'diary.time': _time,
+        'reminder.maxPerDay': _max,
+        'reminder.quietAfterMinutes': _quiet,
+        'care.everyMinutes': _every,
+        'care.jitterMinutes': _jitter,
+        'care.maxPerDay': _careMax,
+        'care.quietAfterMinutes': _careQuiet,
+        'care.windows': _windows,
+        'groupIdle.silenceMinutes': _idleSilence,
+        'groupIdle.cooldownMinutes': _idleCooldown,
+        'groupIdle.maxPerDay': _idleMax,
+        'groupIdle.windows': _idleWindows,
+        'groupIdle.groups': _idleGroups,
+      };
+
+  Map<String, Object?> _draftSnapshot() => {
+        for (final entry in _draftFields.entries) entry.key: entry.value.text,
+        'diary.enabled': _diary,
+        'diary.sendToOwner': _send,
+        'reminder.enabled': _reminder,
+        'care.enabled': _care,
+        'care.onlyMaster': _onlyMaster,
+        'care.allowGroups': _groups,
+        'care.allowOthers': _others,
+        'groupIdle.enabled': _idle,
+      };
+
+  void _stageDraft() {
+    if (!_draftReady || _restoringDraft) return;
+    c.themeSettingsDrafts.update(_draftScope, _draftSnapshot());
+  }
+
+  void _change(VoidCallback action) {
+    setState(action);
+    _stageDraft();
+  }
+
+  void _restoreDraft() {
+    final draft = c.themeSettingsDrafts.read(_draftScope);
+    for (final entry in _draftFields.entries) {
+      entry.value.text = draft[entry.key] as String;
+    }
+    _diary = draft['diary.enabled'] as bool;
+    _send = draft['diary.sendToOwner'] as bool;
+    _reminder = draft['reminder.enabled'] as bool;
+    _care = draft['care.enabled'] as bool;
+    _onlyMaster = draft['care.onlyMaster'] as bool;
+    _groups = draft['care.allowGroups'] as bool;
+    _others = draft['care.allowOthers'] as bool;
+    _idle = draft['groupIdle.enabled'] as bool;
+  }
+
   @override
   void initState() {
     super.initState();
+    for (final field in _draftFields.values) {
+      field.addListener(_stageDraft);
+    }
     _load();
   }
 
@@ -73,6 +133,8 @@ class _RemindersPageState extends State<RemindersPage> {
       final care = config['care'] as Map<String, dynamic>? ?? {};
       final idle = config['groupIdle'] as Map<String, dynamic>? ?? {};
       setState(() {
+        // 刷新提醒列表也会重新读取配置，不能覆盖宿主保留的未保存输入。
+        _restoringDraft = true;
         _diary = diary['enabled'] == true;
         _send = diary['sendToOwner'] == true;
         _time.text = '${diary['time'] ?? '23:00'}';
@@ -98,6 +160,10 @@ class _RemindersPageState extends State<RemindersPage> {
             idle['windows'] is List ? (idle['windows'] as List).join('\n') : '';
         _idleGroups.text =
             idle['groups'] is List ? (idle['groups'] as List).join('\n') : '';
+        c.themeSettingsDrafts.open(_draftScope, _draftSnapshot());
+        _restoreDraft();
+        _draftReady = true;
+        _restoringDraft = false;
         _items = items;
         _loading = false;
         _status = '';
@@ -114,6 +180,8 @@ class _RemindersPageState extends State<RemindersPage> {
 
   Future<void> _save() async {
     if (_loading) return;
+    _stageDraft();
+    final savedDraft = _draftSnapshot();
     final patch = <String, dynamic>{
       'diary.enabled': _diary,
       'diary.sendToOwner': _send,
@@ -160,6 +228,10 @@ class _RemindersPageState extends State<RemindersPage> {
     }
     final ok = await c.savePatch(patch, done: '主动与提醒设置已保存');
     if (!ok) throw StateError(c.statusText);
+    // 保存期间的新输入仍是草稿，不应被较早请求的成功响应清掉。
+    final latestDraft = c.themeSettingsDrafts.read(_draftScope);
+    c.themeSettingsDrafts.commit(_draftScope, savedDraft);
+    c.themeSettingsDrafts.update(_draftScope, latestDraft);
     if (mounted) setState(() => _status = c.statusText);
   }
 
@@ -278,11 +350,11 @@ class _RemindersPageState extends State<RemindersPage> {
                   LauncherCheckbox(
                       value: _diary,
                       label: '每天自动写',
-                      onChanged: (v) => setState(() => _diary = v)),
+                      onChanged: (v) => _change(() => _diary = v)),
                   LauncherCheckbox(
                       value: _send,
                       label: '写完发给主人',
-                      onChanged: (v) => setState(() => _send = v)),
+                      onChanged: (v) => _change(() => _send = v)),
                 ]),
                 const SizedBox(height: 10),
                 SizedBox(
@@ -319,7 +391,7 @@ class _RemindersPageState extends State<RemindersPage> {
                 LauncherCheckbox(
                     value: _reminder,
                     label: '开启提醒',
-                    onChanged: (v) => setState(() => _reminder = v)),
+                    onChanged: (v) => _change(() => _reminder = v)),
                 const SizedBox(height: 10),
                 Wrap(spacing: 16, runSpacing: 12, children: [
                   _number('每天最多提醒几次（0 = 不限）', _max),
@@ -346,19 +418,19 @@ class _RemindersPageState extends State<RemindersPage> {
                   LauncherCheckbox(
                       value: _care,
                       label: '开启定时关心',
-                      onChanged: (v) => setState(() => _care = v)),
+                      onChanged: (v) => _change(() => _care = v)),
                   LauncherCheckbox(
                       value: _onlyMaster,
                       label: '只找主人',
-                      onChanged: (v) => setState(() => _onlyMaster = v)),
+                      onChanged: (v) => _change(() => _onlyMaster = v)),
                   LauncherCheckbox(
                       value: _groups,
                       label: '允许定时关心群聊',
-                      onChanged: (v) => setState(() => _groups = v)),
+                      onChanged: (v) => _change(() => _groups = v)),
                   LauncherCheckbox(
                       value: _others,
                       label: '允许主动找别人',
-                      onChanged: (v) => setState(() => _others = v)),
+                      onChanged: (v) => _change(() => _others = v)),
                 ]),
                 const SizedBox(height: 10),
                 Wrap(spacing: 16, runSpacing: 12, children: [
@@ -391,7 +463,7 @@ class _RemindersPageState extends State<RemindersPage> {
                 LauncherCheckbox(
                     value: _idle,
                     label: '开启群聊冷场开话题',
-                    onChanged: (v) => setState(() => _idle = v)),
+                    onChanged: (v) => _change(() => _idle = v)),
                 const SizedBox(height: 10),
                 Wrap(spacing: 16, runSpacing: 12, children: [
                   _number('安静多久后开口（分钟）', _idleSilence),

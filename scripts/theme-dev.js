@@ -32,8 +32,8 @@ function validate(directory) {
   const theme = JSON.parse(read(manifest.entry));
   const ui = theme.ui;
   if (!manifest.id || theme.id !== manifest.id || !manifest.name || !manifest.version ||
-      theme.schema !== 2 || ui?.layout !== 'full' || ui.engine !== 'html' || ui.fallback !== 'native') {
-    throw new Error('This tool supports Schema 2 full HTML themes only');
+      theme.schema !== 1 || ui?.layout !== 'full' || ui.engine !== 'html' || ui.fallback !== 'native') {
+    throw new Error('This tool supports Schema 1 full HTML themes only');
   }
   if (Object.keys(ui).some(key => !['layout', 'engine', 'entry', 'script', 'fallback', 'assets'].includes(key))) {
     throw new Error('Unknown full-layout field');

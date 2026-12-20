@@ -15,6 +15,7 @@ async function main() {
     const result = validate(temp);
     assert.equal(result.files.size, 6);
     assert.equal(result.files.has('README.md'), false);
+    assert.equal(result.theme.schema, 1);
     const output = path.join(temp, 'theme.zip');
     fs.writeFileSync(output, zip(result.files));
     const server = previewServer(temp);
@@ -36,6 +37,9 @@ async function main() {
       'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert len(z.namelist())==6; assert z.read("theme.json")', output]);
     const themePath = path.join(temp, 'theme.json');
     const theme = result.theme;
+    fs.writeFileSync(themePath, JSON.stringify({...theme, schema: 2}));
+    assert.throws(() => validate(temp), /Schema 1/);
+    fs.writeFileSync(themePath, JSON.stringify(theme));
     for (const assets of [['../escape.css'], ['ui/style.css', 'ui/style.css'], ['ui/missing.css'], ['ui/app.exe']]) {
       fs.writeFileSync(themePath, JSON.stringify({...theme, ui: {...theme.ui, assets}}));
       assert.throws(() => validate(temp));
@@ -60,6 +64,20 @@ async function main() {
     assert.equal(count, 1);
     await window.whale.navigation.openNative('settings');
     assert.equal(emitted[0].detail.page, 'settings');
+    assert.equal((await window.whale.navigation.getCurrent()).page, 'settings');
+    const navigation = [];
+    const stopNavigation = window.whale.events.on('navigation.changed', value => {
+      assert.equal(Object.isFrozen(value), true);
+      navigation.push(value.page);
+    });
+    await window.whale.navigation.navigate('themes');
+    await window.whale.navigation.navigate('themes');
+    assert.equal((await window.whale.navigation.getCurrent()).page, 'themes');
+    assert.deepEqual(navigation, ['themes']);
+    stopNavigation();
+    await window.whale.navigation.navigate('status');
+    assert.deepEqual(navigation, ['themes']);
+    await assert.rejects(window.whale.navigation.navigate('invalid'), {code: 'INVALID_PARAMS'});
     await assert.rejects(window.whale.navigation.openNative('invalid'), {code: 'INVALID_PARAMS'});
     console.log('Theme developer tooling tests passed');
   } finally {fs.rmSync(temp, {recursive: true, force: true});}

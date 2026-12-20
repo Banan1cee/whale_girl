@@ -4,6 +4,7 @@
  * 提醒的 HTTP 接口。
  *
  *   GET  /api/reminders          启动器列表（本机）
+ *   POST /api/reminders/create   创建一条（本机）
  *   POST /api/reminders/cancel   取消一条（本机）
  *   GET  /api/reminders/due      桥接来领到点的（只允许本机 + 桥接 token）
  *   POST /api/reminders/ack      桥接回执（只允许本机 + 桥接 token）
@@ -48,6 +49,26 @@ module.exports = function register(router) {
         // 规则跟主动搭话同源同语义，但存在 config.reminder.*，界面也独立
         rules: out.rules,
       });
+    }
+
+    // HTML 主题通过桌面启动器先取得原生确认，再复用提醒领域能力创建任务。
+    if (info.pathname === '/api/reminders/create' && method === 'POST') {
+      const body = await readBody(req) || {};
+      try {
+        const out = await hostCall(runtime, 'reminders.create@1', {
+          chatId: body.chatId,
+          text: body.text,
+          at: body.at,
+          chatType: body.chatType,
+        });
+        return json(res, 200, { ok: true, item: {
+          id: out.id, dueAt: out.dueAt, status: out.status,
+        } });
+      } catch (error) {
+        return json(res, Number(error?.statusCode) || 400, {
+          ok: false, error: String(error?.code || error?.message || '提醒创建失败'),
+        });
+      }
     }
 
     if (info.pathname === '/api/reminders/cancel' && method === 'POST') {
