@@ -3,7 +3,7 @@
   一键构建 runtime\：node.exe + CPython 3.12 embeddable + 桥接依赖 + manifest.json
 
 .DESCRIPTION
-  4.0 打包流水线的第一步。在构建机联网跑一次，产物随安装包发布，用户端零网络：
+  仅在更新仓库运行库时联网准备一次，产物提交到 runtime/，安装包直接复用：
 
     runtime\node.exe        Node 内核
     runtime\python\         CPython 3.12 embeddable（已装好桥接依赖）
@@ -163,7 +163,7 @@ $ffmpegLock = Get-Content -LiteralPath $ffmpegLockPath -Raw -Encoding UTF8 | Con
 if ([string]$ffmpegLock.version -ne '9.1') {
   Fail ("FFmpeg 源码锁版本是 {0}，构建脚本按 9.1 校验" -f $ffmpegLock.version)
 }
-if (-not $FFmpegExe) { Fail '构建 runtime 必须传入 -FFmpegExe（FFmpeg 9.1 Windows x64 产物）' }
+if (-not $FFmpegExe) { $FFmpegExe = Join-Path $root 'runtime\ffmpeg\bin\ffmpeg.exe' }
 $ffmpegArtifact = (Resolve-Path -LiteralPath $FFmpegExe -ErrorAction SilentlyContinue).Path
 if (-not $ffmpegArtifact) { Fail "-FFmpegExe 指向的文件不存在：$FFmpegExe" }
 $ffmpegArtifactHash = Assert-FFmpegBinary $ffmpegArtifact ([string]$ffmpegLock.version)
@@ -465,4 +465,6 @@ Info "node   : $(& $nodeExe -v)"
 Info "ffmpeg : $($manifest.ffmpeg.version)（$installedFfmpegHash）"
 Info "包数量 : $($packagesObj.Count)"
 Info "manifest: runtime\manifest.json"
+& $nodeExe (Join-Path $root 'scripts\runtime-integrity.js') --write
+if ($LASTEXITCODE -ne 0) { Fail '运行库逐文件清单生成失败' }
 Info "提醒：wheelhouse（$($manifest.sizes.wheelhouseMB) MB）只是构建缓存，打安装包时要排除。"
