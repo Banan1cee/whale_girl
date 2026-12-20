@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 161 | Bing 返回首页或区域不符的结果，360 同址循环跳转或超时 | Bing 搜索入口缺少明确区域与语言，HTTP 跳转丢失服务端会话 Cookie | 使用明确区域的国际入口，识别首页响应并停止重复补搜；同源请求链携带临时 Cookie，补齐榜单错题过滤 | 4.7.3 | `tests/search-network.test.js`、`tests/search-adaptation.test.js`，真实联网查询 |
 | 160 | Flutter 启动器迁移后状态、主人/群聊选择、提醒与日记反馈、记忆恢复、诊断包和插件授权细节缺失或不一致 | Flutter 页面未完整承接旧版展示、联系人选择、恢复选择及权限确认行为，部分写入与命令结果处理也不完整 | 补齐状态字段与服务端时间戳、联系人选择及旧配置兼容、待保存设置刷新、提醒目标和日记状态、自动快照与失败处理、脱敏诊断资料和逐项权限选择 | 4.7.2 | `launcher_flutter/test/launcher_api_test.dart`、`persona_page_test.dart`、`reminders_page_test.dart`、`plugin_market_service_test.dart`、`launcher_regressions_test.dart`、`scripts/test-local-configuration.cjs` |
 | 159 | Markdown 的四至六级标题、引用及分隔线未完整适配启动器主题，长文和宽表格阅读不便 | 文档样式只覆盖部分元素，两个展示入口分别维护 Markdown 参数 | 统一为 LauncherMarkdown，补齐主题样式与阅读层级、限制正文宽度并让表格横向滚动 | 4.6.1 | `launcher_flutter/test/launcher_markdown_test.dart`（全部文字类型、5 份实际文档、深浅主题与窄宽窗口、表格滚动） |
 | 158 | 插件市场免责声明在深色模式下文字过暗，难以阅读 | Markdown 读取 Flutter 原生 Material 主题，无法继承 material_ui 启动器配色 | 文档页与插件图文介绍共用显式 Markdown 样式，标题、正文和链接使用启动器主题颜色 | 4.6.1 | `launcher_flutter/test/dialog_regressions_test.dart`（深色、浅色实际文字颜色及确认重试） |
