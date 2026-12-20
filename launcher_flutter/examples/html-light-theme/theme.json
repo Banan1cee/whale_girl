@@ -1,0 +1,15 @@
+{
+  "schema": 2,
+  "id": "html-light-example",
+  "name": "极简白",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "colors": {
+    "accent": "#2456B8", "background": "#F4F6F8", "surface": "#FFFFFF",
+    "text": "#19242F", "muted": "#536171", "border": "#CDD4DD", "field": "#FFFFFF"
+  },
+  "ui": {
+    "layout": "full", "engine": "html", "entry": "ui/index.html",
+    "script": "ui/app.js", "fallback": "native", "assets": ["ui/style.css"]
+  }
+}

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>极简白 · 鲸鲸</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#main" aria-label="鲸鲸工作台">鲸鲸<span>极简白</span></a>
+    <nav aria-label="原生业务页面">
+      <button data-page="persona">人设</button>
+      <button data-page="reminders">提醒</button>
+      <button data-page="bridge">微信桥接</button>
+      <button data-page="settings">设置</button>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="heading"><div><h1>运行概览</h1><p>查看鲸鲸状态，继续处理日常工作。</p></div><button data-page="status" class="primary">打开原生控制台</button></div>
+    <p id="notice" role="status">正在连接鲸鲸宿主…</p>
+    <section aria-labelledby="runtime-heading">
+      <div class="section-heading"><h2 id="runtime-heading">服务状态</h2><span>随宿主状态更新</span></div>
+      <dl class="status-table">
+        <div><dt>鲸鲸内核</dt><dd id="running">等待状态</dd></div>
+        <div><dt>服务就绪</dt><dd id="ready">等待状态</dd></div>
+        <div><dt>桥接服务</dt><dd id="bridge">等待状态</dd></div>
+        <div><dt>微信连接</dt><dd id="wechat">等待状态</dd></div>
+        <div><dt>运行时长</dt><dd id="uptime">—</dd></div>
+        <div><dt>任务状态</dt><dd id="busy">等待状态</dd></div>
+      </dl>
+    </section>
+    <section aria-labelledby="pages-heading">
+      <div class="section-heading"><h2 id="pages-heading">更多功能</h2><span>打开 Flutter 原生页面</span></div>
+      <div class="page-links"><button data-page="stickers">表情包</button><button data-page="voice">语音</button><button data-page="moments">朋友圈</button><button data-page="diagnostics">诊断</button><button data-page="plugins">插件与主题</button></div>
+      <p class="help">此示例提供运行状态与页面导航。启停内核、编辑配置及其他业务操作在原生页面完成。</p>
+    </section>
+    <footer><span id="version">等待版本信息</span><span>HTML · CSS · JavaScript</span></footer>
+  </main>
+</body>
+</html>

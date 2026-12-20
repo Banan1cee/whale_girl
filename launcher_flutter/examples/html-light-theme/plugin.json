@@ -1,0 +1,14 @@
+{
+  "format": "whale-plugin/1",
+  "kind": "theme",
+  "id": "html-light-example",
+  "name": "极简白",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "minAppVersion": "4.9.0",
+  "description": "顶部导航与紧凑状态表格，业务操作通过原生页面完成。",
+  "entry": "theme.json",
+  "runtime": "theme-runtime",
+  "provides": {},
+  "calls": []
+}
