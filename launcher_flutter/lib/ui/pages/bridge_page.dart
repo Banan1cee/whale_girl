@@ -469,7 +469,7 @@ class _BridgePageState extends State<BridgePage> {
                     ]),
                 const SizedBox(height: 7),
                 const Small(
-                    '图片、语音和表情包在微信 4.2+ 可尝试后台发送；不支持或失败时按前台兜底设置处理。朋友圈发布仍需前台。'),
+                    '图片、语音和表情包在微信 4.2+ 可尝试后台发送；不支持或失败时按前台兜底设置处理。朋友圈后台操作失败时不会切到前台重试。'),
                 const SizedBox(height: 12),
                 if (_loadingAccounts)
                   const LinearProgressIndicator(minHeight: 2)

@@ -1217,6 +1217,18 @@ class Bot {
     turn.lease = admission.lease;
     turn.key = key;
 
+    try {
+      const knowledge = require('../memory/knowledge');
+      const result = knowledge.command(this.config, msg, clean.text);
+      if (result) return { action: 'reply', key, msg, atMe, canned: result, reason: 'knowledge_command' };
+      msg.knowledge = knowledge.recall(this.config, msg, String(clean.text || '').slice(0, 500));
+    } catch (error) {
+      this.logger?.warn('知识库操作失败：' + (String(error.message).startsWith('knowledge_') ? error.message : error.code || error.name));
+      if (/^(记住|全局记住|本群记住|修改知识|忘掉知识)[：:]/.test(String(clean.text))) {
+        return { action: 'reply', key, msg, atMe, canned: '知识未保存，请确认权限、编号和内容，或在启动器知识库中检查。', reason: 'knowledge_error' };
+      }
+    }
+
     // 固定话术：查自己的号等（canned.js）。
     // 以前这些排在所有闸门前面（M19）：mute、禁言群、静默期、burst_limit 全挡不住；
     // 现在挪到静音/禁言/限流之后 —— 被静音时一律不接，self_wxid 等分支
@@ -1284,7 +1296,10 @@ class Bot {
     // 默认由聊天模型自行调用查询工具；只有退出 Agent 或插件接管时才保留兼容预搜索。
     // 原生网页工具留在同一聊天模型里，不为本地取时再跑一个检索分类器。
     const useAgent = chatAgentTools.eligible(this);
-    const shouldSearch = !useAgent;
+    const mustSearch = useAgent && this.config.agentTools?.webSearch === true
+      && this.config.websearch?.enabled !== false && !nativeSearch
+      && require('../core/search/temporal').requiredSearch(clean.text);
+    const shouldSearch = !useAgent || mustSearch;
     // 搜索结果在 if 之后还要用（webText / 状态 / 原因），所以声明必须在外面
     let searchResult = null;
     if (shouldSearch) {

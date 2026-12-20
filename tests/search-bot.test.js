@@ -201,3 +201,17 @@ test('搜索阶段被取消时按取消收尾，不回退也不继续生成', as
   assert.deepEqual(result, { action: 'ignore', reason: 'cancelled' });
   assert.equal(fallback.mock.callCount(), 0);
 });
+
+
+test('Agent 时效统计提问先取得证据，联网关闭时不强制预搜索', async t => {
+  const {bot,message}=fixture(t,false);
+  bot.llm.supportsAgentTools=()=>true;
+  bot.plugins.supports=()=>false;
+  const calls=t.mock.method(searchService,'search',async()=>({status:'ok',text:'2025榜单证据',items:[]}));
+  const decision=await bot.decide({...message,text:'去年CS top20有哪些'});
+  assert.equal(decision.action,'reply'); assert.equal(calls.mock.callCount(),1);
+  assert.equal(decision.msg.webText,'2025榜单证据');
+  bot.config.agentTools.webSearch=false;
+  await bot.decide({...message,msgId:'second',text:'今年销量排名有哪些'});
+  assert.equal(calls.mock.callCount(),1);
+});

@@ -70,6 +70,7 @@ function readError(code) {
 }
 
 function actionError(code) {
+  if (code === 'background_unavailable') return '后台无法核对微信窗口、动态或编辑框，已停止。请检查微信是否最小化或留有草稿';
   if (code === 'unsupported') return '当前微信依赖不支持朋友圈互动';
   if (code === 'target_not_found') return '没有找到匹配的发布者和正文关键词，请换一段更准确的正文关键词';
   if (code === 'target_mismatch') return '找到的动态与发布者/关键词不完全一致，已放弃操作，避免误点';

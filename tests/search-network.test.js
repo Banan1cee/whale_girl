@@ -26,6 +26,7 @@ function fakeHttps(t, handler) {
   t.mock.method(https, 'get', (url, options, callback) => {
     const call = { url: String(url), options, destroyed: false };
     calls.push(call);
+    const callIndex = calls.length - 1;
     const req = new EventEmitter();
     let res;
     let idleTimer;
@@ -44,7 +45,7 @@ function fakeHttps(t, handler) {
     };
     later(() => {
       if (call.destroyed) return;
-      const spec = handler(call, calls.length - 1) || {};
+      const spec = handler(call, callIndex) || {};
       if (spec.error) return req.emit('error', new Error(spec.error));
       if (spec.never) return;
       res = new EventEmitter();
@@ -239,8 +240,8 @@ test('drip-fed response has an absolute deadline and destroys the request', asyn
   const started = Date.now();
   assert.deepEqual(await web.search('显卡行情', { timeoutMs: 35 }), []);
   assert.ok(Date.now() - started < 500);
-  assert.equal(calls.length, 1, 'no fresh full timeout for normalized retry');
-  assert.equal(calls[0].destroyed, true);
+  assert.ok(calls.length >= 2, 'both first-round sources start');
+  assert.ok(calls.every(call => call.destroyed), 'all requests close within the shared deadline');
 });
 
 test('redirect cycles are bounded and preserve required Weibo headers', async (t) => {
@@ -395,7 +396,7 @@ test('天气超时仍有预算走搜索回退，底层天气连接确实关闭',
     llm: { complete: async () => '{"need":true,"kind":"weather","query":"测试城 明天 天气","city":"测试城","timeRange":"tomorrow"}' } });
   assert.equal(value.status, 'ok');
   assert.equal(calls.find(x => new URL(x.url).hostname === 'api.open-meteo.com').destroyed, true);
-  assert.ok(calls.some(x => hostname(x) === 'cn.bing.com'));
+  assert.ok(calls.some(x => hostname(x) === 'www.bing.com'));
   assert.ok(value.attempts.some(x => x.provider === 'open-meteo' && x.code === 'deadline_exceeded'));
 });
 
@@ -417,4 +418,36 @@ test('Bing 跳转链接还原真实来源并去掉跟踪参数', () => {
   const target = 'https://example.test/article?utm_source=bing&id=1#section';
   const html = bing(['显卡行情', 'https://www.bing.com/ck/a?u=a1' + Buffer.from(target).toString('base64url')]);
   assert.equal(web.parseBing(html)[0].url, 'https://example.test/article?id=1');
+});
+
+
+test('360 同址跳转携带刚设置的会话 Cookie，避免重复 302', async t => {
+  const { getText } = require('../src/adapters/search/transport');
+  const calls = fakeHttps(t, call => call.options.headers.Cookie === 'session=ready'
+    ? {body: 'search results'}
+    : {status:302, headers:{location:call.url,'set-cookie':['session=ready; Path=/; Secure; HttpOnly']}});
+  assert.equal(await getText('https://www.so.com/s?q=test',{timeoutMs:1000}), 'search results');
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].options.headers.Cookie,undefined);
+  assert.equal(calls[1].options.headers.Cookie,'session=ready');
+});
+test('跳转会话 Cookie 不发给其他站点，也不跨请求持久化', async t => {
+  const { getText } = require('../src/adapters/search/transport');
+  const calls=fakeHttps(t, (call,index)=> index===0
+    ? {status:302,headers:{location:'https://other.example/result','set-cookie':['session=private; Path=/']}}
+    : {body:'ok'});
+  await getText('https://www.so.com/s?q=test',{timeoutMs:1000});
+  await getText('https://www.so.com/s?q=other',{timeoutMs:1000});
+  assert.equal(calls.length,3);
+  assert.ok(calls.every(call => !call.options.headers.Cookie));
+});
+test('Bing 国际入口声明区域与语言，仍保留查询词', async t => {
+  const calls=fakeHttps(t,()=>({body:one}));
+  const bingSource=require('../src/adapters/search/bing');
+  assert.equal((await bingSource.search('显卡行情',{timeoutMs:1000})).length,1);
+  const url=new URL(calls[0].url);
+  assert.equal(url.hostname,'www.bing.com');
+  assert.equal(url.searchParams.get('cc'),'us');
+  assert.equal(url.searchParams.get('setlang'),'en');
+  assert.equal(url.searchParams.get('q'),'显卡行情');
 });

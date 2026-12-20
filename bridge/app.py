@@ -351,6 +351,10 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
                     with self.gui_lock:
                         if self.gui is None:
                             return False
+                        if G.BACKGROUND_SEND:
+                            from moments_background import run_interaction
+                            return run_interaction(self, WeChat(gui=self.gui, db=self.db).Moment,
+                                                   action, query, G.log)
                         self.bind_gui_window(self.gui)
                         moment = WeChat(gui=self.gui, db=self.db).Moment
                         if action == 'comments_reply':
@@ -374,7 +378,7 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
                     with self.gui_lock:
                         if not allowed():
                             return 'failed', 'job_cancelled'
-                        return publish_isolated(self, query, allowed, G.log)
+                        return publish_isolated(self, query, allowed, G.log, background=G.BACKGROUND_SEND)
 
             moments_reader = MomentsReader(self.db, G.LOCAL_HTTP, self.bot_url.rsplit('/webhook', 1)[0], {'x-bot-token': self.token, 'x-whale-bridge': '1'}, G.log, interact=moments_interact, publish=moments_publish).start()
         except Exception as exc:
