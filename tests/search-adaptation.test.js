@@ -23,6 +23,8 @@ test('相对年份使用指定年份，时效统计提问强制检索，陈述�
 test('年份不能成为相关性唯一依据，也不会用发表年份否决正确事件年份', () => {
   assert.equal(quality.relevanceScore('2025 CS top20', row('2025 年手机销量 top20')), 0);
   assert.equal(quality.relevanceScore('2025 CS top20', row('2024 CS top20')), 0);
+  assert.equal(quality.relevanceScore('HLTV 2025 top20', row('HLTV Counter-Strike news')), 0);
+  assert.equal(quality.relevanceScore('2025 CS top20 完整名单', row('2025 CS Rankings高校排名前20名单')), 0);
   assert.ok(quality.relevanceScore('2025 CS top20', { ...row('2025 CS top20'), publishedAt: '2026-01-10' }) > 0);
   assert.equal(temporal.matchesYears('2025 CS after:2026-01-01', row('2026 CS')), false);
 });

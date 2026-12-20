@@ -44,7 +44,11 @@ function modelNames(text) {
 
 function relevanceScore(query, item) {
   const hay = `${item.title || ''} ${item.snippet || ''}`.toLowerCase();
+  if (/top\s*\d+|榜单|排名|名单|前\s*\d+/i.test(query)
+    && !/top\s*\d+|榜单|排名|名单|ranking|ranked|best\s+players/i.test(hay)) return 0;
   if (/(手机|机器|机型|型号|iphone)/i.test(query) && /(蔷薇科|苹果属|malus|水果|落叶乔木|果树)/i.test(hay)) return 0;
+  if (/\bcs(?:2|go)?\b.*top\s*\d+/i.test(query)
+    && /cs\s*rankings|院校|高校|大学|计算机学科/i.test(hay)) return 0;
   const models = modelNames(query);
   const found = modelNames(hay);
   if (models.length && !models.every(x => found.includes(x))) return 0;

@@ -17,11 +17,12 @@ async function searchResult(query, opts = {}) {
   const q = body + (site ? ' site:' + site : '');
   const attempts = [], all = [], staleItems = [];
   const seen = new Set();
+  const unavailable = new Set();
   let deadlineExpired = false;
   const budget = () => remaining({ ...opts, deadline });
   const valid = () => quality.splitFreshness(q, all, opts).items;
   const ask = async (provider, term, reserve = false) => {
-    if (deadlineExpired || opts.signal?.aborted || budget() <= 0) return;
+    if (unavailable.has(provider) || deadlineExpired || opts.signal?.aborted || budget() <= 0) return;
     if (site && !term.toLowerCase().includes('site:' + site.toLowerCase())) term += ' site:' + site;
     const start = Date.now();
     const left = budget();
@@ -48,6 +49,7 @@ async function searchResult(query, opts = {}) {
       // 保留上游总预算耗尽后停止补搜的修复；首源的预留预算超时仍可切备用源。
       if (err?.code === 'deadline_exceeded' && timeoutMs >= left) deadlineExpired = true;
       const info = errorInfo(err);
+      if (['blocked', 'search_homepage'].includes(info.code)) unavailable.add(provider);
       attempts.push({ provider, status: 'failed', code: info.code, error: info, elapsedMs: Date.now() - start });
       report(opts.trace, 'failed', { provider, ...info });
     }
