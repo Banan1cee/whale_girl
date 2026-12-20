@@ -12,6 +12,7 @@ from contextlib import ExitStack, contextmanager
 
 _health_lock = threading.Lock()
 _health = {}  # Per installation, in memory only. Never stores text or credentials.
+TEST_SYNTH_LIMIT = 30
 
 def synth_timeout(config):
     try:
@@ -96,7 +97,7 @@ def choose(config, incoming, is_group, rng, log=None, diagnostic=None, turn=None
     selected = rng() < chance / 100
     return decision(selected, 'probability_hit' if selected else 'probability_miss')
 
-def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=None, outcome=None, send_lock=None, diagnostic=None, turn=None):
+def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=None, outcome=None, send_lock=None, diagnostic=None, turn=None, test_id=None):
     """Synthesize first; only touch WeChat once the worker reports ready.
 
     Return True once recording may have begun, including uncertain results. This
@@ -118,7 +119,9 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
         return False
     with _health_lock:
         remaining = _health.get(root, (0, 0))[1] - time.monotonic()
-    if remaining > 0:
+    if test_id is not None and not re.fullmatch(r"[a-f0-9]{32}", test_id):
+        raise ValueError("无效的语音测试编号")
+    if remaining > 0 and test_id is None:
         report('synthesis', 'skipped', 'VOICE_PROVIDER_COOLDOWN')
         log("自动语音：接口连续异常，冷却中，回退文字；剩余 %.0fs" % remaining)
         if outcome is not None:
@@ -126,7 +129,11 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
         return False
     directory = os.path.join(root, "data", "voice-send-jobs")
     os.makedirs(directory, exist_ok=True)
-    path = os.path.join(directory, uuid.uuid4().hex + ".json")
+    path = os.path.join(directory, (test_id or uuid.uuid4().hex) + ".json")
+    limit = synth_timeout(settings(root))
+    if test_id is not None:
+        limit = min(limit, TEST_SYNTH_LIMIT)
+    created = False
     process = None
     released = False
     synthesized = False
@@ -134,21 +141,25 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
     slots = ExitStack()
     try:
         with open(path, "x", encoding="utf-8") as f:
+            created = True
             job = {"Text": text, "Hwnd": int(hwnd)}
+            if test_id is not None:
+                job["SynthTimeoutSec"] = limit
             if isinstance(turn, dict) and isinstance(turn.get('instructions'), str):
                 job['Instructions'] = turn['instructions'][:8000]
             json.dump(job, f, ensure_ascii=False)
         worker = os.path.join(root, "bridge", "voice_worker.py")
         process = subprocess.Popen([sys.executable, "-u", worker, path],
                                    cwd=root, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        limit = synth_timeout(settings(root))
         deadline = time.monotonic() + limit
         while process.poll() is None and not os.path.exists(path + ".ready"):
             check_cancelled()
-            if time.monotonic() > deadline:
+            if time.monotonic() >= deadline:
                 raise TimeoutError("语音合成超时（%.0fs），尚未开始录音" % limit)
             time.sleep(0.1)
         if os.path.exists(path + ".ready") and process.poll() is None:
+            if time.monotonic() > deadline:
+                raise TimeoutError("语音合成超时（%.0fs），尚未开始录音" % limit)
             synthesized = True
             report('synthesis', 'ready', 'VOICE_AUDIO_READY')
             _health_update(root, False)
@@ -193,7 +204,7 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
             with open(path + ".result", encoding="utf-8-sig") as f:
                 result = json.load(f)
             status = result.get("Status")
-            if not synthesized and result.get("ErrorKind") in ("timeout", "network", "http"):
+            if test_id is None and not synthesized and result.get("ErrorKind") in ("timeout", "network", "http"):
                 _health_update(root, True)
             if "RequestMs" in result:
                 log("自动语音接口：HTTP=%s 首响应=%sms 总耗时=%sms" % (
@@ -213,7 +224,7 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
     except Exception as exc:
         if outcome is not None:
             outcome.update(Status="uncertain" if released else "failed", Error=str(exc))
-        if stage == "合成" and isinstance(exc, TimeoutError):
+        if test_id is None and stage == "合成" and isinstance(exc, TimeoutError):
             _health_update(root, True)
         report({'合成': 'synthesis', '等待发送通道': 'prepare', '录音发送': 'recording'}[stage],
                'unconfirmed' if released else 'failed',
@@ -230,7 +241,7 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
             except Exception:
                 # Never forcibly kill a worker that might be holding recording keys.
                 pass
-        if process is None or process.poll() is not None:
+        if created and (process is None or process.poll() is not None):
             for suffix in ("", ".ready", ".go", ".go.tmp", ".result", ".cancel", ".claimed"):
                 try:
                     os.remove(path + suffix)

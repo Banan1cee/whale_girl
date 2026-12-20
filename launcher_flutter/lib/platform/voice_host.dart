@@ -7,7 +7,15 @@ class VoiceHost {
   final String root;
   bool get supported => Platform.isWindows;
   Future<Map<String, dynamic>> call(String action,
-      [Map<String, dynamic> body = const {}]) async {
+          [Map<String, dynamic> body = const {}]) =>
+      _run(action, body);
+
+  Future<Map<String, dynamic>> sendTest(
+          void Function(String, String) onProgress) =>
+      _run('test', const {'progress': true}, onProgress: onProgress);
+
+  Future<Map<String, dynamic>> _run(String action, Map<String, dynamic> body,
+      {void Function(String, String)? onProgress}) async {
     if (!supported) throw UnsupportedError('当前平台尚无与原版等价的语音录制发送适配');
     final executable = p.join(root, 'runtime', 'python', 'python.exe');
     final script = p.join(root, 'bridge', 'voice_host.py');
@@ -16,7 +24,15 @@ class VoiceHost {
     }
     final process = await Process.start(executable, ['-u', script, root],
         workingDirectory: root, runInShell: false);
-    final output = process.stdout.transform(utf8.decoder).join();
+    final lines = process.stdout.transform(utf8.decoder);
+    final output = onProgress == null
+        ? lines.join()
+        : lines.transform(const LineSplitter()).where((line) {
+            final row = jsonDecode(line) as Map<String, dynamic>;
+            if (row['progress'] is! String) return true;
+            onProgress(row['testId'] as String, row['progress'] as String);
+            return false;
+          }).join();
     final errors = process.stderr.transform(utf8.decoder).join();
     process.stdin.write(jsonEncode({...body, 'action': action}));
     await process.stdin.close();

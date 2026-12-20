@@ -9,7 +9,7 @@ except ImportError:
 
 class VoiceMixin:
 
-    def send_voice_reply(self, text, who, username, cancelled=None, outcome=None, diagnostic=None, turn=None):
+    def send_voice_reply(self, text, who, username, cancelled=None, outcome=None, diagnostic=None, turn=None, test_id=None):
         if not self.group_is_alive(username) or not self.account_send_allowed('自动语音'):
             if diagnostic is not None:
                 diagnostic('voice', 'resolve_target', 'failed', 'VOICE_ACCOUNT_OR_CHAT_NOT_READY')
@@ -44,6 +44,8 @@ class VoiceMixin:
                     return ''
                 return current
         kwargs = {'diagnostic': diagnostic} if diagnostic is not None else {}
+        if test_id is not None:
+            kwargs['test_id'] = test_id
         return G.voice_reply.deliver(G.ROOT, text, hwnd, prepare, G.log, cancelled=cancelled,
                                      outcome=outcome, send_lock=self.send_lock, turn=turn, **kwargs)
 

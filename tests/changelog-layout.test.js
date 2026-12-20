@@ -10,14 +10,17 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const versionHeadings = (text) => [...text.matchAll(/^##\s+(\d+\.\d+(?:\.\d+){0,2})\s*$/gm)]
   .map((match) => match[1]);
 
-test('Windows 主线更新记录保持单份，当前最新为 4.6.1', () => {
+test('Windows 主线版本、启动器和更新记录一致，保留完整的旧版更新记录', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.version, '4.6.1');
-  assert.match(read('launcher_flutter/pubspec.yaml'), /^version: 4\.6\.0$/m);
+  const launcher = read('launcher_flutter/pubspec.yaml').match(/^version:\s*(\S+)$/m);
+  assert.equal(launcher?.[1], pkg.version);
 
   const headings = versionHeadings(read('docs/CHANGELOG.md'));
-  assert.deepEqual(headings.slice(0, 11), [
-    '4.6.1', '4.6.0', '4.5.2', '4.5.1', '4.5.0',
+  assert.equal(headings[0], pkg.version);
+  const start = headings.indexOf('4.6.2');
+  assert.notEqual(start, -1);
+  assert.deepEqual(headings.slice(start, start + 12), [
+    '4.6.2', '4.6.1', '4.6.0', '4.5.2', '4.5.1', '4.5.0',
     '4.4.5', '4.4.4', '4.4.3', '4.4.2', '4.4.1', '4.4.0',
   ]);
   assert.equal(headings.filter(version => version === pkg.version).length, 1);
