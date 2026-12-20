@@ -6,6 +6,7 @@ const { render, releaseVersion } = require('./render-website-releases');
 const { describeError } = require('../src/infra/errors');
 const { validateSupport } = require('./website-support');
 const { COMMIT_ID } = require('./fetch-website-data');
+const { SNAPSHOT_FILE, validateSnapshot } = require('./website-supporters');
 const APP = 'https://github.com/whalegirl12/whale_girl';
 const APP_PATH = new URL(APP).pathname;
 const MARKET = 'https://github.com/Muzi0336/WG-plugins';
@@ -507,6 +508,18 @@ function teamPage(team) {
     + `<section class="page-section" aria-labelledby="thanks-heading"><p class="eyebrow">WITH THANKS</p><h2 id="thanks-heading">致谢与贡献者</h2><div class="credits-grid">${team.contributors.map(member => `<article class="credit-card"><img class="person-avatar" src="../images/team/${e(member.login)}.png" alt="" width="64" height="64" loading="lazy"><h3>${e(member.login)}</h3><p>${e(member.contribution)}</p>${link(`https://github.com/${member.login}`, 'GitHub')}</article>`).join('')}<article class="credit-card"><h3>上善无形</h3><p>图标原创角色作者，本项目图标为二创作品。</p>${link(`${APP}/blob/main/docs/NOTICE.md`, '素材署名与使用说明')}</article><article class="credit-card"><h3>上游开源项目</h3><p>感谢 wechatauto-replica、wxauto 及项目使用的开源工具。</p>${link(`${APP}#acknowledgements`, '查看完整致谢')}</article></div><p class="thanks-line">${e(team.thanks)}</p></section>`;
 }
 
+function supporterList(snapshot) {
+  if (!snapshot) return '<p class="supporters-note">名单暂未同步，可前往爱发电查看公开榜单。</p>';
+  const { syncedAt, names } = snapshot;
+  const time = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
+  }).format(new Date(syncedAt));
+  const list = names.length
+    ? `<ol aria-label="爱发电支持者，按最近一次发电从早到晚排列">${names.map(name => `<li>${e(name)}</li>`).join('')}</ol>`
+    : '<p class="supporters-note">当前没有公开的支持者名单。</p>';
+  return list + `<p class="supporters-note">最近同步于 <time datetime="${e(syncedAt)}">${e(time)}</time>（北京时间）</p>`;
+}
+
 function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: suppliedTips, support: suppliedSupport }) {
   const site = path.join(root, 'website');
   const target = path.resolve(output);
@@ -522,6 +535,7 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   const windows = releases.find(item => item.tag_name === feeds.windows.tag);
   if (windows) data = { ...data, latest: windows };
   const plugins = validatePlugins(data.plugins, data.sourceCommit);
+  const supporters = data.supporters ? validateSnapshot(data.supporters) : null;
   const support = validateSupport(suppliedSupport || JSON.parse(fs.readFileSync(path.join(site, 'content/support.json'), 'utf8')), site);
   const rawTips = validateTips(suppliedTips || JSON.parse(fs.readFileSync(path.join(site, 'content/tips.json'), 'utf8')));
   const tips = { ...rawTips, entries: rawTips.entries.map(item => ({ ...item, channel: item.channel || support.defaultChannel })) };
@@ -542,6 +556,7 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   };
   fill('stars', Number.isSafeInteger(data.stars) && data.stars >= 0 ? `<span class="star-count">${data.stars}</span>` : '');
   fill('team', teamCards(team, './', true));
+  fill('supporters', supporterList(supporters));
   fill('plugins', plugins.length ? pluginCards(plugins.slice(0, 3), './plugins/') : '<p>社区创作正在生长，欢迎提交你的插件。</p>');
   fill('thanks', `<p class="thanks-line wrap">${e(team.thanks)}</p>`);
   fill('overview', `<div class="overview-grid"><a href="./downloads/"><span>最新正式版</span><strong>${e(data.latest.tag_name)}</strong><span>下载与完整更新 ↗</span></a><a href="./plugins/"><span>社区插件</span><strong>${plugins.length}<em> 个</em></strong><span>发现新的可能 ↗</span></a><a href="./team/"><span>一起创造</span><strong>${team.members.length}<em> 位成员</em></strong><span>认识开发团队 ↗</span></a><a href="./support/"><span>持续的创作</span><strong>与你一起</strong><span>支持团队 ↗</span></a></div>`);
@@ -558,6 +573,8 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
     fs.writeFileSync(path.join(target, 'updates', key + '.json'), JSON.stringify(feed));
   }
   fs.writeFileSync(path.join(target, 'index.html'), home);
+  if (supporters) fs.writeFileSync(path.join(target, SNAPSHOT_FILE), JSON.stringify(supporters) + '\n');
+  else fs.rmSync(path.join(target, SNAPSHOT_FILE), { force: true });
   write('downloads/', '下载中心与历史版本', '鲸鲸 Windows 正式版、安卓测试版与历史安装文件。', downloads(releases, data.latest), 'downloads/');
   for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, Object.values(feeds).some(feed => feed.tag === item.tag_name) ? item : data.latest), 'downloads/');
   write('guide/', '使用教程', '安装鲸鲸、配置模型、接入微信、测试第一条回复并设置手机远程控制。', guidePage(), 'guide/');
