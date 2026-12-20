@@ -66,7 +66,7 @@ class CoverAudioTests(unittest.TestCase):
                                               lambda: "fixture-chat", lambda *args: None))
             args = calls[0]
             self.assertEqual(args[-2], root)
-            self.assertEqual(Path(args[-1]).parent, Path(root) / "data" / "voice-send-jobs")
+            self.assertEqual(Path(args[-1]).parent, Path(root).resolve() / "data" / "voice-send-jobs")
             self.assertTrue(args[-1].endswith(".json"))
     def test_configured_root_only_reads_host_config_cover_data_root(self):
         with tempfile.TemporaryDirectory() as root:

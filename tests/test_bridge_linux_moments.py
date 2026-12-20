@@ -73,7 +73,7 @@ class TextMoments(unittest.TestCase):
             with self.assertRaises(ValueError):
                 moments.choose_image(self.app, outside, post)
             moments.choose_image(self.app, path, post)
-            self.assertEqual(field.text, str(path))
+            self.assertEqual(field.text, str(path.resolve()))
             self.assertEqual(button.action_calls, 1)
 
     def test_feed_target_and_duplicate(self):
