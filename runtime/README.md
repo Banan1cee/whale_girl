@@ -15,3 +15,5 @@
 `wheelhouse/`、`dotnet/`、`vb-cable/`、Python 字节码与 `python/Scripts/` 不纳入本运行库。Scripts 中 pip 生成的命令入口可能包含准备机器路径，桥接使用 `python/python.exe` 直接导入依赖。VB-CABLE 仍由安装包流程单独准备。
 
 本目录是 Windows x64 二进制；Linux、Docker 的运行库继续由各自的平台流程准备。
+
+运行库使用 `scripts/prune-runtime.js` 的保守裁剪规则，移除 PyWin32 帮助和示例、NumPy f2py/头文件/开发链接文件，以及已卸载构建工具的元数据；许可证保留。`pythonwin` 中的 `win32ui`、NumPy 数学库和运行时模块继续保留。准备脚本自动执行相同规则，避免下一次更新重新带回开发文件。

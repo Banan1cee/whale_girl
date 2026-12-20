@@ -185,7 +185,8 @@ $cv2Hash = [BitConverter]::ToString($cv2Sha.ComputeHash(
   [Text.Encoding]::UTF8.GetBytes(($cv2Entries -join "`n"))
 )).Replace('-', '').ToLowerInvariant()
 $cv2Sha.Dispose()
-$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|cv2=$cv2Hash|node=$nodeVersion|ffmpeg=$($ffmpegLock.version):$ffmpegArtifactHash|schema=6"
+$pruneHash = Get-Sha256 (Join-Path $root 'scripts\prune-runtime.js')
+$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|cv2=$cv2Hash|node=$nodeVersion|ffmpeg=$($ffmpegLock.version):$ffmpegArtifactHash|prune=$pruneHash|schema=7"
 $checkCode = "import cv2, numpy as np, wechatauto, psutil, win32com, comtypes, uiautomation, pysilk; import winrt.windows.media.ocr, winrt.windows.graphics.imaging, winrt.windows.storage.streams, winrt.windows.devices.enumeration, winrt.windows.media.devices, winrt.windows.foundation, winrt.windows.foundation.collections, winrt.windows.media.playback; gray = cv2.cvtColor(np.zeros((12, 12, 3), np.uint8), cv2.COLOR_RGB2GRAY); assert cv2.matchTemplate(gray, cv2.resize(gray, (5, 5)), cv2.TM_CCOEFF_NORMED).shape == (8, 8); print('imports ok, wechatauto ' + str(getattr(wechatauto, '__version__', '')))"
 $marker = Join-Path $runtime '.built'
 $cachedFfmpegOk = (Test-Path -LiteralPath $ffmpegDest -PathType Leaf) -and
@@ -426,6 +427,9 @@ Get-ChildItem $pythonDir -Recurse -Directory -Filter '__pycache__' -ErrorAction 
 Get-ChildItem $sitePackages -Recurse -Directory -ErrorAction SilentlyContinue |
   Where-Object { $_.Name -in @('tests', 'test') } |
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+& $nodeExe (Join-Path $root 'scripts\prune-runtime.js') $runtime
+if ($LASTEXITCODE -ne 0) { Fail '运行库保守裁剪失败' }
+foreach ($tool in @('pip', 'setuptools', 'wheel')) { $packagesObj.Remove($tool) }
 $after = (Get-ChildItem $pythonDir -Recurse -File | Measure-Object Length -Sum).Sum
 Info ("  省了 {0:N1} MB（{1:N1} → {2:N1} MB）" -f (($before - $after) / 1MB), ($before / 1MB), ($after / 1MB))
 
@@ -444,6 +448,7 @@ $manifest = [ordered]@{
   }
   packages = $packagesObj
   compat   = [ordered]@{ cv2 = $cv2Hash }
+  pruning  = [ordered]@{ profile = 1; scriptSha256 = $pruneHash }
   sizes    = [ordered]@{
     pythonMB     = [math]::Round($pyFiles.Sum / 1MB, 1)
     wheelhouseMB = [math]::Round(((Get-ChildItem $wheelhouse -File | Measure-Object Length -Sum).Sum / 1MB), 1)

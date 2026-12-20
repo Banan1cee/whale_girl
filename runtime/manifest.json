@@ -28,7 +28,6 @@
     "MouseInfo": "0.1.3",
     "numpy": "2.5.5",
     "pillow": "13.0.0",
-    "pip": "26.3.1",
     "psutil": "7.2.2",
     "PyAutoGUI": "0.9.54",
     "pycparser": "3.12",
@@ -40,13 +39,11 @@
     "pytweening": "1.2.0",
     "pywin32": "312",
     "requests": "2.34.2",
-    "setuptools": "84.2.1",
     "silk-python": "0.2.9",
     "typing_extensions": "4.15.0",
     "uiautomation": "2.0.29",
     "urllib3": "2.8.0",
     "wechatauto-replica": "1.3.0.10",
-    "wheel": "0.48.0",
     "winrt-runtime": "3.2.1",
     "winrt-Windows.Devices.Enumeration": "3.2.1",
     "winrt-Windows.Foundation": "3.2.1",
@@ -63,7 +60,11 @@
     "cv2": "979c78157d9b0dae5a27db102cc086be76426309d53e12f7b0927ddc58be2a42"
   },
   "sizes": {
-    "pythonMB": 109.4,
+    "pythonMB": 104.6,
     "wheelhouseMB": 89.4
+  },
+  "pruning": {
+    "profile": 1,
+    "scriptSha256": "715cd6926f6e20ac954d00f7a6fbcd1e4406c53f03224520324cbca0abe196e0"
   }
 }
