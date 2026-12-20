@@ -196,7 +196,7 @@ def collect_own_comments(db, query, factory=None):
     return result
 
 
-def reply_to_comment(moment, query, log=None):
+def reply_to_comment(moment, query, log=None, *, background=None):
     """回复唯一确定的评论，并用本地 DB 复读确认；UI 操作成功本身视为待核实。"""
     from moments_actions import _bring_foreground, _open_moments
     def fail(code):
@@ -246,7 +246,7 @@ def reply_to_comment(moment, query, log=None):
     # 自动模式不在同一动态下替同一作者的多条评论自行选择回复对象。
     if query.get('auto') is True and len(same_author) != 1:
         return fail('target_ambiguous')
-    if not _open_moments(moment, log) or not _bring_foreground(moment):
+    if background is None and (not _open_moments(moment, log) or not _bring_foreground(moment)):
         return fail('window_unavailable')
     # find_moment 的真实接口只接受 publisher/keyword/db/max_screens，不能按 tid 定位。
     # 建立全量 DB 候选集，只有昵称+关键词唯一且 tid 正好相同时才允许 UI 点击。
@@ -259,21 +259,28 @@ def reply_to_comment(moment, query, log=None):
                       and keyword in str(p.get('text') or '')]
     if len(matching_posts) != 1 or str(matching_posts[0].get('tid')) != str(tid):
         return fail('target_ambiguous')
-    item = moment.find_moment(publisher=post.get('nickname'), keyword=keyword,
-                              db=db, max_screens=20)
-    if item is None:
-        return fail('target_not_found')
-    item._ensure_parsed()
-    if item.nickname.strip() != str(post.get('nickname') or '').strip() or \
-            (post.get('text') or '')[:80] not in (item.content or ''):
-        return fail('target_mismatch')
+    if background is None:
+        item = moment.find_moment(publisher=post.get('nickname'), keyword=keyword,
+                                  db=db, max_screens=20)
+        if item is None:
+            return fail('target_not_found')
+        item._ensure_parsed()
+        if item.nickname.strip() != str(post.get('nickname') or '').strip() or \
+                (post.get('text') or '')[:80] not in (item.content or ''):
+            return fail('target_mismatch')
     before_ids = {str(c.get('comment_id') or '') for c in comments}
     try:
         permission = query.get('_permission_allowed')
         if not callable(permission) or permission() is not True:
             return fail('permission_denied')
-        moment.ReplyComment(item, reply_to=target['nickname'], content=content,
-                            target_text=target.get('content') or '')
+        if background is not None:
+            outcome = background.interact(moment, 'reply', post['nickname'], keyword, content,
+                                          target['nickname'], target.get('content') or '')
+            if outcome is not True:
+                return fail(outcome)
+        else:
+            moment.ReplyComment(item, reply_to=target['nickname'], content=content,
+                                target_text=target.get('content') or '')
     except Exception:
         return {'status': 'uncertain', 'error': 'send_result_unknown'}
     # 微信本地库同步可能延迟。只在发现由当前账号新发且回复关系明确的记录时确认成功。
