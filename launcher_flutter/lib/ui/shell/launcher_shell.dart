@@ -98,6 +98,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   @override
   Widget build(BuildContext context) {
     final nextThemePageKey = '${controller.activeThemePluginId}:'
+        '${identityHashCode(controller.activeExecutableTheme)}:'
         '${controller.activeTheme?.visualDigest() ?? ''}:'
         '${controller.activeExecutableTheme?.surfaces.length ?? 0}';
     if (_themePageKey != nextThemePageKey) {
@@ -212,6 +213,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       surface: surface,
       page: page.name,
       onThemeRequest: bridge.call,
+      stateChanges: controller,
       onNavigate: (name) {
         for (final target in LauncherPage.values) {
           if (target.name == name) {

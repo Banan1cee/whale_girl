@@ -11,7 +11,11 @@ async function main() {
   let onReady;
   let timeout;
   const requests = [];
-  const window = {addEventListener: (_, listener) => { onReady = listener; }};
+  const events = new Map();
+  const window = {addEventListener: (name, listener) => {
+    events.set(name, listener);
+    if (name === 'flutterInAppWebViewPlatformReady') onReady = listener;
+  }};
   const context = vm.createContext({window,
     setTimeout: callback => { timeout = callback; return 1; }, clearTimeout() {}});
   vm.runInContext(source, context);
@@ -31,8 +35,30 @@ async function main() {
     error: {code: 'THEME_INACTIVE'}});
   await assert.rejects(window.whale.app.getInfo(), {code: 'THEME_INACTIVE'});
   assert.equal(Object.isFrozen(window.whale), true);
+  let changes = 0;
+  const unsubscribe = window.whale.events.on('runtime.changed', status => {
+    assert.equal(status.running, true);
+    assert.equal(Object.isFrozen(status), true);
+    changes++;
+  });
+  window.whale.events.on('runtime.changed', () => { throw new Error('theme bug'); });
+  let secondChanges = 0;
+  const second = () => { secondChanges++; };
+  window.whale.events.on('runtime.changed', second);
+  events.get('whale:runtime.changed')({detail: {running: true}});
+  assert.equal(changes, 1);
+  assert.equal(secondChanges, 1);
+  unsubscribe();
+  window.whale.events.off('runtime.changed', second);
+  events.get('whale:runtime.changed')({detail: {running: true}});
+  assert.equal(changes, 1);
+  assert.equal(secondChanges, 1);
+  assert.throws(() => window.whale.events.on('settings.changed', () => {}),
+    {code: 'INVALID_EVENT'});
 
-  const delayedWindow = {addEventListener: (_, callback) => { onReady = callback; }};
+  const delayedWindow = {addEventListener: (name, callback) => {
+    if (name === 'flutterInAppWebViewPlatformReady') onReady = callback;
+  }};
   vm.runInContext(source, vm.createContext({window: delayedWindow,
     setTimeout: callback => { timeout = callback; return 1; }, clearTimeout() {}}));
   const timedOut = delayedWindow.whale.ready();

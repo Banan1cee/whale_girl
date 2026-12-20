@@ -19,10 +19,14 @@ interface WhaleThemeSDK {
   readonly app: { getInfo(): Promise<WhaleAppInfo> };
   readonly runtime: { getStatus(): Promise<WhaleRuntimeStatus> };
   readonly capabilities: {
-    get(): Promise<{runtimeRead: true; nativeNavigation: true;
+    get(): Promise<{runtimeRead: true; runtimeEvents: true; nativeNavigation: true;
       runtimeControl: false; settingsWrite: false}>;
   };
   readonly navigation: { openNative(page: WhalePage): Promise<null> };
+  readonly events: {
+    on(name: 'runtime.changed', listener: (status: Readonly<WhaleRuntimeStatus>) => void): () => void;
+    off(name: 'runtime.changed', listener: (status: Readonly<WhaleRuntimeStatus>) => void): void;
+  };
 }
 declare const whale: WhaleThemeSDK;
 interface Window { readonly whale: WhaleThemeSDK; }

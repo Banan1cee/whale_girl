@@ -21,6 +21,18 @@ main().catch(error => console.error(error.code));
 | `whale.runtime.getStatus()` | `running`、`ready`、`bridgeConnected`、`wechatConnected`、`uptimeSeconds`、`busy` |
 | `whale.capabilities.get()` | 当前已实现能力的布尔值 |
 | `whale.navigation.openNative(page)` | 打开指定的原生业务页面 |
+| `whale.events.on('runtime.changed', callback)` | 订阅运行状态，返回取消订阅函数 |
+| `whale.events.off('runtime.changed', callback)` | 取消指定回调 |
+
+```javascript
+const unsubscribe = whale.events.on('runtime.changed', status => {
+  document.querySelector('#status').textContent = status.running ? '运行中' : '已停止';
+});
+// 页面组件卸载时调用，避免在同一文档内重复注册。
+// unsubscribe();
+```
+
+宿主在文档完成加载后发送首次状态，之后只推送变化。较晚注册的订阅者可以用 `getStatus()` 主动获取当前快照。事件字段与 `getStatus()` 相同，不携带配置及日志正文。重复注册同一函数仅保留一份，回调拿到只读快照。回调抛错不会中断其他回调。重载、加载失败和销毁时宿主解除监听，主题失效时停止推送。
 
 页面名沿用 `status`、`persona`、`stickers`、`voice`、`moments`、`reminders`、`bridge`、`diagnostics`、`plugins`、`settings`。打开原生页面后，该页面在本次主题会话内使用原生实现，切换主题后清除这个覆盖。宿主导航仍然保留。
 

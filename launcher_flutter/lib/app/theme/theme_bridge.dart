@@ -54,6 +54,7 @@ class ThemeBridge {
         if (params.isNotEmpty) return failure('INVALID_PARAMS');
         result = {
           'runtimeRead': true,
+          'runtimeEvents': true,
           'nativeNavigation': true,
           'runtimeControl': false,
           'settingsWrite': false

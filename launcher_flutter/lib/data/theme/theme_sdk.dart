@@ -9,6 +9,20 @@ const themeSdkScript = r'''
   };
   window.addEventListener('flutterInAppWebViewPlatformReady', initialize);
   initialize();
+  const listeners = new Set();
+  window.addEventListener('whale:runtime.changed', event => {
+    for (const listener of [...listeners]) {
+      try { listener(Object.freeze({...event.detail})); }
+      catch (_) { /* One theme callback must not break other subscribers. */ }
+    }
+  });
+  function on(name, listener) {
+    if (name !== 'runtime.changed' || typeof listener !== 'function') {
+      throw Object.assign(new Error('INVALID_EVENT'), {code: 'INVALID_EVENT'});
+    }
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
   async function call(method, params = {}) {
     let timer;
     let expired = false;
@@ -35,6 +49,9 @@ const themeSdkScript = r'''
     app: Object.freeze({getInfo: () => call('app.getInfo')}),
     runtime: Object.freeze({getStatus: () => call('runtime.getStatus')}),
     capabilities: Object.freeze({get: () => call('capabilities.get')}),
+    events: Object.freeze({on, off: (name, listener) => {
+      if (name === 'runtime.changed') listeners.delete(listener);
+    }}),
     navigation: Object.freeze({openNative: page => call('navigation.openNative', {page})})
   }), writable: false, configurable: false});
 })();

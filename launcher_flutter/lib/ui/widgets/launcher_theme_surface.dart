@@ -9,6 +9,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_theme.dart';
+import '../../app/theme/theme_runtime_subscription.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/launcher_theme_html.dart';
 import '../../data/theme/theme_resource_uri.dart';
@@ -23,6 +24,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
     required this.page,
     required this.onNavigate,
     this.onThemeRequest,
+    this.stateChanges,
   });
 
   final LauncherExecutableTheme theme;
@@ -30,6 +32,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
   final String page;
   final ValueChanged<String> onNavigate;
   final Map<String, Object?> Function(Object?)? onThemeRequest;
+  final Listenable? stateChanges;
 
   @override
   Widget build(BuildContext context) {
@@ -44,6 +47,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
           surface: surface,
           onThemeRequest: onThemeRequest,
           page: page,
+          stateChanges: stateChanges,
         ),
       LauncherThemeSurfaceEngine.widget => _WidgetSpecSurface(
           theme: theme,
@@ -100,6 +104,7 @@ class _HtmlSurface extends StatefulWidget {
       {required this.theme,
       required this.surface,
       this.onThemeRequest,
+      this.stateChanges,
       required this.page});
 
   final LauncherExecutableTheme theme;
@@ -108,14 +113,43 @@ class _HtmlSurface extends StatefulWidget {
 
   final String page;
 
+  final Listenable? stateChanges;
+
   @override
   State<_HtmlSurface> createState() => _HtmlSurfaceState();
 }
 
 class _HtmlSurfaceState extends State<_HtmlSurface> {
+  ThemeRuntimeSubscription? _subscription;
   String? _script;
   late final String _html;
   String? _error;
+
+  @override
+  void dispose() {
+    _subscription?.stop();
+    super.dispose();
+  }
+
+  void _subscribe(InAppWebViewController controller) {
+    _subscription?.stop();
+    final source = widget.stateChanges;
+    final request = widget.onThemeRequest;
+    if (!mounted || source == null || request == null) return;
+    _subscription = ThemeRuntimeSubscription(
+      source: source,
+      readStatus: () => request(
+          {'method': 'runtime.getStatus', 'params': <String, Object?>{}}),
+      emit: (status) {
+        if (!mounted) return;
+        controller
+            .evaluateJavascript(
+                source:
+                    "window.dispatchEvent(new CustomEvent('whale:runtime.changed', {detail: ${jsonEncode(status)}}));")
+            .catchError((Object _) => null);
+      },
+    )..start();
+  }
 
   @override
   void initState() {
@@ -234,9 +268,12 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         if (script != null && script.trim().isNotEmpty) {
           await controller.evaluateJavascript(source: script);
         }
+        _subscribe(controller);
       },
+      onLoadStart: (controller, url) => _subscription?.stop(),
       onReceivedError: (controller, request, error) {
         if (mounted && (request.isForMainFrame ?? false)) {
+          _subscription?.stop();
           setState(() => _error = '${error.description} (${error.type})');
         }
       },
