@@ -172,6 +172,19 @@ test('没有冷却：私聊也能连续发；同一会话同时只排一个任�
   assert.equal(service.plan({ ...msg, platform: 'web' }, '其他'), null, '非微信平台不排表情包');
 });
 
+test('category 模式允许模型指定的图号候选进入发送队列', (t) => {
+  const { root, cfg } = fixture(t);
+  const [item] = upload(cfg, root);
+  const meanings = require('../src/adapters/stickerMeanings');
+  const original = meanings.resolve;
+  meanings.resolve = () => ({ path: path.join(root, 'data/stickers/开心', item.name), emotion: 'pack:fixture' });
+  t.after(() => { meanings.resolve = original; });
+  const service = new StickerService(cfg);
+  const job = service.plan({ platform: 'wechat', chatId: 'numbered-choice' }, '图:1 开心图');
+  assert.equal(job.status, 'reserved');
+  assert.equal(fs.existsSync(job.path), true);
+});
+
 test('文字发送失败立即取消同会话预留表情包，后续请求不用等待超时', (t) => {
   const { root, cfg } = fixture(t);
   upload(cfg, root);

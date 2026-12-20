@@ -316,7 +316,7 @@ class StickerService {
     }
     const exact = /^图[:：]/.test(category);
     const { mode, fallback } = meanings.settings(this.config);
-    if (exact ? mode === 'category' : mode !== 'category' && !fallback) return null;
+    if (!exact && mode !== 'category' && !fallback) return null;
     if ([...this.jobs.values()].filter(j => ACTIVE.has(j.status)).length >= 20) return null;
     const hit = exact
       ? meanings.resolve(this.config, category, choice)
