@@ -48,6 +48,7 @@ function plan(profile, root = ROOT) {
     for (const file of files(path.join(root, dir))) if (accept(file)) add(dir + '/' + file);
   }
   tree('src', file => /\.(js|json)$/.test(file));
+  add('bridge/ffmpeg_runtime.py');
   tree('bridge_linux', file => file.endsWith('.py'));
   for (const file of [
     'bin/whale-linux', 'bin/whale-linux-service.in', 'openbox/rc.xml',
@@ -66,7 +67,7 @@ function plan(profile, root = ROOT) {
   add('scripts/versions/' + platform + '.json');
   for (const file of ['server.js', 'launcher-control.js', 'desktop-proxy.js', 'linux-adapter.js']) add('tools/remote-console/' + file);
   tree('tools/remote-console/public', file => /\.(html|js|css|png|webmanifest)$/.test(file));
-  if (profile !== 'linux-server') tree('installer/linux/selkies', file => file === 'start.sh');
+  tree('installer/linux/selkies', file => file.endsWith('.sh'));
   if (profile === 'docker') {
     for (const file of ['entrypoint.sh', 'healthcheck.sh']) add('installer/linux/docker/' + file);
   } else {

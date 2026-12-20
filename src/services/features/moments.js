@@ -132,7 +132,7 @@ function create(runtime) {
       const confirmedAccount = accountReady(runtime);
       if (id) return runtime.moments.begin(id, account, confirmedAccount);
       if (!account) return { ok: true, job: null };
-      const job = runtime.moments.claim(account, confirmedAccount)
+      const job = (body.publishOnly === true ? null : runtime.moments.claim(account, confirmedAccount))
         || (account === confirmedAccount ? runtime.momentsPublisher?.claim(account) : null);
       return { ok: true, job: job || null };
     },

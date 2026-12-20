@@ -16,7 +16,7 @@ COPY . .
 RUN node scripts/package-payload.js stage docker /payload /source \
     && node scripts/platform-version.js docker --stage /payload/package.json
 
-FROM ${SELKIES_BASE_IMAGE:-ghcr.io/selkies-project/selkies/base@sha256:8a890be941b2f6413db3c8f6b7625d1bebd53298c6679dfc8f88e1b216c631ea}
+FROM ${SELKIES_BASE_IMAGE:-ghcr.io/selkies-project/selkies/base@sha256:2edc2717159df817fb7ed8328002e944cdcc58dfbfb6434e2e5fd34f52e45a3d}
 
 USER 0
 ARG DEBIAN_FRONTEND=noninteractive

@@ -12,7 +12,7 @@ const modelForm = byId('model-form');
 let providers = [];
 const pages = new Map([
   ['status', '状态'], ['persona', '人设'], ['stickers', '表情包'], ['moments', '朋友圈'],
-  ['voice', '语音发送'], ['reminders', '主动与提醒'], ['account', '微信与登录'],
+  ['voice', '语音发送'], ['reminders', '日记与主动提醒'], ['account', '微信与登录'],
   ['bridge', '微信桥接'], ['diagnostics', '诊断'], ['plugins', '插件市场'],
   ['system', '系统与备份'], ['settings', '设置'],
 ]);
@@ -1014,8 +1014,8 @@ function momentsPanel(moments) {
   const commentsState = document.createElement('p');
   commentsState.textContent = '正在读取评论助手状态…';
   comments.append(commentsState);
-  panel.append(comments);
-  loadCommentsAssistant(comments).catch(error => { commentsState.textContent = error.message || '评论助手暂不可用。'; });
+  if (!moments.nativeFeed) panel.append(comments);
+  if (!moments.nativeFeed) loadCommentsAssistant(comments).catch(error => { commentsState.textContent = error.message || '评论助手暂不可用。'; });
   if (moments.available === false) {
     const state = featureSection(panel, '当前不可用');
     const reason = document.createElement('p');
@@ -1036,7 +1036,18 @@ function momentsPanel(moments) {
     return panel;
   }
   featureGate(panel, '启用朋友圈发表（总开关）', '发表会操作电脑上的微信窗口。', moments.featureEnabled, 'moments-publish-toggle');
-  const publish = featureSection(panel, '自动发表朋友圈（OCR 实验）');
+  const publish = featureSection(panel, moments.nativeFeed ? '图文朋友圈' : '自动发表朋友圈（OCR 实验）');
+  if (moments.nativeFeed) {
+    publish.classList.add('weixin-paper');
+    const hint = document.createElement('p');
+    hint.textContent = moments.online
+      ? '微信已连接。配图来自朋友圈素材库，缺图时将发纯文字。请在微信核对结果。'
+      : '请先登录微信并打开一个聊天窗口，再刷新此页。';
+    publish.append(hint);
+    if (host?.runtime?.browserDesktop) {
+      publish.append(featureButton('打开微信核对动态', () => run(openDesktop)));
+    }
+  }
   const automatic = featureInput(publish, '定时自动发表', moments.scheduled, 'checkbox');
   const withImage = featureInput(publish, '按情绪配一张图片', moments.withImage, 'checkbox');
   if (!moments.featureEnabled) automatic.dataset.unavailable = 'true';
@@ -1062,11 +1073,11 @@ function momentsPanel(moments) {
         run(() => runPageCommand('moments-publish-now', undefined, { confirm: true, withImage: withImage.checked }));
       }
     }));
-    for (const [emotion, label] of [['happy', '开心'], ['cute', '傲娇'], ['angry', '炸毛']]) {
+    if (!moments.nativeFeed) for (const [emotion, label] of [['happy', '开心'], ['cute', '傲娇'], ['angry', '炸毛']]) {
       publish.append(featureButton(label + '图片目录', () => run(() => runPageCommand('moments-open-pictures', undefined, { emotion }))));
     }
   }
-  const read = featureSection(panel, '读取本地缓存');
+  const read = featureSection(panel, moments.nativeFeed ? '微信当前动态' : '读取本地缓存');
   const like = featureInput(read, '自动点赞（模型判断）', moments.autoLike, 'checkbox');
   const hours = featureField(read, '自动读取', document.createElement('select'));
   const intervals = [...new Set([0, 4, 6, 12, moments.hours])].sort((a, b) => a - b);
@@ -1082,9 +1093,9 @@ function momentsPanel(moments) {
   for (const control of [like, hours, limit]) control.addEventListener('change', savePolicy);
   if (!moments.online) return panel;
 
-  const own = featureInput(read, '只看自己', false, 'checkbox');
+  const own = moments.nativeFeed ? {checked:false} : featureInput(read, '只看自己', false, 'checkbox');
   const keyword = featureInput(read, '正文关键词', '');
-  const username = featureInput(read, '发布者内部 ID', '');
+  const username = moments.nativeFeed ? {value:''} : featureInput(read, '发布者内部 ID', '');
   const output = featureSection(panel, '读取及互动结果');
   const taskStatus = document.createElement('p');
   const results = document.createElement('div');
@@ -1093,7 +1104,18 @@ function momentsPanel(moments) {
     const rows = items.map(item => {
       const line = document.createElement('p');
       line.textContent = [item.nickname, item.text].filter(Boolean).join(' · ') || '无文字的动态';
-      return line;
+      if (!moments.nativeFeed) return line;
+      const card = document.createElement('article');
+      card.className = 'feed-entry';
+      const author = document.createElement('strong');
+      author.textContent = item.nickname;
+      line.textContent = item.text;
+      card.append(author, line, featureButton('选择这条动态', () => {
+        publisher.value = item.nickname;
+        keyword.value = item.text.slice(0, 90);
+        content.focus();
+      }));
+      return card;
     });
     results.replaceChildren(...rows);
   }
@@ -1101,9 +1123,23 @@ function momentsPanel(moments) {
     const result = await request(token, '/console/page-command', { action, body });
     task = result.id;
     taskStatus.textContent = result.message;
+    if (moments.nativeFeed && task) {
+      const pending = task;
+      for (let n = 0; n < 12 && task === pending && taskStatus.isConnected; n++) {
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        if (task !== pending || !taskStatus.isConnected) return;
+        const reply = await request(token, '/console/page-command', { action: 'moments-result', value: pending });
+        if (task !== pending) return;
+        if (['queued', 'reading', 'executing'].includes(reply.state)) continue;
+        if (reply.state === 'done') showItems(reply.items);
+        taskStatus.textContent = reply.message || (reply.state === 'done'
+          ? '已读取 ' + reply.items.length + ' 条动态' : '请打开微信核对操作结果');
+        break;
+      }
+    }
     check.dataset.unavailable = task ? 'false' : 'true';
   }
-  read.append(featureButton('读取最近 20 条', () => run(() => queue('read-moments', {
+  read.append(featureButton(moments.nativeFeed ? '读取微信列表（最多 20 条）' : '读取最近 20 条', () => run(() => queue('read-moments', {
     own: own.checked, keyword: keyword.value, username: username.value,
   })), true));
   const interaction = featureSection(panel, '手动互动');
@@ -1545,6 +1581,8 @@ async function loadPageSummary(page) {
       cancelled: '已取消', failed: '发送失败', expired: '已过期', unconfirmed: '待确认' };
     for (const item of result.reminders) {
       const row = document.createElement('div');
+      row.className = 'reminder-line';
+      row.dataset.status = item.status;
       const description = document.createElement('p');
       const time = item.dueAt ? new Date(item.dueAt).toLocaleString('zh-CN') : '';
       description.textContent = [item.text, time, statusText[item.status] || item.status].filter(Boolean).join(' · ');
@@ -1556,13 +1594,15 @@ async function loadPageSummary(page) {
   if (result.diary) {
     const diary = document.createElement('section');
     const title = document.createElement('h3');
+    diary.className = 'weixin-paper';
     title.textContent = '日记';
     const state = document.createElement('p');
-    state.textContent = result.diary.message;
+    state.textContent = [result.diary.busy ? '正在写日记' : '',
+      result.diary.sendsToOwner ? '完成后发送给主人' : '仅保存，不发送', result.diary.message].filter(Boolean).join(' · ');
     const prompt = result.diary.sendsToOwner ? '按目前设置生成并发送日记给主人？' : '现在生成一篇日记？';
     diary.append(title, state);
     if (!result.diary.busy) diary.append(reportButton('立即写一篇', 'generate-diary', undefined, prompt));
-    rows.push(diary);
+    rows.unshift(diary);
   }
   if (!rows.length) {
     const empty = document.createElement('p');

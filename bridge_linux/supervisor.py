@@ -339,6 +339,7 @@ class Supervisor:
                     int(float(self._pairing.get("expiresAt") or 0) * 1000)
                 )
             console_env["WHALE_LINUX_RUNTIME"] = "1"
+            console_env["WHALE_MOMENTS_TEXT"] = "1"
             specs.append(ComponentSpec(
                 "web",
                 [self._node_runtime(), "tools/remote-console/server.js", "--linux"],
