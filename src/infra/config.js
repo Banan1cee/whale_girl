@@ -324,6 +324,8 @@ const DEFAULT_CONFIG = {
     cooldownSec: 0,
     masterAlwaysReply: true,
     engagedMinutes: 6,
+    addressModel: true,
+    addressTimeoutMs: 12000,
     silentMinutes: 10,
     maxRepliesPerMinute: 15,
   },
