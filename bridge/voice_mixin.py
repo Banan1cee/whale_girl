@@ -2,6 +2,10 @@
 """Bridge runtime mixin: VoiceMixin."""
 import engine as G
 try:
+    import voice_evidence
+except ImportError:
+    from . import voice_evidence
+try:
     import cover_audio
 except ImportError:
     from . import cover_audio
@@ -63,8 +67,33 @@ class VoiceMixin:
                     return ''
                 return current
         kwargs = {'diagnostic': diagnostic} if diagnostic is not None else {}
-        return G.voice_reply.deliver(G.ROOT, text, hwnd, prepare, G.log, cancelled=cancelled,
-                                     outcome=outcome, send_lock=self.send_lock, turn=turn, **kwargs)
+        # 失败前已有的记录不能用来确认本次发送。
+        db = getattr(self, 'db', None)
+        baseline = None
+        since = G.time.time()
+        me = getattr(self, 'me', '')
+
+        def prepare_with_evidence():
+            nonlocal baseline, since
+            target = prepare()
+            if target:
+                baseline = voice_evidence.snapshot(db, username)
+                since = G.time.time()
+            return target
+        evidence = outcome if outcome is not None else {}
+        handled = G.voice_reply.deliver(G.ROOT, text, hwnd, prepare_with_evidence, G.log, cancelled=cancelled,
+                                     outcome=evidence, send_lock=self.send_lock, turn=turn, **kwargs)
+        if not handled:
+            return False
+        confirmed = me == getattr(self, 'me', '') and voice_evidence.confirm(db, username, me, baseline, since)
+        evidence.update(Status='confirmed' if confirmed else 'unconfirmed',
+                        Evidence='new_outgoing_voice' if confirmed else 'no_matching_record')
+        if diagnostic is not None:
+            diagnostic('voice', 'database_confirmation', 'confirmed' if confirmed else 'unconfirmed',
+                       'VOICE_DB_CONFIRMED' if confirmed else 'VOICE_DB_UNCONFIRMED')
+        G.log('[voice] stage=database_confirmation result=%s' % evidence['Status'])
+        # 读库延迟、失败或用户取消都不能证明未发送，不重复录音或补发文字。
+        return True
 
     def send_cover_reply(self, cover_id, cover_artifact, cover_sha256, cover_size,
                          who, username, cancelled=None, outcome=None):
