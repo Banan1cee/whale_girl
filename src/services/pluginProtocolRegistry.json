@@ -3001,6 +3001,35 @@
   "themes": {
     "runtime": "theme-runtime",
     "entry": "theme.json",
+    "packageSchema": {
+      "version": 1,
+      "requiredFields": ["schema", "id", "name"],
+      "optionalFields": [
+        "type", "compatibility", "permissions", "settings", "author", "version",
+        "colors", "font", "metrics", "dialog", "background", "ui"
+      ],
+      "typeValues": ["light", "partial", "full"],
+      "platforms": ["windows", "linux", "macos"],
+      "permissions": [
+        "runtime.read", "runtime.control", "settings.read", "settings.write",
+        "persona.read", "persona.write", "navigation", "storage", "window"
+      ],
+      "settings": {
+        "maxItems": 50,
+        "types": ["boolean", "number"],
+        "keyPattern": "^[a-zA-Z][a-zA-Z0-9_]{0,47}$",
+        "maxLabelChars": 80
+      },
+      "fullLayout": {
+        "fields": ["layout", "engine", "entry", "script", "fallback", "assets"],
+        "layout": "full",
+        "engine": "html",
+        "fallback": "native",
+        "entryExtension": ".html",
+        "scriptExtension": ".js",
+        "maxAssets": 50
+      }
+    },
     "minAppVersion": "4.4.3",
     "maxEntryBytes": 65536,
     "maxAssetBytes": 2097152,
