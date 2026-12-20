@@ -13,6 +13,7 @@ import '../../data/api/legacy_memory_import.dart';
 import '../../data/config/settings_schema.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
+import '../widgets/knowledge_panel.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, required this.controller});
@@ -1225,6 +1226,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     const SizedBox(height: 10),
                   ],
                 if (group.id == 'advanced.runtime') _legacyMemoryBlock(),
+                if (group.id == 'advanced.runtime') KnowledgePanel(api: c.api),
                 if (group.fields.isEmpty)
                   Container(
                     padding: const EdgeInsets.all(12),

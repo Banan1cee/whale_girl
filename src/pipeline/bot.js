@@ -1194,6 +1194,18 @@ class Bot {
     turn.lease = admission.lease;
     turn.key = key;
 
+    try {
+      const knowledge = require('../memory/knowledge');
+      const result = knowledge.command(this.config, msg, clean.text);
+      if (result) return { action: 'reply', key, msg, atMe, canned: result, reason: 'knowledge_command' };
+      msg.knowledge = knowledge.recall(this.config, msg, String(clean.text || '').slice(0, 500));
+    } catch (error) {
+      this.logger?.warn('知识库操作失败：' + (String(error.message).startsWith('knowledge_') ? error.message : error.code || error.name));
+      if (/^(记住|全局记住|本群记住|修改知识|忘掉知识)[：:]/.test(String(clean.text))) {
+        return { action: 'reply', key, msg, atMe, canned: '知识未保存，请确认权限、编号和内容，或在启动器知识库中检查。', reason: 'knowledge_error' };
+      }
+    }
+
     // 固定话术：查自己的号等（canned.js）。
     // 以前这些排在所有闸门前面（M19）：mute、禁言群、静默期、burst_limit 全挡不住；
     // 现在挪到静音/禁言/限流之后 —— 被静音时一律不接，self_wxid 等分支
