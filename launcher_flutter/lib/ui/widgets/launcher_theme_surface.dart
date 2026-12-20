@@ -9,6 +9,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_theme.dart';
+import '../../app/theme/theme_load_deadline.dart';
 import '../../app/theme/theme_runtime_subscription.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/launcher_theme_html.dart';
@@ -125,6 +126,7 @@ class _HtmlSurface extends StatefulWidget {
 }
 
 class _HtmlSurfaceState extends State<_HtmlSurface> {
+  late final ThemeLoadDeadline _loadDeadline;
   ThemeRuntimeSubscription? _subscription;
   String? _script;
   late final String _html;
@@ -132,6 +134,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   bool _failureReported = false;
 
   void _reportFailure() {
+    _loadDeadline.cancel();
     if (_failureReported) return;
     _failureReported = true;
     final onThemeFailure = widget.onThemeFailure;
@@ -143,6 +146,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
 
   @override
   void dispose() {
+    _loadDeadline.cancel();
     _subscription?.stop();
     super.dispose();
   }
@@ -170,6 +174,12 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   @override
   void initState() {
     super.initState();
+    _loadDeadline = ThemeLoadDeadline(onTimeout: () {
+      if (!mounted || _failureReported) return;
+      _subscription?.stop();
+      setState(() => _error = '主题页面加载超过 5 秒，请检查入口及脚本');
+      _reportFailure();
+    })..start();
     try {
       var source = File(widget.theme.absolutePath(widget.surface.entry))
           .readAsStringSync();
@@ -294,9 +304,14 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
             return;
           }
         }
+        if (!mounted || _failureReported) return;
+        _loadDeadline.cancel();
         _subscribe(controller);
       },
-      onLoadStart: (controller, url) => _subscription?.stop(),
+      onLoadStart: (controller, url) {
+        _subscription?.stop();
+        if (!_failureReported) _loadDeadline.start();
+      },
       onReceivedError: (controller, request, error) {
         if (mounted && (request.isForMainFrame ?? false)) {
           _subscription?.stop();
