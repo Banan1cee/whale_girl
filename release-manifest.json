@@ -1,34 +1,34 @@
 {
-  "latest": "4.6.2",
-  "released_at": "2026-12-20T08:53:13Z",
+  "latest": "4.6.3",
+  "released_at": "2026-12-20T11:15:06Z",
   "force_after_hours": 12,
   "force": false,
   "force_from": null,
   "force_versions": [],
   "kill_below": null,
-  "message": "鲸鲸 4.6.2 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
-  "manifest_version": 26,
+  "message": "鲸鲸 4.6.3 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
+  "manifest_version": 27,
   "channel": "stable",
   "update_warning": "桥接正常且不需要新版插件能力的用户可跳过；桥接异常或需要新版插件接口的用户可更新。",
   "update_warning_version": "4.1.2",
   "platform": "windows",
   "runtime_id": "1cc43771fe7c47c31b7ef7ddc42bbe86a1031580bd8a847ab9dbfa2ebba053fd",
-  "tag": "windows-v4.6.2",
+  "tag": "windows-v4.6.3",
   "packages": {
     "full": {
-      "name": "whale-girl-4.6.2-setup.exe",
-      "bytes": 111976417,
-      "sha256": "5560e8caa5233f89881c3757bb09b71be667a1fc9ef3bb351f1e942f7a981703"
+      "name": "whale-girl-4.6.3-setup.exe",
+      "bytes": 111965245,
+      "sha256": "d4aa8594306feb24223f53086782122bcb4430582dacbb0fcf749bb235ec32d4"
     },
     "slim": {
-      "name": "whale-girl-4.6.2-slim.exe",
-      "bytes": 37768927,
-      "sha256": "ea90b696f0ef9a38c6ef934a81df87e1501a24f329e24b3830143ecae0cda6da"
+      "name": "whale-girl-4.6.3-slim.exe",
+      "bytes": 37770724,
+      "sha256": "8a5df860a81706fecd4a8153062a9ce4fe962a04c4031d33197de8f570bdcac7"
     }
   },
   "epoch": 1,
-  "brand_latest": "4.6.2",
-  "target": "4.6.2",
-  "release_notes": "- 修复语音进程启动后立即退出\n- 恢复语音模型与音色列表\n- 语音试发显示进度并支持取消\n- 兼容旧版虚拟声卡设置\n- 修复录音结束后不松键发送",
-  "release_details": "### 修复\n\n- 修复启动语音进程时参数不匹配，导致自动语音、文件传输助手试发和翻唱语音在录音前退出的问题。\n- 修复音频播完后微信仍在录音的问题。未收到播放结束通知时，核实播放进度已到末尾再松开快捷键，播放卡住时取消录音。\n- 语音试发显示桥接接收、合成、会话确认和录音进度，支持单独取消。试发合成最多等待 30 秒，桥接退出后结束等待，不再卡住 200 秒。日常自动回复沿用用户设置。\n- 修复安装路径包含中文时，Windows 播放器可能找不到已生成的语音文件的问题。\n- 语音发送页面优先显示内置模型和音色，联网刷新失败时保留本地选项。切换厂商、模型后分别记住音色，语气指令默认留空。\n- 保存后重新读取语音开关状态，未能启用时显示原因。停用无需连接虚拟声卡。\n- Windows 兼容旧版保存的虚拟声卡编号，录音前检查设备。修复录音快捷键数据长度错误导致的发送失败。\n- 为不足一秒的完整合成短句补齐静音。播放中断时尝试取消本次录音，发送结果不明确时避免重复发送。\n- 已取消的语音任务在切换窗口和录音前再次检查。松开快捷键失败时提示结果未确认。"
+  "brand_latest": "4.6.3",
+  "target": "4.6.3",
+  "release_notes": "- 修复微信最小化时表情包漏发\n- 发完表情包恢复原窗口状态",
+  "release_details": "### 修复\n\n- 修复微信从最小化或托盘恢复时，表情包过早判定窗口未就绪的问题。窗口就绪后立即继续，只在准备阶段短暂等待，发送前重新核对账号和会话。\n- 表情包发送结束后尝试还原原来的最小化或托盘状态。用户中途切换窗口时停止争取焦点，不重复粘贴或发送。"
 }
