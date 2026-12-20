@@ -44,7 +44,7 @@ class KnowledgeStore {
     if (scope !== 'global' && !out) fail('knowledge_scope_unavailable');
     return out;
   }
-  put(ctx, { id, scope = 'person', key, text, source = 'teaching', title = '' }) {
+  put(ctx, { id, scope = 'person', key, text, source, title }) {
     const target = this.target(ctx, scope, key);
     if (typeof text !== 'string' || !text.trim() || text.length > LIMITS.text) fail('knowledge_invalid_text');
     const entries = this.load();
@@ -52,8 +52,8 @@ class KnowledgeStore {
     if (id && !old) fail('knowledge_not_found');
     if (old && (old.scope !== scope || old.key !== target)) fail('knowledge_scope_mismatch');
     if (!old && entries.length >= LIMITS.entries) fail('knowledge_full');
-    const entry = { id: old?.id || randomUUID(), scope, key: target, text: text.trim(), source: String(source).slice(0, 120),
-      title: String(title).slice(0, 120), createdAt: old?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const entry = { ...(old?.documentId ? { documentId: old.documentId } : {}), id: old?.id || randomUUID(), scope, key: target, text: text.trim(), source: String(source ?? old?.source ?? 'teaching').slice(0, 120),
+      title: String(title ?? old?.title ?? '').slice(0, 120), createdAt: old?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() };
     if (old) entries[entries.indexOf(old)] = entry; else entries.push(entry);
     this.save(entries); return entry;
   }

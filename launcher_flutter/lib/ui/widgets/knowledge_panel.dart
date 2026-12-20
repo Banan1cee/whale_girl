@@ -3,6 +3,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../data/api/launcher_api.dart';
 import 'launcher_widgets.dart';
+import 'contact_picker.dart';
 
 class KnowledgePanel extends StatefulWidget {
   const KnowledgePanel({super.key, required this.api});
@@ -15,6 +16,23 @@ class _KnowledgePanelState extends State<KnowledgePanel> {
   final _key = TextEditingController();
   String _scope = 'global';
   String? _id;
+  String _targetLabel = '';
+  Future<void> _pickTarget() async {
+    final contacts = await widget.api.contacts();
+    if (!mounted) return;
+    final selected = await showContactPicker(context,
+      contacts: contacts.where((e) => _scope == 'group' ? contactIsGroup(e) : !contactIsGroup(e)).toList(),
+      title: _scope == 'group' ? '选择知识所属群聊' : '选择知识所属联系人',
+      groupsOnly: _scope == 'group');
+    if (!mounted || selected == null || selected.isEmpty) return;
+    final item = selected.single;
+    final id = '${item['wxid'] ?? item['id'] ?? ''}'.trim();
+    if (id.isEmpty) throw StateError('联系人缺少有效身份');
+    setState(() {
+      _key.text = jsonEncode(['wechat', id]);
+      _targetLabel = '${item['remark'] ?? item['name'] ?? item['nickname'] ?? id}';
+    });
+  }
   String _status = '';
   bool _busy = false;
   List<Map<String, dynamic>> _entries = [];
@@ -52,10 +70,10 @@ class _KnowledgePanelState extends State<KnowledgePanel> {
     LauncherButton('刷新知识库', onPressed: _busy ? null : () => _run(_load)),
     Wrap(spacing: 8, children: ['global', 'person', 'group'].map((scope) => LauncherButton(
       '${_scope == scope ? "✓ " : ""}${{'global': '全局', 'person': '个人', 'group': '群聊'}[scope]}',
-      onPressed: _busy || _id != null ? null : () => setState(() => _scope = scope))).toList()),
+      onPressed: _busy || _id != null ? null : () => setState(() { _scope = scope; _key.clear(); _targetLabel = ''; }))).toList()),
     if (_scope != 'global') ...[
-      const Small('范围键为 JSON 数组，例如 ["wechat","发送者ID"] 或 ["wechat","群ID"]。可从已有知识复制。'),
-      LauncherField(controller: _key, hint: '范围键'),
+      LauncherButton(_scope == 'group' ? '选择群聊' : '选择联系人', onPressed: _busy || _id != null ? null : () => _run(_pickTarget)),
+      Small(_targetLabel.isNotEmpty ? _targetLabel : _key.text.isNotEmpty ? '已绑定原知识的对象' : '请选择知识所属对象'),
     ],
     LauncherField(controller: _text, hint: '知识正文，最多 2000 字', maxLines: 4),
     Wrap(spacing: 8, children: [
