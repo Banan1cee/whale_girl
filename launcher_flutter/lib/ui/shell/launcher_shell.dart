@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
+import '../../app/theme/theme_bridge.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/launcher_theme_html.dart';
@@ -91,6 +92,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
 
   LauncherAppController get controller => widget.controller;
   final Map<LauncherPage, Widget> _pages = {};
+  final Set<LauncherPage> _nativePages = {};
   String _themePageKey = '';
 
   @override
@@ -101,6 +103,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     if (_themePageKey != nextThemePageKey) {
       _themePageKey = nextThemePageKey;
       _pages.clear();
+      _nativePages.clear();
     }
     _pages.putIfAbsent(controller.page, () => _pageFor(controller.page));
     final colors = LauncherTheme.of(context).colors;
@@ -192,12 +195,23 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     };
     final executable = controller.activeExecutableTheme;
     final surface = executable?.surfaceFor(page.name);
-    if (executable == null || surface == null) return builtIn;
+    if (executable == null || surface == null || _nativePages.contains(page)) return builtIn;
+    final bridge = ThemeBridge(controller,
+      isActive: () => mounted && identical(controller.activeExecutableTheme, executable),
+      openNative: (target) {
+        setState(() {
+          _nativePages.add(target);
+          _pages.remove(target);
+        });
+        controller.selectPage(target);
+      },
+    );
     final themed = LauncherThemeSurfaceHost(
       key: ValueKey('theme:${executable.package.id}:${page.name}'),
       theme: executable,
       surface: surface,
       page: page.name,
+      onThemeRequest: bridge.call,
       onNavigate: (name) {
         for (final target in LauncherPage.values) {
           if (target.name == name) {

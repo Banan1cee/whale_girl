@@ -11,6 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/launcher_theme_html.dart';
+import '../../data/theme/theme_resource_uri.dart';
+import '../../data/theme/theme_sdk.dart';
 import 'launcher_widgets.dart';
 
 class LauncherThemeSurfaceHost extends StatelessWidget {
@@ -20,12 +22,14 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
     required this.surface,
     required this.page,
     required this.onNavigate,
+    this.onThemeRequest,
   });
 
   final LauncherExecutableTheme theme;
   final LauncherThemeSurface surface;
   final String page;
   final ValueChanged<String> onNavigate;
+  final Map<String, Object?> Function(Object?)? onThemeRequest;
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +42,8 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
       LauncherThemeSurfaceEngine.html => _HtmlSurface(
           theme: theme,
           surface: surface,
+          onThemeRequest: onThemeRequest,
+          page: page,
         ),
       LauncherThemeSurfaceEngine.widget => _WidgetSpecSurface(
           theme: theme,
@@ -90,10 +96,17 @@ class _DartSurface extends StatelessWidget {
 }
 
 class _HtmlSurface extends StatefulWidget {
-  const _HtmlSurface({required this.theme, required this.surface});
+  const _HtmlSurface(
+      {required this.theme,
+      required this.surface,
+      this.onThemeRequest,
+      required this.page});
 
   final LauncherExecutableTheme theme;
   final LauncherThemeSurface surface;
+  final Map<String, Object?> Function(Object?)? onThemeRequest;
+
+  final String page;
 
   @override
   State<_HtmlSurface> createState() => _HtmlSurfaceState();
@@ -108,10 +121,16 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   void initState() {
     super.initState();
     try {
-      _html = secureLauncherThemeHtml(
-        File(widget.theme.absolutePath(widget.surface.entry))
-            .readAsStringSync(),
-      );
+      var source = File(widget.theme.absolutePath(widget.surface.entry))
+          .readAsStringSync();
+      if (widget.onThemeRequest != null) {
+        final head = RegExp(r'<head\b[^>]*>', caseSensitive: false);
+        final sdk = '<script>$themeSdkScript</script>';
+        source = head.hasMatch(source)
+            ? source.replaceFirstMapped(head, (m) => '${m[0]}$sdk')
+            : '$sdk$source';
+      }
+      _html = secureLauncherThemeHtml(source);
     } catch (error) {
       _error = '$error';
       _html = '';
@@ -146,13 +165,41 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   @override
   Widget build(BuildContext context) {
     if (_error != null) {
-      return LauncherCard(child: SelectableText('主题脚本读取失败：$_error'));
+      return LauncherCard(
+          child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          SelectableText('主题界面加载失败：$_error'),
+          if (widget.onThemeRequest != null)
+            TextButton(
+                onPressed: () => widget.onThemeRequest!({
+                      'method': 'navigation.openNative',
+                      'params': {'page': widget.page},
+                    }),
+                child: const Text('打开原生页面')),
+        ],
+      ));
     }
     return InAppWebView(
+      onWebViewCreated: (controller) {
+        if (widget.onThemeRequest != null) {
+          controller.addJavaScriptHandler(
+              handlerName: 'whaleTheme',
+              callback: (List<dynamic> args) {
+                if (!mounted || args.length != 1) {
+                  return {
+                    'ok': false,
+                    'error': {'code': 'INVALID_REQUEST'}
+                  };
+                }
+                return widget.onThemeRequest!(args.single);
+              });
+        }
+      },
       initialData: InAppWebViewInitialData(
         data: _html,
-        baseUrl: WebUri(Uri.directory(
-          p.normalize(Directory(widget.theme.installDirectory).absolute.path),
+        baseUrl: WebUri(themeDocumentBaseUri(
+          widget.theme.absolutePath(widget.surface.entry),
           windows: Platform.isWindows,
         ).toString()),
       ),
@@ -189,7 +236,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         }
       },
       onReceivedError: (controller, request, error) {
-        if (request.isForMainFrame ?? false) {
+        if (mounted && (request.isForMainFrame ?? false)) {
           setState(() => _error = '${error.description} (${error.type})');
         }
       },

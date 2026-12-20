@@ -16,7 +16,7 @@ Flutter 启动器的主题是 `whale-plugin/1` 中独立的 `kind: "theme"` 类�
 }
 ```
 
-`background` 可用 `image` 或 `html` 二选一，也可为动态 HTML 壁纸指定 `script`。HTML/JS 在隔离 WebView 中运行：宿主注入 CSP（禁用网络连接、远程内容、表单、iframe 和对象），外部导航被阻断，`file://` 页面跨文件读取关闭，文件请求仅限主题安装目录；不注入宿主 method channel。动态壁纸应使用包内动画/脚本，不支持联网取数。HTML/JS 是可执行内容，市场只做静态解析，绝不执行候选代码；安装和启用前须由用户明确确认。
+`background` 可用 `image` 或 `html` 二选一，也可为动态 HTML 壁纸指定 `script`。HTML/JS 在隔离 WebView 中运行：宿主注入 CSP（禁用网络连接、远程内容、表单、iframe 和对象），外部导航被阻断，`file://` 页面跨文件读取关闭，文件请求仅限主题安装目录；壁纸不注入宿主通信通道，HTML 页面仅提供固定的只读状态与原生导航 SDK，接口范围见 `theme-sdk.md`。动态壁纸应使用包内动画/脚本，不支持联网取数。HTML/JS 是可执行内容，市场只做静态解析，绝不执行候选代码；安装和启用前须由用户明确确认。
 
 ## 资源限制
 
