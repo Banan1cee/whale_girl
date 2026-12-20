@@ -81,9 +81,15 @@ class TestQueue(unittest.TestCase):
                 for request in queue.glob('*.json'):
                     request.rename(request.with_suffix('.claimed'))
                     request.with_suffix('.owner').write_text('2147483646')
-            with patch.object(host.time, 'monotonic', lambda: now[0]), patch.object(host.time, 'sleep', claim):
+            # 只模拟操作系统中的进程状态，避免依赖 CI 主机的 PID 分配和可选运行库。
+            processes = Mock()
+            processes.pid_exists.return_value = False
+            with (patch.dict(sys.modules, {'psutil': processes}),
+                  patch.object(host.time, 'monotonic', lambda: now[0]),
+                  patch.object(host.time, 'sleep', claim)):
                 with self.assertRaisesRegex(RuntimeError, '桥接已停止或重启'):
                     host._test(root)
+            processes.pid_exists.assert_called_with(2147483646)
             self.assertLess(now[0], 3)
             self.assertFalse(list(queue.glob('*.json')))
             sender = Mock()
@@ -108,8 +114,11 @@ class TestQueue(unittest.TestCase):
                 stages.append(message)
                 if '合成' in message:
                     host.run(root, {'action':'cancel-test', 'testId':ticket})
-            with patch.object(host.time, 'sleep', claim):
+            processes = Mock()
+            processes.pid_exists.return_value = True
+            with patch.dict(sys.modules, {'psutil': processes}), patch.object(host.time, 'sleep', claim):
                 self.assertIn('取消', host._test(root, progress))
+            processes.pid_exists.assert_called_with(os.getpid())
             self.assertIn('桥接', stages[0])
             self.assertTrue(list(queue.glob('*.cancel')))
             self.assertFalse(list(jobs.glob('*.go')))
