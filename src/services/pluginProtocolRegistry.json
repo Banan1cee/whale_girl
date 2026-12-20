@@ -3006,13 +3006,14 @@
       "requiredFields": ["schema", "id", "name"],
       "optionalFields": [
         "type", "compatibility", "permissions", "settings", "author", "version",
-        "colors", "font", "metrics", "dialog", "background", "ui"
+        "colors", "font", "metrics", "dialog", "background", "preview", "ui"
       ],
       "typeValues": ["light", "partial", "full"],
       "platforms": ["windows", "linux", "macos"],
       "permissions": [
         "runtime.read", "runtime.control", "settings.read", "settings.write",
-        "persona.read", "persona.write", "navigation", "storage", "window"
+        "persona.read", "persona.write", "reminders.read", "reminders.write",
+        "navigation", "storage", "window"
       ],
       "settings": {
         "maxItems": 50,
@@ -3025,12 +3026,13 @@
         "layout": "full",
         "engine": "html",
         "fallback": "native",
+        "minAppVersion": "4.9.0",
         "entryExtension": ".html",
         "scriptExtension": ".js",
         "maxAssets": 50
       }
     },
-    "minAppVersion": "4.4.3",
+    "minAppVersion": "4.5.0",
     "maxEntryBytes": 65536,
     "maxAssetBytes": 2097152,
     "maxBackgroundBytes": 5242880,

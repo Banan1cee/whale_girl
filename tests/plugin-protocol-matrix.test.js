@@ -46,6 +46,10 @@ test('theme package policy describes the single Schema 1 layout contract', () =>
   assert.ok(policy.optionalFields.includes('permissions'));
   assert.ok(policy.optionalFields.includes('settings'));
   assert.ok(policy.optionalFields.includes('ui'));
+  assert.ok(policy.optionalFields.includes('preview'));
+  assert.ok(policy.permissions.includes('reminders.read'));
+  assert.ok(policy.permissions.includes('reminders.write'));
+  assert.equal(registry.themes.minAppVersion, '4.5.0');
   assert.deepEqual(policy.typeValues, ['light', 'partial', 'full']);
   assert.deepEqual(policy.platforms, ['windows', 'linux', 'macos']);
   assert.deepEqual(policy.fullLayout, {
@@ -53,6 +57,7 @@ test('theme package policy describes the single Schema 1 layout contract', () =>
     layout: 'full',
     engine: 'html',
     fallback: 'native',
+    minAppVersion: '4.9.0',
     entryExtension: '.html',
     scriptExtension: '.js',
     maxAssets: 50,
