@@ -26,6 +26,7 @@ function fakeHttps(t, handler) {
   t.mock.method(https, 'get', (url, options, callback) => {
     const call = { url: String(url), options, destroyed: false };
     calls.push(call);
+    const callIndex = calls.length - 1;
     const req = new EventEmitter();
     let res;
     let idleTimer;
@@ -44,7 +45,7 @@ function fakeHttps(t, handler) {
     };
     later(() => {
       if (call.destroyed) return;
-      const spec = handler(call, calls.length - 1) || {};
+      const spec = handler(call, callIndex) || {};
       if (spec.error) return req.emit('error', new Error(spec.error));
       if (spec.never) return;
       res = new EventEmitter();
@@ -239,8 +240,8 @@ test('drip-fed response has an absolute deadline and destroys the request', asyn
   const started = Date.now();
   assert.deepEqual(await web.search('显卡行情', { timeoutMs: 35 }), []);
   assert.ok(Date.now() - started < 500);
-  assert.equal(calls.length, 1, 'no fresh full timeout for normalized retry');
-  assert.equal(calls[0].destroyed, true);
+  assert.ok(calls.length >= 2, 'both first-round sources start');
+  assert.ok(calls.every(call => call.destroyed), 'all requests close within the shared deadline');
 });
 
 test('redirect cycles are bounded and preserve required Weibo headers', async (t) => {

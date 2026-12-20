@@ -196,6 +196,7 @@ const DEFAULT_CONFIG = {
     timeoutMs: 8000,
     // API 搜索：一个总开关；开启后才使用 providers 里勾选的搜索 API。
     api: { enabled: true, followChat: true, providers: [] },
+    tavily: { apiKey: '' },
     deepseek: { apiKey: '' },
     qwen: { apiKey: '' },
     // 知乎开放平台：免费额度有限，默认 4999 次/天，超了只走本地搜索。

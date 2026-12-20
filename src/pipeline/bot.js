@@ -1261,7 +1261,10 @@ class Bot {
     // 默认由聊天模型自行调用查询工具；只有退出 Agent 或插件接管时才保留兼容预搜索。
     // 原生网页工具留在同一聊天模型里，不为本地取时再跑一个检索分类器。
     const useAgent = chatAgentTools.eligible(this);
-    const shouldSearch = !useAgent;
+    const mustSearch = useAgent && this.config.agentTools?.webSearch === true
+      && this.config.websearch?.enabled !== false && !nativeSearch
+      && require('../core/search/temporal').requiredSearch(clean.text);
+    const shouldSearch = !useAgent || mustSearch;
     // 搜索结果在 if 之后还要用（webText / 状态 / 原因），所以声明必须在外面
     let searchResult = null;
     if (shouldSearch) {
