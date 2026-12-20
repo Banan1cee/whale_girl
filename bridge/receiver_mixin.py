@@ -1110,10 +1110,12 @@ class ReceiverMixin:
                     voice_options['turn'] = data['voice']
                 if G.voice_reply.choose(voice_config, content, is_group, G.random.random, log=G.log, **voice_options):
                     spoken = '\n'.join((line.strip() for line in bubbles if line.strip()))
-                    if self.send_voice_reply(spoken, target, username, **voice_options):
+                    voice_outcome = {}
+                    if self.send_voice_reply(spoken, target, username, outcome=voice_outcome, **voice_options):
                         if isinstance(data.get('sticker'), dict):
                             self.cancel_reply_sticker(data['sticker'], username)
-                        G.log('[delivery] stage=voice result=handled textFallback=false stickerFallback=false reason=voice_may_have_sent')
+                        G.log('[delivery] stage=voice result=%s textFallback=false stickerFallback=false'
+                              % voice_outcome.get('Status', 'unconfirmed'))
                         return
                     G.log('[voice] stage=delivery result=text_fallback reason=prepare_or_synthesis_failed')
             for line in bubbles:
