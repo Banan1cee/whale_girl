@@ -9,6 +9,9 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 160 | 语音试发一直显示等待，重启桥接也不结束 | 已认领的请求仍然等旧桥接回写，最长等 200 秒 | 追踪接收请求的桥接进程，分阶段显示进度，支持取消，试发合成最多等 30 秒 | 4.6.2 | tests/test_voice_send_test.py、launcher_flutter/test/voice_upgrade_test.dart |
+| 159 | 语音播完还在录音，或还没开始录音就回退文字 | 启动参数不匹配，录音按键结构大小不对，窗口识别组件初始化后可能收不到播放结束通知 | 按安装位置解析任务，修正按键结构，核对播放位置和时长后才松键 | 4.6.2 | tests/test_voice_upgrade.py、tests/test_voice_media.py |
+| 158 | 升级后音色列表为空、原虚拟声卡无法选中 | 在线列表失败时缺少内置选项，旧版设备编号与新版格式不同 | 提供内置音色，按模型保留选择，精确匹配旧设备编号 | 4.6.2 | tests/test_voice_upgrade.py、launcher_flutter/test/voice_upgrade_test.dart |
 | 157 | 他人引用消息时，原文缺失、夹带 CDATA/XML，或多层引用被算到错误的人名下 | 验证 XML 后仍用正则取字段，无法正确处理 CDATA、带属性的引用节点与正文内的标签；多层引用跳过当前被引用者的回复，取成更早的原文 | 沿用 wechatauto 读库与正文解码，按已验证的 XML 节点读取字段；多层引用优先取本层回复，再限层回退；保留群发送者前缀处理、引用身份及后续资格检查 | 4.6.1 | `tests/test_receive_quote.py`、`tests/test_refactor_t14_upstream_guards.py`、`tests/bridge-quote-receive.test.js` |
 | 156 | 高 DPI、透明渲染层或新版微信下，拍一拍仍可能点偏、右键落空或认不出菜单 | 桥接另维护旧版截图判行、固定 `+56/+40` 坐标、独立菜单窗 OCR 和 `AttachThreadInput` 抢前台，绕过 `wechatauto 1.3.0.10` 的 DPI 头像定位、`WS_EX_TRANSPARENT` 安全点击与原生 UIA 菜单 | 删除桥接重复实现：只读探测复用 `_find_friend_avatar`，点击复用 `poke()`，前台复用 `force_send_foreground`；保留账号/会话复核、`send_lock` 上下限、失败退避和 `/api/pat/ack` 回执 | 4.6.1 | `tests/test_pat_send.py`、`tests/vendor-wechatauto.test.js`、`tests/test_window_activation.py` |
 | 155 | 部分微信 GIF 出现在图库却无法识别 | 结束符后附有账号尾标，校验失败导致未生成指纹 | 索引保留原文件指纹，确认识别时只提交图像部分，拒绝未知尾部 | 4.6.0 | `tests/sticker-http.test.js` |

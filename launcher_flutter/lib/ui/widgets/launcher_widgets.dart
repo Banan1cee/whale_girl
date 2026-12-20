@@ -550,6 +550,7 @@ class LauncherInputHeight extends StatelessWidget {
 class LauncherField extends StatelessWidget {
   const LauncherField({
     super.key,
+    this.autoSave = true,
     this.controller,
     this.hint,
     this.label,
@@ -562,6 +563,7 @@ class LauncherField extends StatelessWidget {
   });
 
   final TextEditingController? controller;
+  final bool autoSave;
   final String? hint;
   final String? label;
   final bool obscure;
@@ -581,7 +583,7 @@ class LauncherField extends StatelessWidget {
       minLines: obscure ? 1 : minLines,
       onChanged: (value) {
         onChanged?.call(value);
-        AutoSaveForm.of(context)?.changed();
+        if (autoSave) AutoSaveForm.of(context)?.changed();
       },
       keyboardType: keyboardType,
       style: TextStyle(

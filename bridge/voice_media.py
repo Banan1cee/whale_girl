@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import copy
+import io
 import json
 import math
 import os
 import re
 import time
+import threading
 import uuid
 import wave
 from pathlib import Path
@@ -85,7 +88,7 @@ def key_file(root: str | os.PathLike[str], provider_id: str) -> Path:
     return Path(root) / "data" / name
 
 
-def provider_rows(root: str) -> list[dict[str, Any]]:
+def provider_rows(root: str, *, catalogs: bool = False) -> list[dict[str, Any]]:
     rows = []
     for provider_id, item in PROVIDERS.items():
         rows.append(
@@ -95,6 +98,10 @@ def provider_rows(root: str) -> list[dict[str, Any]]:
                 "KeyUrl": item["key_url"],
                 "defaults": {"Model": item["model"], "Voice": item["voice"], "Instructions": ""},
                 "hasKey": bool(load_key(key_file(root, provider_id))),
+                **({
+                    "models": provider_choices(provider_id, [], "", False),
+                    "voices": provider_choices(provider_id, [], "", True),
+                } if catalogs else {}),
             }
         )
     return rows
@@ -148,18 +155,20 @@ def normalize_settings(raw: Any) -> dict[str, Any]:
     except (TypeError, ValueError):
         value["SynthTimeoutSec"] = 85
     profiles = value.get("Profiles")
-    value["Profiles"] = profiles if isinstance(profiles, dict) else {}
+    value["Profiles"] = copy.deepcopy(profiles) if isinstance(profiles, dict) else {}
     for key in ("Provider", "Address", "Model", "Voice", "Device", "Instructions", "RecordingHotkey"):
         value[key] = str(value.get(key) or "")
     provider_id = value["Provider"] or "breezeblue"
     provider(provider_id)
     value["Provider"] = provider_id
-    if not value["Address"]:
+    if not source.get("Address"):
         value["Address"] = PROVIDERS[provider_id]["base"]
-    if not value["Model"]:
+    if not source.get("Model"):
         value["Model"] = PROVIDERS[provider_id]["model"]
-    if not value["Voice"]:
+    if not source.get("Voice"):
         value["Voice"] = PROVIDERS[provider_id]["voice"]
+        if provider_id == "siliconflow":
+            value["Voice"] = value["Model"] + ":claire"
     if not value["RecordingHotkey"]:
         value["RecordingHotkey"] = "Ctrl+Alt"
     return value
@@ -202,21 +211,23 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
     value["RecordingHotkey"] = shortcut_label(value["RecordingHotkey"])
     item = provider(value["Provider"])
     value["Address"] = item["base"]
+    if new_key.strip() and any(ch.isspace() for ch in new_key.strip()):
+        raise ValueError("语音 Key 不能包含空格或换行")
     if value["Enabled"]:
-        if not value["Model"] or not value["Voice"] or not value["Device"]:
-            raise ValueError("请选择模型、音色和虚拟声卡")
-        if not any(row["id"] == value["Device"] for row in list_audio_devices()):
-            raise ValueError("所选声卡不可用")
+        value["Device"] = require_device(value["Device"])
         if not str(new_key or "").strip() and not load_key(key_file(root, value["Provider"])):
             raise ValueError("请先配置当前厂商的 Key")
-    save_key(key_file(root, value["Provider"]), new_key)
-    previous = value["Profiles"].get(value["Provider"])
-    value["Profiles"][value["Provider"]] = {
-        "Model": value["Model"],
-        "Voice": value["Voice"],
-        "Instructions": value["Instructions"],
-        "ModelVoices": previous.get("ModelVoices", {}) if isinstance(previous, dict) else {},
-    }
+    # 桌面与手机发来的配置不一定带有完整的厂商历史，按模型合并以免切换时覆盖。
+    profiles = load_settings(root)["Profiles"]
+    for pid, incoming in value["Profiles"].items():
+        if isinstance(incoming, dict):
+            profiles[pid] = _merge_profile(profiles.get(pid), incoming)
+    pid = value["Provider"]
+    profiles[pid] = _merge_profile(profiles.get(pid), {
+        k: value[k] for k in ("Model", "Voice", "Instructions")
+    })
+    value["Profiles"] = profiles
+    save_key(key_file(root, pid), new_key.strip())
     path = Path(root) / "data" / "voice-send.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
@@ -224,7 +235,23 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
     os.replace(temporary, path)
     if not value["Enabled"]:
         cancel_jobs(root)
-    return value
+    saved = load_settings(root)
+    if saved != value:
+        raise ValueError("语音设置写入后校验不一致，请刷新后重试")
+    return saved
+
+
+def _merge_profile(previous, incoming):
+    previous = previous if isinstance(previous, dict) else {}
+    merged = {**previous, **incoming}
+    voices = {}
+    for row in (previous, incoming):
+        if isinstance(row.get("ModelVoices"), dict):
+            voices.update(row["ModelVoices"])
+        if row.get("Model") and row.get("Voice"):
+            voices[row["Model"]] = row["Voice"]
+    merged["ModelVoices"] = voices
+    return merged
 
 
 def shortcut_label(value: str) -> str:
@@ -292,6 +319,28 @@ def shortcut_matches_button(text: str, value: str) -> bool:
         return parse_shortcut(match.group(1))[0] == parse_shortcut(value)[0]
     except ValueError:
         return False
+
+
+def resolve_device(saved: str, devices: list[dict[str, str]]) -> str:
+    """只接受精确端点。旧 WPF 保存的是 WinRT 设备路径中间的一整段。"""
+    saved = saved.strip().casefold()
+    if saved:
+        matches = [d for d in devices if d["id"].casefold() == saved]
+        if not matches and re.fullmatch(r"\{0\.0\.0\.[0-9a-f]{8}\}\.\{[0-9a-f-]{36}\}", saved):
+            matches = [d for d in devices if d["id"].casefold().split("#")[-2:-1] == [saved]]
+    else:
+        # CABLE In 16ch 和 CABLE Input 是两个端点，不把扬声器当作兜底。
+        matches = [d for d in devices if re.fullmatch(
+            r"CABLE Input(?:\s*\(VB-Audio Virtual Cable\))?", d["name"].strip(), re.I
+        )]
+    return matches[0]["id"] if len(matches) == 1 else ""
+
+
+def require_device(saved: str) -> str:
+    selected = resolve_device(saved, list_audio_devices())
+    if not selected:
+        raise ValueError("所选声卡不可用，请刷新声卡并选择 CABLE Input")
+    return selected
 
 
 def list_audio_devices() -> list[dict[str, str]]:
@@ -400,6 +449,26 @@ def validate_wave(path: str | os.PathLike[str]) -> float:
     return seconds
 
 
+def pad_short_speech(audio: bytes) -> bytes:
+    # 短句也能组成有效的微信录音。仅补全已完整下载的 PCM，翻唱原音频仍按原规则校验。
+    with wave.open(io.BytesIO(audio), "rb") as src:
+        frames, rate = src.getnframes(), src.getframerate()
+        if frames >= rate or frames <= 0:
+            return audio
+        channels, width = src.getnchannels(), src.getsampwidth()
+        if not 8000 <= rate <= 192000 or not 1 <= channels <= 8 or not 1 <= width <= 4:
+            raise ValueError("语音采样格式异常")
+        pcm = src.readframes(frames)
+        if len(pcm) != frames * channels * width:
+            raise ValueError("合成音频下载不完整")
+    out = io.BytesIO()
+    with wave.open(out, "wb") as dest:
+        dest.setparams((channels, width, rate, 0, "NONE", ""))
+        silence = b"\x80" if width == 1 else bytes(width)
+        dest.writeframes(pcm + silence * (rate - frames) * channels)
+    return out.getvalue()
+
+
 def synthesize(
     settings: dict[str, Any],
     key: str,
@@ -500,11 +569,11 @@ def synthesize(
                     + "：请检查 Key 权限、余额和音色"
                 )
             audio = bytes.fromhex((payload.get("data") or {}).get("audio") or "")
-        if provider_id in ("siliconflow", "deepseek"):
+        if provider_id in ("siliconflow", "deepseek", "breezeblue"):
             audio = finalize_wave(audio)
         if not audio:
             raise ValueError("语音接口未返回音频")
-        Path(file).write_bytes(audio)
+        Path(file).write_bytes(pad_short_speech(audio))
         validate_wave(file)
         return {
             "RequestMs": int((time.monotonic() - started) * 1000),
@@ -527,7 +596,7 @@ def provider_choices(
             [{"Id": BREEZE_DEFAULT_VOICE, "Name": "大肥鱼（机灵版）"}]
             if voices
             else [
-                {"Id": BREEZE_DEFAULT_MODEL, "Name": "Breeze TTS 2 · 中英双语版（默认）"},
+                {"Id": BREEZE_DEFAULT_MODEL, "Name": "Breeze TTS 2 · 中英双语版（默认，中文性能更好）"},
                 {"Id": "breeze-tts-2-multilingual", "Name": "Breeze TTS 2 · 多语言版"},
             ]
         )
@@ -545,8 +614,17 @@ def provider_choices(
                 {"Id": "speech-2.8-hd", "Name": "Speech 2.8 HD"},
                 {"Id": "speech-2.6-turbo", "Name": "Speech 2.6 Turbo"},
                 {"Id": "speech-2.6-hd", "Name": "Speech 2.6 HD"},
+                {"Id": "speech-02-turbo", "Name": "Speech 02 Turbo"},
+                {"Id": "speech-02-hd", "Name": "Speech 02 HD"},
+                {"Id": "speech-01-turbo", "Name": "Speech 01 Turbo"},
+                {"Id": "speech-01-hd", "Name": "Speech 01 HD"},
             ]
         )
+        if voices:
+            try:
+                presets.extend(json.loads(Path(__file__).with_name("minimax-voices.json").read_text(encoding="utf-8-sig")))
+            except (OSError, ValueError):
+                pass
     elif provider_id == "deepseek":
         selected = selected or (DEEPSEEK_DEFAULT_VOICE if voices else DEEPSEEK_MODEL)
         presets = (
@@ -558,14 +636,18 @@ def provider_choices(
             else [{"Id": DEEPSEEK_MODEL, "Name": "DeepSeek 语音合成（按字符计费）"}]
         )
     else:
-        selected = selected or (item["voice"] if voices else item["model"])
         model = model or item["model"]
+        selected = selected or (model + ":claire" if voices else item["model"])
         presets = (
             [
                 {"Id": model + ":claire", "Name": "温柔女声 Claire（默认）"},
                 {"Id": model + ":anna", "Name": "沉稳女声 Anna"},
                 {"Id": model + ":bella", "Name": "激情女声 Bella"},
                 {"Id": model + ":diana", "Name": "欢快女声 Diana"},
+                {"Id": model + ":alex", "Name": "沉稳男声 Alex"},
+                {"Id": model + ":benjamin", "Name": "低沉男声 Benjamin"},
+                {"Id": model + ":charles", "Name": "磁性男声 Charles"},
+                {"Id": model + ":david", "Name": "欢快男声 David"},
             ]
             if voices
             else [
@@ -683,35 +765,58 @@ def _media_player_play(
 ) -> None:
     from winrt.windows.devices.enumeration import DeviceInformation
     from winrt.windows.foundation import Uri
-    from winrt.windows.media.playback import MediaPlayer, MediaPlayerState
+    from winrt.windows.media.playback import MediaPlaybackState, MediaPlayer
 
     async def play() -> None:
-        device = await DeviceInformation.create_from_id_async(device_id)
+        device = await asyncio.wait_for(DeviceInformation.create_from_id_async(device_id), timeout=3)
+        if device is None:
+            raise ValueError("播放设备已断开")
         player = MediaPlayer()
-        player.audio_device = device
-        player.real_time_playback = True
-        player.set_uri_source(Uri(Path(file).resolve().as_uri()))
-        ended = asyncio.Event()
+        ended = threading.Event()
+        failed = threading.Event()
 
         def on_ended(_sender: Any, _args: Any) -> None:
             ended.set()
 
         def on_failed(_sender: Any, args: Any) -> None:
-            raise RuntimeError("播放失败：" + str(args.error_message))
+            # WinRT 在回调线程上报告错误，直接抛异常不会传到录音任务。
+            failed.set()
+            ended.set()
 
-        player.add_media_ended(on_ended)
-        player.add_media_failed(on_failed)
-        player.play()
-        deadline = time.monotonic() + validate_wave(file) + 20
-        while not ended.is_set() and player.current_state != MediaPlayerState.CLOSED:
+        try:
+            player.audio_device = device
+            player.real_time_playback = True
+            player.add_media_ended(on_ended)
+            player.add_media_failed(on_failed)
+            # WinRT Uri 会将已转义的 UTF-8 中文路径错误解码。交给它处理原生绝对路径。
+            player.set_uri_source(Uri(str(Path(file).resolve())))
+            seconds = validate_wave(file)
             if cancelled():
                 raise RuntimeError("语音发送已取消")
-            if time.monotonic() > deadline:
-                raise RuntimeError("音频设备播放超时")
             check()
-            await asyncio.sleep(0.08)
-        player.pause()
-        player.close()
+            started = time.monotonic()
+            player.play()
+            while not ended.is_set():
+                if cancelled():
+                    raise RuntimeError("语音发送已取消")
+                elapsed = time.monotonic() - started
+                if elapsed >= seconds:
+                    # 结束通知丢失时，只有播放器已停在这个 WAV 的末尾才允许松键发送。
+                    # 中途暂停、尚未开始和播放卡住都不能只按计时判为成功。
+                    session = player.playback_session
+                    if session.playback_state == MediaPlaybackState.PAUSED:
+                        duration = session.natural_duration.total_seconds()
+                        position = session.position.total_seconds()
+                        if abs(duration - seconds) <= 0.02 and abs(position - duration) <= 0.01:
+                            break
+                if elapsed > seconds + 3:
+                    raise RuntimeError("音频设备播放超时")
+                check()
+                await asyncio.sleep(0.08)
+            if failed.is_set():
+                raise RuntimeError("虚拟声卡播放失败，请检查输出设备与音频格式")
+        finally:
+            player.close()
 
     asyncio.run(play())
 
@@ -723,6 +828,4 @@ def play_audio(
     cancelled: Callable[[], bool] = lambda: False,
 ) -> None:
     validate_wave(file)
-    if not any(row["id"] == device_id for row in list_audio_devices()):
-        raise ValueError("所选声卡不可用")
-    _media_player_play(file, device_id, check, cancelled)
+    _media_player_play(file, require_device(device_id), check, cancelled)
