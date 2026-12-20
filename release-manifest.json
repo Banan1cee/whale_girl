@@ -1,34 +1,34 @@
 {
-  "latest": "4.6.1",
-  "released_at": "2026-12-19T13:05:35Z",
+  "latest": "4.6.2",
+  "released_at": "2026-12-20T08:53:13Z",
   "force_after_hours": 12,
   "force": false,
   "force_from": null,
   "force_versions": [],
   "kill_below": null,
-  "message": "鲸鲸 4.6.1 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
-  "manifest_version": 25,
+  "message": "鲸鲸 4.6.2 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
+  "manifest_version": 26,
   "channel": "stable",
   "update_warning": "桥接正常且不需要新版插件能力的用户可跳过；桥接异常或需要新版插件接口的用户可更新。",
   "update_warning_version": "4.1.2",
   "platform": "windows",
   "runtime_id": "1cc43771fe7c47c31b7ef7ddc42bbe86a1031580bd8a847ab9dbfa2ebba053fd",
-  "tag": "windows-v4.6.1",
+  "tag": "windows-v4.6.2",
   "packages": {
     "full": {
-      "name": "whale-girl-4.6.1-setup.exe",
-      "bytes": 111955512,
-      "sha256": "d6daae041db9a483cb75d512ef9087b012d8445cc7f8a1fd553e842b6af7398f"
+      "name": "whale-girl-4.6.2-setup.exe",
+      "bytes": 111976417,
+      "sha256": "5560e8caa5233f89881c3757bb09b71be667a1fc9ef3bb351f1e942f7a981703"
     },
     "slim": {
-      "name": "whale-girl-4.6.1-slim.exe",
-      "bytes": 37752445,
-      "sha256": "8f923e2b928f6caed42d56308a69ef51b635fcc50b06daa7c7080790e7700ffc"
+      "name": "whale-girl-4.6.2-slim.exe",
+      "bytes": 37768927,
+      "sha256": "ea90b696f0ef9a38c6ef934a81df87e1501a24f329e24b3830143ecae0cda6da"
     }
   },
   "epoch": 1,
-  "brand_latest": "4.6.1",
-  "target": "4.6.1",
-  "release_notes": "- 服务异常时稳定返回错误提示\n- 内置微信组件提速与修复\n- 修复微信拍一拍\n- 修复引用消息文字读取",
-  "release_details": "### 改进\n\n- 统一内核请求处理的同步异常与异步失败路径，确保异常记录一次并返回一致的内部错误响应。\n- Flutter 将 Windows、Linux、macOS 的路径、运行时与 IPC 策略拆分到独立适配器，保留原有启动器调用接口。\n- 内置 `wechatauto-replica` 从 `1.3.0.3` 更新至 `1.3.0.10`：图片密钥可从 `kvcomm` 离线派生并优先命中本地缓存，减少内存扫描；同时同步上游对空标签、多账号标签窗口、消息监听水位与 WAL 合并的修复。上游源码保持原样，桥接兼容补丁继续在外部应用。\n- Windows 完整安装包移除全量 `winsdk` 与 OpenCV，改用轻量 WinRT 分包和本地模板匹配兼容层，保持 OCR、音频设备和朋友圈识别行为不变。\n\n### 修复\n\n- 微信拍一拍改用 `wechatauto.poke()` 完成 DPI 头像定位、透明渲染层安全右键和原生 UIA“拍一拍”菜单点击，并复用现有安全窗口激活；保留账号与会话复核、发送锁与超时、失败退避和内核回执，不再在桥接维护旧坐标与 OCR 实现。\n- 修复他人引用消息的文字读取：继续使用 wechatauto 的数据库正文，在桥接中按 XML 节点提取昵称、被引用原文和新回复，兼容 CDATA、带属性的引用节点及群消息前缀；多层引用优先保留当前被引用者自己的回复，避免错配说话人。"
+  "brand_latest": "4.6.2",
+  "target": "4.6.2",
+  "release_notes": "- 修复语音进程启动后立即退出\n- 恢复语音模型与音色列表\n- 语音试发显示进度并支持取消\n- 兼容旧版虚拟声卡设置\n- 修复录音结束后不松键发送",
+  "release_details": "### 修复\n\n- 修复启动语音进程时参数不匹配，导致自动语音、文件传输助手试发和翻唱语音在录音前退出的问题。\n- 修复音频播完后微信仍在录音的问题。未收到播放结束通知时，核实播放进度已到末尾再松开快捷键，播放卡住时取消录音。\n- 语音试发显示桥接接收、合成、会话确认和录音进度，支持单独取消。试发合成最多等待 30 秒，桥接退出后结束等待，不再卡住 200 秒。日常自动回复沿用用户设置。\n- 修复安装路径包含中文时，Windows 播放器可能找不到已生成的语音文件的问题。\n- 语音发送页面优先显示内置模型和音色，联网刷新失败时保留本地选项。切换厂商、模型后分别记住音色，语气指令默认留空。\n- 保存后重新读取语音开关状态，未能启用时显示原因。停用无需连接虚拟声卡。\n- Windows 兼容旧版保存的虚拟声卡编号，录音前检查设备。修复录音快捷键数据长度错误导致的发送失败。\n- 为不足一秒的完整合成短句补齐静音。播放中断时尝试取消本次录音，发送结果不明确时避免重复发送。\n- 已取消的语音任务在切换窗口和录音前再次检查。松开快捷键失败时提示结果未确认。"
 }
