@@ -224,10 +224,14 @@
     "city": "",
     "timeoutMs": 8000,
     "api": {
-      "_说明": "默认跟随聊天模型和 Key；已适配 DeepSeek / 千问官方搜索，其他服务使用本地 Bing/360。关闭总开关不调用搜索 API；关闭 followChat 后可手动添加 deepseek / zhihu。",
+      "_说明": "默认跟随聊天模型和 Key；已适配 DeepSeek / 千问官方搜索，其他服务使用本地 Bing/360。关闭总开关不调用搜索 API；关闭 followChat 后可手动添加 deepseek / qwen / zhihu / tavily。",
       "enabled": true,
       "followChat": true,
       "providers": []
+    },
+    "tavily": {
+      "_说明": "手动搜索源，api.followChat=false、providers 包含 tavily 时启用。密钥通过设置接口脱敏。",
+      "apiKey": ""
     },
     "deepseek": {
       "_说明": "DeepSeek 搜索 API Key（/v1/tools/search）。留空时只在同源情况下复用 deepseek.apiKey。",
