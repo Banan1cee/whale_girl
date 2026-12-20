@@ -20,6 +20,7 @@
 const path = require('node:path');
 const persona = require('../persona');
 const features = require('../infra/features');
+const { GroupAddressJudge } = require('./groupAddressJudge');
 const { matchMaster, isVerifiedOwner } = require('../core/master');
 const links = require('../adapters/links');
 const searchService = require('../services/search');
@@ -123,6 +124,7 @@ class Bot {
     this.config = config;
     this.store = store;
     this.llm = llm;
+    this.addressJudge = new GroupAddressJudge();
     this.logger = logger;
     // 程序版本：环境块里要报给模型（问「你是什么版本」时不能瞎说）
     this.version = version;
@@ -565,6 +567,7 @@ class Bot {
       msgId: msg.msgId ? String(msg.msgId).slice(0, 120) : '',
       chatTitle: msg.chatTitle ? String(msg.chatTitle).slice(0, 60) : '',
       replyToBot: msg.replyToBot === true,
+      ...(typeof msg.replyBody === 'string' ? { replyBody: msg.replyBody.slice(0, 16000) } : {}),
       replyToName: String(msg.replyToName || msg.reply_to_name || '').slice(0, 60),
       replyToUserId: String(msg.replyToUserId || msg.reply_to_user_id || '').slice(0, 100),
       mentionedNames: (Array.isArray(msg.mentionedNames) ? msg.mentionedNames : Array.isArray(msg.mention_names) ? msg.mention_names : [])
@@ -890,7 +893,14 @@ class Bot {
     const isAdminSpell = Boolean(isRawPrivateWechatText && containsAdminSpell);
     if (containsAdminSpell) msg.text = '（已隐藏：管理员魔咒）';
     const selfNames = addressing.herNames(this, msg);
-    const clean = persona.cleanIncomingForPersona(containsAdminSpell ? msg.text : rawText, this.config, selfNames);
+    const quoted = msg.chatType === 'group' && typeof msg.replyBody === 'string' && !containsAdminSpell;
+    const spoken = quoted ? msg.replyBody : containsAdminSpell ? msg.text : rawText;
+    const clean = persona.cleanIncomingForPersona(spoken, this.config, selfNames);
+    if (quoted) {
+      // 归属只依据本条正文，记忆和模型仍需要完整引用。
+      msg.spokenText = clean.text;
+      clean.text = rawText;
+    }
     msg.cleanText = containsAdminSpell ? msg.text : clean.text;
     let atMe = msg.atMe || clean.atMe;
     const isGroup = msg.chatType === 'group';
@@ -899,11 +909,11 @@ class Bot {
     const mentionedNames = isGroup
       ? addressing.filterSelfMentions([
         ...(Array.isArray(msg.mentionedNames) ? msg.mentionedNames : []),
-        ...extractMentionNames(containsAdminSpell ? msg.text : rawText, persona.aliasList(this.config, selfNames)),
+        ...extractMentionNames(spoken, persona.aliasList(this.config, selfNames)),
       ], selfNames).slice(0, 4)
       : addressing.filterSelfMentions(msg.mentionedNames, selfNames).slice(0, 4);
     msg.mentionedNames = mentionedNames;
-    const voiceRequested = msg.platform === 'wechat' && voiceReply.enabled(this.config, isGroup) && voiceReply.requested(clean.text);
+    const voiceRequested = msg.platform === 'wechat' && voiceReply.enabled(this.config, isGroup) && voiceReply.requested(msg.spokenText ?? clean.text);
     if (voiceRequested && !mentionedNames.length) {
       atMe = true;
       msg.atMe = true;                 // 插件和 trace 也读 msg.atMe，不能只改局部变量
@@ -1045,6 +1055,13 @@ class Bot {
     }
 
     const hasText = Boolean(clean.text);
+    // 入库之后末条就是本条，必须先取上一位发言人。
+    if (isGroup && features.isOn(this.config, 'groupAddressGuard')) {
+      let previous;
+      try { previous = this.store.messages(key, 1).at(-1); }
+      catch (err) { this.logger?.warn('读取上一条群消息失败：' + describeError(err)); }
+      msg.groupTarget = addressing.groupTarget({ msg, text: msg.spokenText ?? clean.text, previous, nowMs });
+    }
     let appended = null;
     if (hasText && !msg.recycled) {
       // 落库失败不能拖死这一轮：记忆/原文是加分项，回复本身要继续。
@@ -1138,7 +1155,8 @@ class Bot {
       || isMaster
       || addressing.namedHerIn(clean.text || '', _earlyNames)
       || INSULT_RE.test(clean.text || '');
-    if (isGroup && msg.directedElsewhere && !_earlyForHer) {
+    if ((!isMaster && msg.groupTarget === 'other')
+        || (isGroup && msg.directedElsewhere && !_earlyForHer && msg.groupTarget !== 'group')) {
       return { action: 'ignore', key, msg, reason: 'addressed_to_other' };
     }
 
@@ -1147,7 +1165,7 @@ class Bot {
     // 必须排在静音/禁言闸门之前（被赶走也得有交代）；实现见 pipeline/stages/canned.js。
     const dismiss = dismissReply(this, {
       msg,
-      text: clean.text,
+      text: msg.spokenText ?? clean.text,
       isGroup,
       isMaster,
       atMe,
@@ -1183,6 +1201,11 @@ class Bot {
       return { action: 'ignore', reason: triggerResult.reason, key, msg, atMe };
     }
     // 被静音丢掉的消息不能产生「等静音结束再插话」的副作用。
+    if (isGroup && !isMaster && features.isOn(this.config, 'groupAddressGuard')
+        && ['engaged', 'engaged_group', 'followup', 'free_chat', 'plugin_wake'].includes(triggerResult.reason)
+        && await this.addressJudge.skip(this, { key, msg, nowMs, signal: turn.signal })) {
+      return { action: 'ignore', reason: 'address_model_other', key, msg, atMe };
+    }
     if (isGroup && ['addressed', 'directed', 'engaged', 'insulted'].includes(triggerResult.reason)) {
       sessionState.touchEngagement(
         state, msg.senderId, nowMs, this.config.group.engagedMinutes);
@@ -1340,8 +1363,8 @@ class Bot {
       chatId: String(msg.chatId || '').slice(0, 120),
       senderId: String(msg.senderId || '').slice(0, 120),
       senderName: String(msg.senderName || '').slice(0, 80),
-      text: String(msg.cleanText || msg.text || '').slice(0, 16000),
-      atMe: Boolean(msg.atMe),
+      text: String(msg.spokenText ?? (msg.cleanText || msg.text || '')).slice(0, 16000),
+      atMe: Boolean(msg.atMe || msg.addressedToBot),
       replyToBot: Boolean(msg.replyToBot),
       msgId: String(msg.msgId || '').slice(0, 200),
       chatTitle: String(msg.chatTitle || '').slice(0, 160),

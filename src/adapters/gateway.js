@@ -66,6 +66,7 @@ function normalizeInbound(payload, platform, { local = false } = {}) {
     contentSource: local && declaredSource === 'text' && !pat && !replyToBot && !replyToName && !replyToUserId ? 'text' : '',
     atMe,
     replyToBot,
+    ...(isGroup && typeof body.reply_body === 'string' ? { replyBody: body.reply_body } : {}),
     replyToName: String(replyToName || ''),
     replyToUserId: String(replyToUserId || ''),
     mentionedNames: Array.isArray(mentions) ? mentions : [],
