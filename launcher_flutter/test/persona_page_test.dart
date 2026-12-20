@@ -278,8 +278,10 @@ void main() {
     expect(find.text('选择主人联系人'), findsOneWidget);
     expect(find.text('群聊'), findsNothing);
     await tester.tap(find.text('wxid_fixture_master'));
+    await tester.pump();
+    await tester.tap(find.text('选择'));
     await tester.pumpAndSettle();
-    expect(find.text('我的备注 · wxid_fixture_master'), findsOneWidget);
+    expect(find.text('联系人主人 · wxid_fixture_master'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
