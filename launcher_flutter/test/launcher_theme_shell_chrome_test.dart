@@ -95,8 +95,7 @@ LauncherAppController _controller(Directory directory) {
 }
 
 void main() {
-  testWidgets(
-      'full HTML theme keeps recovery outside the document and can return',
+  testWidgets('failed full HTML theme automatically restores the native shell',
       (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
@@ -131,18 +130,15 @@ void main() {
         const LauncherRuntimeSnapshot(nodeUp: true, kernelPid: 4242);
     await tester.pumpWidget(_shell(controller, const LauncherChromeTokens()));
     await tester.pump();
-    expect(find.byKey(const ValueKey('full-theme-native-recovery')),
-        findsOneWidget);
-    expect(find.textContaining('主题界面加载失败'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('full-theme-native-recovery')));
     await tester.pump();
     expect(find.byKey(const ValueKey('full-theme-return')), findsOneWidget);
     expect(controller.page, LauncherPage.settings);
     expect(controller.snapshot.kernelPid, 4242);
     await tester.tap(find.byKey(const ValueKey('full-theme-return')));
     await tester.pump();
-    expect(find.byKey(const ValueKey('full-theme-native-recovery')),
-        findsOneWidget);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('full-theme-return')), findsOneWidget);
+    expect(controller.page, LauncherPage.settings);
     expect(controller.snapshot.kernelPid, 4242);
     await tester.pumpWidget(const SizedBox.shrink());
   });

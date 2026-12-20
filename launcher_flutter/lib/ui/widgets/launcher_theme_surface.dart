@@ -24,6 +24,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
     required this.page,
     required this.onNavigate,
     this.onThemeRequest,
+    this.onThemeFailure,
     this.stateChanges,
   });
 
@@ -32,6 +33,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
   final String page;
   final ValueChanged<String> onNavigate;
   final Map<String, Object?> Function(Object?)? onThemeRequest;
+  final VoidCallback? onThemeFailure;
   final Listenable? stateChanges;
 
   @override
@@ -46,6 +48,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
           theme: theme,
           surface: surface,
           onThemeRequest: onThemeRequest,
+          onThemeFailure: onThemeFailure,
           page: page,
           stateChanges: stateChanges,
         ),
@@ -104,12 +107,14 @@ class _HtmlSurface extends StatefulWidget {
       {required this.theme,
       required this.surface,
       this.onThemeRequest,
+      this.onThemeFailure,
       this.stateChanges,
       required this.page});
 
   final LauncherExecutableTheme theme;
   final LauncherThemeSurface surface;
   final Map<String, Object?> Function(Object?)? onThemeRequest;
+  final VoidCallback? onThemeFailure;
 
   final String page;
 
@@ -124,6 +129,17 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   String? _script;
   late final String _html;
   String? _error;
+  bool _failureReported = false;
+
+  void _reportFailure() {
+    if (_failureReported) return;
+    _failureReported = true;
+    final onThemeFailure = widget.onThemeFailure;
+    if (onThemeFailure == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) onThemeFailure();
+    });
+  }
 
   @override
   void dispose() {
@@ -168,6 +184,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
     } catch (error) {
       _error = '$error';
       _html = '';
+      _reportFailure();
     }
     if (widget.surface.script.isNotEmpty) {
       try {
@@ -175,6 +192,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
             .readAsStringSync();
       } catch (error) {
         _error = '$error';
+        _reportFailure();
       }
     }
   }
@@ -266,7 +284,15 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       onLoadStop: (controller, url) async {
         final script = _script;
         if (script != null && script.trim().isNotEmpty) {
-          await controller.evaluateJavascript(source: script);
+          try {
+            await controller.evaluateJavascript(source: script);
+          } catch (error) {
+            if (!mounted) return;
+            _subscription?.stop();
+            setState(() => _error = '$error');
+            _reportFailure();
+            return;
+          }
         }
         _subscribe(controller);
       },
@@ -275,6 +301,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         if (mounted && (request.isForMainFrame ?? false)) {
           _subscription?.stop();
           setState(() => _error = '${error.description} (${error.type})');
+          _reportFailure();
         }
       },
     );

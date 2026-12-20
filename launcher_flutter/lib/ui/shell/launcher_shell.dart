@@ -65,19 +65,29 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     var stopLinuxRuntime = false;
     if (controller.platform.usesManagedRuntime &&
         await controller.platform.linuxCloseAction() == 'ask') {
-      if (!mounted) { _closing = false; return; }
+      if (!mounted) {
+        _closing = false;
+        return;
+      }
       final choice = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('关闭鲸鲸'),
           content: const Text('关闭窗口后是否继续后台运行？'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('继续后台运行')),
-            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('停止运行')),
+            TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('继续后台运行')),
+            TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('停止运行')),
           ],
         ),
       );
-      if (choice == null) { _closing = false; return; }
+      if (choice == null) {
+        _closing = false;
+        return;
+      }
       stopLinuxRuntime = choice;
     }
     final saved = await AutoSaveForm.flushAll();
@@ -146,6 +156,15 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
               page: controller.page.name,
               stateChanges: controller,
               onThemeRequest: bridge.call,
+              onThemeFailure: () {
+                if (!mounted ||
+                    _fullThemeBypassed ||
+                    !identical(controller.activeExecutableTheme, executable)) {
+                  return;
+                }
+                setState(() => _fullThemeBypassed = true);
+                controller.selectPage(LauncherPage.settings);
+              },
               onNavigate: (_) {},
             )),
           ]));

@@ -36,7 +36,7 @@ const unsubscribe = whale.events.on('runtime.changed', status => {
 
 页面名沿用 `status`、`persona`、`stickers`、`voice`、`moments`、`reminders`、`bridge`、`diagnostics`、`plugins`、`settings`。打开原生页面后，该页面在本次主题会话内使用原生实现，切换主题后清除这个覆盖。宿主导航仍然保留。
 
-完整主题示例位于 [`examples/html-full-theme`](../examples/html-full-theme)。HTML 用普通相对路径加载 CSS、JS 和 SVG；点击“打开设置”通过 SDK 显示 Flutter 原生设置页，宿主顶栏的恢复入口始终可用。主题应用时会先刷新启动器中有未保存改动的表单。
+完整主题示例位于 [`examples/html-full-theme`](../examples/html-full-theme)。HTML 用普通相对路径加载 CSS、JS 和 SVG；点击“打开设置”通过 SDK 显示 Flutter 原生设置页，宿主顶栏的恢复入口始终可用。主题入口、脚本或主文档加载失败时 shell 会自动显示原生设置页。主题应用时会先刷新启动器中有未保存改动的表单。
 
 每次调用返回 Promise，等待超过 5 秒后拒绝并返回 `THEME_TIMEOUT`。其他错误码包括 `INVALID_REQUEST`、`INVALID_PARAMS`、`METHOD_NOT_ALLOWED`、`THEME_INACTIVE`。过期主题不能调用宿主。调用超时后，不会在平台迟到就绪时再补发请求。
 
