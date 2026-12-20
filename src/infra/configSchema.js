@@ -68,6 +68,8 @@ const FIELDS = {
   'group.cooldownSec': { type: 'int', min: 0, max: 3600 },
   'group.maxRepliesPerMinute': { type: 'int', min: 5, max: 30 },
   'group.silentMinutes': { type: 'int', min: 1, max: 10080 },
+  'group.addressModel': { type: 'bool' },
+  'group.addressTimeoutMs': { type: 'int', min: 500, max: 30000 },
   'group.engagedMinutes': { type: 'int', min: 1, max: 1440 },
   'group.masterAlwaysReply': { type: 'bool' },
 

@@ -20,6 +20,7 @@
 const path = require('node:path');
 const persona = require('../persona');
 const features = require('../infra/features');
+const { GroupAddressJudge } = require('./groupAddressJudge');
 const { matchMaster, isVerifiedOwner } = require('../core/master');
 const links = require('../adapters/links');
 const searchService = require('../services/search');
@@ -123,6 +124,7 @@ class Bot {
     this.config = config;
     this.store = store;
     this.llm = llm;
+    this.addressJudge = new GroupAddressJudge();
     this.logger = logger;
     // 程序版本：环境块里要报给模型（问「你是什么版本」时不能瞎说）
     this.version = version;
@@ -1199,6 +1201,11 @@ class Bot {
       return { action: 'ignore', reason: triggerResult.reason, key, msg, atMe };
     }
     // 被静音丢掉的消息不能产生「等静音结束再插话」的副作用。
+    if (isGroup && !isMaster && features.isOn(this.config, 'groupAddressGuard')
+        && ['engaged', 'engaged_group', 'followup', 'free_chat', 'plugin_wake'].includes(triggerResult.reason)
+        && await this.addressJudge.skip(this, { key, msg, nowMs, signal: turn.signal })) {
+      return { action: 'ignore', reason: 'address_model_other', key, msg, atMe };
+    }
     if (isGroup && ['addressed', 'directed', 'engaged', 'insulted'].includes(triggerResult.reason)) {
       sessionState.touchEngagement(
         state, msg.senderId, nowMs, this.config.group.engagedMinutes);
