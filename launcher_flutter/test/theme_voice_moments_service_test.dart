@@ -229,6 +229,21 @@ void main() {
     expect(calls, 0);
     api.close();
   });
+  test('moments late response is reported as timeout', () async {
+    final gate = Completer<void>();
+    final api = LauncherApi(localWrite: (_, __) async {
+      await gate.future;
+      return {'ok': true, 'settings': {'interval': 8}};
+    });
+    final service = ThemeMomentsService(
+        api: api, hasPermission: (_) => true, isActive: () => true);
+    final result = service.update({'interval': 8},
+        deadline: DateTime.now().add(const Duration(milliseconds: 10)));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    gate.complete();
+    await expectLater(result, throwsA(code('THEME_TIMEOUT')));
+    api.close();
+  });
   test('voice timeout during load cannot begin save', () async {
     final h = Host()..gate = Completer<void>();
     final s = ThemeVoiceService(

@@ -121,26 +121,57 @@ function setupThemeSettingsPanels() {
       fields: {enabled:'boolean',maxPerDay:'number',quietAfterMinutes:'number'}},
   };
   const snapshots = new Map();
+  const versions = new Map();
+  const edits = new Map();
+  const saving = new Set();
+  for (const [key, definition] of Object.entries(definitions)) {
+    for (const field of Object.keys(definition.fields)) {
+      const id = `${key}-${field}`;
+      const changed = () => edits.set(id, (edits.get(id) || 0) + 1);
+      find(id).addEventListener('input', changed);
+      find(id).addEventListener('change', changed);
+    }
+  }
   async function load(key) {
+    if (saving.has(key)) return;
+    const ticket = (versions.get(key) || 0) + 1;
+    versions.set(key, ticket);
+    const before = new Map(edits);
     const definition = definitions[key];
     try {
       const snapshot = await definition.read();
+      if (versions.get(key) !== ticket || saving.has(key)) return;
+      const previous = snapshots.get(key);
+      if (key === 'persona' && previous && previous.sourcePreset !== snapshot.sourcePreset &&
+          Object.entries(definition.fields).some(([field, type]) => {
+            const input = find(`${key}-${field}`);
+            return type === 'boolean' ? input.checked !== (previous[field] === true) : input.value !== String(previous[field] ?? '');
+          })) {
+        find(`${key}-result`).textContent = '当前人设已变更（PERSONA_CONFLICT），编辑已保留，请在原生页面确认。';
+        return;
+      }
       snapshots.set(key, snapshot);
       for (const [field, type] of Object.entries(definition.fields)) {
-        const input = find(`${key}-${field}`);
+        const id = `${key}-${field}`;
+        if ((edits.get(id) || 0) !== (before.get(id) || 0)) continue;
+        const input = find(id);
         if (type === 'boolean') input.checked = snapshot[field] === true;
         else input.value = snapshot[field] ?? '';
       }
       const unsupported = key === 'voice' && snapshot.supported === false;
       find(`save-${key}`).disabled = unsupported;
       find(`${key}-result`).textContent = unsupported ? '此平台暂不支持语音设置，可使用原生页面查看。' : '已读取，可编辑后保存。';
-    } catch (error) { find(`${key}-result`).textContent = `读取失败（${error.code || 'ERROR'}），可重试。`; }
+    } catch (error) { if (versions.get(key) !== ticket || saving.has(key)) return; find(`${key}-result`).textContent = `读取失败（${error.code || 'ERROR'}），可重试。`; }
   }
   for (const [key, definition] of Object.entries(definitions)) {
     find(`reload-${key}`).addEventListener('click', () => load(key));
     find(`save-${key}`).addEventListener('click', async event => {
+      if (saving.has(key)) return;
+      saving.add(key);
+      versions.set(key, (versions.get(key) || 0) + 1);
       const button = event.currentTarget;
       button.disabled = true;
+      find(`reload-${key}`).disabled = true;
       try {
         if (!snapshots.has(key)) throw {code:'NOT_READY'};
         const patch = {};
@@ -157,7 +188,11 @@ function setupThemeSettingsPanels() {
         snapshots.set(key, {...snapshots.get(key), ...patch});
         find(`${key}-result`).textContent = '设置已保存。';
       } catch (error) { find(`${key}-result`).textContent = `保存未完成（${error.code || 'ERROR'}），输入已保留。`; }
-      finally { button.disabled = false; }
+      finally {
+        saving.delete(key);
+        button.disabled = key === 'voice' && snapshots.get(key)?.supported === false;
+        find(`reload-${key}`).disabled = false;
+      }
     });
   }
   return () => Promise.all(Object.keys(definitions).map(load));

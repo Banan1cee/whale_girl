@@ -121,7 +121,10 @@ class ThemeMomentsService {
     try {
       final r = await api.post(
           '/api/moments/publish-settings', Map<String, dynamic>.from(patch));
-      _check('moments.write');
+      // The host confirmation deadline covers the complete native request,
+      // including a slow API response. Recheck it after the await so a late
+      // write cannot be reported as a successful theme operation.
+      _check('moments.write', deadline);
       if (!r.ok) _failed();
       return _project(r.data);
     } on LauncherApiException catch (e) {

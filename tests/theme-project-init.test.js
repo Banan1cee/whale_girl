@@ -29,6 +29,19 @@ try {
     });
   }
   assert.throws(() => initialize(path.join(temp, 'INVALID')), /valid theme ID/);
+  const failedProject = path.join(temp, 'cleanup-after-failure');
+  const writeFileSync = fs.writeFileSync;
+  fs.writeFileSync = (...args) => {
+    throw new Error('simulated template write failure');
+  };
+  try {
+    assert.throws(() => initialize(failedProject), /simulated template write failure/);
+  } finally {
+    fs.writeFileSync = writeFileSync;
+  }
+  assert.equal(fs.existsSync(failedProject), false, 'failed init must remove its partial directory');
+  initialize(failedProject, 'light');
+  assert.equal(validate(failedProject).theme.id, 'cleanup-after-failure');
   console.log('Standalone HTML theme creation, validation and packaging passed');
 } finally {
   // HTTP callbacks still need their project files, so cleanup follows server completion.

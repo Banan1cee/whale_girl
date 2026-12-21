@@ -111,22 +111,27 @@ function initialize(directory, variant = 'full') {
   const source = path.join(__dirname, `../launcher_flutter/examples/html-${variant}-theme`);
   const project = validate(source);
   fs.mkdirSync(destination);
-  for (const [name, bytes] of project.files) {
-    const file = path.join(destination, name);
-    fs.mkdirSync(path.dirname(file), {recursive: true});
-    fs.writeFileSync(file, bytes, {flag: 'wx'});
+  try {
+    for (const [name, bytes] of project.files) {
+      const file = path.join(destination, name);
+      fs.mkdirSync(path.dirname(file), {recursive: true});
+      fs.writeFileSync(file, bytes, {flag: 'wx'});
+    }
+    for (const name of ['plugin.json', 'theme.json']) {
+      const file = path.join(destination, name);
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      value.id = id; value.name = id;
+      fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
+    }
+    const tools = path.join(destination, '.whale-dev');
+    fs.mkdirSync(tools);
+    fs.copyFileSync(__filename, path.join(tools, 'theme-dev.js'), fs.constants.COPYFILE_EXCL);
+    fs.copyFileSync(path.join(__dirname, '../launcher_flutter/examples/theme-dev/mock-sdk.js'), path.join(tools, 'mock-sdk.js'), fs.constants.COPYFILE_EXCL);
+    fs.copyFileSync(path.join(__dirname, '../launcher_flutter/docs/whale.d.ts'), path.join(tools, 'whale.d.ts'), fs.constants.COPYFILE_EXCL);
+  } catch (error) {
+    fs.rmSync(destination, {recursive: true, force: true});
+    throw error;
   }
-  for (const name of ['plugin.json', 'theme.json']) {
-    const file = path.join(destination, name);
-    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-    value.id = id; value.name = id;
-    fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
-  }
-  const tools = path.join(destination, '.whale-dev');
-  fs.mkdirSync(tools);
-  fs.copyFileSync(__filename, path.join(tools, 'theme-dev.js'), fs.constants.COPYFILE_EXCL);
-  fs.copyFileSync(path.join(__dirname, '../launcher_flutter/examples/theme-dev/mock-sdk.js'), path.join(tools, 'mock-sdk.js'), fs.constants.COPYFILE_EXCL);
-  fs.copyFileSync(path.join(__dirname, '../launcher_flutter/docs/whale.d.ts'), path.join(tools, 'whale.d.ts'), fs.constants.COPYFILE_EXCL);
   return destination;
 }
 

@@ -6,6 +6,17 @@ import '../../app/launcher_controller.dart';
 import '../../data/theme/theme_declared_settings.dart';
 import '../../data/theme/launcher_theme_package.dart';
 
+List<String> themeSettingChangedKeys(
+    List<Map<String, dynamic>> definitions,
+    Map<String, Object?> previous,
+    Map<String, Object?> submitted) {
+  return <String>[
+    for (final setting in definitions)
+      if (previous[setting['key']] != submitted[setting['key']])
+        setting['key'] as String,
+  ];
+}
+
 class ThemeSettingsEditor extends StatefulWidget {
   const ThemeSettingsEditor({
     super.key,
@@ -93,11 +104,8 @@ class _ThemeSettingsEditorState extends State<ThemeSettingsEditor> {
       widget.controller.themeSettingsDrafts.commit(_draftScope, submitted);
       widget.controller.themeSettingsDrafts.update(_draftScope, latest);
       if (changed) {
-        final changedKeys = <String>[
-          for (final setting in _definitions)
-            if (previous[setting['key']] != _values[setting['key']])
-              setting['key'] as String,
-        ];
+        final changedKeys = themeSettingChangedKeys(
+            _definitions, previous, submitted);
         if (changedKeys.isNotEmpty) {
           widget.controller.announceThemeStorageChange(widget.theme.id,
               operation: 'set', keys: changedKeys);
