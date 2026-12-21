@@ -71,9 +71,10 @@ test('system 里只有静态块：说话人/字数/@/联网/链接/动作账本�
     assert.ok(!parts.system.includes(leaking), `system 里不该出现「${leaking}」：那是每轮会变的内容`);
   }
   for (const expected of ['最多约', '当前上下文参与者', '刚联网搜到的资料', '对方发的链接',
-    '最近做过的事', '学这个群说话']) {
+    '最近做过的事']) {
     assert.ok(parts.tail.includes(expected), `尾部应该带上「${expected}」`);
   }
+  assert.doesNotMatch(parts.prompt, /学这个群说话|模仿群友|群平均每句/);
   assert.ok(!parts.system.includes('阿螈'), 'system 里不该出现这条消息的说话人');
   assert.match(parts.prompt, /阿螈/, '拼装后的提示词里当然要有说话人');
 });

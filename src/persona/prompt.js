@@ -591,9 +591,7 @@ function buildBlocks({ config, msg = {}, profile, notes = [], noteReminders = []
   if (dyn.length) dynamic.push(dyn.join('\n'));
   if (msg.replyToName) dynamic.push(`- 引用：这条消息引用了「${msg.replyToName}」的发言。`);
   if (relation.length) dynamic.push(contextUsageBlock(relation));
-  if (isGroup && msg.groupStyleText) {
-    dynamic.push('【学这个群说话】' + msg.groupStyleText + '模仿群友的用词、句子长度和语气，别比他们更正式、更客气；他们用梗你就接梗。');
-  }
+
   if (slang) dynamic.push('【网络抽象词库】（自然使用，一句最多 1~2 个，别硬塞，也别解释词义）\n' + slang);
   if (abbreviation) dynamic.push(abbreviation.trim());
   if (webContext) dynamic.push(webContext);
