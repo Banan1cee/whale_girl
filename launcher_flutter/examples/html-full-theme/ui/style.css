@@ -64,3 +64,13 @@ button:disabled { opacity: .5; cursor: default; }
 .settings-panels label { display: block; margin: 12px 0 6px; }
 .settings-panels input:not([type="checkbox"]), .settings-panels textarea { width: 100%; padding: 9px; font: inherit; }
 .settings-panels p { font-size: 14px; line-height: 1.6; }
+.ocean-shell { position: relative; overflow: hidden; }
+.ocean-shell::before, .ocean-shell::after { content: ''; position: absolute; pointer-events: none; z-index: -1; border-radius: 50%; filter: blur(8px); opacity: .45; }
+.ocean-shell::before { width: 42vw; height: 42vw; right: -12vw; top: -18vw; background: radial-gradient(circle, #1e806c 0, #103f3a 42%, transparent 72%); animation: tide-drift 18s ease-in-out infinite alternate; }
+.ocean-shell::after { width: 34vw; height: 34vw; left: -16vw; bottom: -12vw; background: radial-gradient(circle, #225c80 0, #102e41 45%, transparent 72%); animation: tide-drift 23s ease-in-out infinite alternate-reverse; }
+.runtime-actions { display: flex; gap: 8px; margin-top: 14px; }
+.hint { font-size: 11px !important; opacity: .75; }
+.motion-toggle { display: flex !important; align-items: center; gap: 8px; margin-top: 10px; }
+@keyframes tide-drift { from { transform: translate3d(-3%, -2%, 0) scale(1); } to { transform: translate3d(5%, 4%, 0) scale(1.12); } }
+body.motion-disabled *, body.motion-disabled *::before, body.motion-disabled *::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; } }

@@ -33,9 +33,9 @@
           </div>
         </div>
         <section class="business" aria-label="工作台操作">
-          <article data-theme-section="status bridge"><h2>连接状态</h2><p id="connection-state">正在读取连接状态…</p></article>
+          <article data-theme-section="status bridge"><h2>连接状态</h2><p id="connection-state">正在读取连接状态…</p><div class="runtime-actions"><button id="start-runtime">启动内核</button><button id="stop-runtime">停止内核</button></div><p class="hint">启动与停止会由宿主确认。</p></article>
           <article data-theme-section="status persona"><h2>人设预设</h2><label for="persona-list">选择预设</label><select id="persona-list"></select><button id="select-persona" disabled>应用人设</button></article>
-          <article data-theme-section="status settings"><h2>常用外观</h2><p id="appearance-state">正在读取外观…</p><button id="toggle-appearance" disabled>切换深浅色</button></article>
+          <article data-theme-section="status settings"><h2>常用外观</h2><label class="motion-toggle"><input id="disable-motion" type="checkbox"> 关闭海洋动画</label><p id="appearance-state">正在读取外观…</p><button id="toggle-appearance" disabled>切换深浅色</button></article>
         </section>
         <p id="notice" role="status" aria-live="polite">正在连接宿主…</p>
         <section id="theme-settings-panels" class="settings-panels" data-theme-section="status voice moments persona reminders" aria-label="常用业务设置">

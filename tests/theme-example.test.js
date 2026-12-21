@@ -8,7 +8,7 @@ async function main() {
   const theme = JSON.parse(fs.readFileSync(path.join(root, 'theme.json'), 'utf8'));
   const html = fs.readFileSync(path.join(root, theme.ui.entry), 'utf8');
   const listeners = new Map(), nodes = new Map(), writes = [], navigations = [];
-  for (const selector of ['#runtime-label', '#app-version', '.pill', '#open-settings', '#connection-state', '#persona-list', '#select-persona', '#appearance-state', '#toggle-appearance', '#notice']) {
+  for (const selector of ['#runtime-label', '#app-version', '.pill', '#open-settings', '#connection-state', '#persona-list', '#select-persona', '#appearance-state', '#toggle-appearance', '#notice', '#start-runtime', '#stop-runtime', '#disable-motion']) {
     const classes = new Set();
     nodes.set(selector, {textContent: '', value: 'default', dataset: {}, disabled: false,
       children: [], replaceChildren(...children) { this.children = children; },
@@ -25,13 +25,13 @@ async function main() {
   const themeButtons = themePages.map(page => ({dataset: {themePage: page}, attributes: {}, setAttribute(key, value) {this.attributes[key] = value;}, removeAttribute(key) {delete this.attributes[key];}, addEventListener(event, callback) {this[event] = callback;}}));
   const panels = ['status', 'status bridge', 'status persona', 'status settings', 'status reminders'].map(themeSection => ({dataset: {themeSection}}));
   const nativeButtons = pages.map(page => ({dataset: {page}, addEventListener(event, callback) {this[event] = callback;}}));
-  let readyCalls = 0, subscriptions = 0, runtimeListener, rejectWrite = false;
-  const context = vm.createContext({document: {querySelector: selector => nodes.get(selector), querySelectorAll: selector => selector === '[data-page]' ? nativeButtons : selector === '[data-theme-page]' ? themeButtons : panels, createElement: () => ({})}, whale: {
+  let readyCalls = 0, subscriptions = 0, runtimeListener, rejectWrite = false, rejectStorage = false, storageValue = false, runtimeCalls = [];
+  const context = vm.createContext({document: {body: {classList: {toggle() {}}}, querySelector: selector => nodes.get(selector), querySelectorAll: selector => selector === '[data-page]' ? nativeButtons : selector === '[data-theme-page]' ? themeButtons : panels, createElement: () => ({})}, whale: {
     theme: {ready: async () => null},
     ready: async () => { readyCalls++; return {version: '4.9.0', sdkVersion: '1.0.0'}; },
-    runtime: {getStatus: async () => ({running: false, ready: false})},
+    runtime: {getStatus: async () => ({running: false, ready: false}), start: async () => runtimeCalls.push('start'), stop: async () => runtimeCalls.push('stop')},
     persona: {list: async () => [{id: 'default', name: '<b>安全文本</b>'}], select: async id => { writes.push(['persona', id]); }},
-    settings: {get: async () => ({theme: 'dark'}), update: async patch => {
+    storage: {get: async key => key === 'disableMotion' ? storageValue : null, set: async (key, value) => { if (rejectStorage) throw {code: 'DENIED'}; storageValue = value; return null; }},    settings: {get: async () => ({theme: 'dark'}), update: async patch => {
       if (rejectWrite) throw {code: 'DENIED'};
       writes.push(['settings', patch.theme]); return patch;
     }},
@@ -44,7 +44,7 @@ async function main() {
   if (theme.ui.script) vm.runInContext(fs.readFileSync(path.join(root, theme.ui.script), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(readyCalls, 1);
-  assert.equal(subscriptions, 3);
+  assert.equal(subscriptions, 4);
   assert.match(nodes.get('#app-version').textContent, /4\.9\.0/);
   assert.equal(nodes.get('#runtime-label').textContent, '鲸鲸内核未启动');
   runtimeListener({running: true, ready: true, bridgeConnected: true, wechatConnected: true});
@@ -55,6 +55,31 @@ async function main() {
     assert.equal(callbacks.length, 1);
     await callbacks[0]({currentTarget: nodes.get(selector)});
   }
+  await click('#start-runtime');
+  await click('#stop-runtime');
+  assert.deepEqual(runtimeCalls, ['start', 'stop']);
+  const motion = nodes.get('#disable-motion');
+  assert.equal(motion.checked, false);
+  motion.checked = true;
+  const motionChange = listeners.get('#disable-motion:change')[0];
+  await motionChange({currentTarget: null});
+  assert.equal(storageValue, true);
+  eventListeners.get('storage.changed')({key: 'disableMotion'});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(motion.checked, true);
+  storageValue = false;
+  eventListeners.get('storage.changed')({keys: ['disableMotion']});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(motion.checked, false);
+  motion.checked = true;
+  rejectStorage = true;
+  await motionChange({currentTarget: null});
+  assert.equal(motion.checked, false);
+  rejectStorage = false;
+  motion.checked = true;
+  eventListeners.get('storage.changed')({operation: 'clear'});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(motion.checked, false);
   await click('#open-settings');
   assert.deepEqual(navigations, ['settings']);
   for (const button of nativeButtons) await button.click();

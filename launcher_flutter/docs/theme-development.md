@@ -1,6 +1,6 @@
 # 开发和打包 HTML 主题
 
-当前工具适用于 Schema 1 完整 HTML 主题。先复制 [完整示例](../examples/html-full-theme)，修改 plugin.json 与 theme.json 的 id、名称和版本，保持两个 id 一致。布局入口是 ui/index.html，样式和图片通过相对路径加载，ui.script 由宿主加载后执行，HTML 不要再重复引用该脚本。
+当前工具适用于 Schema 1 纯配色、局部 HTML 和完整 HTML 主题。先复制 [完整示例](../examples/html-full-theme)，修改 plugin.json 与 theme.json 的 id、名称和版本，保持两个 id 一致。布局入口是 ui/index.html，样式和图片通过相对路径加载，ui.script 由宿主加载后执行，HTML 不要再重复引用该脚本。
 
 在仓库根目录运行以下命令，只需要 Node 22 或更新版本，无需安装 npm 依赖。
 
@@ -50,7 +50,17 @@ window.addEventListener('whale-preview:navigate', event => console.log(event.det
 node scripts/theme-dev.js init ../my-html-theme full
 ```
 
-目标目录名就是主题 ID，必须使用小写字母、数字和连字符，目录已存在时拒绝覆盖。将 `full` 改为 `light` 可选另一套布局模板（两者都是完整 HTML 主题）。工程包含声明资源、清单和 `.whale-dev` 本地工具，生成后不依赖鲸鲸仓库、Flutter 或 npm 安装：
+目标目录名就是主题 ID，必须使用小写字母、数字和连字符，目录已存在时拒绝覆盖。可选择以下模板，全部使用 `schema: 1`：
+
+| 参数 | 内容 | 最低宿主 |
+|---|---|---|
+| `minimal` | 最简完整 HTML 界面与 SDK 就绪流程 | 4.9.0 |
+| `color` | 纯颜色令牌，不含 HTML 或 JavaScript | 4.5.0 |
+| `partial` | 状态页替换、设置页叠加，其余保留原生 | 4.5.0 |
+| `full` | 潮汐工作台完整界面 | 4.9.0 |
+| `light` | 极简白完整界面，名称表示视觉风格 | 4.9.0 |
+
+工程包含声明资源、清单和 `.whale-dev` 本地工具，生成后不依赖鲸鲸仓库、Flutter 或 npm 安装：
 
 ```sh
 cd ../my-html-theme

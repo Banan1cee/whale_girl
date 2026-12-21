@@ -252,6 +252,7 @@ async function loadPersonas() {
 }
 async function start() {
   const app = await whale.ready();
+  await globalThis.__loadTideMotion?.();
   versionLabel.textContent = `鲸鲸 ${app.version} · SDK ${app.sdkVersion}`;
   renderRuntime(await whale.runtime.getStatus());
   whale.events.on('runtime.changed', renderRuntime);
@@ -286,7 +287,37 @@ $('#toggle-appearance').addEventListener('click', event => run(event.currentTarg
   const settings = await whale.settings.update({theme: event.currentTarget.dataset.theme === 'dark' ? 'light' : 'dark'});
   renderAppearance(settings);
 }, '外观已更新。'));
+setupTideControls();
 start().catch(error => {
   statusLabel.textContent = `主题 SDK 暂不可用 (${error.code || 'ERROR'})`;
   reportError(error);
 });
+function setupTideControls() {
+  const start = $('#start-runtime');
+  const stop = $('#stop-runtime');
+  const motion = $('#disable-motion');
+  if (!start || !stop || !motion) return;
+  start.addEventListener('click', event => run(event.currentTarget,
+    () => whale.runtime.start(), '已请求启动内核。'));
+  stop.addEventListener('click', event => run(event.currentTarget,
+    () => whale.runtime.stop(), '已请求停止内核。'));
+  async function loadMotionPreference() {
+    try {
+      const disabled = await whale.storage.get('disableMotion');
+      motion.checked = disabled === true;
+      document.body.classList.toggle('motion-disabled', motion.checked);
+    } catch (error) { motion.checked = false; }
+  }
+  motion.addEventListener('change', async event => {
+    const value = motion.checked;
+    document.body.classList.toggle('motion-disabled', value);
+    try { await whale.storage.set('disableMotion', value); }
+    catch (error) { motion.checked = !value; document.body.classList.toggle('motion-disabled', !value); reportError(error); }
+  });
+  globalThis.__loadTideMotion = loadMotionPreference;
+  whale.events.on('storage.changed', change => {
+    if (change?.operation === 'clear' || [change?.key, ...(change?.keys || [])].includes('disableMotion')) {
+      loadMotionPreference();
+    }
+  });
+}

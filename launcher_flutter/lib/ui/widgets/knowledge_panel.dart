@@ -101,9 +101,10 @@ class _KnowledgePanelState extends State<KnowledgePanel> {
   Future<void> _load() async {
     final r = await widget.api.get('/api/knowledge');
     if (!r.ok) throw StateError(r.error ?? '知识库不可用');
-    if (mounted)
+    if (mounted) {
       setState(() =>
           _entries = (r.data['entries'] as List).cast<Map<String, dynamic>>());
+    }
   }
 
   Future<void> _post(String path, Map<String, dynamic> body) async {
@@ -174,11 +175,12 @@ class _KnowledgePanelState extends State<KnowledgePanel> {
                         });
                         if (mounted &&
                             _id == savedId &&
-                            _text.text == savedText)
+                            _text.text == savedText) {
                           setState(() {
                             _id = null;
                             _text.clear();
                           });
+                        }
                       })),
           LauncherButton('取消编辑',
               onPressed: _busy
@@ -214,7 +216,9 @@ class _KnowledgePanelState extends State<KnowledgePanel> {
                               if (!await showAppDialog(context,
                                   title: '删除知识',
                                   body: '确认删除这条知识？删除后将不再用于回答。',
-                                  confirm: '删除')) return;
+                                  confirm: '删除')) {
+                                return;
+                              }
                               await _post(
                                   '/api/knowledge/delete', {'id': e['id']});
                             })),

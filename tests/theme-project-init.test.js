@@ -7,7 +7,7 @@ const {execFileSync} = require('node:child_process');
 const {initialize, validate} = require('../scripts/theme-dev');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'theme-standalone-'));
 try {
-  for (const variant of ['full', 'light']) {
+  for (const variant of ['full', 'light', 'minimal', 'color', 'partial']) {
     const project = path.join(temp, `standalone-${variant}`);
     initialize(project, variant);
     assert.equal(validate(project).theme.id, `standalone-${variant}`);

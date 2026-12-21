@@ -7,7 +7,13 @@ import 'package:whale_launcher/data/theme/launcher_executable_theme.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 
 void main() {
-  for (final name in ['html-full-theme', 'html-light-theme']) {
+  for (final name in [
+    'html-full-theme',
+    'html-light-theme',
+    'html-minimal-theme',
+    'html-partial-theme',
+    'color-theme'
+  ]) {
     test('$name developer ZIP installs and reopens without changing assets',
         () async {
       final directory =
@@ -43,19 +49,28 @@ void main() {
             reason: '${entry.key} survives installation and reopen',
           );
         }
-        final executable = LauncherExecutableTheme.parse(
-          package: LauncherThemePackage.parse(installed.bundle.entryBytes,
-              allowExecutable: true),
-          installDirectory: installed.installDirectory,
-          archiveFiles: {
-            'plugin.json',
-            installed.manifest.entry,
-            ...installed.bundle.files.keys,
-          },
-          checkFiles: true,
-        );
-        expect(executable.fullSurface?.entry, 'ui/index.html');
-        expect(executable.fullSurface?.script, 'ui/app.js');
+        if (name != 'color-theme') {
+          final executable = LauncherExecutableTheme.parse(
+            package: LauncherThemePackage.parse(installed.bundle.entryBytes,
+                allowExecutable: true),
+            installDirectory: installed.installDirectory,
+            archiveFiles: {
+              'plugin.json',
+              installed.manifest.entry,
+              ...installed.bundle.files.keys,
+            },
+            checkFiles: true,
+          );
+          if (name == 'html-partial-theme') {
+            expect(executable.surfaceFor('status')?.entry, 'ui/status.html');
+            expect(
+                executable.surfaceFor('settings')?.entry, 'ui/settings.html');
+            expect(executable.surfaceFor('persona'), isNull);
+          } else {
+            expect(executable.fullSurface?.entry, 'ui/index.html');
+            expect(executable.fullSurface?.script, 'ui/app.js');
+          }
+        }
         await reopened.uninstall(installed.id);
         expect(await reopened.listInstalled(), isEmpty);
       } finally {

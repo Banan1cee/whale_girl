@@ -33,7 +33,7 @@ Uint8List _package(String id, String layout, [String version = '1.0.0']) {
           'entry': 'ui/full.html',
           'script': 'ui/app.js',
           'fallback': 'native',
-          'assets': [],
+          'assets': <String>[],
         }
       : layout == 'partial'
           ? <String, dynamic>{
@@ -269,21 +269,6 @@ void main() {
     final controller =
         LauncherAppController(platform: LauncherPlatform(root.path));
     try {
-      final packageBytes = utf8.encode(jsonEncode({
-        'schema': 1,
-        'id': 'light-switch',
-        'name': 'light-switch',
-        'ui': {
-          'surfaces': [
-            {
-              'page': 'settings',
-              'engine': 'html',
-              'entry': 'ui/settings.html',
-              'mode': 'overlay'
-            }
-          ]
-        }
-      }));
       final market = controller.pluginMarket;
       final bundle =
           market.validatePackage(_package('light-switch', 'partial'));

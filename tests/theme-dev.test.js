@@ -79,6 +79,15 @@ async function main() {
     assert.deepEqual(navigation, ['themes']);
     await assert.rejects(window.whale.navigation.navigate('invalid'), {code: 'INVALID_PARAMS'});
     await assert.rejects(window.whale.navigation.openNative('invalid'), {code: 'INVALID_PARAMS'});
+    const colorDir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-theme-color-'));
+    fs.cpSync(path.join(__dirname, '../launcher_flutter/examples/color-theme'), colorDir, {recursive: true});
+    const colorServer = previewServer(colorDir);
+    await new Promise(resolve => colorServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const colorHtml = await (await fetch(`http://127.0.0.1:${colorServer.address().port}/`)).text();
+      assert.match(colorHtml, /Schema 1 token preview/);
+      assert.match(colorHtml, /accent/);
+    } finally { await new Promise(resolve => colorServer.close(resolve)); fs.rmSync(colorDir, {recursive: true, force: true}); }
     console.log('Theme developer tooling tests passed');
   } finally {fs.rmSync(temp, {recursive: true, force: true});}
 }

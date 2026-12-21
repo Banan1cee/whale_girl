@@ -51,6 +51,16 @@
     "persona.content.read",
     "persona.content.write",
     "reminders.settings.read",
-    "reminders.settings.write"
+    "reminders.settings.write",
+    "runtime.control",
+    "storage"
+  ],
+  "settings": [
+    {
+      "key": "disableMotion",
+      "type": "boolean",
+      "label": "关闭海洋动画",
+      "default": false
+    }
   ]
 }

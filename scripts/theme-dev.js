@@ -31,22 +31,44 @@ function validate(directory) {
   }
   const theme = JSON.parse(read(manifest.entry));
   const ui = theme.ui;
-  if (!manifest.id || theme.id !== manifest.id || !manifest.name || !manifest.version ||
-      theme.schema !== 1 || ui?.layout !== 'full' || ui.engine !== 'html' || ui.fallback !== 'native') {
-    throw new Error('This tool supports Schema 1 full HTML themes only');
+  if (!manifest.id || theme.id !== manifest.id || !manifest.name || !manifest.version || theme.schema !== 1) {
+    throw new Error('This tool supports Schema 1 themes only');
   }
-  if (Object.keys(ui).some(key => !['layout', 'engine', 'entry', 'script', 'fallback', 'assets'].includes(key))) {
-    throw new Error('Unknown full-layout field');
+  if (ui !== undefined && (ui === null || typeof ui !== 'object' || Array.isArray(ui))) throw new Error('ui must be an object');
+  const layout = ui?.layout;
+  if (layout && layout !== 'full') throw new Error('ui.layout only supports full; partial themes omit it');
+  if (ui && Object.keys(ui).some(key => !['layout', 'engine', 'entry', 'script', 'fallback', 'assets', 'surfaces', 'chrome'].includes(key))) {
+    throw new Error('Unknown ui field');
   }
-  if (!/\.html$/i.test(ui.entry)) throw new Error('HTML entry required');
-  read(ui.entry);
-  if (ui.script) {
+  if (layout === 'full' && (ui.engine !== 'html' || ui.fallback !== 'native' || !/\.html$/i.test(ui.entry || ''))) {
+    throw new Error('Full HTML themes require an HTML entry and native fallback');
+  }
+  if (layout === 'partial' && ui.engine !== undefined) throw new Error('Partial themes use ui.surfaces');
+  if (ui?.entry) read(ui.entry);
+  if (ui?.script) {
     if (!/\.js$/i.test(ui.script)) throw new Error('JavaScript script required');
     read(ui.script);
   }
-  if (ui.assets !== undefined && !Array.isArray(ui.assets)) throw new Error('assets must be an array');
-  if ((ui.assets || []).length > 50) throw new Error('At most 50 assets allowed');
-  for (const asset of ui.assets || []) {
+  const surfaces = ui?.surfaces || [];
+  if (ui?.surfaces !== undefined && !Array.isArray(ui.surfaces)) throw new Error('ui.surfaces must be an array');
+  if (surfaces.length > 12) throw new Error('At most 12 surfaces allowed');
+  for (const surface of surfaces) {
+    if (!surface || typeof surface !== 'object' || !/\.html$/i.test(surface.entry || '')) throw new Error('Partial surface HTML entry required');
+    if (Object.keys(surface).some(key => !['pages', 'page', 'engine', 'entry', 'script', 'class', 'mode'].includes(key))) throw new Error('Unknown partial surface field');
+    if (surface.engine !== 'html') throw new Error('Partial surfaces require html engine');
+    if (surface.mode !== undefined && !['replace', 'overlay'].includes(surface.mode)) throw new Error('Partial surface mode is invalid');
+    const pages = surface.pages || (surface.page ? [surface.page] : []);
+    if (!Array.isArray(pages) || pages.length === 0 || pages.some(page => typeof page !== 'string' || !/^[a-z][a-z0-9-]{1,31}$|^\*$/.test(page))) throw new Error('Partial surface pages are invalid');
+    if (!files.has(surface.entry)) read(surface.entry);
+    if (surface.script) {
+      if (!/\.js$/i.test(surface.script)) throw new Error('JavaScript script required');
+      if (!files.has(surface.script)) read(surface.script);
+    }
+  }
+  const assets = ui?.assets || [];
+  if (!Array.isArray(assets)) throw new Error('assets must be an array');
+  if (assets.length > 50) throw new Error('At most 50 assets allowed');
+  for (const asset of assets) {
     if (typeof asset !== 'string' || !/\.(css|js|png|jpg|jpeg|webp|gif|svg|woff|woff2|ttf)$/i.test(asset)) {
       throw new Error(`Unsupported asset: ${asset}`);
     }
@@ -103,12 +125,16 @@ function zip(files) {
 }
 
 function initialize(directory, variant = 'full') {
-  if (!['full', 'light'].includes(variant)) throw new Error('Template must be full or light');
+  if (!['full', 'light', 'minimal', 'color', 'partial'].includes(variant)) throw new Error('Template must be full, light, minimal, color or partial');
   const destination = path.resolve(directory);
   const id = path.basename(destination);
   if (!/^[a-z][a-z0-9-]{0,47}$/.test(id) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(id)) throw new Error('Directory basename must be a valid theme ID');
   if (fs.existsSync(destination)) throw new Error('Destination exists; refusing overwrite');
-  const source = path.join(__dirname, `../launcher_flutter/examples/html-${variant}-theme`);
+  const sourceNames = variant === 'color'
+    ? ['html-color-theme', 'color-theme']
+    : [`html-${variant}-theme`];
+  const source = sourceNames.map(name => path.join(__dirname, `../launcher_flutter/examples/${name}`)).find(fs.existsSync);
+  if (!source) throw new Error(`Template not found: ${variant}`);
   const project = validate(source);
   fs.mkdirSync(destination);
   try {
@@ -154,15 +180,31 @@ function previewServer(directory) {
         response.end(mock);
         return;
       }
-      const name = pathname === '/' ? result.theme.ui.entry : pathname.slice(1);
+      const rootEntry = result.theme.ui?.entry || result.theme.ui?.surfaces?.find(surface => surface.entry)?.entry;
+      if (pathname === '/' && !rootEntry) {
+        const colors = result.theme.colors || {};
+        response.setHeader('Content-Type', 'text/html; charset=utf-8');
+        const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+        const safeColor = value => String(value).replace(/[^#(),.%\w\s-]/g, '');
+        response.end(`<!doctype html><meta charset="utf-8"><title>${escapeHtml(result.theme.name)}</title><style>
+          :root{font-family:system-ui,sans-serif;color:${safeColor(colors.text || '#17202b')};background:${safeColor(colors.background || '#f7f9fc')}}
+          body{margin:0;padding:48px}main{max-width:760px;margin:auto}h1{font-size:32px}section{display:flex;gap:12px;flex-wrap:wrap}
+          .swatch{width:140px;padding:16px;border-radius:10px;background:${safeColor(colors.surface || '#fff')};border:1px solid ${safeColor(colors.border || '#d6dde7')}}
+          .chip{height:48px;border-radius:8px;margin-bottom:8px}
+        </style><main><h1>${escapeHtml(result.theme.name)}</h1><p>Schema 1 token preview</p><section>${Object.entries(colors).map(([key,value]) => `<div class="swatch"><div class="chip" style="background:${safeColor(value)}"></div><b>${escapeHtml(key)}</b><div>${escapeHtml(value)}</div></div>`).join('')}</section></main>`);
+        return;
+      }
+      const name = pathname === '/' ? rootEntry : pathname.slice(1);
       let data = result.files.get(name);
       if (!data) {response.writeHead(404); response.end('Undeclared resource'); return;}
       const types = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
         '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json'};
       response.setHeader('Content-Type', `${types[path.extname(name)] || 'application/octet-stream'}; charset=utf-8`);
-      if (name === result.theme.ui.entry) {
+      const surface = result.theme.ui?.surfaces?.find(item => item.entry === name);
+      if (name === rootEntry || surface) {
         const base = `/${encodeURI(path.posix.dirname(name)).replaceAll('"', '%22')}/`;
-        const script = result.theme.ui.script ? `<script src="/${encodeURI(result.theme.ui.script).replaceAll('"', '%22')}"></script>` : '';
+        const scriptName = surface?.script || (name === rootEntry ? result.theme.ui.script : undefined);
+        const script = scriptName ? `<script src="/${encodeURI(scriptName).replaceAll('"', '%22')}"></script>` : '';
         const reload = `<script>const previewVersion=${JSON.stringify(version)};setInterval(async()=>{try{const next=await(await fetch('/__whale/version')).json();if(next!==previewVersion)location.reload();}catch(_){}},1000);</script>`;
         data = Buffer.from(data.toString('utf8').replace(/<head\b[^>]*>/i,
           match => `${match}<base href="${base}"><script src="/__whale/mock.js"></script>`)
@@ -177,7 +219,7 @@ if (require.main === module) {
   try {
     const [command, directory, output] = process.argv.slice(2);
     if (command === 'init') {
-      if (!directory) throw new Error('init <new-directory> [full|light]');
+      if (!directory) throw new Error('init <new-directory> [full|light|minimal|color|partial]');
       console.log(initialize(directory, output));
       process.exit(0);
     }

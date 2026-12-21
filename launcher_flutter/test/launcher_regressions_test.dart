@@ -33,7 +33,7 @@ class _SwitchController extends LauncherAppController {
   bool get bridgeOwned => true;
 
   @override
-  Future<void> restartBridge() async {}
+  Future<void> restartBridge({bool strict = false}) async {}
 }
 
 Widget themed(Widget child) => LauncherTheme(

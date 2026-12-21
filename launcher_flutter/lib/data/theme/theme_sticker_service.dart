@@ -126,8 +126,9 @@ class ThemeStickerService {
           'label': _label(group['label']) ?? group['key'],
           'tags': List<String>.unmodifiable(tags),
         }));
-        if (result.length == limit)
+        if (result.length == limit) {
           return List<Map<String, Object?>>.unmodifiable(result);
+        }
       }
     }
     return List<Map<String, Object?>>.unmodifiable(result);
