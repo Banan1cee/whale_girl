@@ -1,15 +1,15 @@
-# vendored wechatauto（上游 PyPI 包 wechatauto-replica 1.3.0.10）
+# vendored wechatauto（上游 PyPI 包 wechatauto-replica 1.3.0.12）
 
 这个目录是**上游源码树的逐字节副本**，不是本项目写的代码；本项目不在这里打补丁。
 
 ## 上游与版本
 
 - 包名：`wechatauto-replica`
-- 版本：`1.3.0.10`
-- 来源：PyPI（wheel 名 `wechatauto_replica-1.3.0.10-py3-none-any.whl`）
-- wheel SHA-256：`966cf277a489569cbbe7c7e9ed842b08f17e7f646348c49332c5a35ed8520758`
-- 落库日期：2026-12-17
-- 内容：`wechatauto/` 是包本体（83 个文件，含 `.py`、资源与 `py.typed`），
+- 版本：`1.3.0.12`
+- 来源：PyPI（wheel 名 `wechatauto_replica-1.3.0.12-py3-none-any.whl`）
+- wheel SHA-256：`4fab524fe2ce6648e54330eb9edc123270f86226c50c0aa920293d6dbd32e5ac`
+- 落库日期：2026-12-20
+- 内容：`wechatauto/` 是包本体（84 个文件，含 `.py`、资源与 `py.typed`），
   `wechatauto/dist-info/` 是从 wheel 里带出来的 `dist-info`（METADATA / WHEEL / RECORD /
   entry_points.txt / top_level.txt / licenses/LICENSE），用于许可证合规与来源追溯。
 

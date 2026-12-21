@@ -340,7 +340,7 @@ foreach ($f in $actual) {
 Info "MANIFEST 校验通过（$($actual.Count) 个文件）"
 
 $destPkg = Join-Path $sitePackages 'wechatauto'
-$destDistInfo = Join-Path $sitePackages 'wechatauto_replica-1.3.0.10.dist-info'
+$destDistInfo = Join-Path $sitePackages 'wechatauto_replica-1.3.0.12.dist-info'
 # 旧元数据会让 importlib.metadata 仍读出旧版；移出运行环境并留可恢复备份。
 $oldDistInfos = @(Get-ChildItem -LiteralPath $sitePackages -Directory -Filter 'wechatauto_replica-*.dist-info')
 if ($oldDistInfos.Count -gt 0) {
@@ -371,7 +371,7 @@ if (-not $vendorVer) {
   if ($metaLine) { $vendorVer = $metaLine.Matches[0].Groups[1].Value.Trim() }
 }
 if (-not $vendorVer) { Fail '拿不到 vendored wechatauto 的版本（__version__ 与 METADATA 都没有），拒绝继续构建' }
-if ($vendorVer -ne '1.3.0.10') { Fail ("vendored wechatauto 版本是 {0}，脚本按 1.3.0.10 校验；升级时请同步改这里与版本测试" -f $vendorVer) }
+if ($vendorVer -ne '1.3.0.12') { Fail ("vendored wechatauto 版本是 {0}，脚本按 1.3.0.12 校验；升级时请同步改这里与版本测试" -f $vendorVer) }
 Info "wechatauto $vendorVer（来自 vendor/，未走 PyPI）"
 
 # ---------------------------------------------------------------- 5. pywin32 postinstall
