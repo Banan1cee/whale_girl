@@ -61,7 +61,15 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
   @override
   Widget build(BuildContext context) {
     final query = _search.text.trim().toLowerCase();
-    final eligible = widget.contacts.where((item) {
+    final available = [
+      ...widget.contacts,
+      // 联系人缓存暂缺不等于用户取消选择，保留原 ID 供用户查看和移除。
+      for (final id in widget.selectedIds)
+        if (!widget.contacts
+            .any((item) => '${item['wxid'] ?? item['id'] ?? ''}' == id))
+          <String, dynamic>{'wxid': id, 'name': id},
+    ];
+    final eligible = available.where((item) {
       if (widget.groupsOnly && !contactIsGroup(item)) return false;
       return true;
     }).toList(growable: false);
