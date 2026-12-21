@@ -102,12 +102,13 @@ void main() {
     await tester.pumpAndSettle();
     controller.dispose();
   });
-  for (final kind in ['白名单', '黑名单']) {
-    testWidgets('$kind 缓存缺失联系人可取消并保存其他成员', (tester) async {
+  for (final kind in ['白名单', '黑名单', '全部静音', '恢复名单', '取消已有静音']) {
+    testWidgets('$kind 正确保留选择并保存静音策略', (tester) async {
       Map<String, dynamic>? patch;
       final api = LauncherApi(client: MockClient((req) async {
         if (req.method == 'POST') {
-          patch = (jsonDecode(req.body) as Map<String, dynamic>)['patch'] as Map<String, dynamic>;
+          patch = (jsonDecode(req.body) as Map<String, dynamic>)['patch']
+              as Map<String, dynamic>;
         }
         return http.Response(
             jsonEncode(switch (req.url.path) {
@@ -118,7 +119,8 @@ void main() {
                       'whitelist': ['missing', 'kept']
                     },
                     'group': {
-                      'mutedGroups': ['missing', 'kept']
+                      'mutedGroups':
+                          kind == '取消已有静音' ? ['*'] : ['missing', 'kept']
                     }
                   }
                 },
@@ -139,15 +141,39 @@ void main() {
       await _open(tester, BridgePage(controller: controller));
       await tester.tap(find.text('发言范围·黑白名单'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(kind));
+      await tester.tap(find.text(kind == '白名单' ? '白名单' : '黑名单'));
       await tester.pumpAndSettle();
-      expect(find.text('missing'), findsWidgets);
-      await tester.tap(find.text('missing').first);
+      if (kind != '取消已有静音') {
+        expect(find.text('missing'), findsWidgets);
+      }
+      if (kind == '全部静音') {
+        await tester.tap(find.text('全部静音'));
+      } else if (kind == '恢复名单') {
+        await tester.tap(find.text('全部静音'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('全部静音').first);
+      } else if (kind == '取消已有静音') {
+        expect(
+            tester
+                .widgetList<LauncherCheckbox>(find.byType(LauncherCheckbox))
+                .any((w) => w.label == '全部静音' && w.value),
+            isTrue);
+        await tester.tap(find.text('全部静音').first);
+      } else {
+        await tester.tap(find.text('missing').first);
+      }
       await tester.pumpAndSettle();
       await tester.tap(find.text('保存范围'));
       await tester.pumpAndSettle();
-      expect(patch?[kind == '白名单' ? 'care.whitelist' : 'group.mutedGroups'],
-          ['kept']);
+      expect(
+          patch?[kind == '白名单' ? 'care.whitelist' : 'group.mutedGroups'],
+          kind == '全部静音'
+              ? ['*']
+              : kind == '恢复名单'
+                  ? ['missing', 'kept']
+                  : kind == '取消已有静音'
+                      ? <String>[]
+                      : ['kept']);
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
       controller.dispose();
