@@ -3,7 +3,7 @@
   "id": "html-light-example",
   "name": "极简白",
   "author": "Whale Girl",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "full",
   "compatibility": {
     "sdk": "^1.0.0",
@@ -16,8 +16,6 @@
   "permissions": [
     "runtime.control",
     "storage",
-    "settings.read",
-    "settings.write",
     "persona.read",
     "persona.write",
     "window",

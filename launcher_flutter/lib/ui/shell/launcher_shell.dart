@@ -12,6 +12,7 @@ import '../../app/theme/theme_bridge.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/launcher_theme_html.dart';
+import '../../data/theme/theme_web_document.dart';
 import '../../data/api/launcher_announcements.dart';
 import '../widgets/update_dialog.dart';
 import '../widgets/launcher_links.dart';
@@ -393,7 +394,12 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       return Scaffold(
           backgroundColor: colors.bg,
           body: Column(children: <Widget>[
-            _TopBar(controller: controller),
+            _TopBar(
+                controller: controller,
+                openNative: (page) {
+                  setState(() => _fullThemeBypassed = true);
+                  controller.selectPage(page);
+                }),
             Align(
                 alignment: Alignment.centerRight,
                 child: TextButton(
@@ -697,6 +703,10 @@ class _ThemeHtmlWallpaper extends StatefulWidget {
 class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
   String? _script;
   late final String _html;
+  late final _document = Platform.isWindows
+      ? ThemeWebDocument(
+          widget.theme, widget.theme.package.backgroundHtml, _html)
+      : null;
 
   @override
   void initState() {
@@ -733,13 +743,23 @@ class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
 
   @override
   Widget build(BuildContext context) => InAppWebView(
-        initialData: InAppWebViewInitialData(
-          data: _html,
-          baseUrl: WebUri(Uri.directory(
-            p.normalize(Directory(widget.theme.installDirectory).absolute.path),
-            windows: Platform.isWindows,
-          ).toString()),
-        ),
+        onWebViewCreated: (controller) async {
+          final document = _document;
+          if (document != null) {
+            await controller.loadUrl(
+                urlRequest: URLRequest(url: WebUri(document.url.toString())));
+          }
+        },
+        initialData: _document != null
+            ? null
+            : InAppWebViewInitialData(
+                data: _html,
+                baseUrl: WebUri(Uri.directory(
+                  p.normalize(
+                      Directory(widget.theme.installDirectory).absolute.path),
+                  windows: Platform.isWindows,
+                ).toString()),
+              ),
         initialSettings: InAppWebViewSettings(
           javaScriptEnabled: true,
           javaScriptCanOpenWindowsAutomatically: false,
@@ -754,6 +774,7 @@ class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
           useShouldInterceptRequest: true,
         ),
         shouldInterceptRequest: (controller, request) async {
+          if (_document != null) return _document.respond(request.url);
           if (_allowsUri(request.url)) return null;
           return WebResourceResponse(
             data: Uint8List(0),
@@ -765,7 +786,8 @@ class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
         },
         shouldOverrideUrlLoading: (controller, action) async {
           final uri = action.request.url;
-          return uri?.scheme == 'file' && _allowsUri(uri)
+          return (_document?.isEntry(uri) ??
+                  (uri?.scheme == 'file' && _allowsUri(uri)))
               ? NavigationActionPolicy.ALLOW
               : NavigationActionPolicy.CANCEL;
         },
@@ -779,7 +801,8 @@ class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.controller});
+  const _TopBar({required this.controller, this.openNative});
+  final ValueChanged<LauncherPage>? openNative;
   final LauncherAppController controller;
 
   @override
@@ -857,10 +880,12 @@ class _TopBar extends StatelessWidget {
                           menuWidth: 320,
                           onSelected: (value) {
                             if (value == 'bridge') {
-                              controller.selectPage(LauncherPage.bridge);
+                              (openNative ??
+                                  controller.selectPage)(LauncherPage.bridge);
                             }
                             if (value == 'diag') {
-                              controller.selectPage(LauncherPage.diagnostics);
+                              (openNative ?? controller.selectPage)(
+                                  LauncherPage.diagnostics);
                             }
                           },
                           items: [
@@ -996,17 +1021,17 @@ class _TopBar extends StatelessWidget {
         );
       case 'theme':
         return _TopIcon(
-          icon: controller.config.isDark
-              ? Icons.dark_mode_outlined
-              : Icons.light_mode_outlined,
-          tooltip: controller.config.isDark ? '切换浅色' : '切换深色',
-          onTap: controller.toggleTheme,
+          icon: Icons.palette_outlined,
+          tooltip: '外观与主题',
+          onTap: () =>
+              (openNative ?? controller.selectPage)(LauncherPage.themes),
         );
       case 'settings':
         return _TopIcon(
           icon: Icons.settings_outlined,
           tooltip: '设置',
-          onTap: () => controller.selectPage(LauncherPage.settings),
+          onTap: () =>
+              (openNative ?? controller.selectPage)(LauncherPage.settings),
         );
       case 'restart':
         return _TopIcon(

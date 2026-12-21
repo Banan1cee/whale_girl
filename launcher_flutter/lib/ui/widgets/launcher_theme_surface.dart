@@ -14,6 +14,7 @@ import '../../app/theme/theme_load_deadline.dart';
 import '../../app/theme/theme_runtime_subscription.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/launcher_theme_html.dart';
+import '../../data/theme/theme_web_document.dart';
 import '../../data/theme/theme_resource_uri.dart';
 import '../../data/theme/theme_sdk.dart';
 import 'launcher_widgets.dart';
@@ -198,6 +199,9 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   ThemeRuntimeSubscription? _subscription;
   String? _script;
   late final String _html;
+  late final _document = Platform.isWindows
+      ? ThemeWebDocument(widget.theme, widget.surface.entry, _html)
+      : null;
   String? _error;
   bool _failureReported = false;
 
@@ -274,10 +278,10 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
     _loadDeadline = ThemeLoadDeadline(onTimeout: () {
       if (!mounted || _failureReported) return;
       _subscription?.stop();
-      setState(() => _error = '主题页面加载超过 5 秒，请检查入口及脚本');
+      setState(() => _error = '主题加载超时，请检查 WebView、入口及脚本');
       _reportFailure();
     })
-      ..start();
+      ..start(creatingView: Platform.isWindows);
     try {
       var source = File(widget.theme.absolutePath(widget.surface.entry))
           .readAsStringSync();
@@ -341,8 +345,10 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       ));
     }
     return InAppWebView(
-      onWebViewCreated: (controller) {
+      onWebViewCreated: (controller) async {
+        if (!mounted || _failureReported) return;
         _controller = controller;
+        _loadDeadline.start();
         if (widget.onThemeRequest != null) {
           controller.addJavaScriptHandler(
               handlerName: 'whaleTheme',
@@ -362,8 +368,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
                 }
                 final id = request.id;
                 final payload = request.payload;
-                if (widget.onThemeReady != null &&
-                    payload['method'] == 'theme.ready' &&
+                if (payload['method'] == 'theme.ready' &&
                     (payload['params'] as Map).isEmpty) {
                   if (_failureReported) {
                     return {
@@ -373,7 +378,13 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
                     };
                   }
                   _loadDeadline.cancel();
-                  await widget.onThemeReady!();
+                  await widget.onThemeReady?.call();
+                  // 激活后的第一批业务请求需要使用更新后的桥接权限。
+                  if (mounted &&
+                      widget.onThemeReady != null &&
+                      widget.stateChanges == null) {
+                    await WidgetsBinding.instance.endOfFrame;
+                  }
                   return {'id': id, 'ok': true, 'result': null};
                 }
                 final response =
@@ -382,14 +393,28 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
                 return correlateThemeHostResponse(id, response);
               });
         }
+        // Windows 在创建原生视图时先导航后注册通道，首个资源请求会丢失。
+        final document = _document;
+        if (document != null) {
+          try {
+            await controller.loadUrl(
+                urlRequest: URLRequest(url: WebUri(document.url.toString())));
+          } catch (_) {
+            if (!mounted) return;
+            setState(() => _error = '无法打开主题入口');
+            _reportFailure();
+          }
+        }
       },
-      initialData: InAppWebViewInitialData(
-        data: _html,
-        baseUrl: WebUri(themeDocumentBaseUri(
-          widget.theme.absolutePath(widget.surface.entry),
-          windows: Platform.isWindows,
-        ).toString()),
-      ),
+      initialData: _document != null
+          ? null
+          : InAppWebViewInitialData(
+              data: _html,
+              baseUrl: WebUri(themeDocumentBaseUri(
+                widget.theme.absolutePath(widget.surface.entry),
+                windows: Platform.isWindows,
+              ).toString()),
+            ),
       initialSettings: InAppWebViewSettings(
         javaScriptEnabled: true,
         allowFileAccess: true,
@@ -401,6 +426,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         useShouldInterceptRequest: true,
       ),
       shouldInterceptRequest: (controller, request) async {
+        if (_document != null) return _document.respond(request.url);
         if (_allowsUri(request.url)) return null;
         return WebResourceResponse(
           data: Uint8List(0),
@@ -412,7 +438,8 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       },
       shouldOverrideUrlLoading: (controller, action) async {
         final uri = action.request.url;
-        return uri?.scheme == 'file' && _allowsUri(uri)
+        return (_document?.isEntry(uri) ??
+                (uri?.scheme == 'file' && _allowsUri(uri)))
             ? NavigationActionPolicy.ALLOW
             : NavigationActionPolicy.CANCEL;
       },

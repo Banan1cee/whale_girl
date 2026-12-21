@@ -11,9 +11,10 @@ class ThemeLoadDeadline {
   final Duration duration;
   Timer? _timer;
 
-  void start() {
+  void start({bool creatingView = false}) {
     cancel();
-    _timer = Timer(duration, () {
+    // WebView2 冷启动有时超过 5 秒，创建完成后再单独计页面握手时间。
+    _timer = Timer(creatingView ? const Duration(seconds: 20) : duration, () {
       _timer = null;
       onTimeout();
     });

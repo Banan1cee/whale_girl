@@ -244,19 +244,11 @@ const refreshThemeSettingsPanels = setupThemeSettingsPanels();
         option.textContent = item.name;
         return option;
       }));
+      $('select-persona').disabled = !presets.length;
       if (!presets.length) select.add(new Option('没有可用预设', ''));
     } catch (error) {
-      select.replaceChildren(new Option(`不可用（${error.code || 'ERROR'}）`, ''));
-    }
-  }
-  async function loadAppearance() {
-    try {
-      const settings = await whale.settings.get();
-      $('appearance-state').textContent = settings.theme === 'dark' ? '当前：深色' : '当前：浅色';
-      $('toggle-appearance').dataset.theme = settings.theme;
-    } catch (error) {
-      $('appearance-state').textContent = `不可用（${error.code || 'ERROR'}）`;
-      $('toggle-appearance').disabled = true;
+      $('select-persona').disabled = true;
+      select.replaceChildren(new Option('暂时无法读取人设', ''));
     }
   }
   $('start-runtime').addEventListener('click', event => run(event.currentTarget,
@@ -271,15 +263,8 @@ const refreshThemeSettingsPanels = setupThemeSettingsPanels();
     $(id).addEventListener('click', event => run(event.currentTarget,
       () => whale.window[operation](), label));
   }
-  $('toggle-appearance').addEventListener('click', event => {
-    const button = event.currentTarget;
-    return run(button, async () => {
-      const theme = button.dataset.theme === 'dark' ? 'light' : 'dark';
-      const settings = await whale.settings.update({theme});
-      $('appearance-state').textContent = settings.theme === 'dark' ? '当前：深色' : '当前：浅色';
-      button.dataset.theme = settings.theme;
-    }, '外观设置已更新。');
-  });
+  $('toggle-appearance').addEventListener('click', event => run(event.currentTarget,
+    () => whale.navigation.openNative('themes'), '已打开外观与主题。'));
   $('select-persona').addEventListener('click', event => run(event.currentTarget,
     () => whale.persona.select($('persona-list').value), '已请求应用人设预设。'));
   $('save-display-name').addEventListener('click', event => run(event.currentTarget,
@@ -302,10 +287,6 @@ const refreshThemeSettingsPanels = setupThemeSettingsPanels();
     $('version').textContent = `鲸鲸 ${app.version} · SDK ${app.sdkVersion}`;
     render(await whale.runtime.getStatus());
     whale.events.on('runtime.changed', render);
-    whale.events.on('settings.changed', settings => {
-      $('appearance-state').textContent = settings.theme === 'dark' ? '当前：深色' : '当前：浅色';
-      $('toggle-appearance').dataset.theme = settings.theme;
-    });
     whale.events.on('storage.changed', change => {
       if (change.operation === 'clear' || [change.key, ...(change.keys || [])]
           .some(key => ['compactStatus', 'rowDensity'].includes(key))) {
@@ -317,9 +298,9 @@ const refreshThemeSettingsPanels = setupThemeSettingsPanels();
       if (typeof savedName === 'string') $('display-name').value = savedName;
     } catch (error) { $('display-name').placeholder = `存储不可用：${error.code || 'ERROR'}`; }
     await loadDisplayPreferences();
-    await Promise.all([loadPersonas(), loadAppearance()]);
     notice.textContent = '已连接宿主。每次业务写入都由原生宿主确认。';
     await whale.theme.ready();
+    await loadPersonas();
     await Promise.all([refreshThemeReminders(), refreshThemeBusiness(), refreshThemeSettingsPanels()]);
   }
   start().catch(reportError);

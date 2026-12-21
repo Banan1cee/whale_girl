@@ -20,21 +20,18 @@ async function main() {
   }
   const eventListeners = new Map();
   const pages = ['voice', 'moments', 'settings', 'plugins', 'themes'];
-  const themePages = ['status', 'persona', 'reminders', 'bridge', 'settings', 'stickers', 'diagnostics', 'plugins'];
+  const themePages = ['status', 'persona', 'reminders', 'bridge', 'settings', 'stickers', 'diagnostics', 'plugins', 'voice', 'moments'];
   const themeNavigations = [];
   const themeButtons = themePages.map(page => ({dataset: {themePage: page}, attributes: {}, setAttribute(key, value) {this.attributes[key] = value;}, removeAttribute(key) {delete this.attributes[key];}, addEventListener(event, callback) {this[event] = callback;}}));
-  const panels = ['status', 'status bridge', 'status persona', 'status settings', 'status reminders'].map(themeSection => ({dataset: {themeSection}}));
+  const panels = ['status', 'status bridge', 'status persona', 'status settings', 'reminders'].map(themeSection => ({dataset: {themeSection}}));
   const nativeButtons = pages.map(page => ({dataset: {page}, addEventListener(event, callback) {this[event] = callback;}}));
-  let readyCalls = 0, subscriptions = 0, runtimeListener, rejectWrite = false, rejectStorage = false, storageValue = false, runtimeCalls = [];
+  let readyCalls = 0, subscriptions = 0, runtimeListener, rejectStorage = false, storageValue = false, runtimeCalls = [];
   const context = vm.createContext({document: {body: {classList: {toggle() {}}}, querySelector: selector => nodes.get(selector), querySelectorAll: selector => selector === '[data-page]' ? nativeButtons : selector === '[data-theme-page]' ? themeButtons : panels, createElement: () => ({})}, whale: {
     theme: {ready: async () => null},
     ready: async () => { readyCalls++; return {version: '4.9.0', sdkVersion: '1.0.0'}; },
     runtime: {getStatus: async () => ({running: false, ready: false}), start: async () => runtimeCalls.push('start'), stop: async () => runtimeCalls.push('stop')},
     persona: {list: async () => [{id: 'default', name: '<b>安全文本</b>'}], select: async id => { writes.push(['persona', id]); }},
-    storage: {get: async key => key === 'disableMotion' ? storageValue : null, set: async (key, value) => { if (rejectStorage) throw {code: 'DENIED'}; storageValue = value; return null; }},    settings: {get: async () => ({theme: 'dark'}), update: async patch => {
-      if (rejectWrite) throw {code: 'DENIED'};
-      writes.push(['settings', patch.theme]); return patch;
-    }},
+    storage: {get: async key => key === 'disableMotion' ? storageValue : null, set: async (key, value) => { if (rejectStorage) throw {code: 'DENIED'}; storageValue = value; return null; }},
     events: {on(event, listener) { eventListeners.set(event, listener); subscriptions++; if (event === 'runtime.changed') runtimeListener = listener; }},
     navigation: {openNative: async page => navigations.push(page), getCurrent: async () => ({page: 'status'}), navigate: async page => {themeNavigations.push(page); eventListeners.get('navigation.changed')({page});}},
   }});
@@ -44,7 +41,7 @@ async function main() {
   if (theme.ui.script) vm.runInContext(fs.readFileSync(path.join(root, theme.ui.script), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(readyCalls, 1);
-  assert.equal(subscriptions, 4);
+  assert.equal(subscriptions, 3);
   assert.match(nodes.get('#app-version').textContent, /4\.9\.0/);
   assert.equal(nodes.get('#runtime-label').textContent, '鲸鲸内核未启动');
   runtimeListener({running: true, ready: true, bridgeConnected: true, wechatConnected: true});
@@ -99,15 +96,14 @@ async function main() {
   assert.equal(nodes.get('#select-persona').disabled, false);
   await click('#select-persona');
   await click('#toggle-appearance');
-  assert.deepEqual(writes, [['persona', 'default'], ['settings', 'light']]);
-  assert.equal(nodes.get('#appearance-state').textContent, '当前：浅色');
-  eventListeners.get('settings.changed')({theme: 'dark'});
-  assert.equal(nodes.get('#appearance-state').textContent, '当前：深色');
-  rejectWrite = true;
-  await click('#toggle-appearance');
-  assert.match(nodes.get('#notice').textContent, /DENIED/);
-  assert.equal(nodes.get('#toggle-appearance').disabled, false);
-  assert.equal(nodes.get('#appearance-state').textContent, '当前：深色');
+  assert.deepEqual(writes, [['persona', 'default']]);
+  assert.equal(navigations.at(-1), 'themes');
+  assert.ok(!html.includes('切换深浅色'));
+  context.whale.persona.list = async () => { throw {code: 'local'}; };
+  await context.loadPersonas();
+  assert.equal(nodes.get('#select-persona').disabled, true);
+  assert.match(nodes.get('#persona-list').children[0].textContent, /暂时无法读取/);
+  assert.doesNotMatch(html, /data-theme-section="status (voice|stickers|reminders)/);
   console.log('Theme example tests passed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -224,31 +224,40 @@ function renderRuntime(status) {
   pill.classList.toggle('ready', status.ready === true);
   $('#connection-state').textContent = `微信桥接：${status.bridgeConnected ? '已连接' : '未连接'} · 微信：${status.wechatConnected ? '已连接' : '未连接'}`;
 }
-function renderAppearance(settings) {
-  $('#appearance-state').textContent = settings.theme === 'dark' ? '当前：深色' : '当前：浅色';
-  $('#toggle-appearance').dataset.theme = settings.theme;
-}
 function renderNavigation({page}) {
-  const supported = ['status', 'persona', 'reminders', 'bridge', 'settings', 'stickers', 'diagnostics', 'plugins'];
+  const supported = ['status', 'persona', 'reminders', 'bridge', 'settings', 'stickers', 'diagnostics', 'plugins', 'voice', 'moments'];
   const visible = supported.includes(page) ? page : 'status';
   for (const panel of document.querySelectorAll('[data-theme-section]')) {
     panel.hidden = !panel.dataset.themeSection.split(' ').includes(visible);
   }
   for (const button of document.querySelectorAll('[data-theme-page]')) {
-    if (button.dataset.themePage === page) button.setAttribute('aria-current', 'page');
+    if (button.dataset.themePage === visible) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
 }
 async function loadPersonas() {
   const select = $('#persona-list');
-  const items = await whale.persona.list();
+  let items;
+  try {
+    items = await whale.persona.list();
+  } catch {
+    items = null;
+  }
+  if (!items?.length) {
+    const option = document.createElement('option');
+    option.textContent = items ? '暂无人设预设' : '暂时无法读取人设';
+    option.value = '';
+    select.replaceChildren(option);
+    $('#select-persona').disabled = true;
+    return;
+  }
   select.replaceChildren(...items.map(item => {
     const option = document.createElement('option');
     option.value = item.id;
     option.textContent = item.name;
     return option;
   }));
-  $('#select-persona').disabled = items.length === 0;
+  $('#select-persona').disabled = false;
 }
 async function start() {
   const app = await whale.ready();
@@ -256,18 +265,11 @@ async function start() {
   versionLabel.textContent = `鲸鲸 ${app.version} · SDK ${app.sdkVersion}`;
   renderRuntime(await whale.runtime.getStatus());
   whale.events.on('runtime.changed', renderRuntime);
-  whale.events.on('settings.changed', renderAppearance);
   whale.events.on('navigation.changed', renderNavigation);
   renderNavigation(await whale.navigation.getCurrent());
   // 可选业务读取失败仍应显示工作台，让用户保留原生恢复入口。
-  await Promise.all([
-    loadPersonas().catch(reportError),
-    whale.settings.get().then(settings => {
-      renderAppearance(settings);
-      $('#toggle-appearance').disabled = false;
-    }).catch(reportError),
-  ]);
   await whale.theme.ready();
+  await loadPersonas();
   await Promise.all([refreshThemeReminders(), refreshThemeBusiness(), refreshThemeSettingsPanels()]);
   if (!notice.classList.contains('error')) notice.textContent = '工作台已就绪，业务写入由宿主确认。';
 }
@@ -283,10 +285,8 @@ $('#open-settings').addEventListener('click', event => run(event.currentTarget,
   () => whale.navigation.openNative('settings'), '已打开原生设置。'));
 $('#select-persona').addEventListener('click', event => run(event.currentTarget,
   () => whale.persona.select($('#persona-list').value), '已请求应用人设。'));
-$('#toggle-appearance').addEventListener('click', event => run(event.currentTarget, async () => {
-  const settings = await whale.settings.update({theme: event.currentTarget.dataset.theme === 'dark' ? 'light' : 'dark'});
-  renderAppearance(settings);
-}, '外观已更新。'));
+$('#toggle-appearance').addEventListener('click', event => run(event.currentTarget,
+  () => whale.navigation.openNative('themes'), '已打开外观与主题。'));
 setupTideControls();
 start().catch(error => {
   statusLabel.textContent = `主题 SDK 暂不可用 (${error.code || 'ERROR'})`;

@@ -3,7 +3,7 @@
   "id": "html-full-example",
   "name": "HTML 完整主题示例",
   "author": "Whale Girl",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "colors": {
     "accent": "#75E0C1",
     "background": "#081410",
@@ -34,8 +34,6 @@
     ]
   },
   "permissions": [
-    "settings.read",
-    "settings.write",
     "persona.read",
     "persona.write",
     "reminders.read",

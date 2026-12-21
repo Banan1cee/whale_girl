@@ -114,6 +114,26 @@ InstalledPlugin _theme(
 }
 
 void main() {
+  testWidgets('revisiting cached manager shows newly imported theme',
+      (tester) async {
+    final harness = _controller();
+    addTearDown(() {
+      harness.controller.dispose();
+      harness.root.deleteSync(recursive: true);
+    });
+    final items = <InstalledPlugin>[];
+    harness.controller.selectPage(LauncherPage.themes);
+    await tester.pumpWidget(_fixture(ThemesPage(
+        controller: harness.controller,
+        loadInstalledThemes: () async => items)));
+    await tester.pumpAndSettle();
+    harness.controller.selectPage(LauncherPage.plugins);
+    await tester.pump();
+    items.add(_theme('fresh-theme', 'Fresh'));
+    harness.controller.selectPage(LauncherPage.themes);
+    await tester.pumpAndSettle();
+    expect(find.text('Fresh'), findsOneWidget);
+  });
   testWidgets('installed themes sort by theme title regardless of input order',
       (tester) async {
     final harness = _controller();

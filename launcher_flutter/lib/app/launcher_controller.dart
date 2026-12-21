@@ -170,6 +170,10 @@ class LauncherAppController extends ChangeNotifier {
     }
     if (_disposed || !identical(pendingTheme, candidate)) return;
     themeStartupGuard?.markReady(candidate.package.id);
+    // 从插件市场应用时，避免完整主题首屏停在插件列表。
+    if (page == LauncherPage.plugins || page == LauncherPage.themes) {
+      page = LauncherPage.status;
+    }
     activeTheme = candidate.package;
     activeExecutableTheme = candidate;
     activeThemePluginId = candidate.package.id;

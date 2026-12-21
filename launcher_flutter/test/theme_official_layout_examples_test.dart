@@ -58,7 +58,7 @@ void main() {
         checkFiles: true);
     expect(executable.fullSurface, isNull);
     expect(executable.surfaceFor('status')?.entry, 'ui/status.html');
-    expect(executable.surfaceFor('settings')?.mode, 'overlay');
+    expect(executable.surfaceFor('settings')?.mode, 'replace');
     expect(executable.surfaceFor('persona'), isNull);
   });
 }

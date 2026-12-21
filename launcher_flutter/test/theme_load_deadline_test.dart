@@ -3,6 +3,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/app/theme/theme_load_deadline.dart';
 
 void main() {
+  testWidgets('slow WebView creation leaves five seconds for the document',
+      (tester) async {
+    var failures = 0;
+    final deadline = ThemeLoadDeadline(onTimeout: () => failures++);
+    deadline.start(creatingView: true);
+    await tester.pump(const Duration(seconds: 9));
+    expect(failures, 0);
+    deadline.start();
+    await tester.pump(const Duration(seconds: 5));
+    expect(failures, 1);
+    deadline.start(creatingView: true);
+    await tester.pump(const Duration(seconds: 20));
+    expect(failures, 2);
+  });
   testWidgets('unfinished load times out once after five seconds',
       (tester) async {
     var failures = 0;

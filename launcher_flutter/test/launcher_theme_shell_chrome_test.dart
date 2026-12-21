@@ -222,7 +222,7 @@ void main() {
 
     final settingsX = tester.getCenter(find.byTooltip('设置')).dx;
     final announcementX = tester.getCenter(find.byTooltip('通知')).dx;
-    final themeX = tester.getCenter(find.byTooltip('切换浅色')).dx;
+    final themeX = tester.getCenter(find.byTooltip('外观与主题')).dx;
     final restartX = tester.getCenter(find.byTooltip('重启')).dx;
     final powerX =
         tester.getCenter(find.byIcon(Icons.power_settings_new_rounded)).dx;
@@ -231,6 +231,9 @@ void main() {
     expect(themeX, lessThan(restartX));
     expect(restartX, lessThan(powerX));
 
+    await tester.tap(find.byTooltip('外观与主题'));
+    await tester.pump();
+    expect(controller.page, LauncherPage.themes);
     final hiddenStatusTokens = _chromeTokens(showStatus: false);
     await tester.pumpWidget(_shell(controller, hiddenStatusTokens));
     await tester.pump();

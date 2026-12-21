@@ -1160,7 +1160,23 @@ class _PluginsPageState extends State<PluginsPage> {
         cancel: '取消',
       );
       if (!confirmed) return;
-      await market.install(bundle, replaceExisting: existing != null);
+      final installed =
+          await market.install(bundle, replaceExisting: existing != null);
+      if (!mounted) return;
+      if (installed.manifest.isTheme) {
+        // 本地包已通过校验，确认应用无需等待在线目录。
+        setState(() {
+          _installed = [
+            ..._installed.where((item) => item.id != installed.id),
+            installed
+          ];
+          _installedView = true;
+          _section = _MarketSection.themes;
+          _status = '已安装 ${installed.manifest.name}。可在「外观与主题」中切换。';
+        });
+        await _enablePlugin(installed);
+        return;
+      }
       await _refresh();
       if (!mounted) return;
       setState(() => _status = '已安装 ${bundle.manifest.name}。');

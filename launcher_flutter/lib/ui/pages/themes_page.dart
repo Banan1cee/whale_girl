@@ -4,6 +4,7 @@ import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/plugins/plugin_market_service.dart';
 import '../../data/theme/launcher_theme_package.dart';
+import 'built_in_appearance_editor.dart';
 import 'theme_application_flow.dart';
 import '../../ui/widgets/theme_package_preview.dart';
 import '../../ui/widgets/theme_settings_editor.dart';
@@ -36,16 +37,35 @@ class _ThemesPageState extends State<ThemesPage> {
   bool _loading = true;
   String? _error;
   String? _busyId;
+  late bool _visible;
+  int _loadRevision = 0;
 
   LauncherAppController get c => widget.controller;
 
   @override
   void initState() {
     super.initState();
+    _visible = c.page == LauncherPage.themes;
+    c.addListener(_pageChanged);
     _load();
   }
 
+  @override
+  void dispose() {
+    c.removeListener(_pageChanged);
+    super.dispose();
+  }
+
+  void _pageChanged() {
+    final visible = c.page == LauncherPage.themes;
+    if (visible == _visible) return;
+    _visible = visible;
+    // IndexedStack 保留离开的管理页，回来时重新读取插件市场刚安装的包。
+    if (visible) _load();
+  }
+
   Future<void> _load() async {
+    final revision = ++_loadRevision;
     setState(() {
       _loading = true;
       _error = null;
@@ -53,7 +73,7 @@ class _ThemesPageState extends State<ThemesPage> {
     try {
       final installed = await (widget.loadInstalledThemes?.call() ??
           c.pluginMarket.listInstalled());
-      if (!mounted) return;
+      if (!mounted || revision != _loadRevision) return;
       final themes = installed.where((item) => item.manifest.isTheme).toList();
       themes.sort((a, b) {
         String name(InstalledPlugin item) {
@@ -74,9 +94,13 @@ class _ThemesPageState extends State<ThemesPage> {
         _themes = themes;
       });
     } catch (error) {
-      if (mounted) setState(() => _error = '读取已安装主题失败：$error');
+      if (mounted && revision == _loadRevision) {
+        setState(() => _error = '读取已安装主题失败：$error');
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && revision == _loadRevision) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -143,7 +167,7 @@ class _ThemesPageState extends State<ThemesPage> {
                             fontSize: 24,
                             fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
-                    Text('管理已安装主题，并即时切换当前界面。',
+                    Text('一次使用一套外观。恢复内置后会保留原来的背景和配色。',
                         style: TextStyle(color: colors.text2)),
                   ],
                 ),
@@ -158,7 +182,7 @@ class _ThemesPageState extends State<ThemesPage> {
               child: ListTile(
                 leading: const Icon(Icons.palette_outlined),
                 title: const Text('鲸鲸内置外观'),
-                subtitle: Text(selectedId.isEmpty ? '当前使用中' : '恢复启动器内置界面'),
+                subtitle: Text(selectedId.isEmpty ? '当前使用中' : '恢复之前的背景和配色'),
                 trailing: selectedId.isEmpty
                     ? const Chip(label: Text('正在使用'))
                     : OutlinedButton(
@@ -166,6 +190,11 @@ class _ThemesPageState extends State<ThemesPage> {
                         child: const Text('恢复内置')),
               ),
             ),
+            if (selectedId.isEmpty)
+              ExpansionTile(
+                title: const Text('自定义内置外观'),
+                children: [BuiltInAppearanceEditor(controller: c)],
+              ),
             const SizedBox(height: 10),
             if (_loading && _themes.isNotEmpty) const LinearProgressIndicator(),
             if (_loading && _themes.isEmpty)

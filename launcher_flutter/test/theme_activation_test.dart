@@ -31,6 +31,7 @@ void main() {
     final controller =
         LauncherAppController(platform: LauncherPlatform(directory.path));
     try {
+      controller.selectPage(LauncherPage.plugins);
       final old = candidate('old-theme');
       final next = candidate('new-theme');
       controller.activeTheme = old.package;
@@ -44,10 +45,12 @@ void main() {
       await controller.confirmPendingTheme(next);
       expect(controller.activeExecutableTheme, same(old));
       expect(store.loadSelection()?.pluginId, 'old-theme');
+      expect(controller.page, LauncherPage.plugins);
       controller.pendingTheme = next;
       await controller.confirmPendingTheme(next);
       expect(controller.activeExecutableTheme, same(next));
       expect(store.loadSelection()?.pluginId, 'new-theme');
+      expect(controller.page, LauncherPage.status);
     } finally {
       controller.dispose();
       await directory.delete(recursive: true);

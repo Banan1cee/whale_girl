@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:whale_launcher/data/theme/theme_web_document.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 import 'package:whale_launcher/data/theme/launcher_executable_theme.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
@@ -69,6 +71,22 @@ void main() {
           } else {
             expect(executable.fullSurface?.entry, 'ui/index.html');
             expect(executable.fullSurface?.script, 'ui/app.js');
+            final document = ThemeWebDocument(executable,
+                executable.fullSurface!.entry, '<html>secured</html>');
+            final url = WebUri(document.url.toString());
+            expect(utf8.decode((await document.respond(url)).data!),
+                '<html>secured</html>');
+            final css = await document.respond(url.resolve('style.css?v=1'));
+            expect(css.contentType, startsWith('text/css'));
+            expect(css.data, bundle.files['ui/style.css']);
+            for (final path in [
+              '../plugin.json',
+              'app.js',
+              'https://outside.invalid/ui/style.css'
+            ]) {
+              expect(
+                  (await document.respond(url.resolve(path))).statusCode, 403);
+            }
           }
         }
         await reopened.uninstall(installed.id);

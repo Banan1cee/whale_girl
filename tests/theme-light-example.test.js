@@ -57,7 +57,7 @@ async function main() {
     theme: {ready: async () => {
       assert.match(nodes.get('#version').textContent, /4.9.0/);
       assert.equal(nodes.get('#running').textContent, '未启动');
-      assert.equal(subscriptions, 3);
+      assert.equal(subscriptions, 2);
       readyCalls++;
     }},
     navigation: {openNative: async page => navigations.push(page)},
@@ -66,7 +66,6 @@ async function main() {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(readyCalls, 1);
   assert.equal(nodes.get('#persona-list').children[0].value, 'p1');
-  assert.equal(nodes.get('#appearance-state').textContent, '当前：浅色');
   assert.equal(compactStatus, true);
   assert.equal(cssVariables.get('--row-density'), '1.2');
   runtimeListener({running: true, ready: true, uptimeSeconds: 32});
@@ -79,21 +78,16 @@ async function main() {
   await nodes.get('#minimize-window').click({currentTarget: nodes.get('#minimize-window')});
   await nodes.get('#maximize-window').click({currentTarget: nodes.get('#maximize-window')});
   await nodes.get('#restore-window').click({currentTarget: nodes.get('#restore-window')});
-  const clickEvent = {currentTarget: nodes.get('#toggle-appearance')};
-  const pendingAppearance = nodes.get('#toggle-appearance').click(clickEvent);
-  clickEvent.currentTarget = null;
-  await pendingAppearance;
-  assert.equal(nodes.get('#toggle-appearance').dataset.theme, 'dark');
+  await nodes.get('#toggle-appearance').click({currentTarget: nodes.get('#toggle-appearance')});
+  assert.equal(navigations.at(-1), 'themes');
   await nodes.get('#select-persona').click({currentTarget: nodes.get('#select-persona')});
   nodes.get('#display-name').value = '本机偏好';
   await nodes.get('#save-display-name').click({currentTarget: nodes.get('#save-display-name')});
   assert.deepEqual(runtimeCalls, ['start', 'stop']);
   assert.deepEqual(windowCalls, ['minimize', 'maximize', 'restore']);
   assert.deepEqual(personaCalls, ['p1']);
-  assert.equal(settings.theme, 'dark');
+  assert.equal(settings.theme, 'light');
   assert.equal(saved.get('displayName'), '本机偏好');
-  eventListeners.get('settings.changed')({theme: 'light'});
-  assert.equal(nodes.get('#appearance-state').textContent, '当前：浅色');
   saved.set('compactStatus', false);
   saved.set('rowDensity', 0.8);
   eventListeners.get('storage.changed')({operation: 'set', keys: ['compactStatus', 'rowDensity'], revision: 1});
