@@ -12,6 +12,43 @@ class VoicePage extends StatefulWidget {
 }
 
 class _VoicePageState extends State<VoicePage> {
+  static const _scope = 'launcher/settings/voice';
+  bool _draftReady = false;
+  bool _restoringDraft = false;
+  Map<String, TextEditingController> get _draftFields => {
+        'key': _key,
+        'model': _model,
+        'voice': _voice,
+        'preview': _preview,
+        'speed': _speed,
+        'instructions': _instructions,
+        'hotkey': _hotkey,
+        'timeout': _timeout,
+        'probability': _probability,
+        'search': _search,
+      };
+  Map<String, Object?> _draftSnapshot() => {
+        'settings': Map<String, dynamic>.from(_settings),
+        for (final entry in _draftFields.entries) entry.key: entry.value.text,
+      };
+  void _stageDraft() {
+    if (!_draftReady || _restoringDraft) return;
+    widget.controller.themeSettingsDrafts.update(_scope, _draftSnapshot());
+  }
+
+  void _change(VoidCallback action) {
+    setState(action);
+    _stageDraft();
+  }
+
+  void _restoreDraft() {
+    final draft = widget.controller.themeSettingsDrafts.read(_scope);
+    _settings = Map<String, dynamic>.from(draft['settings'] as Map);
+    for (final entry in _draftFields.entries) {
+      entry.value.text = draft[entry.key] as String;
+    }
+  }
+
   late final host =
       widget.voiceHost ?? VoiceHost(widget.controller.platform.rootDirectory);
   final _key = TextEditingController();
@@ -39,6 +76,9 @@ class _VoicePageState extends State<VoicePage> {
   @override
   void initState() {
     super.initState();
+    for (final field in _draftFields.values) {
+      field.addListener(_stageDraft);
+    }
     _load();
   }
 
@@ -68,7 +108,8 @@ class _VoicePageState extends State<VoicePage> {
     try {
       final result = await host.call('load');
       if (!mounted) return;
-      setState(() {
+      _change(() {
+        _restoringDraft = true;
         _settings = Map<String, dynamic>.from(result['settings'] as Map);
         _providers = _maps(result['providers']);
         _deviceError = '${result['deviceError'] ?? ''}';
@@ -85,12 +126,16 @@ class _VoicePageState extends State<VoicePage> {
         _hotkey.text = '${_settings['RecordingHotkey'] ?? 'Ctrl+Alt'}';
         _timeout.text = '${_settings['SynthTimeoutSec'] ?? 85}';
         _probability.text = '${_settings['Probability'] ?? 25}';
+        widget.controller.themeSettingsDrafts.open(_scope, _draftSnapshot());
+        _restoreDraft();
+        _draftReady = true;
+        _restoringDraft = false;
         _loading = false;
         _status = '配置已读取。停止输入 0.3 秒或离开输入框后自动保存。';
       });
     } catch (error) {
       if (mounted) {
-        setState(() {
+        _change(() {
           _loading = false;
           _status = '$error';
         });
@@ -136,18 +181,28 @@ class _VoicePageState extends State<VoicePage> {
 
   Future<void> _save() async {
     if (_loading || !host.supported || _settings.isEmpty) return;
+    _stageDraft();
+    final savedDraft = _draftSnapshot();
     final snapshot = _snapshot();
     final key = _key.text;
     try {
-      await host.call('save', {'settings': snapshot, 'key': key});
+      final result =
+          await host.call('save', {'settings': snapshot, 'key': key});
+      if (result['ok'] == false) throw StateError('语音设置保存失败');
+      final latest = widget.controller.themeSettingsDrafts.read(_scope);
+      // 成功写入的密钥无需继续留在内存草稿；飞行中新输入仍归用户所有。
+      final baseline = Map<String, Object?>.from(savedDraft)..['key'] = '';
+      if (latest['key'] == key) latest['key'] = '';
+      widget.controller.themeSettingsDrafts.commit(_scope, baseline);
+      widget.controller.themeSettingsDrafts.update(_scope, latest);
       if (mounted) {
-        setState(() {
+        _change(() {
           if (_key.text == key) _key.clear();
           _status = '语音发送设置已保存。';
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _status = '保存失败：$error');
+      if (mounted) _change(() => _status = '保存失败：$error');
       rethrow;
     }
   }
@@ -163,7 +218,7 @@ class _VoicePageState extends State<VoicePage> {
       }
     }
     if (mounted) {
-      setState(() {
+      _change(() {
         _busy = true;
         _status = '正在执行…';
       });
@@ -181,15 +236,15 @@ class _VoicePageState extends State<VoicePage> {
         'search': _search.text
       });
       if (!mounted) return;
-      setState(() {
+      _change(() {
         if (action == 'models') _models = _maps(result['choices']);
         if (action == 'voices') _voices = _maps(result['choices']);
         _status = '${result['message'] ?? '读取成功'}';
       });
     } catch (error) {
-      if (mounted) setState(() => _status = '$error');
+      if (mounted) _change(() => _status = '$error');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) _change(() => _busy = false);
     }
   }
 
@@ -213,7 +268,7 @@ class _VoicePageState extends State<VoicePage> {
       },
     };
     final profile = profiles[next['Id']] ?? next['defaults'];
-    setState(() {
+    _change(() {
       _settings['Profiles'] = profiles;
       _settings['Provider'] = next['Id'];
       _key.clear();
@@ -257,7 +312,7 @@ class _VoicePageState extends State<VoicePage> {
                   onChanged: (value) {
                     final picked = options
                         .firstWhere((e) => '${e['Name']}（${e['Id']}）' == value);
-                    setState(() => editor.text = '${picked['Id']}');
+                    _change(() => editor.text = '${picked['Id']}');
                     AutoSaveForm.of(context)?.changed(immediate: true);
                   }),
             LauncherField(controller: editor, hint: '$label ID'),
@@ -288,7 +343,7 @@ class _VoicePageState extends State<VoicePage> {
                     label: '启用语音发送（实验性）',
                     enabled: host.supported,
                     onChanged: (value) =>
-                        setState(() => _settings['Enabled'] = value)),
+                        _change(() => _settings['Enabled'] = value)),
                 const Small('录音需要微信前台和虚拟声卡。失败转文字；已发送的消息不会撤回。'),
                 const SizedBox(height: 10),
                 LauncherField(label: '自动发送概率（%）', controller: _probability),
@@ -296,13 +351,12 @@ class _VoicePageState extends State<VoicePage> {
                   LauncherCheckbox(
                       value: _settings['Groups'] == true,
                       label: '群聊',
-                      onChanged: (v) =>
-                          setState(() => _settings['Groups'] = v)),
+                      onChanged: (v) => _change(() => _settings['Groups'] = v)),
                   LauncherCheckbox(
                       value: _settings['Private'] == true,
                       label: '私聊',
                       onChanged: (v) =>
-                          setState(() => _settings['Private'] = v)),
+                          _change(() => _settings['Private'] = v)),
                 ]),
                 LauncherField(label: '微信录音快捷键', controller: _hotkey),
                 const SizedBox(height: 10),
@@ -357,7 +411,7 @@ class _VoicePageState extends State<VoicePage> {
                           },
                           onChanged: (mode) {
                             if (mode == null) return;
-                            setState(() {
+                            _change(() {
                               _settings[_model.text == 'clone'
                                   ? 'CloneVoice'
                                   : 'StandardVoice'] = _voice.text;
@@ -423,7 +477,7 @@ class _VoicePageState extends State<VoicePage> {
                     items: _devices
                         .map((d) => '${d['name']}（${d['id']}）')
                         .toList(),
-                    onChanged: (label) => setState(() => _settings['Device'] =
+                    onChanged: (label) => _change(() => _settings['Device'] =
                         _devices.firstWhere(
                             (d) => '${d['name']}（${d['id']}）' == label)['id'])),
                 const SizedBox(height: 10),
@@ -442,9 +496,11 @@ class _VoicePageState extends State<VoicePage> {
                       if (result['ok'] != true) {
                         throw StateError('${result['error'] ?? '驱动安装程序未能启动'}');
                       }
-                      if (mounted) setState(() => _status = '请完成驱动安装并重启，然后刷新声卡。');
+                      if (mounted) {
+                        _change(() => _status = '请完成驱动安装并重启，然后刷新声卡。');
+                      }
                     } catch (error) {
-                      if (mounted) setState(() => _status = '打开驱动安装程序失败：$error');
+                      if (mounted) _change(() => _status = '打开驱动安装程序失败：$error');
                     }
                   }),
                   LauncherButton('保存语音配置',
