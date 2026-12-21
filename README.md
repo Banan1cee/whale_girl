@@ -129,7 +129,6 @@ systemd 和 headless/browser Docker。正式 Linux 支持仍以 Ubuntu 24.04 实
 | [日记功能](docs/日记功能.md) | 日记行为和故障排查 |
 | [朋友圈实现](docs/朋友圈实现.md) | 朋友圈缓存、读取与手动互动 |
 | [搜索模块](docs/搜索模块.md) | 搜索来源与相关性规则 |
-| [维护手册](docs/维护手册.md) | 日志、备份、自救和恢复出厂 |
 | [架构总览](docs/架构总览.md) | 内核、桥接、启动器与数据流 |
 | [Linux 部署与验收](docs/linux-deployment.md) | Profile、CLI、systemd、Docker、备份、迁移和认证门禁 |
 | [打包与签名](docs/打包与签名.md) | 构建、打包、签名和发版步骤 |
@@ -175,7 +174,7 @@ npm test
 npm run ci
 ```
 
-内核使用 CommonJS，运行时没有 npm 依赖。逐项覆盖说明见 [回归测试覆盖对照](docs/回归测试覆盖对照.md)。
+内核使用 CommonJS，运行时没有 npm 依赖。开发与测试入口见 [贡献指南](CONTRIBUTING.md)，历史问题与回归记录见 [BUGS](docs/BUGS.md)。
 
 ## 安全与隐私
 

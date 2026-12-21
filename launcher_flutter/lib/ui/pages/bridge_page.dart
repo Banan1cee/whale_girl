@@ -731,11 +731,13 @@ class _ContactsDialogState extends State<_ContactsDialog> {
   final _search = TextEditingController();
   final Set<String> _selected = <String>{};
   String _filter = '全部';
+  bool _allMuted = false;
 
   @override
   void initState() {
     super.initState();
-    _selected.addAll(widget.selected);
+    _selected.addAll(widget.selected.where((id) => id != '*'));
+    _allMuted = !widget.whitelist && widget.selected.contains('*');
     _search.addListener(() => setState(() {}));
   }
 
@@ -759,7 +761,15 @@ class _ContactsDialogState extends State<_ContactsDialog> {
               .endsWith('@chatroom');
     }
 
-    final items = widget.contacts.where((item) {
+    final available = [
+      ...widget.contacts,
+      // 缓存缺失的已选账号也要能看见和取消，不能只在隐藏集合中保留。
+      for (final id in widget.selected.where((id) => id != '*'))
+        if (!widget.contacts.any((item) => '${item['wxid'] ?? item['id'] ?? ''}' == id))
+          <String, dynamic>{'wxid': id, 'name': id},
+    ];
+    final items = available.where((item) {
+      if (item['wxid'] == '*' || item['id'] == '*') return false;
       final group = isGroup(item);
       if (_filter == '群聊' && !group) return false;
       if (_filter == '联系人' && group) return false;
@@ -776,13 +786,13 @@ class _ContactsDialogState extends State<_ContactsDialog> {
               icon: const Icon(Icons.close, size: 18)),
         ]),
         actions: [
-          Small('已选 ${_selected.length} 个'),
+          Small(_allMuted ? '全部静音' : '已选 ${_selected.length} 个'),
           LauncherButton('取消', onPressed: () => Navigator.pop(context, false)),
           LauncherButton('保存范围', kind: LauncherButtonKind.primary,
               onPressed: () {
             widget.selected
               ..clear()
-              ..addAll(_selected);
+              ..addAll(_allMuted ? <String>{'*'} : _selected);
             Navigator.pop(context, true);
           }),
         ],
@@ -790,6 +800,13 @@ class _ContactsDialogState extends State<_ContactsDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (!widget.whitelist) ...[
+                LauncherCheckbox(value: _allMuted, label: '全部静音',
+                    onChanged: (value) => setState(() => _allMuted = value)),
+                if (_allMuted)
+                  const Small('暂停向所有会话发言；取消后恢复按名单静音。'),
+                const SizedBox(height: 8),
+              ],
               Small(widget.whitelist
                   ? '开启「仅白名单可发言」后，只回复勾选的群聊和联系人。留空将全部禁言，点名或 @ 也不会回复。'
                   : '勾选的群聊和联系人将被禁言，点名或 @ 也不会回复。黑名单优先于白名单。'),
@@ -829,7 +846,7 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                                     ? _selected.remove(id)
                                     : _selected.add(id));
                                 return InkWell(
-                                    onTap: toggle,
+                                    onTap: _allMuted ? null : toggle,
                                     child: Padding(
                                         padding: const EdgeInsets.symmetric(
                                             horizontal: 10, vertical: 8),

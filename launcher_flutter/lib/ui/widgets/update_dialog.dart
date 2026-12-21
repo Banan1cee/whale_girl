@@ -62,6 +62,11 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
   String _message = '';
 
+  double? get _downloadProgress {
+    final match = RegExp(r'^正在下载 (\d+)%').firstMatch(_message);
+    return match == null ? null : int.parse(match[1]!) / 100;
+  }
+
   bool _slim = false;
   bool _checking = true;
 
@@ -90,7 +95,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
   Future<void> _apply(LauncherUpdate release, {bool full = false}) async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _message = '正在准备下载…';
+    });
     final client = http.Client();
     _client = client;
     File? setup;
@@ -103,15 +111,20 @@ class _UpdateDialogState extends State<UpdateDialog> {
       if (!mounted || _client == null) return;
       setState(() {
         _installing = true;
-        _message = '正在准备安装…';
+        _message = '下载校验完成，正在保存设置…';
       });
       if (!await AutoSaveForm.flushAll(timeout: const Duration(seconds: 8))) {
         throw const FormatException('还有设置未保存，请先重试保存。');
       }
       if (!mounted) return;
+      setState(() => _message = '正在启动安装程序…');
       await WindowsUpdate.install(
           setup, widget.controller.platform.rootDirectory);
       setup = null;
+      if (mounted) {
+        setState(() => _message = '正在退出鲸鲸，安装完成后将自动重新打开，请稍候…');
+        await WidgetsBinding.instance.endOfFrame;
+      }
       await widget.controller.shutdownForExit();
       exit(0);
     } on FormatException catch (error) {
@@ -213,7 +226,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
                     ],
                   ],
                   if (_message.isNotEmpty) Small(_message),
-                  if (_busy) const LinearProgressIndicator(),
+                  if (_busy) ...[
+                    LinearProgressIndicator(value: _downloadProgress),
+                    const Small('安装时鲸鲸会退出，完成后自动打开，请稍候。'),
+                  ],
                 ]),
           ),
         );

@@ -410,6 +410,12 @@ class _PersonaPageState extends State<PersonaPage> {
     }
   }
 
+  String _memoryKey(Map<String, dynamic> chat) =>
+      '${chat['key'] ?? chat['chatId'] ?? ''}';
+
+  String _memoryLabel(Map<String, dynamic> chat) =>
+      '${chat['label'] ?? chat['title'] ?? '未命名对话'}（${_memoryKey(chat)}）';
+
   Future<void> _loadMemoryChats() async {
     if (_memoryBusy) return;
     setState(() {
@@ -428,16 +434,13 @@ class _PersonaPageState extends State<PersonaPage> {
               .map(Map<String, dynamic>.from)
               .toList(growable: false)
           : const <Map<String, dynamic>>[];
-      final labels = chats
-          .map((chat) =>
-              '${chat['label'] ?? chat['title'] ?? chat['key'] ?? '未命名对话'}')
-          .toList(growable: false);
+      final keys = chats.map(_memoryKey).toList(growable: false);
       setState(() {
         _memoryChats = chats;
         _memorySelection =
-            _memorySelection.isNotEmpty && labels.contains(_memorySelection)
+            _memorySelection.isNotEmpty && keys.contains(_memorySelection)
                 ? _memorySelection
-                : labels.firstOrNull ?? '';
+                : keys.firstOrNull ?? '';
         _memoryStatus = chats.isEmpty ? '暂无已保存记忆的对话。' : '已列出保存记忆的对话。';
       });
     } catch (error) {
@@ -454,7 +457,16 @@ class _PersonaPageState extends State<PersonaPage> {
       if (!mounted) return;
       final selected = await showContactPicker(
         context,
-        contacts: contacts.where((item) => !contactIsGroup(item)).toList(),
+        contacts: contacts.where((item) {
+          final id = '${item['wxid'] ?? item['id'] ?? ''}'.trim().toLowerCase();
+          return !contactIsGroup(item) &&
+              id.isNotEmpty &&
+              id != 'filehelper' &&
+              id != 'unknown' &&
+              !_masterAccounts.asMap().entries.any((entry) =>
+                  entry.key != index &&
+                  (entry.value['wxid'] ?? '').toLowerCase() == id);
+        }).toList(),
         title: index == null ? '选择主人联系人' : '更换主人联系人',
         selectedIds: current['wxid']?.isNotEmpty == true
             ? <String>{current['wxid']!}
@@ -473,7 +485,7 @@ class _PersonaPageState extends State<PersonaPage> {
       final entry = <String, String>{
         'name': name,
         'wxid': wxid,
-        'wechatId': current['wechatId'] ?? '',
+        'wechatId': '${contact['wechatId'] ?? ''}'.trim(),
       };
       setState(() {
         if (index == null) {
@@ -495,18 +507,14 @@ class _PersonaPageState extends State<PersonaPage> {
 
   Future<void> _resetSelectedMemory() async {
     if (_memoryBusy || _memorySelection.isEmpty) return;
-    final keys =
-        _memoryChats.map((chat) => '${chat['key'] ?? chat['chatId'] ?? ''}');
-    final key = keys.elementAtOrNull(
-      _memoryChats.indexWhere((chat) =>
-          '${chat['label'] ?? chat['title'] ?? chat['key'] ?? '未命名对话'}' ==
-          _memorySelection),
-    );
-    if (key == null || key.isEmpty) return;
+    final key = _memorySelection;
+    if (!_memoryChats.any((chat) => _memoryKey(chat) == key)) return;
+    if (key.isEmpty) return;
     if (!await showAppDialog(
       context,
       title: '清空该对话记忆',
-      body: '确定清空「$_memorySelection」的全部内部记忆吗？\n\n'
+      body:
+          '确定清空「${_memoryLabel(_memoryChats.firstWhere((chat) => _memoryKey(chat) == key))}」的全部内部记忆吗？\n\n'
           '将清除上下文聊天记录、摘要、人物卡、事件与关系记忆。\n'
           '微信聊天记录、其他会话记忆和人设设置保留。\n\n'
           '此操作无法直接撤销，请先确认已有备份。',
@@ -838,9 +846,14 @@ class _PersonaPageState extends State<PersonaPage> {
                           LauncherCombo(
                             value: _memorySelection,
                             items: _memoryChats
-                                .map((chat) =>
-                                    '${chat['label'] ?? chat['title'] ?? chat['key'] ?? '未命名对话'}')
+                                .map(_memoryKey)
+                                .where((key) => key.isNotEmpty)
                                 .toList(growable: false),
+                            itemLabels: {
+                              for (final chat in _memoryChats)
+                                _memoryKey(chat): _memoryLabel(chat)
+                            },
+                            autoSave: false,
                             onChanged: (value) =>
                                 setState(() => _memorySelection = value ?? ''),
                           ),

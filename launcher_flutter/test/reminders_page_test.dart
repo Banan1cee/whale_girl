@@ -130,6 +130,8 @@ void main() {
     ]);
     expect(patch!['groupIdle.groups'], [
       'friend@chatroom',
+      'group-a@chatroom',
+      'group-b@chatroom',
     ]);
     await tester.ensureVisible(find.text('提醒列表'));
     expect(find.text('目标：测试群'), findsOneWidget);

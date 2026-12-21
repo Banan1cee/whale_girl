@@ -61,13 +61,21 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
   @override
   Widget build(BuildContext context) {
     final query = _search.text.trim().toLowerCase();
-    final eligible = widget.contacts.where((item) {
+    final available = [
+      ...widget.contacts,
+      // 联系人缓存暂缺不等于用户取消选择，保留原 ID 供用户查看和移除。
+      for (final id in widget.selectedIds)
+        if (!widget.contacts
+            .any((item) => '${item['wxid'] ?? item['id'] ?? ''}' == id))
+          <String, dynamic>{'wxid': id, 'name': id},
+    ];
+    final eligible = available.where((item) {
       if (widget.groupsOnly && !contactIsGroup(item)) return false;
       return true;
     }).toList(growable: false);
     final rows = eligible.where((item) {
       return query.isEmpty ||
-          ['name', 'nickname', 'remark', 'wxid', 'id'].any(
+          ['name', 'nickname', 'remark', 'wechatId', 'wxid', 'id'].any(
             (key) => '${item[key] ?? ''}'.toLowerCase().contains(query),
           );
     }).toList(growable: false);
@@ -88,7 +96,10 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
         }),
       ],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        LauncherField(controller: _search, hint: '搜索联系人或群聊'),
+        LauncherField(
+            controller: _search,
+            hint: '搜索名字、备注、微信号或内部 ID',
+            onChanged: (_) => setState(() {})),
         const SizedBox(height: 8),
         SizedBox(
           height: 300,
