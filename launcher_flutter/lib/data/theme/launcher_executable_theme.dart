@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'launcher_theme_package.dart';
+import 'theme_top_bar.dart';
 
 enum LauncherThemeSurfaceEngine { dart, html, widget }
 
@@ -34,6 +35,7 @@ class LauncherExecutableTheme {
     required this.package,
     required this.installDirectory,
     required this.surfaces,
+    this.topBar = const ThemeTopBar(),
     this.assets = const <String>[],
   });
 
@@ -56,6 +58,7 @@ class LauncherExecutableTheme {
   final LauncherThemePackage package;
   final String installDirectory;
   final List<LauncherThemeSurface> surfaces;
+  final ThemeTopBar topBar;
   final List<String> assets;
 
   LauncherThemeSurface? get fullSurface =>
@@ -305,7 +308,19 @@ class LauncherExecutableTheme {
     if (surfaces.isEmpty && !hasBackground && !hasChrome) {
       throw const LauncherThemeException('主题必须声明全局壁纸或页面界面。');
     }
+    // 仅在安装路径和大小检查通过后读取，避免每次状态刷新都解析文档。
+    var topBar = const ThemeTopBar();
+    if (checkFiles) {
+      for (final surface in surfaces) {
+        if (surface.engine != LauncherThemeSurfaceEngine.html) continue;
+        final file = File(p.join(installDirectory, surface.entry));
+        topBar = ThemeTopBar.parse(
+            utf8.decode(file.readAsBytesSync(), allowMalformed: true));
+        if (topBar.slots.isNotEmpty) break;
+      }
+    }
     return LauncherExecutableTheme(
+      topBar: topBar,
       package: package,
       installDirectory: installDirectory,
       surfaces: List<LauncherThemeSurface>.unmodifiable(surfaces),

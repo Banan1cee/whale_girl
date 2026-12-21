@@ -1183,21 +1183,8 @@ class LauncherChromeTokens {
       navigationItemIcons: _chromeStringMap(package, 'navigation', 'icons'),
       navigationGroupLabels:
           _chromeStringMap(package, 'navigation', 'groupLabels'),
-      topBarStyle: _chrome(package, 'topBar', 'style', 'solid'),
-      topBarHeight:
-          _chromeNum(package, 'topBar', 'height', LauncherTokens.topBarHeight),
       topBarBrandTitle: _chrome(package, 'topBar', 'brandTitle', '鲸鲸'),
       topBarBrandIcon: _chrome(package, 'topBar', 'brandIcon', 'wave'),
-      topBarShowVersion: _chromeBool(package, 'topBar', 'showVersion', true),
-      topBarShowStatus: _chromeBool(package, 'topBar', 'showStatus', true),
-      topBarActions: _chromeList(package, 'topBar', 'actions') ??
-          const <String>[
-            'announcement',
-            'theme',
-            'settings',
-            'restart',
-            'power'
-          ],
       buttonStyle: _chrome(package, 'button', 'style', 'filled'),
       buttonHeight: _chromeNum(package, 'button', 'height', 31),
       buttonRadius:
@@ -1279,13 +1266,6 @@ class LauncherChromeTokens {
       for (final entry in source.entries)
         if (entry.value is String) entry.key: entry.value as String,
     });
-  }
-
-  static List<String>? _chromeList(
-      LauncherThemePackage p, String group, String key) {
-    final source = _chromeMap(p, group)[key];
-    if (source is! List) return null;
-    return List<String>.unmodifiable(source.cast<String>());
   }
 
   static Map<String, Map<String, double>> _typography(LauncherThemePackage p) {

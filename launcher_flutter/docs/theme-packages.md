@@ -60,3 +60,22 @@ Flutter 单元/组件测试覆盖协议校验、主题包安装与重启读取�
 可在 `theme.json` 顶层填写 `"preview": "ui/cover.png"`。完整 HTML 主题需同时把该文件加入 `ui.assets` 并放入 ZIP。也可以引用已声明的 `background.image`。仅填写路径不会自动打包图片。可用格式为 PNG、JPEG、WebP 和 GIF。
 
 安装后，「外观与主题」和插件详情页读取本地包中的图片。未声明图片时仍展示配色、平台和权限。WG-plugins 本地维护分支已同步此字段，尚未推送或部署到市场主线。
+
+## HTML 顶栏
+
+在入口 HTML 的 body 中加入一个静态模板。完整主题和局部主题共用同一条顶栏。局部主题按 surfaces 声明顺序使用第一个含模板的 HTML 页面，切换页面不会移动按钮。
+
+```html
+<template id="whale-topbar" style="background:#081410;color:#EFFBF6">
+  <span data-slot="brand">潮汐工作台</span>
+  <button data-slot="power" style="background:#75E0C1;color:#081410;border-radius:16px">启动</button>
+  <button data-slot="stop" style="background:#AC3041;color:#FFFFFF">停止</button>
+</template>
+```
+
+宿主加载时读取模板直接子元素的 data-slot 和行内 style，由 Flutter 在固定位置绘制。模板顺序、遗漏和多余元素不改变组件清单。外部 CSS、脚本、事件属性和布局声明不控制顶栏。修改后重新加载主题。
+
+- 从左到右为 `logo`、`brand`、`version`、`status`、`announcement`、`theme`、`settings`、`restart` 和电源键。电源键根据运行状态使用 `power` 或 `stop`，两者共用一个位置。
+- 支持不透明的六位十六进制 `background`、`background-color`、`color`，组件圆角 `border-radius` 为 0–18px。对比度不足时宿主自动选择黑色或白色前景。
+- `brand`、`restart`、`power`、`stop` 可填不超过 30 个 UTF-16 码元的纯文字，过长显示省略号。窄窗口的重启和电源键沿用图标模式。版本、状态、操作图标和提示由宿主提供。
+- 旧版 ui.chrome.topBar 的 style、height、showStatus、showVersion、actions 仍接受合法配置，但不再改变布局。未提供模板时沿用宿主配色和品牌配置。

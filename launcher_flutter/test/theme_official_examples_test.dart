@@ -63,6 +63,11 @@ void main() {
             },
             checkFiles: true,
           );
+          if (name == 'html-full-theme' || name == 'html-light-theme') {
+            expect(executable.topBar['brand'].label,
+                name == 'html-full-theme' ? '潮汐工作台' : '极简白');
+            expect(executable.topBar['power'].radius, 16);
+          }
           if (name == 'html-partial-theme') {
             expect(executable.surfaceFor('status')?.entry, 'ui/status.html');
             expect(

@@ -7,6 +7,18 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+    <template id="whale-topbar" style="background:#FAFBFD;color:#192235">
+      <span data-slot="logo" style="background:#2458BF;color:#FAFBFD;border-radius:10px"></span>
+      <span data-slot="brand">极简白</span>
+      <span data-slot="version" style="background:#E8EEFA"></span>
+      <button data-slot="status" style="background:#E8EEFA;border-radius:16px"></button>
+      <button data-slot="announcement"></button>
+      <button data-slot="theme" style="color:#2458BF"></button>
+      <button data-slot="settings"></button>
+      <button data-slot="restart" style="background:#E8EEFA;border-radius:12px">重启</button>
+      <button data-slot="power" style="background:#2458BF;color:#FAFBFD;border-radius:16px">启动</button>
+      <button data-slot="stop" style="background:#AC3041;color:#FFFFFF;border-radius:16px">停止</button>
+    </template>
   <header class="topbar">
     <a class="brand" href="#main" aria-label="鲸鲸工作台">极简白</a>
     <nav aria-label="原生业务页面">

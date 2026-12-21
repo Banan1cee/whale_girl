@@ -7,6 +7,18 @@
     <link rel="stylesheet" href="style.css">
   </head>
   <body>
+    <template id="whale-topbar" style="background:#081410;color:#EFFBF6">
+      <span data-slot="logo" style="background:#75E0C1;color:#081410;border-radius:10px"></span>
+      <span data-slot="brand">潮汐工作台</span>
+      <span data-slot="version" style="background:#16362E"></span>
+      <button data-slot="status" style="background:#16362E;border-radius:16px"></button>
+      <button data-slot="announcement"></button>
+      <button data-slot="theme" style="color:#75E0C1"></button>
+      <button data-slot="settings"></button>
+      <button data-slot="restart" style="background:#16362E;border-radius:12px">重启</button>
+      <button data-slot="power" style="background:#75E0C1;color:#081410;border-radius:16px">启动</button>
+      <button data-slot="stop" style="background:#AC3041;color:#FFFFFF;border-radius:16px">停止</button>
+    </template>
     <main class="layout ocean-shell">
       <aside class="rail">
         <img class="mark" src="whale.svg" alt="鲸鲸">

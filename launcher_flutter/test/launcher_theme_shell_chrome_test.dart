@@ -10,6 +10,7 @@ import 'package:whale_launcher/app/launcher_theme.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/config/launcher_ui_config.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
+import 'package:whale_launcher/data/theme/theme_top_bar.dart';
 import 'package:whale_launcher/data/theme/launcher_executable_theme.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/shell/launcher_shell.dart';
@@ -234,19 +235,65 @@ void main() {
     final restartX = tester.getCenter(find.byTooltip('重启')).dx;
     final powerX =
         tester.getCenter(find.byIcon(Icons.power_settings_new_rounded)).dx;
-    expect(settingsX, lessThan(announcementX));
+    expect(settingsX, lessThan(restartX));
     expect(announcementX, lessThan(themeX));
-    expect(themeX, lessThan(restartX));
+    expect(themeX, lessThan(settingsX));
     expect(restartX, lessThan(powerX));
 
+    List<Rect> positions() => [
+          for (final finder in [
+            find.byIcon(Icons.star_rounded),
+            find.text('v9.9.9'),
+            for (final label in [
+              '查看内核、桥接与微信状态',
+              '通知',
+              '外观与主题',
+              '设置',
+              '重启',
+              '启动'
+            ])
+              find.byTooltip(label)
+          ])
+            tester.getRect(find.descendant(
+                of: find.byKey(const ValueKey('launcher-top-bar')),
+                matching: finder))
+        ];
+    final before = positions();
+    final skin = ThemeTopBar.parse('''
+      <template id="whale-topbar" style="background:#112233;color:#112233;height:1px">
+        <button data-slot="power" style="position:absolute;left:0;display:none">开始</button>
+        <span data-slot="brand" style="opacity:0">非常非常长的标题不能推动其它按钮</span>
+      </template>''');
+    controller.activeExecutableTheme = LauncherExecutableTheme(
+        package: LauncherThemePackage.parse(utf8.encode(
+            '{"schema":1,"id":"test-bar","name":"Test","colors":{"accent":"#2266AA"}}')),
+        installDirectory: directory.path,
+        surfaces: const [],
+        topBar: skin);
+    await tester.pumpWidget(_shell(controller,
+        _chromeTokens(showStatus: false, actions: const ['power'])));
+    await tester.pump();
+    expect(find.text('开始'), findsOneWidget);
+    final brand = find.text('非常非常长的标题不能推动其它按钮');
+    expect(tester.widget<Text>(brand).style!.color, Colors.white);
+    expect(positions(), before);
+    tester.view.physicalSize = const Size(880, 660);
+    await tester.pump();
+    expect(positions(), hasLength(before.length));
+    expect(tester.takeException(), isNull);
+    controller.activeExecutableTheme = null;
+    tester.view.physicalSize = const Size(1440, 900);
+    await tester.pumpWidget(_shell(controller, tokens));
+    await tester.pump();
     await tester.tap(find.byTooltip('外观与主题'));
     await tester.pump();
     expect(controller.page, LauncherPage.themes);
-    final hiddenStatusTokens = _chromeTokens(showStatus: false);
+    final hiddenStatusTokens =
+        _chromeTokens(showStatus: false, actions: const ['power']);
     await tester.pumpWidget(_shell(controller, hiddenStatusTokens));
     await tester.pump();
     expect(find.text('Whale Theme'), findsOneWidget);
-    expect(find.byTooltip('查看内核、桥接与微信状态'), findsNothing);
+    expect(find.byTooltip('查看内核、桥接与微信状态'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
