@@ -156,3 +156,16 @@ test('提示词始终将本轮状态放在尾部 user 消息', () => {
   assert.ok(parts.tail.startsWith('【本轮状态】'));
   assert.doesNotMatch(parts.system, /【本轮状态】/);
 });
+
+
+test('自定义人格不按主人身份注入亲疏语气，保留身份事实', () => {
+  const cfg = config({ persona: { customPrompt: '你是一位严谨的学者。' } });
+  for (const chatType of ['private', 'group']) {
+    for (const isMaster of [true, false]) {
+      const parts = assemblePrompt({ config: cfg, msg: { ...groupMsg(), chatType, isMaster }, now: NOW });
+      assert.doesNotMatch(parts.prompt, /稍亲近|按朋友\/群友正常交流|保持关系边界|不因身份而冷落|不必每句撒娇/);
+      assert.match(parts.prompt, /你是一位严谨的学者/);
+      assert.match(parts.prompt, isMaster ? /当前发言者是已认证的主人/ : /当前发言者不是主人/);
+    }
+  }
+});

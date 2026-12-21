@@ -453,10 +453,10 @@ function customMasterKnow(masterText) {
   return `【主人名单】你的主人是：${masterText}。有人问「你主人是谁」时，直接说「是我主人啊」，不要说不认识。`;
 }
 
-function customTone(isMaster, masterText) {
+function customSpeakerIdentity(isMaster, masterText) {
   return isMaster
-    ? `【对他说话】当前发言者是已认证的主人（${masterText}），语气可以稍亲近；不必每句撒娇、叫主人或加波浪号，认真问题认真答。`
-    : '【对他说话】当前发言者不是主人，按朋友/群友正常交流，保持关系边界；不因身份而冷落、敷衍或刻意只回一个字。';
+    ? `【发言者身份】当前发言者是已认证的主人（${masterText}）。`
+    : '【发言者身份】当前发言者不是主人。';
 }
 
 /** 「对方发的链接」那一段 */
@@ -544,7 +544,7 @@ function buildBlocks({ config, msg = {}, profile, notes = [], noteReminders = []
     // 主人名单是长期的；「这条是谁说的、有没有命令权」跟消息走
     const masterText = customMasterText(config);
     // 私聊里「对方是不是主人」不会变，整段固定进 system；群聊里随发言者变，只有主人名单固定
-    const identity = isGroup ? [customMasterKnow(masterText)] : [customTone(isMaster, masterText), customMasterKnow(masterText)];
+    const identity = isGroup ? [customMasterKnow(masterText)] : [customSpeakerIdentity(isMaster, masterText), customMasterKnow(masterText)];
     if (isMaster && !isGroup) {
       identity.push(NEW_MASTER_BOUNDARY);
     } else if (!isMaster) {
@@ -611,7 +611,7 @@ function buildBlocks({ config, msg = {}, profile, notes = [], noteReminders = []
   // 「谁是主人」跟发言者走：私聊已经固定进 system，群聊 / 自定义人设在这里补
   if (isGroup) {
     if (custom) {
-      dynamic.push(customTone(isMaster, customMasterText(config)));
+      dynamic.push(customSpeakerIdentity(isMaster, customMasterText(config)));
       if (isMaster) {
         dynamic.push(NEW_MASTER_BOUNDARY);
       }
