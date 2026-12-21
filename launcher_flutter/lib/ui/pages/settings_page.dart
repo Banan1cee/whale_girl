@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_controller.dart';
+import '../../app/launcher_settings_service.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/config/launcher_ui_config.dart';
 import '../../data/api/legacy_memory_import.dart';
@@ -70,6 +71,99 @@ class _SettingsPageState extends State<SettingsPage> {
   String _status = '正在读取设置…';
 
   LauncherAppController get c => widget.controller;
+  LauncherSettingsService get settingsService => LauncherSettingsService(c.api);
+
+  final Set<String> _businessScopes = {};
+  bool _restoringBusiness = false;
+  Map<String, TextEditingController> get _chatEditors => {
+        'provider': _provider,
+        'baseUrl': _baseUrl,
+        'model': _model,
+        'apiKey': _apiKey,
+        'temperature': _temperature,
+        'maxTokens': _maxTokens,
+        'frequencyPenalty': _frequencyPenalty,
+        'presencePenalty': _presencePenalty,
+        'requestTimeout': _requestTimeout,
+      };
+  String _scope(String id) => 'launcher/settings/business/$id';
+  Map<String, Object?> _businessSnapshot(String id) {
+    if (id == 'chat') {
+      return {
+        for (final e in _chatEditors.entries) e.key: e.value.text,
+        'thinking': _thinking
+      };
+    }
+    if (id == 'admin') {
+      return {'spell': _adminSpell.text, 'minutes': _adminMinutes.text};
+    }
+    final group = _schema!.group(id)!;
+    return {
+      for (final f in group.fields)
+        f.path: _isTextLike(f) ? _controllerFor(f).text : _fieldValues[f.path]
+    };
+  }
+
+  void _stageBusinessDrafts() {
+    if (_loading || _restoringBusiness) return;
+    for (final id in _businessScopes) {
+      c.themeSettingsDrafts.update(_scope(id), _businessSnapshot(id));
+    }
+  }
+
+  void _openBusinessDrafts() {
+    _restoringBusiness = true;
+    final ids = ['chat', 'admin', for (final g in _schema!.groups) g.id];
+    for (final id in ids) {
+      c.themeSettingsDrafts.open(_scope(id), _businessSnapshot(id));
+      final values = c.themeSettingsDrafts.read(_scope(id));
+      if (id == 'chat') {
+        for (final e in _chatEditors.entries) {
+          e.value.text = values[e.key] as String;
+        }
+        _thinking = values['thinking'] as bool;
+      } else if (id == 'admin') {
+        _adminSpell.text = values['spell'] as String;
+        _adminMinutes.text = values['minutes'] as String;
+      } else {
+        for (final f in _schema!.group(id)!.fields) {
+          if (_isTextLike(f)) {
+            _controllerFor(f).text = values[f.path] as String;
+          } else {
+            _fieldValues[f.path] = values[f.path];
+          }
+        }
+      }
+      _businessScopes.add(id);
+    }
+    _restoringBusiness = false;
+  }
+
+  void _commitBusiness(String id, Map<String, Object?> saved) {
+    final latest = c.themeSettingsDrafts.read(_scope(id));
+    final baseline = Map<String, Object?>.from(saved);
+    final secrets = id == 'chat'
+        ? ['apiKey']
+        : id == 'admin'
+            ? ['spell']
+            : _schema!
+                .group(id)!
+                .fields
+                .where((f) => f.kind == 'secret')
+                .map((f) => f.path);
+    for (final key in secrets) {
+      baseline[key] = '';
+      if (latest[key] == saved[key]) latest[key] = '';
+    }
+    c.themeSettingsDrafts.commit(_scope(id), baseline);
+    c.themeSettingsDrafts.update(_scope(id), latest);
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _stageBusinessDrafts();
+  }
 
   @override
   void initState() {
@@ -77,6 +171,9 @@ class _SettingsPageState extends State<SettingsPage> {
     c.themeSettingsDrafts.open(
         _appearanceDraftScope, Map<String, Object?>.from(c.config.toJson()));
     _restoreAppearanceDraft();
+    for (final editor in [..._chatEditors.values, _adminSpell, _adminMinutes]) {
+      editor.addListener(_stageBusinessDrafts);
+    }
     _load();
   }
 
@@ -102,6 +199,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    _stageBusinessDrafts();
     _provider.dispose();
     _baseUrl.dispose();
     _model.dispose();
@@ -202,6 +300,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _adminConfigured = secrets is Map && secrets['admin.spell'] == true;
       _restoreAppearanceDraft();
       _loadFieldValues();
+      _openBusinessDrafts();
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -305,7 +404,7 @@ class _SettingsPageState extends State<SettingsPage> {
   TextEditingController _controllerFor(SettingsFieldSpec field) {
     return _fieldControllers.putIfAbsent(
       field.path,
-      () => TextEditingController(),
+      () => TextEditingController()..addListener(_stageBusinessDrafts),
     );
   }
 
@@ -329,6 +428,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _saveGroup(SettingsGroupSpec group) async {
+    _stageBusinessDrafts();
+    final savedDraft = _businessSnapshot(group.id);
     if (mounted) setState(() => _busy = true);
     final settingsBody = <String, dynamic>{};
     final patch = <String, dynamic>{};
@@ -375,12 +476,13 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     try {
       await _enqueueSave(() async {
-        if (settingsBody.isNotEmpty) await c.api.saveSettings(settingsBody);
-        if (patch.isNotEmpty) await c.api.patchConfig(patch);
+        await settingsService.saveGroup(
+            settings: settingsBody, configPatch: patch);
       });
       if (!mounted) return;
       setState(() {
         _status = '${group.title}设置已保存。';
+        _commitBusiness(group.id, savedDraft);
         for (final field in group.fields.where((f) => f.kind == 'secret')) {
           final sent = field.interfaceKind == 'settings'
               ? settingsBody[field.requestPath]
@@ -434,6 +536,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _saveChat() async {
+    _stageBusinessDrafts();
+    final savedDraft = _businessSnapshot('chat');
     final chat = _schema?.group('api.chat');
     final limits = {
       if (chat != null)
@@ -489,13 +593,13 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     try {
       await _enqueueSave(() async {
-        await c.api.saveSettings(body);
-        if (patch.isNotEmpty) await c.api.patchConfig(patch);
+        await settingsService.saveGroup(settings: body, configPatch: patch);
       });
       if (!mounted) return;
       setState(() {
         _busy = false;
         _status = 'API 接入设置已保存。';
+        _commitBusiness('chat', savedDraft);
         if (_apiKey.text.trim() == key) _apiKey.clear();
       });
     } catch (error) {
@@ -549,10 +653,12 @@ class _SettingsPageState extends State<SettingsPage> {
         });
       }
       final result = switch (tab) {
-        0 => await c.api.testSettings(),
-        1 => await c.api.testVision({}),
-        2 => await c.api.testService('voice', {'provider': 'voice', ...body}),
-        _ => await c.api.testService('deepseek', {'provider': 'deepseek'}),
+        0 => await settingsService.testChat(),
+        1 => await settingsService.testVision({}),
+        2 => await settingsService
+            .testService('voice', {'provider': 'voice', ...body}),
+        _ => await settingsService
+            .testService('deepseek', {'provider': 'deepseek'}),
       };
       if (mounted) {
         setState(() => _status =
@@ -592,12 +698,32 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<Map<String, dynamic>> _enqueueReset(List<String> paths) async {
     late Map<String, dynamic> result;
     await _enqueueSave(() async {
-      result = await c.api.resetConfig(paths);
+      result = await settingsService.reset(paths);
+      bool affected(String id) {
+        if (paths.isEmpty) return true;
+        final fields = id == 'chat'
+            ? ['provider', 'baseUrl', 'model', 'thinking', 'deepseek']
+            : id == 'admin'
+                ? ['admin']
+                : _schema!.group(id)!.fields.map((f) => f.path);
+        return fields.any((field) => paths.any((path) =>
+            field == path ||
+            field.startsWith('$path.') ||
+            path.startsWith('$field.')));
+      }
+
+      final resetScopes = _businessScopes.where(affected).toList();
+      for (final id in resetScopes) {
+        c.themeSettingsDrafts.close(_scope(id));
+        _businessScopes.remove(id);
+      }
     });
     return result;
   }
 
   Future<void> _saveAdmin() async {
+    _stageBusinessDrafts();
+    final savedDraft = _businessSnapshot('admin');
     final spell = _adminSpell.text.trim();
     final minutes = _number(_adminMinutes)?.toInt();
     if (minutes == null || minutes < 1 || minutes > 1440) {
@@ -616,6 +742,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!mounted) return;
     setState(() {
       _status = '管理员魔咒已保存。';
+      _commitBusiness('admin', savedDraft);
       if (_adminSpell.text.trim() == spell) _adminSpell.clear();
       if (spell.isNotEmpty) _adminConfigured = true;
     });
@@ -625,7 +752,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await c.api.clearSecrets(const <String>['admin.spell']);
+      await settingsService.clearAdminSecret();
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -1205,7 +1332,7 @@ class _SettingsPageState extends State<SettingsPage> {
               setState(() => _busy = true);
               try {
                 await _enqueueSave(() async {
-                  await c.api.patchConfig({
+                  await settingsService.saveGroup(configPatch: {
                     'group.requireAt': true,
                     'group.freeChat': value == '允许偶尔插话'
                   });
@@ -1245,7 +1372,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     const SizedBox(height: 10),
                   ],
                 if (group.id == 'advanced.runtime') _legacyMemoryBlock(),
-                if (group.id == 'advanced.runtime') KnowledgePanel(api: c.api),
+                if (group.id == 'advanced.runtime')
+                  KnowledgePanel(api: c.api, drafts: c.themeSettingsDrafts),
                 if (group.fields.isEmpty)
                   Container(
                     padding: const EdgeInsets.all(12),

@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_controller.dart';
@@ -24,6 +26,14 @@ class _ThemeSettingsEditorState extends State<ThemeSettingsEditor> {
   bool _saving = false;
   String? _error;
 
+  String get _draftScope {
+    final digest = sha256
+        .convert(utf8.encode(jsonEncode(_definitions)))
+        .toString()
+        .substring(0, 16);
+    return 'launcher/theme-settings/${widget.theme.id}/$digest';
+  }
+
   List<Map<String, dynamic>> get _definitions {
     final raw = widget.theme.metadata['settings'];
     return raw is List
@@ -45,14 +55,24 @@ class _ThemeSettingsEditorState extends State<ThemeSettingsEditor> {
       );
       final values = await model.load();
       if (mounted) {
+        final persisted = Map<String, Object?>.from(values);
+        widget.controller.themeSettingsDrafts.open(_draftScope, persisted);
+        final draft = widget.controller.themeSettingsDrafts.read(_draftScope);
         setState(() {
-          _values = Map<String, Object?>.from(values);
+          _values = draft;
         });
       }
     } catch (error) {
       if (mounted) setState(() => _error = '读取主题设置失败：$error');
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _setValue(String key, Object? value) {
+    setState(() => _values[key] = value);
+    if (!_loading) {
+      widget.controller.themeSettingsDrafts.update(_draftScope, {key: value});
     }
   }
 
@@ -67,7 +87,11 @@ class _ThemeSettingsEditorState extends State<ThemeSettingsEditor> {
         storage: widget.controller.storageForTheme(widget.theme.id),
       );
       final previous = await model.load();
-      final changed = await model.save(_values);
+      final submitted = Map<String, Object?>.from(_values);
+      final changed = await model.save(submitted);
+      final latest = widget.controller.themeSettingsDrafts.read(_draftScope);
+      widget.controller.themeSettingsDrafts.commit(_draftScope, submitted);
+      widget.controller.themeSettingsDrafts.update(_draftScope, latest);
       if (changed) {
         final changedKeys = <String>[
           for (final setting in _definitions)
@@ -111,8 +135,8 @@ class _ThemeSettingsEditorState extends State<ThemeSettingsEditor> {
                     title: Text(setting['label'] as String),
                     value: _values[setting['key']] as bool? ??
                         setting['default'] as bool,
-                    onChanged: (value) => setState(
-                        () => _values[setting['key'] as String] = value),
+                    onChanged: (value) =>
+                        _setValue(setting['key'] as String, value),
                   )
                 else
                   Padding(
@@ -128,8 +152,8 @@ class _ThemeSettingsEditorState extends State<ThemeSettingsEditor> {
                           value: (_values[setting['key']] as num? ??
                                   setting['default'] as num)
                               .toDouble(),
-                          onChanged: (value) => setState(
-                              () => _values[setting['key'] as String] = value),
+                          onChanged: (value) =>
+                              _setValue(setting['key'] as String, value),
                         ),
                       ],
                     ),

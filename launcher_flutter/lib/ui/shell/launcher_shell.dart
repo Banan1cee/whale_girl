@@ -107,7 +107,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
           context: context,
           builder: (context) => AlertDialog(
             title: const Text('主题请求切换人设'),
-            content: const Text('确认后将切换当前使用的人设。可在原生人设页面查看和编辑预设。'),
+            content: Text('请求应用的预设：$id\n\n确认后将切换当前使用的人设。可在原生人设页面查看和编辑预设。'),
             actions: [
               TextButton(
                   onPressed: () => Navigator.pop(context, false),
@@ -196,6 +196,37 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   Future<bool> _confirmBusinessUpdate(
       String method, Map<String, Object?> patch) async {
     if (!await AutoSaveForm.flushAll() || !mounted) return false;
+    const labels = {
+      'enabled': '启用',
+      'privateChats': '私聊语音',
+      'groups': '群聊语音',
+      'probability': '概率（百分比）',
+      'timeout': '超时（秒）',
+      'speed': '语速',
+      'provider': '服务商',
+      'model': '模型',
+      'voice': '音色',
+      'featureEnabled': '朋友圈总开关',
+      'withImage': '配图',
+      'interval': '间隔（小时）',
+      'maxPerDay': '每日上限',
+      'quietAfterMinutes': '安静间隔（分钟）',
+      'name': '名称',
+      'job': '职业',
+      'personality': '性格',
+      'appearance': '外貌',
+      'background': '经历',
+      'customPrompt': '自定义提示',
+      'age': '年龄',
+      'privateMaxChars': '私聊字数上限',
+      'groupMaxChars': '群聊字数上限',
+      'maxBubbles': '分段上限',
+      'historyTurns': '私聊历史条数',
+      'groupHistoryTurns': '群聊历史条数',
+      'emojiChance': '表情使用比例',
+      'id': '预设标识',
+      'expectedSourcePreset': '当前预设',
+    };
     final name = switch (method) {
       'bridge.restart' => '微信桥接重启',
       'persona.presets.create' => '另存当前人设',
@@ -215,7 +246,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                   content: SingleChildScrollView(
                       child: Text(patch.entries
                           .map((entry) =>
-                              '${entry.key}：${entry.value is bool ? (entry.value == true ? '开启' : '关闭') : entry.value}')
+                              '${labels[entry.key] ?? entry.key}：${entry.value is bool ? (entry.value == true ? '开启' : '关闭') : entry.value}')
                           .join('\n'))),
                   actions: [
                     TextButton(

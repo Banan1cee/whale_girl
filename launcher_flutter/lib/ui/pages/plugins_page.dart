@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:archive/archive.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -9,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
+import '../../app/theme/theme_settings_drafts.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
 import '../../data/plugins/plugin_market_category.dart';
@@ -83,7 +85,7 @@ class _PluginsPageState extends State<PluginsPage> {
   Map<String, dynamic> _settingsValue = {};
   final _listScroll = ScrollController();
   final _detailScroll = ScrollController();
-  final _settingsKey = GlobalKey<_PluginSettingsDialogState>();
+  final _settingsKey = GlobalKey<PluginSettingsEditorState>();
   PersonaCatalogEntry? _detailPersona;
   _StickerPackManifest? _detailStickerPack;
   _StickerPackPreview? _stickerPreview;
@@ -1919,13 +1921,17 @@ class _PluginsPageState extends State<PluginsPage> {
       if (_settingsItem != null)
         Positioned.fill(
             child: _secondary(
-                _PluginSettingsDialog(
+                PluginSettingsEditor(
                     key: _settingsKey,
                     item: _settingsItem!,
                     current: _settingsValue,
+                    drafts: c.themeSettingsDrafts,
                     save: (settings) =>
                         market.saveSettings(_settingsItem!.id, settings),
-                    onClose: () => setState(() => _settingsItem = null),
+                    onClose: () {
+                      _settingsKey.currentState?.discardDraft();
+                      setState(() => _settingsItem = null);
+                    },
                     onSaved: () => setState(() {
                           _status = '设置已保存';
                           _settingsItem = null;
@@ -2719,31 +2725,55 @@ extension<T> on Iterable<T> {
   }
 }
 
-class _PluginSettingsDialog extends StatefulWidget {
-  const _PluginSettingsDialog(
+class PluginSettingsEditor extends StatefulWidget {
+  const PluginSettingsEditor(
       {super.key,
       required this.item,
       required this.current,
+      required this.drafts,
       required this.save,
       required this.onClose,
       required this.onSaved});
   final InstalledPlugin item;
   final Map<String, dynamic> current;
+  final ThemeSettingsDrafts drafts;
   final Future<void> Function(Map<String, dynamic>) save;
   final VoidCallback onClose, onSaved;
   @override
-  State<_PluginSettingsDialog> createState() => _PluginSettingsDialogState();
+  State<PluginSettingsEditor> createState() => PluginSettingsEditorState();
 }
 
-class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
+class PluginSettingsEditorState extends State<PluginSettingsEditor> {
   bool _raw = false;
+  void discardDraft() => widget.drafts.close(_draftScope);
+  late final String _draftScope = _scope();
+
+  String _scope() {
+    final schema = widget.item.manifest.settingsSchema;
+    final digest = sha256
+        .convert(utf8.encode(jsonEncode(schema ?? const <String, dynamic>{})))
+        .toString()
+        .substring(0, 16);
+    return 'launcher/plugin-settings/${widget.item.id}/$digest';
+  }
+
   @override
   void initState() {
     super.initState();
+    final initialRaw =
+        const JsonEncoder.withIndent('  ').convert(widget.current);
+    widget.drafts.open(_draftScope, <String, Object?>{'raw': initialRaw});
+    final draft = widget.drafts.read(_draftScope);
+    _editor.text = '${draft['raw'] ?? initialRaw}';
+    _editor.addListener(_stageRawDraft);
     final schema = widget.item.manifest.settingsSchema;
     if (schema != null) {
       try {
-        validatePluginSettings(schema, widget.current);
+        final value = jsonDecode(_editor.text);
+        if (value is! Map<String, dynamic>) {
+          throw const FormatException('设置必须是 JSON 对象');
+        }
+        validatePluginSettings(schema, value);
       } on FormatException catch (error) {
         _raw = true;
         _error = '当前设置不符合插件声明，已保留原始 JSON：${error.message}';
@@ -2753,10 +2783,15 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
 
   late final _editor = TextEditingController(
       text: const JsonEncoder.withIndent('  ').convert(widget.current));
+  void _stageRawDraft() {
+    widget.drafts.replace(_draftScope, <String, Object?>{'raw': _editor.text});
+  }
+
   bool _busy = false;
   String? _error;
   @override
   void dispose() {
+    _editor.removeListener(_stageRawDraft);
     _editor.dispose();
     super.dispose();
   }
@@ -2774,7 +2809,12 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
       }
       final schema = widget.item.manifest.settingsSchema;
       if (schema != null) validatePluginSettings(schema, value);
-      await widget.save(value);
+      final submitted = Map<String, dynamic>.from(value);
+      final submittedRaw = _editor.text;
+      await widget.save(submitted);
+      final latest = widget.drafts.read(_draftScope);
+      widget.drafts.commit(_draftScope, <String, Object?>{'raw': submittedRaw});
+      widget.drafts.update(_draftScope, latest);
       if (mounted) widget.onSaved();
     } catch (error) {
       if (mounted) setState(() => _error = '保存失败：$error');
@@ -2832,8 +2872,10 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
                   schema: widget.item.manifest.settingsSchema!,
                   value: jsonDecode(_editor.text) as Map<String, dynamic>,
                   enabled: !_busy,
-                  onChanged: (value) => _editor.text =
-                      const JsonEncoder.withIndent('  ').convert(value))
+                  onChanged: (value) {
+                    _editor.text =
+                        const JsonEncoder.withIndent('  ').convert(value);
+                  })
             else
               SizedBox(
                   height: 240,

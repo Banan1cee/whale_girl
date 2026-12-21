@@ -40,6 +40,16 @@ class ThemeSettingsDrafts {
     draft.values = next;
   }
 
+  /// Replaces the complete draft snapshot while retaining the opened schema.
+  /// Optional fields may be removed by the editor; unknown fields are rejected.
+  void replace(String scope, Map<String, Object?> values) {
+    final draft = _require(scope);
+    if (values.keys.any((key) => !draft.baseline.containsKey(key))) {
+      throw const FormatException('Unknown setting in draft snapshot');
+    }
+    draft.values = _copyMap(values);
+  }
+
   /// Marks the successfully persisted values as the new baseline.
   ///
   /// Pass the actual saved snapshot when the host normalizes values during

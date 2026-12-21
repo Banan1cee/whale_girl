@@ -100,6 +100,7 @@ void main() {
       }));
       await tester.pumpAndSettle();
       expect(find.text('主题请求修改提醒规则'), findsOneWidget);
+      expect(find.textContaining('启用：开启'), findsOneWidget);
       expect(writes, isEmpty);
       await tester.tap(find.text('取消').last);
       await tester.pumpAndSettle();
@@ -114,6 +115,7 @@ void main() {
       }));
       await tester.pumpAndSettle();
       expect(find.text('主题请求修改提醒规则'), findsOneWidget);
+      expect(find.textContaining('启用：开启'), findsOneWidget);
       expect(writes, isEmpty);
       await tester.tap(find.text('确认').last);
       await tester.pumpAndSettle();
