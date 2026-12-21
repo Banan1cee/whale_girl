@@ -49,7 +49,7 @@ test('theme package policy describes the single Schema 1 layout contract', () =>
   assert.ok(policy.optionalFields.includes('preview'));
   assert.ok(policy.permissions.includes('reminders.read'));
   assert.ok(policy.permissions.includes('reminders.write'));
-  for (const permission of ['stickers.read', 'stickers.write', 'diagnostics.read', 'plugins.read']) {
+  for (const permission of ['stickers.read', 'stickers.write', 'diagnostics.read', 'plugins.read', 'voice.read', 'voice.write', 'moments.read', 'moments.write', 'moments.content.read', 'persona.content.read', 'persona.content.write', 'persona.presets.read', 'persona.presets.write', 'bridge.read', 'bridge.control', 'reminders.settings.read', 'reminders.settings.write']) {
     assert.ok(policy.permissions.includes(permission), permission);
   }
   assert.equal(registry.themes.minAppVersion, '4.5.0');
