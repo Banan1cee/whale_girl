@@ -821,7 +821,14 @@ class _ContactsDialogState extends State<_ContactsDialog> {
               .endsWith('@chatroom');
     }
 
-    final items = widget.contacts.where((item) {
+    final available = [
+      ...widget.contacts,
+      // 缓存缺失的已选账号也要能看见和取消，不能只在隐藏集合中保留。
+      for (final id in widget.selected)
+        if (!widget.contacts.any((item) => '${item['wxid'] ?? item['id'] ?? ''}' == id))
+          <String, dynamic>{'wxid': id, 'name': id},
+    ];
+    final items = available.where((item) {
       final group = isGroup(item);
       if (_filter == '群聊' && !group) return false;
       if (_filter == '联系人' && group) return false;
