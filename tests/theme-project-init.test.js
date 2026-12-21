@@ -11,6 +11,7 @@ try {
     const project = path.join(temp, `standalone-${variant}`);
     initialize(project, variant);
     assert.equal(validate(project).theme.id, `standalone-${variant}`);
+    assert.match(fs.readFileSync(path.join(project, '.whale-dev/whale.d.ts'), 'utf8'), /interface WhaleThemeSDK/);
     const cli = path.join(project, '.whale-dev/theme-dev.js');
     execFileSync(process.execPath, [cli, 'validate', project]);
     const output = path.join(temp, `${variant}.zip`);

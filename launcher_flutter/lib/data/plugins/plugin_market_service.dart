@@ -1053,7 +1053,10 @@ class PluginMarketService {
           );
         }
         final expectedFiles = <String>{'plugin.json', manifest.entry};
-        if (manifest.isExecutableTheme) {
+        final hasExecutableSurface = theme.runtime.isNotEmpty ||
+            theme.backgroundImage.isNotEmpty ||
+            theme.backgroundHtml.isNotEmpty;
+        if (manifest.isExecutableTheme && hasExecutableSurface) {
           final executable = LauncherExecutableTheme.parse(
             package: theme,
             installDirectory: '',
@@ -1508,20 +1511,25 @@ class PluginMarketService {
         }
         if (!assetsValid) continue;
         if (bundle.manifest.isExecutableTheme) {
-          final theme = LauncherThemePackage.parse(
+          final installedTheme = LauncherThemePackage.parse(
             bundle.entryBytes,
             allowExecutable: true,
           );
-          LauncherExecutableTheme.parse(
-            package: theme,
-            installDirectory: installDir,
-            archiveFiles: <String>{
-              'plugin.json',
-              bundle.manifest.entry,
-              ...bundle.files.keys,
-            },
-            checkFiles: true,
-          );
+          final hasExecutableSurface = installedTheme.runtime.isNotEmpty ||
+              installedTheme.backgroundImage.isNotEmpty ||
+              installedTheme.backgroundHtml.isNotEmpty;
+          if (hasExecutableSurface) {
+            LauncherExecutableTheme.parse(
+              package: installedTheme,
+              installDirectory: installDir,
+              archiveFiles: <String>{
+                'plugin.json',
+                bundle.manifest.entry,
+                ...bundle.files.keys,
+              },
+              checkFiles: true,
+            );
+          }
         }
         result.add(
           InstalledPlugin(

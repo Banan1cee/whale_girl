@@ -126,6 +126,7 @@ function initialize(directory, variant = 'full') {
   fs.mkdirSync(tools);
   fs.copyFileSync(__filename, path.join(tools, 'theme-dev.js'), fs.constants.COPYFILE_EXCL);
   fs.copyFileSync(path.join(__dirname, '../launcher_flutter/examples/theme-dev/mock-sdk.js'), path.join(tools, 'mock-sdk.js'), fs.constants.COPYFILE_EXCL);
+  fs.copyFileSync(path.join(__dirname, '../launcher_flutter/docs/whale.d.ts'), path.join(tools, 'whale.d.ts'), fs.constants.COPYFILE_EXCL);
   return destination;
 }
 
