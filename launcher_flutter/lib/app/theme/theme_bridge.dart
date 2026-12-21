@@ -2,6 +2,8 @@ import '../launcher_controller.dart';
 import 'theme_appearance_settings.dart';
 import '../../data/theme/launcher_theme_package.dart';
 import '../../data/theme/theme_persona_service.dart';
+import '../../data/theme/theme_sticker_service.dart';
+import '../../data/theme/theme_business_summary_service.dart';
 import '../../data/api/launcher_api.dart';
 
 /// Theme requests expose a fixed projection, never the host configuration.
@@ -15,6 +17,7 @@ class ThemeBridge {
       this.windowOperation,
       this.confirmPersonaSelect,
       this.confirmReminderOperation,
+      this.confirmStickerRescan,
       this.runtimeOperation,
       this.initializationPackage,
       this.initializationOnly = false});
@@ -31,6 +34,7 @@ class ThemeBridge {
   final Future<bool> Function(String id)? confirmPersonaSelect;
   final Future<bool> Function(String method, Map<String, Object?> params)?
       confirmReminderOperation;
+  final Future<bool> Function()? confirmStickerRescan;
   final LauncherThemePackage? initializationPackage;
   final bool initializationOnly;
   bool _disposed = false;
@@ -67,9 +71,103 @@ class ThemeBridge {
         }.contains(method)) {
       return failure('METHOD_NOT_ALLOWED');
     }
+    if (method.startsWith('stickers.')) {
+      final service = ThemeStickerService(
+          api: controller.api,
+          hasPermission: _declared,
+          isActive: () => _isCurrent);
+      if (method == 'stickers.getStatus' || method == 'stickers.list') {
+        if (!_declared('stickers.read')) return failure('PERMISSION_DENIED');
+        if (method == 'stickers.getStatus' && params.isNotEmpty) {
+          return failure('INVALID_PARAMS');
+        }
+        if (method == 'stickers.list' &&
+            (params.keys.any((key) => !{'limit', 'category'}.contains(key)) ||
+                (params.containsKey('category') &&
+                    params['category'] is! String) ||
+                (params.containsKey('limit') &&
+                    (params['limit'] is! num ||
+                        !(params['limit'] as num).isFinite ||
+                        (params['limit'] as num) % 1 != 0 ||
+                        (params['limit'] as num) < 1 ||
+                        (params['limit'] as num) > 100)))) {
+          return failure('INVALID_PARAMS');
+        }
+        try {
+          return {
+            'ok': true,
+            'result': method == 'stickers.getStatus'
+                ? await service.getStatus()
+                : await service.list(
+                    limit: (params['limit'] as num?)?.toInt() ?? 100,
+                    category: params['category'] as String?)
+          };
+        } on LauncherApiException catch (error) {
+          return failure(error.code ?? 'STICKERS_OPERATION_FAILED');
+        } catch (_) {
+          return failure('STICKERS_OPERATION_FAILED');
+        }
+      }
+      if (method != 'stickers.rescan') return failure('METHOD_NOT_ALLOWED');
+      if (!_declared('stickers.write') || confirmStickerRescan == null) {
+        return failure('PERMISSION_DENIED');
+      }
+      if (params.isNotEmpty) return failure('INVALID_PARAMS');
+      if (!controller.acquireThemeRuntimeOperation()) return failure('BUSY');
+      final started = DateTime.now();
+      try {
+        if (!await confirmStickerRescan!()) return failure('PERMISSION_DENIED');
+        if (!_isCurrent) return failure('THEME_INACTIVE');
+        if (DateTime.now().difference(started) >= const Duration(seconds: 60)) {
+          return failure('THEME_TIMEOUT');
+        }
+        await service.rescan();
+        return {'ok': true, 'result': null};
+      } on LauncherApiException catch (error) {
+        return failure(error.code ?? 'STICKERS_OPERATION_FAILED');
+      } catch (_) {
+        return failure('STICKERS_OPERATION_FAILED');
+      } finally {
+        controller.releaseThemeRuntimeOperation();
+      }
+    }
+    if (method == 'diagnostics.summary' || method == 'plugins.list') {
+      final service = ThemeBusinessSummaryService(
+          readSnapshot: () => controller.snapshot,
+          loadInstalled: controller.pluginMarket.listInstalled,
+          hasPermission: _declared,
+          isActive: () => _isCurrent);
+      if (method == 'diagnostics.summary' && params.isNotEmpty) {
+        return failure('INVALID_PARAMS');
+      }
+      if (method == 'plugins.list' &&
+          (params.keys.any((key) => key != 'limit') ||
+              (params.containsKey('limit') &&
+                  (params['limit'] is! num ||
+                      !(params['limit'] as num).isFinite ||
+                      (params['limit'] as num) % 1 != 0 ||
+                      (params['limit'] as num) < 1 ||
+                      (params['limit'] as num) > 100)))) {
+        return failure('INVALID_PARAMS');
+      }
+      try {
+        return {
+          'ok': true,
+          'result': method == 'diagnostics.summary'
+              ? await service.diagnosticsSummary()
+              : await service.listPlugins(
+                  limit: (params['limit'] as num?)?.toInt() ?? 100)
+        };
+      } on LauncherApiException catch (error) {
+        return failure(error.code ?? 'BUSINESS_READ_FAILED');
+      } catch (_) {
+        return failure('BUSINESS_READ_FAILED');
+      }
+    }
     if (method == 'persona.list' || method == 'persona.select') {
       final service = ThemePersonaService(
           api: controller.api,
+          runSelection: controller.personaOperations.select,
           hasPermission: _declared,
           isActive: () => _isCurrent);
       if (method == 'persona.list') {
@@ -104,7 +202,8 @@ class ThemeBridge {
         if (DateTime.now().difference(started) >= const Duration(seconds: 60)) {
           return failure('THEME_TIMEOUT');
         }
-        await service.select(id);
+        await service.select(id,
+            deadline: started.add(const Duration(seconds: 60)));
         return {'ok': true, 'result': null};
       } on LauncherApiException catch (error) {
         return failure(error.code ?? 'PERSONA_OPERATION_FAILED');
@@ -453,6 +552,11 @@ class ThemeBridge {
           'personaRead': _declared('persona.read'),
           'personaWrite':
               _declared('persona.write') && confirmPersonaSelect != null,
+          'stickersRead': _declared('stickers.read'),
+          'stickersWrite':
+              _declared('stickers.write') && confirmStickerRescan != null,
+          'diagnosticsRead': _declared('diagnostics.read'),
+          'pluginsRead': _declared('plugins.read'),
           'remindersRead': _declared('reminders.read'),
           'remindersWrite':
               _declared('reminders.write') && confirmReminderOperation != null,

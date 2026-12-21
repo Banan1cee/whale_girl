@@ -22,7 +22,11 @@
     "persona.write",
     "window",
     "reminders.read",
-    "reminders.write"
+    "reminders.write",
+    "stickers.read",
+    "stickers.write",
+    "diagnostics.read",
+    "plugins.read"
   ],
   "settings": [
     {

@@ -25,6 +25,19 @@ interface WhaleStorageChange {
   key?: string;
   keys?: ReadonlyArray<string>;
 }
+interface WhaleStickerStatus {
+  enabled: boolean;
+  total: number;
+  categories: ReadonlyArray<Readonly<{id: string; label: string; count: number}>>;
+}
+interface WhaleSticker { id: string; category: string; label: string; tags: ReadonlyArray<string>; }
+interface WhaleDiagnosticsSummary {
+  running: boolean; ready: boolean; bridgeConnected: boolean; wechatConnected: boolean;
+  uptimeSeconds: number; hasError: boolean;
+  counters: Readonly<{received: number; replied: number; sent: number; failed: number}>;
+  bridge: Readonly<{uiaReady: boolean; listenerReady: boolean; lastSeenSeconds: number}>;
+}
+interface WhaleInstalledPlugin { id: string; name: string; version: string; kind: 'theme' | 'plugin'; enabled: boolean; }
 interface WhaleReminder {
   id: string;
   chatId?: string;
@@ -50,7 +63,8 @@ interface WhaleThemeSDK {
       runtimeControl: boolean; storage: boolean; window: boolean;
       settingsRead: boolean; settingsWrite: boolean;
       personaRead: boolean; personaWrite: boolean;
-      remindersRead: boolean; remindersWrite: boolean}>;
+      remindersRead: boolean; remindersWrite: boolean;
+      stickersRead: boolean; stickersWrite: boolean; diagnosticsRead: boolean; pluginsRead: boolean}>;
   };
   readonly navigation: { getCurrent(): Promise<Readonly<WhaleNavigationState>>;
     navigate(page: WhalePage): Promise<null>;
@@ -64,6 +78,11 @@ interface WhaleThemeSDK {
         id: string; dueAt: number; status: string}>>;
     cancel(id: string): Promise<null>;
   };
+  readonly stickers: { getStatus(): Promise<Readonly<WhaleStickerStatus>>;
+    list(options?: {limit?: number; category?: string}): Promise<ReadonlyArray<Readonly<WhaleSticker>>>;
+    rescan(): Promise<null> };
+  readonly diagnostics: {summary(): Promise<Readonly<WhaleDiagnosticsSummary>>};
+  readonly plugins: {list(options?: {limit?: number}): Promise<ReadonlyArray<Readonly<WhaleInstalledPlugin>>>};
   readonly window: { minimize(): Promise<null>; maximize(): Promise<null>; restore(): Promise<null> };
   readonly settings: { get(): Promise<Record<string, unknown>>;
     update(patch: {theme?: 'dark' | 'light'; monet?: boolean; textHalo?: boolean;

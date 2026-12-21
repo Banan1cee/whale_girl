@@ -19,8 +19,8 @@ async function main() {
       }});
   }
   const eventListeners = new Map();
-  const pages = ['stickers', 'voice', 'moments', 'diagnostics', 'settings', 'plugins', 'themes'];
-  const themePages = ['status', 'persona', 'reminders', 'bridge', 'settings'];
+  const pages = ['voice', 'moments', 'settings', 'plugins', 'themes'];
+  const themePages = ['status', 'persona', 'reminders', 'bridge', 'settings', 'stickers', 'diagnostics', 'plugins'];
   const themeNavigations = [];
   const themeButtons = themePages.map(page => ({dataset: {themePage: page}, attributes: {}, setAttribute(key, value) {this.attributes[key] = value;}, removeAttribute(key) {delete this.attributes[key];}, addEventListener(event, callback) {this[event] = callback;}}));
   const panels = ['status', 'status bridge', 'status persona', 'status settings', 'status reminders'].map(themeSection => ({dataset: {themeSection}}));

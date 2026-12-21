@@ -139,6 +139,16 @@ async function main() {
   assert.deepEqual(calls[12].params, {limit: 20});
   assert.deepEqual(calls[13].params, {chatId: 'peer', text: '开会', dueAt: 123456, chatType: 'group'});
   assert.deepEqual(calls[14].params, {id: 'reminder-1'});
+  const businessStart = calls.length;
+  await window.whale.stickers.getStatus();
+  await window.whale.stickers.list({category: 'happy', limit: 10});
+  await window.whale.stickers.rescan();
+  await window.whale.diagnostics.summary();
+  await window.whale.plugins.list({limit: 5});
+  assert.deepEqual(calls.slice(businessStart).map(item => item.method),
+    ['stickers.getStatus', 'stickers.list', 'stickers.rescan', 'diagnostics.summary', 'plugins.list']);
+  assert.deepEqual(calls[businessStart + 1].params, {category: 'happy', limit: 10});
+  assert.deepEqual(calls[businessStart + 4].params, {limit: 5});
   await Promise.all([
     window.whale.storage.get('density'),
     window.whale.settings.get(),

@@ -96,6 +96,35 @@ if (capabilities.remindersWrite) {
 
 提醒列表包含本地会话标识和提醒正文，不应记录到日志或发送到启动器之外。
 
+## 表情包、诊断与已安装插件
+
+以下接口属于 4.9.0 开发快照，仍需真实客户端验收。候选预加载阶段不开放这些接口，等待 `whale.theme.ready()` 完成后再读取。能力查询提供 `stickersRead`、`stickersWrite`、`diagnosticsRead`、`pluginsRead`。
+
+| 接口 | 权限 | 返回及约束 |
+|---|---|---|
+| `stickers.getStatus()` | `stickers.read` | `{enabled,total,categories:[{id,label,count}]}`，计数由有效逻辑条目计算 |
+| `stickers.list({limit?,category?})` | `stickers.read` | `[{id,category,label,tags}]`；limit 为 1～100，默认 100；category 支持内置、自定义 `x:` 和包分类 `pack:` |
+| `stickers.rescan()` | `stickers.write` | 逐次原生确认后重扫现有目录，成功返回 null；等待上限 60 秒，不发送图片 |
+| `diagnostics.summary()` | `diagnostics.read` | 运行/就绪/桥接/微信布尔状态、运行时长、hasError、四项计数和有限桥接状态 |
+| `plugins.list({limit?})` | `plugins.read` | 只返回 `{id,name,version,kind,enabled}`，按 ID 排序，limit 为 1～100，默认 100 |
+
+表情标签只来自 emotion、intent、tone、keywords，去重最多 32 项，不返回本地绝对路径、图片或标注正文、任意元数据。逻辑 ID 可能包含相对条目名，不能把它当作可直接访问的文件路径。分类和列表失败返回 `STICKERS_OPERATION_FAILED`；诊断与插件读取分别返回 `DIAGNOSTICS_OPERATION_FAILED`、`PLUGINS_OPERATION_FAILED`。
+
+诊断摘要的 `counters` 只有 received、replied、sent、failed；`bridge` 只有 uiaReady、listenerReady、lastSeenSeconds（未知时为 -1）。不返回错误正文、账号、窗口标题、PID、端口、日志、模型或凭据。插件列表也不返回完整 manifest、权限配置和安装目录；`kind: "theme"` 的 enabled 字段不代表当前主题选择，主题启用状态仍由宿主主题管理页管理。
+
+```js
+await whale.theme.ready();
+const capabilities = await whale.capabilities.get();
+if (capabilities.stickersRead) {
+  renderStickers(await whale.stickers.list({limit: 20}));
+}
+if (capabilities.stickersWrite) {
+  rescanButton.onclick = () => whale.stickers.rescan();
+}
+```
+
+两套官方示例在激活后读取这些摘要，使用文本节点显示结果。某项读取失败不会丢弃其他业务摘要，拒绝重扫后可重试。完整设置、发送测试、日志维护和插件安装/启停仍可打开原生页面处理。
+
 ## 独立存储
 
 | 接口 | 行为 |

@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'launcher_version.dart';
 import 'theme/theme_startup_guard.dart';
 import 'theme/theme_settings_drafts.dart';
+import 'theme/persona_operations.dart';
 import '../data/theme/theme_storage.dart';
 import '../data/api/launcher_api.dart';
 import '../data/config/launcher_ui_config.dart';
@@ -75,6 +76,7 @@ class LauncherAppController extends ChangeNotifier {
 
   final LauncherPlatform platform;
   final ThemeSettingsDrafts themeSettingsDrafts = ThemeSettingsDrafts();
+  final PersonaOperations personaOperations = PersonaOperations();
   final ThemeStartupGuard? themeStartupGuard;
   final Map<String, ThemeStorage> _themeStorage = {};
   final Map<String, int> _themeStorageRevisions = <String, int>{};

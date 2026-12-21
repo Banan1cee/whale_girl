@@ -11,3 +11,9 @@
 .reminder-panel input, .reminder-panel select { width: 100%; font: inherit; padding: 9px; margin: 6px 0; }
 .reminder-panel li { margin: 12px 0; overflow-wrap: anywhere; }
 .reminder-panel li button { margin-left: 12px; }
+
+.business-tools { margin: 24px 0; }
+.business-tools .section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+.business-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.business-grid article { padding: 16px; border: 1px solid currentColor; border-radius: 10px; overflow-wrap: anywhere; }
+.business-grid li { margin: 8px 0; }

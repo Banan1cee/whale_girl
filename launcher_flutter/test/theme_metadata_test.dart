@@ -18,7 +18,7 @@ void main() {
         'sdk': '^1.0.0',
         'platforms': ['windows', 'linux', 'macos']
       },
-      'permissions': ['runtime.read'],
+      'permissions': ['runtime.read', 'stickers.read', 'stickers.write', 'diagnostics.read', 'plugins.read'],
       'settings': [
         {
           'key': 'blur',

@@ -51,3 +51,9 @@ button:disabled { opacity: .5; cursor: default; }
 .rail-nav button:hover, .rail-nav button:focus-visible { background: #26483a; }
 [hidden] { display: none !important; }
 .rail-nav button[aria-current="page"] { color: #081410; background: #75e0c1; }
+
+.business-tools { margin: 24px 0; }
+.business-tools .section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+.business-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.business-grid article { padding: 16px; border: 1px solid currentColor; border-radius: 10px; overflow-wrap: anywhere; }
+.business-grid li { margin: 8px 0; }

@@ -9,6 +9,16 @@
   const storage = new Map();
   const reminders = [];
   let reminderSequence = 0;
+  const previewStickers = [{id: 'preview-happy', category: 'happy', label: '开心', tags: ['开心', '问候']}];
+  const previewPlugins = [{id: 'preview-theme', name: '预览主题', version: '1.0.0', kind: 'theme', enabled: false}];
+  const invalidBusiness = () => { throw Object.assign(new Error('INVALID_PARAMS'), {code: 'INVALID_PARAMS'}); };
+  const listOptions = (options, allowed) => {
+    if (!options || typeof options !== 'object' || Array.isArray(options) ||
+        Object.keys(options).some(key => !allowed.includes(key))) invalidBusiness();
+    const limit = options.limit === undefined ? 100 : options.limit;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) invalidBusiness();
+    return limit;
+  };
   const invalidReminder = () => { throw Object.assign(new Error('INVALID_PARAMS'),
     {code: 'INVALID_PARAMS'}); };
   let settings = {theme: 'light', monet: false, textHalo: true,
@@ -44,7 +54,8 @@
     capabilities: Object.freeze({get: async () => ({runtimeRead: true, runtimeEvents: true,
       nativeNavigation: true, runtimeControl: true, storage: true,
       themeNavigation: true, navigationEvents: true,
-      window: true, personaRead: true, personaWrite: true,
+      window: true, personaRead: true, personaWrite: true, settingsRead: true, settingsWrite: true,
+      stickersRead: true, stickersWrite: true, diagnosticsRead: true, pluginsRead: true,
       remindersRead: true, remindersWrite: true})}),
     storage: Object.freeze({get: async key => storage.get(key) ?? null,
       set: async (key, value) => { storage.set(key, value);
@@ -92,6 +103,26 @@
         reminders.splice(index, 1);
         return null;
       }}),
+    stickers: Object.freeze({getStatus: async () => ({enabled: true, total: previewStickers.length,
+      categories: [{id: 'happy', label: '开心', count: previewStickers.length}]}),
+      list: async (options = {}) => {
+        const limit = listOptions(options, ['limit', 'category']);
+        if ('category' in options && (typeof options.category !== 'string' || !options.category ||
+            options.category.length > 120 || /[\x00-\x1f\\/]/.test(options.category) ||
+            ['.', '..'].includes(options.category) ||
+            (options.category.includes(':') && !options.category.startsWith('x:') && !options.category.startsWith('pack:')))) invalidBusiness();
+        return previewStickers.filter(item => !options.category || item.category === options.category)
+          .slice(0, limit).map(item => ({...item, tags: [...item.tags]}));
+      }, rescan: async () => { request('stickers.rescan', {}); return null; }}),
+    diagnostics: Object.freeze({summary: async () => ({running: status.running, ready: status.ready,
+      bridgeConnected: status.bridgeConnected, wechatConnected: status.wechatConnected,
+      uptimeSeconds: Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.trunc(status.uptimeSeconds))), hasError: false,
+      counters: {received: 0, replied: 0, sent: 0, failed: 0},
+      bridge: {uiaReady: false, listenerReady: false, lastSeenSeconds: -1}})}),
+    plugins: Object.freeze({list: async (options = {}) => {
+      const limit = listOptions(options, ['limit']);
+      return previewPlugins.slice(0, limit).map(item => ({...item}));
+    }}),
     window: Object.freeze({minimize: async () => { request('window.minimize', {}); return null; },
       maximize: async () => { request('window.maximize', {}); return null; },
       restore: async () => { request('window.restore', {}); return null; }}),

@@ -9,3 +9,5 @@
 主题 SDK 与 schema 的准确接口及限制见 [`../../docs/theme-sdk.md`](../../docs/theme-sdk.md) 和 [`../../docs/theme-packages.md`](../../docs/theme-packages.md)。
 
 提醒面板在主题激活完成后再读取列表，创建与取消需要 reminders.write 和宿主逐次确认。操作失败保留输入，可刷新后重试。提醒内容、会话 ID 按 reminders.read 权限读取，不包含额外聊天记录或凭据。
+
+资源与诊断面板在主题激活后展示表情目录、诊断脱敏计数和已安装插件列表，并经原生确认重扫表情。读取失败按业务独立显示，不阻止其他面板；完整资源管理、日志维护和插件安装仍有原生入口。需要声明 stickers.read/write、diagnostics.read、plugins.read。

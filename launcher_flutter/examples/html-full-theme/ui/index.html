@@ -13,9 +13,9 @@
         <nav class="rail-nav" aria-label="原生业务页面">
           <button data-theme-page="status">概览</button><button data-theme-page="persona">人设</button>
           <button data-theme-page="reminders">提醒</button><button data-theme-page="bridge">桥接</button>
-          <button data-theme-page="settings">外观</button><button data-page="stickers">表情</button><button data-page="voice">语音</button>
-          <button data-page="moments">朋友圈</button><button data-page="diagnostics">诊断</button>
-          <button data-page="settings">全部设置</button><button data-page="plugins">市场</button><button data-page="themes">主题</button>
+          <button data-theme-page="settings">外观</button><button data-theme-page="stickers">表情</button><button data-page="voice">语音</button>
+          <button data-page="moments">朋友圈</button><button data-theme-page="diagnostics">诊断</button>
+          <button data-page="settings">全部设置</button><button data-theme-page="plugins">插件</button><button data-page="plugins">插件市场</button><button data-page="themes">主题</button>
         </nav>
         <span class="rail-label">TIDE / 01</span>
       </aside>
@@ -38,6 +38,15 @@
           <article data-theme-section="status settings"><h2>常用外观</h2><p id="appearance-state">正在读取外观…</p><button id="toggle-appearance" disabled>切换深浅色</button></article>
         </section>
         <p id="notice" role="status" aria-live="polite">正在连接宿主…</p>
+        <section id="business-tools" class="business-tools" data-theme-section="status stickers diagnostics plugins" aria-labelledby="business-heading">
+          <div class="section-heading"><h2 id="business-heading">资源与诊断</h2><button id="refresh-business">刷新摘要</button></div>
+          <div class="business-grid">
+            <article data-theme-section="status stickers"><h3>表情包</h3><p id="sticker-summary">等待主题激活…</p><ul id="sticker-items"></ul><button id="rescan-stickers" disabled>重新扫描表情包</button></article>
+            <article data-theme-section="status diagnostics"><h3>诊断摘要</h3><p id="diagnostic-summary">等待主题激活…</p></article>
+            <article data-theme-section="status plugins"><h3>已安装插件</h3><p id="plugin-summary">等待主题激活…</p><ul id="installed-plugins"></ul></article>
+          </div>
+          <p id="business-notice" role="status" aria-live="polite">重新扫描需要宿主确认。</p>
+        </section>
 <section data-theme-section="status reminders" class="reminder-panel" aria-labelledby="reminder-heading">
   <h2 id="reminder-heading">提醒管理</h2>
   <p>提醒将由鲸鲸发送给指定会话，创建与取消都需要宿主确认。</p>

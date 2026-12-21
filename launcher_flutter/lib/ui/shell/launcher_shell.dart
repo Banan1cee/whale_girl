@@ -193,6 +193,26 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
         false;
   }
 
+  Future<bool> _confirmStickerRescan() async {
+    if (!await AutoSaveForm.flushAll() || !mounted) return false;
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('主题请求重扫表情包'),
+            content: const Text('确认后重新扫描已配置的表情目录并更新索引。'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('取消')),
+              TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('确认')),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
   Future<bool> _confirmReminderOperation(
       String method, Map<String, Object?> params) async {
     final creating = method == 'reminders.create';
@@ -292,6 +312,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
         windowOperation: _themeWindowOperation,
         confirmPersonaSelect: _confirmPersonaSelect,
         confirmReminderOperation: _confirmReminderOperation,
+        confirmStickerRescan: _confirmStickerRescan,
         isActive: () =>
             mounted &&
             !_fullThemeBypassed &&
@@ -457,6 +478,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       windowOperation: _themeWindowOperation,
       confirmPersonaSelect: _confirmPersonaSelect,
       confirmReminderOperation: _confirmReminderOperation,
+      confirmStickerRescan: _confirmStickerRescan,
       isActive: () =>
           mounted && identical(controller.activeExecutableTheme, executable),
       openNative: (target) {

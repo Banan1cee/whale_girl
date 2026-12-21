@@ -5,6 +5,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_controller.dart';
+import '../../app/theme/persona_operations.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
 import '../../ui/widgets/launcher_widgets.dart';
@@ -20,6 +21,14 @@ class PersonaPage extends StatefulWidget {
 }
 
 class _PersonaPageState extends State<PersonaPage> {
+  static const _draftScope = 'launcher/settings/persona';
+  PersonaOperations get _ops => c.personaOperations;
+  bool _draftReady = false;
+  bool _restoringDraft = false;
+  int _draftGeneration = -1;
+  int _loadSequence = 0;
+  bool _applyingPreset = false;
+  final _formKey = GlobalKey<AutoSaveFormState>();
   final _name = TextEditingController();
   final _age = TextEditingController();
   final _job = TextEditingController();
@@ -52,9 +61,57 @@ class _PersonaPageState extends State<PersonaPage> {
 
   LauncherAppController get c => widget.controller;
 
+  Map<String, TextEditingController> get _draftFields => {
+        'name': _name,
+        'age': _age,
+        'job': _job,
+        'personality': _personality,
+        'appearance': _appearance,
+        'background': _experience,
+        'customPrompt': _custom,
+        'ownerName': _owner,
+        'aliases': _aliases,
+        'privateMaxChars': _privateMaxChars,
+        'groupMaxChars': _groupMaxChars,
+        'maxBubbles': _maxBubbles,
+        'historyTurns': _historyTurns,
+        'groupHistoryTurns': _groupHistoryTurns,
+      };
+
+  Map<String, Object?> _draftSnapshot() => {
+        for (final entry in _draftFields.entries) entry.key: entry.value.text,
+        'emojiChance': _emojiChance,
+        'masterAccounts': _masterAccounts
+            .map((entry) => Map<String, String>.from(entry))
+            .toList(),
+      };
+
+  void _stageDraft() {
+    if (!_draftReady ||
+        _restoringDraft ||
+        _draftGeneration != _ops.generation) {
+      return;
+    }
+    c.themeSettingsDrafts.update(_draftScope, _draftSnapshot());
+  }
+
+  void _restoreDraft() {
+    final draft = c.themeSettingsDrafts.read(_draftScope);
+    for (final entry in _draftFields.entries) {
+      entry.value.text = draft[entry.key] as String;
+    }
+    _emojiChance = (draft['emojiChance'] as num).toDouble();
+    _masterAccounts = (draft['masterAccounts'] as List)
+        .map((entry) => Map<String, String>.from(entry as Map))
+        .toList();
+  }
+
   @override
   void initState() {
     super.initState();
+    for (final field in _draftFields.values) {
+      field.addListener(_stageDraft);
+    }
     _load();
   }
 
@@ -81,7 +138,8 @@ class _PersonaPageState extends State<PersonaPage> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool discardDraft = false}) async {
+    final sequence = ++_loadSequence;
     setState(() => _loading = true);
     try {
       final presetsFuture = c.api.personPresets().then<Map<String, dynamic>?>(
@@ -94,8 +152,11 @@ class _PersonaPageState extends State<PersonaPage> {
         c.api.config(),
       ]);
       final personaResult = results[0] as LauncherApiResult;
+      if (!personaResult.ok) {
+        throw LauncherApiException(personaResult.error ?? '读取人设失败');
+      }
       final data = personaResult.data;
-      if (!mounted) return;
+      if (!mounted || sequence != _loadSequence) return;
       final persona = data['persona'] is Map<String, dynamic>
           ? data['persona'] as Map<String, dynamic>
           : data;
@@ -122,6 +183,7 @@ class _PersonaPageState extends State<PersonaPage> {
           ? ownerContacts['entries'] as List
           : const <dynamic>[];
       setState(() {
+        _restoringDraft = true;
         _name.text = str('name');
         _age.text = str('age');
         _job.text = str('job');
@@ -167,6 +229,17 @@ class _PersonaPageState extends State<PersonaPage> {
                 };
               }).toList();
         _sourcePreset = str('sourcePreset');
+        // 已应用的人设变更优先于旧表单，不能把上一份人设草稿写回新预设。
+        if (_ops.sourcePreset != _sourcePreset || discardDraft) {
+          _ops.sourcePreset = _sourcePreset;
+          _ops.generation++;
+          c.themeSettingsDrafts.close(_draftScope);
+        }
+        _draftGeneration = _ops.generation;
+        c.themeSettingsDrafts.open(_draftScope, _draftSnapshot());
+        _restoreDraft();
+        _draftReady = true;
+        _restoringDraft = false;
         _preset = _sourcePreset;
         final source = data['presetSource'];
         _presetSource = source is String ? source : '';
@@ -175,7 +248,7 @@ class _PersonaPageState extends State<PersonaPage> {
       });
       try {
         final presetData = await presetsFuture;
-        if (presetData == null || !mounted) return;
+        if (presetData == null || !mounted || sequence != _loadSequence) return;
         final raw = presetData['presets'];
         if (raw is List) {
           setState(() {
@@ -197,7 +270,7 @@ class _PersonaPageState extends State<PersonaPage> {
         }
       } catch (_) {}
     } on LauncherApiException catch (error) {
-      if (!mounted) return;
+      if (!mounted || sequence != _loadSequence) return;
       setState(() {
         _loading = false;
         _error = error.message;
@@ -206,61 +279,116 @@ class _PersonaPageState extends State<PersonaPage> {
   }
 
   Future<void> _applyPreset() async {
+    if (_loading || _applyingPreset) return;
     final id = _presetIds[_preset];
     if (id == null || id.isEmpty) return;
+    _stageDraft();
+    if (c.themeSettingsDrafts.isDirty(_draftScope) &&
+        !await showAppDialog(context,
+            title: '应用选中预设',
+            body: '应用后将替换当前人设及未保存的编辑。确定继续？',
+            confirm: '替换并应用')) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _applyingPreset = true);
+    // 先让正在写入的旧请求结束，再应用预设；排队中的旧草稿不再写入。
+    _loadSequence++;
     try {
-      final result = await c.api.post('/api/persona/preset', {'id': id});
-      if (!result.ok) throw LauncherApiException(result.error ?? '应用失败');
+      await _ops.select(() async {
+        final result = await c.api.post('/api/persona/preset', {'id': id});
+        if (!result.ok) throw LauncherApiException(result.error ?? '应用失败');
+      });
+      if (!mounted) return;
       await _load();
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (mounted) {
+        _draftGeneration = _ops.generation;
+        setState(() => _error = '$error');
+      }
+    } finally {
+      if (mounted) setState(() => _applyingPreset = false);
     }
   }
 
   Future<void> _save() async {
-    setState(() => _saving = true);
+    if (_applyingPreset ||
+        !_draftReady ||
+        _draftGeneration != _ops.generation) {
+      return;
+    }
+    _stageDraft();
+    final savedDraft = _draftSnapshot();
+    final generation = _draftGeneration;
+    final sourcePreset = _sourcePreset;
+    if (mounted) setState(() => _saving = true);
     try {
-      final result = await c.api.post('/api/persona', {
-        'name': _name.text.trim(),
-        'age': int.tryParse(_age.text.trim()) ?? 23,
-        'job': _job.text.trim(),
-        'personality': _personality.text.trim(),
-        'appearance': _appearance.text.trim(),
-        'background': _experience.text.trim(),
-        'customPrompt': _custom.text.trim(),
-        'ownerName': _owner.text.trim(),
-        'aliases': _aliases.text
-            .split(RegExp(r'\r?\n'))
-            .map((line) => line.trim())
-            .where((line) => line.isNotEmpty)
-            .toList(growable: false),
-        'privateMaxChars':
-            (int.tryParse(_privateMaxChars.text.trim()) ?? 100).clamp(40, 800),
-        'groupMaxChars':
-            (int.tryParse(_groupMaxChars.text.trim()) ?? 70).clamp(20, 300),
-        'maxBubbles': (int.tryParse(_maxBubbles.text.trim()) ?? 2).clamp(1, 8),
-        'historyTurns':
-            (int.tryParse(_historyTurns.text.trim()) ?? 200).clamp(4, 400),
-        'groupHistoryTurns':
-            (int.tryParse(_groupHistoryTurns.text.trim()) ?? 150).clamp(2, 300),
-        'emojiChance': _emojiChance / 100,
-      });
-      if (!result.ok) throw LauncherApiException(result.error ?? '保存失败');
-      final ownerResult = await c.api.post(
-          '/api/settings', <String, dynamic>{'userName': _owner.text.trim()});
-      if (!ownerResult.ok) {
-        throw LauncherApiException(ownerResult.error ?? '称呼保存失败');
-      }
-      await c.api.patchConfig(<String, dynamic>{
-        'persona.master.names': _masterAccounts
-            .map((entry) => entry['name'] ?? '')
-            .where((name) => name.trim().isNotEmpty)
-            .toList(),
-        'persona.master.wxids':
-            _masterAccounts.map((entry) => entry['wxid'] ?? '').toList(),
-        'persona.master.ownerContacts': <String, dynamic>{
-          'entries': _masterAccounts,
-        },
+      await _ops.enqueue(() async {
+        if (generation != _ops.generation) return;
+        final current = await c.api.get('/api/persona');
+        if (!current.ok) {
+          throw LauncherApiException(current.error ?? '读取当前人设失败');
+        }
+        final persona = current.data['persona'] is Map
+            ? current.data['persona'] as Map
+            : current.data;
+        if (generation != _ops.generation) return;
+        if ('${persona['sourcePreset'] ?? ''}' != sourcePreset) {
+          _ops.sourcePreset = null;
+          _ops.generation++;
+          if (mounted) await _load();
+          return;
+        }
+        String text(String key) => (savedDraft[key] as String).trim();
+        final masters =
+            (savedDraft['masterAccounts'] as List).cast<Map<String, String>>();
+        final result = await c.api.post('/api/persona', {
+          'name': text('name'),
+          'age': int.tryParse(text('age')) ?? 23,
+          'job': text('job'),
+          'personality': text('personality'),
+          'appearance': text('appearance'),
+          'background': text('background'),
+          'customPrompt': text('customPrompt'),
+          'ownerName': text('ownerName'),
+          'aliases': text('aliases')
+              .split(RegExp(r'\r?\n'))
+              .map((line) => line.trim())
+              .where((line) => line.isNotEmpty)
+              .toList(growable: false),
+          'privateMaxChars':
+              (int.tryParse(text('privateMaxChars')) ?? 100).clamp(40, 800),
+          'groupMaxChars':
+              (int.tryParse(text('groupMaxChars')) ?? 70).clamp(20, 300),
+          'maxBubbles': (int.tryParse(text('maxBubbles')) ?? 2).clamp(1, 8),
+          'historyTurns':
+              (int.tryParse(text('historyTurns')) ?? 200).clamp(4, 400),
+          'groupHistoryTurns':
+              (int.tryParse(text('groupHistoryTurns')) ?? 150).clamp(2, 300),
+          'emojiChance': (savedDraft['emojiChance'] as num) / 100,
+        });
+        if (!result.ok) throw LauncherApiException(result.error ?? '保存失败');
+        final ownerResult = await c.api.post(
+            '/api/settings', <String, dynamic>{'userName': text('ownerName')});
+        if (!ownerResult.ok) {
+          throw LauncherApiException(ownerResult.error ?? '称呼保存失败');
+        }
+        await c.api.patchConfig(<String, dynamic>{
+          'persona.master.names': masters
+              .map((entry) => entry['name'] ?? '')
+              .where((name) => name.trim().isNotEmpty)
+              .toList(),
+          'persona.master.wxids':
+              masters.map((entry) => entry['wxid'] ?? '').toList(),
+          'persona.master.ownerContacts': <String, dynamic>{
+            'entries': masters,
+          },
+        });
+        if (generation == _ops.generation) {
+          final latestDraft = c.themeSettingsDrafts.read(_draftScope);
+          c.themeSettingsDrafts.commit(_draftScope, savedDraft);
+          c.themeSettingsDrafts.update(_draftScope, latestDraft);
+        }
       });
       if (mounted) setState(() => _error = null);
     } catch (error) {
@@ -322,12 +450,23 @@ class _PersonaPageState extends State<PersonaPage> {
           action = 'save';
           body['name'] = _preset;
         }
-        final result = await c.api.post('/api/persona/preset/$action', body);
-        if (!result.ok) throw LauncherApiException(result.error ?? '操作失败');
+        Future<void> perform() async {
+          final result = await c.api.post('/api/persona/preset/$action', body);
+          if (!result.ok) throw LauncherApiException(result.error ?? '操作失败');
+        }
+
+        if (action == 'reset-market') {
+          await _ops.select(perform);
+        } else {
+          await perform();
+        }
       }
-      if (mounted) await _load();
+      if (mounted) await _load(discardDraft: action == 'reset-market');
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (mounted) {
+        if (action == 'reset-market') _draftGeneration = _ops.generation;
+        setState(() => _error = '$error');
+      }
     }
   }
 
@@ -482,7 +621,8 @@ class _PersonaPageState extends State<PersonaPage> {
           _masterAccounts[index] = entry;
         }
       });
-      AutoSaveForm.of(context)?.changed(immediate: true);
+      _stageDraft();
+      _formKey.currentState?.changed(immediate: true);
     } catch (error) {
       if (mounted) setState(() => _error = '读取联系人失败：$error');
     }
@@ -490,7 +630,8 @@ class _PersonaPageState extends State<PersonaPage> {
 
   void _removeMasterAccount(int index) {
     setState(() => _masterAccounts.removeAt(index));
-    AutoSaveForm.of(context)?.changed(immediate: true);
+    _stageDraft();
+    _formKey.currentState?.changed(immediate: true);
   }
 
   Future<void> _resetSelectedMemory() async {
@@ -539,6 +680,7 @@ class _PersonaPageState extends State<PersonaPage> {
   Widget build(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
     return AutoSaveForm(
+        key: _formKey,
         save: _save,
         child: PageScroll(
           child: Column(
@@ -587,7 +729,9 @@ class _PersonaPageState extends State<PersonaPage> {
                     const SizedBox(height: 10),
                     Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
                       LauncherButton('应用选中预设',
-                          onPressed: _preset.isEmpty ? null : _applyPreset),
+                          onPressed: _preset.isEmpty || _applyingPreset
+                              ? null
+                              : _applyPreset),
                       LauncherButton('创建自定义人设',
                           onPressed: () => _presetAction('save')),
                       LauncherButton('打包分享', onPressed: () => _export(false)),
@@ -780,10 +924,11 @@ class _PersonaPageState extends State<PersonaPage> {
                               value: _emojiChance,
                               onChanged: (value) {
                                 setState(() => _emojiChance = value);
-                                AutoSaveForm.of(context)?.changed();
+                                _stageDraft();
+                                _formKey.currentState?.changed();
                               },
                               onChangeEnd: (_) =>
-                                  AutoSaveForm.of(context)?.flush(),
+                                  _formKey.currentState?.flush(),
                             ),
                           ),
                           SizedBox(
@@ -869,7 +1014,8 @@ class _PersonaPageState extends State<PersonaPage> {
                           kind: LauncherButtonKind.primary,
                           onPressed: _saving ? null : _save),
                       const SizedBox(width: 8),
-                      LauncherButton('撤销未保存', onPressed: _load),
+                      LauncherButton('撤销未保存',
+                          onPressed: () => _load(discardDraft: true)),
                     ]),
                   ],
                 ),

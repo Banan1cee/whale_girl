@@ -458,6 +458,10 @@ class LauncherThemePackage {
       'persona.write',
       'reminders.read',
       'reminders.write',
+      'stickers.read',
+      'stickers.write',
+      'diagnostics.read',
+      'plugins.read',
       'navigation',
       'storage',
       'window'

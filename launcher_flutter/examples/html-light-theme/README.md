@@ -13,3 +13,5 @@ node scripts/theme-dev.js pack launcher_flutter/examples/html-light-theme artifa
 ```
 
 打包工具仅打包清单声明的五个文件，不包含 README。浏览器预览中的状态和写入操作均为模拟，不会调用真实内核、修改启动器设置或连接微信；实际平台兼容、安装和持续切换仍需客户端验收。
+
+资源与诊断面板在主题激活后展示表情目录、诊断脱敏计数和已安装插件列表，并经原生确认重扫表情。读取失败按业务独立显示，不阻止其他面板；完整资源管理、日志维护和插件安装仍有原生入口。需要声明 stickers.read/write、diagnostics.read、plugins.read。

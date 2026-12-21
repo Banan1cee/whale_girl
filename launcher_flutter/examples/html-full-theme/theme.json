@@ -39,6 +39,10 @@
     "persona.read",
     "persona.write",
     "reminders.read",
-    "reminders.write"
+    "reminders.write",
+    "stickers.read",
+    "stickers.write",
+    "diagnostics.read",
+    "plugins.read"
   ]
 }

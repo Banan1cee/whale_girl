@@ -6,11 +6,13 @@ class ThemePersonaService {
     required this.api,
     required this.hasPermission,
     required this.isActive,
+    this.runSelection,
   });
 
   final LauncherApi api;
   final bool Function(String permission) hasPermission;
   final bool Function() isActive;
+  final Future<void> Function(Future<void> Function())? runSelection;
 
   void _check(String permission) {
     if (!isActive()) {
@@ -45,21 +47,37 @@ class ThemePersonaService {
     return result;
   }
 
-  Future<void> select(String id) async {
-    _check('persona.write');
+  Future<void> select(String id, {DateTime? deadline}) async {
+    void checkSelection() {
+      if (deadline != null && !DateTime.now().isBefore(deadline)) {
+        throw const LauncherApiException('人设切换超时', code: 'THEME_TIMEOUT');
+      }
+      _check('persona.write');
+    }
+
+    checkSelection();
     if (id.isEmpty || id.length > 256 || id.contains(RegExp(r'[\x00-\x1f]'))) {
       throw const LauncherApiException('人设标识无效', code: 'INVALID_PARAMS');
     }
     final presets = await _presets();
-    _check('persona.write');
+    checkSelection();
     if (!presets.any((preset) => preset['id'] == id)) {
       throw const LauncherApiException('人设不存在', code: 'INVALID_PARAMS');
     }
-    final response = await api.post('/api/persona/preset', {'id': id});
-    _check('persona.write');
-    if (!response.ok) {
-      throw const LauncherApiException('人设切换失败',
-          code: 'PERSONA_OPERATION_FAILED');
+    Future<void> write() async {
+      checkSelection();
+      final response = await api.post('/api/persona/preset', {'id': id});
+      if (!response.ok) {
+        throw const LauncherApiException('人设切换失败',
+            code: 'PERSONA_OPERATION_FAILED');
+      }
     }
+
+    if (runSelection == null) {
+      await write();
+    } else {
+      await runSelection!(write);
+    }
+    _check('persona.write');
   }
 }

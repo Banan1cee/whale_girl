@@ -35,6 +35,15 @@
       <div class="page-links"><button data-page="stickers">表情包</button><button data-page="voice">语音</button><button data-page="moments">朋友圈</button><button data-page="diagnostics">诊断</button><button data-page="plugins">插件市场</button><button data-page="themes">外观与主题</button></div>
       <p class="help">此示例提供运行状态、提醒、人设选择和外观操作，其他功能可打开原生页面。</p>
     </section>
+        <section id="business-tools" class="business-tools" data-theme-section="status stickers diagnostics plugins" aria-labelledby="business-heading">
+          <div class="section-heading"><h2 id="business-heading">资源与诊断</h2><button id="refresh-business">刷新摘要</button></div>
+          <div class="business-grid">
+            <article data-theme-section="status stickers"><h3>表情包</h3><p id="sticker-summary">等待主题激活…</p><ul id="sticker-items"></ul><button id="rescan-stickers" disabled>重新扫描表情包</button></article>
+            <article data-theme-section="status diagnostics"><h3>诊断摘要</h3><p id="diagnostic-summary">等待主题激活…</p></article>
+            <article data-theme-section="status plugins"><h3>已安装插件</h3><p id="plugin-summary">等待主题激活…</p><ul id="installed-plugins"></ul></article>
+          </div>
+          <p id="business-notice" role="status" aria-live="polite">重新扫描需要宿主确认。</p>
+        </section>
 <section class="reminder-panel" aria-labelledby="reminder-heading">
   <h2 id="reminder-heading">提醒管理</h2>
   <p>提醒将由鲸鲸发送给指定会话，创建与取消都需要宿主确认。</p>

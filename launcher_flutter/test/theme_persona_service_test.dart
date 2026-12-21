@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/theme/theme_persona_service.dart';
+import 'package:whale_launcher/app/theme/persona_operations.dart';
 
 class _Api extends LauncherApi {
   int reads = 0;
   final writes = <Map<String, dynamic>>[];
   Completer<void>? waiting;
   bool success = true;
+  Completer<void>? writeWaiting;
 
   @override
   Future<Map<String, dynamic>> personPresets() async {
@@ -29,6 +31,7 @@ class _Api extends LauncherApi {
       {int? timeoutSeconds}) async {
     expect(path, '/api/persona/preset');
     writes.add(Map<String, dynamic>.from(body! as Map));
+    await writeWaiting?.future;
     return LauncherApiResult(ok: success, data: {});
   }
 }
@@ -90,5 +93,90 @@ void main() {
     api.success = false;
     await expectLater(
         service.select('builtin'), throwsA(code('PERSONA_OPERATION_FAILED')));
+  });
+  test('queued selection expires before POST and does not invalidate drafts',
+      () async {
+    final operations = PersonaOperations();
+    final gate = Completer<void>();
+    final nativeSave = operations.enqueue(() => gate.future);
+    service = ThemePersonaService(
+        api: api,
+        hasPermission: permissions.contains,
+        isActive: () => active,
+        runSelection: operations.select);
+    final selection = service.select('builtin',
+        deadline: DateTime.now().add(const Duration(milliseconds: 100)));
+    final rejected = expectLater(selection, throwsA(code('THEME_TIMEOUT')));
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    gate.complete();
+    await nativeSave;
+    await rejected;
+    expect(api.writes, isEmpty);
+    expect(operations.generation, 0);
+    await operations.enqueue(() async {});
+  });
+  test(
+      'successful write invalidates old drafts even when theme becomes inactive',
+      () async {
+    final operations = PersonaOperations();
+    api.writeWaiting = Completer<void>();
+    service = ThemePersonaService(
+        api: api,
+        hasPermission: permissions.contains,
+        isActive: () => active,
+        runSelection: operations.select);
+    final selection = service.select('builtin');
+    final rejected = expectLater(selection, throwsA(code('THEME_INACTIVE')));
+    while (api.writes.isEmpty) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    active = false;
+    api.writeWaiting!.complete();
+    await rejected;
+    expect(operations.generation, 1);
+  });
+  test('queued selection cannot write after document replacement', () async {
+    final operations = PersonaOperations()..sourcePreset = 'old';
+    final gate = Completer<void>();
+    final nativeSave = operations.enqueue(() => gate.future);
+    service = ThemePersonaService(
+        api: api,
+        hasPermission: permissions.contains,
+        isActive: () => active,
+        runSelection: operations.select);
+    final selection = service.select('builtin');
+    final rejected = expectLater(selection, throwsA(code('THEME_INACTIVE')));
+    // Let the preset lookup finish while the native save still owns the queue.
+    await Future<void>.delayed(Duration.zero);
+    expect(api.reads, 1);
+    expect(api.writes, isEmpty);
+    active = false;
+    gate.complete();
+    await nativeSave;
+    await rejected;
+    expect(api.writes, isEmpty);
+    expect(operations.generation, 0);
+    expect(operations.sourcePreset, 'old');
+    active = true;
+    await service.select('builtin');
+    expect(operations.generation, 1);
+  });
+  test('failed selection leaves current draft generation usable for retry',
+      () async {
+    final operations = PersonaOperations()..sourcePreset = 'old';
+    service = ThemePersonaService(
+        api: api,
+        hasPermission: permissions.contains,
+        isActive: () => active,
+        runSelection: operations.select);
+    api.success = false;
+    await expectLater(
+        service.select('builtin'), throwsA(code('PERSONA_OPERATION_FAILED')));
+    expect(operations.generation, 0);
+    expect(operations.sourcePreset, 'old');
+    api.success = true;
+    await service.select('builtin');
+    expect(operations.generation, 1);
+    expect(operations.sourcePreset, isNull);
   });
 }

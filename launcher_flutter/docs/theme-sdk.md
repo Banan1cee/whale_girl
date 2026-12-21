@@ -30,6 +30,10 @@ main().catch(error => console.error(error.code));
 | `whale.persona.list/select(id)` | 读取预设名称并经原生确认选择预设 |
 | `whale.reminders.list({limit?})` | 需 `reminders.read`，返回精简提醒字段 |
 | `whale.reminders.create(options)/cancel(id)` | 需 `reminders.write`，逐次原生确认后创建或取消提醒 |
+| `whale.stickers.getStatus()/list(options?)` | 需 `stickers.read`，返回分类、逻辑条目及有限标签 |
+| `whale.stickers.rescan()` | 需 `stickers.write`，原生确认后重扫已配置目录 |
+| `whale.diagnostics.summary()` | 需 `diagnostics.read`，返回固定状态与脱敏计数 |
+| `whale.plugins.list({limit?})` | 需 `plugins.read`，返回已安装插件和主题的精简信息 |
 | `whale.window.minimize/maximize/restore()` | 执行受限窗口操作 |
 | `whale.events.on('runtime.changed', callback)` | 订阅运行状态，返回取消订阅函数 |
 | `whale.events.off('runtime.changed', callback)` | 取消指定回调 |
@@ -59,7 +63,7 @@ remindersTab.onclick = () => whale.navigation.navigate('reminders');
 
 完整主题示例位于 [`examples/html-full-theme`](../examples/html-full-theme)。HTML 用普通相对路径加载 CSS 和 SVG，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。点击“打开设置”通过 SDK 显示 Flutter 原生设置页，宿主顶栏的恢复入口始终可用。候选完整主题先预加载，待 `whale.theme.ready()` 后再保存并激活；主题入口、脚本、主文档或就绪超时失败时保留旧主题并回到原生恢复界面。启动时若上次主题未能完成就绪握手，宿主进入原生安全模式。
 
-每次调用返回 Promise；默认等待上限为 5 秒，运行控制、设置更新、人设选择及提醒创建/取消为 60 秒。超时后不会补发请求。其他错误码包括 `INVALID_REQUEST`、`INVALID_PARAMS`、`METHOD_NOT_ALLOWED`、`THEME_INACTIVE`、`PERMISSION_DENIED`、`BUSY`。过期主题不能调用宿主。
+每次调用返回 Promise；默认等待上限为 5 秒，运行控制、设置更新、人设选择、提醒创建/取消及表情重扫为 60 秒。超时后不会补发请求。其他错误码包括 `INVALID_REQUEST`、`INVALID_PARAMS`、`METHOD_NOT_ALLOWED`、`THEME_INACTIVE`、`PERMISSION_DENIED`、`BUSY`。过期主题不能调用宿主。
 
 SDK 不返回凭据、聊天记录、人设正文或窗口标题。默认运行状态不包含微信账号；声明 `reminders.read` 后可读取精简提醒中的会话标识、提醒正文、时间和状态。外观设置只允许固定字段，主题存储仅访问自身命名空间；所有可变更业务操作都需声明能力，写操作按接口要求由原生宿主确认。HTML 动态壁纸继续不注入宿主通信通道。网络及文件隔离策略保持生效。
 
