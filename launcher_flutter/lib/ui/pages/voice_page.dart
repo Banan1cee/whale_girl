@@ -31,6 +31,7 @@ class _VoicePageState extends State<VoicePage> {
       _voices = [];
   bool _loading = true, _busy = false;
   String _status = '正在读取语音配置…';
+  String _deviceError = '';
   String get provider => '${_settings['Provider'] ?? 'breezeblue'}';
   Map<String, dynamic>? get providerInfo =>
       _providers.where((p) => p['Id'] == provider).firstOrNull;
@@ -70,6 +71,7 @@ class _VoicePageState extends State<VoicePage> {
       setState(() {
         _settings = Map<String, dynamic>.from(result['settings'] as Map);
         _providers = _maps(result['providers']);
+        _deviceError = '${result['deviceError'] ?? ''}';
         _devices = _maps(result['devices']);
         _model.text = '${_settings['Model'] ?? ''}';
         _voice.text = '${_settings['Voice'] ?? ''}';
@@ -406,7 +408,9 @@ class _VoicePageState extends State<VoicePage> {
                   children: [
                 const H2('声卡与测试'),
                 if (!_loading && _devices.isEmpty)
-                  const Small('未读到播放设备，请检查声卡并点「刷新声卡」。'),
+                  Small(_deviceError.isEmpty
+                      ? '未读到播放设备。请检查 VB-CABLE 驱动并点「刷新声卡」。'
+                      : '读取播放设备失败：$_deviceError'),
                 const SizedBox(height: 8),
                 const Small('微信麦克风选 CABLE Output，播放端选 CABLE Input。录音时切换会话会中止。'),
                 const SizedBox(height: 10),
@@ -425,6 +429,24 @@ class _VoicePageState extends State<VoicePage> {
                 const SizedBox(height: 10),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   LauncherButton('刷新声卡', onPressed: _load),
+                  LauncherButton('安装 VB-CABLE 官方驱动', onPressed: () async {
+                    if (!await showAppDialog(context,
+                        title: '安装虚拟声卡',
+                        body: '将启动已校验的 VB-CABLE 官方安装程序；按提示安装并重启电脑。',
+                        confirm: '打开安装程序')) {
+                      return;
+                    }
+                    try {
+                      final result = await widget.controller.handlePhoneAction(
+                          'voice-install-driver', {'confirm': true});
+                      if (result['ok'] != true) {
+                        throw StateError('${result['error'] ?? '驱动安装程序未能启动'}');
+                      }
+                      if (mounted) setState(() => _status = '请完成驱动安装并重启，然后刷新声卡。');
+                    } catch (error) {
+                      if (mounted) setState(() => _status = '打开驱动安装程序失败：$error');
+                    }
+                  }),
                   LauncherButton('保存语音配置',
                       kind: LauncherButtonKind.primary,
                       onPressed: _busy

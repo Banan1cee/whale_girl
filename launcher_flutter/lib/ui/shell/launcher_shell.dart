@@ -473,16 +473,9 @@ class _TopBar extends StatelessWidget {
                         const SizedBox(width: 16),
                       ],
                       if (chrome.topBarShowStatus)
-                        PopupMenuButton<String>(
+                        LauncherMenu<String>(
                           tooltip: '查看内核、桥接与微信状态',
-                          offset: const Offset(0, 42),
-                          color: colors.popupBg,
-                          surfaceTintColor: Colors.transparent,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                                LauncherTokens.radiusDialog),
-                            side: BorderSide(color: colors.cardBorder),
-                          ),
+                          menuWidth: 320,
                           onSelected: (value) {
                             if (value == 'bridge') {
                               controller.selectPage(LauncherPage.bridge);
@@ -491,8 +484,8 @@ class _TopBar extends StatelessWidget {
                               controller.selectPage(LauncherPage.diagnostics);
                             }
                           },
-                          itemBuilder: (context) => <PopupMenuEntry<String>>[
-                            PopupMenuItem<String>(
+                          items: [
+                            LauncherMenuItem<String>(
                               enabled: false,
                               child: SizedBox(
                                 width: 286,
@@ -541,10 +534,10 @@ class _TopBar extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            const PopupMenuDivider(),
-                            const PopupMenuItem<String>(
+                            const LauncherMenuItem.divider(),
+                            const LauncherMenuItem<String>(
                                 value: 'bridge', child: Small('打开微信桥接')),
-                            const PopupMenuItem<String>(
+                            const LauncherMenuItem<String>(
                                 value: 'diag', child: Small('打开诊断')),
                           ],
                           child: Container(

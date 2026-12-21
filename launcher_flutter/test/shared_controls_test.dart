@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/app/launcher_theme.dart';
@@ -14,6 +15,55 @@ Widget themed(Widget child) => LauncherTheme(
     child: MaterialApp(home: Scaffold(body: child)));
 
 void main() {
+  testWidgets('长菜单向上展开并定位当前项，方向键选择后可用 Esc 取消', (tester) async {
+    String? picked;
+    await tester.pumpWidget(themed(Align(
+      alignment: Alignment.bottomRight,
+      child: LauncherCombo(
+        width: 100,
+        items: List.generate(40, (i) => '选项 $i'),
+        value: '选项 35',
+        onChanged: (v) => picked = v,
+      ),
+    )));
+    await tester.tap(find.byType(LauncherCombo));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check_rounded).hitTestable(), findsOneWidget);
+    expect(tester.getBottomRight(find.text('选项 36')).dy,
+        lessThan(tester.getTopLeft(find.byType(LauncherCombo)).dy));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(picked, '选项 36');
+    await tester.tap(find.byType(LauncherCombo));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    expect(picked, '选项 36');
+  });
+
+  testWidgets('禁用的操作不触发回调，菜单仍可继续选择', (tester) async {
+    int? picked;
+    await tester.pumpWidget(themed(Center(child: LauncherMenu<int>(
+      items: const [
+        LauncherMenuItem(value: 1, enabled: false, child: Text('禁用')),
+        LauncherMenuItem(value: 2, child: Text('可用')),
+      ],
+      onSelected: (value) => picked = value,
+      child: const Text('操作'),
+    ))));
+    await tester.tap(find.text('操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('禁用'));
+    await tester.pumpAndSettle();
+    expect(picked, isNull);
+    await tester.tap(find.text('可用'));
+    await tester.pumpAndSettle();
+    expect(picked, 2);
+  });
+
   testWidgets('update dialog can close while a slow mirror is pending',
       (tester) async {
     final result = Completer<String>();
@@ -73,7 +123,7 @@ void main() {
             LauncherButton('重新读取当前配置', onPressed: () => clicked = true),
             LauncherButton('刷新', onPressed: () {}),
           ]))));
-      final menu = find.byType(PopupMenuButton<int>);
+      final menu = find.byType(LauncherMenu<int>);
       final last = menu.evaluate().isNotEmpty
           ? menu
           : find.widgetWithText(LauncherButton, '刷新');

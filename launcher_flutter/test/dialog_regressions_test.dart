@@ -235,7 +235,21 @@ void main() {
       await tester.tap(find.text('侧栏'));
       expect(navigation, 1);
       await tester.tap(find.text('阅读完整免责声明'));
-      await settleIo(tester);
+      // 文件读取依赖真实 I/O；加载动画不会让 fake async 等到磁盘完成。
+      final documentDeadline = DateTime.now().add(const Duration(seconds: 10));
+      bool documentLoaded() => tester
+          .widgetList<flutter.SelectableText>(find.byType(flutter.SelectableText))
+          .any((widget) => widget.textSpan?.toPlainText() == '测试免责声明');
+      while ((!documentLoaded() ||
+              find.byType(CircularProgressIndicator).evaluate().isNotEmpty) &&
+          DateTime.now().isBefore(documentDeadline)) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('插件免责声明'), findsOneWidget);
+      expect(documentLoaded(), isTrue);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       await tester.pumpAndSettle();
       expect(find.text('插件免责声明'), findsOneWidget);
       final rendered = tester.widgetList<flutter.SelectableText>(
