@@ -69,10 +69,10 @@ def _test(root: str) -> str:
 
 def _devices():
     try:
-        return voice_media.list_audio_devices()
-    except Exception:
+        return voice_media.list_audio_devices(), ""
+    except Exception as exc:
         # 设备不可用时仍可读取语音配置。真正启用前仍由 save_settings 校验声卡。
-        return []
+        return [], f"{type(exc).__name__}: {exc}"
 
 
 def _choices(rows):
@@ -83,6 +83,7 @@ def _phone_voice(root, request):
     action = request["action"]
     settings = voice_media.load_settings(root)
     if action == "voice-read":
+        devices, device_error = _devices()
         profiles = []
         for row in voice_media.provider_rows(root):
             pid = row["Id"]
@@ -113,8 +114,9 @@ def _phone_voice(root, request):
             "groups": settings["Groups"], "privateChats": settings["Private"],
             "timeout": settings["SynthTimeoutSec"], "hotkey": settings["RecordingHotkey"],
             "device": settings["Device"], "devices": [
-                {"id": d["id"], "label": d["name"]} for d in _devices()
+                {"id": d["id"], "label": d["name"]} for d in devices
             ],
+            "deviceError": device_error,
         }
 
     def flag(name):
@@ -185,10 +187,12 @@ def run(root: str, request: dict) -> object:
         except Exception:
             raise ValueError("语音操作失败，请检查电脑的声卡和语音服务连接") from None
     if action == "load":
+        devices, device_error = _devices()
         return {
             "ok": True,
             "settings": voice_media.load_settings(root),
-            "devices": _devices(),
+            "devices": devices,
+            "deviceError": device_error,
             "providers": voice_media.provider_rows(root),
         }
     if action == "save":

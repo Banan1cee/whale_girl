@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .atspi import AtspiBridgeError, AtspiWechat, is_filehelper_title
 from .capabilities import image_ffmpeg
+from .moments import poll as poll_moments
 from .catalog import CatalogError, ChatCatalog, contacts_from_workdir
 from .contracts import control_paths
 from .kernel_ipc import KernelEndpoint
@@ -780,7 +781,19 @@ def process_due_reminders(
                     continue
             claim = jobs.claim(job_id, owner, ttl_seconds=300)
             changed = True
+            plugin_task = item.get("kind") == "plugin" or any(item.get(k) for k in (
+                "pluginId", "pluginHash", "pluginEpoch", "pluginAuthRevision", "pluginCall"))
+
+            def check_permission():
+                if not control.auto_allowed():
+                    raise PermissionError("manual_control")
+                if plugin_task and _post("/api/reminders/permission", {"id": item_id},
+                                         token=token, timeout=3).get("ok") is not True:
+                    raise PermissionError("plugin_revoked")
+
+            check_permission()
             navigator.select(target.stable_id)
+            check_permission()
             jobs.mark_sending(job_id, owner, submit_method="atspi")
             submitting = True
             submitted_result = _send_reply(
@@ -1280,6 +1293,13 @@ def run() -> int:
     )
     outbox_cleanup: list[str] = []
     contacts_synced = False
+    next_moments = 0.0
+
+    def same_account():
+        config = load_config()
+        return (sending_enabled(config) and _pid_is_wechat(pid)
+                and _active_accounts(pid, find_accounts(configured_db_root(config))) == [account])
+
     while not STOP:
         if not _pid_is_wechat(pid):
             raise RuntimeError("微信进程已退出或 PID 已变化；桥接停止，不会重启微信")
@@ -1635,6 +1655,16 @@ def run() -> int:
                 code, api_path = failure_diagnostic(exc)
                 suffix = f" path={api_path}" if api_path else ""
                 print(f"[bridge] database poll failed code={code}{suffix}", flush=True)
+
+        if (sender_enabled and atspi_ready and control.auto_allowed()
+                and time.monotonic() >= next_moments):
+            next_moments = time.monotonic() + 5
+            try:
+                if same_account():
+                    poll_moments(lambda path, body: _post(path, body, token=token, timeout=4),
+                                 account.account, atspi, control, pid, same_account)
+            except Exception as exc:
+                print(f"[bridge] moments unavailable type={type(exc).__name__}", flush=True)
 
         if (
             workdir is not None

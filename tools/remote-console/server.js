@@ -304,7 +304,7 @@ function project(status, presets, persona, features) {
 
 function createConsole({ token, whalePort = 8787, controlLauncher = launcherControl, managedOffline = false,
   discoverWhalePort = false, pairingExpiresAt = 0, linuxRuntime = process.env.WHALE_LINUX_RUNTIME === '1',
-  desktopPassword, kernelViaLauncher = false }) {
+  desktopPassword, linuxText = process.env.WHALE_MOMENTS_TEXT === '1', kernelViaLauncher = false }) {
   if (!/^[a-f0-9]{48}$/.test(token)) throw new Error('Invalid console pairing key');
   if (!Number.isInteger(whalePort) || whalePort < 1 || whalePort > 65535) throw new Error('Invalid Whale Girl port');
   const expected = Buffer.from('Bearer ' + token);
@@ -533,6 +533,22 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
   }
 
   async function momentsReport() {
+    if (linuxRuntime && linuxText) {
+      const [policy, latest, publish, status] = await Promise.all([whale('/api/moments/settings'),
+        whale('/api/moments/latest').catch(() => null), whale('/api/moments/publish-settings'),
+        whale('/api/status').catch(() => null)]);
+      const bridge = status?.gateways?.find(g => g.platform === 'wechat')?.bridge;
+      return { title: '朋友圈', rows: [], moments: {
+        available: true, nativeFeed: true, readAvailable: true, interactionAvailable: true,
+        publishAvailable: true, automationAvailable: true,
+        online: bridge?.online === true && bridge.accountOk === true && bridge.uia === true,
+        featureEnabled: publish.featureEnabled === true, scheduled: publish.enabled === true,
+        withImage: publish.withImage === true, latest: momentItems(latest?.snapshot?.items),
+        autoLike: policy.autoLike === true, hours: count(policy.autoReadEveryHours) ?? 0,
+        likeLimit: count(policy.autoLikeMaxPerDay) ?? 0, interval: publish.interval, publishLimit: count(publish.maxPerDay) ?? 1,
+        status: cleanText(publish.status, 60), preview: cleanText(publish.preview, 1200),
+      } };
+    }
     if (linuxRuntime) {
       return { title: '朋友圈', rows: [], moments: {
         available: false,
@@ -848,7 +864,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         const { autoLike, hours, limit } = body || {};
         if (typeof autoLike !== 'boolean' || !Number.isInteger(hours) || hours < 0 || hours > 24 ||
             !Number.isInteger(limit) || limit < 0 || limit > 20) throw fail(400, '自动读取或点赞参数无效。');
-        if (linuxRuntime && (autoLike || hours > 0)) {
+        if (linuxRuntime && !linuxText && (autoLike || hours > 0)) {
           throw fail(409, 'Linux 管理页不能开启朋友圈自动读取或点赞。');
         }
         await whale('/api/moments/settings', { autoLike, autoReadEveryHours: hours, autoLikeMaxPerDay: limit });
@@ -856,7 +872,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       }
       case 'moments-publish-toggle':
         if (typeof body?.enabled !== 'boolean') throw fail(400, '开关状态无效。');
-        if (linuxRuntime && body.enabled) {
+        if (linuxRuntime && !linuxText && body.enabled) {
           throw fail(409, 'Linux 管理页不能开启朋友圈发表。');
         }
         await whale('/api/moments/publish-settings', { featureEnabled: body.enabled });
@@ -866,7 +882,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         if (typeof featureEnabled !== 'boolean' || typeof enabled !== 'boolean' || typeof withImage !== 'boolean' ||
             !Number.isFinite(interval) || interval <= 0 || !Number.isSafeInteger(maxPerDay) || maxPerDay < 0 ||
             (enabled && (!featureEnabled || confirm !== true))) throw fail(400, '请确认定时发表设置。');
-        if (linuxRuntime && (featureEnabled || enabled)) {
+        if (linuxRuntime && !linuxText && (withImage || featureEnabled || enabled)) {
           throw fail(409, 'Linux 管理页不能开启朋友圈发表或定时任务。');
         }
         await whale('/api/moments/publish-settings', { featureEnabled, enabled, withImage, interval, maxPerDay });
@@ -874,20 +890,20 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       }
       case 'moments-publish-now':
         if (body?.confirm !== true || typeof body.withImage !== 'boolean') throw fail(400, '请确认立即发表。');
-        if (linuxRuntime) throw fail(409, 'Linux 原生朋友圈立即发表尚未认证，已拒绝任务。');
+        if (linuxRuntime && !linuxText) throw fail(409, 'Linux 当前仅可发表文字。');
         await whale('/api/moments/publish-test', { confirm: true, withImage: body.withImage });
         return { message: '已提交发表任务，请刷新状态查看结果。' };
       case 'moments-open-pictures':
         if (linuxRuntime) throw fail(409, 'Linux 管理页不能在电脑上打开朋友圈图片目录。');
         return launcherFeature(action, body);
       case 'read-moments': {
-        if (linuxRuntime) throw fail(409, 'Linux 原生朋友圈读取尚未认证，已拒绝任务。');
+        if (linuxRuntime && !linuxText) throw fail(409, 'Linux 原生朋友圈读取尚未认证，已拒绝任务。');
         const result = await whale('/api/moments/read', { limit: 20, keyword: cleanText(body?.keyword, 100),
           username: cleanText(body?.username, 120), own: body?.own === true, account: await currentWechatAccount() });
         return { id: result.id, message: '已请求读取朋友圈。' };
       }
       case 'moments-action': {
-        if (linuxRuntime) throw fail(409, 'Linux 原生朋友圈互动尚未认证，已拒绝任务。');
+        if (linuxRuntime && !linuxText) throw fail(409, 'Linux 原生朋友圈互动尚未认证，已拒绝任务。');
         const operation = body?.operation;
         const publisher = cleanText(body?.publisher, 120).trim(), keyword = cleanText(body?.keyword, 100).trim();
         const content = cleanText(body?.content, 1000), replyTo = cleanText(body?.replyTo, 120);

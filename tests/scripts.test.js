@@ -158,7 +158,7 @@ test('发布自检会扫个人信息（密钥 / 真实 wxid / 群号 / 手机号
 test('安装包只在第二位版本号增加（新增功能）时构建', () => {
   const wf = fs.readFileSync(path.join(root, '.github/workflows/installer.yml'), 'utf8');
   assert.match(wf, /version-gate/, 'installer.yml 缺少版本判断 job');
-  assert.match(wf, /needs:\s*version-gate/, 'installer job 没有依赖版本判断');
+  assert.match(wf, /needs:\s*(?:version-gate|\[\s*version-gate\s*\])/, 'installer job 没有依赖版本判断');
   assert.match(wf, /"\$head_minor"\s+-gt\s+"\$base_minor"/, 'PR 只有次版本增加时才应构建安装包');
   assert.match(wf, /github\.event_name.*pull_request/, '只在 PR 上做次版本判断');
 

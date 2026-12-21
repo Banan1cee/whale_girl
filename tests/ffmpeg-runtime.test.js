@@ -86,7 +86,7 @@ test('完整包覆盖时清除旧 OpenCV 和 WinSDK，精简包保留 cv2 兼容
   assert.ok(ci.includes('Test-Path "$site\\cv2\\__init__.py"'));
 });
 
-test('CI 必须传入经过 Ubuntu 构建和 Windows 真实验证的 FFmpeg 9.1', () => {
+test('安装包直接复用仓库 Node、Python 和 FFmpeg，不下载或重建运行库', () => {
   const ffmpeg = read('.github/workflows/ffmpeg.yml');
   assert.match(ffmpeg, /fetch_source\.py --output-dir/);
   assert.match(ffmpeg, /build_windows\.sh/);
@@ -96,10 +96,12 @@ test('CI 必须传入经过 Ubuntu 构建和 Windows 真实验证的 FFmpeg 9.1'
   assert.match(ffmpeg, /runs-on: windows-2022/);
 
   const installer = read('.github/workflows/installer.yml');
-  assert.match(installer, /uses: \.\/\.github\/workflows\/ffmpeg\.yml/);
-  assert.match(installer, /actions\/download-artifact@v4/);
-  assert.match(installer, /-FFmpegExe artifacts\\ffmpeg\\ffmpeg\.exe/);
-  assert.match(installer, /runtime\/ffmpeg/);
+  assert.doesNotMatch(installer, /uses: \.\/\.github\/workflows\/ffmpeg\.yml/);
+  assert.doesNotMatch(installer, /actions\/(?:download-artifact|setup-node|setup-python)@/);
+  assert.doesNotMatch(installer, /scripts\/build-runtime\.ps1/);
+  assert.match(installer, /runtime\/node\.exe scripts\/runtime-integrity\.js/);
+  assert.match(installer, /needs: \[version-gate\]/);
+  assert.match(installer, /runtime[\\/]ffmpeg/);
   const signing = installer.indexOf('id: upload-unsigned-setup');
   assert.match(installer.slice(0, signing), /Length -gt 90MB/);
   assert.match(installer.slice(signing), /Length -gt 90MB/);
@@ -107,8 +109,11 @@ test('CI 必须传入经过 Ubuntu 构建和 Windows 真实验证的 FFmpeg 9.1'
   assert.match(installer, /verify_runtime\.py/);
 
   const tests = read('.github/workflows/tests.yml');
-  assert.match(tests, /uses: \.\/\.github\/workflows\/ffmpeg\.yml/);
-  assert.match(tests, /needs: \[checks, ffmpeg\]/);
+  assert.doesNotMatch(tests, /uses: \.\/\.github\/workflows\/ffmpeg\.yml/);
+  for (const job of ['verify-native', 'verify-windows']) {
+    assert.ok(ffmpeg.replace(/\r\n/g, '\n').includes(`  ${job}:\n    if: github.event_name == 'workflow_dispatch'`));
+  }
+  assert.match(tests, /needs: \[checks\]/);
 });
 
 test('原生组件在 Linux、Docker 与 macOS 使用相同构建参数，保留系统语音工具', () => {

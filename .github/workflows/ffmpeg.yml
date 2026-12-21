@@ -130,7 +130,9 @@ jobs:
           path: artifacts/ffmpeg
           if-no-files-found: error
 
+  # 跨平台构建和独立链路验证按需手动运行，安装包只依赖 Windows 产物。
   verify-native:
+    if: github.event_name == 'workflow_dispatch'
     name: 原生 FFmpeg 9.1 与 wxgf (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -156,6 +158,7 @@ jobs:
           if-no-files-found: error
 
   verify-windows:
+    if: github.event_name == 'workflow_dispatch'
     name: 验证 FFmpeg 9.1 与 wxgf 链路
     needs: build
     runs-on: windows-2022

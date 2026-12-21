@@ -1981,8 +1981,9 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Widget _marketMenu() {
-    return PopupMenuButton<(_MarketAction, String?)>(
+    return LauncherMenu<(_MarketAction, String?)>(
       tooltip: '更多操作',
+      menuWidth: 230,
       onSelected: (selection) {
         switch (selection.$1) {
           case _MarketAction.refresh:
@@ -1995,28 +1996,28 @@ class _PluginsPageState extends State<PluginsPage> {
             _showDocument(selection.$2!);
         }
       },
-      itemBuilder: (_) => [
-        PopupMenuItem(
+      items: [
+        LauncherMenuItem(
           value: (_MarketAction.refresh, null),
           enabled: !_loading && !_stickerLoading && _stickerBusyId == null,
           child: const Text('刷新目录'),
         ),
-        PopupMenuItem(
+        LauncherMenuItem(
           value: (_MarketAction.installLocal, null),
           enabled: _busyId == null && _stickerBusyId == null,
           child: const Text('从本地安装…'),
         ),
         if (!_showStickerPacks)
-          PopupMenuItem(
+          LauncherMenuItem(
             value: (_MarketAction.togglePlugins, null),
             enabled: _featuresLoaded && _busyId == null,
             child: Text(
               _pluginsEnabled ? '暂停插件、人设与主题' : '启用插件、人设与主题',
             ),
           ),
-        const PopupMenuDivider(),
+        const LauncherMenuItem.divider(),
         for (final name in _documents)
-          PopupMenuItem(
+          LauncherMenuItem(
             value: (_MarketAction.document, name),
             child: Text(name),
           ),
@@ -2036,21 +2037,21 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Widget _pluginCategoryMenu() {
-    return PopupMenuButton<int>(
+    return LauncherMenu<int>(
       tooltip: '按用途筛选',
       onSelected: (index) {
         _resetListScroll();
         setState(() => _pluginCategory =
             index < 0 ? null : PluginMarketCategory.values[index]);
       },
-      itemBuilder: (_) => [
-        CheckedPopupMenuItem(
+      items: [
+        LauncherMenuItem(
           value: -1,
           checked: _pluginCategory == null,
           child: const Text('全部用途'),
         ),
         for (final category in PluginMarketCategory.values)
-          CheckedPopupMenuItem(
+          LauncherMenuItem(
             value: category.index,
             checked: _pluginCategory == category,
             child: Text(category.label),
