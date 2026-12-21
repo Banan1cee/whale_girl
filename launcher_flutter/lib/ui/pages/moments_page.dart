@@ -80,11 +80,83 @@ class _MomentsPageState extends State<MomentsPage> {
   String _autoCommentMessage = '';
   String _autoCommentPreview = '';
 
+  static const _publishScope = 'launcher/settings/moments/publish';
+  static const _autoScope = 'launcher/settings/moments/auto-comment';
+  final _draftReady = <String>{};
+  bool _restoringDraft = false;
+
+  Map<String, Object?> _publishDraft() => {
+        'enabled': _enabled,
+        'scheduled': _scheduled,
+        'images': _moodImages,
+        'hours': _hoursField.text,
+        'daily': _dailyField.text,
+      };
+  Map<String, Object?> _autoDraft() => {
+        'enabled': _autoCommentSettings['enabled'] == true,
+        'images': _autoCommentSettings['useImage'] == true,
+        'daily': _autoCommentDaily.text,
+        'gap': _autoCommentGap.text,
+        'chars': _autoCommentChars.text,
+        'window': _autoCommentWindow.text,
+        'targets': Map<String, String>.from(_autoCommentTargets),
+      };
+  Map<String, Object?> _draft(String scope) =>
+      scope == _publishScope ? _publishDraft() : _autoDraft();
+  void _stage(String scope) {
+    if (!_restoringDraft && _draftReady.contains(scope)) {
+      c.themeSettingsDrafts.update(scope, _draft(scope));
+    }
+  }
+
+  void _openDraft(String scope) {
+    c.themeSettingsDrafts.open(scope, _draft(scope));
+    final values = c.themeSettingsDrafts.read(scope);
+    if (scope == _publishScope) {
+      _enabled = values['enabled'] as bool;
+      _scheduled = values['scheduled'] as bool;
+      _moodImages = values['images'] as bool;
+      _hoursField.text = values['hours'] as String;
+      _dailyField.text = values['daily'] as String;
+      _hours = double.tryParse(_hoursField.text) ?? 6;
+      _daily = double.tryParse(_dailyField.text) ?? 1;
+    } else {
+      _autoCommentSettings = {
+        ..._autoCommentSettings,
+        'enabled': values['enabled'],
+        'useImage': values['images']
+      };
+      _autoCommentDaily.text = values['daily'] as String;
+      _autoCommentGap.text = values['gap'] as String;
+      _autoCommentChars.text = values['chars'] as String;
+      _autoCommentWindow.text = values['window'] as String;
+      _autoCommentTargets = Map<String, String>.from(values['targets'] as Map);
+    }
+    _draftReady.add(scope);
+  }
+
+  void _commitDraft(String scope, Map<String, Object?> saved) {
+    final latest = c.themeSettingsDrafts.read(scope);
+    c.themeSettingsDrafts.commit(scope, saved);
+    c.themeSettingsDrafts.update(scope, latest);
+  }
+
   LauncherAppController get c => widget.controller;
 
   @override
   void initState() {
     super.initState();
+    for (final field in [_hoursField, _dailyField]) {
+      field.addListener(() => _stage(_publishScope));
+    }
+    for (final field in [
+      _autoCommentDaily,
+      _autoCommentGap,
+      _autoCommentChars,
+      _autoCommentWindow
+    ]) {
+      field.addListener(() => _stage(_autoScope));
+    }
     _loadSettings();
     _loadAutoSettings();
     _loadAutoComment();
@@ -276,8 +348,7 @@ class _MomentsPageState extends State<MomentsPage> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const H2('朋友圈主动评论'),
         const SizedBox(height: 4),
-        const Small(
-            '读取朋友圈快照后，挑一条名单内好友的新动态，用你的人设写一句评论。默认关闭；只评论本地缓存里已有的动态。'),
+        const Small('读取朋友圈快照后，挑一条名单内好友的新动态，用你的人设写一句评论。默认关闭；只评论本地缓存里已有的动态。'),
         const SizedBox(height: 10),
         Wrap(spacing: 18, runSpacing: 8, children: [
           LauncherCheckbox(
@@ -680,6 +751,7 @@ class _MomentsPageState extends State<MomentsPage> {
           : data.data;
       if (!mounted) return;
       setState(() {
+        _restoringDraft = true;
         _enabled = value['featureEnabled'] == true;
         _scheduled = value['enabled'] == true;
         _moodImages = value['withImage'] != false;
@@ -687,6 +759,8 @@ class _MomentsPageState extends State<MomentsPage> {
         _daily = (value['maxPerDay'] as num?)?.toDouble() ?? 1;
         _hoursField.text = '$_hours';
         _dailyField.text = '${_daily.round()}';
+        _openDraft(_publishScope);
+        _restoringDraft = false;
       });
     } catch (error) {
       if (mounted) setState(() => _readError = '读取发表设置失败：$error');
@@ -741,6 +815,7 @@ class _MomentsPageState extends State<MomentsPage> {
       if (!mounted) return;
       setState(() {
         if (settings is Map<String, dynamic>) {
+          _restoringDraft = true;
           _autoCommentSettings = Map<String, dynamic>.from(settings);
           _autoCommentDaily.text = '${settings['maxPerDay'] ?? 3}';
           _autoCommentGap.text = '${settings['minGapMinutes'] ?? 120}';
@@ -754,6 +829,8 @@ class _MomentsPageState extends State<MomentsPage> {
           _autoCommentTargets = <String, String>{
             for (final id in ids) id: known[id] ?? id,
           };
+          _openDraft(_autoScope);
+          _restoringDraft = false;
         }
         if (status is Map<String, dynamic>) {
           _autoCommentStatus = Map<String, dynamic>.from(status);
@@ -768,7 +845,7 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Future<void> _saveAutoComment(
       {bool? enabled, bool? useImage, String? removeTarget}) async {
-    if (_autoCommentSaving) return;
+    if (_autoCommentSaving || !_draftReady.contains(_autoScope)) return;
     final targets = Map<String, String>.from(_autoCommentTargets);
     if (removeTarget != null) targets.remove(removeTarget);
     final nextEnabled = enabled ?? _autoCommentSettings['enabled'] == true;
@@ -783,8 +860,7 @@ class _MomentsPageState extends State<MomentsPage> {
           int.tryParse(_autoCommentGap.text.trim()) ?? 120,
       'moments.autoCommentMaxChars':
           int.tryParse(_autoCommentChars.text.trim()) ?? 20,
-      'moments.autoCommentWindow':
-          window.isEmpty ? '09:00-23:00' : window,
+      'moments.autoCommentWindow': window.isEmpty ? '09:00-23:00' : window,
       'moments.autoCommentTargets': targets.keys.join(' '),
     };
     setState(() {
@@ -797,11 +873,14 @@ class _MomentsPageState extends State<MomentsPage> {
       };
       _autoCommentTargets = targets;
     });
+    _stage(_autoScope);
+    final savedDraft = _autoDraft();
     try {
       final result = await c.api.post('/api/moments/settings', body);
       if (!result.ok) {
         throw LauncherApiException(result.error ?? '保存主动评论设置失败');
       }
+      _commitDraft(_autoScope, savedDraft);
       if (!mounted) return;
       setState(() => _autoCommentMessage = '主动评论设置已保存。');
       await _loadAutoComment();
@@ -881,6 +960,9 @@ class _MomentsPageState extends State<MomentsPage> {
   }
 
   Future<void> _save() async {
+    if (!_draftReady.contains(_publishScope)) throw StateError('请先读取发表设置');
+    _stage(_publishScope);
+    final savedDraft = _publishDraft();
     final result = await c.api.post('/api/moments/publish-settings', {
       'featureEnabled': _enabled,
       'enabled': _scheduled,
@@ -892,6 +974,7 @@ class _MomentsPageState extends State<MomentsPage> {
       if (mounted) setState(() => _readError = result.error);
       throw LauncherApiException(result.error ?? '保存失败');
     }
+    _commitDraft(_publishScope, savedDraft);
   }
 
   Future<void> _publishNow() async {
@@ -1087,21 +1170,28 @@ class _MomentsPageState extends State<MomentsPage> {
                           LauncherCheckbox(
                               value: _enabled,
                               label: '启用朋友圈发表',
-                              onChanged: (value) =>
-                                  setState(() => _enabled = value)),
+                              onChanged: (value) => setState(() {
+                                    _enabled = value;
+                                    _stage(_publishScope);
+                                  })),
                           LauncherCheckbox(
                               value: _scheduled,
                               label: '定时自动发表',
-                              onChanged: (value) =>
-                                  setState(() => _scheduled = value)),
+                              onChanged: (value) => setState(() {
+                                    _scheduled = value;
+                                    _stage(_publishScope);
+                                  })),
                           LauncherCheckbox(
                               value: _moodImages,
                               label: '按情绪配一张图片',
-                              onChanged: (value) =>
-                                  setState(() => _moodImages = value)),
+                              onChanged: (value) => setState(() {
+                                    _moodImages = value;
+                                    _stage(_publishScope);
+                                  })),
                         ]),
                         const SizedBox(height: 6),
-                        const Small('后台模式仅支持手动纯文字发表，请预先打开空白的微信发表面板并确认可见范围。定时发表和配图需选择仅前台模式。'),
+                        const Small(
+                            '后台模式仅支持手动纯文字发表，请预先打开空白的微信发表面板并确认可见范围。定时发表和配图需选择仅前台模式。'),
                         const SizedBox(height: 14),
                         Wrap(
                             spacing: 8,
