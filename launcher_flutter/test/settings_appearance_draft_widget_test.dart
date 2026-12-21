@@ -49,7 +49,7 @@ void main() {
     expect(c.config, same(saved));
     expect(find.text('自定义内置外观'), findsNothing);
     expect(find.byTooltip('切换深色'), findsNothing);
-    expect(find.byTooltip('外观与主题'), findsOneWidget);
+    expect(find.byTooltip('外观与主题'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     c.activeTheme = null;
     c.activeThemePluginId = '';
@@ -59,7 +59,7 @@ void main() {
   });
 
   testWidgets(
-      'settings links to the only appearance editor and preserves its draft',
+      'settings has no appearance link and the themes page preserves drafts',
       (tester) async {
     tester.view.physicalSize = const Size(1280, 1000);
     tester.view.devicePixelRatio = 1;
@@ -112,10 +112,7 @@ void main() {
     await tester.pumpWidget(page(settings: true));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('主题色'), findsNothing);
-    await tester.ensureVisible(find.text('管理外观与主题'));
-    await tester.pump(const Duration(milliseconds: 350));
-    await tester.tap(find.text('管理外观与主题'));
-    expect(controller.page, LauncherPage.themes);
+    expect(find.text('管理外观与主题'), findsNothing);
     await tester.pumpWidget(page());
     await tester.pumpAndSettle();
     await tester.tap(find.text('自定义内置外观'));

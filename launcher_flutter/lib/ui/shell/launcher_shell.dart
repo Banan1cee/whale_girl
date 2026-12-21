@@ -1050,16 +1050,6 @@ class _TopBar extends StatelessWidget {
             },
           ),
         );
-      case 'theme':
-        return _TopIcon(
-          paint: paint,
-          base: base,
-          foreground: skin['bar'].color,
-          icon: Icons.palette_outlined,
-          tooltip: '外观与主题',
-          onTap: () =>
-              (openNative ?? controller.selectPage)(LauncherPage.themes),
-        );
       case 'settings':
         return _TopIcon(
           paint: paint,

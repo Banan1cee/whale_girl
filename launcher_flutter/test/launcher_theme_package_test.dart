@@ -202,8 +202,8 @@ void main() {
     expect(tokens.topBarBrandIcon, 'sparkle');
     expect(tokens.topBarShowVersion, isTrue);
     expect(tokens.topBarShowStatus, isTrue);
-    expect(tokens.topBarActions,
-        ['announcement', 'theme', 'settings', 'restart', 'power']);
+    expect(
+        tokens.topBarActions, ['announcement', 'settings', 'restart', 'power']);
     expect(tokens.navigationItemLabels['status'], '总览');
     expect(tokens.navigationItemIcons['status'], 'dashboard');
     expect(tokens.navigationGroupLabels['workspace'], '主菜单');

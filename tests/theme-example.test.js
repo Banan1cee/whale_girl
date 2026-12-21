@@ -8,7 +8,7 @@ async function main() {
   const theme = JSON.parse(fs.readFileSync(path.join(root, 'theme.json'), 'utf8'));
   const html = fs.readFileSync(path.join(root, theme.ui.entry), 'utf8');
   const listeners = new Map(), nodes = new Map(), writes = [], navigations = [];
-  for (const selector of ['#runtime-label', '#app-version', '.pill', '#open-settings', '#connection-state', '#persona-list', '#select-persona', '#appearance-state', '#toggle-appearance', '#notice', '#start-runtime', '#stop-runtime', '#disable-motion']) {
+  for (const selector of ['#runtime-label', '#app-version', '.pill', '#open-settings', '#connection-state', '#persona-list', '#select-persona', '#appearance-state', '#notice', '#start-runtime', '#stop-runtime', '#disable-motion']) {
     const classes = new Set();
     nodes.set(selector, {textContent: '', value: 'default', dataset: {}, disabled: false,
       children: [], replaceChildren(...children) { this.children = children; },
@@ -95,7 +95,7 @@ async function main() {
   assert.equal(nodes.get('#persona-list').children[0].textContent, '<b>安全文本</b>');
   assert.equal(nodes.get('#select-persona').disabled, false);
   await click('#select-persona');
-  await click('#toggle-appearance');
+  assert.doesNotMatch(html, /id="toggle-appearance"/);
   assert.deepEqual(writes, [['persona', 'default']]);
   assert.equal(navigations.at(-1), 'themes');
   assert.ok(!html.includes('切换深浅色'));

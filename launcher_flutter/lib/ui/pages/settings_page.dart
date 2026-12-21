@@ -755,15 +755,6 @@ class _SettingsPageState extends State<SettingsPage> {
           AutoSaveForm(save: _saveAdmin, child: _adminCard(colors)),
           const SizedBox(height: 14),
           _advancedCard(colors),
-          const SizedBox(height: 14),
-          Card(
-              child: ListTile(
-            leading: const Icon(Icons.palette_outlined),
-            title: const Text('管理外观与主题'),
-            subtitle: Text(c.activeTheme?.name ?? '鲸鲸内置外观'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => c.selectPage(LauncherPage.themes),
-          )),
           const SizedBox(height: 10),
           LauncherCard(
             padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),

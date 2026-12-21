@@ -13,7 +13,6 @@
       <span data-slot="version" style="background:#16362E"></span>
       <button data-slot="status" style="background:#16362E;border-radius:16px"></button>
       <button data-slot="announcement"></button>
-      <button data-slot="theme" style="color:#75E0C1"></button>
       <button data-slot="settings"></button>
       <button data-slot="restart" style="background:#16362E;border-radius:12px">重启</button>
       <button data-slot="power" style="background:#75E0C1;color:#081410;border-radius:16px">启动</button>
@@ -47,7 +46,7 @@
         <section class="business" aria-label="工作台操作">
           <article data-theme-section="status bridge"><h2>连接状态</h2><p id="connection-state">正在读取连接状态…</p><div class="runtime-actions"><button id="start-runtime">启动内核</button><button id="stop-runtime">停止内核</button></div><p class="hint">启动与停止会由宿主确认。</p></article>
           <article data-theme-section="status persona"><h2>人设预设</h2><label for="persona-list">选择预设</label><select id="persona-list"></select><button id="select-persona" disabled>应用人设</button></article>
-          <article data-theme-section="status settings"><h2>主题偏好</h2><label class="motion-toggle"><input id="disable-motion" type="checkbox"> 关闭海洋动画</label><button id="toggle-appearance">管理外观与主题</button></article>
+          <article data-theme-section="status settings"><h2>主题偏好</h2><label class="motion-toggle"><input id="disable-motion" type="checkbox"> 关闭海洋动画</label></article>
         </section>
         <p id="notice" role="status" aria-live="polite">正在连接宿主…</p>
         <section id="theme-settings-panels" class="settings-panels" data-theme-section="voice moments persona reminders" aria-label="常用业务设置">

@@ -231,27 +231,19 @@ void main() {
 
     final settingsX = tester.getCenter(find.byTooltip('设置')).dx;
     final announcementX = tester.getCenter(find.byTooltip('通知')).dx;
-    final themeX = tester.getCenter(find.byTooltip('外观与主题')).dx;
+    expect(find.byTooltip('外观与主题'), findsNothing);
     final restartX = tester.getCenter(find.byTooltip('重启')).dx;
     final powerX =
         tester.getCenter(find.byIcon(Icons.power_settings_new_rounded)).dx;
     expect(settingsX, lessThan(restartX));
-    expect(announcementX, lessThan(themeX));
-    expect(themeX, lessThan(settingsX));
+    expect(announcementX, lessThan(settingsX));
     expect(restartX, lessThan(powerX));
 
     List<Rect> positions() => [
           for (final finder in [
             find.byIcon(Icons.star_rounded),
             find.text('v9.9.9'),
-            for (final label in [
-              '查看内核、桥接与微信状态',
-              '通知',
-              '外观与主题',
-              '设置',
-              '重启',
-              '启动'
-            ])
+            for (final label in ['查看内核、桥接与微信状态', '通知', '设置', '重启', '启动'])
               find.byTooltip(label)
           ])
             tester.getRect(find.descendant(
@@ -285,7 +277,8 @@ void main() {
     tester.view.physicalSize = const Size(1440, 900);
     await tester.pumpWidget(_shell(controller, tokens));
     await tester.pump();
-    await tester.tap(find.byTooltip('外观与主题'));
+    await tester.ensureVisible(find.text('外观与主题'));
+    await tester.tap(find.text('外观与主题'));
     await tester.pump();
     expect(controller.page, LauncherPage.themes);
     final hiddenStatusTokens =

@@ -68,7 +68,18 @@ await whale.theme.ready();
                 'persona = missing CSS, bridge = missing SVG, reminders = overflow, themes = no navigation. ${c.statusText}');
         await applied;
         expect(c.activeThemePluginId, item.id);
-        await tester.tap(find.byTooltip('外观与主题').first);
+        await tester.tap(find.descendant(
+            of: find.byKey(const ValueKey('launcher-top-bar')),
+            matching: find.byTooltip('设置')));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(c.page, LauncherPage.settings);
+        expect(find.text('管理外观与主题'), findsNothing);
+        final themes = find.text('外观与主题').evaluate().isEmpty
+            ? find.byTooltip('外观与主题')
+            : find.text('外观与主题');
+        await tester.ensureVisible(themes);
+        await tester.pump();
+        await tester.tap(themes);
         await tester.pump(const Duration(milliseconds: 300));
         expect(c.page, LauncherPage.themes);
         expect(find.text('恢复内置'), findsOneWidget);
@@ -79,15 +90,25 @@ await whale.theme.ready();
           return;
         }
         await tester.tap(find.text('恢复内置'));
-        for (var i = 0; i < 30 && c.activeTheme != null; i++) {
+        final editor = find.text('自定义内置外观');
+        for (var i = 0; i < 30 && editor.evaluate().isEmpty; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
         expect(c.activeTheme, isNull);
-        expect(find.text('自定义内置外观'), findsOneWidget);
+        expect(editor, findsOneWidget);
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());
         c.dispose();
-        await root.delete(recursive: true);
+        // Windows 在 WebView 销毁后可能短暂持有临时文件。
+        for (var attempt = 0;; attempt++) {
+          try {
+            await root.delete(recursive: true);
+            break;
+          } on FileSystemException catch (error) {
+            if (error.osError?.errorCode != 32 || attempt >= 20) rethrow;
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+        }
       }
     }, skip: !Platform.isWindows || directory.isEmpty);
   }

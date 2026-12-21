@@ -285,8 +285,6 @@ $('#open-settings').addEventListener('click', event => run(event.currentTarget,
   () => whale.navigation.openNative('settings'), '已打开原生设置。'));
 $('#select-persona').addEventListener('click', event => run(event.currentTarget,
   () => whale.persona.select($('#persona-list').value), '已请求应用人设。'));
-$('#toggle-appearance').addEventListener('click', event => run(event.currentTarget,
-  () => whale.navigation.openNative('themes'), '已打开外观与主题。'));
 setupTideControls();
 start().catch(error => {
   statusLabel.textContent = `主题 SDK 暂不可用 (${error.code || 'ERROR'})`;
