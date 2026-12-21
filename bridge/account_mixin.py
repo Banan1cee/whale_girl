@@ -3,6 +3,7 @@
 import re
 
 import engine as G
+import proc_files
 
 # 微信内部 id / 群 id：会话列表和搜索框都不认这种写法（搜索框只认昵称、备注、微信号），
 # 拿它当关键词只会白跑十几秒再失败 —— 2026-11-08 21:35 的卡死就是这么来的。
@@ -251,18 +252,16 @@ class AccountMixin:
 
     def _window_account_matches(self, pid):
         """用进程打开的数据库文件识别账号，窗口隐藏或 UIA 未就绪也能查。"""
-        import psutil
         from pathlib import Path
         account_dir = getattr(self.db, 'account_dir', '')
         if not account_dir:
             return None
-        try:
-            opened = psutil.Process(pid).open_files()
-        except (psutil.Error, OSError):
+        opened = proc_files.open_files(pid)
+        if opened is None:
             return None
         owners = set()
-        for item in opened:
-            parents = Path(item.path).parents
+        for path in opened:
+            parents = Path(path).parents
             for directory in parents:
                 if directory.name.lower() == 'db_storage':
                     owners.add(G.os.path.normcase(G.os.path.normpath(directory.parent)))
@@ -285,8 +284,8 @@ class AccountMixin:
             try:
                 if (proc.info.get('name') or '').lower() not in ('weixin.exe', 'wechat.exe'):
                     continue
-                for item in proc.open_files():
-                    for directory in Path(item.path).parents:
+                for path in (proc_files.open_files(proc.pid) or ()):
+                    for directory in Path(path).parents:
                         if directory.name.lower() == 'db_storage':
                             out.add(directory.parent.name)
                             break
