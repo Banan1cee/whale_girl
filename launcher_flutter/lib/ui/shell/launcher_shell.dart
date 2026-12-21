@@ -368,7 +368,6 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       _nativePages.clear();
       _fullThemeBypassed = false;
     }
-    _pages.putIfAbsent(controller.page, () => _pageFor(controller.page));
     final colors = LauncherTheme.of(context).colors;
     final executable = controller.activeExecutableTheme;
     final full = executable?.fullSurface;
@@ -400,16 +399,6 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                   setState(() => _fullThemeBypassed = true);
                   controller.selectPage(page);
                 }),
-            Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  key: const ValueKey('full-theme-native-recovery'),
-                  onPressed: () {
-                    setState(() => _fullThemeBypassed = true);
-                    controller.selectPage(LauncherPage.settings);
-                  },
-                  child: const Text('打开原生界面'),
-                )),
             Expanded(
                 child: LauncherThemeSurfaceHost(
               key: _fullThemeKey(executable),
@@ -437,6 +426,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
             )),
           ]));
     }
+    _pages.putIfAbsent(controller.page, () => _pageFor(controller.page));
     return Scaffold(
       backgroundColor: colors.bg,
       body: Stack(
@@ -449,22 +439,6 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
           Column(
             children: <Widget>[
               _TopBar(controller: controller),
-              if (full != null && _fullThemeBypassed)
-                Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      key: const ValueKey('full-theme-return'),
-                      onPressed: () async {
-                        final saved = await AutoSaveForm.flushAll();
-                        if (saved &&
-                            mounted &&
-                            identical(
-                                controller.activeExecutableTheme, executable)) {
-                          setState(() => _fullThemeBypassed = false);
-                        }
-                      },
-                      child: const Text('返回主题界面'),
-                    )),
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
@@ -526,6 +500,29 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     );
   }
 
+  Widget _themesPage() {
+    final page = ThemesPage(controller: controller);
+    final executable = controller.activeExecutableTheme;
+    if (!_fullThemeBypassed || executable == null) return page;
+    return Column(children: [
+      Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            key: const ValueKey('full-theme-return'),
+            onPressed: () async {
+              final saved = await AutoSaveForm.flushAll();
+              if (saved &&
+                  mounted &&
+                  identical(controller.activeExecutableTheme, executable)) {
+                setState(() => _fullThemeBypassed = false);
+              }
+            },
+            child: const Text('返回主题界面'),
+          )),
+      Expanded(child: page),
+    ]);
+  }
+
   Widget _pageFor(LauncherPage page) {
     final builtIn = switch (page) {
       LauncherPage.status => StatusPage(controller: controller),
@@ -537,7 +534,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       LauncherPage.bridge => BridgePage(controller: controller),
       LauncherPage.diagnostics => DiagnosticsPage(controller: controller),
       LauncherPage.plugins => PluginsPage(controller: controller),
-      LauncherPage.themes => ThemesPage(controller: controller),
+      LauncherPage.themes => _themesPage(),
       LauncherPage.settings => SettingsPage(controller: controller),
     };
     final executable = controller.activeExecutableTheme;

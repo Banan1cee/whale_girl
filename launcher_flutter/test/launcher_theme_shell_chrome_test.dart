@@ -129,18 +129,26 @@ void main() {
     controller.snapshot =
         const LauncherRuntimeSnapshot(nodeUp: true, kernelPid: 4242);
     await tester.pumpWidget(_shell(controller, const LauncherChromeTokens()));
+    expect(find.text('打开原生界面'), findsNothing);
     await tester.pump();
     await tester.pump();
-    expect(find.byKey(const ValueKey('full-theme-return')), findsOneWidget);
+    expect(find.byKey(const ValueKey('full-theme-return')), findsNothing);
     expect(controller.page, LauncherPage.settings);
     expect(controller.snapshot.kernelPid, 4242);
+    controller.selectPage(LauncherPage.plugins);
+    await tester.pumpWidget(_shell(controller, const LauncherChromeTokens()));
+    expect(find.byKey(const ValueKey('full-theme-return')), findsNothing);
+    controller.selectPage(LauncherPage.themes);
+    await tester.pumpWidget(_shell(controller, const LauncherChromeTokens()));
+    expect(find.byKey(const ValueKey('full-theme-return')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('full-theme-return')));
     await tester.pump();
     await tester.pump();
-    expect(find.byKey(const ValueKey('full-theme-return')), findsOneWidget);
+    expect(find.byKey(const ValueKey('full-theme-return')), findsNothing);
     expect(controller.page, LauncherPage.settings);
     expect(controller.snapshot.kernelPid, 4242);
     await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
   });
   testWidgets('theme navigation renders custom labels, icons and groups',
       (tester) async {
