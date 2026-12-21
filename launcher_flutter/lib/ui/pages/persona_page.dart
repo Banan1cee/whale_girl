@@ -453,7 +453,14 @@ class _PersonaPageState extends State<PersonaPage> {
       if (!mounted) return;
       final selected = await showContactPicker(
         context,
-        contacts: contacts.where((item) => !contactIsGroup(item)).toList(),
+        contacts: contacts.where((item) {
+          final id = '${item['wxid'] ?? item['id'] ?? ''}'.trim().toLowerCase();
+          return !contactIsGroup(item) && id.isNotEmpty &&
+              id != 'filehelper' && id != 'unknown' &&
+              !_masterAccounts.asMap().entries.any((entry) =>
+                  entry.key != index &&
+                  (entry.value['wxid'] ?? '').toLowerCase() == id);
+        }).toList(),
         title: index == null ? '选择主人联系人' : '更换主人联系人',
         selectedIds: current['wxid']?.isNotEmpty == true
             ? <String>{current['wxid']!}
@@ -472,7 +479,7 @@ class _PersonaPageState extends State<PersonaPage> {
       final entry = <String, String>{
         'name': name,
         'wxid': wxid,
-        'wechatId': current['wechatId'] ?? '',
+        'wechatId': '${contact['wechatId'] ?? ''}'.trim(),
       };
       setState(() {
         if (index == null) {

@@ -67,7 +67,7 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
     }).toList(growable: false);
     final rows = eligible.where((item) {
       return query.isEmpty ||
-          ['name', 'nickname', 'remark', 'wxid', 'id'].any(
+          ['name', 'nickname', 'remark', 'wechatId', 'wxid', 'id'].any(
             (key) => '${item[key] ?? ''}'.toLowerCase().contains(query),
           );
     }).toList(growable: false);
@@ -88,7 +88,10 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
         }),
       ],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        LauncherField(controller: _search, hint: '搜索联系人或群聊'),
+        LauncherField(
+            controller: _search,
+            hint: '搜索名字、备注、微信号或内部 ID',
+            onChanged: (_) => setState(() {})),
         const SizedBox(height: 8),
         SizedBox(
           height: 300,
