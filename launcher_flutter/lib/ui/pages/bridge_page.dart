@@ -18,6 +18,8 @@ class BridgePage extends StatefulWidget {
 }
 
 class _BridgePageState extends State<BridgePage> {
+  static const _draftScope = 'launcher/settings/bridge';
+  bool _restoringDraft = false;
   List<Map<String, dynamic>> _accounts = const <Map<String, dynamic>>[];
   final Set<String> _selectedContacts = <String>{};
   String _sendMethod = '自动：后台优先，失败回前台';
@@ -61,9 +63,57 @@ class _BridgePageState extends State<BridgePage> {
 
   LauncherAppController get c => widget.controller;
 
+  Map<String, TextEditingController> get _draftFields => {
+        'replyChance': _replyChance,
+        'backChance': _backChance,
+        'patCooldown': _patCooldown,
+        'patMax': _patMax,
+        'charGap': _charGap,
+      };
+
+  Map<String, Object?> _draftSnapshot() => {
+        for (final entry in _draftFields.entries) entry.key: entry.value.text,
+        'sendMethod': _sendMethod,
+        'guard': _guard,
+        'imageMode': _imageMode,
+        'snap': _snap,
+        'charMode': _charMode,
+        'unhide': _unhide,
+        'verify': _verify,
+        'strip': _strip,
+      };
+
+  void _stageDraft() {
+    if (!_configLoaded || _restoringDraft) return;
+    c.themeSettingsDrafts.update(_draftScope, _draftSnapshot());
+  }
+
+  void _changeCompatibility(VoidCallback action) {
+    setState(action);
+    _stageDraft();
+  }
+
+  void _restoreDraft() {
+    final draft = c.themeSettingsDrafts.read(_draftScope);
+    for (final entry in _draftFields.entries) {
+      entry.value.text = draft[entry.key] as String;
+    }
+    _sendMethod = draft['sendMethod'] as String;
+    _guard = draft['guard'] as bool;
+    _imageMode = draft['imageMode'] as String;
+    _snap = draft['snap'] as bool;
+    _charMode = draft['charMode'] as String;
+    _unhide = draft['unhide'] as bool;
+    _verify = draft['verify'] as bool;
+    _strip = draft['strip'] as bool;
+  }
+
   @override
   void initState() {
     super.initState();
+    for (final field in _draftFields.values) {
+      field.addListener(_stageDraft);
+    }
     _nodeReady = c.snapshot.nodeReady;
     c.addListener(_onKernelChanged);
     _loadAccounts();
@@ -121,6 +171,7 @@ class _BridgePageState extends State<BridgePage> {
       final bg = wx['bgSend'] as Map<String, dynamic>? ?? {};
       final pat = config['pat'] as Map<String, dynamic>? ?? {};
       setState(() {
+        _restoringDraft = true;
         _guard = wx['accountGuard'] == true;
         _boundAccount = '${wx['account'] ?? ''}';
         _snap = (config['features'] as Map?)?['pat'] == true;
@@ -139,6 +190,9 @@ class _BridgePageState extends State<BridgePage> {
         _unhide = bg['unhideWindow'] != false;
         _verify = bg['verify'] != false;
         _strip = bg['stripUnencodable'] != false;
+        c.themeSettingsDrafts.open(_draftScope, _draftSnapshot());
+        _restoreDraft();
+        _restoringDraft = false;
         _configLoaded = true;
       });
     } catch (error) {
@@ -148,6 +202,8 @@ class _BridgePageState extends State<BridgePage> {
 
   Future<void> _saveCompatibility() async {
     if (!_configLoaded) throw StateError('请先读取桥接设置');
+    _stageDraft();
+    final savedDraft = _draftSnapshot();
     double chance(TextEditingController field, String label) {
       final value = double.tryParse(field.text.trim());
       if (value == null || !value.isFinite || value < 0 || value > 100) {
@@ -182,6 +238,9 @@ class _BridgePageState extends State<BridgePage> {
       'wechat.backgroundSend': _sendMethod != '仅前台：传统前台发送',
     }, done: '桥接兼容选项已保存');
     if (!ok) throw LauncherApiException(c.statusText);
+    final latestDraft = c.themeSettingsDrafts.read(_draftScope);
+    c.themeSettingsDrafts.commit(_draftScope, savedDraft);
+    c.themeSettingsDrafts.update(_draftScope, latestDraft);
   }
 
   Future<void> _refreshAccounts() async {
@@ -463,7 +522,7 @@ class _BridgePageState extends State<BridgePage> {
                               '仅前台：传统前台发送',
                               '后台严格（原有设置）'
                             ],
-                            onChanged: (value) => setState(
+                            onChanged: (value) => _changeCompatibility(
                                 () => _sendMethod = value ?? _sendMethod),
                           )),
                     ]),
@@ -527,7 +586,8 @@ class _BridgePageState extends State<BridgePage> {
                               LauncherCheckbox(
                                   value: _guard,
                                   label: '双开守卫',
-                                  onChanged: (v) => setState(() => _guard = v)),
+                                  onChanged: (v) =>
+                                      _changeCompatibility(() => _guard = v)),
                               LauncherButton('手动绑定账号',
                                   onPressed: !_configLoaded ||
                                           _scanningAccounts ||
@@ -544,14 +604,14 @@ class _BridgePageState extends State<BridgePage> {
                                 child: LauncherCombo(
                                     value: _imageMode,
                                     items: const ['本地清晰取图（默认）', '窗口截图'],
-                                    onChanged: (v) => setState(
+                                    onChanged: (v) => _changeCompatibility(
                                         () => _imageMode = v ?? _imageMode))),
                             const SizedBox(height: 10),
                             LauncherCheckbox(
                                 value: _snap,
                                 label: '启用拍一拍',
                                 onChanged: (value) =>
-                                    setState(() => _snap = value)),
+                                    _changeCompatibility(() => _snap = value)),
                             const SizedBox(height: 12),
                             Wrap(spacing: 12, runSpacing: 8, children: [
                               for (final entry in {
@@ -583,8 +643,10 @@ class _BridgePageState extends State<BridgePage> {
                                                 'gbk',
                                                 'utf16'
                                               ],
-                                              onChanged: (v) => setState(() =>
-                                                  _charMode = v ?? 'auto'))),
+                                              onChanged: (v) =>
+                                                  _changeCompatibility(() =>
+                                                      _charMode =
+                                                          v ?? 'auto'))),
                                       SizedBox(
                                           width: 150,
                                           child: LauncherField(
@@ -597,18 +659,18 @@ class _BridgePageState extends State<BridgePage> {
                                     LauncherCheckbox(
                                         value: _unhide,
                                         label: '微信最小化时允许恢复窗口',
-                                        onChanged: (v) =>
-                                            setState(() => _unhide = v)),
+                                        onChanged: (v) => _changeCompatibility(
+                                            () => _unhide = v)),
                                     LauncherCheckbox(
                                         value: _verify,
                                         label: '发送后回读确认',
-                                        onChanged: (v) =>
-                                            setState(() => _verify = v)),
+                                        onChanged: (v) => _changeCompatibility(
+                                            () => _verify = v)),
                                     LauncherCheckbox(
                                         value: _strip,
                                         label: '过滤无法编码字符',
-                                        onChanged: (v) =>
-                                            setState(() => _strip = v)),
+                                        onChanged: (v) => _changeCompatibility(
+                                            () => _strip = v)),
                                   ],
                                 )),
                             const SizedBox(height: 12),

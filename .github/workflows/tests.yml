@@ -46,7 +46,8 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: pwsh
         run: |
-          $files = @(git diff --name-only ${{ github.event.pull_request.base.sha }} HEAD)
+          # main 前进后事件中的 base.sha 可能已不在两层浅克隆中；第一父提交就是实际合并基线。
+          $files = @(git diff --name-only HEAD^1 HEAD)
           if ($LASTEXITCODE -ne 0) { throw '无法判断 PR 改动' }
           $ciChanged = $files -match '^(\.github/workflows/tests\.yml|scripts/test-tasks\.(js|json))$'
           function Matches([string[]]$patterns) {

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_controller.dart';
+import '../../app/launcher_moments_operations.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
 import '../tokens/launcher_tokens.dart';
@@ -80,11 +81,164 @@ class _MomentsPageState extends State<MomentsPage> {
   String _autoCommentMessage = '';
   String _autoCommentPreview = '';
 
+  static const _publishScope = 'launcher/settings/moments/publish';
+  static const _autoScope = 'launcher/settings/moments/auto-comment';
+  final _draftReady = <String>{};
+  bool _restoringDraft = false;
+
+  Map<String, Object?> _publishDraft() => {
+        'enabled': _enabled,
+        'scheduled': _scheduled,
+        'images': _moodImages,
+        'hours': _hoursField.text,
+        'daily': _dailyField.text,
+      };
+  Map<String, Object?> _autoDraft() => {
+        'enabled': _autoCommentSettings['enabled'] == true,
+        'images': _autoCommentSettings['useImage'] == true,
+        'daily': _autoCommentDaily.text,
+        'gap': _autoCommentGap.text,
+        'chars': _autoCommentChars.text,
+        'window': _autoCommentWindow.text,
+        'targets': Map<String, String>.from(_autoCommentTargets),
+      };
+  Map<String, Object?> _draft(String scope) =>
+      scope == _publishScope ? _publishDraft() : _autoDraft();
+  void _stage(String scope) {
+    if (!_restoringDraft && _draftReady.contains(scope)) {
+      c.themeSettingsDrafts.update(scope, _draft(scope));
+    }
+  }
+
+  void _openDraft(String scope) {
+    c.themeSettingsDrafts.open(scope, _draft(scope));
+    final values = c.themeSettingsDrafts.read(scope);
+    if (scope == _publishScope) {
+      _enabled = values['enabled'] as bool;
+      _scheduled = values['scheduled'] as bool;
+      _moodImages = values['images'] as bool;
+      _hoursField.text = values['hours'] as String;
+      _dailyField.text = values['daily'] as String;
+      _hours = double.tryParse(_hoursField.text) ?? 6;
+      _daily = double.tryParse(_dailyField.text) ?? 1;
+    } else {
+      _autoCommentSettings = {
+        ..._autoCommentSettings,
+        'enabled': values['enabled'],
+        'useImage': values['images']
+      };
+      _autoCommentDaily.text = values['daily'] as String;
+      _autoCommentGap.text = values['gap'] as String;
+      _autoCommentChars.text = values['chars'] as String;
+      _autoCommentWindow.text = values['window'] as String;
+      _autoCommentTargets = Map<String, String>.from(values['targets'] as Map);
+    }
+    _draftReady.add(scope);
+  }
+
+  void _commitDraft(String scope, Map<String, Object?> saved) {
+    final latest = c.themeSettingsDrafts.read(scope);
+    c.themeSettingsDrafts.commit(scope, saved);
+    c.themeSettingsDrafts.update(scope, latest);
+  }
+
+  String? _commentDraftScope;
+  bool _restoringExtra = false, _policyReady = false;
+  static const _policyScope = 'launcher/settings/moments/policy';
+  static const _inputScope = 'launcher/settings/moments/input';
+  Map<String, TextEditingController> get _inputEditors => {
+        'keyword': _keyword,
+        'publisher': _publisher,
+        'manualPublisher': _manualPublisher,
+        'comment': _comment,
+        'replyTo': _replyTo,
+        'whitelistId': _whitelistId,
+        'whitelistName': _whitelistName,
+      };
+  Map<String, TextEditingController> get _assistantEditors => {
+        'prompt': _commentPrompt,
+        'interval': _commentInterval,
+        'limit': _commentLimit,
+        'daily': _commentDaily,
+        'start': _commentStart,
+        'end': _commentEnd,
+      };
+  Map<String, Object?> _assistantSnapshot() => {
+        for (final e in _assistantEditors.entries) e.key: e.value.text,
+        'settings': {
+          for (final k in ['enabled', 'auto', 'whitelist'])
+            k: _commentSettings[k]
+        },
+      };
+  Map<String, Object?> _inputSnapshot() => {
+        for (final e in _inputEditors.entries) e.key: e.value.text,
+        'onlySelf': _onlySelf,
+        'action': _action,
+      };
+  void _stageExtra() {
+    if (_restoringExtra) return;
+    c.themeSettingsDrafts.update(_inputScope, _inputSnapshot());
+    if (_policyReady) {
+      c.themeSettingsDrafts
+          .update(_policyScope, {'like': _autoLike, 'read': _autoReadHours});
+    }
+    if (_commentDraftScope != null) {
+      c.themeSettingsDrafts.update(_commentDraftScope!, _assistantSnapshot());
+    }
+  }
+
+  void _openAssistant() {
+    final scope =
+        'launcher/settings/moments/assistant/${Uri.encodeComponent(_commentAccount)}';
+    c.themeSettingsDrafts.open(scope, _assistantSnapshot());
+    final values = c.themeSettingsDrafts.read(scope);
+    for (final e in _assistantEditors.entries) {
+      e.value.text = values[e.key] as String;
+    }
+    _commentSettings
+        .addAll(Map<String, dynamic>.from(values['settings'] as Map));
+    _commentDraftScope = scope;
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _stageExtra();
+  }
+
   LauncherAppController get c => widget.controller;
+  LauncherMomentsOperations get momentsOperations =>
+      LauncherMomentsOperations(c.api);
 
   @override
   void initState() {
     super.initState();
+    _restoringExtra = true;
+    c.themeSettingsDrafts.open(_inputScope, _inputSnapshot());
+    final inputs = c.themeSettingsDrafts.read(_inputScope);
+    for (final e in _inputEditors.entries) {
+      e.value.text = inputs[e.key] as String;
+    }
+    _onlySelf = inputs['onlySelf'] as bool;
+    _action = inputs['action'] as String;
+    _restoringExtra = false;
+    for (final field in [
+      ..._inputEditors.values,
+      ..._assistantEditors.values
+    ]) {
+      field.addListener(_stageExtra);
+    }
+    for (final field in [_hoursField, _dailyField]) {
+      field.addListener(() => _stage(_publishScope));
+    }
+    for (final field in [
+      _autoCommentDaily,
+      _autoCommentGap,
+      _autoCommentChars,
+      _autoCommentWindow
+    ]) {
+      field.addListener(() => _stage(_autoScope));
+    }
     _loadSettings();
     _loadAutoSettings();
     _loadAutoComment();
@@ -121,12 +275,11 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Future<void> _loadCommentSnapshot({bool pollUntilIdle = false}) async {
     try {
-      final result = await c.api.get('/api/moments/comments/snapshot');
-      if (!result.ok) throw LauncherApiException(result.error ?? '读取评论助手状态失败');
-      final snapshot = result.data;
+      final snapshot = await momentsOperations.loadCommentSnapshot();
       if (!mounted) return;
       final settings = snapshot['settings'];
       setState(() {
+        _restoringExtra = true;
         _commentSnapshot = Map<String, dynamic>.from(snapshot);
         if (settings is Map<String, dynamic>) {
           _commentSettings = Map<String, dynamic>.from(settings);
@@ -137,6 +290,8 @@ class _MomentsPageState extends State<MomentsPage> {
           _commentStart.text = '${settings['start'] ?? '08:00'}';
           _commentEnd.text = '${settings['end'] ?? '23:00'}';
         }
+        _openAssistant();
+        _restoringExtra = false;
         _commentBusy = snapshot['busy'] == true;
         _commentError = snapshot['error'] is String &&
                 (snapshot['error'] as String).isNotEmpty
@@ -174,15 +329,8 @@ class _MomentsPageState extends State<MomentsPage> {
     });
     try {
       final account = _commentAccount;
-      final result = action == 'check'
-          ? await c.api
-              .post('/api/moments/comments/check', {'account': account})
-          : await c.api.post('/api/moments/comments/$action', {
-              'account': account,
-              'id': id,
-              if (content != null) 'content': content,
-            });
-      if (!result.ok) throw LauncherApiException(result.error ?? '操作提交失败');
+      await momentsOperations.commentAction(action,
+          account: account, id: id, content: content);
       await _loadCommentSnapshot(pollUntilIdle: true);
     } catch (error) {
       if (mounted) {
@@ -197,15 +345,19 @@ class _MomentsPageState extends State<MomentsPage> {
   Future<void> _saveCommentSettings(Map<String, dynamic> updated) async {
     if (_commentSaving) return;
     setState(() => _commentSaving = true);
+    final scope = _commentDraftScope;
+    final saved = _assistantSnapshot()
+      ..['settings'] = {
+        for (final k in ['enabled', 'auto', 'whitelist']) k: updated[k]
+      };
     try {
       final revision = _commentSnapshot['revision'];
-      final result = await c.api.post('/api/moments/comments/settings', {
-        'account': _commentAccount,
-        'revision': revision is int ? revision : 0,
-        'settings': updated,
-      });
-      if (!result.ok) throw LauncherApiException(result.error ?? '保存评论助手设置失败');
-      if (mounted) {
+      await momentsOperations.saveCommentSettings(
+          account: _commentAccount,
+          revision: revision is int ? revision : 0,
+          settings: updated);
+      if (scope != null) _commitDraft(scope, saved);
+      if (mounted && scope == _commentDraftScope) {
         setState(() {
           _commentSettings = Map<String, dynamic>.from(updated);
           _commentError = null;
@@ -221,7 +373,7 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Future<void> _pickWhitelistContacts() async {
     try {
-      final contacts = await c.api.contacts();
+      final contacts = await momentsOperations.contacts();
       if (!mounted) return;
       final selected = await showDialog<List<Map<String, dynamic>>>(
         context: context,
@@ -276,8 +428,7 @@ class _MomentsPageState extends State<MomentsPage> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const H2('朋友圈主动评论'),
         const SizedBox(height: 4),
-        const Small(
-            '读取朋友圈快照后，挑一条名单内好友的新动态，用你的人设写一句评论。默认关闭；只评论本地缓存里已有的动态。'),
+        const Small('读取朋友圈快照后，挑一条名单内好友的新动态，用你的人设写一句评论。默认关闭；只评论本地缓存里已有的动态。'),
         const SizedBox(height: 10),
         Wrap(spacing: 18, runSpacing: 8, children: [
           LauncherCheckbox(
@@ -674,12 +825,13 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Future<void> _loadSettings() async {
     try {
-      final data = await c.api.get('/api/moments/publish-settings');
-      final value = data.data['settings'] is Map<String, dynamic>
-          ? data.data['settings'] as Map<String, dynamic>
-          : data.data;
+      final data = await momentsOperations.loadPublishSettings();
+      final value = data['settings'] is Map<String, dynamic>
+          ? data['settings'] as Map<String, dynamic>
+          : data;
       if (!mounted) return;
       setState(() {
+        _restoringDraft = true;
         _enabled = value['featureEnabled'] == true;
         _scheduled = value['enabled'] == true;
         _moodImages = value['withImage'] != false;
@@ -687,6 +839,8 @@ class _MomentsPageState extends State<MomentsPage> {
         _daily = (value['maxPerDay'] as num?)?.toDouble() ?? 1;
         _hoursField.text = '$_hours';
         _dailyField.text = '${_daily.round()}';
+        _openDraft(_publishScope);
+        _restoringDraft = false;
       });
     } catch (error) {
       if (mounted) setState(() => _readError = '读取发表设置失败：$error');
@@ -695,17 +849,22 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Future<void> _loadAutoSettings() async {
     try {
-      final result = await c.api.get('/api/moments/settings');
-      if (!result.ok) {
-        throw LauncherApiException(result.error ?? '读取自动策略失败');
-      }
-      final data = result.data['settings'] is Map<String, dynamic>
-          ? result.data['settings'] as Map<String, dynamic>
-          : result.data;
+      final result = await momentsOperations.loadAutomationSettings();
+      final data = result['settings'] is Map<String, dynamic>
+          ? result['settings'] as Map<String, dynamic>
+          : result;
       if (!mounted) return;
       setState(() {
+        _restoringExtra = true;
         _autoLike = data['autoLike'] == true;
         _autoReadHours = (data['autoReadEveryHours'] as num?)?.toInt() ?? 0;
+        c.themeSettingsDrafts
+            .open(_policyScope, {'like': _autoLike, 'read': _autoReadHours});
+        final policy = c.themeSettingsDrafts.read(_policyScope);
+        _autoLike = policy['like'] as bool;
+        _autoReadHours = policy['read'] as int;
+        _policyReady = true;
+        _restoringExtra = false;
         _autoStatus = _autoLike
             ? '自动点赞已开，每天最多 ${data['autoLikeMaxPerDay'] ?? 0} 条。'
             : '自动点赞已关。';
@@ -716,14 +875,14 @@ class _MomentsPageState extends State<MomentsPage> {
   }
 
   Future<void> _saveAutoSettings() async {
+    if (!_policyReady) return;
+    final saved = {'like': _autoLike, 'read': _autoReadHours};
     try {
-      final result = await c.api.post('/api/moments/settings', {
+      await momentsOperations.saveAutomationSettings({
         'moments.autoLike': _autoLike,
         'moments.autoReadEveryHours': _autoReadHours,
       });
-      if (!result.ok) {
-        throw LauncherApiException(result.error ?? '保存自动策略失败');
-      }
+      _commitDraft(_policyScope, saved);
       if (mounted) setState(() => _autoStatus = '自动策略已保存。');
     } catch (error) {
       if (mounted) setState(() => _autoStatus = '保存失败：$error');
@@ -732,15 +891,13 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Future<void> _loadAutoComment() async {
     try {
-      final result = await c.api.get('/api/moments/auto-comment');
-      if (!result.ok) {
-        throw LauncherApiException(result.error ?? '读取主动评论设置失败');
-      }
-      final settings = result.data['settings'];
-      final status = result.data['status'];
+      final result = await momentsOperations.loadAutoComment();
+      final settings = result['settings'];
+      final status = result['status'];
       if (!mounted) return;
       setState(() {
         if (settings is Map<String, dynamic>) {
+          _restoringDraft = true;
           _autoCommentSettings = Map<String, dynamic>.from(settings);
           _autoCommentDaily.text = '${settings['maxPerDay'] ?? 3}';
           _autoCommentGap.text = '${settings['minGapMinutes'] ?? 120}';
@@ -754,6 +911,8 @@ class _MomentsPageState extends State<MomentsPage> {
           _autoCommentTargets = <String, String>{
             for (final id in ids) id: known[id] ?? id,
           };
+          _openDraft(_autoScope);
+          _restoringDraft = false;
         }
         if (status is Map<String, dynamic>) {
           _autoCommentStatus = Map<String, dynamic>.from(status);
@@ -768,7 +927,7 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Future<void> _saveAutoComment(
       {bool? enabled, bool? useImage, String? removeTarget}) async {
-    if (_autoCommentSaving) return;
+    if (_autoCommentSaving || !_draftReady.contains(_autoScope)) return;
     final targets = Map<String, String>.from(_autoCommentTargets);
     if (removeTarget != null) targets.remove(removeTarget);
     final nextEnabled = enabled ?? _autoCommentSettings['enabled'] == true;
@@ -783,8 +942,7 @@ class _MomentsPageState extends State<MomentsPage> {
           int.tryParse(_autoCommentGap.text.trim()) ?? 120,
       'moments.autoCommentMaxChars':
           int.tryParse(_autoCommentChars.text.trim()) ?? 20,
-      'moments.autoCommentWindow':
-          window.isEmpty ? '09:00-23:00' : window,
+      'moments.autoCommentWindow': window.isEmpty ? '09:00-23:00' : window,
       'moments.autoCommentTargets': targets.keys.join(' '),
     };
     setState(() {
@@ -797,11 +955,11 @@ class _MomentsPageState extends State<MomentsPage> {
       };
       _autoCommentTargets = targets;
     });
+    _stage(_autoScope);
+    final savedDraft = _autoDraft();
     try {
-      final result = await c.api.post('/api/moments/settings', body);
-      if (!result.ok) {
-        throw LauncherApiException(result.error ?? '保存主动评论设置失败');
-      }
+      await momentsOperations.saveAutoComment(body);
+      _commitDraft(_autoScope, savedDraft);
       if (!mounted) return;
       setState(() => _autoCommentMessage = '主动评论设置已保存。');
       await _loadAutoComment();
@@ -814,7 +972,7 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Future<void> _pickAutoCommentTargets() async {
     try {
-      final contacts = await c.api.contacts();
+      final contacts = await momentsOperations.contacts();
       if (!mounted) return;
       final selected = await showDialog<List<Map<String, dynamic>>>(
         context: context,
@@ -840,13 +998,9 @@ class _MomentsPageState extends State<MomentsPage> {
       _autoCommentMessage = '';
     });
     try {
-      final result = await c.api
-          .post('/api/moments/auto-comment/preview', const <String, dynamic>{});
-      if (!result.ok) {
-        throw LauncherApiException(result.error ?? '试写失败');
-      }
-      final comment = '${result.data['comment'] ?? ''}';
-      final item = result.data['item'];
+      final result = await momentsOperations.previewAutoComment();
+      final comment = '${result['comment'] ?? ''}';
+      final item = result['item'];
       final nickname =
           item is Map<String, dynamic> ? '${item['nickname'] ?? ''}' : '';
       if (mounted) {
@@ -863,10 +1017,8 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Future<void> _loadLatest() async {
     try {
-      final result = await c.api.get('/api/moments/latest');
-      if (!result.ok) return;
-      final snapshot = result.data['snapshot'];
-      if (snapshot is! Map<String, dynamic>) return;
+      final snapshot = await momentsOperations.loadLatest();
+      if (snapshot == null) return;
       final raw = snapshot['items'] ?? snapshot['posts'];
       if (raw is! List || !mounted) return;
       setState(() {
@@ -881,17 +1033,17 @@ class _MomentsPageState extends State<MomentsPage> {
   }
 
   Future<void> _save() async {
-    final result = await c.api.post('/api/moments/publish-settings', {
+    if (!_draftReady.contains(_publishScope)) throw StateError('请先读取发表设置');
+    _stage(_publishScope);
+    final savedDraft = _publishDraft();
+    await momentsOperations.savePublishSettings({
       'featureEnabled': _enabled,
       'enabled': _scheduled,
       'withImage': _moodImages,
       'interval': _hours,
       'maxPerDay': _daily.round(),
     });
-    if (!result.ok) {
-      if (mounted) setState(() => _readError = result.error);
-      throw LauncherApiException(result.error ?? '保存失败');
-    }
+    _commitDraft(_publishScope, savedDraft);
   }
 
   Future<void> _publishNow() async {
@@ -903,9 +1055,8 @@ class _MomentsPageState extends State<MomentsPage> {
     }
     try {
       await _save();
-      final result = await c.api.post('/api/moments/publish-test',
-          {'confirm': true, 'withImage': _moodImages});
-      if (!result.ok) throw LauncherApiException(result.error ?? '发表失败');
+      await momentsOperations
+          .publishTest({'confirm': true, 'withImage': _moodImages});
     } catch (error) {
       if (mounted) setState(() => _readError = '$error');
     }
@@ -913,10 +1064,8 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Future<void> _openImageFolder(String emotion) async {
     try {
-      final result =
-          await c.api.post('/api/moments/publish-folder', {'emotion': emotion});
-      if (!result.ok) throw LauncherApiException(result.error ?? '打开失败');
-      final directory = result.data['dir'];
+      final result = await momentsOperations.publishFolder(emotion);
+      final directory = result['dir'];
       if (directory is! String || directory.isEmpty) {
         throw StateError('没有返回图片目录');
       }
@@ -932,16 +1081,12 @@ class _MomentsPageState extends State<MomentsPage> {
       _readError = null;
     });
     try {
-      final request = await c.api.post('/api/moments/read', {
-        'limit': 20,
-        'keyword': _keyword.text.trim(),
-        'username': _publisher.text.trim(),
-        'own': _onlySelf,
-      });
-      if (!request.ok) throw LauncherApiException(request.error ?? '读取请求失败');
-      final id = request.data['id'];
-      if (id == null) throw const LauncherApiException('读取请求未返回任务 ID');
-      final snapshot = await _waitMomentResult('$id');
+      final snapshot = await momentsOperations.read(
+          limit: 20,
+          keyword: _keyword.text.trim(),
+          username: _publisher.text.trim(),
+          own: _onlySelf,
+          isActive: () => mounted);
       final raw = snapshot['posts'] ?? snapshot['items'];
       if (!mounted) return;
       setState(() {
@@ -962,24 +1107,6 @@ class _MomentsPageState extends State<MomentsPage> {
     }
   }
 
-  Future<Map<String, dynamic>> _waitMomentResult(String id) async {
-    for (var attempt = 0; attempt < 240; attempt++) {
-      if (!mounted) throw const LauncherApiException('页面已关闭');
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      final result =
-          await c.api.get('/api/moments/result?id=${Uri.encodeComponent(id)}');
-      if (!result.ok) throw LauncherApiException(result.error ?? '读取失败');
-      if (const ['error', 'failed', 'cancelled']
-          .contains(result.data['status'])) {
-        throw LauncherApiException('${result.data['error']}');
-      }
-      if (result.data['status'] == 'done' || result.data['snapshot'] is Map) {
-        return result.data['snapshot'] as Map<String, dynamic>? ?? result.data;
-      }
-    }
-    throw const LauncherApiException('操作超时，请确认桥接在线');
-  }
-
   Future<void> _interact() async {
     if (_reading) return;
     final publisher = _manualPublisher.text.trim();
@@ -993,19 +1120,13 @@ class _MomentsPageState extends State<MomentsPage> {
       _readError = null;
     });
     try {
-      final request = await c.api.post('/api/moments/action', {
-        'action': _action,
-        'publisher': publisher,
-        'keyword': keyword,
-        'content': _comment.text,
-        'replyTo': _replyTo.text.trim(),
-      });
-      if (!request.ok) {
-        throw LauncherApiException(request.error ?? '互动请求失败');
-      }
-      final id = request.data['id'];
-      if (id == null) throw const LauncherApiException('互动请求未返回任务 ID');
-      final state = await _waitMomentResult('$id');
+      final state = await momentsOperations.interact(
+          action: _action,
+          publisher: publisher,
+          keyword: keyword,
+          content: _comment.text,
+          replyTo: _replyTo.text.trim(),
+          isActive: () => mounted);
       if (state['status'] != 'done') {
         throw LauncherApiException('${state['error'] ?? '互动状态未确认'}');
       }
@@ -1087,21 +1208,28 @@ class _MomentsPageState extends State<MomentsPage> {
                           LauncherCheckbox(
                               value: _enabled,
                               label: '启用朋友圈发表',
-                              onChanged: (value) =>
-                                  setState(() => _enabled = value)),
+                              onChanged: (value) => setState(() {
+                                    _enabled = value;
+                                    _stage(_publishScope);
+                                  })),
                           LauncherCheckbox(
                               value: _scheduled,
                               label: '定时自动发表',
-                              onChanged: (value) =>
-                                  setState(() => _scheduled = value)),
+                              onChanged: (value) => setState(() {
+                                    _scheduled = value;
+                                    _stage(_publishScope);
+                                  })),
                           LauncherCheckbox(
                               value: _moodImages,
                               label: '按情绪配一张图片',
-                              onChanged: (value) =>
-                                  setState(() => _moodImages = value)),
+                              onChanged: (value) => setState(() {
+                                    _moodImages = value;
+                                    _stage(_publishScope);
+                                  })),
                         ]),
                         const SizedBox(height: 6),
-                        const Small('后台模式仅支持手动纯文字发表，请预先打开空白的微信发表面板并确认可见范围。定时发表和配图需选择仅前台模式。'),
+                        const Small(
+                            '后台模式仅支持手动纯文字发表，请预先打开空白的微信发表面板并确认可见范围。定时发表和配图需选择仅前台模式。'),
                         const SizedBox(height: 14),
                         Wrap(
                             spacing: 8,

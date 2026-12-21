@@ -326,6 +326,47 @@ test('路由 /api/reminders：列表体字段不变，规则来自能力', async
   });
 });
 
+test('路由 /api/reminders/create：转发到提醒能力并只返回主题可用结果', async () => {
+  const invoked = [];
+  const runtime = {
+    reminders: reminderService(),
+    capabilities: { invokeHost: async (name, input) => {
+      invoked.push({ name, input });
+      return { id: 'r-created', dueAt: 123456, status: 'pending', secret: 'must-not-leak' };
+    } },
+    logger: { info() {} },
+  };
+  const { handler } = reminderRoute(runtime);
+  const req = localReq('POST', '/api/reminders/create');
+  const res = captureRes();
+  const pending = handler(runtime, req, res, {
+    pathname: '/api/reminders/create', method: 'POST',
+    url: new URL('http://x/api/reminders/create'),
+  });
+  withBody(req, { chatId: 'peer', text: '开会', at: 123456, chatType: 'group' }).emit();
+  await pending;
+  assert.deepEqual(invoked, [{ name: 'reminders.create@1', input: {
+    chatId: 'peer', text: '开会', at: 123456, chatType: 'group',
+  } }]);
+  assert.deepEqual(res.body, { ok: true, item: {
+    id: 'r-created', dueAt: 123456, status: 'pending',
+  } });
+});
+
+test('路由 /api/reminders/create：非本机请求不能触发提醒能力', async () => {
+  let invoked = false;
+  const runtime = { reminders: reminderService(), capabilities: {
+    invokeHost() { invoked = true; },
+  } };
+  const { handler } = reminderRoute(runtime);
+  const req = localReq('POST', '/api/reminders/create');
+  req.socket.remoteAddress = '192.0.2.1';
+  const res = captureRes();
+  await handler(runtime, req, res, { pathname: '/api/reminders/create', method: 'POST' });
+  assert.equal(res.statusCode, 403);
+  assert.equal(invoked, false);
+});
+
 test('路由 /api/reminders/due：响应仍带 items/nextDueAt/now，且先过桥接 token', async () => {
   const invoked = [];
   const runtime = {

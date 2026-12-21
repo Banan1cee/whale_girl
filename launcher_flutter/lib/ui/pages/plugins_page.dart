@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:archive/archive.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -9,10 +10,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
+import '../../app/theme/theme_settings_drafts.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
 import '../../data/plugins/plugin_market_category.dart';
 import '../../data/plugins/plugin_market_service.dart';
+import '../../data/theme/launcher_theme_package.dart';
+import 'theme_application_flow.dart';
+import '../../ui/widgets/theme_package_preview.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 import '../../ui/widgets/plugin_settings_form.dart';
@@ -80,7 +85,7 @@ class _PluginsPageState extends State<PluginsPage> {
   Map<String, dynamic> _settingsValue = {};
   final _listScroll = ScrollController();
   final _detailScroll = ScrollController();
-  final _settingsKey = GlobalKey<_PluginSettingsDialogState>();
+  final _settingsKey = GlobalKey<PluginSettingsEditorState>();
   PersonaCatalogEntry? _detailPersona;
   _StickerPackManifest? _detailStickerPack;
   _StickerPackPreview? _stickerPreview;
@@ -861,6 +866,7 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _togglePlugins() async {
     if (_busyId != null || !_featuresLoaded) return;
     final target = !_pluginsEnabled;
+    if (!target && !await AutoSaveForm.flushAll()) return;
     setState(() => _busyId = 'feature-switch');
     try {
       final result = await c.api
@@ -1154,7 +1160,23 @@ class _PluginsPageState extends State<PluginsPage> {
         cancel: '取消',
       );
       if (!confirmed) return;
-      await market.install(bundle, replaceExisting: existing != null);
+      final installed =
+          await market.install(bundle, replaceExisting: existing != null);
+      if (!mounted) return;
+      if (installed.manifest.isTheme) {
+        // 本地包已通过校验，确认应用无需等待在线目录。
+        setState(() {
+          _installed = [
+            ..._installed.where((item) => item.id != installed.id),
+            installed
+          ];
+          _installedView = true;
+          _section = _MarketSection.themes;
+          _status = '已安装 ${installed.manifest.name}。可在「外观与主题」中切换。';
+        });
+        await _enablePlugin(installed);
+        return;
+      }
       await _refresh();
       if (!mounted) return;
       setState(() => _status = '已安装 ${bundle.manifest.name}。');
@@ -1380,28 +1402,21 @@ class _PluginsPageState extends State<PluginsPage> {
     }
     final manifest = item.manifest;
     if (manifest.isTheme) {
-      if (manifest.isExecutableTheme) {
-        final approved = await showAppDialog(
-          context,
-          title: '应用可执行主题',
-          body: '这个 1 级主题会在启动器页面中运行包内 Dart/Flutter Widget、'
-              'HTML 与脚本，并加载包内背景图片。\n\n'
-              '运行环境不会自动获得宿主文件、网络或方法通道权限；'
-              '但主题内容仍由插件作者提供，请只应用你信任的包。',
-          confirm: '允许并应用',
-          cancel: '取消',
-          danger: true,
+      setState(() => _busyId = item.id);
+      try {
+        final applied = await applyInstalledThemeFromUi(
+          context: context,
+          controller: c,
+          item: item,
         );
-        if (!approved || !mounted) return;
+        if (!applied || !mounted) return;
+        await _refresh();
+        if (mounted) setState(() => _status = '已选中主题 ${manifest.name}。');
+      } catch (error) {
+        if (mounted) setState(() => _status = '应用主题失败：$error');
+      } finally {
+        if (mounted) setState(() => _busyId = null);
       }
-      await market.enable(item.id);
-      await c.applyThemePackage(
-        item.id,
-        item.bundle.entryBytes,
-        installDirectory: item.installDirectory,
-      );
-      await _refresh();
-      if (mounted) setState(() => _status = '已选中主题 ${manifest.name}。');
       return;
     }
     final permissions = await _choosePluginPermissions(item);
@@ -1419,7 +1434,44 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
+  Future<void> _rollbackTheme(InstalledPlugin item) async {
+    final confirmed = await showAppDialog(
+      context,
+      title: '恢复上一版主题',
+      body: '恢复 ${item.manifest.name} 的上一版？主题偏好数据会保留。'
+          '恢复后可点击应用重新确认权限并显示界面。',
+      confirm: '恢复上一版',
+      cancel: '取消',
+    );
+    if (!confirmed || !mounted) return;
+    if (c.activeThemePluginId == item.id && !await AutoSaveForm.flushAll()) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busyId = item.id);
+    try {
+      final restored = await market.rollbackTheme(item.id);
+      if (c.activeThemePluginId == item.id) {
+        await c.clearThemePackage();
+      }
+      await _refresh();
+      if (mounted) {
+        setState(() => _status =
+            '已恢复 ${item.manifest.name} v${restored.manifest.version}，点击启用后应用。');
+      }
+    } catch (error) {
+      if (mounted) setState(() => _status = '恢复上一版失败：$error');
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
   Future<void> _disablePlugin(InstalledPlugin item) async {
+    if (item.manifest.isTheme &&
+        c.activeThemePluginId == item.id &&
+        !await AutoSaveForm.flushAll()) {
+      return;
+    }
     setState(() => _busyId = item.id);
     try {
       await market.disable(item.id);
@@ -1446,6 +1498,11 @@ class _PluginsPageState extends State<PluginsPage> {
       danger: true,
     );
     if (!confirmed) return;
+    if (item.manifest.isTheme &&
+        c.activeThemePluginId == item.id &&
+        !await AutoSaveForm.flushAll()) {
+      return;
+    }
     setState(() => _busyId = item.id);
     try {
       if (item.manifest.isTheme && c.activeThemePluginId == item.id) {
@@ -1551,6 +1608,10 @@ class _PluginsPageState extends State<PluginsPage> {
 
   Widget _detailPage(PluginCatalogEntry entry) {
     final installed = _installedFor(entry.id);
+    final theme = installed != null && installed.manifest.isTheme
+        ? LauncherThemePackage.parse(installed.bundle.entryBytes,
+            allowExecutable: installed.manifest.isExecutableTheme)
+        : null;
     final compatible = _compatible(entry.manifest);
     final enabled = installed != null && _effectiveEnabled(installed);
     return _secondary(
@@ -1569,6 +1630,11 @@ class _PluginsPageState extends State<PluginsPage> {
           current: installed?.manifest.version,
           newer: installed != null &&
               _compareVersions(entry.version, installed.manifest.version) > 0),
+      if (installed != null && theme != null)
+        ThemePackagePreview(
+          theme: theme,
+          previewBytes: themePreviewBytes(theme, installed.bundle.files),
+        ),
       Wrap(spacing: 8, runSpacing: 8, children: [
         _marketPrimary(entry),
         LauncherButton('设置',
@@ -1587,6 +1653,10 @@ class _PluginsPageState extends State<PluginsPage> {
                 : () => enabled
                     ? _disablePlugin(installed)
                     : _enablePlugin(installed)),
+        if (installed != null && installed.manifest.isTheme)
+          LauncherButton('恢复上一版',
+              onPressed:
+                  _busyId != null ? null : () => _rollbackTheme(installed)),
         LauncherButton('卸载',
             onPressed: installed == null || _busyId != null
                 ? null
@@ -1867,13 +1937,17 @@ class _PluginsPageState extends State<PluginsPage> {
       if (_settingsItem != null)
         Positioned.fill(
             child: _secondary(
-                _PluginSettingsDialog(
+                PluginSettingsEditor(
                     key: _settingsKey,
                     item: _settingsItem!,
                     current: _settingsValue,
+                    drafts: c.themeSettingsDrafts,
                     save: (settings) =>
                         market.saveSettings(_settingsItem!.id, settings),
-                    onClose: () => setState(() => _settingsItem = null),
+                    onClose: () {
+                      _settingsKey.currentState?.discardDraft();
+                      setState(() => _settingsItem = null);
+                    },
                     onSaved: () => setState(() {
                           _status = '设置已保存';
                           _settingsItem = null;
@@ -2667,31 +2741,55 @@ extension<T> on Iterable<T> {
   }
 }
 
-class _PluginSettingsDialog extends StatefulWidget {
-  const _PluginSettingsDialog(
+class PluginSettingsEditor extends StatefulWidget {
+  const PluginSettingsEditor(
       {super.key,
       required this.item,
       required this.current,
+      required this.drafts,
       required this.save,
       required this.onClose,
       required this.onSaved});
   final InstalledPlugin item;
   final Map<String, dynamic> current;
+  final ThemeSettingsDrafts drafts;
   final Future<void> Function(Map<String, dynamic>) save;
   final VoidCallback onClose, onSaved;
   @override
-  State<_PluginSettingsDialog> createState() => _PluginSettingsDialogState();
+  State<PluginSettingsEditor> createState() => PluginSettingsEditorState();
 }
 
-class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
+class PluginSettingsEditorState extends State<PluginSettingsEditor> {
   bool _raw = false;
+  void discardDraft() => widget.drafts.close(_draftScope);
+  late final String _draftScope = _scope();
+
+  String _scope() {
+    final schema = widget.item.manifest.settingsSchema;
+    final digest = sha256
+        .convert(utf8.encode(jsonEncode(schema ?? const <String, dynamic>{})))
+        .toString()
+        .substring(0, 16);
+    return 'launcher/plugin-settings/${widget.item.id}/$digest';
+  }
+
   @override
   void initState() {
     super.initState();
+    final initialRaw =
+        const JsonEncoder.withIndent('  ').convert(widget.current);
+    widget.drafts.open(_draftScope, <String, Object?>{'raw': initialRaw});
+    final draft = widget.drafts.read(_draftScope);
+    _editor.text = '${draft['raw'] ?? initialRaw}';
+    _editor.addListener(_stageRawDraft);
     final schema = widget.item.manifest.settingsSchema;
     if (schema != null) {
       try {
-        validatePluginSettings(schema, widget.current);
+        final value = jsonDecode(_editor.text);
+        if (value is! Map<String, dynamic>) {
+          throw const FormatException('设置必须是 JSON 对象');
+        }
+        validatePluginSettings(schema, value);
       } on FormatException catch (error) {
         _raw = true;
         _error = '当前设置不符合插件声明，已保留原始 JSON：${error.message}';
@@ -2701,10 +2799,15 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
 
   late final _editor = TextEditingController(
       text: const JsonEncoder.withIndent('  ').convert(widget.current));
+  void _stageRawDraft() {
+    widget.drafts.replace(_draftScope, <String, Object?>{'raw': _editor.text});
+  }
+
   bool _busy = false;
   String? _error;
   @override
   void dispose() {
+    _editor.removeListener(_stageRawDraft);
     _editor.dispose();
     super.dispose();
   }
@@ -2722,7 +2825,12 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
       }
       final schema = widget.item.manifest.settingsSchema;
       if (schema != null) validatePluginSettings(schema, value);
-      await widget.save(value);
+      final submitted = Map<String, dynamic>.from(value);
+      final submittedRaw = _editor.text;
+      await widget.save(submitted);
+      final latest = widget.drafts.read(_draftScope);
+      widget.drafts.commit(_draftScope, <String, Object?>{'raw': submittedRaw});
+      widget.drafts.update(_draftScope, latest);
       if (mounted) widget.onSaved();
     } catch (error) {
       if (mounted) setState(() => _error = '保存失败：$error');
@@ -2780,8 +2888,10 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
                   schema: widget.item.manifest.settingsSchema!,
                   value: jsonDecode(_editor.text) as Map<String, dynamic>,
                   enabled: !_busy,
-                  onChanged: (value) => _editor.text =
-                      const JsonEncoder.withIndent('  ').convert(value))
+                  onChanged: (value) {
+                    _editor.text =
+                        const JsonEncoder.withIndent('  ').convert(value);
+                  })
             else
               SizedBox(
                   height: 240,

@@ -250,7 +250,8 @@ void main() {
       expect(find.text('插件免责声明'), findsOneWidget);
       expect(documentLoaded(), isTrue);
       expect(find.byType(CircularProgressIndicator), findsNothing);
-      await tester.pumpAndSettle();
+      // Markdown 文档显示后 WebView/进度层可能仍保持动画；只推进一帧即可检查渲染结果。
+      await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('插件免责声明'), findsOneWidget);
       final rendered = tester.widgetList<flutter.SelectableText>(
           find.byType(flutter.SelectableText));
@@ -273,7 +274,7 @@ void main() {
       }
       await tester.drag(
           find.byType(SingleChildScrollView).last, const Offset(0, -5000));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text('我已阅读并理解'));
       await settleIo(tester);
       await tester.runAsync(

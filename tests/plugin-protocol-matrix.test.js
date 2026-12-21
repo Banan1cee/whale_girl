@@ -38,3 +38,33 @@ test('1-4 级协议矩阵没有孤立 provider，主题独立于等级', () => {
   assert.deepEqual(registry.themes.calls, []);
   assert.deepEqual(registry.themes.dataAccess, []);
 });
+
+test('theme package policy describes the single Schema 1 layout contract', () => {
+  const policy = registry.themes.packageSchema;
+  assert.equal(policy.version, 1);
+  assert.deepEqual(policy.requiredFields, ['schema', 'id', 'name']);
+  assert.ok(policy.optionalFields.includes('permissions'));
+  assert.ok(policy.optionalFields.includes('settings'));
+  assert.ok(policy.optionalFields.includes('ui'));
+  assert.ok(policy.optionalFields.includes('preview'));
+  assert.ok(policy.permissions.includes('reminders.read'));
+  assert.ok(policy.permissions.includes('reminders.write'));
+  for (const permission of ['stickers.read', 'stickers.write', 'diagnostics.read', 'plugins.read', 'voice.read', 'voice.write', 'moments.read', 'moments.write', 'moments.content.read', 'persona.content.read', 'persona.content.write', 'persona.presets.read', 'persona.presets.write', 'bridge.read', 'bridge.control', 'reminders.settings.read', 'reminders.settings.write']) {
+    assert.ok(policy.permissions.includes(permission), permission);
+  }
+  assert.equal(registry.themes.minAppVersion, '4.5.0');
+  assert.deepEqual(policy.typeValues, ['light', 'partial', 'full']);
+  assert.deepEqual(policy.platforms, ['windows', 'linux', 'macos']);
+  assert.deepEqual(policy.fullLayout, {
+    fields: ['layout', 'engine', 'entry', 'script', 'fallback', 'assets'],
+    layout: 'full',
+    engine: 'html',
+    fallback: 'native',
+    minAppVersion: '4.9.0',
+    entryExtension: '.html',
+    scriptExtension: '.js',
+    maxAssets: 50,
+  });
+  assert.equal(policy.settings.maxItems, 50);
+  assert.deepEqual(policy.settings.types, ['boolean', 'number']);
+});

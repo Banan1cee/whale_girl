@@ -3001,7 +3001,41 @@
   "themes": {
     "runtime": "theme-runtime",
     "entry": "theme.json",
-    "minAppVersion": "4.4.3",
+    "packageSchema": {
+      "version": 1,
+      "requiredFields": ["schema", "id", "name"],
+      "optionalFields": [
+        "type", "compatibility", "permissions", "settings", "author", "version",
+        "colors", "font", "metrics", "dialog", "background", "preview", "ui"
+      ],
+      "typeValues": ["light", "partial", "full"],
+      "platforms": ["windows", "linux", "macos"],
+      "permissions": [
+        "runtime.read", "runtime.control", "settings.read", "settings.write",
+        "persona.read", "persona.write", "reminders.read", "reminders.write",
+        "stickers.read", "stickers.write", "diagnostics.read", "plugins.read",
+        "voice.read", "voice.write", "moments.read", "moments.write", "persona.content.read", "persona.content.write", "bridge.read", "reminders.settings.read", "reminders.settings.write",
+        "persona.presets.read", "persona.presets.write", "bridge.control", "moments.content.read",
+        "navigation", "storage", "window"
+      ],
+      "settings": {
+        "maxItems": 50,
+        "types": ["boolean", "number"],
+        "keyPattern": "^[a-zA-Z][a-zA-Z0-9_]{0,47}$",
+        "maxLabelChars": 80
+      },
+      "fullLayout": {
+        "fields": ["layout", "engine", "entry", "script", "fallback", "assets"],
+        "layout": "full",
+        "engine": "html",
+        "fallback": "native",
+        "minAppVersion": "4.9.0",
+        "entryExtension": ".html",
+        "scriptExtension": ".js",
+        "maxAssets": 50
+      }
+    },
+    "minAppVersion": "4.5.0",
     "maxEntryBytes": 65536,
     "maxAssetBytes": 2097152,
     "maxBackgroundBytes": 5242880,

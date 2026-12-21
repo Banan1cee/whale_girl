@@ -168,6 +168,13 @@ jobs:
         shell: pwsh
         run: node scripts/release-check.js
 
+      # release-resources 需要运行库构建指纹；运行库现在随仓库提交，按清单重建这个仅用于校验的标记。
+      - name: 生成运行库校验标记
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash vendor/MANIFEST.sha256 -Algorithm SHA256).Hash.ToLower()
+          Set-Content -LiteralPath runtime/.built -Value "|vendor=$hash|" -Encoding utf8
+
       # 仅匹配 Windows 构建输入，不因文档、测试、macOS 或打包烟测改动而重编。
       # 缓存签名前的现成启动器；恢复后仍检查版本、文件并重新签名。
       - name: 恢复未签名启动器

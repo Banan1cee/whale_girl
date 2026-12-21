@@ -7,6 +7,10 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'launcher_version.dart';
+import 'theme/theme_startup_guard.dart';
+import 'theme/theme_settings_drafts.dart';
+import 'theme/persona_operations.dart';
+import '../data/theme/theme_storage.dart';
 import '../data/api/launcher_api.dart';
 import '../data/config/launcher_ui_config.dart';
 import '../data/plugins/plugin_market_service.dart';
@@ -29,6 +33,7 @@ enum LauncherPage {
   bridge('微信桥接', '连接'),
   diagnostics('诊断', '连接'),
   plugins('插件市场', '系统'),
+  themes('外观与主题', '系统'),
   settings('设置', '系统');
 
   const LauncherPage(this.label, this.group);
@@ -46,6 +51,7 @@ class LauncherAppController extends ChangeNotifier {
 
   LauncherAppController({
     required this.platform,
+    this.themeStartupGuard,
     LauncherApi? api,
     PluginMarketService? pluginMarket,
     LauncherUiConfig? initialConfig,
@@ -69,12 +75,116 @@ class LauncherAppController extends ChangeNotifier {
         version = initialVersion;
 
   final LauncherPlatform platform;
+  final ThemeSettingsDrafts themeSettingsDrafts = ThemeSettingsDrafts();
+  final PersonaOperations personaOperations = PersonaOperations();
+  final ThemeStartupGuard? themeStartupGuard;
+  final Map<String, ThemeStorage> _themeStorage = {};
+  final Map<String, int> _themeStorageRevisions = <String, int>{};
+  final Map<String, Map<String, Object?>> _themeStorageChanges =
+      <String, Map<String, Object?>>{};
+
+  /// Announces a successful theme-owned storage mutation without exposing its
+  /// value. Visible surfaces can re-read the affected key after the event.
+  void announceThemeStorageChange(String themeId,
+      {required String operation, String? key, List<String>? keys}) {
+    if (!{'set', 'remove', 'clear'}.contains(operation)) {
+      throw ArgumentError.value(operation, 'operation');
+    }
+    final revision = (_themeStorageRevisions[themeId] ?? 0) + 1;
+    _themeStorageRevisions[themeId] = revision;
+    _themeStorageChanges[themeId] = <String, Object?>{
+      'revision': revision,
+      'operation': operation,
+      if (key != null) 'key': key,
+      if (keys != null) 'keys': List<String>.unmodifiable(keys),
+    };
+    if (!_disposed) notifyListeners();
+  }
+
+  Map<String, Object?>? themeStorageChange(String themeId) {
+    final change = _themeStorageChanges[themeId];
+    return change == null ? null : Map<String, Object?>.unmodifiable(change);
+  }
+
+  bool _themeRuntimeOperationPending = false;
+  bool acquireThemeRuntimeOperation() {
+    if (_themeRuntimeOperationPending) return false;
+    _themeRuntimeOperationPending = true;
+    return true;
+  }
+
+  void releaseThemeRuntimeOperation() => _themeRuntimeOperationPending = false;
+
+  ThemeStorage storageForTheme(String id) => _themeStorage.putIfAbsent(
+      id, () => ThemeStorage(platform.dataDirectory, id));
   final LauncherApi api;
   final PluginMarketService pluginMarket;
   LauncherUiConfig _config;
   LauncherThemePackage? activeTheme;
   LauncherExecutableTheme? activeExecutableTheme;
   String activeThemePluginId = '';
+  LauncherExecutableTheme? pendingTheme;
+  Completer<void>? _themeActivation;
+  Future<void> _themeWrites = Future<void>.value();
+  LauncherExecutableTheme? _confirmingTheme;
+
+  Future<void> _serializeThemeWrite(Future<void> Function() action) {
+    final next = _themeWrites.then((_) => action());
+    _themeWrites = next.catchError((Object _) {});
+    return next;
+  }
+
+  void rejectPendingTheme(LauncherExecutableTheme candidate) {
+    if (!identical(pendingTheme, candidate)) return;
+    themeStartupGuard?.markFailed(candidate.package.id);
+    pendingTheme = null;
+    final activation = _themeActivation;
+    _themeActivation = null;
+    statusText = '主题加载失败，保留原来的界面';
+    if (activation != null && !activation.isCompleted) {
+      activation.completeError(const LauncherThemeException('主题未能完成初始化。'));
+    }
+    notifyListeners();
+  }
+
+  Future<void> confirmPendingTheme(LauncherExecutableTheme candidate) async {
+    if (!identical(pendingTheme, candidate)) return;
+    if (identical(_confirmingTheme, candidate)) return;
+    _confirmingTheme = candidate;
+    try {
+      await _serializeThemeWrite(() async {
+        if (_disposed || !identical(pendingTheme, candidate)) return;
+        final store = LauncherThemeStore(platform.dataDirectory);
+        final previous = store.loadSelection();
+        await store.save(candidate.package, pluginId: candidate.package.id);
+        if (_disposed || !identical(pendingTheme, candidate)) {
+          if (previous == null) {
+            await store.clear();
+          } else {
+            await store.save(previous.package, pluginId: previous.pluginId);
+          }
+        }
+      });
+    } finally {
+      if (identical(_confirmingTheme, candidate)) _confirmingTheme = null;
+    }
+    if (_disposed || !identical(pendingTheme, candidate)) return;
+    themeStartupGuard?.markReady(candidate.package.id);
+    // 从插件市场应用时，避免完整主题首屏停在插件列表。
+    if (page == LauncherPage.plugins || page == LauncherPage.themes) {
+      page = LauncherPage.status;
+    }
+    activeTheme = candidate.package;
+    activeExecutableTheme = candidate;
+    activeThemePluginId = candidate.package.id;
+    pendingTheme = null;
+    statusText = '已应用主题 ${candidate.package.name}';
+    final activation = _themeActivation;
+    _themeActivation = null;
+    activation?.complete();
+    notifyListeners();
+  }
+
   LauncherRuntimeSnapshot snapshot = const LauncherRuntimeSnapshot();
   LauncherPage page = LauncherPage.status;
   bool compactSidebar = false;
@@ -102,7 +212,7 @@ class LauncherAppController extends ChangeNotifier {
   bool get runtimeOwned => _runtime != null && _runtime!.exitCode == null;
   bool get isBusy => starting || shuttingDown;
 
-  Future<void> initialize() async {
+  Future<void> initialize({bool skipThirdPartyThemes = false}) async {
     final (installedVersion, savedConfig) = await (
       readLauncherVersion(platform.rootDirectory),
       LauncherUiConfigStore(platform.uiConfigPath).load(),
@@ -117,8 +227,9 @@ class LauncherAppController extends ChangeNotifier {
     final theme = LauncherThemeStore(platform.dataDirectory).loadSelection();
     activeTheme = null;
     activeThemePluginId = '';
-    if (theme != null) {
+    if (theme != null && !skipThirdPartyThemes) {
       try {
+        validateThemeCompatibility(theme.package);
         validateThemeAgainstPalette(theme.package);
         activeTheme = theme.package;
         activeThemePluginId = theme.pluginId;
@@ -139,6 +250,9 @@ class LauncherAppController extends ChangeNotifier {
             },
             checkFiles: true,
           );
+          if (activeExecutableTheme?.fullSurface != null) {
+            themeStartupGuard?.begin(theme.package.id);
+          }
         }
       } on LauncherThemeException catch (error) {
         // Persisted selections must meet the same rules as a fresh application.
@@ -922,8 +1036,11 @@ class LauncherAppController extends ChangeNotifier {
     await startAll();
   }
 
-  Future<void> restartBridge() async {
-    if (isBusy) return;
+  Future<void> restartBridge({bool strict = false}) async {
+    if (isBusy) {
+      if (strict) throw StateError('桥接操作繁忙');
+      return;
+    }
     starting = true;
     notifyListeners();
     try {
@@ -946,6 +1063,7 @@ class LauncherAppController extends ChangeNotifier {
       if (bridgeOwned) statusText = '桥接进程已启动，正在连接微信…';
     } catch (error) {
       statusText = '重启桥接失败：$error';
+      if (strict) rethrow;
     } finally {
       starting = false;
       if (!_disposed) notifyListeners();
@@ -1047,6 +1165,17 @@ class LauncherAppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void validateThemeCompatibility(LauncherThemePackage package) {
+    final name = platform.isWindows
+        ? 'windows'
+        : platform.isMacOS
+            ? 'macos'
+            : 'linux';
+    if (!package.supportsHost(platform: name, sdkVersion: '1.0.0')) {
+      throw const LauncherThemeException('主题不兼容当前平台或 SDK 版本。');
+    }
+  }
+
   Future<void> applyThemePackage(
     String pluginId,
     List<int> bytes, {
@@ -1059,6 +1188,7 @@ class LauncherAppController extends ChangeNotifier {
     if (package.id != pluginId) {
       throw const LauncherThemeException('theme.json 的 id 必须与插件清单 id 一致。');
     }
+    validateThemeCompatibility(package);
     validateThemeAgainstPalette(package);
     LauncherExecutableTheme? executable;
     if (package.runtime.isNotEmpty) {
@@ -1087,10 +1217,23 @@ class LauncherAppController extends ChangeNotifier {
         checkFiles: true,
       );
     }
-    await LauncherThemeStore(platform.dataDirectory).save(
-      package,
-      pluginId: pluginId,
-    );
+    if (executable?.fullSurface != null) {
+      if (pendingTheme != null) {
+        throw const LauncherThemeException('已有主题正在加载，请稍后重试。');
+      }
+      themeStartupGuard?.begin(executable!.package.id);
+      pendingTheme = executable;
+      final activation = Completer<void>();
+      _themeActivation = activation;
+      notifyListeners();
+      return activation.future;
+    }
+    if (pendingTheme != null) rejectPendingTheme(pendingTheme!);
+    await _serializeThemeWrite(
+        () => LauncherThemeStore(platform.dataDirectory).save(
+              package,
+              pluginId: pluginId,
+            ));
     activeTheme = package;
     activeExecutableTheme = executable;
     activeThemePluginId = pluginId;
@@ -1099,7 +1242,9 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   Future<void> clearThemePackage() async {
-    await LauncherThemeStore(platform.dataDirectory).clear();
+    if (pendingTheme != null) rejectPendingTheme(pendingTheme!);
+    await _serializeThemeWrite(
+        () => LauncherThemeStore(platform.dataDirectory).clear());
     activeTheme = null;
     activeExecutableTheme = null;
     activeThemePluginId = '';
@@ -1162,6 +1307,7 @@ class LauncherAppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (pendingTheme != null) rejectPendingTheme(pendingTheme!);
     _disposed = true;
     _cancelRecovery();
     _pollTimer?.cancel();
