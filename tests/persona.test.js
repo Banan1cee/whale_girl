@@ -106,9 +106,9 @@ test('自定义人设只附认证身份，不追加亲疏语气要求', () => {
       assert.match(sys, /主人认证只说明身份/);
     } else {
       assert.match(sys, /当前发言者不是主人/);
-      assert.doesNotMatch(sys, /不因身份而冷落、敷衍|不必每句撒娇、叫主人或加波浪号/);
       assert.doesNotMatch(sys, /当前发言者是已认证的主人/);
     }
+    assert.doesNotMatch(sys, /不必每句撒娇、叫主人或加波浪号|不因身份而冷落、敷衍/);
   }
 });
 
