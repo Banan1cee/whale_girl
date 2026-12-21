@@ -130,7 +130,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libepoxy-dev libwpewebkit-1.0-dev libwpe-1.0-dev libwpebackend-fdo-1.0-dev libsecret-1-dev libwayland-dev
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libepoxy-dev libsecret-1-dev libwayland-dev
       - name: Analyze and test
         working-directory: launcher_flutter
         run: |
@@ -207,7 +207,7 @@ jobs:
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then node scripts/platform-version.js linux --tag "$GITHUB_REF_NAME"; fi
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libepoxy-dev libwpewebkit-1.0-dev libwpe-1.0-dev libwpebackend-fdo-1.0-dev libsecret-1-dev libwayland-dev
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libepoxy-dev libsecret-1-dev libwayland-dev
           version=$(node -p "require('./scripts/platform-version').resolvePlatform('linux').version")
           (cd launcher_flutter && flutter build linux --release --build-name="$version")
           sudo apt-get install -y --no-install-recommends python3-pil
