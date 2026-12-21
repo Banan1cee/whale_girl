@@ -22,6 +22,7 @@ services:
       PGID: ${PGID:-1000}
       WHALE_LINUX_PROFILE: server-browser
       WHALE_LINUX_BROWSER_DESKTOP: "1"
+      WHALE_AUTO_LOGIN: "1"
       WHALE_STREAM_MANAGER: supervisor
       WHALE_CONSOLE_HOST: "0.0.0.0"
       WHALE_CONSOLE_PORT: "8788"
