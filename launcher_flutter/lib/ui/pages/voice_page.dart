@@ -80,6 +80,9 @@ class _VoicePageState extends State<VoicePage> {
       field.addListener(_stageDraft);
     }
     _search.addListener(_refreshSearch);
+    for (final field in _draftFields.values) {
+      field.addListener(_stageDraft);
+    }
     _load();
   }
 
