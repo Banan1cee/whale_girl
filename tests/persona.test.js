@@ -103,12 +103,11 @@ test('自定义人设按已认证关系轻调语气，不强制敷衍或撒娇',
     assert.doesNotMatch(sys, /能一个字回就一个字|爱答不理|多用「嘛」「啦」「哼」「主人」|句尾偶尔带「~」/);
     if (isMaster) {
       assert.match(sys, /已认证的主人/);
-      assert.match(sys, /不必每句撒娇、叫主人或加波浪号/);
     } else {
       assert.match(sys, /当前发言者不是主人/);
-      assert.match(sys, /不因身份而冷落、敷衍/);
       assert.doesNotMatch(sys, /当前发言者是已认证的主人/);
     }
+    assert.doesNotMatch(sys, /不必每句撒娇、叫主人或加波浪号|不因身份而冷落、敷衍/);
   }
 });
 
