@@ -57,3 +57,10 @@ button:disabled { opacity: .5; cursor: default; }
 .business-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
 .business-grid article { padding: 16px; border: 1px solid currentColor; border-radius: 10px; overflow-wrap: anywhere; }
 .business-grid li { margin: 8px 0; }
+
+.settings-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px; margin: 24px 0; }
+.settings-panels article { padding: 18px; border: 1px solid currentColor; border-radius: 10px; }
+.settings-panels h2 { font-size: 22px; margin-top: 0; }
+.settings-panels label { display: block; margin: 12px 0 6px; }
+.settings-panels input:not([type="checkbox"]), .settings-panels textarea { width: 100%; padding: 9px; font: inherit; }
+.settings-panels p { font-size: 14px; line-height: 1.6; }

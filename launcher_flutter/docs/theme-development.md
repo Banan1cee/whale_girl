@@ -41,3 +41,22 @@ window.addEventListener('whale-preview:navigate', event => console.log(event.det
 鲸鲸仅使用 Schema 1。WG-plugins 本地维护分支已同步完整 HTML 布局、扩展元数据和声明资源的打包与校验，尚未推送或部署到市场主线。发布制作步骤统一见 [主题作者指南](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/references/authoring.md)，投稿边界见 [投稿指南](https://github.com/Muzi0336/WG-plugins/blob/main/docs/submission.md)；远端指南在维护分支合并后才包含本轮扩展。完整主题清单应声明 `minAppVersion: "4.9.0"`，省略功能插件专用的 `provides` 和 `calls`。
 
 同一 ID 的更新需要提高主题版本号，保留 ZIP 与测试记录。本地已有目录下载、校验失败保留旧版、成功升级和恢复上一版的自动化回归；市场暂无上架主题，不能将本地模拟目录测试计为正式在线安装或更新验收。
+
+## 生成可独立开发的主题工程
+
+在仓库内只运行一次：
+
+```sh
+node scripts/theme-dev.js init ../my-html-theme full
+```
+
+目标目录名就是主题 ID，必须使用小写字母、数字和连字符，目录已存在时拒绝覆盖。将 `full` 改为 `light` 可选另一套布局模板（两者都是完整 HTML 主题）。工程包含声明资源、清单和 `.whale-dev` 本地工具，生成后不依赖鲸鲸仓库、Flutter 或 npm 安装：
+
+```sh
+cd ../my-html-theme
+node .whale-dev/theme-dev.js serve . 4173
+node .whale-dev/theme-dev.js validate .
+node .whale-dev/theme-dev.js pack . ../my-html-theme.zip
+```
+
+工具目录不会进入主题 ZIP。独立工程的生成、预览 HTTP、校验及打包由 `theme-project-init.test.js` 覆盖；这证明工具可脱离仓库运行，不等于真实第三方作者或桌面客户端已验收。

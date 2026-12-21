@@ -1,3 +1,11 @@
+import '../../data/theme/theme_persona_presets_service.dart';
+import '../../data/theme/theme_bridge_control_service.dart';
+import '../../data/theme/theme_voice_service.dart';
+import '../../data/theme/theme_moments_service.dart';
+import '../../data/theme/theme_persona_editor_service.dart';
+import '../../data/theme/theme_reminder_rules_service.dart';
+import '../../data/theme/theme_bridge_status_service.dart';
+import '../../platform/voice_host.dart';
 import '../launcher_controller.dart';
 import 'theme_appearance_settings.dart';
 import '../../data/theme/launcher_theme_package.dart';
@@ -18,6 +26,7 @@ class ThemeBridge {
       this.confirmPersonaSelect,
       this.confirmReminderOperation,
       this.confirmStickerRescan,
+      this.confirmBusinessUpdate,
       this.runtimeOperation,
       this.initializationPackage,
       this.initializationOnly = false});
@@ -35,6 +44,8 @@ class ThemeBridge {
   final Future<bool> Function(String method, Map<String, Object?> params)?
       confirmReminderOperation;
   final Future<bool> Function()? confirmStickerRescan;
+  final Future<bool> Function(String, Map<String, Object?>)?
+      confirmBusinessUpdate;
   final LauncherThemePackage? initializationPackage;
   final bool initializationOnly;
   bool _disposed = false;
@@ -70,6 +81,261 @@ class ThemeBridge {
           'navigation.getCurrent'
         }.contains(method)) {
       return failure('METHOD_NOT_ALLOWED');
+    }
+    if ({'voice.providers', 'voice.models', 'voice.voices', 'moments.list'}
+        .contains(method)) {
+      try {
+        Object result;
+        if (method == 'moments.list') {
+          if (params.keys.any((key) => key != 'limit') ||
+              (params.containsKey('limit') &&
+                  (params['limit'] is! num ||
+                      !(params['limit'] as num).isFinite ||
+                      (params['limit'] as num) % 1 != 0 ||
+                      (params['limit'] as num) < 1 ||
+                      (params['limit'] as num) > 100))) {
+            return failure('INVALID_PARAMS');
+          }
+          result = await ThemeMomentsService(
+                  api: controller.api,
+                  hasPermission: _declared,
+                  isActive: () => _isCurrent)
+              .list(limit: (params['limit'] as num?)?.toInt() ?? 20);
+        } else {
+          final voice = ThemeVoiceService(
+              host: VoiceHost(controller.platform.rootDirectory),
+              hasPermission: _declared,
+              isActive: () => _isCurrent);
+          final keys = switch (method) {
+            'voice.providers' => <String>{},
+            'voice.models' => {'provider'},
+            _ => {'provider', 'model'}
+          };
+          if (params.length != keys.length ||
+              params.keys.any((key) => !keys.contains(key)) ||
+              params.values.any((value) => value is! String)) {
+            return failure('INVALID_PARAMS');
+          }
+          final deadline = DateTime.now().add(const Duration(seconds: 60));
+          result = switch (method) {
+            'voice.providers' => await voice.providers(),
+            'voice.models' => await voice.models(
+                provider: params['provider'] as String, deadline: deadline),
+            _ => await voice.voices(
+                provider: params['provider'] as String,
+                model: params['model'] as String,
+                deadline: deadline)
+          };
+        }
+        return {'ok': true, 'result': result};
+      } on LauncherApiException catch (e) {
+        return failure(e.code ?? 'BUSINESS_OPERATION_FAILED');
+      } catch (_) {
+        return failure('BUSINESS_OPERATION_FAILED');
+      }
+    }
+    if (method.startsWith('persona.presets.') || method == 'bridge.restart') {
+      final presets = ThemePersonaPresetsService(
+          api: controller.api,
+          hasPermission: _declared,
+          isActive: () => _isCurrent,
+          runWrite: controller.personaOperations.enqueue,
+          runSelection: controller.personaOperations.select);
+      if (method == 'persona.presets.list') {
+        if (params.isNotEmpty) return failure('INVALID_PARAMS');
+        try {
+          return {'ok': true, 'result': await presets.list()};
+        } on LauncherApiException catch (e) {
+          return failure(e.code ?? 'PERSONA_OPERATION_FAILED');
+        } catch (_) {
+          return failure('PERSONA_OPERATION_FAILED');
+        }
+      }
+      if (!{
+        'persona.presets.create',
+        'persona.presets.rename',
+        'persona.presets.delete',
+        'bridge.restart'
+      }.contains(method)) {
+        return failure('METHOD_NOT_ALLOWED');
+      }
+      final permission = method == 'bridge.restart'
+          ? 'bridge.control'
+          : 'persona.presets.write';
+      if (!_declared(permission) || confirmBusinessUpdate == null) {
+        return failure('PERMISSION_DENIED');
+      }
+      final keys = switch (method) {
+        'persona.presets.create' => {'name', 'expectedSourcePreset'},
+        'persona.presets.rename' => {'id', 'name'},
+        'persona.presets.delete' => {'id'},
+        _ => <String>{}
+      };
+      if (params.length != keys.length ||
+          params.keys.any((key) => !keys.contains(key)) ||
+          (keys.contains('id') &&
+              !ThemePersonaPresetsService.validId(params['id'])) ||
+          (keys.contains('name') &&
+              !ThemePersonaPresetsService.validName(params['name'])) ||
+          (keys.contains('expectedSourcePreset') &&
+              params['expectedSourcePreset'] is! String)) {
+        return failure('INVALID_PARAMS');
+      }
+      if (!controller.acquireThemeRuntimeOperation()) return failure('BUSY');
+      final deadline = DateTime.now().add(const Duration(seconds: 60));
+      try {
+        if (!await confirmBusinessUpdate!(
+            method, Map<String, Object?>.from(params))) {
+          return failure('PERMISSION_DENIED');
+        }
+        if (!_isCurrent) return failure('THEME_INACTIVE');
+        if (!DateTime.now().isBefore(deadline)) return failure('THEME_TIMEOUT');
+        Object? result;
+        switch (method) {
+          case 'persona.presets.create':
+            result = await presets.create(params['name'] as String,
+                expectedSourcePreset: params['expectedSourcePreset'] as String,
+                deadline: deadline);
+          case 'persona.presets.rename':
+            result = await presets.rename(
+                params['id'] as String, params['name'] as String,
+                deadline: deadline);
+          case 'persona.presets.delete':
+            await presets.delete(params['id'] as String, deadline: deadline);
+          default:
+            await ThemeBridgeControlService(
+                    hasPermission: _declared,
+                    isActive: () => _isCurrent,
+                    restartOperation: () =>
+                        controller.restartBridge(strict: true))
+                .restart(deadline: deadline);
+        }
+        return {'ok': true, 'result': result};
+      } on LauncherApiException catch (e) {
+        return failure(e.code ?? 'BUSINESS_OPERATION_FAILED');
+      } catch (_) {
+        return failure('BUSINESS_OPERATION_FAILED');
+      } finally {
+        controller.releaseThemeRuntimeOperation();
+      }
+    }
+    const reads = {
+      'voice.getStatus',
+      'voice.getSettings',
+      'moments.getSettings',
+      'persona.get',
+      'reminders.getSettings',
+      'bridge.getStatus'
+    };
+    const writes = {
+      'voice.update',
+      'moments.update',
+      'persona.update',
+      'reminders.updateSettings'
+    };
+    if (reads.contains(method) || writes.contains(method)) {
+      final voice = ThemeVoiceService(
+          host: VoiceHost(controller.platform.rootDirectory),
+          hasPermission: _declared,
+          isActive: () => _isCurrent);
+      final moments = ThemeMomentsService(
+          api: controller.api,
+          hasPermission: _declared,
+          isActive: () => _isCurrent);
+      final persona = ThemePersonaEditorService(
+          api: controller.api,
+          hasPermission: _declared,
+          isActive: () => _isCurrent,
+          runWrite: controller.personaOperations.enqueue);
+      final reminders = ThemeReminderRulesService(
+          api: controller.api,
+          hasPermission: _declared,
+          isActive: () => _isCurrent);
+      if (reads.contains(method)) {
+        if (params.isNotEmpty) return failure('INVALID_PARAMS');
+        try {
+          final Object result = switch (method) {
+            'voice.getStatus' => await voice.getStatus(),
+            'voice.getSettings' => await voice.getSettings(),
+            'moments.getSettings' => await moments.getSettings(),
+            'persona.get' => await persona.get(),
+            'reminders.getSettings' => await reminders.get(),
+            _ => await ThemeBridgeStatusService(
+                readSnapshot: () => controller.snapshot,
+                hasPermission: _declared,
+                isActive: () => _isCurrent).getStatus(),
+          };
+          return {'ok': true, 'result': result};
+        } on LauncherApiException catch (e) {
+          return failure(e.code ?? 'BUSINESS_OPERATION_FAILED');
+        } catch (_) {
+          return failure('BUSINESS_OPERATION_FAILED');
+        }
+      }
+      final permission = switch (method) {
+        'voice.update' => 'voice.write',
+        'moments.update' => 'moments.write',
+        'persona.update' => 'persona.content.write',
+        _ => 'reminders.settings.write',
+      };
+      if (!_declared(permission) || confirmBusinessUpdate == null) {
+        return failure('PERMISSION_DENIED');
+      }
+      if (params['patch'] is! Map ||
+          (params['patch'] as Map).keys.any((key) => key is! String) ||
+          params.keys.any((key) =>
+              key != 'patch' &&
+              !(method == 'persona.update' && key == 'expectedSourcePreset')) ||
+          (method == 'persona.update' &&
+              params['expectedSourcePreset'] is! String)) {
+        return failure('INVALID_PARAMS');
+      }
+      final patch = Map<String, Object?>.from(params['patch'] as Map);
+      try {
+        switch (method) {
+          case 'voice.update':
+            voice.validatePatch(patch);
+          case 'moments.update':
+            moments.validatePatch(patch);
+          case 'persona.update':
+            persona.validatePatch(patch);
+          default:
+            reminders.validatePatch(patch);
+        }
+      } on LauncherApiException catch (e) {
+        return failure(e.code ?? 'INVALID_PARAMS');
+      }
+      if (!controller.acquireThemeRuntimeOperation()) return failure('BUSY');
+      final deadline = DateTime.now().add(const Duration(seconds: 60));
+      try {
+        if (!await confirmBusinessUpdate!(method, Map.unmodifiable(patch))) {
+          return failure('PERMISSION_DENIED');
+        }
+        if (!_isCurrent) return failure('THEME_INACTIVE');
+        if (!DateTime.now().isBefore(deadline)) return failure('THEME_TIMEOUT');
+        if (method == 'persona.update') {
+          await persona.update(patch,
+              expectedSourcePreset: params['expectedSourcePreset'] as String,
+              deadline: deadline);
+          return {'ok': true, 'result': null};
+        }
+        Object? result;
+        switch (method) {
+          case 'voice.update':
+            result = await voice.update(patch, deadline: deadline);
+          case 'moments.update':
+            result = await moments.update(patch, deadline: deadline);
+          default:
+            await reminders.update(patch, deadline: deadline);
+        }
+        return {'ok': true, 'result': result};
+      } on LauncherApiException catch (e) {
+        return failure(e.code ?? 'BUSINESS_OPERATION_FAILED');
+      } catch (_) {
+        return failure('BUSINESS_OPERATION_FAILED');
+      } finally {
+        controller.releaseThemeRuntimeOperation();
+      }
     }
     if (method.startsWith('stickers.')) {
       final service = ThemeStickerService(
@@ -552,6 +818,27 @@ class ThemeBridge {
           'personaRead': _declared('persona.read'),
           'personaWrite':
               _declared('persona.write') && confirmPersonaSelect != null,
+          'voiceRead': _declared('voice.read'),
+          'voiceWrite': _declared('voice.write') &&
+              confirmBusinessUpdate != null &&
+              VoiceHost(controller.platform.rootDirectory).supported,
+          'momentsRead': _declared('moments.read'),
+          'momentsWrite':
+              _declared('moments.write') && confirmBusinessUpdate != null,
+          'personaContentRead': _declared('persona.content.read'),
+          'personaContentWrite': _declared('persona.content.write') &&
+              confirmBusinessUpdate != null,
+          'bridgeRead': _declared('bridge.read'),
+          'reminderSettingsRead': _declared('reminders.settings.read'),
+          'reminderSettingsWrite': _declared('reminders.settings.write') &&
+              confirmBusinessUpdate != null,
+          'personaPresetsRead': _declared('persona.presets.read'),
+          'personaPresetsWrite': _declared('persona.presets.write') &&
+              confirmBusinessUpdate != null,
+          'bridgeControl': _declared('bridge.control') &&
+              confirmBusinessUpdate != null &&
+              controller.platform.bridgeSupported,
+          'momentsContentRead': _declared('moments.content.read'),
           'stickersRead': _declared('stickers.read'),
           'stickersWrite':
               _declared('stickers.write') && confirmStickerRescan != null,

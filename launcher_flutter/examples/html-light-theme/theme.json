@@ -26,7 +26,15 @@
     "stickers.read",
     "stickers.write",
     "diagnostics.read",
-    "plugins.read"
+    "plugins.read",
+    "voice.read",
+    "voice.write",
+    "moments.read",
+    "moments.write",
+    "persona.content.read",
+    "persona.content.write",
+    "reminders.settings.read",
+    "reminders.settings.write"
   ],
   "settings": [
     {

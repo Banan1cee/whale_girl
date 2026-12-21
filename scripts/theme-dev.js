@@ -102,8 +102,36 @@ function zip(files) {
   return result;
 }
 
+function initialize(directory, variant = 'full') {
+  if (!['full', 'light'].includes(variant)) throw new Error('Template must be full or light');
+  const destination = path.resolve(directory);
+  const id = path.basename(destination);
+  if (!/^[a-z][a-z0-9-]{0,47}$/.test(id) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(id)) throw new Error('Directory basename must be a valid theme ID');
+  if (fs.existsSync(destination)) throw new Error('Destination exists; refusing overwrite');
+  const source = path.join(__dirname, `../launcher_flutter/examples/html-${variant}-theme`);
+  const project = validate(source);
+  fs.mkdirSync(destination);
+  for (const [name, bytes] of project.files) {
+    const file = path.join(destination, name);
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(file, bytes, {flag: 'wx'});
+  }
+  for (const name of ['plugin.json', 'theme.json']) {
+    const file = path.join(destination, name);
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    value.id = id; value.name = id;
+    fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
+  }
+  const tools = path.join(destination, '.whale-dev');
+  fs.mkdirSync(tools);
+  fs.copyFileSync(__filename, path.join(tools, 'theme-dev.js'), fs.constants.COPYFILE_EXCL);
+  fs.copyFileSync(path.join(__dirname, '../launcher_flutter/examples/theme-dev/mock-sdk.js'), path.join(tools, 'mock-sdk.js'), fs.constants.COPYFILE_EXCL);
+  return destination;
+}
+
 function previewServer(directory) {
-  const mock = fs.readFileSync(path.join(__dirname, '../launcher_flutter/examples/theme-dev/mock-sdk.js'));
+  const localMock = path.join(__dirname, 'mock-sdk.js');
+  const mock = fs.readFileSync(fs.existsSync(localMock) ? localMock : path.join(__dirname, '../launcher_flutter/examples/theme-dev/mock-sdk.js'));
   return http.createServer((request, response) => {
     try {
       const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
@@ -142,6 +170,11 @@ function previewServer(directory) {
 if (require.main === module) {
   try {
     const [command, directory, output] = process.argv.slice(2);
+    if (command === 'init') {
+      if (!directory) throw new Error('init <new-directory> [full|light]');
+      console.log(initialize(directory, output));
+      process.exit(0);
+    }
     if (!['validate', 'pack', 'serve'].includes(command) || !directory || (command === 'pack' && !output)) {
       throw new Error('Usage: node scripts/theme-dev.js validate <directory> | pack <directory> <output.zip> | serve <directory> [port]');
     }
@@ -158,4 +191,4 @@ if (require.main === module) {
     console.log('Host installation remains the authoritative compatibility check.');
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
-module.exports = {validate, zip, previewServer};
+module.exports = {validate, zip, previewServer, initialize};

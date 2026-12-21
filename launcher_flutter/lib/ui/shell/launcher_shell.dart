@@ -193,6 +193,42 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
         false;
   }
 
+  Future<bool> _confirmBusinessUpdate(
+      String method, Map<String, Object?> patch) async {
+    if (!await AutoSaveForm.flushAll() || !mounted) return false;
+    final name = switch (method) {
+      'bridge.restart' => '微信桥接重启',
+      'persona.presets.create' => '另存当前人设',
+      'persona.presets.rename' => '人设预设名称',
+      'persona.presets.delete' => '删除人设预设',
+      'voice.update' => '语音设置',
+      'moments.update' => '朋友圈发表设置',
+      'persona.update' => '人设内容',
+      _ => '提醒规则'
+    };
+    return await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+                  title: Text(method == 'bridge.restart'
+                      ? '主题请求重启微信桥接'
+                      : '主题请求修改$name'),
+                  content: SingleChildScrollView(
+                      child: Text(patch.entries
+                          .map((entry) =>
+                              '${entry.key}：${entry.value is bool ? (entry.value == true ? '开启' : '关闭') : entry.value}')
+                          .join('\n'))),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: const Text('取消')),
+                    TextButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: const Text('确认'))
+                  ],
+                )) ??
+        false;
+  }
+
   Future<bool> _confirmStickerRescan() async {
     if (!await AutoSaveForm.flushAll() || !mounted) return false;
     return await showDialog<bool>(
@@ -313,6 +349,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
         confirmPersonaSelect: _confirmPersonaSelect,
         confirmReminderOperation: _confirmReminderOperation,
         confirmStickerRescan: _confirmStickerRescan,
+        confirmBusinessUpdate: _confirmBusinessUpdate,
         isActive: () =>
             mounted &&
             !_fullThemeBypassed &&
@@ -479,6 +516,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       confirmPersonaSelect: _confirmPersonaSelect,
       confirmReminderOperation: _confirmReminderOperation,
       confirmStickerRescan: _confirmStickerRescan,
+      confirmBusinessUpdate: _confirmBusinessUpdate,
       isActive: () =>
           mounted && identical(controller.activeExecutableTheme, executable),
       openNative: (target) {

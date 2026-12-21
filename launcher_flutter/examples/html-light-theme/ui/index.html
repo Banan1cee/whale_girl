@@ -35,7 +35,32 @@
       <div class="page-links"><button data-page="stickers">表情包</button><button data-page="voice">语音</button><button data-page="moments">朋友圈</button><button data-page="diagnostics">诊断</button><button data-page="plugins">插件市场</button><button data-page="themes">外观与主题</button></div>
       <p class="help">此示例提供运行状态、提醒、人设选择和外观操作，其他功能可打开原生页面。</p>
     </section>
-        <section id="business-tools" class="business-tools" data-theme-section="status stickers diagnostics plugins" aria-labelledby="business-heading">
+        <section id="theme-settings-panels" class="settings-panels" data-theme-section="status voice moments persona reminders" aria-label="常用业务设置">
+<article data-theme-section="status voice"><h2>语音设置</h2>
+<label for="voice-enabled">启用语音</label><input id="voice-enabled" type="checkbox">
+<label for="voice-probability">发送概率（0～100）</label><input id="voice-probability" type="number">
+<label for="voice-timeout">合成超时（5～90秒）</label><input id="voice-timeout" type="number">
+<label for="voice-speed">语速（0.5～2，仅火山引擎）</label><input id="voice-speed" type="number">
+<div class="actions"><button id="save-voice" disabled>保存设置</button><button id="reload-voice">重新读取</button></div><p id="voice-result" role="status" aria-live="polite">等待主题激活…</p></article>
+<article data-theme-section="status moments"><h2>朋友圈发表设置</h2>
+<label for="moments-featureEnabled">启用朋友圈功能</label><input id="moments-featureEnabled" type="checkbox">
+<label for="moments-enabled">启用定时发表（须同时启用总开关）</label><input id="moments-enabled" type="checkbox">
+<label for="moments-withImage">使用配图</label><input id="moments-withImage" type="checkbox">
+<label for="moments-interval">发表间隔（小时）</label><input id="moments-interval" type="number">
+<label for="moments-maxPerDay">每日上限</label><input id="moments-maxPerDay" type="number">
+<div class="actions"><button id="save-moments" disabled>保存设置</button><button id="reload-moments">重新读取</button></div><p id="moments-result" role="status" aria-live="polite">等待主题激活…</p></article>
+<article data-theme-section="status persona"><h2>人设编辑</h2>
+<label for="persona-name">名称</label><input id="persona-name" type="text">
+<label for="persona-job">职业</label><input id="persona-job" type="text">
+<label for="persona-personality">性格</label><textarea id="persona-personality" rows="3"></textarea>
+<div class="actions"><button id="save-persona" disabled>保存设置</button><button id="reload-persona">重新读取</button></div><p id="persona-result" role="status" aria-live="polite">等待主题激活…</p></article>
+<article data-theme-section="status reminders"><h2>提醒规则</h2>
+<label for="rules-enabled">启用提醒</label><input id="rules-enabled" type="checkbox">
+<label for="rules-maxPerDay">每日上限（0为不限）</label><input id="rules-maxPerDay" type="number">
+<label for="rules-quietAfterMinutes">静默间隔（分钟）</label><input id="rules-quietAfterMinutes" type="number">
+<div class="actions"><button id="save-rules" disabled>保存设置</button><button id="reload-rules">重新读取</button></div><p id="rules-result" role="status" aria-live="polite">等待主题激活…</p></article>
+</section>
+<section id="business-tools" class="business-tools" data-theme-section="status stickers diagnostics plugins" aria-labelledby="business-heading">
           <div class="section-heading"><h2 id="business-heading">资源与诊断</h2><button id="refresh-business">刷新摘要</button></div>
           <div class="business-grid">
             <article data-theme-section="status stickers"><h3>表情包</h3><p id="sticker-summary">等待主题激活…</p><ul id="sticker-items"></ul><button id="rescan-stickers" disabled>重新扫描表情包</button></article>

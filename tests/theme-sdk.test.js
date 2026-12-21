@@ -149,6 +149,31 @@ async function main() {
     ['stickers.getStatus', 'stickers.list', 'stickers.rescan', 'diagnostics.summary', 'plugins.list']);
   assert.deepEqual(calls[businessStart + 1].params, {category: 'happy', limit: 10});
   assert.deepEqual(calls[businessStart + 4].params, {limit: 5});
+  const expandedStart = calls.length;
+  await window.whale.voice.providers();
+  await window.whale.voice.models('volcengine');
+  await window.whale.voice.voices('volcengine', 'preview-model');
+  await window.whale.voice.getSettings();
+  await window.whale.voice.update({enabled: true});
+  await window.whale.moments.getSettings();
+  await window.whale.moments.list({limit: 5});
+  await window.whale.moments.update({enabled: false});
+  await window.whale.persona.get();
+  await window.whale.persona.update({name: '示例'}, 'first');
+  await window.whale.persona.presets.list();
+  await window.whale.persona.presets.create('副本', 'first');
+  await window.whale.persona.presets.rename('copy', '改名');
+  await window.whale.persona.presets.delete('copy');
+  await window.whale.bridge.getStatus();
+  await window.whale.bridge.restart();
+  await window.whale.reminders.getSettings();
+  await window.whale.reminders.updateSettings({enabled: false});
+  assert.deepEqual(calls.slice(expandedStart).map(item => item.method), [
+    'voice.providers','voice.models','voice.voices','voice.getSettings','voice.update',
+    'moments.getSettings','moments.list','moments.update','persona.get','persona.update',
+    'persona.presets.list','persona.presets.create','persona.presets.rename','persona.presets.delete',
+    'bridge.getStatus','bridge.restart','reminders.getSettings','reminders.updateSettings']);
+  assert.deepEqual(calls[expandedStart + 9].params, {patch: {name: '示例'}, expectedSourcePreset: 'first'});
   await Promise.all([
     window.whale.storage.get('density'),
     window.whale.settings.get(),

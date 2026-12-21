@@ -64,14 +64,33 @@ interface WhaleThemeSDK {
       settingsRead: boolean; settingsWrite: boolean;
       personaRead: boolean; personaWrite: boolean;
       remindersRead: boolean; remindersWrite: boolean;
+      voiceRead: boolean;
+      voiceWrite: boolean;
+      momentsRead: boolean;
+      momentsWrite: boolean;
+      personaContentRead: boolean;
+      personaContentWrite: boolean;
+      bridgeRead: boolean;
+      reminderSettingsRead: boolean;
+      reminderSettingsWrite: boolean;
+      personaPresetsRead: boolean; personaPresetsWrite: boolean; bridgeControl: boolean; momentsContentRead: boolean;
       stickersRead: boolean; stickersWrite: boolean; diagnosticsRead: boolean; pluginsRead: boolean}>;
   };
   readonly navigation: { getCurrent(): Promise<Readonly<WhaleNavigationState>>;
     navigate(page: WhalePage): Promise<null>;
     openNative(page: WhalePage): Promise<null> };
-  readonly persona: { list(): Promise<Array<{id: string; name: string}>>;
+  readonly voice: {providers(): Promise<Array<{id: string; name: string; supported: boolean}>>; models(provider: string): Promise<Array<{id: string; name: string}>>; voices(provider: string, model: string): Promise<Array<{id: string; name: string}>>; getStatus(): Promise<{supported: boolean; enabled: boolean; provider: string; hasError: boolean}>;
+    getSettings(): Promise<Record<string, unknown>>;
+    update(patch: {enabled?: boolean; privateChats?: boolean; groups?: boolean; probability?: number; timeout?: number; speed?: number; provider?: string; model?: string; voice?: string}): Promise<Record<string, unknown>>};
+  readonly moments: {list(options?: {limit?: number}): Promise<Array<{id: string; text: string; time: string; author: string}>>; getSettings(): Promise<Record<string, unknown>>;
+    update(patch: {featureEnabled?: boolean; enabled?: boolean; withImage?: boolean; interval?: number; maxPerDay?: number}): Promise<Record<string, unknown>>};
+  readonly bridge: {restart(): Promise<null>; getStatus(): Promise<{connected: boolean; wechatConnected: boolean; uiaReady: boolean; listenerReady: boolean; lastSeenSeconds: number; accountIssue: boolean}>};
+  readonly persona: {presets: {list(): Promise<Array<{id: string; name: string; source?: string}>>; create(name: string, expectedSourcePreset: string): Promise<{id: string; name: string}>; rename(id: string, name: string): Promise<{id: string; name: string}>; delete(id: string): Promise<null>}; get(): Promise<Record<string, unknown>>;
+    update(patch: {name?: string; job?: string; personality?: string; appearance?: string; background?: string; customPrompt?: string; age?: number; privateMaxChars?: number; groupMaxChars?: number; maxBubbles?: number; historyTurns?: number; groupHistoryTurns?: number; emojiChance?: number}, expectedSourcePreset: string): Promise<null>;
+ list(): Promise<Array<{id: string; name: string}>>;
     select(id: string): Promise<null> };
-  readonly reminders: {
+  readonly reminders: {getSettings(): Promise<{enabled: boolean; maxPerDay: number; quietAfterMinutes: number}>;
+    updateSettings(patch: {enabled?: boolean; maxPerDay?: number; quietAfterMinutes?: number}): Promise<null>;
     list(options?: {limit?: number}): Promise<ReadonlyArray<Readonly<WhaleReminder>>>;
     create(reminder: {chatId: string; text: string; dueAt: number;
       chatType?: 'private' | 'group'}): Promise<Readonly<{

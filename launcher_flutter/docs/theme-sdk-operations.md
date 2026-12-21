@@ -163,3 +163,20 @@ document.body.classList.toggle('compact', appearance?.compact === true);
 `whale.events.on/off` 支持 `runtime.changed`、`settings.changed` 和 `storage.changed`。后两者传入只读快照或元数据；存储变更事件不带存储值，收到事件后可按需要重新读取本主题的 key。
 
 上述契约由 SDK、通信桥、存储和主题切换回归测试覆盖。浏览器模拟 SDK用于预览基础状态、导航和首屏就绪，尚未模拟运行控制授权或持久化存储。本文只承诺已列出的接口；完整配置、人设正文编辑、语音和其他业务仍需通过原生页面完成。
+
+## 扩展业务接口（4.9.0 开发快照）
+
+| 接口 | 权限与范围 |
+|---|---|
+| `voice.getStatus/getSettings/providers/models(provider)/voices(provider,model)` | `voice.read`；有限语音设置和逻辑选项，无密钥、设备路径和 Profiles |
+| `voice.update(patch)` | `voice.write` + 原生确认；有限开关、概率、超时、语速及经真实目录验证的服务商/模型/音色 |
+| `moments.getSettings/update(patch)` | `moments.read/write`；有限发表设置，写入原生确认，不直接发表 |
+| `moments.list({limit?})` | 独立 `moments.content.read`；已有快照中的 id/text/time/author，1～100条，不触发读取任务、不返回图片路径 |
+| `persona.get/update(patch,expectedSourcePreset)` | 独立 `persona.content.read/write`；固定人设正文与有限响应参数，写入原生确认，并比较当前预设来源；冲突返回 PERSONA_CONFLICT |
+| `persona.presets.list/create(name,expectedSourcePreset)/rename(id,name)/delete(id)` | `persona.presets.read/write`；管理写入原生确认，另存会切换来源并淘汰旧草稿，不开放任意文件导入导出路径 |
+| `bridge.getStatus/restart()` | `bridge.read/control`；固定连接状态，重启原生确认，不返回账号、窗口标题或 PID |
+| `reminders.getSettings/updateSettings(patch)` | `reminders.settings.read/write`；仅 enabled/maxPerDay/quietAfterMinutes，原生确认后写入固定配置键 |
+
+这些接口均在候选阶段被拒绝，必须等待激活。设置写入和管理操作等待上限 60 秒，语音选项目录查询也使用 60 秒；实际写入前再次核对期限、活动身份和权限，排队超时不开始晚写入。语音不支持的平台返回 supported:false，修改返回 UNSUPPORTED_PLATFORM。
+
+人设正文与朋友圈正文只在独立内容权限下开放，不能据默认运行状态权限读取。公开字段和方法以 `whale.d.ts` 为准。正式发送、发布、点赞评论、完整日志维护与插件执行管理尚未通过这些接口开放，仍可调用 openNative 使用原生页面。

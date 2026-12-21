@@ -1032,8 +1032,11 @@ class LauncherAppController extends ChangeNotifier {
     await startAll();
   }
 
-  Future<void> restartBridge() async {
-    if (isBusy) return;
+  Future<void> restartBridge({bool strict = false}) async {
+    if (isBusy) {
+      if (strict) throw StateError('桥接操作繁忙');
+      return;
+    }
     starting = true;
     notifyListeners();
     try {
@@ -1056,6 +1059,7 @@ class LauncherAppController extends ChangeNotifier {
       if (bridgeOwned) statusText = '桥接进程已启动，正在连接微信…';
     } catch (error) {
       statusText = '重启桥接失败：$error';
+      if (strict) rethrow;
     } finally {
       starting = false;
       if (!_disposed) notifyListeners();

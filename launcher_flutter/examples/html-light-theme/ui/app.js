@@ -107,6 +107,64 @@ function setupThemeBusiness() {
 }
 const refreshThemeBusiness = setupThemeBusiness();
 
+function setupThemeSettingsPanels() {
+  const find = id => document.querySelector(`#${id}`);
+  if (!find('theme-settings-panels')) return async () => {};
+  const definitions = {
+    voice: {read: () => whale.voice.getSettings(), save: patch => whale.voice.update(patch),
+      fields: {enabled:'boolean',probability:'number',timeout:'number',speed:'number'}},
+    moments: {read: () => whale.moments.getSettings(), save: patch => whale.moments.update(patch),
+      fields: {featureEnabled:'boolean',enabled:'boolean',withImage:'boolean',interval:'number',maxPerDay:'number'}},
+    persona: {read: () => whale.persona.get(), save: (patch, source) => whale.persona.update(patch, source),
+      fields: {name:'string',job:'string',personality:'string'}},
+    rules: {read: () => whale.reminders.getSettings(), save: patch => whale.reminders.updateSettings(patch),
+      fields: {enabled:'boolean',maxPerDay:'number',quietAfterMinutes:'number'}},
+  };
+  const snapshots = new Map();
+  async function load(key) {
+    const definition = definitions[key];
+    try {
+      const snapshot = await definition.read();
+      snapshots.set(key, snapshot);
+      for (const [field, type] of Object.entries(definition.fields)) {
+        const input = find(`${key}-${field}`);
+        if (type === 'boolean') input.checked = snapshot[field] === true;
+        else input.value = snapshot[field] ?? '';
+      }
+      const unsupported = key === 'voice' && snapshot.supported === false;
+      find(`save-${key}`).disabled = unsupported;
+      find(`${key}-result`).textContent = unsupported ? '此平台暂不支持语音设置，可使用原生页面查看。' : '已读取，可编辑后保存。';
+    } catch (error) { find(`${key}-result`).textContent = `读取失败（${error.code || 'ERROR'}），可重试。`; }
+  }
+  for (const [key, definition] of Object.entries(definitions)) {
+    find(`reload-${key}`).addEventListener('click', () => load(key));
+    find(`save-${key}`).addEventListener('click', async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        if (!snapshots.has(key)) throw {code:'NOT_READY'};
+        const patch = {};
+        for (const [field,type] of Object.entries(definition.fields)) {
+          const input = find(`${key}-${field}`);
+          if(key==='voice' && field==='speed' && snapshots.get(key).provider!=='volcengine') continue;
+          if (type === 'boolean') patch[field] = input.checked;
+          else if (type === 'number') {
+            if (!input.value.trim() || !Number.isFinite(Number(input.value))) throw {code:'INVALID_PARAMS'};
+            patch[field] = Number(input.value);
+          } else patch[field] = input.value;
+        }
+        await definition.save(patch, snapshots.get(key).sourcePreset);
+        snapshots.set(key, {...snapshots.get(key), ...patch});
+        find(`${key}-result`).textContent = '设置已保存。';
+      } catch (error) { find(`${key}-result`).textContent = `保存未完成（${error.code || 'ERROR'}），输入已保留。`; }
+      finally { button.disabled = false; }
+    });
+  }
+  return () => Promise.all(Object.keys(definitions).map(load));
+}
+const refreshThemeSettingsPanels = setupThemeSettingsPanels();
+
+
 
 (() => {
   const $ = id => document.querySelector(`#${id}`);
@@ -227,7 +285,7 @@ const refreshThemeBusiness = setupThemeBusiness();
     await Promise.all([loadPersonas(), loadAppearance()]);
     notice.textContent = '已连接宿主。每次业务写入都由原生宿主确认。';
     await whale.theme.ready();
-    await Promise.all([refreshThemeReminders(), refreshThemeBusiness()]);
+    await Promise.all([refreshThemeReminders(), refreshThemeBusiness(), refreshThemeSettingsPanels()]);
   }
   start().catch(reportError);
 })();
