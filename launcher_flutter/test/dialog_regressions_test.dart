@@ -274,7 +274,7 @@ void main() {
       }
       await tester.drag(
           find.byType(SingleChildScrollView).last, const Offset(0, -5000));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text('我已阅读并理解'));
       await settleIo(tester);
       await tester.runAsync(
