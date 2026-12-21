@@ -112,7 +112,6 @@ Most linked guides are in Chinese.
 | [`docs/日记功能.md`](./日记功能.md) | Diary behavior and troubleshooting |
 | [`docs/朋友圈实现.md`](./朋友圈实现.md) | Moments cache, reading, and manual interaction |
 | [`docs/搜索模块.md`](./搜索模块.md) | Search sources and relevance rules |
-| [`docs/维护手册.md`](./维护手册.md) | Recovery, logs, backup, and factory reset |
 | [`docs/架构总览.md`](./架构总览.md) | Kernel, bridge, launcher, and data flow |
 | [`docs/打包与签名.md`](./打包与签名.md) | Build, packaging, signing, and release steps |
 | [`docs/插件作者入门.md`](./插件作者入门.md) | Download the official plugin-author skill for a coding AI |
@@ -168,7 +167,7 @@ Not committed; generated at runtime: `data/` (keys, memory, logs), `runtime/` (b
 ## Development
 
 Development, tests, packaging, and release steps are in [CONTRIBUTING.md](../CONTRIBUTING.md).
-The kernel uses CommonJS and has zero npm runtime dependencies. Tests run with `node tests/<name>.test.js`; see [`docs/回归测试覆盖对照.md`](./回归测试覆盖对照.md) for coverage notes.
+The kernel uses CommonJS and has zero npm runtime dependencies. Tests run with `node tests/<name>.test.js`; see the [contribution guide](../CONTRIBUTING.md) for current test commands and [BUGS](BUGS.md) for regression records.
 
 ## Security and privacy
 
