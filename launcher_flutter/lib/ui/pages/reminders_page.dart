@@ -289,7 +289,7 @@ class _RemindersPageState extends State<RemindersPage> {
                     width: 160,
                     child: LauncherField(label: '生成时间', controller: _time)),
                 const SizedBox(height: 8),
-                const Small('每天最多一篇；只记录主人私聊；当天已有就跳过。'),
+                const Small('每天最多一篇；只记录主人私聊；当天已有就跳过；错过时间会补写；失败每 5 分钟重试，最多 3 次。'),
                 const SizedBox(height: 12),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   LauncherButton(

@@ -38,8 +38,11 @@ class _VoicePageState extends State<VoicePage> {
   @override
   void initState() {
     super.initState();
+    _search.addListener(_refreshSearch);
     _load();
   }
+
+  void _refreshSearch() => setState(() {});
 
   @override
   void dispose() {
@@ -238,28 +241,38 @@ class _VoicePageState extends State<VoicePage> {
   }
 
   Widget _choices(String label, List<Map<String, dynamic>> options,
-          TextEditingController editor) =>
-      FieldRow(
-          label: label,
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (options.isNotEmpty)
-              LauncherCombo(
-                  value: options
-                          .where((e) => e['Id'] == editor.text)
-                          .map((e) => '${e['Name']}（${e['Id']}）')
-                          .firstOrNull ??
-                      '',
-                  items:
-                      options.map((e) => '${e['Name']}（${e['Id']}）').toList(),
-                  onChanged: (value) {
-                    final picked = options
-                        .firstWhere((e) => '${e['Name']}（${e['Id']}）' == value);
-                    setState(() => editor.text = '${picked['Id']}');
-                    AutoSaveForm.of(context)?.changed(immediate: true);
-                  }),
-            LauncherField(controller: editor, hint: '$label ID'),
-          ]));
+      TextEditingController editor) {
+    final query = _search.text.trim().toLowerCase();
+    // 保留正在使用的音色，筛选不能悄悄改掉用户选择。
+    if (editor == _voice && query.isNotEmpty) {
+      options = options
+          .where((item) =>
+              item['Id'] == editor.text ||
+              '${item['Id'] ?? ''}'.toLowerCase().contains(query) ||
+              '${item['Name'] ?? ''}'.toLowerCase().contains(query))
+          .toList();
+    }
+    return FieldRow(
+        label: label,
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (options.isNotEmpty)
+            LauncherCombo(
+                value: options
+                        .where((e) => e['Id'] == editor.text)
+                        .map((e) => '${e['Name']}（${e['Id']}）')
+                        .firstOrNull ??
+                    '',
+                items: options.map((e) => '${e['Name']}（${e['Id']}）').toList(),
+                onChanged: (value) {
+                  final picked = options
+                      .firstWhere((e) => '${e['Name']}（${e['Id']}）' == value);
+                  setState(() => editor.text = '${picked['Id']}');
+                  AutoSaveForm.of(context)?.changed(immediate: true);
+                }),
+          LauncherField(controller: editor, hint: '$label ID'),
+        ]));
+  }
 
   @override
   Widget build(BuildContext context) => AutoSaveForm(
