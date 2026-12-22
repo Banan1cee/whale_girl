@@ -12,7 +12,10 @@ try {
   assert(result.bytes < 5_000_000);
   const unpack = path.join(tmp, 'unpacked');
   fs.mkdirSync(unpack);
-  execFileSync('tar', ['-xf', zip, '-C', unpack]);
+  // Windows runner images ship different tar builds; use Python's standard
+  // zip reader so the test checks the ZIP format itself rather than tar's
+  // optional ZIP compatibility layer.
+  execFileSync('python', ['-c', 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', zip, unpack]);
   assert(!fs.existsSync(path.join(unpack, 'whale-image.tar')));
   const manifest = JSON.parse(fs.readFileSync(path.join(unpack, 'bundle.json')));
   assert(manifest.files.length > 300);
