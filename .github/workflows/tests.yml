@@ -94,7 +94,7 @@ jobs:
       - name: Python 依赖（Node / Python 桥接回归）
         if: always() && (matrix.suite == 'node' || matrix.suite == 'python')
         shell: pwsh
-        run: python -m pip install --disable-pip-version-check --quiet numpy pillow cryptography requests
+        run: python -m pip install --disable-pip-version-check --quiet numpy pillow cryptography requests psutil
       - name: 准备 actionlint（检查由共用任务执行）
         if: always() && matrix.suite == 'node'
         shell: pwsh
