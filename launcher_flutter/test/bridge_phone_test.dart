@@ -49,9 +49,30 @@ class _Market extends PluginMarketService {
 class _Host extends HostControl {
   _Host() : super('build/isolated');
   bool allowed = true;
+  bool? standard = true;
+  bool unavailable = false;
+  final actions = <String>[];
   @override
-  Future<Map<String, dynamic>> load() async =>
-      {'standardUser': true, 'remoteProcessLaunch': allowed};
+  Future<Map<String, dynamic>> load() async {
+    if (unavailable) throw StateError('state unavailable');
+    return {
+      if (standard != null) 'standardUser': standard,
+      'remoteProcessLaunch': allowed
+    };
+  }
+
+  @override
+  Future<void> restore() async {}
+  @override
+  Future<Map<String, dynamic>> update(String key, dynamic value) async {
+    actions.add(key);
+    return load();
+  }
+
+  @override
+  Future<void> wakeDisplay() async => actions.add('wake');
+  @override
+  Future<void> displayOff() async => actions.add('off');
 }
 
 class _Process implements Process {
@@ -152,6 +173,79 @@ void main() {
     c.snapshot = const LauncherRuntimeSnapshot(nodeUp: true, nodeReady: true);
   });
   tearDown(() => c.dispose());
+  test('saved host preferences cannot supply a missing native privilege',
+      () async {
+    final root = await Directory.systemTemp.createTemp('wg-host-');
+    addTearDown(() => root.delete(recursive: true));
+    final host = HostControl(root.path);
+    final file = File(host.path);
+    await file.parent.create(recursive: true);
+    await file.writeAsString('{"standardUser":true,"displayControl":true}');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(HostControl.channel, (_) async => {});
+    addTearDown(
+        () => messenger.setMockMethodCallHandler(HostControl.channel, null));
+    final loaded = await host.load();
+    expect(loaded['standardUser'], isNot(true));
+    expect(loaded['displayControl'], isTrue);
+  });
+  test('administrator and unknown privilege skip phone control at startup',
+      () async {
+    for (final state in [false, null, true]) {
+      final root = await Directory.systemTemp.createTemp('wg-privilege-');
+      addTearDown(() => root.delete(recursive: true));
+      final platform = _Platform(root.path);
+      platform.hostControl.standard = state;
+      platform.hostControl.unavailable = state == true;
+      final app = LauncherAppController(platform: platform, api: _Api());
+      try {
+        await app.initialize();
+        expect(app.phoneControlReady, isFalse);
+        expect(app.logs.join(), contains('普通用户'));
+      } finally {
+        app.dispose();
+      }
+    }
+  });
+  test('phone actions require confirmed standard privileges on every call',
+      () async {
+    final host = env.hostControl;
+    expect((await c.handlePhoneAction('host-state', {}))['ok'], isTrue);
+    for (final state in [false, null, true]) {
+      host.standard = state;
+      host.unavailable = state == true;
+      for (final action in [
+        'host-state',
+        'host-keep-awake',
+        'host-wake-display',
+        'host-display-off',
+        'host-config',
+        'configuration-read',
+        'configuration-save',
+        'diagnostics',
+        'kernel-request',
+        'appearance-read',
+        'voice-install-driver',
+        'start',
+        'restart-bridge',
+        'stop'
+      ]) {
+        final result = await c.handlePhoneAction(action, {'autoStart': true});
+        expect(result['ok'], isFalse, reason: action);
+        expect(result['error'], contains('普通用户'), reason: action);
+      }
+    }
+    expect(host.actions, isEmpty);
+    expect(env.calls, isEmpty);
+    expect(env.driverOpened, isFalse);
+    expect(env.voiceHost.actions, isEmpty);
+    host.unavailable = false;
+    expect(
+        (await c.handlePhoneAction('host-config', {'autoStart': true}))['ok'],
+        isTrue);
+    expect(host.actions, ['autoStart']);
+  });
   test('start and stop leave an existing external kernel running', () async {
     final api = LauncherApi(client: MockClient((request) async {
       expect(request.method, 'GET');

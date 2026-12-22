@@ -149,10 +149,12 @@ class LauncherAppController extends ChangeNotifier {
       }
     }
     try {
-      if (platform.isWindows) {
+      if (await _phoneHostState() != null) {
         _phoneControl = PhoneControl(platform.rootDirectory, handlePhoneAction);
         await _phoneControl!.start();
         phoneControlReady = true;
+      } else if (platform.isWindows) {
+        _appendLog('W', _phonePrivilegeError);
       }
     } catch (error) {
       _appendLog('W', '手机控制通道启动失败：$error');
@@ -224,15 +226,35 @@ class LauncherAppController extends ChangeNotifier {
     }
   }
 
+  static const _phonePrivilegeError = '手机控制已停用，请在电脑端以普通用户运行鲸鲸。';
+
+  Future<Map<String, dynamic>?> _phoneHostState() async {
+    if (!platform.isWindows) return null;
+    try {
+      final state = await platform.hostControl.load();
+      return state['standardUser'] == true ? state : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<Map<String, dynamic>> handlePhoneAction(
       String action, Map<String, dynamic> payload) async {
+    final state = await _phoneHostState();
+    if (state == null) {
+      return {
+        'ok': false,
+        'code': 'standard_user_required',
+        'error': _phonePrivilegeError
+      };
+    }
     if (action == 'kernel-request') {
       return handlePhoneKernelRequest(api, payload);
     }
     final host = platform.hostControl;
     if (action.startsWith('host-')) {
       if (action == 'host-state') {
-        return {'ok': true, 'data': await host.load()};
+        return {'ok': true, 'data': state};
       }
       if (action == 'host-keep-awake') {
         return {
@@ -306,10 +328,6 @@ class LauncherAppController extends ChangeNotifier {
         'logs': logs.skip(logs.length > 120 ? logs.length - 120 : 0).toList()
       };
     }
-    if (action == 'voice-install-driver' &&
-        (await host.load())['standardUser'] != true) {
-      return {'ok': false, 'error': '请在电脑上以普通用户启动鲸鲸，并在安装时确认权限'};
-    }
     if (_PhoneFeatures.actions.contains(action)) {
       return _phoneFeatures.dispatch(action, payload);
     }
@@ -318,10 +336,7 @@ class LauncherAppController extends ChangeNotifier {
       return {'ok': false, 'error': '未知操作'};
     }
     if (isBusy) return {'ok': false, 'error': '启动器正在执行另一项操作'};
-    final state = await host.load();
-    if (action != 'stop' &&
-        (state['standardUser'] != true ||
-            state['remoteProcessLaunch'] != true)) {
+    if (action != 'stop' && state['remoteProcessLaunch'] != true) {
       return {'ok': false, 'error': '请在电脑端以普通用户开启允许手机启动内核'};
     }
     if (snapshot.externalNode) {
