@@ -15,7 +15,6 @@ for edition in browser headless; do
     ffprobe -version >/dev/null
     /usr/bin/python3 -B -c "import gi, cryptography"
     test -f docs/linux-deployment.md
-    test -f docs/linux-docker-verification.md
     test ! -e docs/CHANGELOG.md
     test ! -e docs/插件免责声明.md
     test ! -d bridge

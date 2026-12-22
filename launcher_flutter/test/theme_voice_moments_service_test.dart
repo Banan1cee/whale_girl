@@ -320,4 +320,32 @@ void main() {
     await expectLater(allowed.list(limit: 0), throwsA(code('INVALID_PARAMS')));
     api.close();
   });
+  test('moments content formats kernel create_time seconds locally', () async {
+    final local = DateTime(2025, 12, 22, 16, 40);
+    final seconds = local.millisecondsSinceEpoch ~/ 1000;
+    final api = LauncherApi(localRead: (_) async {
+      return {
+        'ok': true,
+        'snapshot': {
+          'items': [
+            {
+              'id': 'p1',
+              'text': '正文',
+              'create_time': seconds,
+              'nickname': '昵称',
+              'account': 'private'
+            }
+          ]
+        }
+      };
+    });
+    final allowed = ThemeMomentsService(
+        api: api,
+        hasPermission: (p) => p == 'moments.content.read',
+        isActive: () => true);
+    final items = await allowed.list();
+    expect(items.single['time'], '2025-12-22 16:40');
+    expect(items.single.keys, ['id', 'text', 'time', 'author']);
+    api.close();
+  });
 }

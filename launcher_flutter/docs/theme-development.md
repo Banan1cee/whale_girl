@@ -36,11 +36,11 @@ window.addEventListener('whale-preview:navigate', event => console.log(event.det
 
 ## 安装及发布
 
-在鲸鲸插件管理页选择本地导入 ZIP，检查主题信息后应用。初次应用前确认来源可信。用原生恢复入口验证发生错误后仍可管理主题。只有 HTML、CSS 和 JavaScript 的变更无需编译 Flutter。
+在鲸鲸的「插件市场」页选择「从本地安装…」导入主题 ZIP，检查主题信息并安装；随后在「外观与主题」页选择并应用该主题。初次应用前确认来源可信。用原生恢复入口验证发生错误后仍可管理主题。只有 HTML、CSS 和 JavaScript 的变更无需编译 Flutter。
 
-鲸鲸仅使用 Schema 1。WG-plugins 本地维护分支已同步完整 HTML 布局、扩展元数据和声明资源的打包与校验，尚未推送或部署到市场主线。发布制作步骤统一见 [主题作者指南](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/references/authoring.md)，投稿边界见 [投稿指南](https://github.com/Muzi0336/WG-plugins/blob/main/docs/submission.md)；远端指南在维护分支合并后才包含本轮扩展。完整主题清单应声明 `minAppVersion: "4.9.0"`，省略功能插件专用的 `provides` 和 `calls`。
+鲸鲸仅使用 Schema 1。完整主题清单应声明 `minAppVersion: "4.9.0"`，省略功能插件专用的 `provides` 和 `calls`。清单、资源、HTML 布局、SDK 权限与打包校验以本目录的 [主题包协议](theme-packages.md)、[主题 SDK](theme-sdk.md) 和 [SDK 操作说明](theme-sdk-operations.md) 为准；主题制作与投稿流程另见 WG-plugins 的 [主题作者指南](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/references/authoring.md) 与 [投稿指南](https://github.com/Muzi0336/WG-plugins/blob/main/docs/submission.md)。
 
-同一 ID 的更新需要提高主题版本号，保留 ZIP 与测试记录。本地已有目录下载、校验失败保留旧版、成功升级和恢复上一版的自动化回归；市场暂无上架主题，不能将本地模拟目录测试计为正式在线安装或更新验收。
+同一 ID 的更新需要提高主题版本号，保留 ZIP 与测试记录。本地目录下载、校验失败保留旧版、成功升级和恢复上一版由自动化回归覆盖；本地模拟目录测试不等于正式在线市场安装或更新验收。
 
 ## 生成可独立开发的主题工程
 

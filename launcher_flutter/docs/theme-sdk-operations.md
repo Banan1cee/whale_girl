@@ -1,6 +1,6 @@
 # 主题就绪、运行控制与独立存储
 
-本文对应 4.9.0 开发中的已实现接口。基础读取、事件和导航见 [SDK 文档](theme-sdk.md)，主题源码和打包见 [开发指南](theme-development.md)。客户端验收结果应另外记录，接口测试不代表三端实机通过。
+本文对应 4.9.0 已实现的接口。基础读取、事件和导航见 [SDK 文档](theme-sdk.md)，主题源码和打包见 [开发指南](theme-development.md)。客户端验收结果应另外记录，接口测试不代表三端实机通过。
 
 ## 首屏就绪
 
@@ -77,7 +77,7 @@ startButton.addEventListener('click', async () => {
 | `whale.reminders.create({chatId, text, dueAt, chatType?})` | `reminders.write` | 创建提醒；dueAt 必须是未来 Unix 毫秒，chatType 可为 `private` 或 `group` |
 | `whale.reminders.cancel(id)` | `reminders.write` | 取消指定提醒 |
 
-创建和取消都会先弹出宿主原生确认框；用户拒绝时返回 `PERMISSION_DENIED`，确认后再调用内核现有提醒能力。拒绝、网络错误或提醒规则校验失败都不会被主题包装成成功。提醒操作等待上限为 60 秒，主题切换后结果会以 `THEME_INACTIVE` 返回。初始化期间只能读取应用信息、运行状态、能力、外观、人设及当前主题存储，提醒列表也要等主题激活后再读。
+创建和取消都会先弹出宿主原生确认框；用户拒绝时返回 `PERMISSION_DENIED`，确认后再调用内核现有提醒能力。拒绝、网络错误或提醒规则校验失败都不会被主题包装成成功。提醒操作等待上限为 60 秒，主题切换后结果会以 `THEME_INACTIVE` 返回。初始化期间只能调用 `app.getInfo`、`runtime.getStatus`、`capabilities.get`、`navigation.getCurrent`、`settings.get`、`persona.list` 与 `storage.get`；提醒列表、人设正文等其余读取也要等主题激活后再调用。
 
 ```js
 const capabilities = await whale.capabilities.get();
@@ -98,7 +98,7 @@ if (capabilities.remindersWrite) {
 
 ## 表情包、诊断与已安装插件
 
-以下接口属于 4.9.0 开发快照，仍需真实客户端验收。候选预加载阶段不开放这些接口，等待 `whale.theme.ready()` 完成后再读取。能力查询提供 `stickersRead`、`stickersWrite`、`diagnosticsRead`、`pluginsRead`。
+以下接口在 4.9.0 中已实现，仍需真实客户端验收。候选预加载阶段不开放这些接口，等待 `whale.theme.ready()` 完成后再读取。能力查询提供 `stickersRead`、`stickersWrite`、`diagnosticsRead`、`pluginsRead`。
 
 | 接口 | 权限 | 返回及约束 |
 |---|---|---|
@@ -160,11 +160,11 @@ document.body.classList.toggle('compact', appearance?.compact === true);
 
 ## 验证范围
 
-`whale.events.on/off` 支持 `runtime.changed`、`settings.changed` 和 `storage.changed`。后两者传入只读快照或元数据；存储变更事件不带存储值，收到事件后可按需要重新读取本主题的 key。
+`whale.events.on/off` 支持 `runtime.changed`、`settings.changed`、`storage.changed` 和 `navigation.changed`。`settings.changed` 传入外观设置只读快照，`navigation.changed` 传入 `{page}`，存储变更事件只带修订号、操作类型与可选键名而不带存储值；收到存储事件后可按需要重新读取本主题的 key。
 
-上述契约由 SDK、通信桥、存储和主题切换回归测试覆盖。浏览器模拟 SDK用于预览基础状态、导航和首屏就绪，尚未模拟运行控制授权或持久化存储。本文只承诺已列出的接口；完整配置、人设正文编辑、语音和其他业务仍需通过原生页面完成。
+上述契约由 SDK、通信桥、存储和主题切换回归测试覆盖。浏览器模拟 SDK 为预览提供内存版的运行控制、设置读写、人设、提醒和主题存储操作，并派发 `whale-preview:operation`；它不模拟宿主原生确认、拒绝、权限失败，也不跨进程持久化。本文只承诺已列出的接口；完整配置、界面未开放的业务与插件执行管理仍需通过原生页面完成。
 
-## 扩展业务接口（4.9.0 开发快照）
+## 扩展业务接口（4.9.0）
 
 | 接口 | 权限与范围 |
 |---|---|

@@ -16,7 +16,7 @@
 
 const env = require('../core/env');
 const features = require('../infra/features');
-const locationProbe = require('./location');
+const defaultLocationProbe = require('./location');
 const time = require('../infra/time');
 
 // 同一配置下要求逐字节稳定（前缀缓存），所以按 key 记忆化。
@@ -64,7 +64,7 @@ function clampLocation(raw) {
  *      拿不到才退回出口 IP。探测只到市（区县容易错，要区就手填）；异步的，这里只读缓存。
  * 返回 `{ text, note }`，note 是「系统定位，精度约 50 公里，只到市」这类括注；都没有返回 null。
  */
-function resolvePlace(config) {
+function resolvePlace(config, locationProbe = defaultLocationProbe) {
   const manual = clampLocation(config && config.env && config.env.location);
   if (manual) return { text: manual, note: '' };
   const city = clampLocation(config && config.websearch && config.websearch.city);
@@ -103,10 +103,11 @@ function snapshotFor(config) {
  * @param {string} version 程序版本（app.js 的 VERSION）
  * @returns {string} 关掉 features.envContext 时返回空串
  */
-function systemBlock(config, version) {
+function systemBlock(config, version, { locationProbe = defaultLocationProbe } = {}) {
+  locationProbe = locationProbe || defaultLocationProbe;
   if (!features.isOn(config, 'envContext')) return '';
   const snap = snapshotFor(config);
-  const place = resolvePlace(config);
+  const place = resolvePlace(config, locationProbe);
   const location = place ? place.text : '';
   const locationNote = place ? place.note : '';
   const ver = String(version == null ? '' : version).trim();

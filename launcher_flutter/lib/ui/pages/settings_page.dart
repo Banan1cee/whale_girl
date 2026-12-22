@@ -12,7 +12,33 @@ import '../../data/api/legacy_memory_import.dart';
 import '../../data/config/settings_schema.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
-import '../widgets/knowledge_panel.dart';
+
+/// 把连接测试结果转成状态栏文案。
+///
+/// `/api/settings/test` 成功时把 `{provider, model, ms, sample, ...}` 整个放在
+/// `probe` 对象里，`message/sample` 只在 `probe` 内；`test-service` / `test-vision`
+/// 则把 `message/sample` 放在顶层。顶层非空字符串优先，Map 只按键取值，
+/// 绝不把整个 `probe` Map 字符串化后贴给用户。
+String formatServiceTestStatus(Map<String, dynamic> result) {
+  final probe = result['probe'];
+  final nested = probe is Map ? probe : const <Object?, Object?>{};
+  String pick(String key) {
+    final top = result[key];
+    if (top is String && top.trim().isNotEmpty) return top.trim();
+    final inner = nested[key];
+    return inner is String ? inner.trim() : '';
+  }
+
+  final message = pick('message');
+  final sample = pick('sample');
+  final probeText = probe is String ? probe.trim() : '';
+  final base = message.isNotEmpty
+      ? message
+      : probeText.isNotEmpty
+          ? probeText
+          : '接口调用成功';
+  return sample.isEmpty ? base : '$base $sample';
+}
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, required this.controller});
@@ -626,8 +652,7 @@ class _SettingsPageState extends State<SettingsPage> {
             .testService('deepseek', {'provider': 'deepseek'}),
       };
       if (mounted) {
-        setState(() => _status =
-            '${result['message'] ?? result['probe'] ?? '接口调用成功'} ${result['sample'] ?? ''}');
+        setState(() => _status = formatServiceTestStatus(result));
       }
     } catch (error) {
       if (mounted) setState(() => _status = '测试失败：$error');
@@ -1309,8 +1334,6 @@ class _SettingsPageState extends State<SettingsPage> {
                     const SizedBox(height: 10),
                   ],
                 if (group.id == 'advanced.runtime') _legacyMemoryBlock(),
-                if (group.id == 'advanced.runtime')
-                  KnowledgePanel(api: c.api, drafts: c.themeSettingsDrafts),
                 if (group.fields.isEmpty)
                   Container(
                     padding: const EdgeInsets.all(12),

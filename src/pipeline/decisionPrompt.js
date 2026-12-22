@@ -38,7 +38,7 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     // 这一轮的环境 / 桥接状态：
     //   envBlock 是稳定信息（系统、时区、所在地），跟着静态块进 system，逐字节不变；
     //   bridgeLine 每轮都可能变（掉线/恢复），塞进「本轮状态」的尾部，不打碎前缀缓存。
-    const envBlock = envInfo.systemBlock(bot.config, bot.version);
+    const envBlock = envInfo.systemBlock(bot.config, bot.version, { locationProbe: bot.locationProbe });
     const turnState = { envBlock, bridgeLine: envInfo.bridgeLine(msg) };
 
     // 动作账本也是记忆的一部分：读不出来就不带，别把整条回复拖死
@@ -49,7 +49,7 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     const wantsTools = useAgent === undefined ? chatAgentTools.eligible(bot) : useAgent === true;
     const toolsBlock = wantsTools ? chatAgentTools.brief(bot, msg) : '';
     // 提示词拆成两块：system 只放静态人设/规则/日期，尾部放这一轮会变的东西
-    // （心情、说话人、字数、@、梗、联网资料、动作账本……），前缀缓存才不会被每轮打断。
+    // （说话人、字数、@、梗、联网资料、动作账本……），前缀缓存才不会被每轮打断。
     const promptParts = persona.buildPromptParts({
       config: bot.config,
       msg: { ...msg, stickerContext: historyForTurns.slice(-4).map(m => String(m.text || '').slice(-160)).join('\n'),
@@ -57,8 +57,6 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
       profile,
       // 记忆不再进 system：人物卡/事件/摘要统一放最后一条 user 消息（mem.block）
       notes: [],
-      noteReminders: [],
-      sessionSummary: '',
       // 外部动作账本：她做过什么（发表情包、交给桥接、读链接、联网），
       // 不塞进去她就永远不知道自己的副作用，只能编。
       events: recentEvents,

@@ -166,11 +166,19 @@ class LauncherMomentsOperations {
       final result =
           await api.get('/api/moments/result?id=${Uri.encodeComponent(id)}');
       if (!result.ok) throw LauncherApiException(result.error ?? '读取失败');
-      if (const ['error', 'failed', 'cancelled']
-          .contains(result.data['status'])) {
+      final status = result.data['status'];
+      if (status == 'unconfirmed') {
+        // 内核已把「界面操作可能执行了但结果没核验」标成终态：立即把原话交给用户，
+        // 不能继续轮询到超时再误报「桥接不在线」，否则用户可能重复点赞/评论。
+        final error = result.data['error'];
+        throw LauncherApiException(error is String && error.trim().isNotEmpty
+            ? error.trim()
+            : '操作结果待确认，请在微信中核实，不要重复操作');
+      }
+      if (const ['error', 'failed', 'cancelled'].contains(status)) {
         throw LauncherApiException('${result.data['error']}');
       }
-      if (result.data['status'] == 'done' || result.data['snapshot'] is Map) {
+      if (status == 'done' || result.data['snapshot'] is Map) {
         return result.data['snapshot'] is Map
             ? Map<String, dynamic>.from(result.data['snapshot'] as Map)
             : Map<String, dynamic>.from(result.data);

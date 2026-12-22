@@ -58,6 +58,7 @@ void main() {
                 'wxid': 'friend@chatroom',
                 'name': '测试群',
                 'text': '提醒内容',
+                'dueAt': 1766400000000,
                 'status': 'failed',
                 'error': '发送失败原因',
               }
@@ -135,6 +136,9 @@ void main() {
     ]);
     await tester.ensureVisible(find.text('提醒列表'));
     expect(find.text('目标：测试群'), findsOneWidget);
+    expect(find.text(formatLocalDateTime(1766400000000, milliseconds: true)),
+        findsOneWidget);
+    expect(find.textContaining('1766400000000'), findsNothing);
     expect(find.text('发送失败'), findsOneWidget);
     expect(find.text('错误：发送失败原因'), findsOneWidget);
     expect(tester.takeException(), isNull);

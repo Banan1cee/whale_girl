@@ -286,7 +286,7 @@ class Gateway {
     // 发言范围统一只问一次共享规则，传整条 msg（会话标题在重启后可能只存在 session.title）。
     // 拍一拍也要过这一关：被拒时把已经占掉的回拍额度当场还回去，别等 30 秒超时。
     if (wantsPat || result.action === 'reply') {
-      const reason = sendDenial(this.bot.config, msg);
+      const reason = sendDenial(this.bot.config, msg, this.bot.contacts || null);
       if (reason) {
         if (wantsPat && patId && typeof this.bot.settlePat === 'function') {
           try { this.bot.settlePat(patId, false, 'send_denied'); } catch { /* 落账失败不影响忽略 */ }
@@ -469,6 +469,9 @@ class Gateway {
         inboxMetrics: online ? (this.bridge.inboxMetrics || {}) : {},
       },
       ...this.stats,
+      // 启动器只读嵌套 stats（launcher_api.dart 的 gateway['stats'][key]），而内核原有
+      // 平铺字段（received/replied/sent/failed...）还有其他消费方；两份都给，值是本次快照的副本。
+      stats: { ...this.stats },
     };
   }
 }

@@ -1147,7 +1147,7 @@ class _PluginsPageState extends State<PluginsPage> {
         return;
       }
       if (!mounted) return;
-      final bundle = market.validatePackageFile(file.path);
+      final bundle = market.validatePackageFile(file.path, hostVersion: c.version);
       final existing = _installedFor(bundle.manifest.id);
       final confirmed = await showAppDialog(
         context,
@@ -1160,8 +1160,8 @@ class _PluginsPageState extends State<PluginsPage> {
         cancel: '取消',
       );
       if (!confirmed) return;
-      final installed =
-          await market.install(bundle, replaceExisting: existing != null);
+      final installed = await market.install(bundle,
+          replaceExisting: existing != null, hostVersion: c.version);
       if (!mounted) return;
       if (installed.manifest.isTheme) {
         // 本地包已通过校验，确认应用无需等待在线目录。
@@ -1225,8 +1225,9 @@ class _PluginsPageState extends State<PluginsPage> {
       await _showDisclaimerGate();
       if (!_disclaimerAccepted) return;
     }
-    if (!_compatible(entry.manifest)) {
-      setState(() => _status = '此版本与你的鲸鲸不兼容');
+    final incompatibility = _incompatibility(entry.manifest);
+    if (incompatibility != null) {
+      setState(() => _status = incompatibility);
       return;
     }
     final existing = _installedFor(entry.id);
@@ -1259,9 +1260,11 @@ class _PluginsPageState extends State<PluginsPage> {
       _status = '正在下载并校验 ${entry.name}…';
     });
     try {
-      final bundle = await market.downloadPackage(entry);
+      final bundle =
+          await market.downloadPackage(entry, hostVersion: c.version);
       if (!mounted) return;
-      await market.install(bundle, replaceExisting: existing != null);
+      await market.install(bundle,
+          replaceExisting: existing != null, hostVersion: c.version);
       await _refresh();
       if (!mounted) return;
       setState(() => _status = '已安装 ${entry.name}，当前未启用。');
@@ -1301,11 +1304,14 @@ class _PluginsPageState extends State<PluginsPage> {
       InstalledPlugin item) async {
     final manifest = item.manifest;
     final providers = manifest.provides.keys.toSet();
+    // 普通宿主调用默认勾选；发图与语音封面会触达微信外部副作用，必须由用户单独勾选。
+    // 不勾选时不会出现在 approvedCalls 中，非 UI 调用默认也不授予它们。
     final calls = manifest.calls
-        .where((call) =>
-            call != 'message.sendCover@1' && call != 'message.sendImage@1')
+        .where((call) => !pluginIndependentlyApprovedCalls.contains(call))
         .toSet();
     final dataAccess = manifest.dataAccess.toSet();
+    final hasIndependentCalls =
+        manifest.calls.any(pluginIndependentlyApprovedCalls.contains);
     var fullAccess = false;
     var chatAccess = false;
     return showDialog<PluginInstallPermissions>(
@@ -1342,6 +1348,11 @@ class _PluginsPageState extends State<PluginsPage> {
             Small(manifest.requiresFullAccess
                 ? '4 级 Node 插件会以当前用户权限运行，可访问文件、网络和启动进程；下方选择只限制宿主能力，不能撤销系统权限。'
                 : '默认勾选清单声明的权限。取消单项后，宿主将拒绝对应调用或数据访问。'),
+            if (hasIndependentCalls) ...[
+              const SizedBox(height: 6),
+              const Small(
+                  'message.sendImage@1（排队发送图片）与 message.sendCover@1（排队发送语音封面）属于独立授权：默认不勾选，只有你明确勾选后才会授权；排队不等于已送达，可能产生外部副作用。'),
+            ],
             if (manifest.requiresFullAccess)
               LauncherCheckbox(
                 value: fullAccess,
@@ -1371,9 +1382,13 @@ class _PluginsPageState extends State<PluginsPage> {
               for (final key in manifest.calls)
                 LauncherCheckbox(
                   value: calls.contains(key),
-                  label: key,
-                  enabled: key != 'message.sendCover@1' &&
-                      key != 'message.sendImage@1',
+                  label: switch (key) {
+                    'message.sendCover@1' =>
+                      '$key（独立授权：向微信排队发送语音封面，需手动勾选）',
+                    'message.sendImage@1' =>
+                      '$key（独立授权：向微信排队发送图片，需手动勾选）',
+                    _ => key,
+                  },
                   onChanged: (value) =>
                       update(() => value ? calls.add(key) : calls.remove(key)),
                 ),
@@ -1423,7 +1438,7 @@ class _PluginsPageState extends State<PluginsPage> {
     if (permissions == null || !mounted) return;
     setState(() => _busyId = item.id);
     try {
-      await market.enable(item.id, permissions);
+      await market.enableForHost(item.id, c.version, permissions);
       await _refresh();
       if (mounted) setState(() => _status = '已启用 ${manifest.name}。');
     } catch (error) {
@@ -1613,6 +1628,7 @@ class _PluginsPageState extends State<PluginsPage> {
             allowExecutable: installed.manifest.isExecutableTheme)
         : null;
     final compatible = _compatible(entry.manifest);
+    final incompatibility = _incompatibility(entry.manifest);
     final enabled = installed != null && _effectiveEnabled(installed);
     return _secondary(
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1662,6 +1678,10 @@ class _PluginsPageState extends State<PluginsPage> {
                 ? null
                 : () => _uninstallPlugin(installed)),
       ]),
+      if (incompatibility != null) ...[
+        const SizedBox(height: 8),
+        Small(incompatibility),
+      ],
       const SizedBox(height: 12),
       const H2('README'),
       const SizedBox(height: 2),
@@ -2267,8 +2287,10 @@ class _PluginsPageState extends State<PluginsPage> {
     return grid;
   }
 
-  bool _compatible(PluginManifest manifest) =>
-      _compareVersions(c.version, manifest.minAppVersion) >= 0;
+  String? _incompatibility(PluginManifest manifest) => manifest
+      .hostCompatibilityError(c.version, appEpoch: pluginHostAppEpoch);
+
+  bool _compatible(PluginManifest manifest) => _incompatibility(manifest) == null;
   Widget _marketPrimary(PluginCatalogEntry entry) {
     final installed = _installedFor(entry.id);
     if (_busyId == entry.id) {
@@ -2277,7 +2299,15 @@ class _PluginsPageState extends State<PluginsPage> {
           height: 13,
           child: CircularProgressIndicator(strokeWidth: 1.5));
     }
-    if (!_compatible(entry.manifest)) return const Small('此版本与你的鲸鲸不兼容');
+    final incompatibility = _incompatibility(entry.manifest);
+    // 卡片底栏由「活动区 + 主操作」共用，这里保持短标签，完整原因放在悬浮提示与详情页。
+    if (incompatibility != null) {
+      return Tooltip(
+          message: incompatibility,
+          child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 6),
+              child: Small('不兼容')));
+    }
     if (installed != null &&
         installed.manifest.author.trim().toLowerCase() !=
             entry.author.trim().toLowerCase()) {

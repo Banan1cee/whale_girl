@@ -1463,7 +1463,7 @@ class _MomentsPageState extends State<MomentsPage> {
                                             CrossAxisAlignment.start,
                                         children: <Widget>[
                                           Small(
-                                              '${post['nickname'] ?? post['author'] ?? post['who'] ?? '未知发布者'} · ${post['time'] ?? ''}',
+                                              '${post['nickname'] ?? post['author'] ?? post['who'] ?? '未知发布者'} · ${formatMomentsTime(post)}',
                                               color: colors.text2),
                                           const SizedBox(height: 4),
                                           Text(

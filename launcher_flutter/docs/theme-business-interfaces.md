@@ -5,11 +5,11 @@
 | 页面 | 现有主要操作与宿主入口 | 已实现的主题能力 | 待实现 SDK 与权限建议 |
 |---|---|---|---|
 | status 首页 | `snapshot`、`refreshStatus()`、`startAll/stopAll/restartAll()`，`api.recent()`，`GET /api/care/due` | `runtime.getStatus/start/stop/restart`、`runtime.changed`，控制需 `runtime.control` 和逐次原生确认 | 最近活动的脱敏汇总 `activity.summary`，应另立读取权限，避免返回聊天正文 |
-| persona 人设 | `personPresets()`、`GET/POST /api/persona`、`POST /api/persona/preset`，预设 save/rename/delete、导入导出、`/api/memory/chats` | 独立 `ThemePersonaService.list/select`、`persona.content` 和 `persona.presets` 已实现；正文只投影允许字段，写入由宿主串行协调并处理冲突 | 导入导出和记忆管理仍通过原生页；人设正文与联系人信息继续采用最小字段设计 |
+| persona 人设 | `personPresets()`、`GET/POST /api/persona`、`POST /api/persona/preset`，预设 save/rename/delete、导入导出、`/api/memory/chats`、知识库 `GET /api/knowledge` 与 `/api/knowledge/*`（「上下文与记忆」内） | `persona.list/select`、`persona.get/update`、`persona.presets.list/create/rename/delete` 已实现；正文只投影允许字段，写入由宿主串行协调并比较 `expectedSourcePreset` | 导入导出、记忆管理和知识库仍通过原生页（知识库面板位于人设页「上下文与记忆」）；知识库管理 API 仅允许本机；人设正文与联系人信息继续采用最小字段设计 |
 | stickers 表情包 | `stickersStatus()`、`savePatch()`、`/api/stickers/rescan`、`test` 及页面的资源管理 endpoint | `stickers.getStatus/list/rescan`，需 `stickers.read/write`；分类、逻辑条目和有限标签，重扫逐次原生确认 | 缩略图、完整资源管理和发送测试待实现；不返回任意本地路径 |
-| voice 语音 | `VoiceHost.call(load/save/action)`，`handlePhoneAction('voice-install-driver')`，平台声音与驱动能力 | `voice.getStatus/update/providers/models/voices` 已实现，配置写入逐次原生确认，隐藏待保存密钥；驱动安装和设备控制仍在原生页 |
-| moments 朋友圈 | `/api/moments/settings`、`publish-settings`、`latest`、`read/result`、`action`、`publish-test/folder`、comments 管理 | `moments.getSettings/update/list` 已实现；宿主页面保留发表、主动评论、自动点赞/读取策略、按账号评论助手和手动交互草稿 |
-| reminders 提醒 | `api.reminders()`、`savePatch()`、`/api/reminders/cancel`、`/api/diary`、`/api/diary/generate`、联系人选择 | `reminders.list/create/cancel` 与 `reminders.rules.get/update` 已实现，创建/取消和规则保存逐次原生确认；主动与提醒的原生设置表单已接宿主草稿 | 联系人选取与日记仍通过原生页；不复用原始 config |
+| voice 语音 | `VoiceHost.call(load/save/action)`，`handlePhoneAction('voice-install-driver')`，平台声音与驱动能力 | `voice.getStatus/getSettings/update/providers/models/voices` 已实现，配置写入逐次原生确认，隐藏待保存密钥；驱动安装和设备控制仍在原生页 | 驱动安装、设备控制与发送测试仍需原生页；主题不接触密钥、设备路径或 Profile |
+| moments 朋友圈 | `/api/moments/settings`、`publish-settings`、`latest`、`read/result`、`action`、`publish-test/folder`、comments 管理 | `moments.getSettings/update/list` 已实现；宿主页面保留发表、主动评论、自动点赞/读取策略、按账号评论助手和手动交互草稿 | 发表、互动和自动策略执行不开放主题 SDK，保留原生页；快照读取需独立 `moments.content.read`，不返回图片路径 |
+| reminders 提醒 | `api.reminders()`、`savePatch()`、`/api/reminders/cancel`、`/api/diary`、`/api/diary/generate`、联系人选择 | `reminders.list/create/cancel` 与 `reminders.getSettings/updateSettings` 已实现，创建/取消和规则保存逐次原生确认；主动与提醒的原生设置表单已接宿主草稿 | 联系人选取与日记仍通过原生页；不复用原始 config |
 | bridge 微信桥接 | `snapshot`，配置读取与 `savePatch()`，账号扫描、桥接及微信进程相关控制由宿主执行 | `bridge.getStatus/restart` 已实现；状态只投影连接和就绪布尔值，重启逐次原生确认 | 账号扫描、切换和窗口控制继续保留原生页 |
 | diagnostics 诊断 | `refreshStatus()`、`GET /api/status`、日志、`clearLogs()`、停内核后执行维护与重启 | `diagnostics.summary` 需 `diagnostics.read`，仅固定状态、计数和有限桥接状态 | 日志、导出、清理和维护仍走原生授权，不向主题暴露正文 |
 | plugins 插件与主题 | `PluginMarketService` 目录、安装、启停、卸载，`applyThemePackage/clearThemePackage`，`api.patchConfig` 总开关 | 通过“插件市场”原生页管理市场，通过独立“外观与主题”页管理主题；`plugins.list` 需 `plugins.read`，只读 id/name/version/kind/enabled | 安装、启用执行代码、卸载和权限变更仍保留原生流程，尚未开放管理写接口 |
@@ -35,9 +35,9 @@ SDK 扩展应复用既有 `LauncherApi`、服务和平台能力，继续使用�
 
 当前映射完成了十个业务页面的主要操作盘点；设置子模块及辅助页面仍需逐项细化。完整业务状态迁移、全部 HTML 页面实现及真实微信连接保持仍需单独验收，不能将原生导航等同于业务 SDK 完整覆盖。
 
-## 阶段 2 完整页面与设置表面清单
+## 完整页面与设置表面清单
 
-本轮按 `lib/ui/pages` 的全部 15 个文件及设置页嵌入组件核对。十个业务页与 themes 管理页以正文映射表为基础；其余四个文件是操作编排或模态辅助，不是额外长期业务页。
+本节按 `lib/ui/pages` 的全部 16 个文件及设置页嵌入组件核对。status、persona、stickers、voice、moments、reminders、bridge、diagnostics、plugins、settings 十个业务页与 themes 管理页以正文映射表为基础；其余五个文件是操作编排、外观编辑器或模态辅助，不是额外长期业务页。
 
 | 表面 | 业务与状态所有者 | 草稿/页面销毁约定 |
 |---|---|---|
@@ -51,8 +51,9 @@ SDK 扩展应复用既有 `LauncherApi`、服务和平台能力，继续使用�
 | diagnostics_page | 宿主状态、日志、维护/重启 | 无待保存配置；诊断读取/筛选是临时视图，不恢复维护任务 |
 | plugins_page | PluginMarketService 安装/更新/回滚、内核插件启停 | 插件运行状态由宿主/内核持有；插件配置表单按插件身份管理，执行前原生确认 |
 | themes_page | PluginMarketService、统一主题应用流程 | 主题编辑器按 ID/包摘要保留与刷新；声明偏好由主题隔离存储管理 |
+| built_in_appearance_editor（themes_page「自定义内置外观」内，仅内置外观时显示） | 宿主 `themeSettingsDrafts`（scope `launcher/settings/appearance`）与内置外观字段 | 仅保留内置外观的颜色文本编辑；不持有进程、主题包安装任务或业务运行快照 |
 | settings_page | SettingsSchema、宿主配置与 API、串行保存 | 外观独立草稿；聊天、管理员和所有动态 schema 组分别保留原始文本与选项；保存只提交对应组基线，保留飞行中新编辑 |
-| KnowledgePanel（设置内） | knowledge API、目标联系人选择 | 只保留编辑正文、作用域、目标和编辑条目身份；不缓存知识列表，不进入主题 SDK |
+| KnowledgePanel（人设页「上下文与记忆」内） | knowledge API、目标联系人选择 | 只保留编辑正文、作用域、目标和编辑条目身份；不缓存知识列表，不进入主题 SDK；管理沿用仅限本机（loopback）的 API |
 | theme_application_flow | 确认、flushAll、主题应用/恢复编排 | 无独立表单与运行任务 |
 | sticker_dialogs / sticker_pack_dialogs | 标注与资源包临时操作对话框 | 对话框明确取消即丢弃编辑；不跨取消恢复任务或执行意图 |
 | sticker_pack_market | 市场显示/安装辅助 | 不持有进程或未提交长期设置，安装数据归市场服务 |

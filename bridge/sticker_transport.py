@@ -154,6 +154,52 @@ def _contacts(db, key):
     return [row for row in rows if isinstance(row, dict)]
 
 
+def _lookup_contacts(db, key):
+    """按 wxid / 自定义微信号(alias) / 昵称 / 备注查联系人，返回含 alias 的行。
+
+    WeChatDB.search_contact 的结果不含 alias，只看它会漏掉自定义微信号这一种写法；
+    真实运行时直查 contact 表，测试替身没有 _contact_conn 时退回 search_contact。
+    """
+    key = str(key or '').strip()
+    if not key:
+        return []
+    try:
+        conn = db._contact_conn()
+    except Exception:
+        conn = None
+    if conn is None:
+        return _contacts(db, key)
+    try:
+        rows = conn.execute(
+            "SELECT username, alias, nick_name, remark FROM contact "
+            "WHERE username=? OR alias=? COLLATE NOCASE OR nick_name=? OR remark=? LIMIT 50",
+            (key, key, key, key),
+        ).fetchall()
+    except Exception:
+        rows = []
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    if len(rows) >= 50:
+        raise ValueError('contact search is unavailable or truncated')
+    out = []
+    for row in rows:
+        def field(index, name):
+            try:
+                return row[index] if not isinstance(row, dict) else row.get(name)
+            except Exception:
+                return row.get(name) if isinstance(row, dict) else ''
+        out.append({
+            'username': str(field(0, 'username') or '').strip(),
+            'alias': str(field(1, 'alias') or '').strip(),
+            'nick_name': str(field(2, 'nick_name') or '').strip(),
+            'remark': str(field(3, 'remark') or '').strip(),
+        })
+    return out
+
+
 def _input_title(raw):
     # The runtime appends this known accessibility hint, not a recipient name.
     # No substring/partial matching or unread-count stripping is permitted.
@@ -165,13 +211,22 @@ def resolve_target(db, shown, username=''):
 
     No first search hit, substring, group-member alias or cached open-chat name.
     Every admitted alias is checked for collisions across exact contact hits.
+    三号合一：wxid / 自定义微信号(alias) / 昵称 / 备注都能定位到同一个联系人；
+    返回值里的 aliases 也包含微信号，窗口标题显示其中任意一个都能核对通过。
     """
     key = str(username or shown or '').strip()
     if not key:
         raise ValueError('target is empty')
-    hits = _contacts(db, key)
-    exact = [row for row in hits if key in {str(row.get(k) or '').strip()
-                                           for k in ('username', 'nick_name', 'remark')}]
+    hits = _lookup_contacts(db, key)
+    folded = key.lower()
+
+    def exact_match(row):
+        if key in {str(row.get(k) or '').strip() for k in ('username', 'nick_name', 'remark')}:
+            return True
+        alias = str(row.get('alias') or '').strip()
+        return bool(alias) and alias.lower() == folded
+
+    exact = [row for row in hits if exact_match(row)]
     ids = {str(row.get('username') or '').strip() for row in exact}
     ids.discard('')
     filehelper = key in {'filehelper', '文件传输助手'}
@@ -184,17 +239,26 @@ def resolve_target(db, shown, username=''):
         if len(ids) != 1:
             raise ValueError('target cannot be resolved uniquely')
         canonical = next(iter(ids))
-        if username and canonical != str(username).strip():
-            raise ValueError('canonical target does not match requested username')
         row = next(row for row in exact if row.get('username') == canonical)
-        aliases = {canonical, str(row.get('nick_name') or '').strip(), str(row.get('remark') or '').strip()}
+        forms = {canonical, str(row.get('alias') or '').strip(), str(row.get('nick_name') or '').strip(),
+                 str(row.get('remark') or '').strip()}
+        forms = {value for value in forms if value}
+        if username:
+            requested = str(username).strip()
+            if requested.lower() not in {value.lower() for value in forms}:
+                raise ValueError('canonical target does not match requested username')
+        aliases = set(forms)
         aliases.discard('')
     safe = set()
     for alias in aliases:
-        others = _contacts(db, alias)
-        matched = {str(row.get('username') or '').strip() for row in others
-                   if alias in {candidate for k in ('username', 'nick_name', 'remark')
-                                for candidate in (str(row.get(k) or '').strip(), _input_title(row.get(k)))}}
+        others = _lookup_contacts(db, alias)
+        folded_alias = alias.lower()
+        matched = set()
+        for row in others:
+            names = {str(row.get(k) or '').strip() for k in ('username', 'alias', 'nick_name', 'remark')}
+            names |= {_input_title(name) for name in names}
+            if any(name and name.lower() == folded_alias for name in names):
+                matched.add(str(row.get('username') or '').strip())
         if matched - {canonical}:
             continue
         safe.add(alias)

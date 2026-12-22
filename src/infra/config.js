@@ -332,8 +332,8 @@ const DEFAULT_CONFIG = {
   },
   // 记忆参数以 src/memory/constants.js 为准（写死的那些不改）；
   // 唯一可调的是「对话预算」：config.json 的 memory.dialogueBudget，默认 5,500。
-  // 启动器「高级模式 → 高级」里能改；memory.maxMessages 会作为原文保留条数上限，
-  // memory.maxSessions 等旧字段仍然被忽略。
+  // 启动器「高级模式 → 高级」里能改；memory.maxMessages 会作为原文保留条数上限。
+  // maxSessions / maxNotesPerUser 只为读取旧配置时保留格式校验，不参与运行时。
   memory: {
     // 对话预算（不含 system prompt）= memory 900 + summary 900 + recent 3,200 + reserve 500
     dialogueBudget: 5500,

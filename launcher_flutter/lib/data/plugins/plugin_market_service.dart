@@ -30,6 +30,24 @@ const int pluginSettingsLimit = 64 * 1024;
 const int pluginMaxInstalled = 16;
 // Mirrors registry.themes.packageSchema.fullLayout.minAppVersion.
 const String pluginFullThemeMinAppVersion = '4.9.0';
+// Mirrors src/services/pluginProtocol.js: x.y.z or x.y.z.w, each part at most
+// 2147483647. The launcher validates before install/update/enable so a package
+// the kernel would refuse is rejected in the UI with a readable message.
+const int pluginVersionPartMax = 2147483647;
+const int pluginHostAppEpoch = 1;
+const Map<int, String> pluginAppVersionFloors = <int, String>{
+  1: '4.1.2',
+  2: '1.0.0',
+};
+// CHANGELOG 4.5: these two calls are independently authorized. The WPF
+// reference excluded them from the implicit grant used by non-UI callers, while
+// still allowing an explicit per-call selection. Keep that boundary: they are
+// never granted automatically, only when the user checks them or an explicit
+// approvedCalls list includes them.
+const Set<String> pluginIndependentlyApprovedCalls = <String>{
+  'message.sendImage@1',
+  'message.sendCover@1',
+};
 
 String _textValue(Object? value) => value is String ? value.trim() : '';
 
@@ -45,7 +63,44 @@ class PluginMarketException implements Exception {
   String toString() => message;
 }
 
+List<int>? parsePluginVersion(String value) {
+  if (!RegExp(r'^\d+(?:\.\d+){2,3}$').hasMatch(value)) return null;
+  final parts = <int>[];
+  for (final text in value.split('.')) {
+    final part = int.tryParse(text);
+    if (part == null || part < 0 || part > pluginVersionPartMax) return null;
+    parts.add(part);
+  }
+  return List<int>.unmodifiable(parts);
+}
+
+int? _compareParsedVersions(List<int> a, List<int> b) {
+  final length = max(a.length, b.length);
+  for (var index = 0; index < length; index++) {
+    final av = index < a.length ? a[index] : 0;
+    final bv = index < b.length ? b[index] : 0;
+    if (av != bv) return av.compareTo(bv);
+  }
+  return 0;
+}
+
+int? comparePluginVersionsStrict(String left, String right) {
+  final a = parsePluginVersion(left);
+  final b = parsePluginVersion(right);
+  if (a == null || b == null) return null;
+  return _compareParsedVersions(a, b);
+}
+
+bool _meetsVersionFloor(String value, int epoch) {
+  final floor = pluginAppVersionFloors[epoch];
+  if (floor == null) return false;
+  final compared = comparePluginVersionsStrict(value, floor);
+  return compared != null && compared >= 0;
+}
+
 int _compareNumericVersions(String left, String right) {
+  final strict = comparePluginVersionsStrict(left, right);
+  if (strict != null) return strict;
   List<int> parts(String value) => value
       .split(RegExp(r'[-+]'))
       .first
@@ -54,12 +109,24 @@ int _compareNumericVersions(String left, String right) {
       .toList(growable: false);
   final a = parts(left);
   final b = parts(right);
-  for (var index = 0; index < 3; index++) {
+  for (var index = 0; index < max(a.length, b.length); index++) {
     final av = index < a.length ? a[index] : 0;
     final bv = index < b.length ? b[index] : 0;
     if (av != bv) return av.compareTo(bv);
   }
   return 0;
+}
+
+class PluginAppCompatibilityRange {
+  const PluginAppCompatibilityRange({
+    required this.appEpoch,
+    required this.minAppVersion,
+    this.maxAppVersion,
+  });
+
+  final int appEpoch;
+  final String minAppVersion;
+  final String? maxAppVersion;
 }
 
 class PluginManifest {
@@ -77,6 +144,9 @@ class PluginManifest {
     required this.dataAccess,
     required this.settingsSchema,
     required this.minAppVersion,
+    required this.maxAppVersion,
+    required this.appEpoch,
+    required this.appCompatibility,
     required this.description,
   });
 
@@ -93,6 +163,9 @@ class PluginManifest {
   final List<String> dataAccess;
   final Map<String, dynamic>? settingsSchema;
   final String minAppVersion;
+  final String? maxAppVersion;
+  final int appEpoch;
+  final List<PluginAppCompatibilityRange>? appCompatibility;
   final String description;
 
   bool get requiresFullAccess => level == 4;
@@ -127,11 +200,13 @@ class PluginManifest {
     final id = _text(raw['id']);
     final name = _text(raw['name']);
     final author = _text(raw['author']);
-    final version = _text(raw['version']);
+    final versionValue = raw['version'];
+    final version = versionValue is String ? versionValue : '';
     final format = _text(raw['format']);
     final entry = _text(raw['entry']);
     final runtime = _text(raw['runtime']);
-    final minAppVersion = _text(raw['minAppVersion']);
+    final minValue = raw['minAppVersion'];
+    final minAppVersion = minValue is String ? minValue : '';
     final description = _text(raw['description']);
     final isTheme = raw['kind'] == 'theme';
     final levelValue = raw['level'];
@@ -139,8 +214,11 @@ class PluginManifest {
     if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(id)) {
       throw const PluginMarketException('插件 ID 无效。');
     }
-    if (!RegExp(r'^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$').hasMatch(version)) {
-      throw const PluginMarketException('插件版本号无效。');
+    if (parsePluginVersion(version) == null) {
+      throw const PluginMarketException(
+        '插件版本号无效；版本必须是 x.y.z 或 x.y.z.w，每段为 0–2147483647 的整数。',
+        code: 'manifest_version_invalid',
+      );
     }
     if (format != 'whale-plugin/1') {
       throw const PluginMarketException('插件格式必须为 whale-plugin/1。');
@@ -179,13 +257,129 @@ class PluginManifest {
         author.length > 80) {
       throw const PluginMarketException('插件名称或作者无效。');
     }
-    if (minAppVersion.isEmpty ||
-        !RegExp(r'^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$')
-            .hasMatch(minAppVersion)) {
-      throw const PluginMarketException('minAppVersion 无效。');
+    if (parsePluginVersion(minAppVersion) == null) {
+      throw const PluginMarketException(
+        'minAppVersion 无效；版本必须是 x.y.z 或 x.y.z.w，每段为 0–2147483647 的整数。',
+        code: 'manifest_version_invalid',
+      );
     }
     if (isTheme && _compareNumericVersions(minAppVersion, '4.5.0') < 0) {
       throw const PluginMarketException('独立主题要求鲸鲸 4.5.0 或更新版本。');
+    }
+    final int appEpoch;
+    if (raw.containsKey('appEpoch')) {
+      final epochValue = raw['appEpoch'];
+      if (epochValue is! int || (epochValue != 1 && epochValue != 2)) {
+        throw const PluginMarketException(
+          'appEpoch 无效；只能是 1（4.x 契约代次）或 2（1.x 契约代次）。',
+          code: 'manifest_app_epoch_invalid',
+        );
+      }
+      appEpoch = epochValue;
+    } else {
+      appEpoch = 1;
+    }
+    String? maxAppVersion;
+    if (raw.containsKey('maxAppVersion')) {
+      final maxValue = raw['maxAppVersion'];
+      if (maxValue is! String ||
+          parsePluginVersion(maxValue) == null) {
+        throw const PluginMarketException(
+          'maxAppVersion 无效；版本必须是 x.y.z 或 x.y.z.w，每段为 0–2147483647 的整数。',
+          code: 'manifest_version_invalid',
+        );
+      }
+      final compared = comparePluginVersionsStrict(maxValue, minAppVersion);
+      if (compared == null) {
+        throw const PluginMarketException(
+          'maxAppVersion 无法与 minAppVersion 比较。',
+          code: 'manifest_version_invalid',
+        );
+      }
+      if (compared < 0) {
+        throw const PluginMarketException(
+          'maxAppVersion 不能低于 minAppVersion。',
+          code: 'manifest_app_range_invalid',
+        );
+      }
+      maxAppVersion = maxValue;
+    }
+    List<PluginAppCompatibilityRange>? appCompatibility;
+    if (raw.containsKey('appCompatibility')) {
+      final value = raw['appCompatibility'];
+      if (value is! List || value.isEmpty || value.length > 2) {
+        throw const PluginMarketException(
+          'appCompatibility 无效；必须是 1–2 段兼容区间的数组。',
+          code: 'manifest_app_compatibility_invalid',
+        );
+      }
+      final ranges = <PluginAppCompatibilityRange>[];
+      final epochs = <int>{};
+      for (final item in value) {
+        if (item is! Map) {
+          throw const PluginMarketException(
+            'appCompatibility 的每一项都必须是只含 appEpoch、minAppVersion、maxAppVersion 的对象。',
+            code: 'manifest_app_compatibility_invalid',
+          );
+        }
+        final keys = item.keys.toList(growable: false);
+        if (keys.any((key) =>
+                key is! String ||
+                (key != 'appEpoch' &&
+                    key != 'minAppVersion' &&
+                    key != 'maxAppVersion')) ||
+            !item.containsKey('appEpoch') ||
+            !item.containsKey('minAppVersion')) {
+          throw const PluginMarketException(
+            'appCompatibility 的每一项都必须是只含 appEpoch、minAppVersion、maxAppVersion 的对象。',
+            code: 'manifest_app_compatibility_invalid',
+          );
+        }
+        final rangeEpoch = item['appEpoch'];
+        final rangeMin = item['minAppVersion'];
+        if (rangeEpoch is! int ||
+            (rangeEpoch != 1 && rangeEpoch != 2) ||
+            !epochs.add(rangeEpoch) ||
+            rangeMin is! String ||
+            parsePluginVersion(rangeMin) == null ||
+            !_meetsVersionFloor(rangeMin, rangeEpoch)) {
+          throw PluginMarketException(
+            'appCompatibility 区间无效：代次只能是 1 或 2 且每代最多一段，'
+            'minAppVersion 必须是有效版本并满足代次下限'
+            '（代次 1 不低于 4.1.2，代次 2 不低于 1.0.0）。',
+            code: 'manifest_app_compatibility_invalid',
+          );
+        }
+        String? rangeMax;
+        if (item.containsKey('maxAppVersion')) {
+          final rawMax = item['maxAppVersion'];
+          if (rawMax is! String) {
+            throw const PluginMarketException(
+              'appCompatibility 区间的 maxAppVersion 必须是有效版本。',
+              code: 'manifest_app_compatibility_invalid',
+            );
+          }
+          final compared = comparePluginVersionsStrict(rawMax, rangeMin);
+          if (compared == null || compared < 0) {
+            throw const PluginMarketException(
+              'appCompatibility 区间的 maxAppVersion 无效或低于 minAppVersion。',
+              code: 'manifest_app_compatibility_invalid',
+            );
+          }
+          rangeMax = rawMax;
+        }
+        ranges.add(PluginAppCompatibilityRange(
+          appEpoch: rangeEpoch,
+          minAppVersion: rangeMin,
+          maxAppVersion: rangeMax,
+        ));
+      }
+      appCompatibility = List<PluginAppCompatibilityRange>.unmodifiable(ranges);
+    } else if (!_meetsVersionFloor(minAppVersion, appEpoch)) {
+      throw PluginMarketException(
+        'minAppVersion 过低：代次 $appEpoch 最低支持 ${pluginAppVersionFloors[appEpoch]}。',
+        code: 'manifest_version_invalid',
+      );
     }
     final provides = _stringMap(raw['provides'], 'provides');
     final calls = _stringList(raw['calls'], 'calls');
@@ -237,8 +431,75 @@ class PluginManifest {
       dataAccess: dataAccess,
       settingsSchema: settingsSchema,
       minAppVersion: minAppVersion,
+      maxAppVersion: maxAppVersion,
+      appEpoch: appEpoch,
+      appCompatibility: appCompatibility,
       description: description,
     );
+  }
+
+  String _describeCompatibilityRange(PluginAppCompatibilityRange range) =>
+      range.maxAppVersion == null
+          ? '代次 ${range.appEpoch} ≥ ${range.minAppVersion}'
+          : '代次 ${range.appEpoch} ${range.minAppVersion}–${range.maxAppVersion}';
+
+  /// Mirrors validateAppVersion() in src/services/pluginProtocol.js.
+  /// Returns a readable Chinese reason, or null when the host is compatible.
+  String? hostCompatibilityError(
+    String? appVersion, {
+    int appEpoch = pluginHostAppEpoch,
+  }) {
+    final host = appVersion ?? '';
+    final hostParts = parsePluginVersion(host);
+    if (hostParts == null) {
+      return '无法确定当前鲸鲸版本（${host.isEmpty ? '未知' : host}），不能校验插件兼容性。';
+    }
+    bool atLeast(String value) {
+      final other = parsePluginVersion(value);
+      return other != null && _compareParsedVersions(hostParts, other)! >= 0;
+    }
+
+    bool atMost(String value) {
+      final other = parsePluginVersion(value);
+      return other != null && _compareParsedVersions(hostParts, other)! <= 0;
+    }
+
+    final ranges = appCompatibility;
+    if (ranges != null) {
+      final matched = ranges.any((range) =>
+          range.appEpoch == appEpoch &&
+          atLeast(range.minAppVersion) &&
+          (range.maxAppVersion == null || atMost(range.maxAppVersion!)));
+      if (matched) return null;
+      final summary = ranges.map(_describeCompatibilityRange).join('；');
+      return '此插件仅兼容鲸鲸 $summary，当前客户端为代次 $appEpoch、版本 $host，不兼容。';
+    }
+    if (appEpoch != this.appEpoch) {
+      return '此插件面向鲸鲸契约代次 ${this.appEpoch}，当前客户端为代次 $appEpoch，不兼容。';
+    }
+    if (!atLeast(minAppVersion)) {
+      return '此插件要求鲸鲸版本不低于 $minAppVersion，当前版本 $host 过低，不兼容。';
+    }
+    if (maxAppVersion != null && !atMost(maxAppVersion!)) {
+      return '此插件最高支持鲸鲸版本 $maxAppVersion，当前版本 $host 过高，不兼容。';
+    }
+    return null;
+  }
+
+  bool isHostCompatible(
+    String? appVersion, {
+    int appEpoch = pluginHostAppEpoch,
+  }) =>
+      hostCompatibilityError(appVersion, appEpoch: appEpoch) == null;
+
+  void ensureHostCompatible(
+    String? appVersion, {
+    int appEpoch = pluginHostAppEpoch,
+  }) {
+    final error = hostCompatibilityError(appVersion, appEpoch: appEpoch);
+    if (error != null) {
+      throw PluginMarketException(error, code: 'app_version_incompatible');
+    }
   }
 
   Map<String, dynamic> toJson() => Map<String, dynamic>.from(raw);
@@ -530,14 +791,21 @@ class PluginMarketService {
     String? dataDirectory,
     this.catalogUrl = pluginCatalogUrl,
     http.Client? client,
+    String? hostVersion,
+    this.hostEpoch = pluginHostAppEpoch,
   })  : dataDirectory = dataDirectory ?? p.join(rootDirectory, 'data'),
+        _configuredHostVersion = hostVersion,
         _client = client ?? http.Client();
 
   final String rootDirectory;
   final String dataDirectory;
   final String catalogUrl;
+  final int hostEpoch;
+  final String? _configuredHostVersion;
   final http.Client _client;
   final Map<String, Future<Uint8List>> _displayRequests = {};
+  String? _resolvedHostVersion;
+  bool _hostVersionLoaded = false;
   String? _pluginsRoot;
   bool _pluginsRootResolved = false;
   Future<void>? _pluginsRootFuture;
@@ -552,6 +820,43 @@ class PluginMarketService {
 
   String get pluginsRoot => _pluginsRoot ?? preferredPluginsRoot;
   String get _catalogCachePath => p.join(pluginsRoot, 'market-index-v5.json');
+
+  /// Current desktop app version, read from the same package.json that the
+  /// launcher UI displays. Callers/tests may override it explicitly. An empty
+  /// value means no package.json was available (plain unit-test temp dirs);
+  /// real launcher flows always pass or have the version.
+  String get hostVersion {
+    final configured = _configuredHostVersion;
+    if (configured != null) return configured.trim();
+    if (!_hostVersionLoaded) {
+      _hostVersionLoaded = true;
+      _resolvedHostVersion = _readHostVersionFromPackage();
+    }
+    return _resolvedHostVersion ?? '';
+  }
+
+  String _readHostVersionFromPackage() {
+    try {
+      final decoded = jsonDecode(
+        File(p.join(rootDirectory, 'package.json')).readAsStringSync(),
+      );
+      if (decoded is! Map<String, dynamic>) return '';
+      final version = decoded['version'];
+      if (version is! String) return '';
+      final text = version.trim();
+      // Same format as launcher_version.dart.
+      return RegExp(r'^\d+\.\d+(?:\.\d+){0,2}$').hasMatch(text) ? text : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  void _ensureHostCompatible(PluginManifest manifest, {String? hostVersion}) {
+    final explicit = hostVersion != null;
+    final effective = (hostVersion ?? this.hostVersion).trim();
+    if (effective.isEmpty && !explicit) return;
+    manifest.ensureHostCompatible(effective, appEpoch: hostEpoch);
+  }
 
   Future<List<LegacyInstalledPlugin>> listLegacyInstalled() =>
       _listLegacyInstalled();
@@ -957,8 +1262,9 @@ class PluginMarketService {
   }
 
   Future<PluginPackageBundle> downloadPackage(
-    PluginCatalogEntry entry,
-  ) async {
+    PluginCatalogEntry entry, {
+    String? hostVersion,
+  }) async {
     final bytes = await _download(entry.downloadUrl, pluginPackageLimit);
     if (bytes.length != entry.packageBytes) {
       throw const PluginMarketException('插件包大小与市场目录不一致。');
@@ -970,6 +1276,7 @@ class PluginMarketService {
     if (!_sameListing(entry.manifest, bundle.manifest)) {
       throw const PluginMarketException('插件包清单与市场目录不一致。');
     }
+    _ensureHostCompatible(bundle.manifest, hostVersion: hostVersion);
     return bundle;
   }
 
@@ -1168,7 +1475,10 @@ class PluginMarketService {
     );
   }
 
-  PluginPackageBundle validatePackageFile(String path) {
+  PluginPackageBundle validatePackageFile(
+    String path, {
+    String? hostVersion,
+  }) {
     final file = File(path);
     if (!file.existsSync()) {
       throw const PluginMarketException('选择的插件包不存在。');
@@ -1177,15 +1487,19 @@ class PluginMarketService {
     if (length <= 0 || length > pluginPackageLimit) {
       throw const PluginMarketException('插件包大小超出限制。');
     }
-    return validatePackage(file.readAsBytesSync());
+    final bundle = validatePackage(file.readAsBytesSync());
+    _ensureHostCompatible(bundle.manifest, hostVersion: hostVersion);
+    return bundle;
   }
 
   Future<InstalledPlugin> install(
     PluginPackageBundle bundle, {
     bool replaceExisting = false,
+    String? hostVersion,
   }) async {
     await _ensurePluginsRoot();
     final manifest = bundle.manifest;
+    _ensureHostCompatible(manifest, hostVersion: hostVersion);
     final zipFile = File(_zipPath(manifest.id));
     _checkLegacyReplacement(manifest.id);
     if (await zipFile.exists() && !replaceExisting) {
@@ -1549,12 +1863,35 @@ class PluginMarketService {
     String id, [
     PluginInstallPermissions permissions = const PluginInstallPermissions(),
   ]) async {
+    final version = hostVersion;
+    await _enable(id, permissions, version.isEmpty ? null : version);
+  }
+
+  /// Enables a plugin after checking compatibility against an explicit host
+  /// version (used by launcher pages and the phone console, whose displayed
+  /// version is the source of truth).
+  Future<void> enableForHost(
+    String id,
+    String hostVersion, [
+    PluginInstallPermissions permissions = const PluginInstallPermissions(),
+  ]) async {
+    await _enable(id, permissions, hostVersion);
+  }
+
+  Future<void> _enable(
+    String id,
+    PluginInstallPermissions permissions,
+    String? hostVersion,
+  ) async {
     final installed = (await listInstalled()).where((item) => item.id == id);
     if (installed.isEmpty) {
       throw const PluginMarketException('插件尚未安装。');
     }
     final item = installed.first;
     final manifest = item.manifest;
+    if (hostVersion != null) {
+      manifest.ensureHostCompatible(hostVersion, appEpoch: hostEpoch);
+    }
     if (manifest.isTheme) {
       return;
     }
@@ -1564,6 +1901,49 @@ class PluginMarketService {
     if (manifest.requiresChatAccess && !permissions.chatAccessApproved) {
       throw const PluginMarketException('3 级插件需要明确确认聊天数据访问。');
     }
+    List<String> selection(
+      List<String>? requested,
+      List<String> allowed,
+      String label,
+    ) {
+      if (requested == null) return allowed;
+      final allowedSet = allowed.toSet();
+      final seen = <String>{};
+      final result = <String>[];
+      for (final value in requested) {
+        if (value.isEmpty ||
+            !seen.add(value) ||
+            !allowedSet.contains(value)) {
+          throw PluginMarketException('$label 授权包含未声明、重复或不可用的项。');
+        }
+        result.add(value);
+      }
+      return result;
+    }
+
+    final approvedProviders = selection(
+      permissions.approvedProviders,
+      manifest.provides.keys.toList(growable: false),
+      'provider',
+    );
+    // Explicit selection may include the independently authorized calls; the
+    // default list intentionally omits them (never auto-granted).
+    final requestedCalls = permissions.approvedCalls == null
+        ? manifest.calls
+            .where(
+              (call) => !pluginIndependentlyApprovedCalls.contains(call),
+            )
+            .toList(growable: false)
+        : selection(
+            permissions.approvedCalls,
+            manifest.calls,
+            'call',
+          );
+    final approvedDataAccess = selection(
+      permissions.approvedDataAccess,
+      manifest.dataAccess,
+      'dataAccess',
+    );
     final settings = await readSettings(id);
     final grant = <String, dynamic>{
       'enabled': true,
@@ -1571,22 +1951,13 @@ class PluginMarketService {
       'fullAccess': manifest.requiresFullAccess,
       'nodeFullConfirmed': manifest.requiresFullAccess,
       'chatConfirmed': manifest.requiresChatAccess,
-      'approvedDataAccess':
-          permissions.approvedDataAccess ?? manifest.dataAccess,
+      'approvedDataAccess': approvedDataAccess,
       'epoch': _uuidLike(),
       'packageHash': item.bundle.packageSha256,
       'manifestHash': item.bundle.manifestSha256,
       'entryHash': item.bundle.entrySha256,
-      'approvedCalls': permissions.approvedCalls ??
-          manifest.calls
-              .where(
-                (call) =>
-                    call != 'message.sendCover@1' &&
-                    call != 'message.sendImage@1',
-              )
-              .toList(growable: false),
-      'approvedProviders': permissions.approvedProviders ??
-          manifest.provides.keys.toList(growable: false),
+      'approvedCalls': requestedCalls,
+      'approvedProviders': approvedProviders,
       'settings': settings,
     };
     await _atomicWrite(

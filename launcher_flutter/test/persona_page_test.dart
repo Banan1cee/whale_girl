@@ -263,7 +263,11 @@ void main() {
             'ok': true,
             'contacts': <Map<String, dynamic>>[
               {'wxid': 'wxid_fixture_master', 'name': '联系人主人', 'label': '我的备注'},
-              {'wxid': 'fixture@chatroom', 'name': '群聊', 'isGroup': true},
+              {
+                'wxid': 'fixture@chatroom',
+                'name': '测试群聊（不应出现在主人选择）',
+                'isGroup': true,
+              },
             ],
           },
         _ => {'ok': true},
@@ -293,7 +297,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 40));
     }
     expect(find.text('选择主人联系人'), findsOneWidget);
-    expect(find.text('群聊'), findsNothing);
+    expect(find.text('测试群聊（不应出现在主人选择）'), findsNothing);
     await tester.tap(find.text('wxid_fixture_master'));
     await tester.pump();
     await tester.tap(find.text('选择'));

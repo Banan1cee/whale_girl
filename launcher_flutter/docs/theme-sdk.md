@@ -14,32 +14,36 @@ async function main() {
 main().catch(error => console.error(error.code));
 ```
 
-| 接口 | 返回或行为 |
+| 接口 | 权限与返回/行为 |
 | --- | --- |
 | `whale.ready()` | 等待平台通信就绪，返回应用信息 |
 | `whale.app.getInfo()` | `version`、`sdkVersion`、`platform` |
+| `whale.theme.ready()` | 首屏初始化完成后确认候选主题可显示 |
+| `whale.capabilities.get()` | 当前已实现能力的布尔值，字段以 [`whale.d.ts`](whale.d.ts) 为准 |
 | `whale.runtime.getStatus()` | `running`、`ready`、`bridgeConnected`、`wechatConnected`、`uptimeSeconds`、`busy` |
-| `whale.capabilities.get()` | 当前已实现能力的布尔值 |
+| `whale.runtime.start/stop/restart()` | 需 `runtime.control`；逐次原生确认后控制运行状态，等待上限 60 秒 |
 | `whale.navigation.getCurrent()` | 返回 `{page}` 宿主当前选中页 |
 | `whale.navigation.navigate(page)` | 切换主题页面，保留主题呈现方式 |
 | `whale.navigation.openNative(page)` | 打开指定的原生业务页面 |
-| `whale.theme.ready()` | 首屏初始化完成后确认候选主题可显示 |
-| `whale.storage.*` | 读写当前主题隔离的 JSON 偏好 |
-| `whale.settings.get/update()` | 读取或更新宿主共用的有限外观设置；写入逐次原生确认 |
-| `whale.runtime.start/stop/restart()` | 经原生确认后控制运行状态 |
-| `whale.persona.list/select(id)` | 读取预设名称并经原生确认选择预设 |
-| `whale.reminders.list({limit?})` | 需 `reminders.read`，返回精简提醒字段 |
-| `whale.reminders.create(options)/cancel(id)` | 需 `reminders.write`，逐次原生确认后创建或取消提醒 |
-| `whale.stickers.getStatus()/list(options?)` | 需 `stickers.read`，返回分类、逻辑条目及有限标签 |
-| `whale.stickers.rescan()` | 需 `stickers.write`，原生确认后重扫已配置目录 |
-| `whale.diagnostics.summary()` | 需 `diagnostics.read`，返回固定状态与脱敏计数 |
-| `whale.plugins.list({limit?})` | 需 `plugins.read`，返回已安装插件和主题的精简信息 |
-| `whale.window.minimize/maximize/restore()` | 执行受限窗口操作 |
-| `whale.events.on('runtime.changed', callback)` | 订阅运行状态，返回取消订阅函数 |
-| `whale.events.off('runtime.changed', callback)` | 取消指定回调 |
-| `whale.events.on('navigation.changed', callback)` | 订阅 `{page}` 选中页变更，主题自行渲染相应 HTML 面板 |
-| `whale.events.on('settings.changed', callback)` | 有 `settings.read` 权限时订阅宿主外观设置快照 |
-| `whale.events.on('storage.changed', callback)` | 订阅当前主题自己的存储变更元数据 |
+| `whale.persona.list()` / `select(id)` | 需 `persona.read` / `persona.write`；读取预设 id/name 并经原生确认选择预设 |
+| `whale.persona.presets.list()` / `create(name, expectedSourcePreset)` / `rename(id, name)` / `delete(id)` | 需 `persona.presets.read` / `persona.presets.write`；写入逐次原生确认，另存会切换来源，来源冲突返回 `PERSONA_CONFLICT` |
+| `whale.persona.get()` / `update(patch, expectedSourcePreset)` | 需独立 `persona.content.read` / `persona.content.write`；有限正文参数，写入原生确认并核对来源预设 |
+| `whale.settings.get()` / `update(patch)` | 需 `settings.read` / `settings.write`；只涉及 `theme`、`monet`、`textHalo`、`backdropOpacity`、`surfaceOpacity`，写入逐次原生确认 |
+| `whale.storage.get/set/remove/clear` | 需 `storage`；读写当前主题隔离的 JSON 偏好，整文件上限 64 KiB |
+| `whale.reminders.list({limit?})` | 需 `reminders.read`；最多 100 条精简提醒（含会话标识、正文、到期时间、状态） |
+| `whale.reminders.create({chatId, text, dueAt, chatType?})` / `cancel(id)` | 需 `reminders.write`；逐次原生确认后创建或取消提醒 |
+| `whale.reminders.getSettings()` / `updateSettings(patch)` | 需 `reminders.settings.read` / `reminders.settings.write`；仅 enabled、maxPerDay、quietAfterMinutes，写入原生确认 |
+| `whale.voice.providers()` / `models(provider)` / `voices(provider, model)` | 需 `voice.read`；服务商、模型、音色逻辑选项，不返回密钥、设备路径或 Profile |
+| `whale.voice.getStatus()` / `getSettings()` / `update(patch)` | 读取需 `voice.read`，更新需 `voice.write` 并逐次原生确认；有限开关、概率、超时、语速与经核验的服务商/模型/音色 |
+| `whale.moments.getSettings()` / `update(patch)` | 需 `moments.read` / `moments.write`；有限发表设置，写入原生确认，不直接发表 |
+| `whale.moments.list({limit?})` | 需独立 `moments.content.read`；已有快照中的 id/text/time/author，limit 1–100，不触发读取任务、不返回图片路径 |
+| `whale.bridge.getStatus()` / `restart()` | 需 `bridge.read` / `bridge.control`；固定连接状态，重启逐次原生确认，不返回账号、窗口标题或 PID |
+| `whale.stickers.getStatus()` / `list({limit?, category?})` | 需 `stickers.read`；返回分类、逻辑条目及有限标签 |
+| `whale.stickers.rescan()` | 需 `stickers.write`；原生确认后重扫已配置目录，不发送图片 |
+| `whale.diagnostics.summary()` | 需 `diagnostics.read`；返回固定状态、计数与有限桥接状态 |
+| `whale.plugins.list({limit?})` | 需 `plugins.read`；返回已安装插件和主题的精简信息 |
+| `whale.window.minimize/maximize/restore()` | 需 `window`；执行受限窗口操作 |
+| `whale.events.on/off(name, callback)` | 支持 `runtime.changed`、`settings.changed`、`storage.changed`、`navigation.changed`；`on` 返回取消订阅函数 |
 
 ```javascript
 const unsubscribe = whale.events.on('runtime.changed', status => {
@@ -63,7 +67,7 @@ remindersTab.onclick = () => whale.navigation.navigate('reminders');
 
 完整主题示例位于 [`examples/html-full-theme`](../examples/html-full-theme)。HTML 用普通相对路径加载 CSS 和 SVG，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。点击“打开设置”通过 SDK 显示 Flutter 原生设置页，宿主顶栏的恢复入口始终可用。候选完整主题先预加载，待 `whale.theme.ready()` 后再保存并激活；主题入口、脚本、主文档或就绪超时失败时保留旧主题并回到原生恢复界面。启动时若上次主题未能完成就绪握手，宿主进入原生安全模式。
 
-每次调用返回 Promise；默认等待上限为 5 秒，运行控制、设置更新、人设选择、提醒创建/取消及表情重扫为 60 秒。超时后不会补发请求。其他错误码包括 `INVALID_REQUEST`、`INVALID_PARAMS`、`METHOD_NOT_ALLOWED`、`THEME_INACTIVE`、`PERMISSION_DENIED`、`BUSY`。过期主题不能调用宿主。
+每次调用返回 Promise；默认等待上限为 5 秒；运行控制、设置/人设/提醒规则写入、人设选择与预设管理、提醒创建/取消、表情重扫及语音目录查询为 60 秒。超时后不会补发请求。常见错误码包括 `INVALID_REQUEST`、`INVALID_PARAMS`、`METHOD_NOT_ALLOWED`、`THEME_INACTIVE`、`PERMISSION_DENIED`、`BUSY`、`THEME_TIMEOUT`、`UNSUPPORTED_PLATFORM`、`PERSONA_CONFLICT`，以及 `BUSINESS_OPERATION_FAILED`、`PERSONA_OPERATION_FAILED`、`VOICE_OPERATION_FAILED`、`MOMENTS_OPERATION_FAILED`、`REMINDERS_OPERATION_FAILED`、`BRIDGE_OPERATION_FAILED`、`STICKERS_OPERATION_FAILED`、`DIAGNOSTICS_OPERATION_FAILED`、`PLUGINS_OPERATION_FAILED`、`STORAGE_FAILED` 等领域错误。过期主题不能调用宿主。
 
 SDK 不返回凭据、聊天记录或窗口标题；人设与朋友圈正文分别需要独立内容读取权限，默认接口不开放。默认运行状态不包含微信账号；声明 `reminders.read` 后可读取精简提醒中的会话标识、提醒正文、时间和状态。外观设置只允许固定字段，主题存储仅访问自身命名空间；所有可变更业务操作都需声明能力，写操作按接口要求由原生宿主确认。HTML 动态壁纸继续不注入宿主通信通道。网络及文件隔离策略保持生效。
 

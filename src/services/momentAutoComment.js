@@ -62,6 +62,10 @@ class MomentAutoComment {
     this.lastImages = {};
     this.busy = false;
     this.timer = null;
+    this.stopped = false;
+    this._stopPromise = null;
+    this._running = new Set();
+    this._taskErrors = [];
   }
 
   tz() {
@@ -177,7 +181,30 @@ class MomentAutoComment {
   isMaster(wxid) {
     const ids = (this.config.persona && Array.isArray(this.config.persona.master && this.config.persona.master.wxids))
       ? this.config.persona.master.wxids : [];
-    return ids.map((x) => String(x || '').trim()).includes(String(wxid || '').trim());
+    const contact = this.resolveContact(wxid);
+    const forms = [wxid, contact?.wxid, contact?.wechatId, contact?.name, contact?.remark, contact?.label]
+      .map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
+    return ids.map((x) => String(x || '').trim().toLowerCase()).some((x) => x && forms.includes(x));
+  }
+
+  /** 三号合一：wxid / 自定义微信号 / 昵称备注都解析到同一个联系人（重名不猜）。 */
+  resolveContact(identifier) {
+    const id = String(identifier || '').trim();
+    if (!id) return null;
+    const cache = this.contacts;
+    if (cache && typeof cache.get === 'function') {
+      const hit = cache.get(id);
+      if (hit) return hit;
+    }
+    const items = Array.isArray(cache?.items) ? cache.items : [];
+    const exact = items.find((c) => String(c?.wxid || '').trim() === id);
+    if (exact) return exact;
+    const folded = id.toLowerCase();
+    const alias = items.find((c) => c?.wechatId && String(c.wechatId).trim().toLowerCase() === folded);
+    if (alias) return alias;
+    const named = items.filter((c) => [c?.name, c?.remark, c?.label]
+      .some((value) => value && String(value).trim().toLowerCase() === folded));
+    return named.length === 1 ? named[0] : null;
   }
 
   /** 朋友圈里的昵称 → wxid。通讯录里没有的人不评论：无法确认他是不是名单里的人。 */
@@ -185,9 +212,12 @@ class MomentAutoComment {
     const want = String(nickname || '').trim().toLowerCase();
     if (!want) return '';
     const pool = this.pool();
-    const exact = pool.find((c) => String(c.remark || c.name || c.wxid).toLowerCase() === want
-      || String(c.name || '').toLowerCase() === want);
-    if (exact) return exact.wxid;
+    const resolved = this.resolveContact(nickname);
+    if (resolved && !resolved.isGroup && pool.some((c) => c.wxid === resolved.wxid)) return resolved.wxid;
+    const exact = pool.filter((c) => [c.remark, c.name, c.wxid, c.wechatId, c.label]
+      .some((value) => value && String(value).trim().toLowerCase() === want));
+    if (exact.length === 1) return exact[0].wxid;
+    if (exact.length > 1) return '';
     const byWxid = pool.find((c) => c.wxid.toLowerCase() === want);
     return byWxid ? byWxid.wxid : '';
   }
@@ -196,11 +226,14 @@ class MomentAutoComment {
     if (!wxid) return false;
     const targets = this.settings().targets;
     if (!targets.length) return this.isMaster(wxid);
-    return targets.includes(wxid);
+    // 名单里填的也可能是自定义微信号或昵称/备注：先归一到联系人的 canonical wxid。
+    const normalized = targets.map((raw) => this.resolveContact(raw)?.wxid || raw);
+    return normalized.includes(wxid);
   }
 
   /** 读完后由 moments.js 调用；只排一次，等一会儿再动手 */
   onRead(job) {
+    if (this.stopped) return;
     const query = (job && job.query) || {};
     // 按关键词/发布者筛选过的读取是主人在查旧动态，不拿来主动评论。
     if (!job || job.action || job.pluginId || query.keyword || query.username || query.own) return;
@@ -209,9 +242,23 @@ class MomentAutoComment {
     if (!this.settings().enabled) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      this.run(job).catch((err) => this.warn('自动评论失败', err));
+      this.timer = null;
+      this._startRun(job);
     }, DELAY_MS);
     this.timer.unref?.();
+  }
+
+  _startRun(job, attempt = 0) {
+    if (this.stopped) return Promise.resolve(null);
+    let task;
+    task = Promise.resolve().then(() => this.run(job, attempt)).catch((err) => {
+      this._taskErrors.push(err);
+      this.warn('自动评论失败', err);
+      throw err;
+    }).finally(() => this._running.delete(task));
+    this._running.add(task);
+    task.catch(() => {});
+    return task;
   }
 
   warn(message, err) {
@@ -302,6 +349,7 @@ class MomentAutoComment {
   }
 
   async run(job, attempt = 0) {
+    if (this.stopped) return null;
     if (this.busy) { this.retry(job, attempt); return null; }
     const st = this.settings();
     if (!st.enabled || !this.inWindow() || st.maxPerDay <= 0) return null;
@@ -368,9 +416,11 @@ class MomentAutoComment {
   retry(job, attempt) {
     const n = Number(attempt) || 0;
     if (n >= MAX_RETRIES || !this.settings().enabled) return;
+    if (this.stopped) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      this.run(job, n + 1).catch((err) => this.warn('自动评论失败', err));
+      this.timer = null;
+      this._startRun(job, n + 1);
     }, RETRY_MS);
     this.timer.unref?.();
   }
@@ -389,8 +439,16 @@ class MomentAutoComment {
   }
 
   stop() {
+    if (this._stopPromise) return this._stopPromise;
+    this.stopped = true;
     clearTimeout(this.timer);
     this.timer = null;
+    this._stopPromise = (async () => {
+      while (this._running.size) await Promise.allSettled([...this._running]);
+      if (this._taskErrors.length) throw new AggregateError([...this._taskErrors], 'MomentAutoComment shutdown failed');
+    })();
+    this._stopPromise.catch(() => {});
+    return this._stopPromise;
   }
 }
 

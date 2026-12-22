@@ -515,8 +515,7 @@ class _RemindersPageState extends State<RemindersPage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                               ValueText(
-                                  '${item['time'] ?? item['dueAt'] ?? ''}',
-                                  bold: false),
+                                  formatReminderDueTime(item), bold: false),
                               Small(
                                   '目标：${item['name'] ?? item['wxid'] ?? '（未知目标）'}'),
                               Small('${item['text'] ?? item['content'] ?? ''}'),

@@ -123,6 +123,7 @@ class _BridgePageState extends State<BridgePage> {
   // 桥接页会留在 IndexedStack 中。内核从离线恢复时重读账号列表，不主动触发耗时扫描。
   void _onKernelChanged() {
     if (!mounted) return;
+    // verifiedWechatAccount 是账号目录 ID，_waitingFor 来自 current/所选目录，同为 ID 才能比较。
     if (_waitingFor.isNotEmpty &&
         (c.snapshot.verifiedWechatAccount == _waitingFor ||
             !c.snapshot.nodeUp)) {
@@ -321,6 +322,7 @@ class _BridgePageState extends State<BridgePage> {
     final name = _accountName(item);
     // active 只表示配置里选了这个目录。实际连接的账号由桥接心跳确认。
     final selected = item['active'] == true;
+    // 账号卡 id 是目录 ID，和 verifiedWechatAccount（同为目录 ID，不是昵称）比较。
     final current = id.isNotEmpty &&
         id == c.snapshot.verifiedWechatAccount &&
         _waitingFor.isEmpty;

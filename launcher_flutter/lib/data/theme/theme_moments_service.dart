@@ -75,7 +75,8 @@ class ThemeMomentsService {
           Map<String, Object?>.unmodifiable({
             'id': text(item['id'], 256),
             'text': text(item['text'], 4000),
-            'time': text(item['time'], 120),
+            // 内核只发 create_time（Unix 秒）；旧 time 字符串优先，统一转成本机可读时间。
+            'time': text(formatMomentsTime(item), 120),
             'author': text(item['nickname'] ?? item['author'], 160)
           })
     ]);

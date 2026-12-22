@@ -231,7 +231,12 @@ void main() {
             'ok': true,
             'snapshot': {
               'items': [
-                {'nickname': '缓存动态', 'text': '最近快照', 'time': '刚刚'}
+                {'nickname': '缓存动态', 'text': '最近快照', 'time': '刚刚'},
+                {
+                  'nickname': '内核动态',
+                  'text': '真实字段',
+                  'create_time': 1766400000
+                }
               ]
             }
           };
@@ -280,6 +285,8 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(find.text('缓存动态 · 刚刚'), findsOneWidget);
+    expect(find.text('内核动态 · ${formatLocalDateTime(1766400000)}'),
+        findsOneWidget);
     final autoLike = find.ancestor(
       of: find.text('自动点赞（模型判断）'),
       matching: find.byType(LauncherCheckbox),

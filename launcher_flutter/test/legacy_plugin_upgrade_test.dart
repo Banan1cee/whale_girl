@@ -333,7 +333,7 @@ void main() {
               _candidate(candidate, {
                 ...candidate.manifest.raw,
                 'appCompatibility': [
-                  {'appEpoch': 1, 'minAppVersion': '4.0.0'},
+                  {'appEpoch': 1, 'minAppVersion': '4.1.2'},
                   {'appEpoch': 2, 'minAppVersion': '1.0.0'}
                 ]
               })

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 import 'dart:typed_data';
@@ -8,6 +9,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
+import '../../app/launcher_announcement_inbox.dart';
 import '../../app/theme/theme_bridge.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
@@ -17,6 +19,7 @@ import '../../data/theme/theme_top_bar.dart';
 import '../../data/theme/launcher_theme_package.dart';
 import '../../data/api/launcher_announcements.dart';
 import '../widgets/update_dialog.dart';
+import '../widgets/announcement_dialog.dart';
 import '../widgets/launcher_links.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../pages/bridge_page.dart';
@@ -34,8 +37,11 @@ import '../widgets/launcher_widgets.dart';
 import '../widgets/launcher_theme_surface.dart';
 
 class LauncherShell extends StatefulWidget {
-  const LauncherShell({super.key, required this.controller});
+  const LauncherShell(
+      {super.key, required this.controller, this.announcementInbox});
   final LauncherAppController controller;
+  /// 测试可注入；默认由启动器数据目录创建，并负责公告状态与周期刷新。
+  final LauncherAnnouncementInbox? announcementInbox;
 
   @override
   State<LauncherShell> createState() => _LauncherShellState();
@@ -43,22 +49,76 @@ class LauncherShell extends StatefulWidget {
 
 class _LauncherShellState extends State<LauncherShell> with WindowListener {
   bool _closing = false;
+  late final LauncherAnnouncementInbox _announcementInbox;
+  late final bool _ownsAnnouncementInbox;
 
   @override
   void initState() {
     super.initState();
     windowManager.addListener(this);
-    if (Platform.isWindows &&
-        !Platform.environment.containsKey('FLUTTER_TEST')) {
+    _announcementInbox = widget.announcementInbox ??
+        LauncherAnnouncementInbox(
+            client: LauncherAnnouncements(controller.platform.dataDirectory,
+                rootDirectory: controller.platform.rootDirectory,
+                version: controller.version));
+    _ownsAnnouncementInbox = widget.announcementInbox == null;
+    _announcementInbox.addListener(_onAnnouncementsChanged);
+    final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+    if (desktop && !Platform.environment.containsKey('FLUTTER_TEST')) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) showUpdateDialog(context, controller, automatic: true);
+        if (mounted) unawaited(_runStartupChecks());
       });
     }
+  }
+
+  void _onAnnouncementsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _runStartupChecks() async {
+    final update = Platform.isWindows
+        ? showUpdateDialog(context, controller, automatic: true)
+        : Future<void>.value();
+    // 公告与更新同时开始读取，但启动弹窗等更新检查结束；强制/熔断优先。
+    final refreshed =
+        _announcementInbox.refresh().whenComplete(() {
+      if (mounted) _announcementInbox.startPeriodicRefresh();
+    });
+    await update;
+    await refreshed;
+    if (!mounted || controller.updateBlocked) return;
+    await showStartupAnnouncementPopups(
+      context,
+      _announcementInbox,
+      onCheckUpdate: () => showUpdateDialog(context, controller),
+    );
+  }
+
+  Future<void> _openAnnouncements() async {
+    var feed = _announcementInbox.feed;
+    feed ??= await _announcementInbox.refresh();
+    if (!mounted) return;
+    if (feed == null) {
+      await showAnnouncementDialog(
+        context,
+        load: () async => throw const HttpException('无法获取公告'),
+      );
+      return;
+    }
+    final snapshot = feed;
+    await showAnnouncementCenter(
+      context,
+      load: () async => snapshot,
+      onRead: _announcementInbox.markAllRead,
+      onCheckUpdate: () => showUpdateDialog(context, controller),
+    );
   }
 
   @override
   void dispose() {
     windowManager.removeListener(this);
+    _announcementInbox.removeListener(_onAnnouncementsChanged);
+    if (_ownsAnnouncementInbox) _announcementInbox.dispose();
     super.dispose();
   }
 
@@ -397,6 +457,8 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
           body: Column(children: <Widget>[
             _TopBar(
                 controller: controller,
+                announcementUnread: _announcementInbox.unreadCount,
+                onAnnouncements: _openAnnouncements,
                 openNative: (page) {
                   setState(() => _fullThemeBypassed = true);
                   controller.selectPage(page);
@@ -440,7 +502,11 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
           ),
           Column(
             children: <Widget>[
-              _TopBar(controller: controller),
+              _TopBar(
+                controller: controller,
+                announcementUnread: _announcementInbox.unreadCount,
+                onAnnouncements: _openAnnouncements,
+              ),
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
@@ -808,9 +874,15 @@ Color _readableInk(Color ink, Color background) {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.controller, this.openNative});
+  const _TopBar(
+      {required this.controller,
+      this.openNative,
+      this.announcementUnread = 0,
+      this.onAnnouncements});
   final ValueChanged<LauncherPage>? openNative;
   final LauncherAppController controller;
+  final int announcementUnread;
+  final VoidCallback? onAnnouncements;
 
   @override
   Widget build(BuildContext context) {
@@ -1033,22 +1105,18 @@ class _TopBar extends StatelessWidget {
           base: base,
           foreground: skin['bar'].color,
           icon: Icons.notifications_none_rounded,
-          tooltip: '通知',
-          onTap: () => showLauncherFeed(
-            context,
-            title: '公告',
-            load: () async {
-              final items = await LauncherAnnouncements(
-                controller.platform.dataDirectory,
-              ).load();
-              return items.isEmpty
-                  ? '暂时没有公告。'
-                  : items
-                      .map((item) =>
-                          '### ${item.title.isEmpty ? '公告' : item.title}\n\n${item.body}')
-                      .join('\n\n');
-            },
-          ),
+          tooltip: announcementUnread > 0 ? '通知（$announcementUnread 条未读）' : '通知',
+          badge: announcementUnread,
+          onTap: onAnnouncements ??
+              () => showAnnouncementDialog(
+                    context,
+                    load: () => LauncherAnnouncements(
+                            controller.platform.dataDirectory,
+                            rootDirectory: controller.platform.rootDirectory,
+                            version: controller.version)
+                        .load(),
+                    onCheckUpdate: () => showUpdateDialog(context, controller),
+                  ),
         );
       case 'settings':
         return _TopIcon(
@@ -1160,6 +1228,7 @@ class _TopIcon extends StatelessWidget {
       this.foreground,
       this.primary = false,
       this.label,
+      this.badge = 0,
       this.onTap});
   final IconData icon;
   final TopBarPaint paint;
@@ -1168,6 +1237,7 @@ class _TopIcon extends StatelessWidget {
   final bool primary;
   final String tooltip;
   final String? label;
+  final int badge;
   final VoidCallback? onTap;
 
   @override
@@ -1197,7 +1267,51 @@ class _TopIcon extends StatelessWidget {
                             child: Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(icon, size: 19, color: fg),
+                                  SizedBox(
+                                    width: 22,
+                                    height: 24,
+                                    child: Stack(
+                                      clipBehavior: Clip.none,
+                                      alignment: Alignment.center,
+                                      children: [
+                                        Icon(icon, size: 19, color: fg),
+                                        if (badge > 0)
+                                          Positioned(
+                                            key: const ValueKey(
+                                                'announcement-badge'),
+                                            right: -3,
+                                            top: -1,
+                                            child: Container(
+                                              constraints:
+                                                  const BoxConstraints(minWidth: 16),
+                                              height: 16,
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 3),
+                                              alignment: Alignment.center,
+                                              decoration: BoxDecoration(
+                                                color: colors.bad,
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                border: Border.all(
+                                                    color: Color.alphaBlend(
+                                                        bg, base),
+                                                    width: 1),
+                                              ),
+                                              child: Text(
+                                                badge > 9 ? '9+' : '$badge',
+                                                maxLines: 1,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 9,
+                                                  fontWeight: FontWeight.w700,
+                                                  height: 1,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
                                   if (label != null) ...[
                                     const SizedBox(width: 5),
                                     SizedBox(

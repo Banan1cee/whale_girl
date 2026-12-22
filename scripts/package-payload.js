@@ -10,9 +10,9 @@ const desktopDocuments = [
 ];
 const profiles = {
   windows: desktopDocuments,
-  'linux-desktop': [...desktopDocuments, 'linux-deployment.md', 'linux-docker-verification.md', '架构总览.md'],
-  'linux-server': ['linux-deployment.md', 'linux-docker-verification.md', '架构总览.md'],
-  docker: ['linux-deployment.md', 'linux-docker-verification.md', '架构总览.md'],
+  'linux-desktop': [...desktopDocuments, 'linux-deployment.md', '架构总览.md'],
+  'linux-server': ['linux-deployment.md', '架构总览.md'],
+  docker: ['linux-deployment.md', '架构总览.md'],
 };
 const commonScripts = [
   'migrate-memory.js', 'migrate/import-4.0.js', 'migrate/archive.js', 'migrate/upgrade-maintenance.js',

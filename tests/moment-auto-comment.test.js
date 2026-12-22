@@ -78,6 +78,30 @@ test('朋友圈主动评论：读取完成后评论名单内联系人的一条�
   assert.equal(f.calls.length, 1);
 });
 
+test('朋友圈主动评论：三号合一——名单、发布者和主人都认 wxid/自定义微信号/昵称', (t) => {
+  const contacts = [
+    { wxid: 'wx_peer', name: '阿鱼', remark: '鱼备注', wechatId: 'fish_wechat' },
+    { wxid: 'wx_master', name: '主人', remark: '', wechatId: 'master_wechat' },
+  ];
+  for (const form of ['wx_peer', 'fish_wechat', '阿鱼', '鱼备注']) {
+    const f = fixture(t, { contacts, moments: { autoCommentTargets: form } });
+    assert.equal(f.service.allowed('wx_peer'), true, form);
+    assert.equal(f.service.resolvePublisher('阿鱼'), 'wx_peer', form);
+  }
+  for (const form of ['wx_master', 'master_wechat', '主人']) {
+    const f = fixture(t, { contacts, moments: { autoCommentTargets: '' } });
+    f.config.persona.master = { names: [], wxids: [form] };
+    assert.equal(f.service.allowed('wx_master'), true, form);
+    assert.equal(f.service.allowed('wx_peer'), false, form);
+  }
+  // 重名不猜：两个人同名时不能把动态归到其中任何一个
+  const f = fixture(t, { contacts: [
+    { wxid: 'wx_a', name: '同名', remark: '' },
+    { wxid: 'wx_b', name: '同名', remark: '' },
+  ] });
+  assert.equal(f.service.resolvePublisher('同名'), '');
+});
+
 test('朋友圈主动评论：跳过自己、已留言、不在名单、太短和敏感的动态', async (t) => {
   const f = fixture(t, { contacts: CONTACTS });
   const job = { account: 'acct', query: {}, items: [
@@ -201,6 +225,51 @@ test('朋友圈主动评论：读取完成后延迟 20 秒再评论，关闭时�
   t.mock.timers.tick(60000);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(f.calls.length, 1);
+});
+
+test('MomentAutoComment stop waits for a started run, is shared, and blocks new work', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture(t);
+  let releaseRun, enterRun;
+  let runCount = 0;
+  const runGate = new Promise(resolve => { releaseRun = resolve; });
+  const runEntered = new Promise(resolve => { enterRun = resolve; });
+  f.service.run = async () => { runCount++; enterRun(); await runGate; };
+  f.service.onRead({ query: {}, items: [f.items[0]] });
+  t.mock.timers.tick(20000);
+  await runEntered;
+
+  const stopping = f.service.stop();
+  assert.strictEqual(stopping, f.service.stop(), 'concurrent stop calls share completion');
+  let settled = false;
+  stopping.then(() => { settled = true; });
+  await Promise.resolve();
+  assert.equal(settled, false, 'stop must wait for the active run');
+  releaseRun();
+  await stopping;
+  assert.equal(f.service._running.size, 0);
+  await f.service._startRun({ query: {}, items: [] });
+  assert.equal(runCount, 1, 'stop must reject subsequent managed runs');
+
+  f.service.onRead({ query: {}, items: [f.items[0]] });
+  t.mock.timers.tick(60000);
+  assert.equal(f.service.timer, null);
+});
+
+test('MomentAutoComment stop preserves a failed run in its error ledger', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture(t);
+  const failure = Object.assign(new Error('fixture run failed'), { code: 'AUTO_COMMENT_TEST' });
+  f.service.run = async () => { throw failure; };
+  f.service.onRead({ query: {}, items: [f.items[0]] });
+  t.mock.timers.tick(20000);
+  for (let i = 0; i < 3; i += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.service._running.size, 0, 'settled run is removed from the active set');
+
+  const stopping = f.service.stop();
+  assert.strictEqual(stopping, f.service.stop());
+  await assert.rejects(stopping, error => error.errors.some(item => item.code === 'AUTO_COMMENT_TEST'));
+  assert.equal(f.service._taskErrors[0], failure);
 });
 
 test('朋友圈主动评论：试写一条只生成，不发送也不记账', async (t) => {

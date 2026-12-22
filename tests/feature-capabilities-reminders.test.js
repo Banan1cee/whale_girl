@@ -120,7 +120,7 @@ function diaryService() {
 function digestService() {
   const calls = [];
   const service = {
-    status: () => ({ status: 'running', message: '正在整理…', range: 'today', text: '', stats: null }),
+    status: () => ({ status: 'running', message: '正在整理…', range: 'today', generatedAt: 0, text: '', stats: null, modelReady: false }),
     generate: range => { calls.push(['generate', range]); return Promise.resolve('done'); },
   };
   return { service, calls };
@@ -293,7 +293,7 @@ test('汇总状态：返回完整服务状态快照', () => {
   const { service } = digestService();
   const handlers = createFeatureCapabilities({ digest: service });
   assert.deepEqual(handlers['digest.status@1']({}), {
-    status: { status: 'running', message: '正在整理…', range: 'today', text: '', stats: null },
+    status: { status: 'running', message: '正在整理…', range: 'today', generatedAt: 0, text: '', stats: null, modelReady: false },
   });
 });
 
@@ -577,7 +577,7 @@ test('路由 /api/digest/generate：范围清洗后触发后台生成，202 带�
       invokeHost: async (name, input) => {
         invoked.push({ name, input });
         if (name === 'digest.generate@1') return { status: 'done' };
-        return { status: { status: 'running', message: '正在整理…', range: 'today', text: '', stats: null } };
+        return { status: { status: 'running', message: '正在整理…', range: 'today', generatedAt: 0, text: '', stats: null, modelReady: false } };
       },
     },
   };
@@ -589,7 +589,7 @@ test('路由 /api/digest/generate：范围清洗后触发后台生成，202 带�
   await pending;
   assert.deepEqual(invoked, [{ name: 'digest.generate@1', input: { range: 'today' } }, { name: 'digest.status@1', input: {} }]);
   assert.equal(res.statusCode, 202);
-  assert.deepEqual(res.body, { ok: true, status: 'running', message: '正在整理…', range: 'today', text: '', stats: null });
+  assert.deepEqual(res.body, { ok: true, status: 'running', message: '正在整理…', range: 'today', generatedAt: 0, text: '', stats: null, modelReady: false });
   assert.equal(calls.length, 0, '生产路径不应直接调 digest.generate');
 });
 
@@ -600,7 +600,7 @@ test('路由 /api/digest：没有能力分发器时仍用同一份 handler 读�
   const res = captureRes();
   await routes['/api/digest'](runtime, localReq('GET', '/api/digest'), res);
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body, { ok: true, status: 'running', message: '正在整理…', range: 'today', text: '', stats: null });
+  assert.deepEqual(res.body, { ok: true, status: 'running', message: '正在整理…', range: 'today', generatedAt: 0, text: '', stats: null, modelReady: false });
 });
 
 /* ------------------------------ 端到端：真装配走 dispatcher ------------------------------ */

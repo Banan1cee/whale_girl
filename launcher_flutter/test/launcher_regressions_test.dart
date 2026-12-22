@@ -98,7 +98,9 @@ void main() {
                 'bridge': {
                   'online': true,
                   'accountOk': verified,
-                  'account': current
+                  'account': current,
+                  // 真实桥接心跳同时带目录 ID 与昵称；账号卡必须按目录 ID 匹配。
+                  'accountNick': '鲸鲸 $current'
                 }
               }
             ]
@@ -116,7 +118,11 @@ void main() {
           },
         _ => throw StateError('unexpected ${req.url.path}'),
       };
-      return http.Response(jsonEncode({'ok': true, ...data}), 200);
+      // 心跳里的 accountNick 含中文；http.Response(String) 默认按 Latin1
+      // 编码响应体，会直接抛 ArgumentError。真实接口是 UTF-8 JSON，这里同样用字节。
+      return http.Response.bytes(
+          utf8.encode(jsonEncode({'ok': true, ...data})), 200,
+          headers: const {'content-type': 'application/json; charset=utf-8'});
     }));
     final c = LauncherAppController(
         platform: LauncherPlatform(Directory.systemTemp.path), api: api);
@@ -270,7 +276,12 @@ void main() {
       }
       final result = {
         'ok': true,
-        'bridge': {'online': true, 'account': live, 'accountOk': true},
+        'bridge': {
+          'online': true,
+          'account': live,
+          'accountOk': true,
+          'accountNick': '鲸鲸 $live'
+        },
         'config': {
           'wechat': {'account': bound}
         },
@@ -281,7 +292,8 @@ void main() {
             {'account': id, 'nick': 'User $id', 'active': id == bound}
         ]
       };
-      return http.Response(jsonEncode(result), 200);
+      return http.Response.bytes(utf8.encode(jsonEncode(result)), 200,
+          headers: const {'content-type': 'application/json; charset=utf-8'});
     }));
     final c = _SwitchController(
         platform: LauncherPlatform(Directory.systemTemp.path), api: api);
@@ -410,7 +422,8 @@ void main() {
     await tester.pumpWidget(themed(UpdateDialog(
         controller: c,
         request: Future.value(const LauncherUpdate(
-            '4.4.1', 1, '- 简短说明\n- 支持 **Markdown**', '### 修复\n\n- 完整说明')))));
+                '4.4.1', 1, '- 简短说明\n- 支持 **Markdown**', '### 修复\n\n- 完整说明')
+            .evaluate('4.4.0', 0)))));
     await tester.pumpAndSettle();
     expect(find.text('简短说明'), findsOneWidget);
     expect(find.byType(LauncherMarkdown), findsOneWidget);

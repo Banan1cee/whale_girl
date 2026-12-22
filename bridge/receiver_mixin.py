@@ -1016,11 +1016,13 @@ class ReceiverMixin:
                 headers = {'x-whale-bridge': '1'}
                 if self.token:
                     headers['x-bot-token'] = self.token
-                # 模型生成耗时由内核控制，桥接不再用 120 秒读超时截断本轮回复。
+                # 模型生成耗时由内核单轮预算控制（默认 120 秒、最大 600 秒），桥接不用 120 秒截断。
+                # 但读超时必须留一个大于内核上限的硬兜底：内核卡死或被配成「不限」时，
+                # 不能让接收线程无限等待（见 620 秒 = 600 秒上限 + 20 秒余量），且超时后不重发正文。
                 if getattr(self, 'inbox', None) and msg.get('_inbox_ids'):
                     self.inbox.transition(msg['_inbox_ids'], 'sending')
                     msg['_inbox_effect'] = True
-                r = G.LOCAL_HTTP.post(self.bot_url, json=payload, headers=headers, timeout=(10, None))
+                r = G.LOCAL_HTTP.post(self.bot_url, json=payload, headers=headers, timeout=(10, 620))
                 if r.status_code != 200:
                     if flow:
                         flow.record('reply', 'webhook', 'failed', 'KERNEL_HTTP_ERROR')

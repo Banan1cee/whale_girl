@@ -4,8 +4,11 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_controller.dart';
+import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_update.dart';
+import '../../data/api/launcher_update_policy.dart';
 import '../../data/api/windows_update.dart';
+import '../tokens/launcher_tokens.dart';
 import 'launcher_links.dart';
 import 'launcher_markdown.dart';
 import 'launcher_widgets.dart';
@@ -18,14 +21,20 @@ Future<void> showUpdateDialog(
   if (_showingUpdate || controller.version.isEmpty) return;
   final request = LauncherUpdate.check(
       controller.platform.rootDirectory, controller.version);
+  // 结论先落到控制器：即使弹窗来不及展示，force/kill 也会阻止旧版继续启动内核。
+  controller.trackUpdateCheck(request);
   if (automatic) {
+    final LauncherUpdateDecision decision;
     try {
-      if (await request == null) return;
+      decision = await request;
     } catch (_) {
       // 启动时网络异常不打断使用，手动检查时显示错误。
       return;
     }
-    if (!context.mounted || _showingUpdate || Navigator.canPop(context)) return;
+    if (!decision.hasUpdate) return;
+    if (!context.mounted || _showingUpdate) return;
+    // 阻断策略必须让用户看到；普通更新若已有其它弹窗打开则不叠加。
+    if (Navigator.canPop(context) && !decision.blocking) return;
   }
   _showingUpdate = true;
   try {
@@ -40,9 +49,12 @@ Future<void> showUpdateDialog(
 
 class UpdateDialog extends StatefulWidget {
   const UpdateDialog(
-      {super.key, required this.controller, required this.request});
+      {super.key, required this.controller, required this.request, this.onExit});
   final LauncherAppController controller;
-  final Future<LauncherUpdate?> request;
+  final Future<LauncherUpdateDecision> request;
+
+  /// 测试可注入；默认在退出前尽量保存设置，再停止内核与启动器。
+  final Future<void> Function()? onExit;
 
   @override
   State<UpdateDialog> createState() => _UpdateDialogState();
@@ -52,6 +64,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
   bool _expanded = false;
   bool _busy = false;
   bool _installing = false;
+  bool _cancelled = false;
   http.Client? _client;
 
   @override
@@ -78,7 +91,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
   Future<void> _choosePackage() async {
     try {
-      final update = await widget.request;
+      final decision = await widget.request;
+      final update = decision.release;
       if (update == null || !mounted) return;
       final root = widget.controller.platform.rootDirectory;
       final slim = Platform.isWindows
@@ -91,6 +105,21 @@ class _UpdateDialogState extends State<UpdateDialog> {
     } finally {
       if (mounted) setState(() => _checking = false);
     }
+  }
+
+  Future<void> _exitApp() async {
+    final custom = widget.onExit;
+    if (custom != null) {
+      await custom();
+      return;
+    }
+    try {
+      await AutoSaveForm.flushAll(timeout: const Duration(seconds: 5));
+    } catch (_) {
+      // 强制退出不应被未保存的表单卡住；正常关闭路径仍会等待保存结果。
+    }
+    await widget.controller.shutdownForExit();
+    exit(0);
   }
 
   Future<void> _apply(LauncherUpdate release, {bool full = false}) async {
@@ -128,12 +157,13 @@ class _UpdateDialogState extends State<UpdateDialog> {
       await widget.controller.shutdownForExit();
       exit(0);
     } on FormatException catch (error) {
-      _message = error.message;
+      if (!_cancelled) _message = error.message;
     } catch (_) {
-      _message = '更新失败，请重试或打开发布页手动下载。';
+      if (!_cancelled) _message = '更新失败，请重试或打开发布页手动下载。';
     } finally {
       client.close();
       _client = null;
+      _cancelled = false;
       if (mounted) {
         setState(() {
           _busy = false;
@@ -150,27 +180,60 @@ class _UpdateDialogState extends State<UpdateDialog> {
     }
   }
 
+  String _title(LauncherUpdatePolicy policy, LauncherUpdate? release) {
+    if (policy == LauncherUpdatePolicy.kill) return '版本已停用';
+    if (policy == LauncherUpdatePolicy.force && release != null) {
+      return '需要更新到 ${release.version}';
+    }
+    return release == null ? '检查更新' : '发现新版本 ${release.version}';
+  }
+
   @override
-  Widget build(BuildContext context) => FutureBuilder<LauncherUpdate?>(
+  Widget build(BuildContext context) => FutureBuilder<LauncherUpdateDecision>(
       future: widget.request,
       builder: (context, snapshot) {
-        final release = snapshot.data;
+        final decision = snapshot.data;
+        final release = decision?.release;
+        final policy = decision?.policy ?? LauncherUpdatePolicy.none;
+        final blocking = policy == LauncherUpdatePolicy.force ||
+            policy == LauncherUpdatePolicy.kill;
+        final warning = decision?.warning ?? '';
+        final colors = LauncherTheme.of(context).colors;
         final current = widget.controller.version;
         final selected = release?.packages[_slim ? 'slim' : 'full'];
         return PopScope(
-          canPop: !_busy,
+          canPop: !_busy && !blocking,
           child: LauncherDialog(
-            title: H2(release == null ? '检查更新' : '发现新版本 ${release.version}'),
+            danger: policy == LauncherUpdatePolicy.kill,
+            title: H2(_title(policy, release)),
             actions: [
               if (_busy && !_installing)
                 LauncherButton('取消下载', onPressed: () {
+                  _cancelled = true;
                   _client?.close();
                   _client = null;
-                  Navigator.pop(context);
+                  if (!blocking) {
+                    Navigator.pop(context);
+                  } else if (mounted) {
+                    // 强制/熔断态取消下载只是停止这次下载，不能借机关闭弹窗继续用旧版。
+                    setState(() {
+                      _busy = false;
+                      _installing = false;
+                      _message = '已取消下载，请完成更新后继续使用。';
+                    });
+                  }
                 }),
               if (!_busy) ...[
-                LauncherButton('关闭', onPressed: () => Navigator.pop(context)),
+                if (blocking)
+                  LauncherButton('退出应用',
+                      danger: policy == LauncherUpdatePolicy.kill,
+                      onPressed: _exitApp)
+                else
+                  LauncherButton('关闭', onPressed: () => Navigator.pop(context)),
                 LauncherButton('打开发布页',
+                    kind: blocking && !Platform.isWindows
+                        ? LauncherButtonKind.primary
+                        : LauncherButtonKind.ghost,
                     onPressed: () => openLauncherLink(context,
                         release?.releasePage ?? LauncherUpdate.releases)),
                 if (release != null &&
@@ -206,6 +269,46 @@ class _UpdateDialogState extends State<UpdateDialog> {
                     Small('当前版本 $current，暂无可用更新。')
                   else ...[
                     Small('当前版本 $current'),
+                    if (policy == LauncherUpdatePolicy.kill) ...[
+                      const SizedBox(height: 8),
+                      SelectableText(
+                          (decision?.message.isNotEmpty ?? false)
+                              ? decision!.message
+                              : '这个版本存在已知的严重问题，请下载最新版。',
+                          style: TextStyle(
+                              color: colors.bad,
+                              fontSize: LauncherTokens.body,
+                              height: 1.5)),
+                      const SizedBox(height: 6),
+                      Small('当前版本已被停用，请安装最新版后再继续使用。',
+                          color: colors.bad),
+                    ],
+                    if (policy == LauncherUpdatePolicy.force) ...[
+                      const SizedBox(height: 6),
+                      Small(
+                          '当前版本 v$current 已停止支持，需要更新到 v${release.version}；更新完成前无法继续启动内核与桥接。',
+                          color: colors.warn),
+                    ],
+                    if (warning.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: colors.warn.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                          border:
+                              Border.all(color: colors.warn.withValues(alpha: 0.45)),
+                        ),
+                        child: SelectableText('更新提示：$warning',
+                            style: TextStyle(
+                                color: colors.text,
+                                fontSize: LauncherTokens.body,
+                                height: 1.5)),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    LauncherMarkdown(data: release.notes),
                     if (_checking)
                       const Small('正在检查运行环境…')
                     else if (selected != null) ...[
@@ -214,8 +317,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
                       if (Platform.isWindows || Platform.isLinux)
                         Small(_slim ? '可以复用已有运行环境' : '使用完整包更新运行环境'),
                     ],
-                    const SizedBox(height: 12),
-                    LauncherMarkdown(data: release.notes),
                     if (Platform.isWindows)
                       const Small('校验通过后将退出鲸鲸，覆盖当前安装目录并重新启动。'),
                     if (release.details.isNotEmpty) ...[

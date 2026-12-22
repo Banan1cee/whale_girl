@@ -16,6 +16,8 @@ import '../data/config/launcher_ui_config.dart';
 import '../data/plugins/plugin_market_service.dart';
 import '../data/theme/launcher_executable_theme.dart';
 import '../data/theme/launcher_theme_package.dart';
+import '../data/api/launcher_update.dart';
+import '../data/api/launcher_update_policy.dart';
 import '../platform/desktop_endpoint.dart';
 import '../platform/launcher_platform.dart';
 import '../platform/phone_control.dart';
@@ -211,6 +213,67 @@ class LauncherAppController extends ChangeNotifier {
   bool get bridgeOwned => _bridge != null && _bridge!.exitCode == null;
   bool get runtimeOwned => _runtime != null && _runtime!.exitCode == null;
   bool get isBusy => starting || shuttingDown;
+
+  LauncherUpdateDecision? _updateDecision;
+  Future<LauncherUpdateDecision>? _pendingUpdateCheck;
+
+  /// 最近一次更新检查的结论；force/kill 时旧版不能再启动内核与桥接。
+  LauncherUpdateDecision? get updateDecision => _updateDecision;
+  bool get updateBlocked => _updateDecision?.blocking == true;
+
+  /// 记录一次检查结论（包括「无更新」），后续启动以最新结论为准。
+  void applyUpdateDecision(LauncherUpdateDecision decision) {
+    _updateDecision = decision;
+    _pendingUpdateCheck = null;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 登记正在进行的启动检查：结论出来前启动内核会先等它，避免自动弹窗出现前
+  /// 抢先启动旧版；检查失败或离线时保持既有放行行为。
+  void trackUpdateCheck(Future<LauncherUpdateDecision> request) {
+    _pendingUpdateCheck = request;
+    request.then((decision) {
+      if (!identical(_pendingUpdateCheck, request)) return;
+      _updateDecision = decision;
+      _pendingUpdateCheck = null;
+      if (!_disposed) notifyListeners();
+    }, onError: (Object _) {
+      if (identical(_pendingUpdateCheck, request)) _pendingUpdateCheck = null;
+    });
+  }
+
+  String get _updateBlockedMessage =>
+      _updateDecision?.policy == LauncherUpdatePolicy.kill
+          ? '当前版本已被停用，请先更新到 v${_updateDecision?.release?.version ?? '新版本'}'
+          : '当前版本需要更新到 v${_updateDecision?.release?.version ?? '新版本'}，请先完成更新';
+
+  Future<void> _resolvePendingUpdate() async {
+    final pending = _pendingUpdateCheck;
+    if (pending == null) return;
+    try {
+      final decision = await pending;
+      if (identical(_pendingUpdateCheck, pending)) {
+        _updateDecision = decision;
+        _pendingUpdateCheck = null;
+      }
+    } catch (_) {
+      if (identical(_pendingUpdateCheck, pending)) _pendingUpdateCheck = null;
+    }
+  }
+
+  Future<bool> _allowRuntimeStart() async {
+    starting = true;
+    if (!_disposed) notifyListeners();
+    try {
+      await _resolvePendingUpdate();
+    } finally {
+      starting = false;
+    }
+    if (!updateBlocked) return true;
+    statusText = _updateBlockedMessage;
+    if (!_disposed) notifyListeners();
+    return false;
+  }
 
   Future<void> initialize({bool skipThirdPartyThemes = false}) async {
     final (installedVersion, savedConfig) = await (
@@ -509,30 +572,13 @@ class LauncherAppController extends ChangeNotifier {
       final next = await api.status();
       final ownedNode = _statusMatchesOwnedKernel(next);
       final ownedBridge = bridgeOwned;
-      snapshot = LauncherRuntimeSnapshot(
-        nodeUp: next.nodeUp,
-        nodeReady: next.nodeReady,
+      // 只覆盖本控制器负责的进程归属字段；gatewayStats、wechatWindow、
+      // wechatAccountGuard、账号 ID/昵称等其余字段必须从 next 原样继承，
+      // 不能在这里逐个手抄（漏一个就会悄悄退回构造默认值）。
+      snapshot = next.copyWith(
         externalNode: next.nodeUp && !ownedNode,
         ownedNode: ownedNode,
-        bridgeOnline: next.bridgeOnline,
         bridgeOwned: ownedBridge,
-        wechatOnline: next.wechatOnline,
-        verifiedWechatAccount: next.verifiedWechatAccount,
-        wechatAccountIssue: next.wechatAccountIssue,
-        port: next.port,
-        kernelPid: next.kernelPid,
-        uptimeSeconds: next.uptimeSeconds,
-        provider: next.provider,
-        model: next.model,
-        needsKey: next.needsKey,
-        hasKey: next.hasKey,
-        mock: next.mock,
-        bridgeLastSeenSeconds: next.bridgeLastSeenSeconds,
-        bridgeUia: next.bridgeUia,
-        bridgeListener: next.bridgeListener,
-        bridgeWechatPid: next.bridgeWechatPid,
-        error: next.error,
-        lastUsage: next.lastUsage,
       );
     } finally {
       loadingStatus = false;
@@ -694,6 +740,11 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   Future<void> _launchBridge() async {
+    if (updateBlocked) {
+      statusText = _updateBlockedMessage;
+      if (!_disposed) notifyListeners();
+      return;
+    }
     if (!snapshot.nodeReady) {
       statusText = '内核尚未就绪，桥接未启动';
       if (!_disposed) notifyListeners();
@@ -745,7 +796,8 @@ class LauncherAppController extends ChangeNotifier {
         _exiting ||
         generation != _bridgeGeneration ||
         isBusy ||
-        bridgeOwned) {
+        bridgeOwned ||
+        updateBlocked) {
       return;
     }
     starting = true;
@@ -821,6 +873,15 @@ class LauncherAppController extends ChangeNotifier {
 
   Future<void> startAll() async {
     if (isBusy || _disposed || _exiting) return;
+    if (updateBlocked) {
+      statusText = _updateBlockedMessage;
+      notifyListeners();
+      return;
+    }
+    if (_pendingUpdateCheck != null) {
+      if (!await _allowRuntimeStart()) return;
+      if (isBusy || _disposed || _exiting) return;
+    }
     final generation = _bridgeGeneration;
     starting = true;
     notifyListeners();
@@ -1025,6 +1086,11 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   Future<void> restartAll() async {
+    if (updateBlocked) {
+      statusText = _updateBlockedMessage;
+      notifyListeners();
+      return;
+    }
     if (platform.usesManagedRuntime) {
       await platform.restartLinuxKernel();
       await refreshStatus();
@@ -1039,6 +1105,12 @@ class LauncherAppController extends ChangeNotifier {
   Future<void> restartBridge({bool strict = false}) async {
     if (isBusy) {
       if (strict) throw StateError('桥接操作繁忙');
+      return;
+    }
+    if (updateBlocked) {
+      statusText = _updateBlockedMessage;
+      notifyListeners();
+      if (strict) throw StateError(_updateBlockedMessage);
       return;
     }
     starting = true;

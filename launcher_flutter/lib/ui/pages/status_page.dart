@@ -273,7 +273,7 @@ class _StatusPageState extends State<StatusPage> {
                   value: snap.wechatLabel,
                   state: snap.wechatOnline ? 'ok' : 'idle',
                   meta: snap.wechatOnline
-                      ? '账号 ${snap.verifiedWechatAccount.isEmpty ? '已确认' : snap.verifiedWechatAccount} · 窗口 ${snap.wechatWindow.isEmpty ? '未知' : snap.wechatWindow} · 双开守卫 ${snap.wechatAccountGuard ? '已开' : '已关'}'
+                      ? '账号 ${snap.verifiedWechatAccountDisplay.isEmpty ? '已确认' : snap.verifiedWechatAccountDisplay} · 窗口 ${snap.wechatWindow.isEmpty ? '未知' : snap.wechatWindow} · 双开守卫 ${snap.wechatAccountGuard ? '已开' : '已关'}'
                       : snap.wechatAccountIssue.isNotEmpty
                           ? '账号未确认：${snap.wechatAccountIssue}'
                           : '等待桥接识别',

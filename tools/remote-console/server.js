@@ -10,6 +10,11 @@ const { linuxControl } = require('./linux-adapter');
 const { createDesktopProxy, sameSite } = require('./desktop-proxy');
 const consoleInstance = createHash('sha256').update(path.resolve(__dirname).toUpperCase()).digest('hex');
 
+// 手机远程控制台是「手机 →（Tailscale/HTTPS）→ 电脑上的控制台 → 本机内核」：
+// 直连内核对固定走回环，不提供远程内核地址，也不发送 x-bot-token
+// （allowRemote + x-bot-token 只面向外部网关/第三方 API，见 docs/GATEWAY.md）。
+const KERNEL_LOOPBACK_HOST = '127.0.0.1';
+
 function consoleListenHost(value = process.env.WHALE_CONSOLE_HOST) {
   return value === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
 }
@@ -386,7 +391,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     let response, result;
     try {
       const queryString = query ? '?' + new URLSearchParams(query) : '';
-      response = await fetch('http://127.0.0.1:' + kernelPort() + url + queryString, {
+      response = await fetch('http://' + KERNEL_LOOPBACK_HOST + ':' + kernelPort() + url + queryString, {
         method: payload ? 'POST' : 'GET',
         headers: payload ? { 'Content-Type': 'application/json' } : undefined,
         body: payload ? JSON.stringify(payload) : undefined,
@@ -406,6 +411,18 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       throw fail(503, '无法读取鲸鲸内核状态，请在电脑端检查内核或端口设置。');
     }
     if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        // 直连分支只从本机回环发请求，正常不会缺 x-bot-token；仍被拒绝时
+        // 把内核给出的原因（远程闸、仅本机接口等）透出来，别让手机端只看到无解的 502。
+        let detail = '';
+        try {
+          const failure = await response.json();
+          detail = cleanText(failure && failure.error, 160);
+        } catch { /* 响应体不是 JSON：退回固定提示 */ }
+        throw fail(502, (payload ? '鲸鲸拒绝了这项操作。' : '鲸鲸内核拒绝了这次读取。')
+          + (detail || '远程控制台只通过本机回环（' + KERNEL_LOOPBACK_HOST
+            + '）访问鲸鲸内核，不支持直连远程内核或缺少内核鉴权。'));
+      }
       throw fail(502, payload
         ? '鲸鲸拒绝了这项操作。请在电脑端查看详情。'
         : '鲸鲸内核状态接口返回错误（HTTP ' + response.status + '）。请在电脑端检查内核或端口设置。');
@@ -505,7 +522,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     }
     const query = new URLSearchParams({ emotion, name });
     const signal = AbortSignal.timeout(8000);
-    const image = await fetch('http://127.0.0.1:' + kernelPort() + '/api/stickers/image?' + query,
+    const image = await fetch('http://' + KERNEL_LOOPBACK_HOST + ':' + kernelPort() + '/api/stickers/image?' + query,
       { redirect: 'error', signal }).catch(() => null);
     const type = image?.headers.get('content-type');
     if (!image?.ok || !['image/gif', 'image/png', 'image/jpeg', 'image/webp'].includes(type)) {

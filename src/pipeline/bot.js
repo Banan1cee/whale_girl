@@ -120,7 +120,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const VERSION = require('../../package.json').version;
 
 class Bot {
-  constructor({ config, store, llm, logger, trace = null, now = () => new Date(), rng = Math.random, mockChunkDelayMs = 12, linkReader = null, calibration = null, moments = null, version = VERSION }) {
+  constructor({ config, store, llm, logger, trace = null, now = () => new Date(), rng = Math.random, mockChunkDelayMs = 12, linkReader = null, calibration = null, moments = null, locationProbe = null, version = VERSION }) {
     this.config = config;
     this.store = store;
     this.llm = llm;
@@ -144,6 +144,7 @@ class Bot {
     this.calibration = calibration || null;
     // 朋友圈快照：只在主人私聊问到朋友圈时读取，不参与普通记忆。
     this.moments = moments || null;
+    this.locationProbe = locationProbe || null;
     this.startedAt = Date.now();
     // handle() 的按会话串行队列：key → 上一条的收尾 promise（M21）
     this._handleChains = new Map();
@@ -154,6 +155,8 @@ class Bot {
     // 全局回复时间戳（跨会话共用），只留在内存里：重启后重新数
     this.globalReplyTimes = [];
     this._replyTurns = new WeakMap();
+    // 一轮回复的 LLM 调用共用一个 requestContext，按 decision 对象索引以免污染返回结构。
+    this._requestContexts = new WeakMap();
     this._finalReplies = new WeakMap();
     this._replyQuota = new ReplyQuota({ now: () => this.now().getTime(),
       getGlobal: () => this.globalReplyTimes, setGlobal: values => { this.globalReplyTimes = values; },
@@ -174,7 +177,7 @@ class Bot {
       })
       .define('chat.reply@1', { builtin: async input => ({ text: input.text }) })
       .define('chat.search@1', {
-        builtin: input => this.searchForChat(input),
+        builtin: (input, { signal } = {}) => this.searchForChat(input, { signal }),
       })
       .define('chat.pre_reply@1', { builtin: async () => ({ action: 'pass' }) })
       .define('chat.received@1', { builtin: async () => ({}) })
@@ -930,7 +933,7 @@ class Bot {
     let mem;
     try {
       // 记忆只走这一个入口（memory.recall）。pipeline 不再直接碰人物卡 / 事件 / 摘要结构，
-      // 以后换检索方式或加共享池，改的是 memory 层，不是对话流程。
+      // 以后换检索方式，改的是 memory 层，不是对话流程。
       mem = memory.recall(this.store, {
         key,
         uid: msg.senderId,
@@ -947,8 +950,6 @@ class Bot {
         groupHistoryTurns: this.config.chat.groupHistoryTurns,
         // 记忆 v2：在长期档案上多召回一段「相关回忆」。默认关，关掉时与改造前逐字一致。
         recallArchive: features.isOn(this.config, 'memoryV2'),
-        // 共享池：只注入显式晋升过的公开事实，并按 audience 过滤
-        sharedPool: features.isOn(this.config, 'memoryV2'),
       });
       this._memoryErrorLogged = false;
     } catch (err) {
@@ -1003,7 +1004,7 @@ class Bot {
       chatType: msg.chatType,
       chatTitle: msg.chatTitle || session.title,
       platform: msg.platform,
-    });
+    }, this.contacts || null);
     if (isAdminSpell) {
       if (denial) return { action: 'ignore', reason: denial, key, msg };
       const unlocked = this.unlockAdminSpell(msg, key, session.state, spell, nowMs);
@@ -1113,7 +1114,7 @@ class Bot {
     // 主人名单以绑定的内部 ID 为准，旧昵称配置只用于兼容称呼。
     // 规则只写在 src/core/master.js，启动器的提示词预览用的是同一个函数，不会出现
     //「预览说认了、微信里却当陌生人」这种两边打架的情况。
-    const masterHit = matchMaster(this.config, msg);
+    const masterHit = matchMaster(this.config, msg, this.contacts || null);
     const isMaster = masterHit.isMaster;
     // 每条微信私聊都留一行判定，出问题直接看日志，不用猜
     if (msg.platform === 'wechat' && msg.chatType === 'private' && this.logger) {
@@ -1132,7 +1133,7 @@ class Bot {
         this.logger.warn(
           `[master] name=${tagName(msg.senderName)} 命中主人名单，但 sender=${tagId(sid)} 和` +
           ` persona.master.wxids 里的 ${masterHit.wxids.length} 个 id 都对不上；微信里只认 senderId。` +
-          '如果这是主人，在启动器「人设 · 主人」里重新选一次；具体 id 看诊断页最近发言者，不写日志。'
+          '如果这是主人，在启动器「人设 · 主人」里重新选一次；具体 senderId 可在本机 GET /api/debug/state 的 senders[].uid 查看，不写日志。'
         );
       }
     }
@@ -1312,7 +1313,7 @@ class Bot {
       try {
         searchResult = pluginSearch
           ? await this.capabilities.invoke('chat.search@1', searchInput, { key, signal: turn.signal })
-          : await this.searchForChat(searchInput);
+          : await this.searchForChat(searchInput, { signal: turn.signal, force: mustSearch });
       } catch (err) {
         // 取消照常向上抛：断线后继续搜索/回退内置搜索都是白花一次网络预算，
         // 也会让调用方把「取消」误当成「搜索故障」。
@@ -1325,7 +1326,7 @@ class Bot {
         searchResult = { text: '', items: [], status: 'failed' };
         if (pluginSearch) {
           try {
-            searchResult = await this.searchForChat(searchInput);
+            searchResult = await this.searchForChat(searchInput, { signal: turn.signal, force: mustSearch });
           } catch (fallbackErr) {
             if (turn.signal?.aborted || fallbackErr?.code === 'capability_aborted') throw fallbackErr;
             this.logger?.warn('[search] stage=builtin_failed code='
@@ -1573,9 +1574,25 @@ class Bot {
   }
 
   /**
+   * 一轮回复从判定到收尾（含复读重写、半窗/降级重试与 Agent 多步工具调用）共用
+   * 一个 requestContext；结算时按它过滤，别的会话或后台调用才不会混进本轮用量。
+   * 旧假客户端没有 createRequestContext 时返回 undefined，保留旧的用量口径。
+   */
+  requestContextFor(decision) {
+    if (!decision || typeof decision !== 'object') return undefined;
+    if (typeof this.llm?.createRequestContext !== 'function') return undefined;
+    // 有些测试桩只挂 Bot.prototype 的方法而不跑构造函数，这里按需补建。
+    if (!this._requestContexts) this._requestContexts = new WeakMap();
+    if (this._requestContexts.has(decision)) return this._requestContexts.get(decision);
+    const requestContext = this.llm.createRequestContext();
+    this._requestContexts.set(decision, requestContext);
+    return requestContext;
+  }
+
+  /**
    * 流式生成回复文本片段（含演示模式）。
    */
-  async completeChat(decision, { signal, system = decision.system, turns = decision.turns, accept = () => true } = {}) {
+  async completeChat(decision, { signal, system = decision.system, turns = decision.turns, accept = () => true, requestContext = this.requestContextFor(decision) } = {}) {
     // 同一回复的复读重写、半窗或供应商重试不重新执行工具。
     if (agentDecisions.delete(decision) && chatAgentTools.eligible(this)) {
       let used = false;
@@ -1590,7 +1607,7 @@ class Bot {
         && this.config.agentTools?.webSearch === true && this.config.websearch?.enabled !== false;
       const llm = createChatAgentClient(this.llm, { ...options, networkAllowed }, onUse);
       this.logger?.debug?.(`[agent] stage=request transport=${llm === this.llm ? 'native' : 'text'} tools=${tools.length}`);
-      const answer = await runAgentLoop({ llm, system, turns, tools, signal,
+      const answer = await runAgentLoop({ llm, system, turns, tools, signal, requestContext,
         maxCalls: chatAgentTools.budgetFor(tools), logger: this.logger });
       decision.generatedTitle = metadata.generatedTitle;
       decision.nativeLinkCalls = metadata.nativeLinkCalls;
@@ -1600,7 +1617,7 @@ class Bot {
       return accept(text) ? text : null;
     }
     const metadata = {};
-    const text = await this.llm.complete({ system, turns, signal, purpose: 'chat', ...this.chatModelOptions(decision, metadata) });
+    const text = await this.llm.complete({ system, turns, signal, purpose: 'chat', requestContext, ...this.chatModelOptions(decision, metadata) });
     if (!accept(text)) return null;
     decision.generatedTitle = metadata.generatedTitle;
     decision.nativeLinkCalls = metadata.nativeLinkCalls;
@@ -1652,11 +1669,14 @@ class Bot {
     }
     let retried = false;
     let sent = false;
+    // 同一个 requestContext 贯穿流式/Agent 与上下文重试，结算只认本轮自己的调用。
+    const requestContext = this.requestContextFor(decision);
+    const requestId = requestContext && requestContext.id;
     // 本轮从哪个 usage 水位开始：流式重试会再调一次模型，结束时按水位累加
     const usageMark = Number(this.llm && this.llm.usageSeq) || 0;
     if (agentDecisions.has(decision)) {
       const text = await this.completeChat(decision, { signal });
-      this.recordUsage(decision, this.usageSince(usageMark));
+      this.recordUsage(decision, this.usageSince(usageMark, 'chat', requestId));
       if (!signal?.aborted) yield text;
       return;
     }
@@ -1664,7 +1684,7 @@ class Bot {
     // 已经吐过字就不能重试，否则用户会看到两段拼接的回复。
     while (true) {
       try {
-        for await (const piece of this.llm.stream({ system: decision.system, turns: decision.turns, signal, purpose: 'chat', ...this.chatModelOptions(decision) })) {
+        for await (const piece of this.llm.stream({ system: decision.system, turns: decision.turns, signal, purpose: 'chat', requestContext, ...this.chatModelOptions(decision) })) {
           sent = true;
           yield piece;
         }
@@ -1677,7 +1697,7 @@ class Bot {
         throw err;
       }
     }
-    this.recordUsage(decision, this.usageSince(usageMark));
+    this.recordUsage(decision, this.usageSince(usageMark, 'chat', requestId));
   }
 
   /**
@@ -1888,11 +1908,11 @@ class Bot {
    * 普通对话的搜索阶段。宿主内置实现同时作为 chat.search@1 的 builtin：
    * 没有插件声明该能力时直接调用，避免每条普通消息都排进插件的按会话队列。
    */
-  async searchForChat(input, { route, signal } = {}) {
+  async searchForChat(input, { route, signal, force } = {}) {
     const message = input.message;
     const result = await searchService.search({
       text: message.text,
-      selectedRoute: route, signal,
+      selectedRoute: route, signal, force: force === true,
       history: () => this.recentHeard({ msg: message, key: this.sessionKey(message) }).filter(line => line !== message.text),
       llm: this.llm, config: this.config.websearch || {}, dataDir: this.config.paths?.dataDir || 'data',
       now: this.now(), timeZone: time.resolveTimeZone(this.config),
@@ -2042,6 +2062,8 @@ class Bot {
     let text = '';
     // 本轮从哪个 usage 水位开始：复读重写 / 半窗 / 降级重试都会再调一次模型，
     // 结束时按水位累加，只记最后一次会把前几次的钱漏掉。
+    const requestContext = this.requestContextFor(decision);
+    const requestId = requestContext && requestContext.id;
     const usageMark = Number(this.llm && this.llm.usageSeq) || 0;
     try {
       if (Object.prototype.hasOwnProperty.call(decision, 'canned')) {
@@ -2129,7 +2151,7 @@ class Bot {
     }
     if (signal?.aborted) return { action: 'ignore', reason: 'cancelled' };
     text = String(text == null ? '' : text).trim();
-    this.recordUsage(decision, this.usageSince(usageMark));
+    this.recordUsage(decision, this.usageSince(usageMark, 'chat', requestId));
     const finished = await this.finishReply(decision, text, { signal });
     if (finished.cancelled) return { action: 'ignore', reason: 'cancelled' };
     if (finished.error) return finished;
@@ -2199,4 +2221,3 @@ class Bot {
 }
 
 module.exports = { Bot, isContextLengthError, momentsIntent, PAT_COMMAND_RE };
-

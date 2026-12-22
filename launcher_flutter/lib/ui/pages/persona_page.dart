@@ -11,6 +11,7 @@ import '../../data/api/launcher_api.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 import '../../ui/widgets/contact_picker.dart';
 import '../widgets/persona_preset_picker.dart';
+import '../widgets/knowledge_panel.dart';
 
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key, required this.controller});
@@ -980,6 +981,11 @@ class _PersonaPageState extends State<PersonaPage> {
                                 ),
                               ),
                             ],
+                          ),
+                          const SizedBox(height: 8),
+                          KnowledgePanel(
+                            api: c.api,
+                            drafts: c.themeSettingsDrafts,
                           ),
                           const SizedBox(height: 16),
                           const H2('清空指定对话记忆'),
