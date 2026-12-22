@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 import uuid
@@ -9,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import voice_media
+import voice_reply
 
 
 def _text(body: dict, key: str) -> str:
@@ -16,13 +18,38 @@ def _text(body: dict, key: str) -> str:
     return "" if value is None else str(value)
 
 
-def _test(root: str) -> str:
-    if voice_media.load_settings(root).get("Enabled") is not True:
+def _cancel_test(root: str, stem: str) -> None:
+    if not re.fullmatch(r"[a-f0-9]{32}", stem):
+        raise ValueError("无效的语音测试编号")
+    path = Path(root) / "data" / "voice-send-tests" / stem
+    if path.with_suffix(".json").exists() or path.with_suffix(".claimed").exists():
+        path.with_suffix(".cancel").write_text("cancelled", encoding="utf-8")
+
+
+def _test(root: str, progress=None) -> str:
+    import psutil
+
+    settings = voice_media.load_settings(root)
+    if settings.get("Enabled") is not True:
         raise RuntimeError("请先打开语音发送实验开关")
     directory = Path(root) / "data" / "voice-send-tests"
     directory.mkdir(parents=True, exist_ok=True)
     stem = uuid.uuid4().hex
     path = directory / stem
+    job = directory.parent / "voice-send-jobs" / (stem + ".json")
+    limit = min(voice_reply.TEST_SYNTH_LIMIT, voice_reply.synth_timeout(settings))
+    # 单独计算每一步的等待时间。接口慢、没有桥接和录音中断需要不同的处理。
+    stages = (
+        (8, "正在等待桥接接收测试", "桥接未接收测试，请启动或重启桥接后再试"),
+        (12, "正在检查微信账号和文件传输助手", "桥接未能开始试发，请检查微信和桥接状态"),
+        (limit + 5, f"正在合成语音（最长 {limit:.0f} 秒）", "语音合成超时，本次测试已取消"),
+        (26, "语音已合成，正在确认文件传输助手", "微信会话确认超时，本次测试已取消"),
+        (75, "正在微信录音，请勿切换窗口", "录音结果未确认，请检查文件传输助手，不会自动重发"),
+    )
+    signals = (path.with_suffix(".claimed"), job, Path(str(job) + ".ready"), Path(str(job) + ".go"))
+    stage = 0
+    pid = None
+    last_report = None
     complete = False
     started = time.monotonic()
     try:
@@ -44,10 +71,31 @@ def _test(root: str) -> str:
                 if status == "uncertain":
                     return "测试发送结果未确认，请检查文件传输助手；不会自动重发。" + str(error)
                 return "测试发送失败：" + str(error)
-            if not path.with_suffix(".claimed").exists() and time.monotonic() - started > 8:
-                raise RuntimeError("桥接未接收测试，请启动或重启桥接后再试")
-            if time.monotonic() - started > 200:
-                raise RuntimeError("测试超时，已请求取消；请检查文件传输助手，不会自动重发")
+            now = time.monotonic()
+            for index in range(len(signals), stage, -1):
+                if signals[index - 1].exists():
+                    stage, started = index, now
+                    break
+            if path.with_suffix(".cancel").exists():
+                return ("测试已取消。" if stage < 4 else
+                        "已请求停止录音，请检查文件传输助手，不会自动重发。")
+            if stage and pid is None:
+                try:
+                    pid = int(path.with_suffix(".owner").read_text(encoding="ascii"))
+                except (OSError, ValueError):
+                    pass  # 桥接刚刚认领，可能还在写入进程号。
+            elapsed = now - started
+            report = (stage, int(elapsed))
+            if report != last_report:
+                if pid is not None and not psutil.pid_exists(pid):
+                    if result_file.exists():
+                        continue
+                    raise RuntimeError("桥接已停止或重启，本次测试已结束。请先检查文件传输助手，不会自动重发。")
+                if progress:
+                    progress(stem, f"{stages[stage][1]} · {int(elapsed)} 秒")
+                last_report = report
+            if elapsed >= stages[stage][0]:
+                raise RuntimeError(stages[stage][2])
             time.sleep(0.1)
     finally:
         if not complete:
@@ -175,6 +223,10 @@ def _phone_voice(root, request):
     raise ValueError("未知语音操作")
 
 
+def _report_test(stem: str, message: str) -> None:
+    print(json.dumps({"testId": stem, "progress": message}, ensure_ascii=False), flush=True)
+
+
 def run(root: str, request: dict) -> object:
     action = str(request.get("action") or "")
     if action.startswith("voice-"):
@@ -188,16 +240,23 @@ def run(root: str, request: dict) -> object:
             raise ValueError("语音操作失败，请检查电脑的声卡和语音服务连接") from None
     if action == "load":
         devices, device_error = _devices()
+        settings = voice_media.load_settings(root)
+        settings["Device"] = voice_media.resolve_device(settings.get("Device", ""), devices)
         return {
             "ok": True,
-            "settings": voice_media.load_settings(root),
+            "settings": settings,
             "devices": devices,
             "deviceError": device_error,
             "providers": voice_media.provider_rows(root),
         }
+    if action == "disable":
+        settings = voice_media.load_settings(root)
+        settings["Enabled"] = False
+        settings = voice_media.save_settings(root, settings)
+        return {"ok": True, "settings": settings}
     if action == "save":
-        voice_media.save_settings(root, request.get("settings"), _text(request, "key"))
-        return {"ok": True}
+        settings = voice_media.save_settings(root, request.get("settings"), _text(request, "key"))
+        return {"ok": True, "settings": settings}
     if action in ("check-key", "models", "voices"):
         provider_id = _text(request, "provider")
         key = _text(request, "key") or voice_media.load_key(
@@ -243,7 +302,10 @@ def run(root: str, request: dict) -> object:
             winsound.PlaySound(file, winsound.SND_FILENAME | winsound.SND_NODEFAULT)
         return {"ok": True, "message": "试听完成，未发送微信消息"}
     if action == "test":
-        return {"ok": True, "message": _test(root)}
+        return {"ok": True, "message": _test(root, _report_test if request.get("progress") else None)}
+    if action == "cancel-test":
+        _cancel_test(root, _text(request, "testId"))
+        return {"ok": True}
     raise ValueError("未知语音操作")
 
 

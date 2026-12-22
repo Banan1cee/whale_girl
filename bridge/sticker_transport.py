@@ -371,6 +371,8 @@ class WindowsDesktop:
 
     def foreground(self, hwnd):
         return bool(self.windows.IsWindow(hwnd)
+                    and self.windows.IsWindowVisible(hwnd)
+                    and not self.windows.IsIconic(hwnd)
                     and self.windows.GetForegroundWindow() == hwnd
                     and self.windows.GetAncestor(hwnd, 2) == hwnd)
 

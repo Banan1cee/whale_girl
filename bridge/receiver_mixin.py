@@ -910,7 +910,9 @@ class ReceiverMixin:
             _guard_text = content
             if media_placeholder or image_ref is not None:
                 _guard_text = '%s#%s:%s' % (content, msg.get('shard') or '', msg.get('local_id'))
-            if G.duplicate_guard(username, sender, _guard_text):
+            # 仅放行收件箱已确认未提交的同一条消息；普通重复投递仍走去重。
+            replay = msg.get('_inbox_ids') and msg.get('_inbox_retries', 0) > 0
+            if not replay and G.duplicate_guard(username, sender, _guard_text):
                 G.log('跳过重复消息：', G.safe_name(nickname), '：', G.safe_text(content))
                 return
             if pat_event is not None:
@@ -1022,7 +1024,17 @@ class ReceiverMixin:
                 if getattr(self, 'inbox', None) and msg.get('_inbox_ids'):
                     self.inbox.transition(msg['_inbox_ids'], 'sending')
                     msg['_inbox_effect'] = True
-                r = G.LOCAL_HTTP.post(self.bot_url, json=payload, headers=headers, timeout=(10, 620))
+                try:
+                    r = G.LOCAL_HTTP.post(self.bot_url, json=payload, headers=headers,
+                                          timeout=(10, 620), allow_redirects=False)
+                except Exception as exc:
+                    from inbox import definitely_not_submitted
+                    if msg.get('_inbox_effect') and definitely_not_submitted(exc):
+                        msg['_inbox_retry'] = True
+                        G.CONN_STATE['ok'] = False
+                        G.log_throttled('webhook-retry', '内核尚未连接，消息已保留，稍后自动重试')
+                        return
+                    raise
                 if r.status_code != 200:
                     if flow:
                         flow.record('reply', 'webhook', 'failed', 'KERNEL_HTTP_ERROR')
@@ -1213,12 +1225,16 @@ class ReceiverMixin:
                     if inbox:
                         inbox.transition(keys, 'processing')
                     self.on_message_inner(msg, listener)
-                    if inbox:
+                    if inbox and msg.get('_inbox_retry'):
+                        if inbox.transition(keys, 'retry'):
+                            G.log('内核持续无法连接，部分消息达到重试上限，已停止重试')
+                    elif inbox:
                         state = 'uncertain' if msg.get('_inbox_effect') and not msg.get('_inbox_webhook_ok') else 'done'
                         inbox.transition(keys, state)
                 except Exception as e:
                     if getattr(self, 'inbox', None):
-                        self.inbox.defer(msg.get('_inbox_ids', []), 'uncertain' if msg.get('_inbox_effect') else 'pending')
+                        state = 'retry' if msg.get('_inbox_retry') else ('uncertain' if msg.get('_inbox_effect') else 'pending')
+                        self.inbox.defer(msg.get('_inbox_ids', []), state)
                     G.log('处理消息异常：会话=%s 消息id=%s:%s 原因=%r'
                           % (G.safe_id((msg or {}).get('username') or ''),
                              (msg or {}).get('shard') or '',

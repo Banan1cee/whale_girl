@@ -121,13 +121,19 @@ class VoiceMediaTest(unittest.TestCase):
     def test_win64_input_union_matches_windows_input_size(self):
         if ctypes.sizeof(ctypes.c_void_p) == 8:
             self.assertEqual(ctypes.sizeof(worker.INPUT), 40)
-        self.assertIn("mi", worker.INPUT_UNION._fields_[0])
+        fields = {name for name, _ in worker.INPUT_UNION._fields_}
+        self.assertEqual(fields, {"ki", "mi"})
+        self.assertEqual(
+            ctypes.sizeof(worker.INPUT_UNION),
+            max(ctypes.sizeof(worker.KEYBDINPUT), ctypes.sizeof(worker.MOUSEINPUT)),
+        )
 
     def test_playback_position_finishes_when_media_ended_is_missing(self):
         from datetime import timedelta
         class Player:
             def __init__(self):
-                self.playback_session = SimpleNamespace(position=timedelta(0))
+                self.playback_session = SimpleNamespace(
+                    playback_state=4, position=timedelta(0), natural_duration=timedelta(seconds=1.0))
                 self.current_state = "playing"
                 self.closed = False
             def add_media_ended(self, callback): self.ended = callback
@@ -138,7 +144,7 @@ class VoiceMediaTest(unittest.TestCase):
             def close(self): self.closed = True
         player = Player()
         devices = SimpleNamespace(create_from_id_async=mock.AsyncMock(return_value=SimpleNamespace()))
-        playback = SimpleNamespace(MediaPlayer=lambda: player, MediaPlayerState=SimpleNamespace(CLOSED="closed"))
+        playback = SimpleNamespace(MediaPlayer=lambda: player, MediaPlayerState=SimpleNamespace(CLOSED="closed", PAUSED=4))
         with tempfile.TemporaryDirectory() as root:
             audio = Path(root) / "short.wav"
             with wave.open(str(audio), "wb") as output:
@@ -231,7 +237,9 @@ class VoiceMediaTest(unittest.TestCase):
                 "Voice": "stella",
                 "RecordingHotkey": "ctrl+alt",
             }
-            self.assertEqual(host.run(root, {"action": "save", "settings": value}), {"ok": True})
+            saved = host.run(root, {"action": "save", "settings": value})
+            self.assertTrue(saved["ok"])
+            self.assertEqual(saved["settings"]["Provider"], "deepseek")
             with mock.patch.object(host.voice_media, "list_audio_devices", return_value=[]):
                 loaded = host.run(root, {"action": "load"})
             self.assertEqual(loaded["settings"]["RecordingHotkey"], "Ctrl+Alt")

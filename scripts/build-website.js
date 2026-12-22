@@ -6,6 +6,7 @@ const { render, releaseVersion } = require('./render-website-releases');
 const { describeError } = require('../src/infra/errors');
 const { validateSupport } = require('./website-support');
 const { COMMIT_ID } = require('./fetch-website-data');
+const { SNAPSHOT_FILE, validateSnapshot } = require('./website-supporters');
 const APP = 'https://github.com/whalegirl12/whale_girl';
 const APP_PATH = new URL(APP).pathname;
 const MARKET = 'https://github.com/Muzi0336/WG-plugins';
@@ -279,10 +280,29 @@ function teamCards(team, prefix, preview = false) {
   return `<div class="team-grid">${team.members.map(member => `<article class="person-card"><div class="person-heading">${memberAvatar(member, prefix)}<div><h${preview ? '3' : '2'}>${e(member.name || member.login)}</h${preview ? '3' : '2'}><p class="person-role">${e(member.role)}</p></div></div>${preview ? '' : `<blockquote>${e(member.message)}</blockquote>`}${link(`https://github.com/${member.login}`, member.name ? '@' + member.login : 'GitHub')}</article>`).join('')}</div>`;
 }
 
+// Android has an independent prerelease channel. Keep it out of desktop update feeds.
+function androidDownload() {
+  const repo = 'https://github.com/whalegirl12/whale_girl_android';
+  const version = '0.7.3';
+  const files = repo + '/releases/download/v' + version;
+  return ['<section id="android" class="info-panel android-download" aria-labelledby="android-heading">',
+    '<div><span class="tag">正在测试</span>',
+    '<h2 id="android-heading">鲸鲸 Android ' + version + '</h2>',
+    '<p><strong>目前仍在测试阶段，尚非正式版。</strong>请保持竖屏、亮屏解锁。建议先用备用机测试一个私聊。启用自动回复会真实发送消息，并可能产生模型费用。</p>',
+    '<p>已设置 TalkBack 快捷方式时，同时长按音量＋和音量－约 3 秒即可启停。不同机型的设置可能不同。</p>',
+    '<div class="android-help"><a class="text-link" href="' + repo + '/blob/v' + version + '/docs/TESTING.md">安装教程 ↗</a>',
+    '<a class="text-link" href="' + repo + '/blob/v' + version + '/docs/COMPATIBILITY.md">设备兼容 ↗</a>',
+    '<a class="text-link" href="' + repo + '/releases/tag/v' + version + '">版本说明和校验值 ↗</a></div></div>',
+    '<div class="android-files"><a class="button" href="' + files + '/WhaleGirl-' + version + '.apk">下载通用版 APK</a>',
+    '<a class="button secondary" href="' + files + '/WhaleGirl-' + version + '-arm64-v8a.apk">下载 ARM64 版 APK</a>',
+    '<p>两个包任选其一。机型不确定时选通用版。</p></div></section>'].join('');
+}
+
 function downloads(releases, latest) {
   const years = [...new Set(releases.map(item => date(item.published_at).slice(0, 4)))].sort().reverse();
-  return intro('DOWNLOAD / RELEASE ARCHIVE', '把鲸鲸带回你的日常。', '最新正式版、完整更新记录与历史安装文件，都在这里。')
+  return intro('DOWNLOAD / RELEASE ARCHIVE', '把鲸鲸带回你的日常。', '下载 Windows 正式版、安卓测试版，或查看历史版本。')
     + `<div class="download-overview"><section class="highlight-panel"><div><span class="tag"><span class="live-dot"></span>最新正式发行</span><h2>${e(releaseTitle(latest))}</h2><p>发布于 ${date(latest.published_at)} · Windows · ${latest.assets?.length || 0} 个发行文件</p><a class="button" href="./${releaseSlug(latest.tag_name)}/">查看下载与更新说明 <span aria-hidden="true">↗</span></a></div><span class="release-mark" aria-hidden="true">${e(releaseVersion(latest.tag_name))}</span></section><aside class="install-brief info-panel"><p class="eyebrow">FIRST HELLO</p><h2>三步，开始相处。</h2><ol><li>下载对应版本的安装文件</li><li>准备微信账号与模型 API Key</li><li>在桌面启动器中配置并启动</li></ol><a class="text-link" href="../guide/#install">阅读安装教程 <span aria-hidden="true">↗</span></a></aside></div>`
+    + androidDownload()
     + `<section class="page-section" aria-labelledby="history-heading"><div class="section-heading"><div><p class="eyebrow">RELEASE ARCHIVE</p><h2 id="history-heading">下载历史</h2></div>${link(`${APP}/releases`, 'GitHub 发行记录')}</div>`
     + searchFilters('搜索版本', '版本号或更新标题', selectFilter('发布年份', 'year', years.map(year => [year, year])) + selectFilter('发行类型', 'kind', [['stable', '正式版'], ['preview', '预览版']]))
     + `<div class="archive-list">${releases.map(item => `<article class="archive-row" data-filter-item data-search="${e(item.tag_name + ' ' + releaseTitle(item))}" data-year="${date(item.published_at).slice(0, 4)}" data-kind="${item.prerelease ? 'preview' : 'stable'}"><div class="archive-version"><span class="timeline-dot"></span><strong>${e(item.tag_name)}</strong><span>${item.prerelease ? '预览版' : item.tag_name === latest.tag_name ? '最新正式版' : '正式版'}</span></div><div class="archive-description"><h3><a href="./${releaseSlug(item.tag_name)}/">${e(releaseTitle(item))}</a></h3><span>${item.assets?.length || 0} 个发行文件</span></div><time datetime="${date(item.published_at)}">${date(item.published_at)}</time><a class="text-link" href="./${releaseSlug(item.tag_name)}/" aria-label="查看 ${e(item.tag_name)} 下载页面">版本详情 <span aria-hidden="true">↗</span></a></article>`).join('')}</div><p class="empty-state" id="filter-empty" hidden>没有找到符合条件的版本，试试其他关键词。</p></section>`;
@@ -488,6 +508,18 @@ function teamPage(team) {
     + `<section class="page-section" aria-labelledby="thanks-heading"><p class="eyebrow">WITH THANKS</p><h2 id="thanks-heading">致谢与贡献者</h2><div class="credits-grid">${team.contributors.map(member => `<article class="credit-card"><img class="person-avatar" src="../images/team/${e(member.login)}.png" alt="" width="64" height="64" loading="lazy"><h3>${e(member.login)}</h3><p>${e(member.contribution)}</p>${link(`https://github.com/${member.login}`, 'GitHub')}</article>`).join('')}<article class="credit-card"><h3>上善无形</h3><p>图标原创角色作者，本项目图标为二创作品。</p>${link(`${APP}/blob/main/docs/NOTICE.md`, '素材署名与使用说明')}</article><article class="credit-card"><h3>上游开源项目</h3><p>感谢 wechatauto-replica、wxauto 及项目使用的开源工具。</p>${link(`${APP}#acknowledgements`, '查看完整致谢')}</article></div><p class="thanks-line">${e(team.thanks)}</p></section>`;
 }
 
+function supporterList(snapshot) {
+  if (!snapshot) return '<p class="supporters-note">名单暂未同步，可前往爱发电查看公开榜单。</p>';
+  const { syncedAt, names } = snapshot;
+  const time = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
+  }).format(new Date(syncedAt));
+  const list = names.length
+    ? `<ol aria-label="爱发电支持者，按最近一次发电从早到晚排列">${names.map(name => `<li>${e(name)}</li>`).join('')}</ol>`
+    : '<p class="supporters-note">当前没有公开的支持者名单。</p>';
+  return list + `<p class="supporters-note">最近同步于 <time datetime="${e(syncedAt)}">${e(time)}</time>（北京时间）</p>`;
+}
+
 function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: suppliedTips, support: suppliedSupport }) {
   const site = path.join(root, 'website');
   const target = path.resolve(output);
@@ -503,6 +535,7 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   const windows = releases.find(item => item.tag_name === feeds.windows.tag);
   if (windows) data = { ...data, latest: windows };
   const plugins = validatePlugins(data.plugins, data.sourceCommit);
+  const supporters = data.supporters ? validateSnapshot(data.supporters) : null;
   const support = validateSupport(suppliedSupport || JSON.parse(fs.readFileSync(path.join(site, 'content/support.json'), 'utf8')), site);
   const rawTips = validateTips(suppliedTips || JSON.parse(fs.readFileSync(path.join(site, 'content/tips.json'), 'utf8')));
   const tips = { ...rawTips, entries: rawTips.entries.map(item => ({ ...item, channel: item.channel || support.defaultChannel })) };
@@ -523,6 +556,7 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   };
   fill('stars', Number.isSafeInteger(data.stars) && data.stars >= 0 ? `<span class="star-count">${data.stars}</span>` : '');
   fill('team', teamCards(team, './', true));
+  fill('supporters', supporterList(supporters));
   fill('plugins', plugins.length ? pluginCards(plugins.slice(0, 3), './plugins/') : '<p>社区创作正在生长，欢迎提交你的插件。</p>');
   fill('thanks', `<p class="thanks-line wrap">${e(team.thanks)}</p>`);
   fill('overview', `<div class="overview-grid"><a href="./downloads/"><span>最新正式版</span><strong>${e(data.latest.tag_name)}</strong><span>下载与完整更新 ↗</span></a><a href="./plugins/"><span>社区插件</span><strong>${plugins.length}<em> 个</em></strong><span>发现新的可能 ↗</span></a><a href="./team/"><span>一起创造</span><strong>${team.members.length}<em> 位成员</em></strong><span>认识开发团队 ↗</span></a><a href="./support/"><span>持续的创作</span><strong>与你一起</strong><span>支持团队 ↗</span></a></div>`);
@@ -539,7 +573,9 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
     fs.writeFileSync(path.join(target, 'updates', key + '.json'), JSON.stringify(feed));
   }
   fs.writeFileSync(path.join(target, 'index.html'), home);
-  write('downloads/', '下载中心与历史版本', '鲸鲸 Windows 下载与完整发行历史，每个版本都有独立下载页。', downloads(releases, data.latest), 'downloads/');
+  if (supporters) fs.writeFileSync(path.join(target, SNAPSHOT_FILE), JSON.stringify(supporters) + '\n');
+  else fs.rmSync(path.join(target, SNAPSHOT_FILE), { force: true });
+  write('downloads/', '下载中心与历史版本', '鲸鲸 Windows 正式版、安卓测试版与历史安装文件。', downloads(releases, data.latest), 'downloads/');
   for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, Object.values(feeds).some(feed => feed.tag === item.tag_name) ? item : data.latest), 'downloads/');
   write('guide/', '使用教程', '安装鲸鲸、配置模型、接入微信、测试第一条回复并设置手机远程控制。', guidePage(), 'guide/');
   write('plugins/', '插件市场', '浏览鲸鲸社区插件，了解来源、权限与兼容范围。', pluginsPage(plugins, data), 'plugins/');

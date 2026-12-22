@@ -73,6 +73,47 @@ class InboxTests(unittest.TestCase):
         self.box.release(first[0]['_inbox_ids'])
         self.assertEqual(len(self.box.pending()), 1)
 
+    def test_retry_survives_reopen_and_does_not_starve_new_messages(self):
+        with patch('inbox.time.time', return_value=1000) as now:
+            key = self.box.accept(message())
+            self.box.pending()
+            self.box.transition([key], 'sending')
+            self.box.transition([key], 'retry')
+            box = self.reopen()
+            box.accept(message(2))
+            self.assertEqual([m['local_id'] for m in box.pending(limit=1)], [2])
+            now.return_value += 1
+            retry = box.pending()
+            self.assertEqual([m['local_id'] for m in retry], [1])
+            self.assertEqual(retry[0]['_inbox_retries'], 1)
+            self.assertEqual(box.pending(), [])
+            box.transition([key], 'sending')
+            interrupted = self.reopen()
+            self.assertEqual(interrupted.snapshot()['uncertain'], 1)
+            self.assertEqual(interrupted.db.execute('SELECT COUNT(*) FROM inbox_retry').fetchone()[0], 0)
+
+    def test_repeated_connection_failure_eventually_expires(self):
+        with patch('inbox.time.time', return_value=1000) as now:
+            key = self.box.accept(message())
+            for _ in range(9):
+                self.assertEqual(len(self.box.pending()), 1)
+                self.box.transition([key], 'sending')
+                self.box.transition([key], 'retry')
+                now.return_value += 20
+            self.assertEqual(self.box.pending(), [])
+            self.assertEqual(self.box.snapshot(), {'expired': 1})
+            self.assertIsNone(self.box.db.execute('SELECT body FROM inbox').fetchone()[0])
+
+    def test_existing_inbox_keeps_its_pending_messages_after_upgrade(self):
+        key = self.box.accept(message())
+        with self.box.db:
+            self.box.db.execute('DROP TABLE IF EXISTS inbox_retry')
+        upgraded = self.reopen()
+        self.assertEqual(upgraded.pending()[0]['_inbox_ids'], [key])
+        upgraded.transition([key], 'sending')
+        upgraded.transition([key], 'retry')
+        self.assertEqual(upgraded.snapshot(), {'pending': 1})
+
     def test_write_failure_is_not_acknowledged(self):
         self.box.db.close()
         with self.assertRaises(InboxWriteError):

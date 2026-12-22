@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:whale_launcher/app/launcher_controller.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/platform/desktop_endpoint.dart';
+import 'package:whale_launcher/platform/host_control.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/platform/linux_host_platform.dart';
 import 'package:whale_launcher/platform/macos_host_platform.dart';
@@ -118,7 +119,18 @@ class _FakeProcess implements Process {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _StandardHost extends HostControl {
+  _StandardHost() : super(Directory.systemTemp.path);
+
+  @override
+  Future<Map<String, dynamic>> load() async => {'standardUser': true};
+}
+
 class _LifecyclePlatform extends LauncherPlatform {
+  final _host = _StandardHost();
+  @override
+  HostControl get hostControl => _host;
+
   _LifecyclePlatform({
     required this.createKernel,
     this.createBridge,

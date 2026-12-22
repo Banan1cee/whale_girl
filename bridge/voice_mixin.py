@@ -29,7 +29,7 @@ def _background_target(hwnd, keys, *, strict=False):
 
 class VoiceMixin:
 
-    def send_voice_reply(self, text, who, username, cancelled=None, outcome=None, diagnostic=None, turn=None):
+    def send_voice_reply(self, text, who, username, cancelled=None, outcome=None, diagnostic=None, turn=None, test_id=None):
         if not self.group_is_alive(username) or not self.account_send_allowed('自动语音'):
             if diagnostic is not None:
                 diagnostic('voice', 'resolve_target', 'failed', 'VOICE_ACCOUNT_OR_CHAT_NOT_READY')
@@ -82,7 +82,7 @@ class VoiceMixin:
             return target
         evidence = outcome if outcome is not None else {}
         handled = G.voice_reply.deliver(G.ROOT, text, hwnd, prepare_with_evidence, G.log, cancelled=cancelled,
-                                     outcome=evidence, send_lock=self.send_lock, turn=turn, **kwargs)
+                                     outcome=evidence, send_lock=self.send_lock, turn=turn, test_id=test_id, **kwargs)
         if not handled:
             return False
         confirmed = me == getattr(self, 'me', '') and voice_evidence.confirm(db, username, me, baseline, since)

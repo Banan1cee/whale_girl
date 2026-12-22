@@ -11,6 +11,11 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
+# 单独的语音进程没有窗口消息循环。先指定 COM 多线程模式，否则 UIA 加载的
+# comtypes 默认使用 STA，WinRT 的播放结束回调可能一直得不到分发。
+if __name__ == "__main__":
+    sys.coinit_flags = 0  # COINIT_MULTITHREADED
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import voice_media
 
@@ -29,6 +34,7 @@ class KEYBDINPUT(ctypes.Structure):
     ]
 
 
+# Win32 校验完整 INPUT 的大小，即使只发送键盘事件也必须包含联合体中最大的成员。
 class MOUSEINPUT(ctypes.Structure):
     _fields_ = [
         ("dx", wintypes.LONG), ("dy", wintypes.LONG),
@@ -38,7 +44,7 @@ class MOUSEINPUT(ctypes.Structure):
 
 
 class INPUT_UNION(ctypes.Union):
-    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT)]
+    _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
 
 
 class INPUT(ctypes.Structure):
@@ -64,7 +70,6 @@ def _key(vk: int, up: bool) -> None:
     event = INPUT(type=1, u=INPUT_UNION(ki=KEYBDINPUT(vk, 0, flags, 0, 0)))
     if user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)) != 1:
         raise RuntimeError("录音按键操作失败，请检查程序权限")
-
 
 
 def _shortcut_pressed(keys: list[int]) -> bool:
@@ -140,25 +145,38 @@ def run(root: str, path_text: str) -> int:
     path = Path(path_text)
     audio = Path(str(path) + ".wav")
     recording = False
+    releasing = False
     held: list[int] = []
     metrics: dict = {}
     started = time.monotonic()
+    stage = "任务准备"
+    cancel_path = Path(str(path) + ".cancel")
+
+    def cancelled():
+        return cancel_path.exists() or voice_media.load_settings(root).get("Enabled") is not True
+
     try:
         with open(str(path) + ".claimed", "x", encoding="utf-8"):
             pass
         if time.time() - path.stat().st_mtime > 180:
             raise RuntimeError("任务已过期")
         job = json.loads(path.read_text(encoding="utf-8-sig"))
+        if cancel_path.exists():
+            raise RuntimeError("语音任务已取消")
         settings = voice_media.load_settings(root)
         if settings.get("Enabled") is not True:
             raise RuntimeError("自动语音未启用")
-        if not settings.get("Device"):
-            raise RuntimeError("尚未选择虚拟声卡")
+        stage = "虚拟声卡"
+        settings["Device"] = voice_media.require_device(settings.get("Device", ""))
+        stage = "录音快捷键"
         keys, _labels = voice_media.parse_shortcut(settings["RecordingHotkey"])
+        stage = "语音合成"
         if str(job.get("Mode") or "tts").lower() == "cover":
             _verify_cover(audio, str(job.get("Sha256") or ""), int(job.get("Size") or 0))
         else:
             key = voice_media.load_key(voice_media.key_file(root, settings["Provider"]))
+            timeout = min(90, max(5, float(settings.get("SynthTimeoutSec") or 85)),
+                          max(5, float(job.get("SynthTimeoutSec") or 90)))
             instructions = job.get("Instructions")
             if not isinstance(instructions, str) or len(instructions) > 8000:
                 instructions = settings.get("Instructions", "")
@@ -168,73 +186,62 @@ def run(root: str, path_text: str) -> int:
                 str(job.get("Text") or ""),
                 str(audio),
                 instructions,
-                min(90, max(5, float(settings.get("SynthTimeoutSec") or 85))),
+                timeout,
             )
         voice_media.validate_wave(audio)
+        stage = "微信会话校验"
         Path(str(path) + ".ready").write_text("ready", encoding="utf-8")
         deadline = time.monotonic() + 25
         while not Path(str(path) + ".go").exists():
-            if Path(str(path) + ".cancel").exists() or voice_media.load_settings(root).get("Enabled") is not True:
+            if cancelled():
                 raise RuntimeError("语音发送已取消或实验开关已关闭")
             if time.monotonic() > deadline:
                 raise RuntimeError("桥接没有确认目标会话")
             time.sleep(0.1)
         target = json.loads(Path(str(path) + ".go").read_text(encoding="utf-8-sig"))
-        if voice_media.load_settings(root).get("Enabled") is not True:
-            raise RuntimeError("自动语音已关闭")
+        # .go 和 .cancel 可能同时到达，切换窗口前再检查一次。
+        if cancelled():
+            raise RuntimeError("语音发送已取消或实验开关已关闭")
         hwnd = int(job.get("Hwnd") or 0)
-        if target.get('Background') is True:
-            import bg_media
-
-            def cancelled():
-                return (Path(str(path) + ".cancel").exists()
-                        or voice_media.load_settings(root).get("Enabled") is not True)
-
-            def play(check):
-                voice_media.play_audio(str(audio), settings["Device"], check, cancelled)
-
-            with bg_media.session(hwnd, target['Unhide']) as sender:
-                info = bg_media.bg.read_ui(hwnd)
-                if (sender.original_fg != target['Foreground'] or info['ctrl'].ProcessId != target['Pid']
-                        or not target['Chat'] or bg_media.exact_chat(info) != target['Chat']
-                        or not bg_media.bg._is_blank(info['value']) or cancelled()):
-                    raise RuntimeError('后台语音目标或窗口已变更')
-                start = bg_media.button(info, '发语音')
-                bg_media.check_window(sender)
-                recording = True
-                bg_media.record(sender, target['Chat'], start, play, cancelled)
-                time.sleep(.4)
-            _write_result(Path(str(path) + ".result"), {
-                "Status": "sent_unconfirmed",
-                **{k: metrics.get(k) for k in ("RequestMs", "HeadersMs", "HttpStatus")},
-            })
-            return 0
         user32.ShowWindow(hwnd, 9)
         user32.SetForegroundWindow(hwnd)
         time.sleep(0.2)
+        stage = "微信录音按钮与快捷键"
         chat = _capture(hwnd, settings["RecordingHotkey"])
         if chat != str(target.get("Chat") or ""):
             raise RuntimeError("目标窗口或会话校验失败")
         deadline = time.monotonic() + 5
         while _shortcut_pressed(keys):
+            if cancelled():
+                raise RuntimeError("语音发送已取消")
             if time.monotonic() > deadline:
                 raise RuntimeError("请松开录音快捷键")
             time.sleep(0.03)
         _check_target(hwnd, chat)
-        recording = True
+        if cancelled():
+            raise RuntimeError("语音发送已取消")
         for key in keys:
             _key(key, False)
             held.append(key)
+        recording = True
         time.sleep(0.5)
+        stage = "声卡播放"
         voice_media.play_audio(
             str(audio),
             settings["Device"],
             lambda: _check_target(hwnd, chat),
-            lambda: Path(str(path) + ".cancel").exists()
-            or voice_media.load_settings(root).get("Enabled") is not True,
+            cancelled,
         )
         time.sleep(0.35)
         _check_target(hwnd, chat)
+        if cancelled():
+            raise RuntimeError("录音已取消")
+        # 微信松键才会提交。松键失败时维持结果未知，只清理还按着的键。
+        stage = "松开录音快捷键"
+        releasing = True
+        while held:
+            _key(held[-1], True)
+            held.pop()
         _write_result(
             Path(str(path) + ".result"),
             {
@@ -246,20 +253,21 @@ def run(root: str, path_text: str) -> int:
         )
         return 0
     except Exception as exc:
+        timed_out = isinstance(exc, TimeoutError) or "timed out" in str(exc).lower()
         kind = (
             "timeout"
-            if isinstance(exc, TimeoutError)
+            if timed_out
             else "http"
             if "HTTP" in str(exc)
             else "network"
-            if "Connection" in str(exc) or "timed out" in str(exc)
+            if "Connection" in str(exc)
             else "local"
         )
         _write_result(
             Path(str(path) + ".result"),
             {
                 "Status": "uncertain" if recording else "failed",
-                "Error": str(exc),
+                "Error": f"{stage}超时，请稍后再试" if timed_out else f"{stage}：{exc}",
                 "ErrorKind": kind,
                 "RequestMs": metrics.get("RequestMs"),
                 "HeadersMs": metrics.get("HeadersMs"),
@@ -269,16 +277,15 @@ def run(root: str, path_text: str) -> int:
         return 3 if recording else 2
     finally:
         if held:
-            if not Path(str(path) + ".result").exists():
-                user32.SendMessageTimeoutW(
-                    wintypes.HWND(int(json.loads(path.read_text(encoding="utf-8-sig")).get("Hwnd") or 0)),
-                    0x0100,
-                    wintypes.WPARAM(0x1B),
-                    wintypes.LPARAM(0),
-                    2,
-                    300,
-                    None,
-                )
+            # 失败也有 .result，不能据此认定录音完成。只对刚才验证过的窗口取消。
+            if recording and not releasing and hwnd:
+                try:
+                    user32.SendMessageTimeoutW(
+                        wintypes.HWND(hwnd), 0x0100, wintypes.WPARAM(0x1B),
+                        wintypes.LPARAM(0), 2, 300, None,
+                    )
+                except OSError:
+                    pass
             for key in reversed(held):
                 try:
                     _key(key, True)
@@ -291,9 +298,13 @@ def run(root: str, path_text: str) -> int:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        return 2
-    return run(str(Path(sys.argv[1]).resolve()), sys.argv[2])
+    # 桥接、试发和翻唱沿用 4.3 的调用约定，只传任务文件。
+    # 从程序位置确定安装目录，不能从任务路径反推，也不依赖启动时的工作目录。
+    if len(sys.argv) == 2:
+        return run(str(Path(__file__).resolve().parent.parent), sys.argv[1])
+    if len(sys.argv) == 3:
+        return run(str(Path(sys.argv[1]).resolve()), sys.argv[2])
+    return 2
 
 
 if __name__ == "__main__":

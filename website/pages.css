@@ -180,7 +180,7 @@ code{overflow-wrap:anywhere}
 .support-story>.eyebrow{position:relative;z-index:1;font-size:9px;margin-bottom:20px}.support-story h2{position:relative;z-index:1;font-size:35px;line-height:1.4;margin-bottom:17px}.support-story>p:not(.eyebrow){position:relative;z-index:1;max-width:68%;font-size:14px;line-height:1.95;color:var(--muted);margin-bottom:34px}
 .support-whale{position:absolute;right:-20px;bottom:10px;width:280px;height:240px;z-index:0;pointer-events:none}.support-whale img{position:absolute;inset:15px 0 0;width:100%;height:auto;animation:support-swim 7s ease-in-out infinite;filter:drop-shadow(0 12px 20px var(--glow))}
 .support-orbit{position:absolute;inset:15px 30px;border:1px solid var(--line);border-radius:50%;transform:rotate(-25deg) scaleY(.6);animation:orbit-tide 9s ease-in-out infinite}
-.support-whale i{position:absolute;width:5px;height:5px;border-radius:50%;background:var(--accent);right:40px;top:12px;animation:node-pulse 4s ease-in-out infinite}.support-whale i:last-child{right:10px;top:70px;animation-delay:-2s}
+.support-whale i{position:absolute;width:5px;height:5px;border-radius:50%;background:var(--accent);right:40px;top:12px;animation:none}.support-whale i:last-child{right:10px;top:70px;animation:none}
 .support-story-bottom{position:relative;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:15px;padding-top:20px;border-top:1px solid var(--line)}.support-story-bottom .text-link{font-size:13px}
 .support-methods{min-width:0;padding-top:4px}.support-methods .section-heading h2{font-size:25px}.support-methods .section-heading{gap:15px;align-items:end}.support-methods .eyebrow{font-size:9px}
 .support-channels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:18px}.support-channel{position:relative;overflow:hidden;isolation:isolate;display:flex;flex-direction:column;align-items:flex-start;min-width:0;padding:25px;border:1px solid var(--line);background:var(--surface);border-radius:18px}
@@ -242,3 +242,20 @@ html:not(.site-enhanced) .motion-control{display:none}
 .author-skill .copy-status:empty{display:none}
 .author-skill .inline-links{gap:12px 24px;margin-top:12px}
 @media(max-width:760px){.author-skill{grid-template-columns:minmax(0,1fr);gap:20px;padding-block:16px}.author-skill .button{width:100%;white-space:normal;text-align:center}}
+
+.android-download {
+  scroll-margin-top: 104px; margin-top: 22px; display: grid; gap: 28px;
+  grid-template-columns: minmax(0, 1fr) minmax(232px, .38fr); align-items: center;
+}
+.android-download h2 { margin: 10px 0; font-size: 25px; }
+.android-download p { margin: 6px 0; font-size: 14px; }
+.android-download strong { color: var(--text); }
+.android-files { display: grid; gap: 10px; text-align: center; }
+.android-files .button { min-height: 46px; font-size: 15px; padding: 12px 16px; }
+.android-files .secondary { color: inherit; background: transparent; border: 1px solid var(--line); box-shadow: none; }
+.android-files p { font-size: 13px; margin: 0; }
+.android-help { display: flex; gap: 10px 22px; flex-wrap: wrap; margin-top: 14px; }
+@media(max-width: 760px) {
+  .android-download { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 20px; }
+  .android-download h2 { font-size: 22px; }
+}
