@@ -64,6 +64,76 @@ class BridgeUserFlows(unittest.TestCase):
     def message(self, **changes):
         return dict(username='peer', sender_username='friend', type='文本', content='问题', create_time=200., local_id=1, **changes)
 
+    def webhook_batch(self, failure):
+        import guards
+        from inbox import Inbox
+        from msg_pipeline import split_runs, mergeable
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        box = Inbox(tmp, 'fixture')
+        self.addCleanup(box.db.close)
+        self.enterContext(patch.dict(guards._recent_dup, {}, clear=True))
+        env, _, sent, _, _ = self.env()
+        env.update(inbox=box, duplicate_guard=guards.duplicate_guard,
+                   split_runs=split_runs, mergeable=mergeable,
+                   batches=types.SimpleNamespace(take=lambda _: box.pending()))
+        env['on_message_inner'] = function('on_message_inner', env)
+        env['merge_text_batch'] = function('merge_text_batch', env)
+        post = env['LOCAL_HTTP'].post = Mock(side_effect=[
+            failure, Response({'ok': True, 'action': 'reply', 'reply': '回答', 'bubbles': ['回答']})])
+        flush = function('flush_chat', env)
+        for n in (1, 2):
+            box.accept(dict(self.message(), local_id=n, content='问题%d' % n))
+        flush('peer', None)
+        return box, post, sent, lambda: flush('peer', None)
+
+    def test_refused_batch_recovers_once_in_duplicate_window(self):
+        import requests
+        from urllib3.exceptions import MaxRetryError, NewConnectionError
+        refused = requests.ConnectionError(MaxRetryError(None, '/webhook', NewConnectionError(None, 'refused')))
+        with patch('inbox.time.time', return_value=1000) as now:
+            box, post, sent, flush = self.webhook_batch(refused)
+            self.assertEqual(box.snapshot(), {'pending': 2})
+            self.assertEqual(box.db.execute('SELECT COUNT(body) FROM inbox').fetchone()[0], 2)
+            flush()
+            self.assertEqual(post.call_count, 1)
+            now.return_value += 2
+            flush()
+            flush()
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual([c.kwargs['json']['msg_id'] for c in post.call_args_list], ['peer::1|2'] * 2)
+            self.assertEqual(sent, ['回答'])
+            self.assertEqual(box.snapshot(), {'done': 2})
+            self.assertEqual(box.db.execute('SELECT COUNT(body) FROM inbox').fetchone()[0], 0)
+            # A distinct, ordinary duplicate in the same 45s window is still suppressed.
+            box.accept(dict(self.message(), local_id=3, content='问题1\n问题2'))
+            flush()
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(sent, ['回答'])
+
+    def test_only_proven_connect_errors_requeue(self):
+        import requests
+        for error in [ConnectionRefusedError(), requests.ConnectTimeout()]:
+            with self.subTest(error=type(error).__name__):
+                box, post, sent, _ = self.webhook_batch(error)
+                self.assertEqual(box.snapshot(), {'pending': 2})
+                self.assertFalse(post.call_args.kwargs['allow_redirects'])
+                self.assertEqual(sent, [])
+
+    def test_ambiguous_webhook_failure_is_never_replayed(self):
+        import requests
+        from http.client import RemoteDisconnected
+        from desktop_pipe import DesktopPipeDisconnectedError, DesktopPipeIdentityError
+        for error in [RemoteDisconnected(), ConnectionResetError(), requests.ReadTimeout(),
+                      requests.ConnectionError('refused'), DesktopPipeDisconnectedError('read'),
+                      DesktopPipeIdentityError('wrong server'), Response({}, 500)]:
+            with self.subTest(error=type(error).__name__):
+                box, post, sent, flush = self.webhook_batch(error)
+                self.assertEqual(box.snapshot(), {'uncertain': 2})
+                flush()
+                self.assertEqual(post.call_count, 1)
+                self.assertEqual(sent, [])
+                self.assertEqual(box.db.execute('SELECT COUNT(body) FROM inbox').fetchone()[0], 0)
+
     def test_reply_sends_plain_text_without_querying_latest_message(self):
         env, _, _, _, _ = self.env()
         env['db'].get_messages = Mock(side_effect=AssertionError('回复无需读取最后一条消息'))
