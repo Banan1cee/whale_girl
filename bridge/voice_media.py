@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import io
 import math
 import os
 import re
@@ -107,6 +108,8 @@ def provider_rows(root: str) -> list[dict[str, Any]]:
                 "KeyUrl": item["key_url"],
                 "defaults": {"Model": item["model"], "Voice": item["voice"], "Instructions": ""},
                 "hasKey": bool(load_key(key_file(root, provider_id))),
+                "models": provider_choices(provider_id, [], item["model"], False),
+                "voices": provider_choices(provider_id, [], item["voice"], True, item["model"]),
             }
         )
     return rows
@@ -140,6 +143,28 @@ def save_key(path: str | os.PathLike[str], value: str) -> None:
     temporary = file.with_name(file.name + ".tmp")
     temporary.write_bytes(protected)
     os.replace(temporary, file)
+
+
+def resolve_device(saved: str, devices: list[dict[str, str]]) -> str:
+    """Resolve only exact endpoints or a unique legacy WPF device fragment."""
+    saved = str(saved or "").strip().casefold()
+    if saved:
+        matches = [row for row in devices if str(row.get("id", "")).casefold() == saved]
+        if not matches and re.fullmatch(r"\{0\.0\.0\.[0-9a-f]{8}\}\.\{[0-9a-f-]{36}\}", saved):
+            matches = [row for row in devices
+                       if str(row.get("id", "")).casefold().split("#")[-2:-1] == [saved]]
+    else:
+        matches = [row for row in devices if re.fullmatch(
+            r"CABLE Input(?:\s*\(VB-Audio Virtual Cable\))?",
+            str(row.get("name", "")).strip(), re.I)]
+    return str(matches[0]["id"]) if len(matches) == 1 else ""
+
+
+def require_device(saved: str) -> str:
+    resolved = resolve_device(saved, list_audio_devices())
+    if not resolved:
+        raise ValueError("所选声卡不可用，请刷新声卡并选择 CABLE Input")
+    return resolved
 
 
 def normalize_settings(raw: Any) -> dict[str, Any]:
@@ -234,20 +259,33 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
     if value["Enabled"]:
         if not value["Model"] or not value["Voice"] or not value["Device"]:
             raise ValueError("请选择模型、音色和虚拟声卡")
-        if not any(row["id"] == value["Device"] for row in list_audio_devices()):
+        value["Device"] = resolve_device(value["Device"], list_audio_devices())
+        if not value["Device"]:
             raise ValueError("所选声卡不可用")
         if not str(new_key or "").strip() and not load_key(key_file(root, value["Provider"])):
             raise ValueError("请先配置当前厂商的 Key")
     save_key(key_file(root, value["Provider"]), new_key)
-    previous = value["Profiles"].get(value["Provider"])
+    existing = load_settings(root)
+    profiles = dict(existing.get("Profiles", {}))
+    profiles.update(value["Profiles"])
+    previous = profiles.get(value["Provider"])
+    previous = previous if isinstance(previous, dict) else {}
+    raw_model_voices = previous.get("ModelVoices", {})
+    model_voices = dict(raw_model_voices) if isinstance(raw_model_voices, dict) else {}
+    if previous.get("Model") and previous.get("Voice"):
+        model_voices[str(previous["Model"])] = str(previous["Voice"])
+    if value["Model"] and value["Voice"] and value["Provider"] != "volcengine":
+        model_voices[value["Model"]] = value["Voice"]
+    value["Profiles"] = profiles
     value["Profiles"][value["Provider"]] = {
+        **previous,
         "Model": value["Model"],
         "Voice": value["Voice"],
         "Instructions": value["Instructions"],
         "StandardVoice": value["StandardVoice"],
         "CloneVoice": value["CloneVoice"],
         "Speed": value["Speed"],
-        "ModelVoices": previous.get("ModelVoices", {}) if isinstance(previous, dict) else {},
+        "ModelVoices": model_voices,
     }
     path = Path(root) / "data" / "voice-send.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -420,6 +458,27 @@ def finalize_wave(data: bytes) -> bytes:
                 raise ValueError("WAV 采样格式异常或不支持")
         at = end + (length % 2)
     raise ValueError("WAV 没有音频数据")
+
+
+def pad_short_speech(audio: bytes) -> bytes:
+    try:
+        with wave.open(io.BytesIO(audio), "rb") as source:
+            frames, rate = source.getnframes(), source.getframerate()
+            if frames >= rate:
+                return audio
+            channels, width = source.getnchannels(), source.getsampwidth()
+            pcm = source.readframes(frames)
+        if frames <= 0 or not 8000 <= rate <= 192000 or not 1 <= channels <= 8 or not 1 <= width <= 4:
+            raise ValueError("语音采样格式异常")
+        if len(pcm) != frames * channels * width:
+            raise ValueError("合成音频下载不完整")
+        output = io.BytesIO()
+        with wave.open(output, "wb") as target:
+            target.setparams((channels, width, rate, 0, "NONE", ""))
+            target.writeframes(pcm + bytes((rate - frames) * channels * width))
+        return output.getvalue()
+    except (wave.Error, EOFError) as exc:
+        raise ValueError("合成音频格式异常") from exc
 
 
 def validate_wave(path: str | os.PathLike[str]) -> float:
@@ -657,8 +716,17 @@ def provider_choices(
                 {"Id": "speech-2.8-hd", "Name": "Speech 2.8 HD"},
                 {"Id": "speech-2.6-turbo", "Name": "Speech 2.6 Turbo"},
                 {"Id": "speech-2.6-hd", "Name": "Speech 2.6 HD"},
+                {"Id": "speech-02-turbo", "Name": "Speech 02 Turbo"},
+                {"Id": "speech-02-hd", "Name": "Speech 02 HD"},
+                {"Id": "speech-01-turbo", "Name": "Speech 01 Turbo"},
+                {"Id": "speech-01-hd", "Name": "Speech 01 HD"},
             ]
         )
+        if voices:
+            try:
+                presets.extend(json.loads(Path(__file__).with_name("minimax-voices.json").read_text(encoding="utf-8-sig")))
+            except (OSError, ValueError):
+                pass
     elif provider_id == "deepseek":
         selected = selected or (DEEPSEEK_DEFAULT_VOICE if voices else DEEPSEEK_MODEL)
         presets = (
@@ -695,6 +763,10 @@ def provider_choices(
                 {"Id": model + ":anna", "Name": "沉稳女声 Anna"},
                 {"Id": model + ":bella", "Name": "激情女声 Bella"},
                 {"Id": model + ":diana", "Name": "欢快女声 Diana"},
+                {"Id": model + ":alex", "Name": "沉稳男声 Alex"},
+                {"Id": model + ":benjamin", "Name": "低沉男声 Benjamin"},
+                {"Id": model + ":charles", "Name": "磁性男声 Charles"},
+                {"Id": model + ":david", "Name": "欢快男声 David"},
             ]
             if voices
             else [
@@ -817,57 +889,73 @@ def _media_player_play(
 ) -> None:
     from winrt.windows.devices.enumeration import DeviceInformation
     from winrt.windows.foundation import Uri
-    from winrt.windows.media.playback import MediaPlayer, MediaPlayerState
+    from winrt.windows.media.playback import MediaPlayer
+    try:
+        from winrt.windows.media.playback import MediaPlaybackState
+    except ImportError:
+        # Older WinRT bindings exposed the state enum under this name.
+        from winrt.windows.media.playback import MediaPlayerState as MediaPlaybackState
 
     async def play() -> None:
-        device = await DeviceInformation.create_from_id_async(device_id)
+        device = await asyncio.wait_for(
+            DeviceInformation.create_from_id_async(device_id), timeout=3
+        )
+        if device is None:
+            raise ValueError("播放设备已断开")
         player = MediaPlayer()
-        player.audio_device = device
-        player.real_time_playback = True
-        player.set_uri_source(Uri(Path(file).resolve().as_uri()))
         ended = asyncio.Event()
-        failed = {"message": ""}
+        failed = {"value": False}
         loop = asyncio.get_running_loop()
-        expected_seconds = validate_wave(file)
+        seconds = validate_wave(file)
 
         def on_ended(_sender: Any, _args: Any) -> None:
             loop.call_soon_threadsafe(ended.set)
 
-        def on_failed(_sender: Any, args: Any) -> None:
-            message = str(args.error_message)
-            def publish_failure() -> None:
-                failed["message"] = message
-                ended.set()
-            loop.call_soon_threadsafe(publish_failure)
+        def on_failed(_sender: Any, _args: Any) -> None:
+            failed["value"] = True
+            loop.call_soon_threadsafe(ended.set)
 
-        player.add_media_ended(on_ended)
-        player.add_media_failed(on_failed)
-        player.play()
-        deadline = time.monotonic() + expected_seconds + 8
-        saw_playback = False
         try:
-            while not ended.is_set() and player.current_state != MediaPlayerState.CLOSED:
-                if failed["message"]:
-                    raise RuntimeError("播放失败：" + failed["message"])
+            player.audio_device = device
+            player.real_time_playback = True
+            player.add_media_ended(on_ended)
+            player.add_media_failed(on_failed)
+            # WinRT Uri 需要原生绝对路径，避免对中文和百分号再次解码。
+            player.set_uri_source(Uri(str(Path(file).resolve())))
+            if cancelled():
+                raise RuntimeError("语音发送已取消")
+            check()
+            started = time.monotonic()
+            player.play()
+            if failed["value"]:
+                raise RuntimeError("虚拟声卡播放失败，请检查输出设备与音频格式")
+            while not ended.is_set():
                 if cancelled():
                     raise RuntimeError("语音发送已取消")
-                if time.monotonic() > deadline:
+                elapsed = time.monotonic() - started
+                session = getattr(player, "playback_session", None)
+                if elapsed >= seconds and session is not None:
+                    state = getattr(session, "playback_state", None)
+                    duration_value = getattr(session, "natural_duration", None)
+                    position_value = getattr(session, "position", None)
+                    if duration_value is not None and position_value is not None:
+                        duration = duration_value.total_seconds()
+                        position = position_value.total_seconds()
+                        paused = getattr(MediaPlaybackState, "PAUSED", None)
+                        if (state == paused and abs(duration - seconds) <= 0.02
+                                and abs(position - duration) <= 0.01):
+                            break
+                if elapsed > seconds + 3:
                     raise RuntimeError("音频设备播放超时")
                 check()
-                session = player.playback_session
-                position = session.position.total_seconds()
-                if position > 0:
-                    saw_playback = True
-                # Some WinRT worker processes never deliver MediaEnded. WAV duration
-                # plus playback position is an independent completion signal.
-                if saw_playback and position >= expected_seconds - 0.08:
-                    break
                 await asyncio.sleep(0.08)
-            if failed["message"]:
-                raise RuntimeError("播放失败：" + failed["message"])
+            if failed["value"]:
+                raise RuntimeError("虚拟声卡播放失败，请检查输出设备与音频格式")
         finally:
-            player.pause()
-            player.close()
+            try:
+                player.pause()
+            finally:
+                player.close()
 
     asyncio.run(play())
 
@@ -879,6 +967,4 @@ def play_audio(
     cancelled: Callable[[], bool] = lambda: False,
 ) -> None:
     validate_wave(file)
-    if not any(row["id"] == device_id for row in list_audio_devices()):
-        raise ValueError("所选声卡不可用")
-    _media_player_play(file, device_id, check, cancelled)
+    _media_player_play(file, require_device(device_id), check, cancelled)

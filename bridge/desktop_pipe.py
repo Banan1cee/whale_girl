@@ -398,7 +398,16 @@ class DesktopPipeClient:
                 connect_timeout if connect_timeout is not None else DEFAULT_TIMEOUT
             )
 
-        connection = self._open(connect_deadline)
+        try:
+            connection = self._open(connect_deadline)
+        except (DesktopPipeTimeoutError, DesktopPipeConnectionError) as exc:
+            # Only this boundary can prove that no request bytes were written.
+            # Identity errors and access denials must not trigger a retry.
+            if (isinstance(exc, DesktopPipeTimeoutError)
+                    or (type(exc) is DesktopPipeConnectionError
+                        and exc.winerror in (2, 3, 121, 231, 233))):
+                exc.before_write = True
+            raise
         try:
             connection.write_all(payload, connect_deadline)
             if unified is not None:

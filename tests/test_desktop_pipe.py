@@ -572,6 +572,23 @@ class DesktopPipeClientTests(unittest.TestCase):
         self.assertLess(conn.write_deadline - time.monotonic(), 11.0)
         self.assertTrue(any(deadline is None for deadline in conn.read_deadlines))
 
+    def test_retry_only_when_pipe_was_not_opened(self):
+        from inbox import definitely_not_submitted
+        for exc, retry in (
+            (dp.DesktopPipeConnectionError('not ready', winerror=2), True),
+            (dp.DesktopPipeTimeoutError('busy'), True),
+            (dp.DesktopPipeIdentityError('mismatch'), False),
+            (dp.DesktopPipeConnectionError('denied', winerror=5), False),
+        ):
+            def unavailable(*args):
+                raise exc
+            client = dp.DesktopPipeClient(endpoint(), connection_factory=unavailable)
+            with self.assertRaises(dp.DesktopPipeError) as caught:
+                client.post('http://localhost/webhook/wechat', json={})
+            self.assertEqual(definitely_not_submitted(caught.exception), retry)
+        self.assertFalse(definitely_not_submitted(dp.DesktopPipeTimeoutError('write timeout')))
+        self.assertFalse(definitely_not_submitted(dp.DesktopPipeConnectionError('read', winerror=2)))
+
     def test_timeout_and_disconnect_never_reopen_or_replay(self):
         cases = (
             (FakeConnection(raise_on_read=dp.DesktopPipeTimeoutError("synthetic timeout")),

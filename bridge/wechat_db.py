@@ -9,6 +9,8 @@ import json
 import os
 import re
 
+import proc_files
+
 DB_ROOT_NAMES = ("xwechat_files", "WeChat Files", "xwechat_files_data")
 
 
@@ -176,25 +178,22 @@ def resolve_db_dir(config_path=None, drives="CDEFGHIJK", default_config_path="",
     # 2) 正在运行的微信进程打开着数据库文件 —— 直接反射出来，最准
     try:
         import psutil
-        for proc in psutil.process_iter(["name"]):
-            name = str(proc.info.get("name") or "").lower()
-            if not any(k in name for k in ("weixin", "wechat")):
-                continue
-            try:
-                open_files = proc.open_files()
-            except Exception:
-                continue
-            for item in open_files:
+        budget = proc_files.ProbeBudget()
+        pids = [p.pid for p in psutil.process_iter(["name"])
+                if any(k in str(p.info.get("name") or "").lower() for k in ("weixin", "wechat"))]
+        budget.plan(pids)
+        for pid in pids:
+            for path in (budget.query(pid) or ()):
                 # 取**最右**那次命中：路径 E:\\WeChat Files\\xwechat_files\\<账号>\\db_storage
                 # 里两个名字都匹配，取最左会把根截断在 WeChat Files（高一层），
                 # 于是 looks 通过、账号却一个都列不出来。
                 hits = list(re.finditer(r"([\\/])(" + "|".join(DB_ROOT_NAMES) + r")([\\/]|$)",
-                                        item.path or "", re.I))
+                                        path or "", re.I))
                 if not hits:
                     continue
                 m = hits[-1]
                 # 取「名字之前的那一段」作为盘符/目录，再拼回 xwechat_files
-                root = (item.path or "")[: m.start() + 1] + m.group(2)
+                root = (path or "")[: m.start() + 1] + m.group(2)
                 if looks_like_db_root(root):
                     return normalize_db_root(root)
     except Exception:

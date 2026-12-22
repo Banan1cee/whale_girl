@@ -23,6 +23,8 @@ class HostControl {
       final raw = jsonDecode(await File(path).readAsString());
       if (raw is Map<String, dynamic>) config.addAll(raw);
     }
+    // Privilege is a native process property, never a saved preference.
+    config.remove('standardUser');
     if (!supported) return {...config, 'unavailable': '当前平台尚未实现主机电源和远程控制适配'};
     final native =
         await channel.invokeMapMethod<String, dynamic>('state') ?? {};

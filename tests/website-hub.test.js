@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { buildSite, validateTips } = require('../scripts/build-website');
 const { collectPages } = require('../scripts/fetch-website-data');
+const { syncSupporters } = require('../scripts/website-supporters');
 
 const root = path.join(__dirname, '..');
 const release = (tag, extra = {}) => ({
@@ -17,6 +18,44 @@ const release = (tag, extra = {}) => ({
 });
 
 async function main() {
+  const profile = { ec: 200, data: { user: {
+    url_slug: 'Banan1ce', user_id: 'a'.repeat(32),
+    creator: { show_sponsor_list: 1, privacy_public_sponsor: 1 },
+  } } };
+  const previous = { syncedAt: '2026-11-12T20:00:00.000Z', names: ['上次公开昵称'] };
+  const requested = [];
+  const recent = { user_id: 'recent', name: '<公开昵称>', email: '不公开的字段' };
+  const older = { user_id: 'older', name: '公开榜单的匿名显示名', avatar: '不公开的头像字段' };
+  const synced = await syncSupporters(async url => {
+    requested.push(url);
+    if (url.pathname.endsWith('get-profile-by-slug')) return profile;
+    const page = url.searchParams.get('page');
+    return { ec: 200, data: { has_more: page === '1' ? 1 : 0, list: page === '1' ? [recent] : [older] } };
+  });
+  assert.equal(synced.source, 'live');
+  assert.deepEqual(synced.snapshot.names, [older.name, recent.name], '从早到晚展示两页公开昵称');
+  assert.deepEqual(requested.slice(1).map(url => [url.hostname, url.pathname, url.searchParams.get('page')]), [
+    ['ifdian.net', '/api/creator/get-sponsors', '1'], ['ifdian.net', '/api/creator/get-sponsors', '2'],
+  ]);
+
+  const fallback = await syncSupporters(async url => {
+    if (url.pathname.endsWith('get-profile-by-slug')) return profile;
+    if (url.hostname === 'wgirl.zyyc.cc') return { ...previous, email: '不应带入公开快照' };
+    // 页间数据变化导致重复时丢弃本轮，不发布可能漏人的名单。
+    return { ec: 200, data: { has_more: 1, list: [recent] } };
+  });
+  assert.deepEqual(fallback, { source: 'previous', snapshot: previous });
+  const disabled = await syncSupporters(async url => {
+    assert.match(url.pathname, /get-profile-by-slug$/);
+    return { ec: 200, data: { user: { ...profile.data.user,
+      creator: { show_sponsor_list: 1, privacy_public_sponsor: 0 },
+    } } };
+  });
+  assert.equal(disabled.source, 'live');
+  assert.deepEqual(disabled.snapshot.names, [], '榜单转为不公开时不恢复旧名单');
+  assert.deepEqual(await syncSupporters(async () => { throw new Error('模拟服务不可用'); }),
+    { source: 'unavailable', snapshot: null });
+
   const pages = [];
   const collected = await collectPages(async page => {
     pages.push(page);
@@ -41,10 +80,28 @@ async function main() {
     buildSite({ root, output, data });
     const read = file => fs.readFileSync(path.join(output, file), 'utf8');
     const home = read('index.html');
+    assert.match(home, /名单暂未同步/);
+    assert.equal(fs.existsSync(path.join(output, 'supporters.json')), false);
+    buildSite({ root, output, data: { ...data, supporters: { ...synced.snapshot, syncedAt: previous.syncedAt } } });
+    const updatedHome = read('index.html');
+    assert.match(updatedHome, /<ol [^>]*从早到晚[^>]*><li>公开榜单的匿名显示名<\/li><li>&lt;公开昵称&gt;<\/li><\/ol>/);
+    assert.match(updatedHome, /<li>&lt;公开昵称&gt;<\/li>/);
+    assert.match(updatedHome, /datetime="2026-11-12T20:00:00\.000Z">[^<]*04:00<\/time>（北京时间）/);
+    assert.deepEqual(JSON.parse(read('supporters.json')), { syncedAt: previous.syncedAt, names: [older.name, recent.name] });
+    assert.doesNotMatch(updatedHome, /不公开的字段|不公开的头像字段/);
+    buildSite({ root, output, data });
+    assert.equal(fs.existsSync(path.join(output, 'supporters.json')), false, '输出复用时移除旧快照');
     const latestPage = read('downloads/windows-v4.3.0/index.html');
     assert.match(home, /class="release-version">4\.3\.0/);
     assert.match(latestPage, /github\.com\/whalegirl12\/whale_girl\/releases\/download\/windows-v4\.3\.0\//);
     const archive = read('downloads/index.html');
+    assert.ok(home.includes('href="./downloads/#android"'));
+    assert.ok(archive.includes('id="android"'));
+    assert.ok(archive.includes('仍在测试阶段，尚非正式版'));
+    assert.ok(archive.includes('同时长按音量＋和音量－约 3 秒'));
+    for (const suffix of ['.apk', '-arm64-v8a.apk']) {
+      assert.ok(archive.includes('https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.3/WhaleGirl-0.7.3' + suffix + '"'));
+    }
     const oldPage = read('downloads/v3.60/index.html');
     const guide = read('guide/index.html');
     assert.ok(oldPage.includes('href="../../guide/#recovery"'));

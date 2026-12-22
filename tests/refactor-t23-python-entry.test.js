@@ -82,7 +82,9 @@ test('copied bridge import cannot read original config or inspect host processes
   const sourceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 't23-source-'));
   t.after(() => fs.rmSync(sourceRoot, { recursive: true, force: true }));
   fs.mkdirSync(path.join(sourceRoot, 'bridge'));
-  fs.copyFileSync(path.join(root, 'bridge/wechat_db.py'), path.join(sourceRoot, 'bridge/wechat_db.py'));
+  for (const module of ['wechat_db.py', 'proc_files.py']) {
+    fs.copyFileSync(path.join(root, 'bridge', module), path.join(sourceRoot, 'bridge', module));
+  }
   fs.writeFileSync(path.join(sourceRoot, 'bridge/engine.py'), 'import os, wechat_db\nROOT=os.path.dirname(os.path.dirname(__file__))\nresolve_db_dir=wechat_db.resolve_db_dir\n');
   fs.writeFileSync(path.join(sourceRoot, 'config.json'), 'original-fixture-config');
   const fixture = createBridgeFixture(t, { sourceRoot });

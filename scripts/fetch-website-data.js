@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { describeError } = require('../src/infra/errors');
+const { syncSupporters } = require('./website-supporters');
 const APP = 'whalegirl12/whale_girl';
 const MARKET = 'Muzi0336/WG-plugins';
 const INDEXES = ['index-v5.json', 'index-personas.json'];
@@ -63,11 +64,12 @@ function catalogEntry(item, index) {
 
 async function fetchData(token = process.env.GH_TOKEN) {
   const api = name => `https://api.github.com/repos/${name}`;
-  const [releases, head, repo] = await Promise.all([
+  const [releases, head, repo, supporters] = await Promise.all([
     collectPages(page => getJson(`${api(APP)}/releases?per_page=100&page=${page}`, token)),
     getJson(`${api(MARKET)}/commits/main`, token),
     // Star 数缺失时仍发布官网，按钮继续链接至仓库。
     getJson(api(APP), token).catch(() => null),
+    syncSupporters(),
   ]);
   if (!COMMIT_ID.test(head.sha)) throw new Error('插件市场源码 commit 无效');
   const catalogs = await Promise.all(INDEXES.map(async index => {
@@ -103,7 +105,8 @@ async function fetchData(token = process.env.GH_TOKEN) {
   }
   const latest = releases.find(item => item.tag_name === windows.tag);
   if (!latest) throw new Error('缺少可下载的 Windows 正式版');
-  return { latest, releases, stars: repo?.stargazers_count, plugins: catalogs.flat(), sourceCommit: head.sha, fetchedAt: new Date().toISOString() };
+  if (supporters.source !== 'live') console.warn('爱发电同步失败：' + (supporters.snapshot ? '沿用上次名单' : '暂无可用快照'));
+  return { latest, releases, stars: repo?.stargazers_count, plugins: catalogs.flat(), sourceCommit: head.sha, fetchedAt: new Date().toISOString(), supporters: supporters.snapshot };
 }
 
 if (require.main === module) {

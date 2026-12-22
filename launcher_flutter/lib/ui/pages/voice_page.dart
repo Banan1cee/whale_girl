@@ -66,7 +66,9 @@ class _VoicePageState extends State<VoicePage> {
       _devices = [],
       _models = [],
       _voices = [];
-  bool _loading = true, _busy = false;
+  bool _loading = true, _busy = false, _cancelling = false;
+  String? _testId;
+  final Map<String, int> _requestRevision = {};
   String _status = '正在读取语音配置…';
   String _deviceError = '';
   String get provider => '${_settings['Provider'] ?? 'breezeblue'}';
@@ -80,9 +82,6 @@ class _VoicePageState extends State<VoicePage> {
       field.addListener(_stageDraft);
     }
     _search.addListener(_refreshSearch);
-    for (final field in _draftFields.values) {
-      field.addListener(_stageDraft);
-    }
     _load();
   }
 
@@ -118,6 +117,11 @@ class _VoicePageState extends State<VoicePage> {
         _restoringDraft = true;
         _settings = Map<String, dynamic>.from(result['settings'] as Map);
         _providers = _maps(result['providers']);
+        final selectedProvider = _providers
+            .where((row) => row['Id'] == _settings['Provider'])
+            .firstOrNull;
+        _models = _maps(selectedProvider?['models']);
+        _voices = _maps(selectedProvider?['voices']);
         _deviceError = '${result['deviceError'] ?? ''}';
         _devices = _maps(result['devices']);
         _model.text = '${_settings['Model'] ?? ''}';
@@ -188,6 +192,7 @@ class _VoicePageState extends State<VoicePage> {
   Future<void> _save() async {
     if (_loading || !host.supported || _settings.isEmpty) return;
     _stageDraft();
+    _rememberModelVoice();
     final savedDraft = _draftSnapshot();
     final snapshot = _snapshot();
     final key = _key.text;
@@ -231,17 +236,29 @@ class _VoicePageState extends State<VoicePage> {
     }
     try {
       if (action == 'test') await _save();
-      final result = await host.call(action, {
-        'provider': provider,
-        'key': _key.text,
-        'model': _model.text,
-        if (action == 'preview') ...{
-          'settings': _snapshot(),
-          'text': _preview.text
-        },
-        'search': _search.text
-      });
+      final providerAtStart = provider;
+      final revision = (_requestRevision[action] ?? 0) + 1;
+      _requestRevision[action] = revision;
+      final result = action == 'test'
+          ? await host.sendTest((id, message) {
+              if (!mounted || _cancelling) return;
+              _change(() {
+                _testId = id;
+                _status = message;
+              });
+            })
+          : await host.call(action, {
+              'provider': provider,
+              'key': _key.text,
+              'model': _model.text,
+              if (action == 'preview') ...{
+                'settings': _snapshot(),
+                'text': _preview.text
+              },
+              'search': _search.text
+            });
       if (!mounted) return;
+      if (_requestRevision[action] != revision || provider != providerAtStart) return;
       _change(() {
         if (action == 'models') _models = _maps(result['choices']);
         if (action == 'voices') _voices = _maps(result['choices']);
@@ -250,12 +267,70 @@ class _VoicePageState extends State<VoicePage> {
     } catch (error) {
       if (mounted) _change(() => _status = '$error');
     } finally {
-      if (mounted) _change(() => _busy = false);
+      if (mounted) {
+        _change(() {
+          _busy = false;
+          _testId = null;
+          _cancelling = false;
+        });
+      }
+    }
+  }
+
+  void _rememberModelVoice() {
+    if (provider == 'volcengine') return;
+    final profiles = Map<String, dynamic>.from((_settings['Profiles'] as Map?) ?? {});
+    final profile = Map<String, dynamic>.from((profiles[provider] as Map?) ?? {});
+    final voices = Map<String, dynamic>.from((profile['ModelVoices'] as Map?) ?? {});
+    if (_model.text.trim().isNotEmpty && _voice.text.trim().isNotEmpty) {
+      voices[_model.text.trim()] = _voice.text.trim();
+    }
+    profiles[provider] = {...profile, 'ModelVoices': voices};
+    _settings['Profiles'] = profiles;
+  }
+
+  void _changeModel(String id) {
+    if (provider == 'volcengine' || id.trim().isEmpty || id.trim() == _model.text.trim()) return;
+    _rememberModelVoice();
+    final profiles = Map<String, dynamic>.from((_settings['Profiles'] as Map?) ?? {});
+    final profile = Map<String, dynamic>.from((profiles[provider] as Map?) ?? {});
+    final voices = Map<String, dynamic>.from((profile['ModelVoices'] as Map?) ?? {});
+    final defaults = providerInfo?['defaults'] as Map? ?? const {};
+    _change(() {
+      _model.text = id.trim();
+      _voice.text = '${voices[id.trim()] ?? defaults['Voice'] ?? ''}';
+      _voices = [];
+      _settings['Profiles'] = {...profiles, provider: {...profile, 'ModelVoices': voices}};
+      _search.clear();
+    });
+    AutoSaveForm.of(context)?.changed(immediate: true);
+  }
+
+  Future<void> _cancelTest() async {
+    final id = _testId;
+    if (id == null || _cancelling) return;
+    _change(() {
+      _cancelling = true;
+      _status = '正在取消本次测试…';
+    });
+    try {
+      await host.call('cancel-test', {'testId': id});
+    } catch (error) {
+      if (mounted && _testId == id) {
+        _change(() {
+          _cancelling = false;
+          _status = '取消请求失败，请重试。$error';
+        });
+      }
     }
   }
 
   void _changeProvider(String? label) {
     if (label == null) return;
+    _rememberModelVoice();
+    for (final key in ['models', 'voices']) {
+      _requestRevision[key] = (_requestRevision[key] ?? 0) + 1;
+    }
     final next = _providers.firstWhere((p) => p['Name'] == label);
     final profiles =
         Map<String, dynamic>.from((_settings['Profiles'] as Map?) ?? {});
@@ -263,6 +338,9 @@ class _VoicePageState extends State<VoicePage> {
       'Model': _model.text,
       'Voice': _voice.text,
       'Instructions': _instructions.text,
+      if (provider != 'volcengine')
+        'ModelVoices': Map<String, dynamic>.from(
+            ((profiles[provider] as Map?)?['ModelVoices'] as Map?) ?? {}),
       if (provider == 'volcengine') ...{
         'StandardVoice': _model.text == 'standard'
             ? _voice.text
@@ -278,11 +356,13 @@ class _VoicePageState extends State<VoicePage> {
       _settings['Profiles'] = profiles;
       _settings['Provider'] = next['Id'];
       _key.clear();
-      _models = [];
-      _voices = [];
+      _models = _maps(next['models']);
+      _voices = _maps(next['voices']);
       if (profile is Map) {
         _model.text = '${profile['Model'] ?? ''}';
-        _voice.text = '${profile['Voice'] ?? ''}';
+        final modelVoices = Map<String, dynamic>.from(
+            (profile['ModelVoices'] as Map?) ?? {});
+        _voice.text = '${modelVoices[_model.text] ?? profile['Voice'] ?? ''}';
         _instructions.text = '${profile['Instructions'] ?? ''}';
       }
       if (next['Id'] == 'volcengine') {
@@ -327,8 +407,12 @@ class _VoicePageState extends State<VoicePage> {
                 onChanged: (value) {
                   final picked = options
                       .firstWhere((e) => '${e['Name']}（${e['Id']}）' == value);
-                  _change(() => editor.text = '${picked['Id']}');
-                  AutoSaveForm.of(context)?.changed(immediate: true);
+                  if (editor == _model) {
+                    _changeModel('${picked['Id']}');
+                  } else {
+                    _change(() => editor.text = '${picked['Id']}');
+                    AutoSaveForm.of(context)?.changed(immediate: true);
+                  }
                 }),
           LauncherField(controller: editor, hint: '$label ID'),
         ]));
@@ -528,10 +612,14 @@ class _VoicePageState extends State<VoicePage> {
                                 await _save();
                               } catch (_) {/* Error is shown in status. */}
                             }),
-                  LauncherButton('发送测试语音到文件传输助手',
-                      onPressed: _busy || _settings['Enabled'] != true
-                          ? null
-                          : () => _action('test')),
+                  if (_testId != null)
+                    LauncherButton('取消本次测试',
+                        onPressed: _cancelling ? null : _cancelTest)
+                  else
+                    LauncherButton('发送测试语音到文件传输助手',
+                        onPressed: _busy || _settings['Enabled'] != true
+                            ? null
+                            : () => _action('test')),
                 ]),
               ])),
         ],

@@ -42,6 +42,8 @@ def _send_slot(lock, check):
     finally:
         lock.release()
 
+TEST_SYNTH_LIMIT = 30
+
 REQUEST = re.compile(r"(?:发|来|说|讲|回复)(?:给我|个|一条|一句|句|段|一段|条|一下|点|一段话|个回复|次|一)?\s*语音|用语音(?:回|说|讲)|语音(?:回我|回复|说一句)")
 NEGATIVE = re.compile(r"不要|别(?:再)?|不想|不用|不能|怎么|如何|他说|她说|有人说|关闭|取消|[\"“”‘’]")
 
@@ -96,7 +98,7 @@ def choose(config, incoming, is_group, rng, log=None, diagnostic=None, turn=None
     selected = rng() < chance / 100
     return decision(selected, 'probability_hit' if selected else 'probability_miss')
 
-def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=None, outcome=None, send_lock=None, diagnostic=None, turn=None):
+def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=None, outcome=None, send_lock=None, diagnostic=None, turn=None, test_id=None):
     """Synthesize first; only touch WeChat once the worker reports ready.
 
     Return True once recording may have begun, including uncertain results. This
@@ -118,7 +120,7 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
         return False
     with _health_lock:
         remaining = _health.get(root, (0, 0))[1] - time.monotonic()
-    if remaining > 0:
+    if remaining > 0 and test_id is None:
         report('synthesis', 'skipped', 'VOICE_PROVIDER_COOLDOWN')
         log("自动语音：接口连续异常，冷却中，回退文字；剩余 %.0fs" % remaining)
         if outcome is not None:
@@ -126,7 +128,9 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
         return False
     directory = os.path.join(root, "data", "voice-send-jobs")
     os.makedirs(directory, exist_ok=True)
-    path = os.path.join(directory, uuid.uuid4().hex + ".json")
+    if test_id is not None and not re.fullmatch(r"[a-f0-9]{32}", test_id):
+        raise ValueError("无效的语音测试编号")
+    path = os.path.join(directory, (test_id or uuid.uuid4().hex) + ".json")
     process = None
     released = False
     synthesized = False
@@ -135,6 +139,10 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
     try:
         with open(path, "x", encoding="utf-8") as f:
             job = {"Text": text, "Hwnd": int(hwnd)}
+            limit = synth_timeout(settings(root))
+            if test_id is not None:
+                limit = min(limit, TEST_SYNTH_LIMIT)
+                job["SynthTimeoutSec"] = limit
             if isinstance(turn, dict) and isinstance(turn.get('instructions'), str):
                 job['Instructions'] = turn['instructions'][:8000]
             json.dump(job, f, ensure_ascii=False)
@@ -142,7 +150,6 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
         # voice_worker validates both the installed data root and the private job path.
         process = subprocess.Popen([sys.executable, "-u", worker, root, path],
                                    cwd=root, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        limit = synth_timeout(settings(root))
         deadline = time.monotonic() + limit
         while process.poll() is None and not os.path.exists(path + ".ready"):
             check_cancelled()
@@ -196,7 +203,7 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
             with open(path + ".result", encoding="utf-8-sig") as f:
                 result = json.load(f)
             status = result.get("Status")
-            if not synthesized and result.get("ErrorKind") in ("timeout", "network", "http"):
+            if test_id is None and not synthesized and result.get("ErrorKind") in ("timeout", "network", "http"):
                 _health_update(root, True)
             if "RequestMs" in result:
                 log("自动语音接口：HTTP=%s 首响应=%sms 总耗时=%sms" % (
@@ -216,7 +223,7 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
     except Exception as exc:
         if outcome is not None:
             outcome.update(Status="uncertain" if released else "failed", Error=str(exc))
-        if stage == "合成" and isinstance(exc, TimeoutError):
+        if test_id is None and stage == "合成" and isinstance(exc, TimeoutError):
             _health_update(root, True)
         report({'合成': 'synthesis', '等待发送通道': 'prepare', '录音发送': 'recording'}[stage],
                'unconfirmed' if released else 'failed',

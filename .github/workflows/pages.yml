@@ -17,11 +17,12 @@ on:
       - 'scripts/fetch-website-data.js'
       - 'scripts/wait-pages-artifact.js'
       - 'scripts/website-support.js'
+      - 'scripts/website-supporters.js'
   release:
     types: [published, edited, unpublished, deleted]
   schedule:
-    # 旧维护分支没有此工作流时，用定时部署补齐。
-    - cron: '23 2 * * *'
+    # 同步公开赞助名单，同时刷新官网的发行与插件数据。
+    - cron: '13,43 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -66,7 +67,7 @@ jobs:
         with:
           node-version: '24.24.0'
 
-      - name: 获取完整发行历史与插件目录快照
+      - name: 获取发行、插件与公开赞助名单
         run: |
           node scripts/fetch-website-data.js "$RUNNER_TEMP/website-data.json"
         env:

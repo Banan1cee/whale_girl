@@ -46,7 +46,7 @@ assert.match(phoneCss, /\.hero-art\.seaside\s*\{[^}]*z-index:\s*auto/);
 assert.match(phoneCss, /background-image:\s*var\(--seaside-preview/);
 assert.match(phoneCss, /\.seaside img\s*\{[^}]*mask-image:\s*none/);
 const thanks = home.match(/<section [^>]*id="supporters"[\s\S]*?<\/section>/)[0];
-assert.match(thanks, /<ol [^>]*从早到晚[^>]*>\s*<li>[^<]+<\/li>/, '公开致谢按发电先后展示昵称');
+assert.match(thanks, /<!-- hub:supporters -->[\s\S]*?<!-- \/hub:supporters -->/, '官网构建时填入公开致谢名单');
 assert.match(thanks, /https:\/\/ifdian\.net\/a\/Banan1ce\?tab=sponsor/);
 assert.doesNotMatch(build, /data-whale-mark/, '子页面不再重复输出品牌标识');
 assert.match(home, /polish\.css/);
