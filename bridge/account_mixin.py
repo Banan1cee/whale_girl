@@ -3,6 +3,7 @@
 import re
 
 import engine as G
+import proc_files
 
 # 微信内部 id / 群 id：会话列表和搜索框都不认这种写法（搜索框只认昵称、备注、微信号），
 # 拿它当关键词只会白跑十几秒再失败 —— 2026-11-08 21:35 的卡死就是这么来的。
@@ -215,7 +216,7 @@ class AccountMixin:
         """
 
         def _wrap(inst, *args, **kwargs):
-            with inst.account_lock:
+            with inst.account_lock, proc_files.probe_round():
                 return fn(inst, *args, **kwargs)
         _wrap.__name__ = fn.__name__
         return _wrap
@@ -251,18 +252,16 @@ class AccountMixin:
 
     def _window_account_matches(self, pid):
         """用进程打开的数据库文件识别账号，窗口隐藏或 UIA 未就绪也能查。"""
-        import psutil
         from pathlib import Path
         account_dir = getattr(self.db, 'account_dir', '')
         if not account_dir:
             return None
-        try:
-            opened = psutil.Process(pid).open_files()
-        except (psutil.Error, OSError):
+        opened = proc_files.current_budget().query(pid)
+        if opened is None:
             return None
         owners = set()
-        for item in opened:
-            parents = Path(item.path).parents
+        for path in opened:
+            parents = Path(path).parents
             for directory in parents:
                 if directory.name.lower() == 'db_storage':
                     owners.add(G.os.path.normcase(G.os.path.normpath(directory.parent)))
@@ -281,17 +280,19 @@ class AccountMixin:
         import psutil
         from pathlib import Path
         out = set()
-        for proc in psutil.process_iter(['pid', 'name']):
-            try:
-                if (proc.info.get('name') or '').lower() not in ('weixin.exe', 'wechat.exe'):
-                    continue
-                for item in proc.open_files():
-                    for directory in Path(item.path).parents:
-                        if directory.name.lower() == 'db_storage':
-                            out.add(directory.parent.name)
-                            break
-            except (psutil.Error, OSError):
-                continue
+        budget = proc_files.current_budget()
+        pids = [p.pid for p in psutil.process_iter(['pid', 'name'])
+                if (p.info.get('name') or '').lower() in ('weixin.exe', 'wechat.exe')]
+        budget.plan(pids)
+        for pid in pids:
+            paths = budget.query(pid)
+            if paths is None:
+                return None  # 只看到了部分进程，不能断言所选账号未登录。
+            for path in paths:
+                for directory in Path(path).parents:
+                    if directory.name.lower() == 'db_storage':
+                        out.add(directory.parent.name)
+                        break
         return out
 
     def _account_label(self, account):
@@ -327,7 +328,7 @@ class AccountMixin:
             logged = self._logged_in_account_dirs()
         except Exception:
             return fallback
-        if selected in logged:
+        if logged is None or selected in logged:
             return fallback
         others = [self._account_label(a) for a in sorted(logged)]
         if others:
@@ -343,7 +344,8 @@ class AccountMixin:
         import win32gui
         import win32process
         from wechatauto.uia_driver import WeChatUIA
-        selected = bool(getattr(self, 'acct', ''))
+        from proc_files import current_budget
+        selected = bool(getattr(self, 'acct', '') or getattr(self.db, 'account_dir', ''))
         if not selected:
             self.ensure_uia_ready()
         probe = WeChatUIA()
@@ -377,7 +379,10 @@ class AccountMixin:
         unknown = []
         matched = []
         ownership = {}
-        for h, _cpid in G.uia_boot.account_window_candidates(win32gui, win32process, hwnds):
+        candidates = list(G.uia_boot.account_window_candidates(win32gui, win32process, hwnds))
+        budget = current_budget()
+        budget.plan(pid for h, pid in candidates if not pinned or h == pinned)
+        for h, _cpid in candidates:
             if pinned and h != pinned:
                 continue
             try:
@@ -392,10 +397,22 @@ class AccountMixin:
                     matched.append((h, _cpid))
                 if ownership[_cpid] is not None:
                     continue
-            unknown.append(h)
+            unknown.append((h, _cpid))
         if matched:
-            return probe, [], matched
-        for h in unknown:
+            # 探测期间窗口可能已关闭，句柄可能被别的进程复用。
+            valid = []
+            for h, pid in matched:
+                try:
+                    if win32process.GetWindowThreadProcessId(h)[1] == pid:
+                        valid.append((h, pid))
+                except Exception:
+                    continue
+            return probe, [], valid
+        # 多开时一旦有进程查不到归属，不能靠共同会话猜是哪个号。
+        if (len({pid for _, pid in candidates} | set(budget.cache)) > 1
+                and any(paths is None for paths in budget.cache.values())):
+            return probe, [], []
+        for h, candidate_pid in unknown:
             # 文件句柄证据缺失时，先物化这个候选的控件树，再核对会话。
             # 等账号先确认才物化会让两条识别路径互相等待；已知错号已在上面排除。
             try:
@@ -425,8 +442,9 @@ class AccountMixin:
                 _lpid = int(win32process.GetWindowThreadProcessId(h)[1] or 0)
             except Exception:
                 _lpid = 0
-            owns = self._window_account_matches(_lpid) if (_lpid and selected) else None
-            if (c is not None and not rows and owns is not True
+            if not _lpid or _lpid != candidate_pid:
+                continue
+            if (c is not None and not rows
                     and str(getattr(c, 'ClassName', '') or '').endswith('LoginWindow')):
                 G.log('账号窗口：hwnd=%s 停在登录页（这个号没登录），跳过' % h)
                 continue
@@ -507,7 +525,8 @@ class AccountMixin:
                     pid = win32process.GetWindowThreadProcessId(G.WINDOW_HWND)[1]
                     # 自动选号时也要证明窗口确实持有当前账号的数据库；
                     # 否则库是 A 号、windowHwnd 指向 B 号会把发送串到 B。
-                    if self._window_account_matches(pid) is True:
+                    if (self._window_account_matches(pid) is True
+                            and win32process.GetWindowThreadProcessId(G.WINDOW_HWND)[1] == pid):
                         self.ACCOUNT.update(hwnd=G.WINDOW_HWND, pid=pid, verified=True, label='hwnd=%s（配置）' % G.WINDOW_HWND, why='config.wechat.windowHwnd')
                         self.rebind_uia(G.WINDOW_HWND)
                         if not quiet:
@@ -544,7 +563,7 @@ class AccountMixin:
         if not cands:
             self.ACCOUNT.update(verified=False, hwnd=0, why=self._explain_unverified('没扫到微信主窗'))
             return False
-        if len(cands) == 1 and not getattr(self, 'acct', ''):
+        if len(cands) == 1 and not getattr(self, 'acct', '') and not getattr(self.db, 'account_dir', ''):
             h, _c, _rows = cands[0]
             why = '已锁定窗口' if int(self.ACCOUNT.get('hwnd') or 0) == h else '本机只登了一个号'
             self.ACCOUNT.update(hwnd=h, verified=True, label='hwnd=%s' % h, why=why)
