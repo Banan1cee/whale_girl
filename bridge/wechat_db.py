@@ -178,11 +178,12 @@ def resolve_db_dir(config_path=None, drives="CDEFGHIJK", default_config_path="",
     # 2) 正在运行的微信进程打开着数据库文件 —— 直接反射出来，最准
     try:
         import psutil
-        for proc in psutil.process_iter(["name"]):
-            name = str(proc.info.get("name") or "").lower()
-            if not any(k in name for k in ("weixin", "wechat")):
-                continue
-            for path in (proc_files.open_files(proc.pid) or ()):
+        budget = proc_files.ProbeBudget()
+        pids = [p.pid for p in psutil.process_iter(["name"])
+                if any(k in str(p.info.get("name") or "").lower() for k in ("weixin", "wechat"))]
+        budget.plan(pids)
+        for pid in pids:
+            for path in (budget.query(pid) or ()):
                 # 取**最右**那次命中：路径 E:\\WeChat Files\\xwechat_files\\<账号>\\db_storage
                 # 里两个名字都匹配，取最左会把根截断在 WeChat Files（高一层），
                 # 于是 looks 通过、账号却一个都列不出来。

@@ -10,6 +10,9 @@ psutil.open_files 里，bridge-ready.json 永远不刷新，14:06 之后每次�
 import json
 import subprocess
 import sys
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 _PROBE = r'''
 import json, sys
@@ -21,6 +24,42 @@ except Exception:
 '''
 
 DEFAULT_TIMEOUT = 3.0
+_round = ContextVar('account_probe', default=None)
+
+
+class ProbeBudget:
+    """一次扫描共用一个截止时间。保存未知结果，防止诊断再等一轮。"""
+
+    def __init__(self):
+        self.deadline = time.monotonic() + DEFAULT_TIMEOUT
+        self.cache = {}
+        self.pending = set()
+
+    def plan(self, pids):
+        self.pending = set(pids).difference(self.cache)
+
+    def query(self, pid):
+        if pid not in self.cache:
+            # 配置窗口先查，此时还未枚举其他窗口，留一半时间给后续候选。
+            slots = max(1, len(self.pending)) if pid in self.pending else 2
+            self.pending.discard(pid)
+            seconds = (self.deadline - time.monotonic()) / slots
+            self.cache[pid] = open_files(pid, timeout=seconds) if seconds > 0 else None
+        return self.cache[pid]
+
+
+@contextmanager
+def probe_round():
+    """仅在本次加锁择窗期间共享，下一次调用必须重新验证 PID 的归属。"""
+    token = _round.set(ProbeBudget())
+    try:
+        yield
+    finally:
+        _round.reset(token)
+
+
+def current_budget():
+    return _round.get() or ProbeBudget()
 
 
 def open_files(pid, timeout=DEFAULT_TIMEOUT):
@@ -28,7 +67,8 @@ def open_files(pid, timeout=DEFAULT_TIMEOUT):
     try:
         proc = subprocess.run(
             [sys.executable, '-c', _PROBE, str(int(pid))],
-            capture_output=True, text=True, timeout=timeout)
+            capture_output=True, text=True, timeout=timeout,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (subprocess.TimeoutExpired, OSError, ValueError):
         return None
     if proc.returncode != 0:
