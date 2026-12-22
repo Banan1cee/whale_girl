@@ -56,7 +56,13 @@ void main() {
     consent = null;
     directory = Directory.systemTemp.createTempSync('theme-business-bridge-');
     host = LauncherAppController(
-      platform: LauncherPlatform(directory.path),
+      // Linux normally derives data from HOME, which lets another test's
+      // installed theme leak into this projection test. Keep each fixture's
+      // plugin store inside its own temporary directory.
+      platform: LauncherPlatform(directory.path, environment: {
+        ...Platform.environment,
+        'WHALE_DATA_HOME': directory.path,
+      }),
       api: LauncherApi(localRead: (path) async {
         reads++;
         return {
