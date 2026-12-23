@@ -38,7 +38,10 @@ test('宿主通用提示保留自定义人设的表达、情绪和冲突风格',
   assert.match(p.system, /是否简短、玩梗、安慰、反驳或延续情绪，按当前人设和语境决定/);
   assert.match(p.system, /是否回应、是否站队或打圆场按当前人设和本轮语境决定/);
   assert.match(p.system + p.tail, /回应主人的语气和情绪按当前人设及语境决定/);
-  assert.match(p.system, /是否延续上一轮情绪，按当前人设和本轮语境判断/);
+  assert.doesNotMatch(p.system, /和一群朋友一起聊天|是否延续上一轮情绪/);
+  assert.match(p.system, /已明确请求你回应时，只有确实存在影响回答的歧义时才简短澄清/);
+  assert.match(p.system, /不替别人传话，不透露隐私/);
+  assert.match(p.system, /silence:10/);
   assert.doesNotMatch(p.system, /最多打个圆场|主人骂你时不要回骂|不延续上一轮的火气/);
   assert.ok(p.system.startsWith('被挑衅时要毒舌回击'));
 });
