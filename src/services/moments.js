@@ -415,7 +415,7 @@ class MomentsService {
       if (!this._currentGeneration(generation)) return null;
       try {
         const state = this.result(id);
-        if (['done', 'failed', 'unconfirmed'].includes(state.status)) return state;
+        if (['done', 'failed', 'unconfirmed', 'cancelled'].includes(state.status)) return state;
       } catch { return null; }
     }
     return null;
@@ -521,7 +521,8 @@ class MomentsService {
     const job = this.job;
     if (job && this.now() - job.at > JOB_TTL_MS) this.job = null;
     if (!this.job || job.id !== id) throw fail('任务已失效，请重新发起', 404);
-    if (job.pluginId && ['queued', 'reading'].includes(job.status) && !this.pluginTaskAllowed(job)) {
+    if (['queued', 'reading'].includes(job.status)
+      && (!this.pluginTaskAllowed(job) || (job.autoCommentAllowed && !job.autoCommentAllowed()))) {
       this.cancelUnauthorized(job);
     }
     const started = job.startedAt || job.at;
@@ -643,12 +644,14 @@ class MomentsService {
     }
     // 双开时两个桥接都会轮询；如果启动器点名了账号，其他账号不能把任务领走。
     if (job.commentAllowed && (claimed !== confirmed || !job.commentAllowed())) return null;
+    if (job.autoCommentAllowed && claimed !== confirmed) return null;
     if (job.expectedAccount && claimed !== job.expectedAccount) return null;
     job.status = 'reading';
     job.account = claimed;
     job.startedAt = this.now();
     this.logger?.debug?.(`[moments] claim id=${job.id} action=${job.action || 'read'}`);
-    return { id: job.id, query: job.query, action: job.action || 'read' };
+    const query = job.autoCommentAllowed ? { ...job.query, autoComment: true } : job.query;
+    return { id: job.id, query, action: job.action || 'read' };
   }
   begin(id, account, confirmedAccount = '') {
     this._assertOpen();
@@ -656,6 +659,7 @@ class MomentsService {
     const claimed = clean(account, 120);
     const confirmed = clean(confirmedAccount, 120);
     const authorized = this.pluginTaskAllowed(job)
+      && (!job.autoCommentAllowed || (claimed === confirmed && job.autoCommentAllowed()))
       && (!job.commentAllowed || (claimed === confirmed && job.commentAllowed()));
     const accountCurrent = !job.pluginId || Boolean(confirmed && claimed === confirmed);
     if (!authorized || (job.pluginId && accountCurrent && claimed && claimed !== job.account)) {
@@ -682,6 +686,7 @@ class MomentsService {
     this.idle();
     return this.start({
       action: body.action,
+      autoCommentAllowed: authorization?.autoCommentAllowed,
       query: { publisher, keyword, content, replyTo },
     }, body.account, authorization);
   }

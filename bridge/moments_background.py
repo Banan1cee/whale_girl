@@ -385,7 +385,8 @@ def run_interaction(runtime, moment, action, query, log):
 
     def allowed():
         return (runtime.ACCOUNT.get('verified') and runtime.ACCOUNT.get('hwnd') == hwnd
-                and (action != 'comments_reply' or (callable(permission) and permission() is True)))
+                and ((action != 'comments_reply' and not query.get('autoComment'))
+                     or (callable(permission) and permission() is True)))
 
     session = None
     try:

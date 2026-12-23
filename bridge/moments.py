@@ -399,7 +399,10 @@ class MomentsReader:
                 self.log('朋友圈发表：完成 status=%s code=%s' % (status, code or '-'))
                 result.update(publishStatus=status, error=code)
             elif self.interact:
-                outcome = self.interact(action, job['query'])
+                query = dict(job['query'])
+                if action == 'comment' and query.get('autoComment') is True:
+                    query['_permission_allowed'] = lambda: self._permission_allowed(job['id'], account)
+                outcome = self.interact(action, query)
                 # perform() 成功返回 True；失败返回固定错误码，便于内核给出准确提示。
                 if outcome is True:
                     result['performed'] = True

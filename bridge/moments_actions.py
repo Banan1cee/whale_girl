@@ -157,6 +157,9 @@ def perform(moment, action, query, log=None):
     if action in ('like', 'unlike'):
         resp = moment.Like(item, cancel=action == 'unlike', max_retry=MAX_RETRIES)
     elif action == 'comment':
+        permission = query.get('_permission_allowed')
+        if query.get('autoComment') and (not callable(permission) or permission() is not True):
+            return note('permission_denied')
         resp = moment.Comment(item, query['content'], max_retry=MAX_RETRIES)
     else:
         resp = moment.ReplyComment(item, reply_to=query['replyTo'], content=query['content'])
