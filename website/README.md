@@ -32,7 +32,7 @@
 - 主题与资源包：Flutter 启动器支持 Schema 1 主题（`whale-plugin/1` 清单加 `kind: "theme"`，入口为 `theme.json`，通过 `type` 区分纯配色 `light`、局部 HTML `partial` 和完整 HTML `full`；HTML 脚本按声明的权限在宿主原生确认后读写，完整界面仍保留原生窗口与异常恢复入口）和纯数据的表情资源包（`whale-sticker-pack/1`，没有插件等级和代码入口）。按 `docs/主题.md` 的当前限制，正式市场尚未部署本轮 Schema 1 扩展并上架主题，在线安装、在线更新与失败恢复尚未按正式市场流程验收，主题的本地安装、更新与恢复上一版可用。
 - 兼容范围：清单 `minAppVersion` 声明最低客户端；未写 `maxAppVersion` 表示在同一契约代次内跟随最新客户端；需要限制时用 `maxAppVersion` 或 `appCompatibility` 按 `appEpoch` 分段（当前 4.x 宿主为契约代次 1），超出清单版本或代次范围后不会被加载或运行。目录条目带 `MaxAppVersion` 时官网卡片和详情页展示兼容区间；`AppCompatibility` 目前只做校验并随抓取数据保留，页面仅展示声明的最高版本。4 级插件详情页在所需客户端能力高于当前最新正式版时显示开发测试提示，不把开发中的能力冒充正式发行。
 - 官网抓取范围与审核说明：当前静态插件市场只读取 `index-v5.json` 中的功能插件与 `index-personas.json` 中的人设预设，尚未展示主题或表情资源包目录；`scripts/build-website.js` 的功能插件只接受 `Api: 5`、`Level: 1–4`，人设只接受 `Api: 1`，并拒绝 `Hooks`、`Permissions` 等旧接口字段。页面说明数字签名、摘要校验与模拟测试不构成无毒或实名保证，签名是否对某版本启用及具体检测结果以启动器提示、插件详情与市场 Actions 为准。
-- GitHub Pages 使用 `.github/workflows/pages.yml` 自动生成与部署。保留正式发行事件触发、每日刷新和手动触发；插件市场更新最迟在下一次官网刷新同步。直接打开源码 `index.html` 不等于完整生成后的官网。
+- GitHub Pages 使用 `.github/workflows/pages.yml` 自动生成与部署。保留正式发行事件触发、每日刷新和手动触发；插件市场更新最迟在下一次官网刷新同步。首页和打赏公示页共用爱发电公开榜单的昵称和同步时间，请求失败时沿用上次成功发布的快照。打赏公示页有经人工核对的逐笔记录时才显示金额、统计和筛选表格。直接打开源码 `index.html` 不等于完整生成后的官网。
 - Pages 上传与部署使用包含 run ID 和 attempt 的同一产物名；`scripts/wait-pages-artifact.js` 在上传后最多查询 12 次，确认元数据可见且没有重名后才部署，避免重跑污染。查询失败、过期、重名或等待超时均终止，不删除其他运行的产物。
 
 ### 本地预览
