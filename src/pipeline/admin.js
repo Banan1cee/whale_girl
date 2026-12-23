@@ -215,7 +215,8 @@ const admin = {
     }
     if ((mm = text.match(/^颜文字\s*(关|少|正常|多)$/))) {
       if (!adminOk) return hint();
-      personaStore.save(this.config, { emoji: mm[1] });
+      const chance = { 关: 0, 少: 0.12, 正常: 0.3, 多: 0.65 }[mm[1]];
+      personaStore.save(this.config, { emoji: mm[1], emojiChance: chance });
       return say(`颜文字用量：${mm[1]}。`);
     }
     if ((mm = text.match(/^能力\s*(链接|链接阅读|主动接话|群聊主动接话)\s*(开|打开|关|关闭)$/))) {

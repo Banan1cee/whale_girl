@@ -4,9 +4,26 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { replaceFileAtomicSync } = require('../infra/atomicFile');
 const { buildIndex, search } = require('./search');
+const { tokens } = require('./retrieval');
 const { isVerifiedOwner } = require('../core/master');
 const LIMITS = { entries: 2000, text: 2000, document: 500000, chunks: 1000 };
 function fail(message) { throw new Error(message); }
+function relevantExcerpt(text, query, max = 800) {
+  const value = String(text || '');
+  if (value.length <= max) return value;
+  const terms = [String(query || '').trim(), ...tokens(query).sort((a, b) => b.length - a.length)]
+    .filter((term, i, all) => term && all.indexOf(term) === i);
+  let hit = -1;
+  let width = 0;
+  for (const term of terms) {
+    const at = value.toLowerCase().indexOf(term.toLowerCase());
+    if (at >= 0 && (hit < 0 || term.length > width)) { hit = at; width = term.length; }
+  }
+  if (hit < 0) return value.slice(0, max) + '…';
+  const room = max - 2;
+  const start = Math.max(0, Math.min(value.length - room, hit - Math.floor((room - width) / 2)));
+  return (start ? '…' : '') + value.slice(start, start + room) + (start + room < value.length ? '…' : '');
+}
 function context(config, msg) {
   const platform = msg.platform || 'wechat';
   const uid = String(msg.senderId || '').trim();
@@ -81,7 +98,7 @@ class KnowledgeStore {
   query(ctx, query, limit = 5) {
     if (typeof query !== 'string' || !query.trim() || query.length > 500) fail('knowledge_invalid_query');
     return search(buildIndex(this.list(ctx)), query, { topK: Math.max(1, Math.min(10, Number(limit) || 5)) })
-      .map(({ chunk, score }) => ({ ...chunk, score }));
+      .map(({ chunk, score }) => ({ ...chunk, text: relevantExcerpt(chunk.text, query), score }));
   }
 }
 function store(config) { return new KnowledgeStore(config.paths.dataDir); }
