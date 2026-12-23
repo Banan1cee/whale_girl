@@ -106,7 +106,7 @@ test('当前认证优先于旧记忆，不再常驻大段身份纠错', async ()
   const { bot, cleanup } = makeBot();
   const r = await bot.decide(master('我是你主人吗'));
   assert.doesNotMatch(promptOf(r), /身份纠错/);
-  assert.match(promptOf(r), /以当前认证为准/);
+  assert.match(promptOf(r), /主人身份和操作权限以程序认证为准/);
   cleanup();
 });
 

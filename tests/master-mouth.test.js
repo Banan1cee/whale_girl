@@ -60,10 +60,10 @@ test('同一个人不是主人时，反击照旧', async () => {
   cleanup();
 });
 
-test('提示词里写明挨主人骂不许还口', async () => {
+test('提示词让主人互动语气遵循当前人设', async () => {
   const { bot, cleanup } = makeBot({ reply: '好的' });
   const d = await bot.decide(fromMaster('在吗'));
-  assert.match(d.system, /不要回骂/);
+  assert.match(d.system, /回应主人的语气和情绪按当前人设及语境决定/);
   cleanup();
 });
 
