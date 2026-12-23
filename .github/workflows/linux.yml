@@ -140,8 +140,9 @@ jobs:
 
   macos-ipc:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
-    # PR 使用 Intel 池，避开 ARM64 排队超时。主线仍验证 Apple Silicon。
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
+    # macos-15 是 GitHub-hosted runner 的公共标签；macos-15-intel 不是可用的托管 runner 标签，
+    # 会让任务一直停在“等待 runner 接手”。
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
