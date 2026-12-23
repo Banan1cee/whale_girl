@@ -26,6 +26,17 @@ def _cancel_test(root: str, stem: str) -> None:
         path.with_suffix(".cancel").write_text("cancelled", encoding="utf-8")
 
 
+def _test_message(result: dict) -> str:
+    status = result.get("Status")
+    if status == "confirmed":
+        return "已在文件传输助手中确认本次语音发送记录，请试听内容。"
+    if status == "failed":
+        return "测试发送失败：" + str(result.get("Error") or "请检查微信和桥接状态")
+    if status in ("sent_unconfirmed", "unconfirmed"):
+        return "测试录音和发送操作已完成，请到文件传输助手试听（尚未确认微信送达），不会自动重发。"
+    return "测试发送结果未确认，请检查文件传输助手；不会自动重发。" + str(result.get("Error") or "")
+
+
 def _test(root: str, progress=None) -> str:
     import psutil
 
@@ -64,13 +75,7 @@ def _test(root: str, progress=None) -> str:
             if result_file.exists():
                 complete = True
                 result = json.loads(result_file.read_text(encoding="utf-8-sig"))
-                status = result.get("Status")
-                error = result.get("Error", "")
-                if status == "sent_unconfirmed":
-                    return "测试录音和发送操作已完成，请到文件传输助手试听（尚未确认微信送达）"
-                if status == "uncertain":
-                    return "测试发送结果未确认，请检查文件传输助手；不会自动重发。" + str(error)
-                return "测试发送失败：" + str(error)
+                return _test_message(result)
             now = time.monotonic()
             for index in range(len(signals), stage, -1):
                 if signals[index - 1].exists():
