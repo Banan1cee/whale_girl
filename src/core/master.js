@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 /**
  * 主人身份认证 —— 全项目只在这里判断「这条消息是不是主人发的」。
@@ -65,6 +65,7 @@ function matchMaster(config, msg = {}) {
 
   const idHit = Boolean(senderId) && !/^(unknown|filehelper)$|@chatroom$/i.test(senderId)
     && wxids.some((w) => sameWxid(w, senderId));
+  // 微信号、昵称、备注和标签用于查找联系人。选中后保存内部 ID，运行时只核对发送者。
   const nameHit = Boolean(senderName) && names.some((n) => n.toLowerCase() === senderName.toLowerCase());
   const hardIds = wxids.filter(looksLikeWxid);
   // 微信里只信 senderId；网页这类渠道没有稳定 id，才允许昵称兜底
@@ -135,7 +136,7 @@ function masterTargetFacts(config, wxid, contacts = null) {
   const contact = contacts && typeof contacts.get === 'function' ? contacts.get(id) : null;
   if (contact?.isGroup === true) return { ...out, isGroup: true };
   const identity = matchMaster(config, { platform: 'wechat', senderId: id });
-  if (identity.isMaster) return { ...out, isMaster: true, verified: true, reason: identity.reason };
+  if (identity.reason === 'wxid') return { ...out, isMaster: true, verified: true, reason: identity.reason };
   const labels = contactLabels(contact);
   const names = identity.names.filter(name => labels.includes(name.toLowerCase()));
   if (!names.length) return out;

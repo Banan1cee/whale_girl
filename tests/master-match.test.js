@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { matchMaster, masterWarnings, looksLikeWxid, isVerifiedOwner } = require('../src/core/master');
+const { matchMaster, masterWarnings, looksLikeWxid, isVerifiedOwner, masterTargetFacts } = require('../src/core/master');
 
 const cfg = (names, wxids) => ({ persona: { master: { names, wxids } } });
 const wechat = (senderId, senderName) => ({ platform: 'wechat', senderId, senderName });
@@ -30,6 +30,22 @@ test('wxids 错填成微信号（不是 wxid_ 开头）时，昵称还能兜底'
   assert.equal(r.isMaster, true);
   assert.equal(r.reason, 'nickname');
   assert.deepEqual(r.hardIds, []);
+});
+
+test('联系人搜索字段不能代替绑定的发送者 ID，选择联系人后按完整 ID 认主', () => {
+  const contact = { wxid: 'wxid_master_test', wechatId: 'my_own_wechat_id', name: '阿鲸', remark: '测试联系人', label: '联系人标签' };
+  const contacts = { get: (id) => (id === contact.wxid ? contact : null), items: [contact] };
+  const msg = wechat(contact.wxid, '别的昵称');
+  for (const form of [contact.wechatId, contact.name, contact.remark, contact.label]) {
+    const unbound = cfg([], [form]);
+    assert.equal(matchMaster(unbound, msg, contacts).isMaster, false);
+    assert.equal(isVerifiedOwner(unbound, msg, contacts), false);
+    assert.equal(masterTargetFacts(unbound, msg.senderId, contacts).verified, false);
+  }
+  const bound = cfg([], [contact.wxid]);
+  assert.equal(matchMaster(bound, msg, contacts).reason, 'wxid');
+  assert.equal(isVerifiedOwner(bound, msg, contacts), true);
+  assert.equal(masterTargetFacts(bound, msg.senderId, contacts).verified, true);
 });
 
 test('一条真 wxid + 一条错填的，仍然只认真 wxid', () => {
