@@ -403,11 +403,17 @@ class AccountMixin:
 
     def _window_account_matches(self, pid):
         """用进程打开的数据库文件识别账号，窗口隐藏或 UIA 未就绪也能查。"""
+        import psutil
         from pathlib import Path
         account_dir = getattr(self.db, 'account_dir', '')
         if not account_dir:
             return None
-        opened = proc_files.current_budget().query(pid)
+        try:
+            opened = proc_files.current_budget().query(pid)
+        except (psutil.Error, OSError, RuntimeError):
+            # 个别微信进程的 psutil 句柄查询会直接抛异常；账号归属只能判未知，
+            # 不能让一次探测异常中断整条桥接线程。
+            return None
         if opened is None:
             return None
         owners = set()
@@ -432,11 +438,19 @@ class AccountMixin:
         from pathlib import Path
         out = set()
         budget = proc_files.current_budget()
-        pids = [p.pid for p in psutil.process_iter(['pid', 'name'])
-                if (p.info.get('name') or '').lower() in ('weixin.exe', 'wechat.exe')]
-        budget.plan(pids)
+        try:
+            pids = [p.pid for p in psutil.process_iter(['pid', 'name'])
+                    if (p.info.get('name') or '').lower() in ('weixin.exe', 'wechat.exe')]
+            budget.plan(pids)
+        except (psutil.Error, OSError, RuntimeError):
+            # psutil 可能在枚举微信多进程或读取句柄时抛 RuntimeError；
+            # 返回未知状态，让上层继续走安全的未确认分支。
+            return None
         for pid in pids:
-            paths = budget.query(pid)
+            try:
+                paths = budget.query(pid)
+            except (psutil.Error, OSError, RuntimeError):
+                return None
             if paths is None:
                 return None  # 只看到了部分进程，不能断言所选账号未登录。
             for path in paths:
