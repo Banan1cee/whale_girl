@@ -167,6 +167,8 @@ jobs:
 
       - name: Node 单元测试（零 npm 依赖，含 Python 桥接回归）
         if: always() && matrix.suite == 'node'
+        env:
+          WHALE_NODE_TEST_CONCURRENCY: '1'
         shell: pwsh
         run: node scripts/test-tasks.js --task node-tests --report artifacts/test-tasks/node-tests.json
 
