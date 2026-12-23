@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DEFAULT_CONFIG } = require('../src/infra/config');
+const { FIELDS } = require('../src/infra/configSchema');
 const exampleConfig = require('../config/config.example.json');
 const schema = require('../launcher_flutter/assets/config/windows-settings.json');
 
@@ -32,6 +33,19 @@ test('kernel-bound fields use real configuration paths and the matching patch/re
     assert.equal(field.interface.endpoint, '/api/config', field.path);
     assert.equal(field.interface.requestPath, `patch.${field.path}`);
     assert.equal(field.interface.readPath, `config.${field.path}`);
+  }
+});
+
+test('numeric launcher controls do not offer a slider value below the kernel minimum', () => {
+  for (const field of fields.filter(item =>
+    item.interface.kind === 'config-patch' &&
+    ['num', 'slider', 'sliderInput', 'selectnum'].includes(item.kind))) {
+    const spec = FIELDS[field.path];
+    if (!spec || spec.min === undefined) continue;
+    assert.ok(field.min == null || field.min >= spec.min,
+      `${field.path}: slider min ${field.min} < kernel min ${spec.min}`);
+    assert.ok(field.inputMin == null || field.inputMin >= spec.min,
+      `${field.path}: input min ${field.inputMin} < kernel min ${spec.min}`);
   }
 });
 
