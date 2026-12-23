@@ -127,7 +127,7 @@ function writeJsonAtomic(file, value) {
  *
  * subjects 文件按人归并、混有多个会话的记录，所以不能整份删，只能按归属精确筛：
  *   - scope 是 `chat:<本会话 hash>`：属于本会话；
- *   - scope 是别的会话 / `subject:` / `shared:`：属于别人或跨会话共享，绝不动；
+ *   - scope 是别的会话 / `subject:`：属于别人，绝不动；
  *   - scope 缺失或不合法：makeRecord 读盘时会按 source.chatId 推导归属，
  *     所以来源会话散列等于本会话的记录也属于本会话。
  */
@@ -139,10 +139,6 @@ function recordBelongsToChat(item, { chatId = '', chatHash: targetHash = '' } = 
   const scope = record.normalizeScope(item.scope);
   if (scope === targetScope) return true;
   if (scope) return false;
-  // normalizeScope 不认 shared:，但那是旧共享池的跨会话记录，不能当“scope 缺失”按来源删掉。
-  const rawScope = item.scope;
-  if (typeof rawScope === 'string' && /^shared:/.test(rawScope.trim())) return false;
-  if (rawScope && typeof rawScope === 'object' && rawScope.kind === 'shared') return false;
   const source = item.source && typeof item.source === 'object' ? item.source : null;
   const sourceChatId = source ? String(source.chatId || '') : '';
   if (!sourceChatId) return false;
@@ -196,7 +192,7 @@ function purgeChatRecords(memoryDir, { chatId = '', chatHash: targetHash = '' } 
   return { files, removed };
 }
 
-/** 清空所有长期记录（重置全部记忆时用）；只删 subjects/，不碰已废弃的 shared/ 或 legacy/ */
+/** 清空所有长期记录（重置全部记忆时用）；只删 subjects/，不碰 legacy/ */
 function clearAllSubjects(memoryDir) {
   const dir = path.join(memoryDir, SUBJECT_DIR);
   const existed = fs.existsSync(dir);
