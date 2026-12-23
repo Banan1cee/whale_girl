@@ -30,6 +30,7 @@ const STATES = Object.freeze(['active', 'archived', 'deleted']);
 /** scope 前缀；`chat:<hash>` 的 hash 是 sha1 前 16 位，和目录名同一口径 */
 const SCOPE_CHAT_RE = /^chat:([0-9a-f]{16})$/;
 const SCOPE_SUBJECT_RE = /^subject:([^\s:]+)$/;
+const SCOPE_SHARED_RE = /^shared:([^\s:]+)$/;
 
 /**
  * kind → 默认层。消息是短期，摘要/事件是中期，事实/关系/未完成话题是长期。
@@ -67,10 +68,11 @@ function normalizeScope(scope) {
   if (typeof scope === 'object') {
     if (scope.kind === 'chat' && scope.hash) return `chat:${scope.hash}`;
     if (scope.kind === 'subject' && scope.uid) return `subject:${scope.uid}`;
+    if (scope.kind === 'shared' && scope.uid) return `shared:${scope.uid}`;
     return '';
   }
   const text = String(scope).trim();
-  if (SCOPE_CHAT_RE.test(text) || SCOPE_SUBJECT_RE.test(text)) return text;
+  if (SCOPE_CHAT_RE.test(text) || SCOPE_SUBJECT_RE.test(text) || SCOPE_SHARED_RE.test(text)) return text;
   return '';
 }
 
@@ -80,7 +82,18 @@ function parseScope(scope) {
   if (m) return { kind: 'chat', hash: m[1] };
   m = SCOPE_SUBJECT_RE.exec(text);
   if (m) return { kind: 'subject', uid: m[1] };
+  m = SCOPE_SHARED_RE.exec(text);
+  if (m) return { kind: 'shared', uid: m[1] };
   return { kind: 'unknown', hash: '', uid: '' };
+}
+
+/** audience 决定「哪种会话能看到」：private / all / group:<hash> */
+function normalizeAudience(value) {
+  if (!value) return 'all';
+  const text = String(value).trim();
+  if (text === 'private' || text === 'all') return text;
+  if (/^group:[0-9a-f]{16}$/.test(text)) return text;
+  return 'all';
 }
 
 function normalizeSource(source) {
@@ -146,6 +159,7 @@ function makeRecord(input = {}) {
     confidence,
     importance,
     hits,
+    audience: normalizeAudience(input.audience),
     state,
     pinned: input.pinned === true,
     // 未完成话题（thread）用 open 表示，别的 kind 恒为 false
@@ -162,6 +176,37 @@ function makeRecord(input = {}) {
 function normalizeRecord(raw) {
   if (!raw || typeof raw !== 'object') return null;
   return makeRecord(raw);
+}
+
+/**
+ * 跨会话可见性。这是隐私红线的唯一实现，别在别处再写一份。
+ *
+ * scope 先限制来源会话，再由 audience 限制会话类型；跨会话记录还要求
+ * 事实所属的人确实出现在当前会话里。
+ */
+function visibleTo(record, audience = {}) {
+  if (!record || record.state !== 'active') return false;
+  const a = audience || {};
+  const chatHash = String(a.chatHash || '');
+  const isGroup = a.isGroup === true;
+  const uid = String(a.uid || '');
+  const roster = a.roster instanceof Set
+    ? a.roster
+    : new Set(Array.isArray(a.roster) ? a.roster.map(String) : []);
+  const parsed = parseScope(record.scope);
+  const aud = record.audience || 'all';
+
+  if (parsed.kind === 'chat' && parsed.hash !== chatHash) return false;
+  if (aud === 'private') {
+    if (isGroup) return false;
+    return !record.subject || record.subject === uid;
+  }
+  if (aud.startsWith('group:')) {
+    if (!isGroup || aud.slice('group:'.length) !== chatHash) return false;
+  }
+  if (parsed.kind === 'chat') return true;
+  if (!record.subject) return false;
+  return isGroup ? roster.has(record.subject) : uid === record.subject;
 }
 
 /** 中期 → 长期：只认「被反复用到」或「明确要求记住」，不认一次情绪 */
@@ -280,6 +325,7 @@ module.exports = {
   recordId,
   makeRecord,
   normalizeRecord,
+  visibleTo,
   shouldPromote,
   evictionScore,
   capRecords,

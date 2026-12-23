@@ -15,6 +15,8 @@ const episode = require('./episode');
 const compression = require('./compression');
 const retrieval = require('./retrieval');
 const search = require('./search');
+const scope = require('./scope');
+const sharedStore = require('./sharedStore');
 const record = require('./record');
 const recordStore = require('./recordStore');
 const { chatHash } = require('./hash');
@@ -410,7 +412,8 @@ class Store {
 
   messages(key, limit = 24) {
     this._assertOpen();
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this.chatStore.chats.get(String(key || '').slice(0, 240));
+    if (!chat) return [];
     return chat.messages.slice(-Math.max(0, Number(limit) || 0));
   }
 
@@ -470,6 +473,67 @@ class Store {
     const index = this._archiveIndex(key);
     if (!index) return [];
     return search.search(index, query, { topK });
+  }
+
+  /** 当前一轮的可见性上下文。群聊只允许注入当事人在场的公开事实。 */
+  audienceOf(key, { uid = '', isGroup = false } = {}) {
+    const chat = this.chatStore.ensureChat(key);
+    const roster = new Set();
+    if (chat) {
+      for (const card of chat.people.values()) {
+        if (card && card.uid) roster.add(String(card.uid));
+      }
+    }
+    return scope.buildAudience({
+      chatHash: chat ? chat.hash : '',
+      isGroup: isGroup === true,
+      uid,
+      roster,
+    });
+  }
+
+  /** 把本群已经认识的名字解析成 uid，不跨会话猜人。 */
+  _resolveMentionUids(key, names = []) {
+    const chat = this.chatStore.ensureChat(key);
+    const out = [];
+    if (!chat || !Array.isArray(names) || !names.length) return out;
+    const wanted = new Set(names.map((n) => String(n || '').trim()).filter(Boolean));
+    if (!wanted.size) return out;
+    for (const card of chat.people.values()) {
+      if (!card) continue;
+      const labels = [card.name, card.nickname].filter(Boolean).map(String);
+      if (labels.some((label) => wanted.has(label))) out.push(String(card.uid));
+    }
+    return out;
+  }
+
+  /** 当前说话人和被点名的人可用的公开事实。 */
+  sharedFor(key, { uid = '', isGroup = false, mentionedNames = [] } = {}) {
+    const audience = this.audienceOf(key, { uid, isGroup });
+    const subjects = new Set();
+    if (uid) subjects.add(String(uid));
+    for (const id of this._resolveMentionUids(key, mentionedNames)) subjects.add(id);
+    if (!subjects.size) return { records: [], audience };
+    return { records: sharedStore.forSubjects(this.memoryDir, subjects, audience), audience };
+  }
+
+  /** 显式把一条人物事实晋升到共享池。 */
+  promoteFact(key, uid, target = {}, { approvedBy = 'explicit', audience = 'all' } = {}) {
+    const chat = this.chatStore.ensureChat(key);
+    if (!chat || !chat.people.has(String(uid))) return { ok: false, reason: 'no_card' };
+    const records = this.chatStore.recordsOf(chat);
+    const id = target.id ? String(target.id) : '';
+    const text = target.text ? String(target.text).trim() : '';
+    const source = records.find((r) => (
+      r.subject === String(uid) && (id ? r.id === id : (text && r.text.includes(text)))
+    ));
+    if (!source) return { ok: false, reason: 'not_found' };
+    return sharedStore.promote(this.memoryDir, source, { approvedBy, audience });
+  }
+
+  /** 撤销公开副本，源记录保留。 */
+  revokeShared(uid, id) {
+    return sharedStore.revoke(this.memoryDir, uid, id);
   }
 
   /**

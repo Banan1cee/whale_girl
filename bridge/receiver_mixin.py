@@ -1003,6 +1003,7 @@ class ReceiverMixin:
             if quote is not None:
                 if is_group:
                     payload['reply_body'] = quote[2]
+                    payload['quote_reply_text'] = quote[2]
                 quoted_sender = quote[4]
                 payload['reply_to_user_id'] = quoted_sender
                 payload['reply_to_bot'] = bool(quoted_sender and quoted_sender in _ids)

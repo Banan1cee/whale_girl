@@ -1,6 +1,6 @@
 # 只读 Agent 插件工具
 
-聊天只读工具默认开启（`config.agentTools.enabled` 默认 `true`），之前显式关闭的设置不会被覆盖。官方 DeepSeek 的 `deepseek-flash` / `deepseek-v4-pro` 与 OpenCode Go 官方端点的 `deepseek-v4-pro` 是兼容模型：`deepseek-v4-pro`（官方或 OpenCode Go 官方端点）直接走原生工具调用，`deepseek-flash` 保留原生联网搜索并在同一轮附带宿主工具，其他非演示模型走文本工具协议（模型输出 `call_tools` JSON，由宿主校验后执行）。可在启动器「设置 → 高级模式 → 联网与链接」关闭「聊天只读工具」恢复旧流程，也可仅关闭「允许 Agent 搜网」：关掉后内置工具中不再出现网页搜索、天气、所在地和热榜，只保留梗词库、知识检索与本机时钟（宿主工具与已授权插件工具是否出现按各自门槛）。第三方插件默认不授权。模型可以查本地梗词库、当前会话可见的知识检索、网页、时间、所在地、天气和热榜；只开内置只读工具时每轮最多 2 次，同一轮也有宿主工具在场时上限提高到 4 次（见 `docs/Agent工具链.md`）。演示模式（`mock`）以及由插件接管 `chat.search@1` / `chat.generate@1` 的会话保留旧流程。日志中的 `[agent] stage=call tool=<名称>` 标出实际执行的工具名，不记录参数、正文或结果。
+聊天只读工具默认开启（`config.agentTools.enabled` 默认 `true`），之前显式关闭的设置不会被覆盖。官方 DeepSeek 的 `deepseek-flash` / `deepseek-v4-pro` 与 OpenCode Go 官方端点的 `deepseek-v4-pro`、`deepseek-v4.1-flash` 是兼容模型：`deepseek-v4-pro`（官方或 OpenCode Go 官方端点）与 OpenCode Go 的 `deepseek-v4.1-flash` 直接走原生工具调用，`deepseek-flash` 保留原生联网搜索并在同一轮附带宿主工具，其他非演示模型走文本工具协议（模型输出 `call_tools` JSON，由宿主校验后执行）。可在启动器「设置 → 高级模式 → 联网与链接」关闭「聊天只读工具」恢复旧流程，也可仅关闭「允许 Agent 搜网」：关掉后内置工具中不再出现网页搜索、天气、所在地和热榜，只保留梗词库、知识检索与本机时钟（宿主工具与已授权插件工具是否出现按各自门槛）。第三方插件默认不授权。模型可以查本地梗词库、当前会话可见的知识检索、网页、时间、所在地、天气和热榜；只开内置只读工具时每轮最多 2 次，同一轮也有宿主工具在场时上限提高到 4 次（见 `docs/Agent工具链.md`）。演示模式（`mock`）以及由插件接管 `chat.search@1` / `chat.generate@1` 的会话保留旧流程。日志中的 `[agent] stage=call tool=<名称>` 标出实际执行的工具名，不记录参数、正文或结果。
 
 ## 模型看到什么
 

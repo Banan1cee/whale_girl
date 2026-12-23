@@ -65,6 +65,8 @@ function normalizeInbound(payload, platform, { local = false } = {}) {
     // 只有本机微信桥接能把原始消息类型传入此标记；远程 webhook 不能声明命令来源。
     contentSource: local && declaredSource === 'text' && !pat && !replyToBot && !replyToName && !replyToUserId ? 'text' : '',
     atMe,
+    ...(platform === 'wechat' && isGroup && typeof body.quote_reply_text === 'string'
+      ? { quoteReplyText: body.quote_reply_text.slice(0, 2000) } : {}),
     replyToBot,
     ...(isGroup && typeof body.reply_body === 'string' ? { replyBody: body.reply_body } : {}),
     replyToName: String(replyToName || ''),
