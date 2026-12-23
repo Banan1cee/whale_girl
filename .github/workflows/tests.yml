@@ -7,9 +7,9 @@ name: tests
 # 在 Windows 验证 Node、Python 桥接（含 WinRT）和正式 Flutter 启动器。
 on:
   push:
-    branches: [main]
+    branches: [main, 'test/4.9.2-pr53']
   pull_request:
-    branches: [main]
+    branches: [main, 'test/4.9.2-pr53']
 
 permissions:
   contents: read
@@ -218,3 +218,13 @@ jobs:
             echo "::error title=测试 / 分层 / 编译::单元与启动器回归未通过，见上面的 checks job"
             exit 1
           fi
+
+  # 只为通过所有回归的测试分支提交构建。PR 不出包，也不向下传递签名密钥。
+  preview:
+    name: Windows 内测
+    needs: gate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/4.9.2-pr53'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/installer.yml
