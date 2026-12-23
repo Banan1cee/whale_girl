@@ -427,7 +427,8 @@ class MomentsService {
   }
   async _autoLike(job, generation) {
     if (!this._currentGeneration(generation) || this.autoBusy || this.autoLikeRemaining() <= 0) return;
-    const items = (job.items || []).filter((x) => x && x.id && !x.own && !x.likedByMe
+    const items = (job.items || []).filter((x) => x && x.id && x.own !== true && x.own !== null
+      && x.likedByMe !== true && x.likedByMe !== null
       && !this.state.liked.has(x.id) && !this.state.attempted[x.id]
       && String(x.text || '').trim().length >= 6 && !AUTO_LIKE_SKIP_RE.test(x.text || ''));
     if (!items.length) return;
@@ -734,10 +735,10 @@ class MomentsService {
           videoCount: Math.max(0, Math.min(100, Number(x.videoCount) || 0)),
           // 自动点赞要跳过自己的动态和已经点过赞的动态；这两个布尔值不能在这一层丢掉，
           // 否则 autoLike() 里的 !own / !likedByMe 永远看到 undefined。
-          own: x.own === true,
-          likedByMe: x.likedByMe === true,
+          own: x.own === true ? true : x.own === false ? false : null,
+          likedByMe: x.likedByMe === true ? true : x.likedByMe === false ? false : null,
           // 自动评论同样不能在已经留言过的动态下再发一条（状态文件丢失、或主人手动评过）。
-          commentedByMe: x.commentedByMe === true,
+          commentedByMe: x.commentedByMe === true ? true : x.commentedByMe === false ? false : null,
         };
       });
       job.images = images;

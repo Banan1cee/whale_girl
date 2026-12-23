@@ -4793,13 +4793,13 @@
                 "maximum": 100
               },
               "own": {
-                "type": "boolean"
+                "type": ["boolean", "null"]
               },
               "likedByMe": {
-                "type": "boolean"
+                "type": ["boolean", "null"]
               },
               "commentedByMe": {
-                "type": "boolean"
+                "type": ["boolean", "null"]
               }
             },
             "required": [
@@ -5134,13 +5134,13 @@
                 "maximum": 100
               },
               "own": {
-                "type": "boolean"
+                "type": ["boolean", "null"]
               },
               "likedByMe": {
-                "type": "boolean"
+                "type": ["boolean", "null"]
               },
               "commentedByMe": {
-                "type": "boolean"
+                "type": ["boolean", "null"]
               }
             },
             "required": [

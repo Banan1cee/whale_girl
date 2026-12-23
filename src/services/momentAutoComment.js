@@ -287,7 +287,8 @@ class MomentAutoComment {
     const st = this.settings();
     const out = [];
     for (const it of items || []) {
-      if (!it || !it.id || it.own === true || it.commentedByMe === true) continue;
+      if (!it || !it.id || it.own === true || (Object.hasOwn(it, 'own') && it.own !== false)
+        || it.commentedByMe === true || (Object.hasOwn(it, 'commentedByMe') && it.commentedByMe !== false)) continue;
       const text = String(it.text || '').trim();
       const imageFile = st.useImage ? String(images[it.id] || '') : '';
       // 有配图时可以很短（甚至没字），没配图就要求正文至少 8 个字

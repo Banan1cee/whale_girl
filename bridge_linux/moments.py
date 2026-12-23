@@ -172,7 +172,12 @@ def entries(frame):
             continue
         author, text = parts[0], parts[1]
         key = hashlib.sha256((author + "\n" + text).encode()).hexdigest()
-        rows.append((ref.node, {"id": key, "nickname": author, "text": text}))
+        rows.append((ref.node, {
+            "id": key, "nickname": author, "text": text, "create_time": 0,
+            # AT-SPI 当前无法可靠判断这些状态；显式返回未知，内核会跳过自动互动。
+            "own": None, "likedByMe": None, "commentedByMe": None,
+            "imageCount": 0, "videoCount": 0,
+        }))
     return rows
 
 
