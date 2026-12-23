@@ -52,6 +52,7 @@ class MomentCompatTest(unittest.TestCase):
         with patch('wechatauto.rhythm.gate'):
             result = MomentActionMenu.like(menu, True)
         self.assertIsInstance(result, WxResponse)
+        self.assertEqual(result['data']['state'], 'unknown')
         menu._find_button.assert_called_once()
         self.assertEqual(menu._find_button.call_args.args[0], ['取消'])
 
