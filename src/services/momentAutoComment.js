@@ -58,7 +58,8 @@ class MomentAutoComment {
     this.now = now;
     this.dir = moments && moments.dir ? moments.dir : '';
     this.cache = new Map();
-    this.drafts = new Map();
+    this.revision = 0;
+    this.policy = this.policyKey();
     this.lastImages = {};
     this.busy = false;
     this.timer = null;
@@ -231,6 +232,20 @@ class MomentAutoComment {
     return normalized.includes(wxid);
   }
 
+  policyKey() {
+    return JSON.stringify([this.settings(), this.config?.wechat?.account, this.config?.persona?.master?.wxids]);
+  }
+
+  reconcile() {
+    const policy = this.policyKey();
+    if (policy !== this.policy) {
+      this.policy = policy;
+      this.revision++;
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
   /** 读完后由 moments.js 调用；只排一次，等一会儿再动手 */
   onRead(job) {
     if (this.stopped) return;
@@ -239,11 +254,14 @@ class MomentAutoComment {
     if (!job || job.action || job.pluginId || query.keyword || query.username || query.own) return;
     // 只留在内存里给「试写一条」复用；配图路径不落盘，下次读取就换掉。
     this.lastImages = job.images && typeof job.images === 'object' ? { ...job.images } : {};
-    if (!this.settings().enabled) return;
     clearTimeout(this.timer);
+    this.timer = null;
+    this.revision++;
+    if (!this.settings().enabled) return;
+    const task = { ...job, revision: this.revision, policy: this.policyKey() };
     this.timer = setTimeout(() => {
       this.timer = null;
-      this._startRun(job);
+      this._startRun(task);
     }, DELAY_MS);
     this.timer.unref?.();
   }
@@ -269,7 +287,8 @@ class MomentAutoComment {
     const st = this.settings();
     const out = [];
     for (const it of items || []) {
-      if (!it || !it.id || it.own === true || it.commentedByMe === true) continue;
+      if (!it || !it.id || it.own === true || (Object.hasOwn(it, 'own') && it.own !== false)
+        || it.commentedByMe === true || (Object.hasOwn(it, 'commentedByMe') && it.commentedByMe !== false)) continue;
       const text = String(it.text || '').trim();
       const imageFile = st.useImage ? String(images[it.id] || '') : '';
       // 有配图时可以很短（甚至没字），没配图就要求正文至少 8 个字
@@ -349,21 +368,23 @@ class MomentAutoComment {
   }
 
   async run(job, attempt = 0) {
-    if (this.stopped) return null;
+    const account = job?.account;
+    if (!account || account !== this.account() || this.stopped) return null;
+    const revision = job.revision ?? this.revision;
+    const policy = job.policy ?? this.policyKey();
+    if (revision !== this.revision || policy !== this.policyKey()) return null;
     if (this.busy) { this.retry(job, attempt); return null; }
     const st = this.settings();
     if (!st.enabled || !this.inWindow() || st.maxPerDay <= 0) return null;
     // 没有可用模型时不评论：mock 模型只会返回占位文本。
     if (!this.llm || this.llm.isMock || typeof this.llm.complete !== 'function') return null;
     if (!this.moments || typeof this.moments.action !== 'function' || typeof this.moments.waitForJob !== 'function') return null;
-    const account = this.account();
-    if (!account) return null;
     const state = this.state(account);
     if (state.count >= st.maxPerDay) return null;
     if (state.lastAt && this.now() - state.lastAt < st.minGapMinutes * 60000) return null;
 
-    const items = (job && Array.isArray(job.items) && job.items.length)
-      ? job.items : ((this.moments.snapshot() || {}).items || []);
+    // 空读取不能回退到可能来自另一个账号的历史快照。
+    const items = Array.isArray(job.items) ? job.items : [];
     const list = this.eligible(items, state, (job && job.images) || {});
     if (!list.length) return null;
 
@@ -375,23 +396,33 @@ class MomentAutoComment {
       if (keyword.length < 4 || items.some((other) => other && other.id !== item.id
         && other.nickname === item.nickname && String(other.text || '').replace(/\s+/g, ' ').startsWith(keyword))) return null;
       // 任务槽被占用时会重试；草稿留一小会儿，重试不必再让模型写一遍。
-      const cached = this.drafts.get(item.id);
-      const comment = cached && this.now() - cached.at < DRAFT_TTL_MS ? cached.comment
+      const cached = job.draft;
+      const comment = cached && cached.id === item.id && cached.wxid === item.wxid
+        && this.now() - cached.at < DRAFT_TTL_MS ? cached.comment
         : await this.compose(item, st);
-      if (!comment) return null;
-      this.drafts.set(item.id, { at: this.now(), comment });
+      const stillAllowed = () => !this.stopped && revision === this.revision
+        && account === this.account() && policy === this.policyKey() && this.inWindow()
+        && this.resolvePublisher(item.nickname) === item.wxid && this.allowed(item.wxid);
+      if (!comment || !stillAllowed()) return null;
+      const next = this.state(account);
+      if (next.commented[item.id] || next.count >= st.maxPerDay
+        || (next.lastAt && this.now() - next.lastAt < st.minGapMinutes * 60000)) return null;
 
       let queued;
       try {
-        queued = this.moments.action({ action: 'comment', publisher: item.nickname, keyword, content: comment, account });
+        queued = this.moments.action({ action: 'comment', publisher: item.nickname, keyword, content: comment, account },
+          { autoCommentAllowed: stillAllowed });
       } catch (err) {
         // 「已有任务，请稍候」= 自动点赞正占着唯一任务槽；等它跑完再试。
-        if (err && err.statusCode === 409) { this.retry(job, attempt); return null; }
+        if (err && err.statusCode === 409) {
+          const draft = { id: item.id, wxid: item.wxid, at: this.now(), comment };
+          this.retry({ ...job, revision, policy, draft }, attempt);
+          return null;
+        }
         this.warn('评论入队失败', err);
         return null;
       }
       const at = this.now();
-      const next = this.state(account);
       // 入队就算用掉今天的额度和间隔：失败也不补发，避免在同一条动态上反复尝试。
       next.commented[item.id] = { at, status: 'queued' };
       next.count += 1;
@@ -400,11 +431,10 @@ class MomentAutoComment {
       const final = await this.moments.waitForJob(queued.id, RESULT_WAIT_MS);
       // 界面点击成功只代表操作已执行，微信服务器结果未核验（内核的 unconfirmed）。
       const status = final && final.status === 'unconfirmed' ? 'performed'
-        : final && final.status === 'failed' ? 'failed' : 'unknown';
+        : final && ['failed', 'cancelled'].includes(final.status) ? final.status : 'unknown';
       next.commented[item.id].status = status;
       next.log = [{ at: this.now(), status, chars: Array.from(comment).length }].concat(next.log).slice(0, KEEP_LOG);
       this.save(account);
-      this.drafts.delete(item.id);
       this.logger?.info?.(`朋友圈自动评论：${status} chars=${Array.from(comment).length}`);
       return status;
     } finally {

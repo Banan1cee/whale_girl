@@ -153,6 +153,7 @@ function reloadRuntimeConfig(runtime) {
   runtime.momentsPublisher?.reconcile();
   // API 保存与文件监听走同一次调度，避免某条入口遗漏热重载副作用。
   runtime.moments?.startAutoRead?.();
+  runtime.momentAutoComment?.reconcile?.();
   runtime.stickerService?.reconcile();
   if (runtime.llm && typeof runtime.llm.reload === 'function') runtime.llm.reload();
   return result;
