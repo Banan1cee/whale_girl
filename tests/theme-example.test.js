@@ -35,7 +35,7 @@ async function main() {
     events: {on(event, listener) { eventListeners.set(event, listener); subscriptions++; if (event === 'runtime.changed') runtimeListener = listener; }},
     navigation: {openNative: async page => navigations.push(page), getCurrent: async () => ({page: 'status'}), navigate: async page => {themeNavigations.push(page); eventListeners.get('navigation.changed')({page});}},
   }});
-  for (const match of html.matchAll(/<script\b[^>]*src=["']([^"']+)["'][^>]*><\/script>/gi)) {
+  for (const match of html.matchAll(/<script\b[^>]*src=["']([^"']+)["'][^>]*>/gi)) {
     vm.runInContext(fs.readFileSync(path.join(root, path.dirname(theme.ui.entry), match[1]), 'utf8'), context);
   }
   if (theme.ui.script) vm.runInContext(fs.readFileSync(path.join(root, theme.ui.script), 'utf8'), context);
