@@ -1,0 +1,27 @@
+// 随启动器发布的官方审核摘要，与 WPF 登记表同步。
+const officialPluginRecords = [
+  {
+    'id': 'gengwiki',
+    'version': '1.0.0',
+    'manifestSha256':
+        'f944aabeb239235a05fa9309ef9e45aa5605e026d6bd65141ccee575467f5f2c',
+    'catalogSha256':
+        '2af1af6f829a425955f8eba2a9d76b06d56492a4b4e5c2d36ed6c86825b58cc0',
+    'packageSha256':
+        '960de930f8542751c2c8a23b27f43bc03ab25f9560b88ef9f28f552114a255fd',
+    'entrySha256':
+        '56ba1456f0266705e8ce166561a88ff4fddca894c7c8d909abc128352af96980'
+  },
+  {
+    'id': 'gengwiki-companion',
+    'version': '1.0.0',
+    'manifestSha256':
+        '75e8152fff16c390e6ceb077ca2a795c48090748cc0812c0b1839efda7b181d7',
+    'catalogSha256':
+        'd3e590eecf468dbd495ea2d1054d76a6314977609d086703a038b37c3d4c9389',
+    'packageSha256':
+        'fe4b9627be98e7e6c4fd7b166b41c9b134d2a280e2e98623f3f73b102c7008b6',
+    'entrySha256':
+        '5ee4daa4649b5da27b44472a31a96dfe15d3c119cc6c2626deb68e87db24da53'
+  }
+];

@@ -4,6 +4,13 @@ using System.IO;
 using WhaleLauncher;
 
 void Check(bool ok, string message) { if (!ok) throw new Exception(message); Console.WriteLine("PASS: " + message); }
+
+var updateSources = UpdateService.GetAssetBases("4.3.0");
+Check(updateSources.Length == 8
+    && updateSources[0] == "https://github.com/whalegirl12/whale_girl/releases/download/windows-v4.3.0"
+    && updateSources[4] == "https://github.com/whalegirl12/whale_girl/releases/download/v4.3.0",
+    "Update downloads use versioned assets from the migrated repository");
+Check(UpdateService.GetAssetBases("../main").Length == 0, "Invalid version cannot become a download URL");
 var parse = typeof(UpdateManifestService).GetMethod("Parse", BindingFlags.Static | BindingFlags.NonPublic);
 var manifest = (UpdateManifest)parse.Invoke(null, new object[] { "{\"latest\":\"4.0.6\",\"message\":\"新版发布\",\"release_notes\":\"### 修复\\n- 修复编码切换。\\n  - 内部实现细节\\n- 支持私聊记忆清理。\"}" });
 var summary = UpdateManifestService.ReleaseSummary(manifest);

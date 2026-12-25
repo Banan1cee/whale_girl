@@ -9,7 +9,10 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { resolveRuntimePaths } = require('./platform');
 const { readJson } = require('./jsonFile');
+const { replaceFileAtomicSync } = require('./atomicFile');
+const { parseBoolean } = require('./configValues');
 
 /**
  * 模型服务预设。needsKey 表示必须填 API Key；本地地址（localhost/内网）会自动免 Key。
@@ -27,12 +30,12 @@ const PROVIDERS = {
     visionModels: ['deepseek-flash'],
   },
   zhipu: {
-    label: '智谱 GLM（含免费文本 / 免费视觉）',
+    label: '智谱 GLM（免费文本 glm-4.7-flash / 免费视觉 glm-4.6v-flash）',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     model: 'glm-4.7-flash',
     needsKey: true,
-    hint: 'bigmodel.cn 注册拿 Key。默认免费文本 glm-4.7-flash，旗舰 glm-5.3（只收文本）；免费视觉 glm-4.6v-flash，原生多模态的 glm-5.3-flash 也能当聊天模型',
-    models: ['glm-4.7-flash', 'glm-5.3', 'glm-4.7', 'glm-4.5-air', 'glm-4.6v-flash', 'glm-5.3-flash'],
+    hint: 'bigmodel.cn 注册拿 Key。新款 GLM-5.4；免费文本 glm-4.7-flash / glm-4.5-flash，免费视觉 glm-4.6v-flash / glm-4.1v-thinking-flash。免费额度以平台当前规则为准。',
+    models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-4.7-flash', 'glm-4.5-flash', 'glm-4.7', 'glm-4.5-air', 'glm-4.6v-flash', 'glm-4.1v-thinking-flash'],
     // 这些模型本身就能收图片：选中它们当聊天模型时，看图模型自动同步成同一个，
     // 不用再手动去「看图」里改一遍（启动器会显示当前跟随的是哪个）。
     // glm-4.6v-flash 是免费视觉；glm-5.3-flash 是 GLM-5 系列首个原生多模态模型。
@@ -43,7 +46,7 @@ const PROVIDERS = {
     baseUrl: 'https://api.siliconflow.cn/v1',
     model: 'deepseek-ai/DeepSeek-V4.1-Flash',
     needsKey: true,
-    hint: '注册送额度，模型名里带斜杠；例如 deepseek-ai/DeepSeek-V4.1-Flash',
+    hint: '注册赠送额度；可用免费模型和额度随账号、地域及平台策略变化，以 SiliconFlow 模型广场标注为准。模型名里带斜杠，例如 deepseek-ai/DeepSeek-V4.1-Flash。',
     models: [
       'deepseek-ai/DeepSeek-V4.1-Flash',
       'deepseek-ai/DeepSeek-V4-Pro',
@@ -60,10 +63,10 @@ const PROVIDERS = {
     // 默认用免费额度最稳的 flash 档；plus / max 作为能力升级项。
     model: 'qwen3.8-flash',
     needsKey: true,
-    hint: '阿里云百炼开通后拿 Key（sk- 开头）。qwen3.7 / qwen3.8 支持官方搜索；qwen4.0 系列可在模型框直接填写。语音转写使用专用 qwen3-asr-flash。报 429 请检查额度和限流',
-    models: ['qwen3.8-flash', 'qwen3.7-flash', 'qwen3.7-plus', 'qwen3.8-max'],
+    hint: '阿里云百炼开通后拿 Key（sk- 开头）。新款 qwen4-max；低成本/免费试用额度以百炼控制台当前账号为准，常用低成本模型 qwen3.8-flash。语音转写使用专用 qwen3-asr-flash。报 429 请检查额度和限流。',
+    models: ['qwen4-max', 'qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3.7-flash'],
     // 百炼当前图文模型均走多模态能力，不能把 Flash 系列误标为仅文本。
-    visionModels: ['qwen3.8-flash', 'qwen3.7-flash', 'qwen3.7-plus', 'qwen3.8-max'],
+    visionModels: ['qwen4-max', 'qwen3.8-flash', 'qwen3.7-flash', 'qwen3.7-plus', 'qwen3.8-max'],
   },
   doubao: {
     label: '豆包 Doubao（火山方舟）',
@@ -230,12 +233,11 @@ const DEFAULT_CONFIG = {
   // 关闭时整个功能不生效：不挑图、不回包带字段、桥接不轮询、测试接口 404。
   sticker: {
     collectReceived: false,
+    // 新装和升级均默认按含义选图，保留用户之后明确选择的模式。
+    mode: 'smart',
+    fallback: false,
     dir: 'data/stickers',
-    // 三类内置 + 自定义分类：发哪一类仍由模型在回复里用 [[sticker:分类]] 决定，
-    // 程序不猜情绪、不按概率配图。demandChance 只决定“这一轮要不要在尾部提醒她带一张”，
-    // 0 = 完全不提醒（只靠模型自觉），0.7 ≈ 五到六成轮次提醒，1 = 每轮都提醒。
-    // ensureSend=true 时，命中提醒的轮次即使模型没写标记也由程序补一张（按回复语气选分类），
-    // 这样 1.0 才约等于“每轮都发”；难过/求助的严肃窗口仍然不发。
+    // 提醒概率不参与排序。补图也要遵循本轮候选与回退策略。
     // 自定义分类存在 data/sticker-categories.json（不进 config，避免被表单转成字符串）。
     testChat: '文件传输助手', // 启动器「发送测试表情包」默认发到哪
     demandChance: 0.7,
@@ -305,7 +307,12 @@ const DEFAULT_CONFIG = {
     maxPerDay: 6,
     quietAfterMinutes: 20,
   },
+  groupIdle: {
+    enabled: false, groups: [], silenceMinutes: 60, cooldownMinutes: 120,
+    maxPerDay: 2, windows: ['09:00-23:00'],
+  },
   group: {
+    freeChatGroups: [], // 空列表保留旧行为：所有允许发言的群均可按概率插话
     mutedGroups: [],
     requireAt: true,
     freeChat: false,
@@ -460,7 +467,10 @@ function migrateSampling(cfg, log) {
 function loadConfig({ root = projectRoot(), env = process.env, readOnly = false } = {}) {
   const { registerSecrets } = require('./redact');
   registerSecrets(env);
-  const configPath = require('./configPath').configPath(root);
+  const runtimePaths = resolveRuntimePaths(root, env);
+  const configPath = fs.existsSync(runtimePaths.configFile) || !fs.existsSync(path.join(root, 'config.json'))
+    ? runtimePaths.configFile
+    : path.join(root, 'config.json');
   const configExists = fs.existsSync(configPath);
   // 解析失败不能悄悄当成「空配置」：那会让所有默认值顶上来，用户看到的是
   // 「配置全没了」，日志里却一个字都没有（真实事故：手填路径写了单反斜杠，
@@ -492,8 +502,12 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false 
   const oldSearch = fromFile.websearch?.api;
   if (oldSearch && !Object.prototype.hasOwnProperty.call(oldSearch, 'followChat') && oldSearch.providers?.length) cfg.websearch.api.followChat = false;
   registerSecrets(cfg);
-  // 表情包不再按概率发送（分类由模型标记决定），旧的 chances / genericChance
-  // 即使还留在 config.json 里也不参与运行，这里不再做任何兼容搬移。
+  // 校验器接受旧版表单保存的字符串布尔值，发送和管理接口要读到相同的开关。
+  if (isPlainObject(cfg.sticker)) {
+    for (const key of ['fallback', 'ensureSend']) {
+      cfg.sticker[key] = parseBoolean(cfg.sticker[key]) ?? cfg.sticker[key];
+    }
+  }
   // 老配置迁移（在 env 覆盖之前做，避免把用户的 env 设置改掉）
   const migrated = migrateSampling(cfg);
   if (migrated && configExists && !readOnly) {
@@ -532,12 +546,8 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false 
     ...cfg,
     root,
     paths: {
-      root,
-      dataDir: path.join(root, 'data'),
+      ...runtimePaths,
       configFile: configPath,
-      settingsFile: path.join(root, 'data', 'settings.json'),
-      storeFile: path.join(root, 'data', 'store.json'),
-      logFile: path.join(root, 'data', 'whale.log'),
     },
     env: mergedEnv,
     configExists,
@@ -546,8 +556,8 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false 
 }
 
 /** 首次运行时生成 config.json，方便用户直接编辑 */
-function ensureConfigFile(root = projectRoot()) {
-  const target = require('./configPath').configPath(root);
+function ensureConfigFile(root = projectRoot(), env = process.env) {
+  const target = require('./configPath').configPath(root, env);
   if (fs.existsSync(target)) return target;
   const example = path.join(root, 'config', 'config.example.json');
   if (fs.existsSync(example)) {
@@ -593,9 +603,7 @@ function saveSettings(cfg, patch) {
   // settings.json 存所有服务商 Key；直接 writeFileSync 中途崩溃会留下半截
   // JSON，loadSettings 静默回落 {}，表现为所有 Key 突然消失。
   const file = cfg.paths.settingsFile;
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  replaceFileAtomicSync(file, JSON.stringify(next, null, 2), 'utf8');
   return next;
 }
 

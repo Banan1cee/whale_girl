@@ -3,6 +3,7 @@ import ast
 import importlib.util
 from pathlib import Path
 import sys
+import shutil
 import tempfile
 import unittest
 
@@ -44,6 +45,21 @@ ACCESS = '''class AccessibilityGate:
 '''
 
 class RuntimeSourceTest(unittest.TestCase):
+    def test_shipped_vendor_prepares_without_touching_upstream_and_is_idempotent(self):
+        source = script.parents[1] / 'vendor' / 'wechatauto'
+        upstream = {p.relative_to(source): p.read_bytes() for p in source.rglob('*') if p.is_file()}
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / 'runtime/python/Lib/site-packages/wechatauto'
+            shutil.copytree(source, package)
+            changed = mod.prepare(tmp)
+            self.assertEqual({p.name for p in changed}, {'uia_driver.py', 'accessibility.py', 'db.py'})
+            for file in package.rglob('*.py'):
+                ast.parse(file.read_text(encoding='utf-8'), filename=str(file))
+            prepared = {p.relative_to(package): p.read_bytes() for p in package.rglob('*') if p.is_file()}
+            mod.prepare(tmp)
+            self.assertEqual(prepared, {p.relative_to(package): p.read_bytes() for p in package.rglob('*') if p.is_file()})
+        self.assertEqual(upstream, {p.relative_to(source): p.read_bytes() for p in source.rglob('*') if p.is_file()})
+
     def test_duplicate_staticmethod_removed_and_works_both_call_styles(self):
         with tempfile.TemporaryDirectory() as tmp:
             pkg = Path(tmp) / 'runtime/python/Lib/site-packages/wechatauto'

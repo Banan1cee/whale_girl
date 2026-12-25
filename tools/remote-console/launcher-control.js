@@ -18,9 +18,62 @@ const featureActions = new Set(['voice-read', 'voice-toggle', 'voice-save', 'voi
   'voice-test', 'voice-test-status', 'voice-install-driver', 'sticker-open', 'sticker-open-collected', 'moments-open-pictures',
   'appearance-read', 'appearance-save',
   'market-read', 'market-install', 'market-enabled', 'market-remove']);
+const privateActions = new Set(['kernel-request']);
+const kernelGetPaths = new Set([
+  '/api/status', '/api/features', '/api/persona', '/api/persona/presets', '/api/config', '/api/settings',
+  '/api/wechat/accounts', '/api/reminders', '/api/diary', '/api/moments/settings',
+  '/api/moments/publish-settings', '/api/moments/latest', '/api/stickers/status',
+]);
+const kernelPostPaths = new Set([
+  '/api/config', '/api/features', '/api/persona', '/api/persona/preset', '/api/persona/preset/save',
+  '/api/persona/preset/rename', '/api/persona/preset/delete', '/api/settings',
+  '/api/wechat/accounts/refresh', '/api/wechat/account', '/api/reminders/cancel', '/api/diary/generate',
+  '/api/moments/settings', '/api/moments/publish-settings', '/api/moments/publish-test',
+  '/api/moments/read', '/api/moments/action', '/api/stickers/upload',
+  '/api/stickers/test', '/api/stickers/category', '/api/stickers/delete', '/api/stickers/import-presets',
+]);
+const kernelRequestMaxBytes = 8 * 1024 * 1024;
+const defaultRequestMaxBytes = 150 * 1024;
+const kernelResponseMaxBytes = 16 * 1024 * 1024;
+const defaultResponseMaxBytes = 512 * 1024;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const stickerField = (value, max) => typeof value === 'string' && value.length > 0 &&
+  value.length <= max && !/[\x00-\x1f]/.test(value);
+
+function allowedKernelRequest(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  if (Object.keys(payload).some(key => !['method', 'path', 'body', 'query'].includes(key))) return false;
+  const { method, path: requestPath, body } = payload;
+  if ((method !== 'GET' && method !== 'POST') || typeof requestPath !== 'string' ||
+      requestPath.length > 2048 || requestPath.includes('\\') || requestPath.includes('\0') ||
+      requestPath.includes('#') || requestPath.includes('//') || requestPath.includes('%') ||
+      !requestPath.startsWith('/api/')) return false;
+  if (method === 'GET') {
+    if (Object.prototype.hasOwnProperty.call(payload, 'body')) return false;
+    if (requestPath === '/api/stickers/image') {
+      const query = payload.query;
+      if (!query || typeof query !== 'object' || Array.isArray(query)) return false;
+      const keys = Object.keys(query);
+      if (keys.length !== 2 || !keys.includes('emotion') || !keys.includes('name')) return false;
+      return stickerField(query.emotion, 80) && stickerField(query.name, 420);
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, 'query')) return false;
+    if (kernelGetPaths.has(requestPath)) return true;
+    if (requestPath.startsWith('/api/moments/result?id=')) {
+      const value = requestPath.slice('/api/moments/result?id='.length);
+      return uuid.test(value);
+    }
+    return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(payload, 'query')) return false;
+  if (!kernelPostPaths.has(requestPath) || !body || typeof body !== 'object' || Array.isArray(body)) return false;
+  return true;
+}
 
 async function launcherControl(action, payload) {
-  if (!actions.has(action) && !configurationActions.has(action) && !featureActions.has(action)) throw new Error('未知操作。');
+  if (!actions.has(action) && !configurationActions.has(action) && !featureActions.has(action)
+      && !privateActions.has(action)) throw new Error('未知操作。');
+  if (privateActions.has(action) && !allowedKernelRequest(payload)) throw new Error('这个内核操作不允许。');
   const root = appRoot.toUpperCase();
   const id = createHash('sha256').update(root).digest('hex').toUpperCase();
   const file = path.join(process.env.LOCALAPPDATA, 'WhaleGirlRemoteConsole', 'launcher-' + id + '.json');
@@ -32,15 +85,20 @@ async function launcherControl(action, payload) {
   } catch {
     throw new Error('请在电脑上打开新版鲸鲸启动器。');
   }
+  const message = Buffer.from(target.key + ' ' + JSON.stringify({ action, payload }) + '\n', 'utf8');
+  if (message.length > (privateActions.has(action) ? kernelRequestMaxBytes : defaultRequestMaxBytes)) {
+    throw new Error('启动器操作内容过长。');
+  }
+  const responseLimit = privateActions.has(action) ? kernelResponseMaxBytes : defaultResponseMaxBytes;
   return new Promise((resolve, reject) => {
     const socket = createConnection({ host: '127.0.0.1', port: target.port });
     const chunks = [];
     let size = 0;
     const timeout = setTimeout(() => socket.destroy(new Error('启动器操作超时，请刷新诊断。')), 40000);
-    socket.on('connect', () => socket.write(target.key + ' ' + JSON.stringify({ action, payload }) + '\n'));
+    socket.on('connect', () => socket.write(message));
     socket.on('data', chunk => {
       size += chunk.length;
-      if (size > 512 * 1024) socket.destroy(new Error('启动器返回内容过长。'));
+      if (size > responseLimit) socket.destroy(new Error('启动器返回内容过长。'));
       else chunks.push(chunk);
     });
     socket.on('end', () => {

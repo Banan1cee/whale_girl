@@ -22,7 +22,7 @@ const REPO = 'Banan1cee/whale_girl';
 
 const ACTIONS = ['none', 'open_url', 'check_update'];
 const LEVELS = ['info', 'warn', 'critical'];
-const URL_HOSTS = ['github.com', 'raw.githubusercontent.com', 'bot.zyyc.cc', 'afdian.com'];
+const URL_HOSTS = ['github.com', 'raw.githubusercontent.com', 'wgirl.zyyc.cc', 'afdian.com'];
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION_RE = /^[vV]?\d+(?:\.\d+){1,3}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -331,7 +331,7 @@ function usage() {
   --push               提交并推送当前分支，打印 PR 链接（不会直接推 main）
 
 示例：
-  node scripts/announce.js "域名已更新" "官网正式域名为 bot.zyyc.cc" --level warn
+  node scripts/announce.js "域名已更新" "官网正式域名为 wgirl.zyyc.cc" --level warn
   node scripts/announce.js --list
   node scripts/announce.js --seed-local tests/fixtures/announcements-sample.json
 `;

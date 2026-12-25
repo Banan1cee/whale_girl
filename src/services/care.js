@@ -287,6 +287,7 @@ function careTargets(config, options = {}) {
     const name = isFile ? '文件传输助手' : (hit ? hit.label || hit.name : wxid);
     if (sendDenial(config, { chatId: wxid, names: [name, hit?.name, hit?.remark], isGroup })) continue;
     const masterHit = !isGroup && isMasterTarget(config, wxid, contacts);
+    if (isGroup && parseBoolean(config.groupIdle?.enabled) === true && config.groupIdle?.groups?.includes(wxid)) continue;
     if (master && !masterHit) continue;
     if (isGroup ? !groups : !isFile && !masterHit && !others) continue;
     out.push({ wxid, name, isGroup, kind: isGroup ? 'group' : (masterHit ? 'master' : 'other') });

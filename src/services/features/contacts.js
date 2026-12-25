@@ -46,6 +46,7 @@ function create(runtime) {
         account: text(body.account, 120) || '',
         items: Array.isArray(body.items) ? body.items : [],
         at: Number(body.at) || Date.now(),
+        complete: body?.complete !== false,
       });
       return { ok: true, ...out };
     },

@@ -1,5 +1,8 @@
 'use strict';
 
+const meanings = require('../adapters/stickerMeanings');
+const { describeError } = require('../infra/errors');
+
 function createStickerOps({ stickers }) {
   return {
   stickerFor(decision, text) {
@@ -11,25 +14,34 @@ function createStickerOps({ stickers }) {
     const msg = (decision && decision.msg) || {};
     if (msg.platform !== 'wechat' || !msg.chatId) return null;
     let category = decision && decision.stickerCategory;
+    // 无效或失效的单图编号必须跳过，不能落到相近分类随机发另一张。
+    let exact = /^图[:：]/.test(category || '');
+    if (exact && (!decision.stickerChoice || category !== decision.stickerChoice.code)) return null;
+    const { mode, fallback } = meanings.settings(this.config);
+    const userText = String(msg.cleanText || msg.text || '');
+    const ensure = /^(1|true|on|yes)$/i.test(String(this.config.sticker?.ensureSend || '')) && decision?.stickerDemand;
+    if (mode !== 'category' && meanings.askingAboutImage(userText) && !meanings.repeatRequest(userText)) return null;
+    if (mode !== 'category' && !exact) {
+      if (!category && decision?.stickerChoice && (ensure || stickers.isStickerRequest(userText))) {
+        category = decision.stickerChoice.code;
+        exact = true;
+      } else if (!fallback || decision?.hasStickerChoices || meanings.repeatRequest(userText)) return null;
+    }
     // 模型可能写中文名（开心/撒娇），统一成内部 key 再判断有没有图
-    if (category) {
+    if (category && !exact) {
       const normalized = stickers.categoryFromName(this.config, category);
       if (normalized) category = normalized;
     }
     // 模型写了空分类/写错名字：换成家族里第一个有图的
-    if (category && !stickers.isUsableCategory(this.config, category)) {
+    if (category && !exact && !stickers.isUsableCategory(this.config, category)) {
       category = stickers.resolveUsableCategory(this.config, category);
     }
     // 用户明确要，或这一轮命中提醒且开了“必发”：模型没写标记也补一张。
     // 必发只在命中提醒的轮次生效；严肃/求助轮次 demand 本来就是 false。
     if (!category) {
-      const userText = String(msg.cleanText || msg.text || '');
-      const rawEnsure = this.config.sticker && this.config.sticker.ensureSend;
-      const ensure = rawEnsure === true || rawEnsure === 1 || /^(1|true|on|yes)$/i.test(String(rawEnsure || ''));
-      const demanded = Boolean(decision && decision.stickerDemand);
-      if (stickers.isStickerRequest(userText) || (ensure && demanded)) {
+      if (stickers.isStickerRequest(userText) || ensure) {
         category = stickers.categoryInText(this.config, userText)
-          || (ensure && demanded ? stickers.moodCategory(this.config, userText + '\n' + String(text || '')) : '')
+          || (ensure ? stickers.moodCategory(this.config, userText + '\n' + String(text || '')) : '')
           || stickers.defaultCategory(this.config);
       }
     }
@@ -39,7 +51,7 @@ function createStickerOps({ stickers }) {
     }
     if (decision) decision.stickerCategory = category;
     try {
-      return this.stickerService.plan(msg, category);
+      return this.stickerService.plan(msg, category, decision?.stickerChoice);
     } catch (err) {
       if (this.logger) this.logger.warn('[sticker] stage=plan result=failed ' + describeError(err));
       return null;

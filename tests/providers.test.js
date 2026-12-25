@@ -65,11 +65,16 @@ test('智谱预设：地址和默认模型正确，没 Key 时是演示模式', 
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
 });
 
-test('智谱预设同时支持 GLM-5.3、免费文本与免费视觉', () => {
+test('智谱预设提供 GLM-5.4 新款与 GLM 免费模型', () => {
   const z = PROVIDERS.zhipu;
-  assert.ok(z.models.includes('glm-5.3'), '要有旗舰 GLM-5.3');
+  assert.ok(z.models.includes('glm-5.4'), '新款 GLM-5.4 应在候选列表');
+  assert.ok(z.models.includes('glm-5.3'), '仍保留 GLM-5.3 兼容选项');
+  assert.ok(z.models.includes('glm-4.5-flash'), '补充免费文本 GLM-4.5-Flash');
   assert.ok(z.models.includes('glm-4.7-flash'), '要有免费文本 GLM-4.7-Flash');
   assert.equal(z.model, 'glm-4.7-flash', '默认走免费文本');
+  assert.ok(z.models.includes('glm-5.4'), '候选列表包含 GLM-5.4 新款模型');
+  assert.ok(PROVIDERS.qwen.models.includes('qwen4-max'), '候选列表包含 Qwen4-Max 新款模型');
+  assert.ok(PROVIDERS.qwen.visionModels.includes('qwen4-max'), 'Qwen4-Max 支持视觉跟随');
   assert.equal(DEFAULT_CONFIG.vision.model, 'glm-4.6v-flash', '免费视觉默认用 GLM-4.6V-Flash');
   assert.match(z.hint, /glm-4\.6v-flash/, '提示里要写清免费视觉用哪个');
   assert.ok(z.models.includes('glm-4.6v-flash'), '免费视觉也能当聊天模型选');

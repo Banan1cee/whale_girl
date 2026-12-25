@@ -1,0 +1,14 @@
+{
+  "type": "column",
+  "children": [
+    {
+      "type": "text",
+      "text": "Custom theme"
+    },
+    {
+      "type": "button",
+      "text": "Settings",
+      "page": "settings"
+    }
+  ]
+}

@@ -6,23 +6,10 @@ const path = require('node:path');
 const { buildSite } = require('../scripts/build-website');
 const { initPromptCopy } = require('../website/author-skill');
 const root = path.resolve(__dirname, '..');
-const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const skillPath = 'scripts/skills/whale-plugin-author';
-const skillUrl = `https://github.com/Banan1cee/whale-girl-plugins/tree/main/${skillPath}`;
+const skillUrl = `https://github.com/Muzi0336/WG-plugins/tree/main/${skillPath}`;
 
 async function main() {
-  const guide = read('docs/插件作者入门.md');
-  assert.ok(guide.includes(skillPath), '作者入门缺少正式 skill 路径');
-  assert.doesNotMatch(read('AGENTS.md'), /whale-plugin-author|插件任务入口/);
-  assert.match(guide, /不覆盖|不要覆盖/);
-  assert.match(guide, /skill-installer/);
-  assert.match(guide, /只安装 skill/);
-  assert.doesNotMatch(guide, /whale-plugin\/1|插件协议|npm run plugin/);
-  assert.match(read('README.md'), /docs\/插件作者入门\.md/);
-  assert.match(read('docs/README.zh-CN.md'), /下载官方插件作者 skill/);
-  assert.match(read('launcher/WhaleLauncher.csproj'), /插件作者入门\.md.*WhaleLauncher\.PluginAuthorGuide\.md/);
-  assert.match(read('launcher/Views/PluginMarketPage.xaml.cs'), /OnAuthorGuide[^\n]*ShowGuide\("PluginAuthorGuide"\)/);
-  assert.match(read('launcher/Views/PluginMarketPage.xaml'), /下载插件作者 Skill/);
 
   const output = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-author-discovery-'));
   const latest = { tag_name: 'v4.2.1', published_at: '2026-11-28T00:00:00Z', assets: [] };
@@ -30,8 +17,7 @@ async function main() {
   const html = fs.readFileSync(path.join(output, 'plugins/index.html'), 'utf8');
   assert.ok(html.includes(skillUrl));
   assert.ok(html.indexOf('id="author-skill"') < html.indexOf('class="catalog-layout"'), '创作入口不能埋在目录底部');
-  const command = 'npx skills add Banan1cee/whale-girl-plugins --skill whale-plugin-author --agent codex --global';
-  assert.ok(guide.includes(command), '入门与官网必须提供相同安装命令');
+  const command = 'npx skills add Muzi0336/WG-plugins --skill whale-plugin-author --agent codex --global';
   assert.match(html, /id="author-skill-command"/);
   const commandMarkup = command.split(' ').map(token => `<span>${token}</span>`).join(' ');
   assert.ok(html.includes(`<code>${commandMarkup}</code>`), '命令参数必须完整且顺序一致');

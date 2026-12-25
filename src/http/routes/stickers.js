@@ -19,6 +19,9 @@ const { errorMessage } = require('../../infra/errors');
 const { spawn } = require('node:child_process');
 
 const stickers = require('../../adapters/stickers');
+const meanings = require('../../adapters/stickerMeanings');
+const packRequest = require('../../services/stickerPackManagement');
+const semanticRequest = require('../../services/stickerManagement');
 const { json, readBody, MIME } = require('../protocol');
 const { isLoopbackRequest } = require('../security');
 const { hostCall } = require('../../services/features/hostCall');
@@ -68,6 +71,20 @@ module.exports = function register(router) {
           { ok: false, error: (err && err.message) || '读取表情包状态失败' }));
     }
 
+    if (method === 'POST' && /^\/api\/stickers\/(meaning|recognize|match|rescan)$/.test(pathname)) {
+      return readBody(req, 64 * 1024)
+        .then(body => semanticRequest(service, generation, pathname.split('/').pop(), body || {}))
+        .then(payload => json(res, 200, { ok: true, ...payload }));
+    }
+
+    const packAction = /^\/api\/stickers\/packs\/(catalog|list|preview|install|export|enable|uninstall|rebuild)$/.exec(pathname);
+    if (method === 'POST' && packAction) {
+      const large = ['install', 'preview'].includes(packAction[1]);
+      return readBody(req, large ? 22 * 1024 * 1024 : 256 * 1024)
+        .then(body => packRequest(service, generation, packAction[1], body || {}))
+        .then(payload => json(res, 200, { ok: true, ...payload }));
+    }
+
     if (pathname === '/api/stickers/import-presets' && method === 'POST') {
       return service.importPresets({ manual: true })
         .then((copied) => json(res, 200, { ok: true, copied }));
@@ -76,7 +93,17 @@ module.exports = function register(router) {
     // 控制台缩略图：只回传表情包目录里的真图，不能读任意文件
     if (pathname === '/api/stickers/image' && method === 'GET') {
       const url = new URL(req.url, 'http://localhost');
-      const hit = stickerPath(config, url.searchParams.get('emotion'), url.searchParams.get('name'));
+      const emotion = url.searchParams.get('emotion');
+      const name = url.searchParams.get('name');
+      if (emotion?.startsWith('pack:')) {
+        const index = meanings.forConfig(config);
+        const row = index.packItem(emotion, name);
+        if (!row) return json(res, 404, { ok: false, error: '找不到这张表情包' });
+        const bytes = index.packs.bytes(row);
+        res.writeHead(200, { 'Content-Type': MIME[path.extname(row.name)], 'Cache-Control': 'no-store' });
+        return res.end(bytes);
+      }
+      const hit = stickerPath(config, emotion, name);
       if (!hit) return json(res, 404, { ok: false, error: '找不到这张表情包' });
       const type = MIME[path.extname(hit.file).toLowerCase()] || 'application/octet-stream';
       res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
@@ -93,6 +120,9 @@ module.exports = function register(router) {
         if (generation !== service.generation) return json(res, 409, { ok: false, error: '开关已变化，请重新删除' });
         const hit = stickerPath(config, body && body.emotion, body && body.name);
         if (!hit) return json(res, 404, { ok: false, error: '找不到这张表情包（可能已经删掉了）' });
+        if (body.hash && meanings.imageHash(hit.file, hit.dir) !== body.hash) {
+          return json(res, 409, { ok: false, error: '图片已被替换，请刷新后再删除' });
+        }
         try {
           fs.unlinkSync(hit.file);
         } catch (err) {
@@ -163,7 +193,7 @@ module.exports = function register(router) {
         if (!label) return json(res, 400, { ok: false, error: '分类名不能为空，也不能带 / \\ : * ? " < > |' });
         if (Object.values(stickers.EMOTIONS).includes(label)) {
           if (action === 'remove') {
-            return json(res, 400, { ok: false, error: '内置分类「' + label + '」不能删除；文件夹被删了会自动补回来' });
+          return json(res, 400, { ok: false, error: '内置分类「' + label + '」不能整类删除' });
           }
           return json(res, 400, { ok: false, error: '内置分类已经有「' + label + '」了' });
         }

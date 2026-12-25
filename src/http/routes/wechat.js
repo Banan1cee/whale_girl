@@ -73,6 +73,9 @@ module.exports = function register(router) {
   // ---- 联系人缓存：选择器（白名单 / 黑名单）用 ----
   // 微信的 wxid 只有桥接读得到，桥接定期把清单推上来；这里只做缓存和查询。
   router.get('/api/wechat/contacts', async (runtime, req, res, info) => {
+    if (isLoopbackRequest(req) && info.url.searchParams.get('refreshStatus') === '1') {
+      return json(res, 200, { ok: true, refreshRequestedAt: runtime.contacts?.refreshRequestedAt || 0 });
+    }
     const q = info.url.searchParams.get('q') || '';
     const type = String(info.url.searchParams.get('type') || 'all');
     const payload = await hostCall(runtime, 'contacts.list@1', {
@@ -89,6 +92,14 @@ module.exports = function register(router) {
     return json(res, 200, payload);
   });
 
+  router.post('/api/wechat/contacts/refresh', async (runtime, req, res) => {
+    if (!isLoopbackRequest(req)) return json(res, 403, { ok: false, error: '仅本机可刷新联系人' });
+    if (!runtime.contacts) return json(res, 503, { ok: false, error: '联系人缓存未启用' });
+    const requestedAt = Math.max(Date.now(), (runtime.contacts.refreshRequestedAt || 0) + 1);
+    runtime.contacts.refreshRequestedAt = requestedAt;
+    return json(res, 202, { ok: true, requestedAt });
+  });
+
   router.post('/api/wechat/contacts/sync', async (runtime, req, res) => {
     // 只有桥接能推：token 不对一律 403，避免同机别的程序往里塞假联系人
     const gw = runtime.gateways && runtime.gateways.get && runtime.gateways.get('wechat');
@@ -101,7 +112,9 @@ module.exports = function register(router) {
       account: (body && body.account) || '',
       items: (body && body.items) || [],
       at: (body && body.at) || Date.now(),
+      complete: body?.complete !== false,
     });
+    if (body?.complete === true && body.refreshRequest === runtime.contacts.refreshRequestedAt) runtime.contacts.refreshRequestedAt = 0;
     runtime.logger.info(`联系人缓存已同步：${out.count} 条${out.account ? `（账号 ${tagId(out.account)}）` : ''}`);
     return json(res, 200, { ok: true, ...out });
   });

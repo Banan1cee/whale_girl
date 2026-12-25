@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import time
 import uuid
 from contextlib import contextmanager
@@ -301,7 +302,7 @@ def deliver(root, cover_id, cover_root, cover_artifact, cover_sha256, cover_size
                 "Hwnd": int(hwnd),
             }, handle, ensure_ascii=False)
         process = subprocess.Popen(
-            [os.path.join(root, "WhaleLauncher.exe"), "--voice-reply-job", path],
+            [sys.executable, "-u", os.path.join(root, "bridge", "voice_worker.py"), path],
             cwd=root,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )

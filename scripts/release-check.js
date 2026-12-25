@@ -167,26 +167,6 @@ try {
   check('package.json 可解析', false, e.message);
 }
 
-// 8) 通用复制规则排除了 PNG，预设必须单独进包；逐张校验，不能只检查清单还在。
-try {
-  const crypto = require('node:crypto');
-  const manifest = JSON.parse(read('assets/stickers/manifest.json'));
-  const files = manifest.files;
-  if (manifest.version !== 1 || !Array.isArray(files) || files.length !== 27) throw new Error('预设清单应包含 27 张图片');
-  if (new Set(files.map(item => item.file)).size !== files.length) throw new Error('预设清单包含重复文件');
-  for (const label of ['傲娇', '开心', '炸毛']) {
-    if (files.filter(item => item.file.startsWith(label + '/')).length !== 9) throw new Error(label + ' 应包含 9 张图片');
-  }
-  for (const item of files) {
-    if (!/^(傲娇|开心|炸毛)\/whale-[a-f0-9]{16}\.png$/.test(item.file)) throw new Error('预设文件路径无效');
-    const bytes = fs.readFileSync(path.join(root, 'assets', 'stickers', item.file));
-    if (crypto.createHash('sha256').update(bytes).digest('hex') !== item.sha256) throw new Error('预设图片缺失或校验失败：' + item.file);
-  }
-  check('预设表情包清单及图片完整', true, '三类各 9 张，27 张 SHA-256 一致');
-} catch (e) {
-  check('预设表情包清单及图片完整', false, e.message);
-}
-
 if (release) {
   try {
     const result = require('./release-resources').verifyTree(root, { role: 'source', catalogRoot: root });

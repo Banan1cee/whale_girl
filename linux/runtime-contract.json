@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "protocol": 1,
+  "target": {
+    "os": "Ubuntu 24.04 x86_64",
+    "wechatVersion": "4.1.13.29",
+    "containerArchitecture": "linux/amd64"
+  },
+  "profiles": {
+    "desktop": {
+      "sessions": ["host-x11", "xvfb"],
+      "wechatModes": ["attached", "managed"],
+      "web": "optional",
+      "stream": "optional-isolated"
+    },
+    "server-headless": {
+      "sessions": ["xvfb"],
+      "wechatModes": ["managed"],
+      "web": "required",
+      "stream": "disabled"
+    },
+    "server-browser": {
+      "sessions": ["xvfb"],
+      "wechatModes": ["managed"],
+      "web": "required",
+      "stream": "required"
+    }
+  },
+  "control": {
+    "transport": "unix",
+    "socketMode": "0600",
+    "tokenFileMode": "0600",
+    "requestEncoding": "one JSON object per line",
+    "actions": [
+      "status",
+      "start",
+      "stop",
+      "stop-kernel",
+      "restart-kernel",
+      "restart-bridge",
+      "restart-wechat",
+      "restart-runtime",
+      "diagnostics",
+      "logs",
+      "config-read",
+      "config-save",
+      "pairing-create",
+      "pairing-revoke",
+      "service-enable",
+      "service-disable",
+      "login-status",
+      "login-qr",
+      "login-action",
+      "backup-create",
+      "backup-inspect",
+      "backup-restore",
+      "migration-preflight",
+      "control-claim",
+      "control-release",
+      "control-recover",
+      "control-status",
+      "kernel-endpoint"
+    ]
+  },
+  "jobStates": ["pending", "claimed", "sending", "confirmed", "uncertain", "failed", "cancelled"],
+  "controlRecoveryChecks": ["account", "target", "focus", "draft", "queue", "control"],
+  "errorCodes": [
+    "runtime_already_running",
+    "runtime_unavailable",
+    "runtime_restart_confirmation_required",
+    "runtime_restart_pending",
+    "runtime_restart_required",
+    "runtime_restart_failed",
+    "control_unauthorized",
+    "control_action_invalid",
+    "control_busy",
+    "control_not_owner",
+    "control_recovery_incomplete",
+    "profile_invalid",
+    "profile_conflict",
+    "session_invalid",
+    "session_start_failed",
+    "component_not_ready",
+    "wechat_mode_invalid",
+    "attached_wechat_not_owned",
+    "target_unknown",
+    "target_ambiguous",
+    "selection_not_verified",
+    "job_uncertain",
+    "job_sending",
+    "job_not_claimed",
+    "database_key_unavailable",
+    "memory_permission_denied",
+    "qr_detector_unavailable",
+    "qr_not_visible",
+    "backup_confirmation_required",
+    "backup_checksum_mismatch",
+    "migration_path_unsupported",
+    "migration_source_running"
+  ],
+  "status": {
+    "version": 1,
+    "overallStates": ["stopped", "degraded", "running", "failed"]
+  },
+  "releaseEvidence": {
+    "minimumLongRunHours": 168,
+    "requiresBinarySha256": true,
+    "requiresPackageSha256": true,
+    "requiresFeatureEvidence": true,
+    "requiresMigrationEvidence": true,
+    "requiresFaultRecoveryEvidence": true
+  }
+}

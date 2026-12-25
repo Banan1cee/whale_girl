@@ -84,7 +84,7 @@ namespace WhaleLauncher
     /// </summary>
     public static class AnnouncementFeed
     {
-        private const string Repo = "Banan1cee/whale_girl";
+        private const string Repo = UpdateManifestService.Repo;
 
         // 顺序不重要（并行拉），但源要覆盖几种网络：GitHub 直连 / 墙内镜像 / CDN 兜底 / 自家官网 / 发布页资产。
         private static readonly string[] Sources =
@@ -92,7 +92,7 @@ namespace WhaleLauncher
             "https://raw.githubusercontent.com/" + Repo + "/main/website/content/announcements.json",
             "https://gh-proxy.com/https://raw.githubusercontent.com/" + Repo + "/main/website/content/announcements.json",
             "https://cdn.jsdelivr.net/gh/" + Repo + "@main/website/content/announcements.json",
-            "https://bot.zyyc.cc/content/announcements.json",
+            "https://wgirl.zyyc.cc/content/announcements.json",
             // 发布页资产：发版时可以把同一份公告随 Release 挂上去，也方便在不动 main 的情况下做一次测试。
             // 指向「最新已发布 Release」（非草稿、非预发布）；没挂这个资产时只是 404，不影响其它源。
             "https://github.com/" + Repo + "/releases/latest/download/announcements.json",
@@ -101,7 +101,7 @@ namespace WhaleLauncher
         // 公告里唯一有副作用的动作是「打开链接」，所以只允许这几个站，不能变成任意跳转。
         private static readonly string[] AllowedUrlHosts =
         {
-            "github.com", "raw.githubusercontent.com", "bot.zyyc.cc", "afdian.com",
+            "github.com", "raw.githubusercontent.com", "wgirl.zyyc.cc", "afdian.com",
         };
 
         private static readonly string[] AllowedActions = { "none", "open_url", "check_update" };

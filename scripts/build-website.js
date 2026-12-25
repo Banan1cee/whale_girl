@@ -2,29 +2,21 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { render } = require('./render-website-releases');
+const { render, releaseVersion } = require('./render-website-releases');
 const { describeError } = require('../src/infra/errors');
 const { validateSupport } = require('./website-support');
-const APP = 'https://github.com/Banan1cee/whale_girl';
-const MARKET = 'https://github.com/Banan1cee/whale-girl-plugins';
-const ORIGIN = 'https://bot.zyyc.cc/';
+const { COMMIT_ID } = require('./fetch-website-data');
+const { SNAPSHOT_FILE, validateSnapshot } = require('./website-supporters');
+const APP = 'https://github.com/whalegirl12/whale_girl';
+const APP_PATH = new URL(APP).pathname;
+const MARKET = 'https://github.com/Muzi0336/WG-plugins';
+const ORIGIN = 'https://wgirl.zyyc.cc/';
 const INDEXES = new Set(['index-v5.json', 'index-personas.json']);
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const date = value => dateFormat.format(new Date(value));
 const link = (href, text, className = 'text-link') => `<a class="${className}" href="${e(href)}" target="_blank" rel="noopener noreferrer">${e(text)} <span aria-hidden="true">↗</span></a>`;
 const isRelease = item => item && !item.draft && item.tag_name && item.published_at && Number.isFinite(Date.parse(item.published_at));
-
-function starPrompt() {
-  return `<div class="star-prompt"><div><strong>喜欢鲸鲸的话，送我们一颗小星星吧 ✦</strong><p>在 GitHub 点亮 Star，就是对开源创作的一份鼓励。免费使用，无需 Star 也能下载。</p></div>${link(APP, '去 GitHub 点个 Star', 'button secondary')}</div>`;
-}
-
-function withGitHub(html, data) {
-  const count = Number.isSafeInteger(data.stars) && data.stars >= 0 ? new Intl.NumberFormat('en-US').format(data.stars) : '—';
-  const label = count === '—' ? 'Star 数量暂不可用' : `${count} Stars，随官网部署更新`;
-  const button = `<a class="github-button" href="${APP}" target="_blank" rel="noopener noreferrer" aria-label="GitHub · ${label}" title="${label}"><span>GitHub</span><span class="github-stars"><span aria-hidden="true">☆</span> ${count}</span></a>`;
-  return html.replace('<div class="nav-actions">', `<div class="nav-actions">${button}`);
-}
 
 function releaseSlug(tag) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(tag)) throw new Error('发行版本标识无效');
@@ -97,14 +89,14 @@ function header(prefix, current) {
 }
 
 function footer(prefix) {
-  return `<footer class="footer wrap"><div class="footer-top"><a class="brand" href="${prefix}"><img class="brand-icon" src="${prefix}images/launcher-icon.png" alt="" width="256" height="256">鲸鲸 <span class="brand-en">Whale Girl</span></a><span>A little whale in your digital world.</span>${link(APP, 'GitHub')}</div><div class="footer-bottom"><span>© <span id="year">2026</span> Whale Girl. 开源，让美好继续发生。</span><div><a href="${prefix}support/transparency/">打赏公示</a>${link(`${APP}/blob/main/docs/PRIVACY.md`, '隐私说明')}${link(`${APP}/blob/main/LICENSE`, '开源许可')}</div></div></footer>`;
+  return `<footer class="footer wrap"><div class="footer-top"><a class="brand" href="${prefix}"><img class="brand-icon" src="${prefix}images/launcher-icon.png" alt="" width="256" height="256">鲸鲸 <span class="brand-en">Whale Girl</span></a><span>A little whale in your digital world.</span>${link(APP, 'GitHub')}</div><div class="footer-bottom"><span>© <span id="year">2026</span> Whale Girl. 开源，让美好继续发生。</span><div><a href="${prefix}#supporters">打赏致谢</a><a href="${prefix}support/transparency/">打赏公示</a>${link(`${APP}/blob/main/docs/PRIVACY.md`, '隐私说明')}${link(`${APP}/blob/main/LICENSE`, '开源许可')}</div></div></footer>`;
 }
 
 function layout(route, title, description, content, current) {
   const depth = route.split('/').filter(Boolean).length;
   const prefix = depth ? '../'.repeat(depth) : './';
   const page = route.startsWith('downloads/') && depth > 1 ? 'release' : route.startsWith('plugins/') && depth > 1 ? 'plugin' : depth > 1 ? 'transparency' : route.split('/')[0];
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#191c1a"><meta name="description" content="${e(description)}"><title>${e(title)} — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}${route}"><link rel="icon" href="${prefix}images/launcher-icon.png" type="image/png"><script src="${prefix}theme.js"></script><link rel="stylesheet" href="${prefix}style.css"><link rel="stylesheet" href="${prefix}pages.css"><link rel="stylesheet" href="${prefix}polish.css"><script src="${prefix}site-motion.js" defer></script><script src="${prefix}site.js" defer></script></head><body class="content-page page-${page}" data-page="${page}">${ambient()}${header(prefix, current)}<main id="main" class="wrap page-main">${pageBrand(prefix, page)}${content}</main>${footer(prefix)}</body></html>\n`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#ffffff"><meta name="description" content="${e(description)}"><title>${e(title)} — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}${route}"><link rel="icon" href="${prefix}images/launcher-icon.png" type="image/png"><script src="${prefix}theme.js"></script><link rel="stylesheet" href="${prefix}style.css"><link rel="stylesheet" href="${prefix}pages.css"><link rel="stylesheet" href="${prefix}polish.css"><script src="${prefix}site-motion.js" defer></script><script src="${prefix}site.js" defer></script></head><body class="content-page page-${page}" data-page="${page}">${ambient()}${header(prefix, current)}<main id="main" class="wrap page-main">${pageBrand(prefix, page)}${content}</main>${footer(prefix)}</body></html>\n`;
 }
 
 function pageBrand() {
@@ -243,13 +235,20 @@ function guidePage() {
     </section>
     <section class="page-section" aria-labelledby="recovery">
       <h2 id="recovery">从 4.2.1 升级到 4.3：更新与恢复</h2>
-      <p>以下流程适用于 4.3。请先核对下载中心的正式发布版本；开发中的版本不等于已发布版本。</p>
+      <p>以下是 Windows WPF 启动器从 4.2.1 升到 4.3 的历史流程。直接使用 Flutter 启动器请参见<a href="#flutter-legacy-plugins">旧插件升级</a>。请先核对下载中心的正式发布版本；开发中的版本不等于已发布版本。</p>
       <ol>
         <li><strong>更新前备份。</strong>退出鲸鲸及桥接，复制完整安装目录，并保留这份升级前的完整备份。不要只备份启动器 EXE，也不要让两个版本同时使用同一份数据。</li>
         <li><strong>安装并首次启动。</strong>从启动器检查更新，或在<a href="../downloads/">下载中心</a>下载官方安装包并选择原安装目录。安装器保留用户数据，但首次启动会转换旧记忆，并扫描旧协议插件。</li>
         <li><strong>等待记忆转换。</strong>首次启动会在内核和桥接启动前自动检查旧记忆，校验备份 <code>data/backups/memory-pre-v3-*.zip</code>，默认保留 30 天。它只覆盖记忆文件，不能替代完整备份，也不包含全部配置和插件。转换失败时会保留备份、原目录和提示信息并阻止启动，下次启动自动重试；不要直接删除数据或锁文件。</li>
-        <li><strong>确认插件更新。</strong>旧协议插件会先停用，再按相同 ID、相同作者寻找兼容的新协议包；旧包与设置先备份到 <code>data/backups/plugin-pre-protocol/</code>。兼容设置自动保留，不兼容设置保存在备份中并提示重新配置。更新后需在插件设置中重新确认权限。断网或没有新版时保持停用，在插件市场点刷新重试。</li>
+        <li><strong>旧版插件迁移。</strong>此 Windows 历史版本由 WPF 启动器自动停用旧协议插件，并尝试换成同 ID、同作者的兼容包。直接升级至 Flutter 启动器时，请使用下方的批量升级步骤。</li>
         <li><strong>检查实际使用。</strong>核对模型与微信配置、记忆数量和插件设置，测试一条私聊回复，确认正常后再继续使用；妥善保留升级前备份。</li>
+      </ol>
+      <h3 id="flutter-legacy-plugins">Flutter 启动器的旧插件升级（4.6.0 起）</h3>
+      <ol>
+        <li>升级前退出鲸鲸、内核和桥接，备份整个安装目录。至少保留完整 <code>data/</code> 和旧版根目录的 <code>config.json</code>（若存在）。</li>
+        <li>在「插件市场 → 已安装」选择「预览全部升级」。市场需要提供同 ID、同作者且适用当前鲸鲸版本的新协议包。</li>
+        <li>核对可保留和需重填的设置，选择「备份并全部升级」。启动器逐项校验备份、安装停用的新版，并在列表中汇总结果。备份在插件所在数据目录的 <code>backups/plugin-pre-protocol/</code> 内。请在新版插件设置中重新配置密钥并确认权限。</li>
+        <li>旧包无法识别、没有兼容新版或下载失败时，原件会保留。升级中断后，重新打开市场并刷新以恢复或确认结果。</li>
       </ol>
       <h3>更新失败或需要手工恢复旧版</h3>
       <ol>
@@ -270,18 +269,50 @@ function selectFilter(label, key, options) {
   return `<label>${e(label)}<select data-key="${key}"><option value="">全部</option>${options.map(([value, text]) => `<option value="${e(value)}">${e(text)}</option>`).join('')}</select></label>`;
 }
 
+// 小头像随页面到达，旧浏览器仍可选择原始 PNG。
+function memberAvatar(member, prefix) {
+  const png = `<img class="person-avatar" src="${prefix}images/team/${e(member.login)}.png" alt="" width="96" height="96">`;
+  if (!member.avatarWebp) return png;
+  return `<picture><source type="image/webp" srcset="data:image/webp;base64,${member.avatarWebp}">${png}</picture>`;
+}
+
 function teamCards(team, prefix, preview = false) {
-  return `<div class="team-grid">${team.members.map(member => `<article class="person-card"><div class="person-heading"><img class="person-avatar" src="${prefix}images/team/${e(member.login)}.png" alt="" width="96" height="96" loading="lazy"><div><h${preview ? '3' : '2'}>${e(member.login)}</h${preview ? '3' : '2'}><p class="person-role">${e(member.role)}</p></div></div>${preview ? '' : `<blockquote>${e(member.message)}</blockquote>`}${link(`https://github.com/${member.login}`, 'GitHub')}</article>`).join('')}</div>`;
+  return `<div class="team-grid">${team.members.map(member => `<article class="person-card"><div class="person-heading">${memberAvatar(member, prefix)}<div><h${preview ? '3' : '2'}>${e(member.name || member.login)}</h${preview ? '3' : '2'}><p class="person-role">${e(member.role)}</p></div></div>${preview ? '' : `<blockquote>${e(member.message)}</blockquote>`}${link(`https://github.com/${member.login}`, member.name ? '@' + member.login : 'GitHub')}</article>`).join('')}</div>`;
+}
+
+// Android has an independent prerelease channel. Keep it out of desktop update feeds.
+function androidDownload() {
+  const repo = 'https://github.com/whalegirl12/whale_girl_android';
+  const version = '0.7.3';
+  const files = repo + '/releases/download/v' + version;
+  return ['<section id="android" class="info-panel android-download" aria-labelledby="android-heading">',
+    '<div><span class="tag">正在测试</span>',
+    '<h2 id="android-heading">鲸鲸 Android ' + version + '</h2>',
+    '<p><strong>目前仍在测试阶段，尚非正式版。</strong>请保持竖屏、亮屏解锁。建议先用备用机测试一个私聊。启用自动回复会真实发送消息，并可能产生模型费用。</p>',
+    '<p>已设置 TalkBack 快捷方式时，同时长按音量＋和音量－约 3 秒即可启停。不同机型的设置可能不同。</p>',
+    '<div class="android-help"><a class="text-link" href="' + repo + '/blob/v' + version + '/docs/TESTING.md">安装教程 ↗</a>',
+    '<a class="text-link" href="' + repo + '/blob/v' + version + '/docs/COMPATIBILITY.md">设备兼容 ↗</a>',
+    '<a class="text-link" href="' + repo + '/releases/tag/v' + version + '">版本说明和校验值 ↗</a></div></div>',
+    '<div class="android-files"><a class="button" href="' + files + '/WhaleGirl-' + version + '.apk">下载通用版 APK</a>',
+    '<a class="button secondary" href="' + files + '/WhaleGirl-' + version + '-arm64-v8a.apk">下载 ARM64 版 APK</a>',
+    '<p>两个包任选其一。机型不确定时选通用版。</p></div></section>'].join('');
 }
 
 function downloads(releases, latest) {
   const years = [...new Set(releases.map(item => date(item.published_at).slice(0, 4)))].sort().reverse();
-  return intro('DOWNLOAD / RELEASE ARCHIVE', '把鲸鲸带回你的日常。', '最新正式版、完整更新记录与历史安装文件，都在这里。')
-    + starPrompt()
-    + `<div class="download-overview"><section class="highlight-panel"><div><span class="tag"><span class="live-dot"></span>最新正式发行</span><h2>${e(releaseTitle(latest))}</h2><p>发布于 ${date(latest.published_at)} · Windows · ${latest.assets?.length || 0} 个发行文件</p><a class="button" href="./${releaseSlug(latest.tag_name)}/">查看下载与更新说明 <span aria-hidden="true">↗</span></a></div><span class="release-mark" aria-hidden="true">${e(latest.tag_name.replace(/^v/, ''))}</span></section><aside class="install-brief info-panel"><p class="eyebrow">FIRST HELLO</p><h2>三步，开始相处。</h2><ol><li>下载对应版本的安装文件</li><li>准备微信账号与模型 API Key</li><li>在桌面启动器中配置并启动</li></ol><a class="text-link" href="../guide/#install">阅读安装教程 <span aria-hidden="true">↗</span></a></aside></div>`
+  return intro('DOWNLOAD / RELEASE ARCHIVE', '把鲸鲸带回你的日常。', '下载 Windows 正式版、安卓测试版，或查看历史版本。')
+    + `<div class="download-overview"><section class="highlight-panel"><div><span class="tag"><span class="live-dot"></span>最新正式发行</span><h2>${e(releaseTitle(latest))}</h2><p>发布于 ${date(latest.published_at)} · Windows · ${latest.assets?.length || 0} 个发行文件</p><a class="button" href="./${releaseSlug(latest.tag_name)}/">查看下载与更新说明 <span aria-hidden="true">↗</span></a></div><span class="release-mark" aria-hidden="true">${e(releaseVersion(latest.tag_name))}</span></section><aside class="install-brief info-panel"><p class="eyebrow">FIRST HELLO</p><h2>三步，开始相处。</h2><ol><li>下载对应版本的安装文件</li><li>准备微信账号与模型 API Key</li><li>在桌面启动器中配置并启动</li></ol><a class="text-link" href="../guide/#install">阅读安装教程 <span aria-hidden="true">↗</span></a></aside></div>`
+    + androidDownload()
     + `<section class="page-section" aria-labelledby="history-heading"><div class="section-heading"><div><p class="eyebrow">RELEASE ARCHIVE</p><h2 id="history-heading">下载历史</h2></div>${link(`${APP}/releases`, 'GitHub 发行记录')}</div>`
     + searchFilters('搜索版本', '版本号或更新标题', selectFilter('发布年份', 'year', years.map(year => [year, year])) + selectFilter('发行类型', 'kind', [['stable', '正式版'], ['preview', '预览版']]))
     + `<div class="archive-list">${releases.map(item => `<article class="archive-row" data-filter-item data-search="${e(item.tag_name + ' ' + releaseTitle(item))}" data-year="${date(item.published_at).slice(0, 4)}" data-kind="${item.prerelease ? 'preview' : 'stable'}"><div class="archive-version"><span class="timeline-dot"></span><strong>${e(item.tag_name)}</strong><span>${item.prerelease ? '预览版' : item.tag_name === latest.tag_name ? '最新正式版' : '正式版'}</span></div><div class="archive-description"><h3><a href="./${releaseSlug(item.tag_name)}/">${e(releaseTitle(item))}</a></h3><span>${item.assets?.length || 0} 个发行文件</span></div><time datetime="${date(item.published_at)}">${date(item.published_at)}</time><a class="text-link" href="./${releaseSlug(item.tag_name)}/" aria-label="查看 ${e(item.tag_name)} 下载页面">版本详情 <span aria-hidden="true">↗</span></a></article>`).join('')}</div><p class="empty-state" id="filter-empty" hidden>没有找到符合条件的版本，试试其他关键词。</p></section>`;
+}
+
+function packageHint(name) {
+  if (!/\.(exe|tar\.gz|dmg|apk)$/.test(name)) return '';
+  const slim = /-slim\./.test(name);
+  if (name.startsWith('whale-docker-')) return slim ? '精简包 · 更新现有容器' : '完整包 · 首次在线部署';
+  return slim ? '精简包 · 复用已有运行环境' : '完整包 · 首次安装或修复运行环境';
 }
 
 function releasePage(item, latest) {
@@ -291,17 +322,16 @@ function releasePage(item, latest) {
     try {
       const url = new URL(asset.browser_download_url);
       return url.protocol === 'https:' && url.origin === 'https://github.com' && !url.username && !url.password
-        && url.pathname.startsWith(`/Banan1cee/whale_girl/releases/download/${encodeURIComponent(item.tag_name)}/`)
+        && url.pathname.startsWith(`${APP_PATH}/releases/download/${encodeURIComponent(item.tag_name)}/`)
         && Number.isSafeInteger(asset.size) && asset.size >= 0;
     } catch { return false; }
   });
   return `<a class="back-link" href="../">← 全部发行版本</a>`
-    + starPrompt()
     + intro(item.prerelease ? 'PREVIEW RELEASE' : 'WHALE GIRL / RELEASE', e(releaseTitle(item)), `<time datetime="${date(item.published_at)}">${date(item.published_at)}</time> · ${item.prerelease ? '预览版' : '正式版'}`)
     + (item.prerelease ? '<div class="notice">这是预览版本，可能存在不稳定行为。安装前请备份配置与数据。</div>' : item.tag_name !== latest.tag_name ? '<div class="notice">这是历史版本，可能缺少后续修复。恢复旧版前请阅读<a href="../../guide/#recovery">升级与恢复步骤</a>，并使用配套的升级前完整备份。</div>' : '')
     + `<div class="release-layout"><section class="release-notes"><p class="eyebrow">WHAT CHANGED</p><h2>完整更新说明</h2>${renderedNotes.html}</section>
       <aside class="release-downloads info-panel"><p class="eyebrow">OFFICIAL RELEASE FILES</p><h2>下载 ${e(slug)}</h2><p>选择这个版本的官方发行文件。Windows 安装包通常以 <code>-setup.exe</code> 结尾。</p>
-      <div class="asset-list">${assets.length ? assets.map(asset => `<article class="asset-row"><div><h3>${e(asset.name)}</h3><p>${size(asset.size)}</p>${/^sha256:[a-f0-9]{64}$/i.test(asset.digest || '') ? `<p class="hash">SHA-256 <code>${e(asset.digest.slice(7))}</code></p>` : ''}</div>${link(asset.browser_download_url, '下载文件', 'button secondary')}</article>`).join('') : '<p class="empty-state">此版本未附带可下载文件，请查看原始发行页。</p>'}</div>
+      <div class="asset-list">${assets.length ? assets.map(asset => `<article class="asset-row"><div><h3>${e(asset.name)}</h3>${packageHint(asset.name) ? `<p>${packageHint(asset.name)}</p>` : ''}<p>${size(asset.size)}</p>${/^sha256:[a-f0-9]{64}$/i.test(asset.digest || '') ? `<p class="hash">SHA-256 <code>${e(asset.digest.slice(7))}</code></p>` : ''}</div>${link(asset.browser_download_url, '下载文件', 'button secondary')}</article>`).join('') : '<p class="empty-state">此版本未附带可下载文件，请查看原始发行页。</p>'}</div>
       <p>如提供 <code>SHA256SUMS.txt</code>，请一并下载并核对。</p><div class="stack-links">${link(`${APP}/releases/tag/${encodeURIComponent(slug)}`, '原始发行页')}${link(`${APP}/blob/main/docs/DOWNLOAD.md`, '下载与校验指南')}</div>
       <nav class="note-toc" aria-label="更新说明目录"><h3>本页目录</h3>${renderedNotes.headings.map(heading => `<a href="#${heading.id}">${e(heading.title)}</a>`).join('')}</nav></aside></div>`;
 }
@@ -310,7 +340,7 @@ function pluginKind(item) { return item.Kind === 'persona' ? 'persona' : 'plugin
 const kinds = { persona: '人设预设', plugin: '插件' };
 
 function atLeastVersion(value, minimum) {
-  const parts = String(value).replace(/^v/i, '').split('.');
+  const parts = releaseVersion(String(value)).split('.');
   if (!parts.every(part => /^\d+$/.test(part))) return false;
   const floor = minimum.split('.').map(Number);
   for (let i = 0; i < Math.max(parts.length, floor.length); i += 1) {
@@ -321,7 +351,7 @@ function atLeastVersion(value, minimum) {
 }
 
 function validatePlugins(plugins, commit) {
-  if (!Array.isArray(plugins) || !/^[a-f0-9]{40}$/.test(commit)) throw new Error('插件市场快照无效');
+  if (!Array.isArray(plugins) || !COMMIT_ID.test(commit)) throw new Error('插件市场快照无效');
   const ids = new Set();
   return plugins.map(item => {
     if (!/^[a-z][a-z0-9-]{0,79}$/.test(item.Id) || ids.has(item.Id)) throw new Error('插件 ID 无效或重复');
@@ -354,7 +384,7 @@ function validatePlugins(plugins, commit) {
     if (item.Hooks || item.Permissions) throw new Error(`旧接口字段不能进入市场目录：${item.Id}`);
     if (item.Level === 1 && !atLeastVersion(item.MinAppVersion, '4.3.0')) throw new Error(`插件最低客户端须为 4.3.0 或以上：${item.Id}`);
     const packageName = `${item.Id}-${item.Version}.zip`;
-    const validDownloads = [`https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/packages/${packageName}`, `https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/${commit}/packages/${packageName}`];
+    const validDownloads = [`https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/${packageName}`, `https://raw.githubusercontent.com/Muzi0336/WG-plugins/${commit}/packages/${packageName}`];
     if (!validDownloads.includes(item.Download)) throw new Error(`插件下载地址无效：${item.Id}`);
     return { ...item, Download: validDownloads[1] };
   });
@@ -365,11 +395,11 @@ function pluginCards(plugins, prefix = './') {
 }
 
 function pluginAuthorEntry() {
-  const command = 'npx skills add Banan1cee/whale-girl-plugins --skill whale-plugin-author --agent codex --global';
+  const command = 'npx skills add Muzi0336/WG-plugins --skill whale-plugin-author --agent codex --global';
   return `<section id="author-skill" class="page-section author-skill" aria-labelledby="author-skill-title">
     <div><h2 id="author-skill-title">让 AI 帮你制作插件。</h2><p>给编码 AI 安装官方 whale-plugin-author，从模板开始，完成插件构建、测试与打包。</p>
     <p>Skill 安装到编码 AI，不是安装到鲸鲸的插件；不会自动启用插件或发送消息。</p>
-    <div class="inline-links">${link('https://github.com/Banan1cee/whale-girl-plugins/tree/main/scripts/skills/whale-plugin-author', '查看官方 Skill')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '阅读作者入门')}</div></div>
+    <div class="inline-links">${link('https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author', '查看官方 Skill')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '阅读作者入门')}</div></div>
     <div class="author-skill-start"><h3>一条命令安装到 Codex</h3>
     <pre id="author-skill-command"><code>${command.split(' ').map(token => `<span>${e(token)}</span>`).join(' ')}</code></pre>
     <button type="button" class="button secondary" data-copy-prompt="author-skill-command" hidden>复制安装命令</button>
@@ -458,24 +488,52 @@ function supportPage(support) {
     + `<section class="page-section faq-layout"><div><p class="eyebrow">BEFORE YOU SUPPORT</p><h2>关于这份支持</h2><p>量力而行，心意就很好。</p></div><div class="prose">${support.faq.map(item => `<details><summary>${e(item.question)}<span aria-hidden="true">＋</span></summary><p>${e(item.answer)}</p></details>`).join('')}</div></section>`;
 }
 
-function tipsPage(tips, support) {
+function tipsPage(tips, support, supporters) {
+  const publicCount = supporters?.names.length
+    ? `<p>${supporters.names.length} 位公开支持者</p>`
+    : '';
+  const header = '<a class="back-link" href="../">← 支持我们</a>'
+    + intro('TRANSPARENCY / EVERY KINDNESS', '打赏公示', '感谢每一位支持鲸鲸的朋友。')
+    + '<section class="supporters" id="public-supporters" aria-labelledby="public-supporters-title">'
+    + '<div class="supporters-heading"><div><h2 id="public-supporters-title">爱发电公开支持者</h2>'
+    + publicCount + '</div>'
+    + link('https://ifdian.net/a/Banan1ce?tab=sponsor', '爱发电公开榜单', 'text-link')
+    + '</div>' + supporterList(supporters) + '</section>';
+
+  if (!tips.entries.length) {
+    return header + '<p class="empty-state">逐笔打赏明细待核对后公布。</p>';
+  }
+
   const rows = [...tips.entries].sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
   const years = [...new Set(rows.map(item => item.date.slice(0, 4)))];
   const months = Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, '0'), `${i + 1} 月`]);
   const total = rows.reduce((sum, item) => sum + item.amountMinor, 0);
   const money = value => new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(value / 100);
-  return '<a class="back-link" href="../">← 支持我们</a>'
-    + intro('TRANSPARENCY / EVERY KINDNESS', '每一份鼓励，都被记得。', '打赏公示 · 以下为团队核对后公布的支持记录，不代表渠道实时余额。')
-    + `<div class="stats-grid"><div><span>已公示金额</span><strong>${rows.length ? money(total) : '暂未公布'}</strong></div><div><span>已公示记录</span><strong>${rows.length ? `${rows.length} 笔` : '暂未公布'}</strong></div><div><span>最近更新</span><strong>${tips.updatedAt || '尚未公布'}</strong></div></div>`
+  const publishedRows = rows.map(item => `<tr data-filter-item data-year="${item.date.slice(0, 4)}" data-month="${item.date.slice(5, 7)}" data-channel="${e(item.channel)}" data-search="${e((item.name || '匿名支持者') + ' ' + (item.message || ''))}" data-amount="${item.amountMinor}"><td><time datetime="${item.date}">${item.date}</time></td><td>${e(item.name || '匿名支持者')}</td><td>${e(support.channels.find(channel => channel.id === item.channel).name)}</td><td class="number-cell">${money(item.amountMinor)}</td><td>${e(item.message || '—')}</td></tr>`).join('');
+  return header
+    + '<h2 class="section-title">已核对的打赏明细</h2>'
+    + `<div class="stats-grid"><div><span>已公示金额</span><strong>${money(total)}</strong></div><div><span>已公示记录</span><strong>${rows.length} 笔</strong></div><div><span>明细更新日期</span><strong>${e(tips.updatedAt)}</strong></div></div>`
     + searchFilters('查找支持者', '公开昵称或留言', selectFilter('年份', 'year', years.map(year => [year, year])) + selectFilter('月份', 'month', months) + selectFilter('渠道', 'channel', support.channels.map(channel => [channel.id, channel.name])))
-    + (rows.length ? `<p>当前筛选合计：<strong id="filtered-amount">${money(total)}</strong></p>` : '')
-    + `<div class="table-scroll" role="region" aria-label="打赏记录表，可横向滚动" tabindex="0"><table class="tips-table"><caption>团队创作打赏记录（人民币）</caption><thead><tr><th scope="col">日期</th><th scope="col">支持者</th><th scope="col">渠道</th><th scope="col" class="number-cell">打赏金额</th><th scope="col">留言</th></tr></thead><tbody>${rows.length ? rows.map(item => `<tr data-filter-item data-year="${item.date.slice(0, 4)}" data-month="${item.date.slice(5, 7)}" data-channel="${e(item.channel)}" data-search="${e((item.name || '匿名支持者') + ' ' + (item.message || ''))}" data-amount="${item.amountMinor}"><td><time datetime="${item.date}">${item.date}</time></td><td>${e(item.name || '匿名支持者')}</td><td>${e(support.channels.find(channel => channel.id === item.channel).name)}</td><td class="number-cell">${money(item.amountMinor)}</td><td>${e(item.message || '—')}</td></tr>`).join('') : '<tr><td colspan="5" class="empty-state">尚未公布打赏记录。团队核对并更新后，会在这里展示。</td></tr>'}</tbody></table></div><p id="filter-empty" class="empty-state" hidden>没有找到符合条件的打赏记录。</p><section class="ledger-footer"><div><h2>公开、克制，也尊重隐私。</h2><p>昵称和留言仅经同意后公开。不公开支付账号、完整订单号或原始凭证；需要更正或匿名时，请联系团队。</p></div><div><p>金额按各渠道记录的打赏金额展示，未扣除手续费。这是团队创作打赏，不是限定用途的项目收支账本。</p>${link(support.contactUrl, '联系团队')}</div></section>`;
+    + `<p>当前筛选合计 <strong id="filtered-amount">${money(total)}</strong></p>`
+    + `<div class="table-scroll" role="region" aria-label="打赏记录表，可横向滚动" tabindex="0"><table class="tips-table"><caption>团队创作打赏记录（人民币）</caption><thead><tr><th scope="col">日期</th><th scope="col">支持者</th><th scope="col">渠道</th><th scope="col" class="number-cell">打赏金额</th><th scope="col">留言</th></tr></thead><tbody>${publishedRows}</tbody></table></div><p id="filter-empty" class="empty-state" hidden>没有找到符合条件的打赏记录。</p><section class="ledger-footer"><div><h2>公示与隐私</h2><p>逐笔记录中的昵称和留言仅经同意后公开。需要更正或匿名时，请联系团队。</p></div><div><p>公示金额按各渠道的打赏记录统计，未扣除手续费。</p>${link(support.contactUrl, '联系团队')}</div></section>`;
 }
 
 function teamPage(team) {
   return intro('TEAM / BUILT WITH CARE', '一起，让鲸鲸慢慢长大。', '不同的分工，同一个心愿：让陪伴更自然，让使用更自在。')
     + `<section aria-labelledby="team-heading"><h2 class="section-title" id="team-heading">团队成员</h2>${teamCards(team, '../')}</section>`
     + `<section class="page-section" aria-labelledby="thanks-heading"><p class="eyebrow">WITH THANKS</p><h2 id="thanks-heading">致谢与贡献者</h2><div class="credits-grid">${team.contributors.map(member => `<article class="credit-card"><img class="person-avatar" src="../images/team/${e(member.login)}.png" alt="" width="64" height="64" loading="lazy"><h3>${e(member.login)}</h3><p>${e(member.contribution)}</p>${link(`https://github.com/${member.login}`, 'GitHub')}</article>`).join('')}<article class="credit-card"><h3>上善无形</h3><p>图标原创角色作者，本项目图标为二创作品。</p>${link(`${APP}/blob/main/docs/NOTICE.md`, '素材署名与使用说明')}</article><article class="credit-card"><h3>上游开源项目</h3><p>感谢 wechatauto-replica、wxauto 及项目使用的开源工具。</p>${link(`${APP}#acknowledgements`, '查看完整致谢')}</article></div><p class="thanks-line">${e(team.thanks)}</p></section>`;
+}
+
+function supporterList(snapshot) {
+  if (!snapshot) return '<p class="supporters-note">名单暂未同步，可前往爱发电查看公开榜单。</p>';
+  const { syncedAt, names } = snapshot;
+  const time = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
+  }).format(new Date(syncedAt));
+  const list = names.length
+    ? `<ol aria-label="爱发电支持者，按最近一次发电从早到晚排列">${names.map(name => `<li>${e(name)}</li>`).join('')}</ol>`
+    : '<p class="supporters-note">当前没有公开的支持者名单。</p>';
+  return list + `<p class="supporters-note">最近同步于 <time datetime="${e(syncedAt)}">${e(time)}</time>（北京时间）</p>`;
 }
 
 function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: suppliedTips, support: suppliedSupport }) {
@@ -489,19 +547,32 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
     if (tags.has(item.tag_name)) return false;
     tags.add(item.tag_name); return true;
   }).sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+  const feeds = require('./platform-releases').platformFeeds(releases);
+  const windows = releases.find(item => item.tag_name === feeds.windows.tag);
+  if (windows) data = { ...data, latest: windows };
   const plugins = validatePlugins(data.plugins, data.sourceCommit);
+  const supporters = data.supporters ? validateSnapshot(data.supporters) : null;
   const support = validateSupport(suppliedSupport || JSON.parse(fs.readFileSync(path.join(site, 'content/support.json'), 'utf8')), site);
   const rawTips = validateTips(suppliedTips || JSON.parse(fs.readFileSync(path.join(site, 'content/tips.json'), 'utf8')));
   const tips = { ...rawTips, entries: rawTips.entries.map(item => ({ ...item, channel: item.channel || support.defaultChannel })) };
   if (tips.entries.some(item => !support.channels.some(channel => channel.id === item.channel))) throw new Error('公示记录使用了未登记的支持渠道');
   const team = JSON.parse(fs.readFileSync(path.join(site, 'content/team.json'), 'utf8'));
+  for (const member of team.members) {
+    if (!/^[a-z0-9-]+$/i.test(member.login)) throw new Error('官网成员账号无效');
+    const file = path.join(site, 'images/team', member.login + '.webp');
+    if (fs.existsSync(file)) member.avatarWebp = fs.readFileSync(file, 'base64');
+  }
   let home = render(fs.readFileSync(path.join(site, 'index.html'), 'utf8'), data.latest, releases, { localLinks: true });
+  const preview = fs.readFileSync(path.join(site, 'images/whale-summer-preview.jpg'), 'base64');
+  home = home.replace('class="hero-art seaside"', `class="hero-art seaside" style="--seaside-preview:url(data:image/jpeg;base64,${preview})"`);
   const fill = (name, content) => {
     const slot = new RegExp(`<!-- hub:${name} -->[\\s\\S]*?<!-- /hub:${name} -->`);
     if (!slot.test(home)) throw new Error(`官网模板缺少内容槽：${name}`);
     home = home.replace(slot, () => content);
   };
+  fill('stars', Number.isSafeInteger(data.stars) && data.stars >= 0 ? `<span class="star-count">${data.stars}</span>` : '');
   fill('team', teamCards(team, './', true));
+  fill('supporters', supporterList(supporters));
   fill('plugins', plugins.length ? pluginCards(plugins.slice(0, 3), './plugins/') : '<p>社区创作正在生长，欢迎提交你的插件。</p>');
   fill('thanks', `<p class="thanks-line wrap">${e(team.thanks)}</p>`);
   fill('overview', `<div class="overview-grid"><a href="./downloads/"><span>最新正式版</span><strong>${e(data.latest.tag_name)}</strong><span>下载与完整更新 ↗</span></a><a href="./plugins/"><span>社区插件</span><strong>${plugins.length}<em> 个</em></strong><span>发现新的可能 ↗</span></a><a href="./team/"><span>一起创造</span><strong>${team.members.length}<em> 位成员</em></strong><span>认识开发团队 ↗</span></a><a href="./support/"><span>持续的创作</span><strong>与你一起</strong><span>支持团队 ↗</span></a></div>`);
@@ -510,17 +581,23 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   function write(route, title, description, content, current) {
     const folder = path.join(target, route);
     fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(path.join(folder, 'index.html'), withGitHub(layout(route, title, description, content, current), data));
+    fs.writeFileSync(path.join(folder, 'index.html'), layout(route, title, description, content, current));
   }
-  home = home.replace('<div class="download-notes">', `${starPrompt()}<div class="download-notes">`);
-  fs.writeFileSync(path.join(target, 'index.html'), withGitHub(home, data));
-  write('downloads/', '下载中心与历史版本', '鲸鲸 Windows 下载与完整发行历史，每个版本都有独立下载页。', downloads(releases, data.latest), 'downloads/');
-  for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, data.latest), 'downloads/');
+  fs.mkdirSync(path.join(target, 'updates'), { recursive: true });
+  feeds['linux-desktop'] = require('./platform-releases').platformFeeds(releases, { desktop: true }).linux;
+  for (const [key, feed] of Object.entries(feeds)) {
+    fs.writeFileSync(path.join(target, 'updates', key + '.json'), JSON.stringify(feed));
+  }
+  fs.writeFileSync(path.join(target, 'index.html'), home);
+  if (supporters) fs.writeFileSync(path.join(target, SNAPSHOT_FILE), JSON.stringify(supporters) + '\n');
+  else fs.rmSync(path.join(target, SNAPSHOT_FILE), { force: true });
+  write('downloads/', '下载中心与历史版本', '鲸鲸 Windows 正式版、安卓测试版与历史安装文件。', downloads(releases, data.latest), 'downloads/');
+  for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, Object.values(feeds).some(feed => feed.tag === item.tag_name) ? item : data.latest), 'downloads/');
   write('guide/', '使用教程', '安装鲸鲸、配置模型、接入微信、测试第一条回复并设置手机远程控制。', guidePage(), 'guide/');
   write('plugins/', '插件市场', '浏览鲸鲸社区插件，了解来源、权限与兼容范围。', pluginsPage(plugins, data), 'plugins/');
   for (const item of plugins) write(`plugins/${item.Id}/`, item.Name, item.Description, pluginDetail(item, data), 'plugins/');
   write('support/', '支持团队创作', support.lead, supportPage(support), 'support/');
-  write('support/transparency/', '打赏公示', '查看鲸鲸团队已核对发布的各渠道打赏记录。', tipsPage(tips, support), 'support/');
+  write('support/transparency/', '打赏公示', '查看鲸鲸的爱发电公开支持者与已核对的打赏记录。', tipsPage(tips, support, supporters), 'support/');
   write('team/', '团队成员与致谢', '认识鲸鲸背后的三位开发者与贡献者。', teamPage(team), 'team/');
   const routes = ['', 'downloads/', 'guide/', 'plugins/', 'support/', 'support/transparency/', 'team/', ...releases.map(item => `downloads/${releaseSlug(item.tag_name)}/`), ...plugins.map(item => `plugins/${item.Id}/`)];
   fs.writeFileSync(path.join(target, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${routes.map(route => `<url><loc>${e(ORIGIN + route)}</loc></url>`).join('')}</urlset>\n`);

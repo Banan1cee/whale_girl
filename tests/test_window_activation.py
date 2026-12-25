@@ -22,6 +22,16 @@ class ActivationTests(unittest.TestCase):
                  and isinstance(n.func, ast.Name) and n.func.id == "install_safe_activation"]
         self.assertEqual(len(calls), 1)
 
+    def test_bridge_and_uia_selftest_install_same_activation_guard(self):
+        import ast
+        root = pathlib.Path(__file__).resolve().parents[1]
+        for rel in ("bridge/app.py", "bridge/tools/uia_selftest.py"):
+            with self.subTest(rel=rel):
+                tree = ast.parse((root / rel).read_text(encoding="utf-8"))
+                calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                         and isinstance(n.func, ast.Name) and n.func.id == "install_safe_activation"]
+                self.assertEqual(len(calls), 1, rel + " 要使用与桥接相同的安全窗口激活")
+
     def test_qt_and_mmui_main_windows_are_recognized(self):
         spec = importlib.util.spec_from_file_location(
             "uia_boot", pathlib.Path(__file__).resolve().parents[1] / "bridge/uia_boot.py")

@@ -79,7 +79,7 @@ test('节奏：明确索要必真；只拦严肃；其余按 demandChance', () =
     const base = {
       root,
       features: { stickers: true },
-      sticker: { dir: 'data/stickers', demandChance: 0.65 },
+      sticker: { mode: 'category', dir: 'data/stickers', demandChance: 0.65 },
     };
     const makeCtx = (rng, extra = {}) => ({
       config: { ...base, ...extra },
@@ -96,9 +96,9 @@ test('节奏：明确索要必真；只拦严肃；其余按 demandChance', () =
     assert.equal(Bot.prototype.stickerDemandFor.call(makeCtx(0.1), { ...args, state: {}, text: '在吗', fight: true }), true, '对喷不拦，可以发炸毛');
     assert.equal(Bot.prototype.stickerDemandFor.call(makeCtx(0.1), { ...args, state: {}, text: '在吗' }), true, '判断不能拦表情包');
     assert.equal(Bot.prototype.stickerDemandFor.call(
-      makeCtx(0.1, { sticker: { dir: 'data/stickers', demandChance: 0 } }), { ...args, state: {}, text: '在吗' }), false);
+      makeCtx(0.1, { sticker: { mode: 'category', dir: 'data/stickers', demandChance: 0 } }), { ...args, state: {}, text: '在吗' }), false);
     assert.equal(Bot.prototype.stickerDemandFor.call(
-      makeCtx(0.99, { sticker: { dir: 'data/stickers', demandChance: 1 } }), { ...args, state: {}, text: '在吗' }), true);
+      makeCtx(0.99, { sticker: { mode: 'category', dir: 'data/stickers', demandChance: 1 } }), { ...args, state: {}, text: '在吗' }), true);
   } finally {
     cleanup(root);
   }
@@ -114,7 +114,7 @@ test('stickerFor：明确索要但模型没写标记时会补分类；空分类�
     const config = {
       root,
       features: { stickers: true },
-      sticker: { dir: 'data/stickers', demandChance: 0.65 },
+      sticker: { mode: 'category', dir: 'data/stickers', demandChance: 0.65 },
     };
     const seen = [];
     const ctx = {
@@ -151,7 +151,7 @@ test('ensureSend：命中提醒且开必发时，模型没写标记也按语气�
           config: {
             root,
             features: { stickers: true },
-            sticker: { dir: 'data/stickers', demandChance: 0.7, ensureSend: ensure },
+            sticker: { mode: 'category', dir: 'data/stickers', demandChance: 0.7, ensureSend: ensure },
           },
           stickerService: { plan: (msg, category) => { seen.push(category); return { emotion: category }; } },
           logger: null,

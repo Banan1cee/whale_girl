@@ -9,12 +9,41 @@
  */
 
 const { careForChat } = require('../../services/careChat');
+const groupIdle = require('../../services/groupIdle');
 const { hostCall } = require('../../services/features/hostCall');
 const { errorMessage } = require('../../infra/errors');
 const { json, readBody } = require('../util');
 const { describeError } = require('../../infra/errors');
 
 module.exports = function register(router) {
+  // Independent group-silence scheduler; legacy private care remains unchanged.
+  router.post('/api/wechat/group-idle/prepare', async (runtime, req, res) => {
+    const body = await readBody(req);
+    if (!runtime.gateways.get('wechat')?.verifyToken(req, body)) return json(res, 403, { ok: false, error: '桥接 token 不正确' });
+    const service = groupIdle.forRuntime(runtime);
+    const result = service.prepare(body.activities);
+    if (!result.due) return json(res, 200, { ok: true, ...result });
+    try {
+      const generated = await careForChat(runtime, result.target.wxid, { groupIdle: true });
+      return json(res, 200, { ok: true, ...result, text: generated.text });
+    } catch (err) {
+      service.cancel(result.ticket);
+      runtime.logger?.warn('群聊开场生成失败：' + describeError(err));
+      return json(res, 500, { ok: false, error: '群聊开场生成失败' });
+    }
+  });
+  router.post('/api/wechat/group-idle/claim', async (runtime, req, res) => {
+    const body = await readBody(req);
+    if (!runtime.gateways.get('wechat')?.verifyToken(req, body)) return json(res, 403, { ok: false, error: '桥接 token 不正确' });
+    try {
+      const allowed = groupIdle.forRuntime(runtime).claim(body.ticket, body.activity);
+      return json(res, 200, { ok: true, allowed });
+    } catch (err) {
+      runtime.logger?.warn('群聊主动次数保存失败：' + describeError(err));
+      return json(res, 500, { ok: false, allowed: false, error: '群聊主动状态无法保存，本次不发送' });
+    }
+  });
+
   // 桥接定时来问「现在该发吗、发给谁」
   router.get('/api/care/due', async (runtime, req, res, info) => {
     const q = info.url;

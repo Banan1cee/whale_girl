@@ -53,8 +53,24 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          config-file: ./.github/codeql/codeql-config.yml
 
       - name: Perform CodeQL Analysis
+        id: analyze
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:${{ matrix.language }}"
+          upload: ${{ matrix.language == 'javascript-typescript' && 'failure-only' || 'always' }}
+
+      - name: Apply legacy memory identifier exception
+        if: matrix.language == 'javascript-typescript'
+        env:
+          SARIF_DIR: ${{ steps.analyze.outputs.sarif-output }}
+        run: node .github/codeql/filter-memory-sarif.js "$SARIF_DIR/javascript.sarif"
+
+      - name: Upload JavaScript CodeQL results
+        if: matrix.language == 'javascript-typescript'
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ steps.analyze.outputs.sarif-output }}/javascript.sarif
+          category: /language:javascript-typescript

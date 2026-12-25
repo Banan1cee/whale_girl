@@ -56,6 +56,73 @@ class ReceivedMediaTests(unittest.TestCase):
                    LOCAL_HTTP=types.SimpleNamespace(post=post))
         return env, post, sleeps
 
+    def test_bad_original_uses_mid_before_thumb(self):
+        original = self.root / 'peer_4_h.dat'
+        for payload in (b'wxgf fixture', b'x' * (8 * 1024 * 1024 + 1)):
+            original.write_bytes(payload)
+            download = Mock(side_effect=[str(original), str(self.image)])
+            env, post, _ = self.env(download)
+            env['_get_media'] = lambda: types.SimpleNamespace(
+                download_image=download, _wxgf_to_jpg=lambda _: None)
+            msg = {'username': 'peer', 'local_id': 4, 'shard': 's2'}
+            self.assertEqual(nested('describe_image', env)(msg), '蓝色图片')
+            self.assertEqual(download.call_args_list, [
+                call('peer', 4, tier='full', shard='s2'),
+                call('peer', 4, tier='mid', shard='s2')])
+            post.assert_called_once()
+
+    def test_damaged_image_tries_smaller_cache_before_vision(self):
+        original = self.root / 'peer_4_h.jpg'
+        compressed = self.root / 'peer_4.png'
+        compressed.write_bytes(self.image.read_bytes()[:48])
+        for raw in (b'\xff\xd8\xff\xe0truncated', b'not an image', b''):
+            with self.subTest(raw=raw):
+                original.write_bytes(raw)
+                download = Mock(side_effect=[str(original), str(compressed), str(self.image)])
+                env, post, _ = self.env(download)
+                msg = {'username': 'peer', 'local_id': 4, 'shard': 's2'}
+                self.assertEqual(nested('describe_image', env)(msg), '蓝色图片')
+                self.assertEqual(download.call_args_list, [
+                    call('peer', 4, tier=tier, shard='s2') for tier in ('full', 'mid', 'thumb')])
+                post.assert_called_once()
+                with Image.open(io.BytesIO(base64.b64decode(post.call_args.kwargs['json']['image']))) as image:
+                    self.assertEqual(image.size, (40, 30))
+
+    def test_damaged_cache_never_sends_invalid_bytes(self):
+        self.image.write_bytes(b'\xff\xd8\xff\xe0truncated')
+        env, post, _ = self.env(Mock(return_value=str(self.image)))
+        env['image_ui_fallback'] = Mock()
+        msg = {'username': 'peer', 'local_id': 4}
+        self.assertEqual(nested('describe_image', env)(msg), '')
+        post.assert_not_called()
+        env['image_ui_fallback'].assert_not_called()
+        self.assertIn('损坏', msg['_media_fail'])
+
+    def test_long_image_retries_only_missing_part_and_marks_persistent_gap(self):
+        Image.new('RGB', (300, 1500), 'blue').save(self.image)
+        def reply(text):
+            return types.SimpleNamespace(json=lambda: {'ok': bool(text), 'text': text})
+        for retry in ('中', ''):
+            env, post, _ = self.env(Mock(return_value=str(self.image)))
+            post.side_effect = [reply('首'), TimeoutError(), reply(retry), reply('尾')]
+            msg = {'username': 'peer', 'local_id': 4}
+            text = nested('describe_image', env)(msg)
+            self.assertEqual(post.call_count, 4)
+            self.assertEqual(post.call_args_list[1].kwargs['json'], post.call_args_list[2].kwargs['json'])
+            self.assertEqual(text, '首\n' + (retry or '【第2/3段识别失败】') + '\n尾')
+            self.assertEqual('_media_fail' in msg, not retry)
+
+    def test_long_image_keeps_tail_and_gap_when_truncated(self):
+        Image.new('RGB', (300, 1500), 'blue').save(self.image)
+        env, post, _ = self.env(Mock(return_value=str(self.image)))
+        post.side_effect = [
+            types.SimpleNamespace(json=lambda: {'text': '首' * 1400}),
+            TimeoutError(), TimeoutError(),
+            types.SimpleNamespace(json=lambda: {'text': '尾'})]
+        text = nested('describe_image', env)({'username': 'peer', 'local_id': 4})
+        self.assertLessEqual(len(text), 1200)
+        self.assertTrue(text.endswith('…\n【第2/3段识别失败】\n尾'))
+
     def test_image_waits_for_cache_and_keeps_message_shard(self):
         download = Mock(side_effect=[None, str(self.image)])
         env, post, sleeps = self.env(download)

@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+SCRIPT_PATH=$(readlink -f -- "$0")
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
+DEFAULT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+ROOT=${WHALE_ROOT:-$DEFAULT_ROOT}
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+cd "$ROOT"
+if [ "${1:-}" = "check-update" ]; then
+  if [ -x "$ROOT/runtime/node" ]; then exec "$ROOT/runtime/node" scripts/check-platform-update.js; fi
+  exec node scripts/check-platform-update.js
+fi
+exec /usr/bin/python3 -B -m bridge_linux.cli "$@"

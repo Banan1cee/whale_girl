@@ -1,6 +1,7 @@
 """Local, one-shot voice test requests. The target and text are never caller-controlled."""
 import json
 import math
+import os
 from pathlib import Path
 import re
 import time
@@ -19,6 +20,7 @@ def process_pending(root, send):
             continue
         path = request.with_suffix("")
         claimed = path.with_suffix(".claimed")
+        owner = path.with_suffix(".owner")
         try:
             # Claim before waiting for the shared send lock; never replay on restart.
             request.rename(claimed)
@@ -30,6 +32,8 @@ def process_pending(root, send):
             return path.with_suffix(".cancel").exists() or voice_reply.settings(root).get("Enabled") is not True
 
         try:
+            # 只记录真正接走这次试发的桥接进程，启动器无需等待已退出的桥接。
+            owner.write_text(str(os.getpid()), encoding="ascii")
             value = json.loads(claimed.read_text(encoding="utf-8-sig")) if claimed.stat().st_size <= 4096 else {}
             created = value.get("CreatedAt") if isinstance(value, dict) else None
             if not isinstance(created, (int, float)) or not math.isfinite(created) or not 0 <= time.time() * 1000 - created <= 30000:
@@ -37,14 +41,16 @@ def process_pending(root, send):
             elif cancelled():
                 result["Error"] = "语音测试已取消或实验开关已关闭"
             else:
-                send(TEXT, "文件传输助手", "filehelper", cancelled=cancelled, outcome=result)
+                send(TEXT, "文件传输助手", "filehelper", cancelled=cancelled, outcome=result,
+                     test_id=path.name)
         except Exception as exc:
             result["Error"] = "语音测试异常：" + type(exc).__name__
         finally:
             temp = path.with_suffix(".result.tmp")
             temp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
             temp.replace(path.with_suffix(".result"))
-            try:
-                claimed.unlink()
-            except OSError:
-                pass
+            for file in (claimed, owner):
+                try:
+                    file.unlink()
+                except OSError:
+                    pass

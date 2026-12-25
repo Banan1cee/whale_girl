@@ -30,6 +30,8 @@ namespace WhaleLauncher.Views
     {
         private readonly RuntimeSupervisor _sup;
         private readonly ConfigSaver _saver;
+        private readonly ContactCheckList _idleGroups;
+        private readonly ContactCheckList _interjectionGroups;
         private DateTime _lastLoad = DateTime.MinValue;
         private bool _busy;
         private bool _formsLoaded;   // 表单（提醒规则 / 主动搭话）载入过没有（M30）
@@ -69,6 +71,15 @@ namespace WhaleLauncher.Views
             InitializeComponent();
             _sup = sup;
             _saver = new ConfigSaver(sup);
+            _idleGroups = new ContactCheckList(sup, "groupIdle.groups", false, groupsOnly: true);
+            _interjectionGroups = new ContactCheckList(sup, "group.freeChatGroups", false, groupsOnly: true);
+            IdleGroupsHost.Content = _idleGroups;
+            InterjectionGroupsHost.Content = _interjectionGroups;
+            _idleGroups.Status += text => IdleStatus.Text = text;
+            _interjectionGroups.Status += text => IdleStatus.Text = text;
+            foreach (var box in new TextBox[] { TxtIdleSilence, TxtIdleCooldown, TxtIdleMax, TxtIdleWindows })
+                box.LostFocus += async (_, __) => await SaveIdleAsync();
+            ChkGroupIdle.Click += async (_, __) => await SaveIdleAsync();
 
             // 所有输入都自动保存：输入框失焦、勾选框点一下就写回；手点「保存」按钮仍然可用。
             TxtMaxPerDay.LostFocus += async (_, __) => await SaveRulesAsync();
@@ -299,6 +310,51 @@ namespace WhaleLauncher.Views
             if (!TxtCareWindows.IsKeyboardFocusWithin)
                 TxtCareWindows.Text = TimeField.NormalizeRangesOrEmpty(JsonRead.Lines(care, "windows"));
             CareStatus.Text = "";
+            var root = cfg.Prop("config");
+            if (root.TryGetProperty("groupIdle", out var idle) && idle.ValueKind == JsonValueKind.Object)
+            {
+                if (!ChkGroupIdle.IsKeyboardFocusWithin) ChkGroupIdle.IsChecked = JsonRead.Bool(idle, "enabled");
+                if (!TxtIdleSilence.IsKeyboardFocusWithin) TxtIdleSilence.Text = JsonRead.Int(idle, "silenceMinutes", 60).ToString();
+                if (!TxtIdleCooldown.IsKeyboardFocusWithin) TxtIdleCooldown.Text = JsonRead.Int(idle, "cooldownMinutes", 120).ToString();
+                if (!TxtIdleMax.IsKeyboardFocusWithin) TxtIdleMax.Text = JsonRead.Int(idle, "maxPerDay", 2).ToString();
+                if (!TxtIdleWindows.IsKeyboardFocusWithin) TxtIdleWindows.Text = TimeField.NormalizeRangesOrEmpty(JsonRead.Lines(idle, "windows"));
+                if (idle.TryGetProperty("groups", out var groups)) _idleGroups.SetValue(groups);
+            }
+            if (root.TryGetProperty("group", out var group) && group.TryGetProperty("freeChatGroups", out var selected))
+                _interjectionGroups.SetValue(selected);
+            await _idleGroups.ReloadAsync();
+            await _interjectionGroups.ReloadAsync();
+        }
+
+        private async void OnSaveIdle(object sender, RoutedEventArgs e) => await SaveIdleAsync();
+
+        private async Task<bool> SaveIdleAsync()
+        {
+            if (!TxtIdleSilence.TryRead(out var silence) || !TxtIdleCooldown.TryRead(out var cooldown) || !TxtIdleMax.TryRead(out var max))
+            {
+                IdleStatus.Text = "请检查安静时长、间隔与每日上限。";
+                return false;
+            }
+            if (!TxtIdleWindows.TryRead(out var windows))
+            {
+                IdleStatus.Text = TxtIdleWindows.ErrorText;
+                return false;
+            }
+            BtnSaveIdle.IsEnabled = false;
+            try
+            {
+                var result = await _saver.SaveAsync(() => new Dictionary<string, object>
+                {
+                    ["groupIdle.enabled"] = ChkGroupIdle.IsChecked == true,
+                    ["groupIdle.silenceMinutes"] = silence,
+                    ["groupIdle.cooldownMinutes"] = cooldown,
+                    ["groupIdle.maxPerDay"] = max,
+                    ["groupIdle.windows"] = windows.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList()
+                });
+                IdleStatus.Text = result.Ok ? "已保存 " + DateTime.Now.ToString("HH:mm:ss") : "保存失败：" + Api.Message(result);
+                return result.Ok;
+            }
+            finally { BtnSaveIdle.IsEnabled = true; }
         }
 
         private async void OnSaveCare(object sender, RoutedEventArgs e) => await SaveCareAsync();

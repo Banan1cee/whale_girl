@@ -1,5 +1,7 @@
 'use strict';
 
+const { isLocalRequest } = require('../infra/localIpc');
+
 const { sendDenial } = require('../core/wechatSendPolicy');
 const { describeError } = require('../infra/errors');
 const { tagName, textMeta } = require('../infra/privacy');
@@ -60,6 +62,8 @@ function normalizeInbound(payload, platform) {
     senderName: String(firstDefined(body, ['nickname', 'sender_name', 'senderName', 'user_name', 'userName', 'name', 'display_name', 'from_name']) ?? '群友'),
     text: typeof text === 'string' ? text : JSON.stringify(text),
     atMe,
+    ...(platform === 'wechat' && isGroup && typeof body.quote_reply_text === 'string'
+      ? { quoteReplyText: body.quote_reply_text.slice(0, 2000) } : {}),
     replyToBot,
     replyToName: String(replyToName || ''),
     replyToUserId: String(replyToUserId || ''),
@@ -177,6 +181,12 @@ class Gateway {
         && info.wechat_pid > 0 && info.wechat_pid <= 0x7fffffff ? info.wechat_pid : null,
       bridgeElevated: typeof info.bridge_elevated === 'boolean' ? info.bridge_elevated : null,
       window: String(info.window || this.bridge.window || ''),
+      listenerMetrics: Object.fromEntries(['sessionQueries', 'messageQueries', 'idleSkips', 'querySeconds']
+        .filter(key => Number.isFinite(info.listener_metrics?.[key]) && info.listener_metrics[key] >= 0)
+        .map(key => [key, info.listener_metrics[key]])),
+      inboxMetrics: Object.fromEntries(['pending', 'processing', 'sending', 'done', 'expired', 'uncertain']
+        .filter(key => Number.isSafeInteger(info.inbox_metrics?.[key]) && info.inbox_metrics[key] >= 0)
+        .map(key => [key, info.inbox_metrics[key]])),
     };
     return { ok: true, online: true, serverTime: now };
   }
@@ -200,8 +210,7 @@ class Gateway {
     const expected = String(this.options.inboundToken || '');
     if (!expected.trim()) return false; // 空凭据不能变成免鉴权入口。
     if (/^change-me-wechat$/.test(expected)) {
-      const ip = String(req.socket && req.socket.remoteAddress || '');
-      if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip)) return false;
+      if (!isLocalRequest(req)) return false;
     }
     const header = req.headers['x-bot-token'] || req.headers['x-bot-signature'];
     const query = req.url && req.url.includes('token=')
@@ -325,6 +334,8 @@ class Gateway {
         sticker = this.bot.stickerFor({
           msg,
           stickerCategory: result.stickerCategory,
+          stickerChoice: result.stickerChoice,
+          hasStickerChoices: result.hasStickerChoices,
           stickerDemand: Boolean(result.stickerDemand),
           error: Boolean(result.error),
         }, result.reply);
@@ -452,6 +463,8 @@ class Gateway {
         wechatPid: online ? this.bridge.wechatPid : null,
         bridgeElevated: online ? this.bridge.bridgeElevated : null,
         window: online ? this.bridge.window : '',
+        listenerMetrics: online ? (this.bridge.listenerMetrics || {}) : {},
+        inboxMetrics: online ? (this.bridge.inboxMetrics || {}) : {},
       },
       ...this.stats,
     };

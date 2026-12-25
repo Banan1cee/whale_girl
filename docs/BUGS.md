@@ -3,10 +3,28 @@
 每一行都是一次真实故障：先有现象，再定位根因，最后落一个能重复验证的修复。
 修新 bug 时照这个格式加到最上面，并在 `tests/` 里补一条能复现它的测试。
 
+回归测试列保留各版本修复时的验证记录。WPF 测试为历史记录，现行启动器的回归入口在 `launcher_flutter/test/`。
+
 **已接受的破坏性变更（BREAKING，2026-11-14）**：上游 PR155 已移除旧人设汇总响应与补丁写入中的 `preset`、`text`、`emotions` 语义，以及相关预设转换、预览支持、旧管理命令与设置项。用户于 2026-11-14 明确接受这些既有移除；上述旧 API 字段与旧命令不再支持，不保留这些旧能力的向后兼容语义。本次文档补记不表示三项缺陷纠错引入了上述移除，也不授权其他接口或权限收缩。
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 160 | 语音试发一直显示等待，重启桥接也不结束 | 已认领的请求仍然等旧桥接回写，最长等 200 秒 | 追踪接收请求的桥接进程，分阶段显示进度，支持取消，试发合成最多等 30 秒 | 4.6.2 | tests/test_voice_send_test.py、launcher_flutter/test/voice_upgrade_test.dart |
+| 159 | 语音播完还在录音，或还没开始录音就回退文字 | 启动参数不匹配，录音按键结构大小不对，窗口识别组件初始化后可能收不到播放结束通知 | 按安装位置解析任务，修正按键结构，核对播放位置和时长后才松键 | 4.6.2 | tests/test_voice_upgrade.py、tests/test_voice_media.py |
+| 158 | 升级后音色列表为空、原虚拟声卡无法选中 | 在线列表失败时缺少内置选项，旧版设备编号与新版格式不同 | 提供内置音色，按模型保留选择，精确匹配旧设备编号 | 4.6.2 | tests/test_voice_upgrade.py、launcher_flutter/test/voice_upgrade_test.dart |
+| 157 | 他人引用消息时，原文缺失、夹带 CDATA/XML，或多层引用被算到错误的人名下 | 验证 XML 后仍用正则取字段，无法正确处理 CDATA、带属性的引用节点与正文内的标签；多层引用跳过当前被引用者的回复，取成更早的原文 | 沿用 wechatauto 读库与正文解码，按已验证的 XML 节点读取字段；多层引用优先取本层回复，再限层回退；保留群发送者前缀处理、引用身份及后续资格检查 | 4.6.1 | `tests/test_receive_quote.py`、`tests/test_refactor_t14_upstream_guards.py`、`tests/bridge-quote-receive.test.js` |
+| 156 | 高 DPI、透明渲染层或新版微信下，拍一拍仍可能点偏、右键落空或认不出菜单 | 桥接另维护旧版截图判行、固定 `+56/+40` 坐标、独立菜单窗 OCR 和 `AttachThreadInput` 抢前台，绕过 `wechatauto 1.3.0.10` 的 DPI 头像定位、`WS_EX_TRANSPARENT` 安全点击与原生 UIA 菜单 | 删除桥接重复实现：只读探测复用 `_find_friend_avatar`，点击复用 `poke()`，前台复用 `force_send_foreground`；保留账号/会话复核、`send_lock` 上下限、失败退避和 `/api/pat/ack` 回执 | 4.6.1 | `tests/test_pat_send.py`、`tests/vendor-wechatauto.test.js`、`tests/test_window_activation.py` |
+| 155 | 部分微信 GIF 出现在图库却无法识别 | 结束符后附有账号尾标，校验失败导致未生成指纹 | 索引保留原文件指纹，确认识别时只提交图像部分，拒绝未知尾部 | 4.6.0 | `tests/sticker-http.test.js` |
+| 154 | 启动内核后识别仍不可用，批量识别会漏掉只加过标签的图片或选到筛选范围外 | 离线快照没有刷新，计数和提交各自判断范围与标注 | 内核就绪后重读图库，统一筛选、去重和确认范围 | 4.6.0 | `launcher_flutter/test/sticker_workflow_test.dart` |
+| 153 | 梗 Wiki 等工具可以手动运行，聊天时模型已经请求调用却未执行 | 文本协议的 JSON 在解析前被聊天质量检测判为异常，重试回答覆盖了原请求 | 在文本 Agent 中先识别工具请求，保留普通正文检测并拒绝截断的调用 | 4.6.0 | `tests/chat-agent-client.test.js`、`tests/agent-llm.test.js` |
+| 152 | 本机内核因系统保留端口或监听受限无法启动，切换端口后客户端仍可能找错服务 | 启动器与桥接通过 TCP 查找同机内核，业务通信依赖可用监听端口 | Windows 自管内核默认使用命名管道，Linux 和 macOS 桌面可显式使用 Unix 域套接字。每次重启更换地址与密钥，断开后不重发写请求 | 4.6.0 | `desktopPipe.test.js`、`localIpc.test.js`、`test_bridge_linux_kernel_ipc.py`、`desktop_kernel_integration_test.dart` |
+| 151 | 使用本地 IPC 时，内核在线仍能从命令行导入记忆 | 导入仅探测 TCP，服务不监听端口时检查失效 | 快照、导入和关闭存储期间持有与内核相同的数据目录锁 | 4.6.0 | user-experience.test.js |
+| 150 | Windows 桥接误报已有实例，切换端口后启动器仍显示离线 | 端口绑定失败一律当作重复启动，启动器固定访问默认端口并把子进程存在当作就绪 | 会话互斥量检查真实所有权，桌面本机监听冲突时由系统另分端口，客户端核对实际监听地址和进程，启动器启用父进程退出监控 | 4.6.0 | `tests/test_bridge_instance_lock.py`、`tests/test_bridge_endpoint.py`、`tests/server.test.js`、`tests/review-regressions.test.js` |
+| 149 | 网页/手机对话里问「你还记得我们聊过什么吗」，她翻不到刚聊过的内容，还会多出一个空的微信会话 | 记忆能力把会话键写死成 `wechat:` 前缀，而网页对话写在 `web:` 下；`memory_recall` 直接复用这个能力 | 记忆能力按可选 `platform`（wechat/web，默认 wechat）拼会话键，聊天工具传入当前消息的通道；网页会话召回正常且不再新建会话 | 4.5.2 | `tests/feature-capabilities-memory.test.js`、`tests/agent-host-tools.test.js` |
+| 148 | 问她「你有啥工具」时她按人设否认自己能查，或者把能查的说成不能；关掉联网后仍会说「我能搜网页」 | 工具只以接口层的 function 定义下发，system 提示词里没有任何工具清单；人设又写着「普通女生、不是助手」，走文本协议的接口看到的只是一段 JSON，更不会把它当成自己的能力 | 用同一份 `chatAgentTools.catalog()` 生成「你能用的工具」块随 system 下发：只列本轮真正会公布的工具、一句人话用途和每轮调用上限；关开关、撤授权、换模型时清单同步变化，不自述没有的工具 | 4.4.0 | `tests/agent-tool-selfawareness.test.js` |
+| 147 | Docker 切换版本后已显示扫码页却取不到二维码 | 整窗单次检测容易受重绘时机和码区边距影响 | 限定登录控件区域，补边与放大后重试检测，只返回已定位的原始码区 | Docker 未发布 | `tests/test_bridge_linux_login.py`、`tests/test_bridge_linux_login_actions.py` |
+| 146 | Linux 私聊索图和模型配图只发文字 | 发件箱丢失预留任务，手动队列不列出预留图片 | 保存任务引用并按原会话校验领取，纯图跳过文字，图文分阶段确认 | Linux 未发布 | `tests/test_bridge_linux_sticker_delivery.py` |
+| 145 | 群里引用鲸鲸自己的消息再回复时，内核收到的 payload 没有引用者身份，不能判断「回复的是不是自己」 | 内核已消费 `reply_to_bot` / `reply_to_user_id` / `reply_to_name`，但桥接解析引用时只取昵称、原文、新回复和图片 ID，没有把 `<refermsg>` 里的发送者带到 payload | 引用解析在提交内核时额外读取 `chatusr` / `fromusr`，排除群号后作为 `reply_to_user_id`，与自身 ID 比对得到 `reply_to_bot`，并显示名作为 `reply_to_name`；字段缺失保持空值，不猜身份 | 4.3.2 | `tests/test_refactor_t14_upstream_guards.py` |
 | 144 | 官方登记明明存在，重启后梗 Wiki 又暂时没有官方标识，必须等市场后台刷新 | 市场缓存只序列化 `PluginInfo`，官方身份是 `JsonIgnore` 的运行时字段，读缓存后一律变成 false | 缓存加载时按 ID、版本和 ZIP SHA-256 从内嵌官方登记重新匹配；登记表压缩为每插件一行摘要，不保存整份 manifest | 4.3.0 | `tests/plugin-market/Program.cs`、`tests/plugin-catalog-v5.test.js` |
 | 143 | 每次进入插件市场都要等十几秒，断网或镜像慢时缓存只留下人设，功能插件整批消失 | 功能插件目录和人设目录串行下载；raw 快速失败后仍会顺序等待 jsDelivr 超时，再轮到代理；页面每次进入都同步刷新网络目录 | 功能插件与人设并行读取，所有下载候选同时竞速；功能插件目录失败时不再用空列表覆盖缓存；新鲜缓存 15 分钟内先展示，过期后后台更新 | 4.3.0 | `tests/plugin-market-ui.test.js`、`tests/plugin-catalog-v5.test.js` |
 | 142 | 当前 4.3.0 的所有插件兼容 Tooltip 都提示“旧版 · 鲸鲸 4.3.0 及以上” | `appEpoch=1` 被固定显示成“旧版”，即使它正是当前客户端使用的兼容代次 | 改为中性的 `4.x · 鲸鲸 4.3.0 及以上`，仅 `appEpoch=2` 显示“正式版” | 4.3.0 | `tests/plugin-catalog-v5.test.js` |
@@ -158,11 +176,10 @@
 2. **定位到最底层**：现象 → 直接原因 → 根因（哪个判断/哪行代码/哪个环境假设）。
 3. **一处修复**：同类判断只保留一份实现（主人判定、mime 判定、ffmpeg 查找都是这么收的）。
 4. **补回归测试**：`tests/` 里要有能在修复前失败、修复后通过的用例。
-   台账这一列只写 CI 真的会执行的入口，自检会拿 `.github/workflows/` 反查，写错就红：
+   新增台账条目写现行 CI 会执行的入口：
    - JS：`tests/xxx.test.js`（`npm test` 只跑 `tests/` 浅一层，别放子目录）
    - Python：`tests/test_xxx.py`（`unittest discover -s tests -p 'test_*.py'`）
-   - C#：`tests/voice-send/VoiceSendChecks.csproj` 这类**项目文件**，或直接写它所在目录
-     （如 `tests/launcher/Checks`，自检会归约到目录里 CI 执行的 csproj）
+   - Flutter：`launcher_flutter/test/*_test.dart`（`flutter test`）
    - 出包类：写 `scripts/release-check.js` 这类真的在 CI 里跑的自检脚本；一个 bug 一行，
      别写「启动器构建」这种没法验证的说法
 5. **写进这里**：一行一个问题，别让下一个人重踩。

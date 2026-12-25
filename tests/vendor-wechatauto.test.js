@@ -15,6 +15,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -88,13 +90,28 @@ test('dist-info 齐全：METADATA 有 Version，licenses 非空', () => {
   assert.ok(fs.existsSync(metadata), '缺少 dist-info/METADATA');
   const text = fs.readFileSync(metadata, 'utf8');
   assert.match(text, /^Name: wechatauto-replica$/m, 'METADATA 的包名不对');
-  assert.match(text, /^Version: 1\.3\.0\.2$/m, 'METADATA 的版本应是 1.3.0.2');
+  assert.match(text, /^Version: 1\.3\.0\.10$/m, 'METADATA 的版本应是 1.3.0.10');
   for (const f of ['WHEEL', 'RECORD', 'entry_points.txt', 'top_level.txt']) {
     assert.ok(fs.existsSync(path.join(distInfo, f)), '缺少 dist-info/' + f);
   }
   const licenses = path.join(distInfo, 'licenses');
   assert.ok(fs.existsSync(licenses), '缺少 dist-info/licenses');
   assert.ok(fs.readdirSync(licenses).length > 0, 'dist-info/licenses 不该是空目录');
+});
+
+test('vendored wechatauto 提供桥接复用的拍一拍接口', () => {
+  const source = fs.readFileSync(path.join(pkg, 'uia_driver.py'), 'utf8');
+  for (const name of ['poke', '_find_friend_avatar', '_poke_menu_item', '_uia_click_menu_item', '_click_at']) {
+    assert.match(source, new RegExp(`^    def ${name}\\(`, 'm'), `升级后缺少桥接复用的 ${name} 接口`);
+  }
+  const start = source.indexOf('    def poke(self,');
+  const end = source.indexOf('    def _row_content_point', start);
+  assert.ok(start > 0 && end > start, '找不到 poke 的实现范围');
+  const body = source.slice(start, end);
+  for (const token of ['_find_friend_avatar', '_click_at(*pos, right=True)', '_poke_menu_item', '_uia_click_menu_item']) {
+    assert.ok(body.includes(token), `poke 实现应继续复用 ${token}`);
+  }
+  assert.doesNotMatch(body, /ScreenOCR/, '拍一拍菜单应走原生 UIA，不应退回 OCR');
 });
 
 test('vendored moment.py 保持上游原样，朋友圈补丁只在 bridge/moment_compat.py', () => {
@@ -147,4 +164,59 @@ test('vendored .py 里没有任何网络地址（防上游塞遥测 / 版本检�
   };
   walk(pkg);
   assert.deepEqual(hits, [], 'vendored 源码里出现了网络地址：' + hits.join('、'));
+});
+
+
+test('升级 vendored 包时移除旧版本 dist-info，构建版本与源码一致', (t) => {
+  const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+  const shellEnv = { ...process.env };
+  for (const key of Object.keys(shellEnv)) {
+    if (key.toLowerCase() === 'psmodulepath') delete shellEnv[key];
+  }
+  const probe = spawnSync(shell, ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], { encoding: 'utf8', env: shellEnv });
+  if (probe.error?.code === 'ENOENT') return t.skip('需要 PowerShell 验证实际构建复制逻辑');
+  assert.equal(probe.status, 0, probe.stderr);
+
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-vendor-upgrade-'));
+  t.after(() => fs.rmSync(stage, { recursive: true, force: true }));
+  fs.cpSync(vendor, path.join(stage, 'vendor'), { recursive: true });
+  const sitePackages = path.join(stage, 'site-packages');
+  const oldInfo = path.join(sitePackages, 'wechatauto_replica-0.0.0.dist-info');
+  fs.mkdirSync(oldInfo, { recursive: true });
+  fs.writeFileSync(path.join(oldInfo, 'METADATA'), 'Name: wechatauto-replica\nVersion: 0.0.0\n');
+  const oldPackage = path.join(sitePackages, 'wechatauto');
+  fs.mkdirSync(oldPackage);
+  fs.writeFileSync(path.join(oldPackage, 'obsolete.py'), 'old package');
+  const unrelated = path.join(sitePackages, 'unrelated-1.0.dist-info');
+  fs.mkdirSync(unrelated);
+
+  const script = fs.readFileSync(path.join(root, 'scripts', 'build-runtime.ps1'), 'utf8');
+  const start = script.indexOf("Step '4.5/6 安装 vendored wechatauto'");
+  const end = script.indexOf('# ---------------------------------------------------------------- 5.', start);
+  assert.ok(start >= 0 && end > start, '找不到 vendored 安装段');
+  const prelude = `
+$ErrorActionPreference = 'Stop'
+$root = $env:WHALE_VENDOR_TEST_ROOT
+$sitePackages = Join-Path $root 'site-packages'
+$vendorManifest = Join-Path $root 'vendor/MANIFEST.sha256'
+function Step($text) {}
+function Info($text) {}
+function Fail($text) { throw $text }
+function Test-Python { return '' }
+$pythonExe = 'Test-Python'
+$LASTEXITCODE = 0
+`;
+  const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', prelude + script.slice(start, end)], {
+    encoding: 'utf8',
+    env: { ...shellEnv, WHALE_VENDOR_TEST_ROOT: stage, TEMP: stage, TMP: stage },
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(fs.existsSync(oldInfo), false, '旧版本元数据不该留在 runtime');
+  assert.equal(fs.existsSync(path.join(oldPackage, 'obsolete.py')), false, '旧源码文件不该留在 runtime');
+  assert.equal(fs.existsSync(unrelated), true, '其他依赖不应受影响');
+  assert.deepEqual(fs.readdirSync(sitePackages).filter(name => /^wechatauto_replica-.*\.dist-info$/.test(name)),
+    ['wechatauto_replica-1.3.0.10.dist-info']);
+  assert.equal(fs.readFileSync(path.join(oldPackage, '__init__.py'), 'utf8'),
+    fs.readFileSync(path.join(pkg, '__init__.py'), 'utf8'));
+  assert.equal(fs.existsSync(path.join(oldPackage, 'dist-info')), false, '元数据只放 site-packages 顶层');
 });

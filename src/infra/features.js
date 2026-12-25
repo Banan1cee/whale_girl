@@ -18,11 +18,16 @@ const REGISTRY = [
     key: 'stickers',
     path: 'features.stickers',
     label: '表情包（实验性）',
-    desc: '默认关闭。开启后可按傲娇、炸毛、其他三类上传表情包；关闭立即取消未发送任务，不挑图、不带回包字段、不轮询，管理接口停用。实验发送只在已打开的目标微信会话前台校验通过时进行，不自动切会话。',
+    desc: '默认关闭。开启后可管理每张图的含义，选择分类、智能或严格模式。关闭立即取消未发送任务，不挑图、不带回包字段、不轮询，管理接口停用。实验发送只在已打开的目标微信会话前台校验通过时进行，不自动切会话。',
     default: false,
     experimental: true,
     controllable: true,
     effect: 'runtime',
+  },
+  {
+    key: 'groupIdle', path: 'groupIdle.enabled', label: '群聊冷场开话题',
+    desc: '仅在选中的群安静一段时间后开口，一次冷场只发一次；设置在提醒与主动搭话页。',
+    default: false, controllable: false, effect: 'runtime',
   },
   {
     key: 'plugins', path: 'features.plugins',
@@ -147,8 +152,8 @@ const REGISTRY = [
   {
     key: 'proactiveCare',
     path: 'care.enabled',
-    label: '主动找话题（群聊里绝不主动）',
-    desc: '没聊的时候她自己来一句「在干啥」。默认开但只私聊，不会进群；群里突然说早安很容易社死。',
+    label: '定时关心消息',
+    desc: '按时间间隔发送关心消息，默认只找主人。群聊冷场开话题使用独立开关与群名单。',
     default: true,
     controllable: true,
     effect: 'runtime',

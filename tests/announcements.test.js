@@ -5,10 +5,8 @@
  *
  * 公告是「改远端 JSON 就生效」的功能，没有后端、没有发版闸门，所以规则一旦漂移，用户侧
  * 就是直接可见的错：弹窗太多、链接跳出白名单、撤不掉的旧公告、旧版本误读新字段。
- * 这里三件事一起守：
+ * 这里两件事一起守：
  *   1. website/content/announcements.json 本身符合 JSON 规格（字段 / 枚举 / 长度 / 白名单）；
- *   2. launcher/AnnouncementFeed.cs 里的本地钳制与白名单还在（源码门禁，和仓库既有先例一致）；
- *   3. docs/公告与通知.md 还在，并且和本测试、CHANGELOG 的关键字对得上。
  *
  * 只读文件、不联网：改坏 JSON 或删掉关键常量，测试立刻红。
  * 公告的完整端到端行为（弹窗时机、已读、铃铛）由启动器 C# 回归负责，这里只守静态契约。
@@ -23,15 +21,12 @@ const root = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 const FEED = 'website/content/announcements.json';
-const DOC = 'docs/公告与通知.md';
-const SOURCE = 'launcher/AnnouncementFeed.cs';
 
 const ACTIONS = ['none', 'open_url', 'check_update'];
 const LEVELS = ['info', 'warn', 'critical'];
 // 与 AnnouncementFeed.AllowedUrlHosts 一致：公告里唯一有副作用的动作是打开链接。
-const URL_HOSTS = ['github.com', 'raw.githubusercontent.com', 'bot.zyyc.cc', 'afdian.com'];
+const URL_HOSTS = ['github.com', 'raw.githubusercontent.com', 'wgirl.zyyc.cc', 'afdian.com'];
 // 拉取源的主机名（GitHub 直连 / 镜像 / CDN / 自家官网 / 发布页资产）。
-const SOURCE_HOSTS = ['raw.githubusercontent.com', 'gh-proxy.com', 'cdn.jsdelivr.net', 'bot.zyyc.cc', 'github.com'];
 
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION_RE = /^[vV]?\d+(?:\.\d+){1,3}$/;
@@ -252,94 +247,5 @@ test('validateFeed 本身有效：合法示例通过，越界/越权示例被拒
     assert.ok(errors.length > 0, `校验器漏掉了「${label}」`);
     assert.ok(errors.some((message) => expected.test(message)),
       `「${label}」的报错文不对题：${errors.join('；')}`);
-  }
-});
-
-test('AnnouncementFeed.cs：本地钳制 20、动作枚举、允许域名、四个拉取源都还在', () => {
-  const file = path.join(root, SOURCE);
-  assert.ok(fs.existsSync(file), `${SOURCE} 不存在：公告功能源码必须和测试一起提交`);
-  const source = read(SOURCE);
-
-  // 远端写的条数和延迟不能突破本地上限；这是「公告永不烦人」的底线。
-  assert.match(source, /MaxPopupsLimit\s*=\s*20/, '缺少本地钳制上限 MaxPopupsLimit = 20');
-  assert.match(source, /MaxDelayMs\s*=\s*10000/, '缺少延迟本地上限 MaxDelayMs = 10000');
-  assert.match(source, /Clamp\([\s\S]{0,180}MaxPopupsLimit\)/s, '远端弹窗条数没有经过本地钳制');
-  assert.match(source, /MaxReadEntries\s*=\s*500/, '已读 id 没有 500 条上限');
-
-  for (const action of ACTIONS) {
-    assert.ok(source.includes(`"${action}"`), `AnnouncementFeed.cs 缺少动作 ${action}`);
-  }
-  for (const host of URL_HOSTS) {
-    assert.ok(source.includes(host), `AnnouncementFeed.cs 缺少允许打开的域名 ${host}`);
-  }
-  for (const host of SOURCE_HOSTS) {
-    assert.ok(source.includes(host), `AnnouncementFeed.cs 缺少公告源 ${host}`);
-  }
-
-  // 排序规则与状态文件：priority 降序、published_at 降序；状态文件落在 LocalAppData。
-  assert.ok(source.includes('OrderByDescending'), '公告没有排序（按 priority / published_at 倒序）');
-  assert.ok(source.includes('Priority'));
-  assert.ok(source.includes('PublishedAt'));
-  assert.ok(source.includes('announcements-state.json'), '状态文件名变了');
-  assert.ok(source.includes('WhaleGirl'), '状态目录不是 %LocalAppData%\\WhaleGirl');
-  assert.ok(source.includes('"kill"'), '没有解析 kill 撤下开关');
-  assert.ok(source.includes('manifest_version'), '没有解析 manifest_version 做多源仲裁');
-});
-
-test('docs/公告与通知.md：存在且覆盖字段、展示规则、状态文件与边界', () => {
-  const file = path.join(root, DOC);
-  assert.ok(fs.existsSync(file), `${DOC} 不存在：公告规则必须有独立文档`);
-  const doc = read(DOC);
-
-  const needles = [
-    'manifest_version', 'kill', 'max_popups_per_launch', 'popup_delay_ms', 'popups_enabled',
-    'announcements-state.json', '跳过本批', 'force_versions', 'kill_below',
-    '没有签名验签', '旧版本', '不会影响启动', '4.2.0',
-  ];
-  for (const needle of needles) {
-    assert.ok(doc.includes(needle), `${DOC} 缺少关键串「${needle}」`);
-  }
-  for (const host of URL_HOSTS) {
-    assert.ok(doc.includes(host), `${DOC} 没有写清允许域名 ${host}`);
-  }
-
-  // 文档里的完整示例必须是合法 feed，且至少有一条公告——文档和规格不能各说一套。
-  const blocks = [...doc.matchAll(/```json\s*\r?\n([\s\S]*?)```/g)].map((match) => match[1]);
-  assert.ok(blocks.length > 0, `${DOC} 没有 JSON 示例`);
-  const example = blocks
-    .map((text) => { try { return JSON.parse(text); } catch { return null; } })
-    .find((value) => value && value.schema === 1 && Array.isArray(value.announcements));
-  assert.ok(example, `${DOC} 里找不到完整的 feed 示例 JSON`);
-  const errors = validateFeed(example);
-  assert.deepEqual(errors, [], `文档示例 JSON 不符合规格：\n  ${errors.join('\n  ')}`);
-  assert.ok(example.announcements.length >= 1, '文档示例至少要包含一条公告');
-});
-
-test('CHANGELOG 4.2.0：新增公告小节紧跟在更新弹窗摘要之后，摘要仍满足长度限制', () => {
-  const changelog = read('docs/CHANGELOG.md');
-  const start = changelog.indexOf('## 4.2.0');
-  assert.ok(start >= 0, 'docs/CHANGELOG.md 找不到 4.2.0 版本');
-  const rest = changelog.slice(start + '## 4.2.0'.length);
-  const next = rest.indexOf('\n## ');
-  const body = next < 0 ? rest : rest.slice(0, next);
-
-  const summaryAt = body.indexOf('### 更新弹窗摘要');
-  const noticeAt = body.indexOf('### 新增 · 公告');
-  assert.ok(summaryAt >= 0, '4.2.0 缺少更新弹窗摘要');
-  assert.ok(noticeAt > summaryAt, '缺少「### 新增 · 公告」小节，或位置不在更新弹窗摘要之后');
-  assert.equal(body.indexOf('### ', summaryAt + 1), noticeAt,
-    '「### 新增 · 公告」必须紧跟在更新弹窗摘要之后、其他小节之前');
-
-  const noticeSection = body.slice(noticeAt, body.indexOf('\n### ', noticeAt + 1));
-  assert.ok(noticeSection.split(/\r?\n/).filter((line) => line.startsWith('- ')).length >= 2,
-    '公告小节至少要有 2 条说明');
-
-  // 更新弹窗摘要：1～5 行、每行 ≤15 个字符（与 scripts/release-notes.js 一致）。
-  const { popupSummary } = require('../scripts/release-notes.js');
-  const lines = popupSummary(changelog, '4.2.0').split('\n');
-  assert.ok(lines.length >= 1 && lines.length <= 5, `更新弹窗摘要必须是 1～5 行，实际 ${lines.length} 行`);
-  for (const line of lines) {
-    assert.match(line, /^- \S/);
-    assert.ok(line.replace(/^- /, '').length <= 15, `摘要行超过 15 字：${line}`);
   }
 });

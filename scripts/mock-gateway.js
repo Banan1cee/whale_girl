@@ -13,6 +13,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const http = require('node:http');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -38,6 +39,65 @@ function readJson(file, fallback = {}) {
     return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   } catch {
     return fallback;
+  }
+}
+
+function normalizePort(value) {
+  const port = Number(value);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : 0;
+}
+
+function readPortFile(file) {
+  try {
+    return normalizePort(fs.readFileSync(file, 'utf8').trim());
+  } catch {
+    return 0;
+  }
+}
+
+function readLockPid(root) {
+  const lock = readJson(path.join(root, 'data', '.data.lock'), null);
+  if (!lock || lock.version !== 1 || !Number.isInteger(lock.pid) || lock.pid <= 0) return 0;
+  if (lock.host && String(lock.host).toLowerCase() !== os.hostname().toLowerCase()) return 0;
+  return lock.pid;
+}
+
+function getJson(urlString, timeoutMs = 3000) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlString);
+    const mod = url.protocol === 'http:' ? http : require('node:https');
+    const req = mod.get(
+      {
+        hostname: url.hostname,
+        port: url.port || (url.protocol === 'https:' ? 443 : 80),
+        path: url.pathname + url.search,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          try {
+            resolve({ status: res.statusCode, data: JSON.parse(text) });
+          } catch {
+            resolve({ status: res.statusCode, data: { raw: text } });
+          }
+        });
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error('请求超时')));
+    req.on('error', reject);
+  });
+}
+
+async function verifyLocalService(root, port) {
+  const lockPid = readLockPid(root);
+  if (!lockPid) throw new Error('找不到本目录 data\\.data.lock 的有效 PID');
+  const { status, data } = await getJson(`http://127.0.0.1:${port}/healthz`);
+  if (status !== 200 || !data || data.ok !== true || data.up !== true
+    || data.service !== 'whale-girl' || Number(data.pid) !== lockPid) {
+    throw new Error(`端口 ${port} 不是本目录正在运行的 whale-girl 服务`);
   }
 }
 
@@ -77,8 +137,23 @@ function postJson(urlString, payload, headers = {}) {
 async function main() {
   const opts = parseArgs(process.argv);
   const config = readJson(require('../src/infra/configPath').configPath(ROOT), {});
-  const port = opts.port || (config.server && config.server.port) || 8787;
-  const baseUrl = opts.url || `http://127.0.0.1:${port}`;
+  const explicitPort = normalizePort(opts.port);
+  const explicitUrl = String(opts.url || '').trim();
+  const port = explicitPort
+    || readPortFile(path.join(ROOT, 'data', 'server-port.txt'))
+    || normalizePort(config.server && config.server.port)
+    || 8787;
+  const baseUrl = String(explicitUrl || `http://127.0.0.1:${port}`).replace(/\/+$/, '');
+  if (!explicitUrl && !explicitPort) {
+    try {
+      await verifyLocalService(ROOT, port);
+    } catch (err) {
+      console.error(`\n❌ 自动发现失败：${err.message}`);
+      console.error('   请确认本目录服务已启动，或用 --url / --port 显式指定地址。\n');
+      process.exitCode = 1;
+      return;
+    }
+  }
   const gw = (config.gateway && config.gateway[opts.platform]) || {};
   const token = opts.token || gw.inboundToken || '';
 

@@ -51,45 +51,56 @@ def _row_alias(row):
         return ""
 
 
-def collect(db, limit=MAX_CONTACTS, log=None):
+def collect(db, limit=MAX_CONTACTS, log=None, status=None):
     """从 WeChatDB 取私聊联系人 + 群；任何一步失败都只是少一部分，不抛。"""
     log = log or _fallback_log
+    status = status if status is not None else {}
+    status.update(complete=True, source="database")
     items = []
     seen = set()
 
     def push(item):
+        if item is None:
+            status["complete"] = False
+            return
         if item and item["wxid"] not in seen and len(items) < limit:
             seen.add(item["wxid"])
             items.append(item)
+        elif item and item["wxid"] not in seen:
+            status["complete"] = False
 
     # 群先收：群只有几十个，而且黑名单/白名单都要用；先收群不会被几千个联系人挤掉
     try:
         for group in db.get_groups() or []:
             push(normalize_item(group.get("username"), group.get("name"), "", True))
     except Exception:
-        pass
+        status["complete"] = False
 
     # 私聊联系人：优先直连 contact.db（能拿全量），失败再退回 search_contact 的模糊查询
     rows = []
+    read_ok = False
     try:
         conn = db._contact_conn()          # 私有方法，但这是库内唯一的全量入口
         if conn:
             try:
                 try:
                     rows = conn.execute(
-                        "SELECT username, nick_name, remark, alias FROM contact LIMIT ?", (limit,)
+                        "SELECT username, nick_name, remark, alias FROM contact LIMIT ?", (limit + 1,)
                     ).fetchall()
                 except sqlite3.OperationalError as exc:
                     if "no such column: alias" not in str(exc).lower():
                         raise
                     rows = conn.execute(
-                        "SELECT username, nick_name, remark FROM contact LIMIT ?", (limit,)
+                        "SELECT username, nick_name, remark FROM contact LIMIT ?", (limit + 1,)
                     ).fetchall()
+                read_ok = True
             finally:
                 conn.close()
     except Exception:
         rows = []
-    if not rows:
+        read_ok = False
+    if not read_ok:
+        status.update(complete=False, source="search_fallback")
         try:
             rows = db.search_contact("")   # LIKE '%%'，最多 50 条，聊胜于无
         except Exception:
@@ -104,6 +115,7 @@ def collect(db, limit=MAX_CONTACTS, log=None):
         except Exception as exc:                      # noqa: BLE001
             # 以前字典式取行在 tuple 行上抛 TypeError、被这里静默吞光，
             # 联系人整个丢失还没人知道（L8）：记一行异常、带计数，继续下一行。
+            status["complete"] = False
             bad += 1
             log("联系人行解析失败（累计 %d 行）：%r" % (bad, exc))
             continue
@@ -118,4 +130,6 @@ def payload(db, at_ms, limit=MAX_CONTACTS, log=None):
         account = _clean(getattr(db, "wxid", "") or "", 120)
     except Exception:
         account = ""
-    return {"account": account, "at": int(at_ms), "items": collect(db, limit, log)}
+    status = {}
+    items = collect(db, limit, log, status)
+    return {"account": account, "at": int(at_ms), "items": items, **status}

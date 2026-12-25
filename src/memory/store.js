@@ -395,7 +395,8 @@ class Store {
   }
 
   messages(key, limit = 24) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this.chatStore.chats.get(String(key || '').slice(0, 240));
+    if (!chat) return [];
     return chat.messages.slice(-Math.max(0, Number(limit) || 0));
   }
 
@@ -1006,8 +1007,10 @@ class Store {
     const chat = this.chatStore.ensureChat(key);
     const list = chat.meta.events;
     const last = list[list.length - 1];
-    if (last && last.type === clamped.type && last.status === clamped.status && last.detail === clamped.detail
+    if (last && last.type === clamped.type && last.status === clamped.status && last.detail === clamped.detail && last.imageHash === clamped.imageHash
       && Number(clamped.ts) - Number(last.ts) < 5000) return last;
+    // 同毫秒内的文字和图片回执必须各自更新原记录。
+    while (list.some(item => item.ts === clamped.ts)) clamped.ts++;
     list.push(clamped);
     if (list.length > 60) list.splice(0, list.length - 60);
     this.chatStore.saveMeta(chat, { immediate: true });

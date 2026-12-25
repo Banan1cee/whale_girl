@@ -43,6 +43,9 @@ import time
 _EXAMPLES_DIR = os.path.dirname(os.path.abspath(__file__))
 if _EXAMPLES_DIR not in sys.path:
     sys.path.insert(0, _EXAMPLES_DIR)
+from desktop_pipe import capture_desktop_environment as _capture_desktop_environment
+# 先消费并移除桌面凭据，避免后续任何子进程继承这三个环境变量。
+DESKTOP_ENVIRONMENT = _capture_desktop_environment()
 from reminder_watch import start_reminder_watch
 import voice_reply
 import agent_diagnostics
@@ -84,6 +87,8 @@ MASTER_WXID = ''
 # 与内核/配置模板一致；旧配置缺字段时，WAL 快照延迟不应吞掉刚收到的消息。
 STALE_AFTER = float(os.environ.get('WHALE_STALE_AFTER', '120'))
 _GROUP_SENDER_PREFIX_RE = re.compile('^[A-Za-z][A-Za-z0-9_\\-]{3,}:(?!/)\\s*')
+GROUP_IDLE_ENABLED = False
+GROUP_IDLE_GROUPS = ()
 CARE_ENABLED = False
 CARE_ALLOW_GROUPS = False
 CARE_ONLY_MASTER = True
@@ -136,8 +141,9 @@ except Exception as _boot_cfg_err:
         print('[启动配置解析中断]', repr(_boot_cfg_err))
 START_TS = time.time()
 from http_client import ThreadLocalHTTP as _ThreadLocalHTTP
-LOCAL_HTTP = _ThreadLocalHTTP()
+LOCAL_HTTP = _ThreadLocalHTTP(desktop_environment=DESKTOP_ENVIRONMENT)
 bridge_config.set_local_http(LOCAL_HTTP)
+bridge_config.set_desktop_environment(DESKTOP_ENVIRONMENT)
 os.environ['NO_PROXY'] = ','.join(filter(None, [os.environ.get('NO_PROXY', ''), '127.0.0.1,localhost,::1']))
 _THROTTLE_LOG = {}
 CONN_STATE = {'ok': None}
@@ -366,7 +372,6 @@ def write_accounts_cache(db_dir, account='', nick='', probe_others=True, deadlin
     except Exception as e:
         log('账号缓存补写失败（不影响收发）：', repr(e))
         return False
-BRIDGE_LOCK_PORT = 47821
 VOICE_ENABLED = False
 VOICE_PROVIDER = 'auto'
 VOICE_BASE_URL = 'https://api.deepseek.com/v1/tools/asr'
@@ -383,9 +388,9 @@ if _BOOT_CONFIG_VALID:
 MOCK_NOTICED = {'done': False}
 boot('脚本开始执行')
 
-def wait_for_server(url, timeout=30):
+def wait_for_server(url, timeout=30, **kwargs):
     """兼容旧调用：实现在 config.py。"""
-    return _wait_for_server(url, timeout)
+    return _wait_for_server(url, timeout, **kwargs)
 
 def ensure_ffmpeg_env():
     """兼容旧调用：实现在 config.py。"""

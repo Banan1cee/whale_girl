@@ -7,6 +7,7 @@
  */
 const path = require('node:path');
 const { ensureConfigFile, loadConfig } = require('./infra/config');
+const { resolveRuntimePaths } = require('./infra/platform');
 const { createLogger } = require('./infra/logger');
 const { migrateOwnerName } = require('./infra/ownerName');
 const { watchConfigFile } = require('./infra/configPatch');
@@ -54,9 +55,10 @@ function submittedForDispatch(result) {
 
 function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env, loggerLevel } = {}) {
   const probeT0 = probe.now();   // 探针：createRuntime 整体耗时（listen 之前的关键路径）
+  const runtimePaths = resolveRuntimePaths(root, env);
   // 恢复中断事务必须早于配置读取和 Store 建目录；失败沿用构造失败语义，不能带着替代空树继续启动。
-  recoverRestore(path.join(root, 'data'));
-  ensureConfigFile(root);
+  recoverRestore(runtimePaths.dataDir);
+  ensureConfigFile(root, env);
   const config = loadConfig({ root, env });
   // 称呼只认一个真源：config.json 的 persona.ownerName。
   // 老版本把它存在 data/settings.json 的 userName 里，这里做一次迁移，之后设置接口和界面改的是同一个值。
@@ -108,7 +110,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   }
   // 每次启动留一份记忆快照：换目录/重装/误点重置都能捞回来
   try {
-    const snap = features.isOn(config, 'memorySnapshot') ? memoryBackup.writeSnapshot(root, 'startup') : null;
+    const snap = features.isOn(config, 'memorySnapshot') ? memoryBackup.writeSnapshot(config, 'startup') : null;
     if (snap) logger.info('记忆快照：' + path.basename(String(snap)));
   } catch (err) {
     logger.warn('记忆快照失败（不影响使用）：' + describeError(err));
@@ -116,7 +118,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   // 媒体缓存（图片/表情包/语音 wav）永不清理会越堆越大，启动时清一次
   try {
     if (features.isOn(config, 'mediaCleanup')) {
-      const mediaDir = path.join(root, 'data', 'media-cache');
+      const mediaDir = path.join(config.paths.dataDir, 'media-cache');
       const mc = mediaCache.cleanup(mediaDir, {
         maxAgeDays: Number((config.storage || {}).mediaKeepDays) || 7,
         maxTotalMB: Number((config.storage || {}).mediaMaxMB) || 500,
@@ -127,7 +129,17 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     logger.warn('媒体缓存清理失败（不影响使用）：' + describeError(err));
   }
 
-  const runtime = { config, logger, store, startedAt: Date.now(), version: VERSION, loopProbe };
+  const runtime = {
+    config,
+    logger,
+    store,
+    startedAt: Date.now(),
+    version: VERSION,
+    coreVersion: VERSION,
+    packageVersion: String(env.WHALE_PACKAGE_VERSION || VERSION),
+    platform: process.platform,
+    loopProbe,
+  };
   runtime.child = child;
   // 进程内定时任务统一入口：日记 tick、记忆快照、朋友圈定时读取共用，
   // 关服务只需要 stopAll；请求超时/桥接轮询不归它管。
@@ -137,7 +149,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   try {
     runtime.scheduler.every('memory.snapshot', 30 * 60 * 1000, () => {
       if (!features.isOn(runtime.config, 'memorySnapshot')) return;
-      const file = memoryBackup.writeSnapshot(root, 'cron');
+      const file = memoryBackup.writeSnapshot(config, 'cron');
       if (file) logger.info('记忆快照（定时）：' + path.basename(String(file)));
     });
   } catch { /* 定时器起不来不影响主流程 */ }
@@ -196,6 +208,8 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     scheduler: runtime.scheduler,
   });
   runtime.bot.moments = runtime.moments;
+  // 聊天工具要查通讯录：和 diary/moments 一样挂到 bot 上，工具只读这份缓存。
+  runtime.bot.contacts = runtime.contacts;
   runtime.moments.startAutoRead();
   runtime.momentsPublisher = new MomentsPublisher({
     config, store, llm: runtime.llm, logger: child('moments'),

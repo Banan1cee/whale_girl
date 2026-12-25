@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const RELEASE_URL = 'https://github.com/Banan1cee/whale_girl/releases/tag/';
+const RELEASE_URL = 'https://github.com/whalegirl12/whale_girl/releases/tag/';
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 
 function escapeHtml(value) {
@@ -64,8 +64,12 @@ function isPublished(release) {
     && release.tag_name && release.published_at && Number.isFinite(Date.parse(release.published_at));
 }
 
+function releaseVersion(tag) {
+  return tag.replace(/^(?:(?:windows|linux)-)?v(?=\d)/i, '');
+}
+
 function details(release) {
-  const version = release.tag_name.replace(/^v(?=\d)/i, '');
+  const version = releaseVersion(release.tag_name);
   const title = String(release.name || '').trim().replace(/^鲸鲸\s+v?[\d.]+\s*[·—:：-]\s*/i, '');
   const date = dateFormat.format(new Date(release.published_at));
   return {
@@ -119,4 +123,4 @@ if (require.main === module) {
   fs.writeFileSync(path.join(output, 'index.html'), html);
 }
 
-module.exports = { render, notesFrom };
+module.exports = { render, notesFrom, releaseVersion };

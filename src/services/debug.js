@@ -85,7 +85,7 @@ function debugState(runtime, { now = Date.now() } = {}) {
     memory: store.summary(),
     budget: budgetSnapshot(runtime),
     paths: {
-      memoryDir: path.join(config.root, 'data', 'memory'),
+      memoryDir: path.join(config.paths.dataDir, 'memory'),
       storeFile: config.paths.storeFile,
       configFile: config.paths.configFile,
       settingsFile: config.paths.settingsFile,

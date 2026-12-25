@@ -78,18 +78,32 @@ class ContactsCache {
     }
   }
 
-  /** 桥接推上来的整份清单（覆盖写） */
-  sync({ account = '', items = [], at = 0 } = {}) {
+  /** 完整快照覆盖；同账号的降级快照只补充、更新可用字段。 */
+  sync({ account = '', items = [], at = 0, complete = true } = {}) {
+    const nextAccount = clean(account, 120);
+    const partial = complete === false && nextAccount === this.account;
+    const previous = partial ? new Map(this.items.map(item => [item.wxid, item])) : new Map();
     const list = (Array.isArray(items) ? items : []).map(normalizeItem).filter(Boolean);
     const seen = new Set();
     const deduped = [];
     for (const item of list) {
       if (seen.has(item.wxid)) continue;
       seen.add(item.wxid);
-      deduped.push(item);
+      const prior = previous.get(item.wxid);
+      deduped.push(prior ? normalizeItem({
+        ...prior, ...item,
+        name: item.name === item.wxid ? prior.name : item.name,
+        remark: item.remark || prior.remark,
+        wechatId: item.wechatId || prior.wechatId,
+      }) : item);
       if (deduped.length >= MAX_ITEMS) break;
     }
-    this.account = clean(account, 120);
+    if (partial) {
+      for (const item of this.items) {
+        if (!seen.has(item.wxid) && deduped.length < MAX_ITEMS) deduped.push(item);
+      }
+    }
+    this.account = nextAccount;
     this.updatedAt = Number(at) || Date.now();
     this.items = deduped;
     this.save();

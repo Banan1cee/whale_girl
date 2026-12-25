@@ -128,7 +128,7 @@ test('stickerFor：有分类才交给服务，没分类一律不发', () => {
     fs.writeFileSync(path.join(root, 'data/stickers/傲娇/a.gif'), 'x');
     const seen = [];
     const ctx = {
-      config: { root, features: { stickers: true }, sticker: { dir: 'data/stickers' } },
+      config: { root, features: { stickers: true }, sticker: { mode: 'category', dir: 'data/stickers' } },
       stickerService: { plan: (msg, category) => { seen.push(category); return { category }; } },
     };
     assert.deepEqual(

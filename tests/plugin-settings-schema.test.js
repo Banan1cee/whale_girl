@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 const {
-  validateManifest, validateSettingsSchema, validateSettings, validateSchemaValue,
+  validateManifest, validateThemeManifest, validateSettingsSchema, validateSettings, validateSchemaValue,
 } = require('../src/services/pluginProtocol');
 const registry = require('../src/services/pluginProtocolRegistry.json');
 
@@ -170,5 +170,32 @@ test('安装校验走同一套规则：新关键字 schema 能装，错误 schem
     /settings_schema_invalid/);
   assert.throws(() => validateManifest(manifest(root({ ratio: { type: 'number', step: 0 } })), app),
     /settings_schema_invalid/);
+});
+
+test('independent themes never enter the numeric plugin runtime', () => {
+  const manifest = overrides => Buffer.from(JSON.stringify({
+    format: registry.format, level: 1, id: 'exec-theme', name: '可执行主题', author: '测试',
+    version: '1.0.0', minAppVersion: '4.3.0', description: '主题',
+    entry: 'theme.json', runtime: 'theme-runtime', provides: {}, calls: [],
+    ...overrides,
+  }));
+  assert.throws(() => validateManifest(manifest({kind: 'theme'}), {appVersion: '4.5.0'}),
+    /manifest_kind_unsupported/);
+  assert.throws(() => validateManifest(manifest(), {appVersion: '4.5.0'}),
+    /manifest_format_unsupported/);
+  assert.equal(validateManifest(manifest({
+    entry: 'plugin.wasm', runtime: 'wasm-restricted',
+    provides: {'tool.run@1': {mode: 'tool', scope: 'manual'}},
+  }), {appVersion: '4.5.0'}).runtime, 'wasm-restricted');
+});
+
+test('independent themes start with the 4.4.3 Flutter launcher line', () => {
+  const theme = (minAppVersion) => Buffer.from(JSON.stringify({
+    format: registry.format, kind: 'theme', id: 'theme-version', name: '主题', author: '测试',
+    version: '1.0.0', minAppVersion, description: '主题', entry: 'theme.json', runtime: 'theme-runtime',
+  }));
+  assert.equal(validateThemeManifest(theme('4.4.3'), { appVersion: '4.4.3' }).kind, 'theme');
+  assert.throws(() => validateThemeManifest(theme('4.4.2'), { appVersion: '4.5.2' }),
+    /manifest_theme_version_invalid/);
 });
 

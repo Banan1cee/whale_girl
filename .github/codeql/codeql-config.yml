@@ -1,0 +1,6 @@
+name: Whale Girl CodeQL
+
+# vendor/wechatauto is an exact upstream PyPI source snapshot. Local changes are
+# intentionally forbidden there, and MANIFEST.sha256 verifies byte identity.
+paths-ignore:
+  - vendor/wechatauto/**

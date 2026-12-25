@@ -1,0 +1,10 @@
+[Unit]
+Description=Whale Girl Linux runtime control socket
+
+[Socket]
+ListenStream=%t/whale-girl/runtime.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

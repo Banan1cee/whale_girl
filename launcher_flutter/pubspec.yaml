@@ -1,0 +1,38 @@
+name: whale_launcher
+description: Whale Girl cross-platform desktop launcher, visually aligned with the retained WPF launcher.
+publish_to: none
+version: 4.6.4
+
+environment:
+  sdk: '>=3.6.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  flutter_riverpod: ^2.6.1
+  http: ^1.2.2
+  file_selector: ^1.0.3
+  window_manager: ^0.4.3
+  tray_manager: ^0.2.4
+  url_launcher: ^6.3.1
+  package_info_plus: ^8.1.2
+  screen_retriever: ^0.2.2
+  path: ^1.9.0
+  crypto: ^3.0.6
+  archive: ^4.0.7
+  flutter_eval: 1.0.1
+  flutter_inappwebview: 6.2.0-beta.3
+  flutter_markdown_plus: ^1.1.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/branding/app.png
+    - assets/config/windows-settings.json

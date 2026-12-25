@@ -31,7 +31,7 @@ test('视觉模型的输出上限给满（智谱上限 1024，不能再被截断
 });
 
 test('桥接读取本地缓存时优先尝试清晰档，再回退到较小缓存', () => {
-  assert.match(bridgeSrc, /read_cache\('full'\)[\s\S]+read_cache\('thumb' if cache_failure else 'best'\)/);
+  assert.match(bridgeSrc, /read_cache\('full'\)[\s\S]+read_cache\('best'\)[\s\S]+read_cache\('mid'\)[\s\S]+read_cache\('thumb'\)/);
   assert.match(bridgeSrc, /图片档位/, '要记日志，方便排查');
 });
 
@@ -41,7 +41,8 @@ test('桥接用 BOM 安全的方式读配置（否则 token 读不到，她就�
 });
 
 test('图片描述长度有上限，不会把上下文塞爆（长截图分段后放宽到 1200）', () => {
-  const m = bridgeSrc.match(/if len\(text\) > (\d+):/);
+  const m = bridgeSrc.match(/budget = (\d+) - \(len\(texts\) - 1\)/);
+  assert.match(bridgeSrc, /texts\[idx\] = texts\[idx\]\[:limit - 1\] \+ '…'/);
   assert.ok(m, '桥接里没找到长度截断');
   assert.ok(Number(m[1]) >= 600 && Number(m[1]) <= 2000, '截断长度不合理：' + m[1]);
 });

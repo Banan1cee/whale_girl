@@ -5,12 +5,14 @@ win32gui, or a live HTTP client. Nested bridge functions are AST-extracted into
 an entirely fake environment. Suitable for a node child-process test wrapper.
 """
 import ast
+import ctypes
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 from typing import Optional
 import unittest
@@ -230,7 +232,7 @@ class TransportTest(unittest.TestCase):
 
     def run_reply_sequence(self, *, group=False, sticker_only=False, fail_text=False,
                            lose_focus=False, draft='', receipt=True, wechat_version=(4, 2, 0, 53),
-                           foreground_text=False):
+                           foreground_text=False, delayed_foreground=False):
         """Exercise the reply, text, claim and attachment code on one fake window."""
         from contextlib import nullcontext
         from send_state import ChatIdentityError, DraftDirtyError
@@ -334,8 +336,20 @@ class TransportTest(unittest.TestCase):
                        force_send_foreground=Mock(side_effect=activate_text),
                        uia_send=Mock(side_effect=submit_text))
             bridge_functions({'with_window_on_top'}, env)
-        win = SimpleNamespace(IsWindow=lambda h: h == hwnd, GetForegroundWindow=lambda: window['foreground'],
+        win = SimpleNamespace(IsWindow=lambda h: h in (hwnd, 200), GetForegroundWindow=lambda: window['foreground'],
+                              SetForegroundWindow=Mock(side_effect=lambda h: window.update(foreground=h)),
                               IsWindowVisible=lambda _: True, IsIconic=lambda _: False)
+        if delayed_foreground:
+            clock = SimpleNamespace(elapsed=0.)
+
+            def advance(delay):
+                clock.elapsed += delay
+                if clock.elapsed >= .6:
+                    window['foreground'] = hwnd
+
+            env['force_foreground'] = Mock(return_value=False)
+            self.enterContext(patch('sticker_window.time', SimpleNamespace(
+                monotonic=lambda: clock.elapsed, sleep=advance)))
         with patch.dict(sys.modules, bg_sender=bg, win32gui=win,
                         win32process=SimpleNamespace(GetWindowThreadProcessId=lambda _: (1, 42))), \
                 patch.object(bg, 'configure'), patch.object(bg, '_running_wechat_version', return_value=wechat_version):
@@ -355,12 +369,16 @@ class TransportTest(unittest.TestCase):
             return
         self.assertEqual(posts[1][2:], (() if sticker_only else ('收到',), 200))
         self.assertEqual(self.keys, [0x56] if lose_focus else [0x56, 0x0D])
+        if delayed_foreground:
+            self.assertAlmostEqual(clock.elapsed, .6, delta=.05)
+            env['force_foreground'].assert_called_once_with(hwnd)
         self.gui.copy_files_to_clipboard.assert_called_once()
         self.desktop.focus.assert_called_once_with(self.control)
         self.assertEqual(set(self.db.queries), {username})
         self.assertEqual(posts[-1][1]['status'], 'confirmed' if receipt and not lose_focus else 'unconfirmed')
         self.assertEqual(window['foreground'], 300 if lose_focus else 200)
-        self.assertEqual(env['restore_win_state'].call_count, int(foreground_text) + int(not lose_focus))
+        self.assertEqual(env['restore_win_state'].call_count, int(foreground_text))
+        self.assertEqual(win.SetForegroundWindow.call_count, int(not lose_focus))
         self.assertEqual(set(env['sticker_draft_quarantine']), {username} if lose_focus or not receipt else set())
 
     def test_reply_sequence_private_text_then_sticker(self):
@@ -368,6 +386,12 @@ class TransportTest(unittest.TestCase):
 
     def test_reply_sequence_group_text_then_delayed_sticker(self):
         self.run_reply_sequence(group=True)
+
+    def test_reply_sequence_private_delayed_foreground_then_focus_loss(self):
+        self.run_reply_sequence(delayed_foreground=True, lose_focus=True)
+
+    def test_reply_sequence_group_delayed_foreground_then_single_paste_and_enter(self):
+        self.run_reply_sequence(group=True, delayed_foreground=True)
 
     def test_reply_sequence_wechat_42013_then_sticker(self):
         self.run_reply_sequence(wechat_version=(4, 2, 0, 13))
@@ -877,20 +901,169 @@ class BridgeContractTest(unittest.TestCase):
         env['gui'].use_window.assert_not_called()
         env['guarded_sticker_send'].assert_not_called()
 
+    def deferred_window(self, mode, transition, *, foreground=200):
+        """保留实际激活、前台判断、领取及回执代码，只替换桌面、时钟和附件操作。"""
+        env = self.send_environment()
+        env['WindowsDesktop'] = transport.WindowsDesktop
+        bridge_functions({'force_foreground'}, env)
+        state = SimpleNamespace(now=0., fg=foreground, pid=42, valid=True, root=100,
+                                visible=mode != 'tray', iconic=mode == 'minimized',
+                                shows=[], targets=[], ready_on_set=False)
+        env['ACCOUNT']['pid'] = state.pid
+
+        def sleep(seconds):
+            state.now = round(state.now + seconds, 5)
+            self.assertLess(state.now, 1.5, '窗口等待缺少上限')
+            transition(state)
+
+        def show(hwnd, command):
+            state.shows.append((getattr(hwnd, 'value', hwnd), command))
+            return True
+
+        def activate(hwnd):
+            state.targets.append(hwnd)
+            if hwnd == 200 or state.ready_on_set:
+                state.fg = hwnd
+
+        win = SimpleNamespace(
+            IsWindow=lambda h: state.valid if h == 100 else h == 200,
+            GetAncestor=lambda h, flag: state.root, GetForegroundWindow=lambda: state.fg,
+            SetForegroundWindow=activate, IsWindowVisible=lambda h: state.visible,
+            IsIconic=lambda h: state.iconic)
+        process = SimpleNamespace(GetWindowThreadProcessId=lambda h: (1, state.pid if h == 100 else 12))
+        env['time'] = time
+        with patch.dict(sys.modules, win32gui=win, win32process=process, uiautomation=SimpleNamespace()), \
+                patch.object(ctypes, 'windll', SimpleNamespace(user32=SimpleNamespace(ShowWindowAsync=show)), create=True), \
+                patch.object(time, 'monotonic', lambda: state.now), patch.object(time, 'sleep', sleep):
+            result = env['claim_and_send_sticker'](self.item, expected_username='peer')
+        # 关闭开关后旧任务失效，不允许继续向接口写回旧回执。
+        expected = ['claim'] if self.cfg is None else ['claim', 'ack']
+        self.assertEqual([c.args[0].rsplit('/', 1)[1] for c in self.http.post.call_args_list], expected)
+        self.assertEqual(env['guarded_sticker_send'].call_count, int(result['status'] == 'confirmed'))
+        self.assertEqual(env['gui'].use_window.call_count, int(result['status'] == 'confirmed'))
+        return state, result
+
+    def test_sticker_waits_for_async_restore_before_one_delivery(self):
+        def transition(s):
+            if s.now >= .60:
+                s.iconic, s.fg = False, 100
+
+        s, result = self.deferred_window('minimized', transition)
+        self.assertEqual(result['status'], 'confirmed')
+        self.assertAlmostEqual(s.now, .6, delta=.05)
+        self.assertEqual(s.shows, [(100, 9), (100, 7)])
+        self.assertEqual(s.targets, [100, 200])
+
+    def test_sticker_tray_activates_after_show_then_hides_without_replaying(self):
+        def transition(s):
+            if s.now >= .15:
+                s.visible, s.ready_on_set = True, True
+
+        s, result = self.deferred_window('tray', transition)
+        self.assertEqual(result['status'], 'confirmed')
+        self.assertEqual(s.targets, [100, 100, 200])
+        self.assertEqual(s.shows, [(100, 4), (100, 0)])
+
+    def test_sticker_late_foreground_no_resize_or_repeat(self):
+        def transition(s):
+            if s.now >= .05:
+                s.fg = 100
+
+        s, result = self.deferred_window('visible', transition)
+        self.assertEqual(result['status'], 'confirmed')
+        self.assertLess(s.now, .15)
+        self.assertEqual(s.targets, [100, 200])
+        self.assertFalse(s.shows)
+
+    def test_sticker_already_foreground_skips_all_window_actions(self):
+        s, result = self.deferred_window('visible', lambda _: None, foreground=100)
+        self.assertEqual(result['status'], 'confirmed')
+        self.assertEqual((s.now, s.targets, s.shows), (0., [], []))
+
+    def test_sticker_rejects_minimized_window_even_if_foreground_matches(self):
+        s, result = self.deferred_window('minimized', lambda _: None, foreground=100)
+        self.assertEqual(result['status'], 'failed')
+        self.assertLessEqual(s.now, 1.05)
+        self.assertEqual(s.shows, [(100, 9)])
+
+    def test_sticker_partial_restore_times_out_and_returns_to_tray(self):
+        s, result = self.deferred_window('tray', lambda s: setattr(s, 'visible', True))
+        self.assertEqual(result['status'], 'failed')
+        self.assertTrue(.8 <= s.now <= 1.05)
+        self.assertEqual(s.targets, [100, 100])
+        self.assertEqual(s.shows, [(100, 4), (100, 0)])
+
+    def test_sticker_never_reclaims_focus_after_user_switch(self):
+        def transition(s):
+            s.visible, s.fg = True, 300
+
+        s, result = self.deferred_window('tray', transition)
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual((s.targets, s.shows, s.fg), ([100], [(100, 4)], 300))
+        self.assertLess(s.now, .15)
+
+    def test_sticker_rejects_replaced_process_without_touching_new_window(self):
+        def transition(s):
+            s.iconic, s.fg, s.pid = False, 100, 99
+
+        s, result = self.deferred_window('minimized', transition)
+        self.assertEqual(result['status'], 'failed')
+        self.assertTrue(.01 <= s.now < .15)
+        self.assertEqual((s.targets, s.shows), ([100], [(100, 9)]))
+
+    def test_sticker_disabled_while_restoring_never_binds(self):
+        def transition(s):
+            self.cfg = None
+            s.iconic, s.fg = False, 100
+
+        s, result = self.deferred_window('minimized', transition)
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertEqual(s.shows, [(100, 9), (100, 7)])
+
+    def test_sticker_disabled_after_show_does_not_activate_again(self):
+        def transition(s):
+            self.cfg = None
+            s.visible, s.ready_on_set = True, True
+
+        s, result = self.deferred_window('tray', transition)
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertEqual(s.targets, [100])
+        self.assertEqual(s.shows, [(100, 4), (100, 0)])
+
+    def test_sticker_stops_if_focus_returns_to_previous_app_during_restore(self):
+        def transition(s):
+            if s.now < .06:
+                s.fg = 100
+            else:
+                s.fg, s.iconic, s.ready_on_set = 200, False, True
+
+        s, result = self.deferred_window('minimized', transition)
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual((s.targets, s.shows), ([100], [(100, 9)]))
+
+    def background_window(self, state):
+        win = SimpleNamespace(IsWindow=lambda h: h in (100, 200), GetForegroundWindow=lambda: state['foreground'],
+                              SetForegroundWindow=Mock(side_effect=lambda h: state.update(foreground=h)),
+                              IsWindowVisible=lambda _: True, IsIconic=lambda _: False)
+        process = SimpleNamespace(GetWindowThreadProcessId=lambda h: (1, 42 if h == 100 else 12))
+        self.enterContext(patch.dict(sys.modules, win32gui=win, win32process=process))
+        return win
+
     def test_bridge_brings_wechat_forward_instead_of_refusing(self):
         # 现场回归：用户点发送时微信不在前台，以前直接 "open the target account window
         # in the foreground first" 失败。现在应当短暂抬到前台、发送、再还原窗口。
         env = self.send_environment()
         desktop = FakeDesktop()
         window = {'foreground': 200}
+        win = self.background_window(window)
         desktop.foreground = lambda hwnd: window['foreground'] == hwnd
         env['WindowsDesktop'] = Mock(return_value=desktop)
         env['force_foreground'].side_effect = lambda _: window.update(foreground=100) or False
         outcome = env['send_sticker']('fake.png', 'Peer', 'peer', 'g1', 'one-shot')
         self.assertEqual(outcome['status'], 'confirmed')
         env['force_foreground'].assert_called_once_with(100)
-        env['snapshot_win_state'].assert_called_once()
-        env['restore_win_state'].assert_called_once()
+        win.SetForegroundWindow.assert_called_once_with(200)
+        self.assertEqual(window['foreground'], 200)
         env['guarded_sticker_send'].assert_called_once()
 
     def test_bridge_fails_when_window_cannot_be_brought_forward(self):
@@ -913,6 +1086,7 @@ class BridgeContractTest(unittest.TestCase):
     def test_bridge_leaves_user_foreground_alone_on_switch(self):
         env = self.send_environment()
         state = {'foreground': 200}
+        win = self.background_window(state)
         desktop = FakeDesktop()
         desktop.foreground = lambda hwnd: state['foreground'] == hwnd
         env['WindowsDesktop'] = Mock(return_value=desktop)
@@ -920,6 +1094,7 @@ class BridgeContractTest(unittest.TestCase):
         self.assertEqual(env['send_sticker']('fake.png', 'Peer', 'peer', 'g1', 'one-shot')['status'], 'failed')
         env['force_foreground'].assert_called_once_with(100)
         env['restore_win_state'].assert_not_called()
+        win.SetForegroundWindow.assert_not_called()
         env['guarded_sticker_send'].assert_not_called()
 
     def test_bridge_opens_exact_target_then_verifies_title(self):

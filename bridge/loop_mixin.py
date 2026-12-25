@@ -398,11 +398,21 @@ class LoopMixin:
                 payload = {'platform': 'wechat', 'uia': uia_now, 'rest': resting, 'listener': self.listener_alive(), 'ffmpeg': self.ffmpeg_available(), 'account': self.db.account, 'account_wxid': self.db.wxid, 'account_nick': self._self_nick, 'account_ok': bool(self.ACCOUNT.get('verified')), 'account_why': str(self.ACCOUNT.get('why') or ''), 'account_guard': bool(G.ACCOUNT_GUARD), 'window': self.wechat_window_state()}
                 payload['wechat_pid'] = self.verified_wechat_pid()
                 payload['bridge_elevated'] = bridge_elevated
+                if getattr(self, 'listener_db', None):
+                    payload['listener_metrics'] = self.listener_db.snapshot()
+                if getattr(self, 'inbox', None):
+                    payload['inbox_metrics'] = self.inbox.snapshot()
                 headers = {'x-whale-bridge': '1'}
                 if self.token:
                     headers['x-bot-token'] = self.token
                 response = G.LOCAL_HTTP.post(base + '/api/bridge/heartbeat', json=payload, headers=headers, timeout=8)
                 response.raise_for_status()
+                command = response.json().get('contactsRefresh')
+                if command:
+                    self._contacts_refresh_request = command
+                    event = getattr(self, '_contacts_refresh_event', None)
+                    if event is not None:
+                        event.set()
                 if hb_misses:
                     G.log_warn('心跳恢复（之前连续失败 %d 次，服务端已回来）' % hb_misses)
                     hb_misses = 0
@@ -468,6 +478,14 @@ class LoopMixin:
                     pass
                 G.log('配置已热更新（启动器改完即时生效，不用重启桥接）')
 
+    def contacts_watch(self):
+        self._contacts_refresh_event = G.threading.Event()
+        while True:
+            # Clear before work so a concurrent manual request is not lost.
+            self._contacts_refresh_event.clear()
+            self.contacts_sync_once()
+            self._contacts_refresh_event.wait(300)
+
     def contacts_sync_once(self):
         """把「联系人 + 群」清单推给服务端一次（H1 接线；后台线程跑完即退）。
 
@@ -481,6 +499,17 @@ class LoopMixin:
             except Exception:
                 from . import contacts_sync
             data = contacts_sync.payload(self.db, int(G.time.time() * 1000))
+            if data.get('complete'):
+                refresh_names = getattr(self.db, 'nickname_map', None)
+                if callable(refresh_names):
+                    try:
+                        refresh_names(refresh=True)
+                    except Exception as exc:
+                        G.log('昵称索引刷新失败 type=%s' % type(exc).__name__)
+                self.name_cache.clear()
+                self.alias_cache.clear()
+                self._mention_cache = None
+            data['refreshRequest'] = getattr(self, '_contacts_refresh_request', 0)
             headers = {'x-whale-bridge': '1'}
             if self.token:
                 headers['x-bot-token'] = self.token

@@ -25,7 +25,7 @@ test('CI 在 Node 调用桥接回归之前安装 Python 测试依赖', () => {
   const preflight = ids.indexOf('python-dependencies');
   assert.ok(preflight >= 0 && preflight < ids.indexOf('node-tests') && preflight < ids.indexOf('python-tests'),
     '本地与 CI 都必须在两组回归前核验 Python 依赖');
-  const dependencyCommand = plan.tasks[preflight].commands.flat().join(' ');
+  const dependencyCommand = plan.tasks.find(task => task.id === 'python-dependencies').commands.flat().join(' ');
   for (const module of ['PIL', 'cryptography', 'requests']) {
     assert.match(dependencyCommand, new RegExp(`\\b${module}\\b`));
   }
@@ -34,4 +34,39 @@ test('CI 在 Node 调用桥接回归之前安装 Python 测试依赖', () => {
   const python = plan.tasks.find((task) => task.id === 'python-tests').commands.flat();
   assert.ok(python.includes('unittest') && python.includes('discover') && python.includes('test_*.py'),
     'Python 实际执行 unittest discovery');
+});
+
+test('CI 并行执行 Node、Python 与 Flutter，并由原有必需检查汇总', () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github/workflows/tests.yml'), 'utf8');
+  assert.match(workflow, /fail-fast: false/);
+  assert.match(workflow, /suite: \[node, python, flutter\]/);
+  assert.doesNotMatch(workflow, /setup-dotnet|matrix\.suite == 'legacy'/);
+  const suites = {
+    node: ['environment', 'actionlint', 'layers', 'release-check', 'privacy',
+      'node-tests', 'doctor'],
+    python: ['python-tests', 'bridge-selftests'],
+    flutter: ['flutter-analyze', 'flutter-test', 'launcher-build'],
+  };
+  const steps = workflow.split(/^      - name:/m);
+  for (const [suite, tasks] of Object.entries(suites)) {
+    for (const task of tasks) {
+      const step = steps.find(text => text.includes(`--task ${task} `));
+      assert.ok(step?.includes(`if: always() && matrix.suite == '${suite}'`), `缺少${suite}回归套件：${task}`);
+    }
+  }
+  const pythonDependencies = steps.find(text => text.includes('--task python-dependencies '));
+  assert.ok(pythonDependencies?.includes(
+    "if: always() && (matrix.suite == 'node' || matrix.suite == 'python')"));
+  for (const task of suites.flutter) {
+    const step = steps.find(text => text.includes(`--task ${task} `));
+    assert.ok(step?.includes(
+      "if: always() && matrix.suite == 'flutter' && (github.event_name != 'pull_request' || steps.changed.outputs.flutter == 'true')"),
+    `${task} 必须只在 PR 的 Flutter 改动中运行，并在 main 上始终运行`);
+  }
+  assert.ok(workflow.includes("$flutter = Matches @('^launcher_flutter/"), 'PR 改动检测必须覆盖 launcher_flutter');
+  const gate = workflow.slice(workflow.indexOf('\n  gate:'));
+  assert.match(gate, /name: 测试 \/ 分层 \/ 编译/);
+  assert.match(gate, /needs: \[checks\]/);
+  assert.match(gate, /if: always\(\)/);
+  assert.match(gate, /needs\.checks\.result \}\}" != "success"[^]+exit 1/);
 });

@@ -135,9 +135,11 @@ for (const [name, write] of Object.entries(writers)) {
   test(name + ': failed persistence leaves runtime configuration unchanged', t => {
     const f = fixture(t);
     const before = JSON.stringify(f.config);
-    const original = fs.writeFileSync;
-    t.mock.method(fs, 'writeFileSync', (file, ...args) => {
-      if (file === f.file) throw Object.assign(new Error('isolated write failure'), { code: 'EACCES' });
+    const original = fs.openSync;
+    t.mock.method(fs, 'openSync', (file, ...args) => {
+      if (String(file).startsWith(f.file + '.')) {
+        throw Object.assign(new Error('isolated write failure'), { code: 'EACCES' });
+      }
       return original(file, ...args);
     });
     assert.throws(() => write(f, { 'group.cooldownSec': 0 }), /isolated write failure/);

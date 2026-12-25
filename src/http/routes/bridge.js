@@ -11,7 +11,9 @@ module.exports = function register(router) {
     const gw = runtime.gateways.get(platform);
     if (!gw) return json(res, 404, { ok: false, error: `未知平台 ${platform}` });
     if (!gw.verifyToken(req, hb)) return json(res, 403, { ok: false, error: 'token 不对' });
-    return json(res, 200, gw.heartbeat(hb));
+    const result = gw.heartbeat(hb);
+    if (runtime.contacts?.refreshRequestedAt) result.contactsRefresh = runtime.contacts.refreshRequestedAt;
+    return json(res, 200, result);
   });
 
   // 网关入口：POST /webhook/{platform}（当前只有 wechat）

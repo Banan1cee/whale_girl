@@ -3,6 +3,7 @@ import ast
 import copy
 import html
 import re
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,14 @@ from unittest.mock import Mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def setUpModule():
+    # 与桥接入口一致，独立运行时也能找到 pat、send_input 和 message_content。
+    bridge = str(ROOT / 'bridge')
+    if bridge not in sys.path:
+        sys.path.insert(0, bridge)
+        unittest.addModuleCleanup(sys.path.remove, bridge)
 
 
 def functions(path, names, env):
@@ -135,6 +144,51 @@ class ProbeOwnershipTests(unittest.TestCase):
         self.assertEqual(env['_input_snapshot'](), input_before)
 
 
+class ChatSelectionTests(unittest.TestCase):
+    def test_empty_group_read_and_temporary_absence_do_not_blacklist(self):
+        chat = 'fixture@chatroom'
+        db = SimpleNamespace(get_group_members=Mock())
+        bot = SimpleNamespace(db=db, self_wxid='self', dead_chats=set(), chat_paused=lambda _: False)
+        alive = functions('bridge/account_mixin.py', ['group_is_alive'], {})['group_is_alive']
+        bot.group_is_alive = lambda name: alive(bot, name)
+        send = functions('bridge/sender_mixin.py', ['send_text'],
+                         {'G': SimpleNamespace(log=Mock(), safe_name=str)})['send_text']
+        for rows in ([], None, [{}], [{'username': 'self'}]):
+            db.get_group_members.return_value = rows
+            self.assertTrue(bot.group_is_alive(chat), rows)
+        db.get_group_members.return_value = [{'wxid': 'someone-else'}]
+        self.assertFalse(send(bot, 'test', 'fixture', chat))
+        self.assertNotIn(chat, bot.dead_chats)
+        db.get_group_members.return_value = [{'wxid': 'self'}]
+        self.assertTrue(bot.group_is_alive(chat))
+
+    def test_foreground_rows_and_search_must_prove_the_requested_title(self):
+        rows = []
+        env = functions('bridge/compat/uia_compat.py', ['_row_score', 'open_chat'], {
+            'log': Mock(), 'time': Mock(),
+            '_session_rows': lambda _: rows, '_log_name': str, '_searchable_name': bool,
+            '_fallback_open': Mock(return_value=True)})
+        bot = SimpleNamespace(ensure_window=lambda: True, current_chat=Mock(return_value='小明的妈妈'),
+                              _force_foreground=Mock(), _win=None, _click_ctrl=Mock(),
+                              ensure_chat_page=lambda: True)
+        for alias in ['明', '小明', '妈妈', '小明的妈妈同事']:
+            rows[:] = [('小明的妈妈', 'wrong')]
+            self.assertFalse(env['open_chat'](bot, alias), alias)
+            bot._click_ctrl.assert_not_called()
+        rows[:] = [('小明', 'first'), ('小明', 'second')]
+        self.assertFalse(env['open_chat'](bot, '小明'))
+        bot._click_ctrl.assert_not_called()
+        rows[:] = [('小明', 'right')]
+        bot.current_chat.side_effect = ['other', '小明']
+        self.assertTrue(env['open_chat'](bot, '小明'))
+        bot._click_ctrl.assert_called_once_with('right')
+        score = env['_row_score']
+        self.assertEqual(score('明', ['明']), 0)
+        self.assertEqual(score('小张、小李', ['小李,小张']), 1)
+        self.assertIsNone(score('小张、小李', ['小李、小张、小陈']))
+        self.assertIsNone(score('小张、小张', ['小李、小张']))
+
+
 class QuoteDiscriminationTests(unittest.TestCase):
     VALID = ('<msg><appmsg><type>57</type><title>fixture reply</title>'
              '<refermsg><displayname>Fixture</displayname>'
@@ -159,9 +213,8 @@ class QuoteDiscriminationTests(unittest.TestCase):
         self.env['G'] = SimpleNamespace(
             fix_garbled=lambda value: value, ONLY_CHATS=only_chats,
             is_system_notice=lambda *_: False, duplicate_guard=lambda *_: False,
-            mention=SimpleNamespace(analyze=lambda *_: {
-                'addressed': False, 'bare_any': False, 'bare_self': False,
-                'mentioned_names': []}), LOCAL_HTTP=SimpleNamespace(post=post),
+            mention=__import__('mention'), mention_meta=SimpleNamespace(self_mentioned=lambda *_: None),
+            LOCAL_HTTP=SimpleNamespace(post=post),
             CONN_STATE={'ok': True}, log=log, log_throttled=Mock(), log_error=Mock(),
             safe_name=str, safe_text=str, safe_id=str)
         self.image = Mock(return_value='蓝底白字')
@@ -173,7 +226,9 @@ class QuoteDiscriminationTests(unittest.TestCase):
                                _shard_rows=self.shard_rows),
             describe_image=self.image, send_policy_allows=Mock(return_value=send_allowed),
             display_name=lambda _: 'Fixture conversation',
-            self_identity_ids=lambda: {'fixture-self'}, self_mention_names=lambda _: [], dead_chats=set())
+            self_identity_ids=lambda: {'fixture-self'}, self_mention_names=lambda _: ['鲸鲸'], dead_chats=set())
+        runtime._pat_feature_on = lambda: True
+        runtime._pat_self_names = lambda _: ['鲸鲸']
         runtime.describe_quoted_image = lambda *args: self.env['describe_quoted_image'](runtime, *args)
         msg = {'username': chat, 'sender_username': 'fixture-peer',
                'type': mtype, 'content': content, 'local_id': 1, 'shard': 'quote-shard'}
@@ -181,6 +236,42 @@ class QuoteDiscriminationTests(unittest.TestCase):
         self.assertFalse(any(call.args and call.args[0] == '提交消息处理失败：'
                              for call in log.call_args_list), log.call_args_list)
         return post
+
+    def test_group_pat_is_not_a_quote(self):
+        post = self.receive('"小张" 拍了拍 "鲸鲸"', mtype='系统消息', chat='fixture@chatroom')
+        post.assert_called_once()
+        body = post.call_args.kwargs['json']
+        self.assertTrue(body['pat'])
+        self.assertTrue(body['at_me'])
+        self.assertNotIn('quote_reply_text', body)
+
+    def test_group_mention_only_in_quoted_text(self):
+        for reply, called, names in [('哈哈', False, []), ('@小张 哈哈', False, ['小张']),
+                                     ('@鲸鲸 看看', True, []), ('@鲸鲸', True, [])]:
+            quote = self.VALID.replace('fixture original', '@鲸鲸 @小林 吃什么').replace('fixture reply', reply)
+            body = self.receive(quote, mtype='文件', chat='fixture@chatroom').call_args.kwargs['json']
+            self.assertEqual(body['at_me'], called)
+            self.assertEqual(body['mentioned_names'], names)
+            self.assertEqual(body['quote_reply_text'], reply)
+            self.assertIn('吃什么', body['text'])
+
+    def test_group_quote_reports_sender_identity_without_guessing(self):
+        for chat_user, from_user, expected, is_bot in (
+            ('fixture-self', 'fixture-peer', 'fixture-self', True),
+            ('fixture@chatroom', 'fixture-self', 'fixture-self', True),
+            ('fixture-peer', '', 'fixture-peer', False),
+            ('fixture@chatroom', 'other@chatroom', '', False),
+            ('', '', '', False),
+        ):
+            with self.subTest(chat_user=chat_user, from_user=from_user):
+                quote = self.VALID.replace(
+                    '</refermsg>',
+                    f'<chatusr>{chat_user}</chatusr><fromusr>{from_user}</fromusr></refermsg>')
+                post = self.receive(quote, mtype='文件', chat='fixture@chatroom')
+                payload = post.call_args.kwargs['json']
+                self.assertEqual(payload['reply_to_user_id'], expected)
+                self.assertEqual(payload['reply_to_bot'], is_bot)
+                self.assertEqual(payload['reply_to_name'], 'Fixture')
 
     def test_literal_code_and_malformed_quotes_remain_ordinary_text(self):
         cases = ('请解释 <refermsg> 标签',
@@ -219,6 +310,28 @@ class QuoteDiscriminationTests(unittest.TestCase):
                 self.assertEqual(payload['sender_id'], 'fixture-peer')
                 self.assertEqual(payload['chat_id'], 'fixture-chat')
 
+    def test_wechatauto_cdata_quote_preserves_third_party_text_and_identity(self):
+        # 执行内置上游的 UTF-8 正文解码，覆盖读库返回值到内核请求的衔接。
+        decode = functions('vendor/wechatauto/db.py', ['_friendly_content'], {})['_friendly_content']
+        text = ('<msg><appmsg><type>57</type><title><![CDATA[你觉得呢？]]></title>'
+                '<refermsg><type>1</type><fromusr>fixture-third</fromusr>'
+                '<displayname><![CDATA[第三位群友]]></displayname>'
+                '<content><![CDATA[明天 < 10 点见 & 带伞]]></content>'
+                '</refermsg></appmsg></msg>')
+        for chat in ('fixture-chat', 'fixture@chatroom'):
+            with self.subTest(chat=chat):
+                raw = ('fixture-peer:\n' if chat.endswith('@chatroom') else '') + text
+                decoded = decode(raw.encode('utf-8'), '文件/链接/卡片')
+                post = self.receive(decoded, '文件/链接/卡片', chat=chat)
+                post.assert_called_once()
+                payload = post.call_args.kwargs['json']
+                self.assertEqual(payload['text'],
+                                 '（引用第三位群友「明天 < 10 点见 & 带伞」）你觉得呢？')
+                self.assertEqual(payload['sender_id'], 'fixture-peer')
+                self.assertEqual(payload['reply_to_user_id'], 'fixture-third')
+                self.assertEqual(payload['reply_to_name'], '第三位群友')
+                self.assertFalse(payload['reply_to_bot'])
+
     def test_link_card_decodes_xml_url_entities(self):
         text = ('<msg><appmsg><type>5</type><title>fixture article</title>'
                 '<url>https://mp.weixin.qq.com/s?__biz=fixture&amp;mid=42&amp;idx=1</url>'
@@ -234,7 +347,7 @@ class QuoteDiscriminationTests(unittest.TestCase):
         post = self.receive(text, '文件')
         post.assert_called_once()
         self.assertEqual(post.call_args.kwargs['json']['text'],
-                         '分享了一个链接：fixture attachment https://example.invalid/fixture')
+                         '分享了文件：fixture attachment（仅文件信息，未读取内容）')
         self.receive(self.VALID, '文件', only_chats=('other-chat',)).assert_not_called()
 
     def test_quoted_photo_uses_original_server_id_and_shard(self):

@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { run } = require('../src/services/stickerLibraryLocal');
+const stickers = require('../src/adapters/stickers');
 
 test('离线打开指定分类，拖进文件夹后仅在对应分类显示', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-local-stickers-'));
@@ -13,14 +14,15 @@ test('离线打开指定分类，拖进文件夹后仅在对应分类显示', t 
   fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ sticker: { dir: '图库' } }));
   const before = run(root, 'inventory');
   assert.equal(before.enabled, false);
-  assert.deepEqual(before.emotions.map(category => category.key), ['cute', 'angry', 'happy']);
+  assert.deepEqual(before.emotions.map(category => category.key), Object.keys(stickers.EMOTIONS));
   assert.equal(fs.existsSync(before.dir), false, '浏览不创建目录');
   const { dir } = run(root, 'open', 'angry');
   assert.equal(dir, path.join(root, '图库', '炸毛'));
   fs.writeFileSync(path.join(dir, '表情.gif'), Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'));
   const after = run(root, 'inventory');
-  assert.deepEqual(after.emotions.map(category => category.count), [0, 1, 0]);
-  assert.equal(after.emotions[1].items[0].id, '炸毛/表情.gif');
+  assert.deepEqual(after.emotions.map(category => category.count),
+    Object.keys(stickers.EMOTIONS).map(key => key === 'angry' ? 1 : 0));
+  assert.equal(after.emotions.find(category => category.key === 'angry').items[0].id, '炸毛/表情.gif');
   assert.throws(() => run(root, 'open', 'x:../escape'), /有效分类/);
   assert.equal(fs.existsSync(path.join(root, 'data', 'memory')), false);
 });
