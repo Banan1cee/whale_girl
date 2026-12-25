@@ -17,10 +17,15 @@ function mockFetch(t, { v5Status = 200, v5 } = {}) {
     let data;
     if (route.endsWith('/index-v5.json')) { status = v5Status; data = v5; }
     else if (route.endsWith('/index-personas.json')) data = [];
+    else if (route === '/repos/Banan1cee/whale_girl') data = { stargazers_count: 42 };
     else if (route.endsWith('/commits/main')) data = { sha: 'a'.repeat(40) };
-    else if (route.endsWith('/releases/latest')) data = { tag_name: 'v4.2.2', name: 'v4.2.2', published_at: '2026-11-30T00:00:00Z', assets: [] };
-    else if (route.endsWith('/releases')) data = [];
-    else data = { stargazers_count: 1 };
+    else if (route.endsWith('/releases')) data = [{
+      tag_name: 'windows-v4.2.2', name: 'v4.2.2', published_at: '2026-11-30T00:00:00Z',
+      assets: ['whale-girl-4.2.2-setup.exe', 'release-manifest.json', 'SHA256SUMS.txt'].map(name => ({
+        name, size: 1024, browser_download_url: 'https://github.com/Banan1cee/whale_girl/releases/download/windows-v4.2.2/' + name,
+      })),
+    }];
+    else throw new Error(`unexpected fetch: ${url}`);
     return { ok: status === 200, status, json: async () => data };
   };
 }
@@ -32,7 +37,7 @@ const entry = () => ({
     provides: { 'tool.run@1': { mode: 'tool', scope: 'manual' } }, calls: [],
   },
   package: {
-    download: 'https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/packages/example-tool-1.0.0.zip',
+    download: 'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/example-tool-1.0.0.zip',
     sha256: 'b'.repeat(64),
   },
 });
@@ -40,12 +45,16 @@ const entry = () => ({
 test('官网读取真实 v5 嵌套目录并通过现有页面与下载安全校验', async t => {
   mockFetch(t, { v5: [entry()] });
   const data = await fetchData();
+  assert.equal(data.stars, 42);
   assert.equal(data.plugins[0].Id, 'example-tool');
   assert.equal(data.plugins[0].Level, 2);
   assert.deepEqual(data.plugins[0].DataAccess, []);
   const output = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-catalog-'));
   t.after(() => fs.rmSync(output, { recursive: true, force: true }));
   buildSite({ root: path.resolve(__dirname, '..'), output, data });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(output, 'updates/windows.json'))).latest, '4.2.2');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(output, 'updates/linux-desktop.json'))).latest, null);
+  assert.ok(fs.readFileSync(path.join(output, 'index.html'), 'utf8').includes('<span class="star-count">42</span>'));
   const html = fs.readFileSync(path.join(output, 'plugins/example-tool/index.html'), 'utf8');
   assert.match(html, /示例工具/);
   assert.ok(html.includes(`/` + 'a'.repeat(40) + '/packages/example-tool-1.0.0.zip'));

@@ -1,12 +1,18 @@
 # Whale Girl 主题官网
 
-独立静态官网。零第三方运行依赖，使用 Node 脚本在部署时生成多页面，不连接本机程序。版本与插件目录使用真实来源，不手写版本号或编造市场条目。全站右上角的 GitHub Star 数量在打开页面时直接请求公开 GitHub API（8 秒超时，不携带凭据），请求失败或限流时保留部署快照；旧的本地数据缺少数量时显示「—」，不冒充零颗。发行记录与插件目录仍由部署生成，避免浏览器重复分页请求。
+独立静态官网。零第三方运行依赖，使用 Node 脚本在部署时生成多页面，不连接本机程序。版本与插件目录使用真实来源，不手写版本号或编造市场条目。发行记录与插件目录由部署生成，避免浏览器重复分页请求。
 
 ## AI 插件创作入口
 
 插件市场列表前展示官方 `whale-plugin-author`、安装与制作提示词和作者入门链接。正式源在 `Banan1cee/whale-girl-plugins/scripts/skills/whale-plugin-author`；官网不复制维护 skill，不在浏览器执行下载安装。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
 
 ## 修改指南
+
+正式源码和构建工作流维护在 `Banan1cee/whale_girl`。主站发布到
+`https://banan1cee.github.io/whale_girl/`，用户继续访问 `https://wgirl.zyyc.cc/`。
+主仓库只打包已生成的公开网页，发布 `site.tar.gz` 和 `site.sha256`。
+域名所在的临时仓库定时同步并核对这一份静态文件，失败时保留上次部署。
+手动更新时先运行主仓库的 Pages，完成后再运行临时仓库的 Pages。
 
 - `index.html`：首页宣传、更新报告弹窗、最近版本、团队与市场预览。
 - `pages.css`：所有信息页的桌面优先网格、平板／手机折叠与组件响应状态。
@@ -28,7 +34,7 @@
 - `scripts/build-website.js` 生成 `downloads/`、每版详情、`plugins/`、每插件详情、`support/`、`support/transparency/` 与 `team/`，同时生成 sitemap 和 robots。首页版本区沿用 `scripts/render-website-releases.js`。
 - 下载历史只包含真实 Release，草稿不可见，预览版明确标注。旧版页面不能链接 `releases/latest`；只展示该版实际存在的资产、大小与 GitHub 提供的 SHA-256（如有）。插件 ZIP 固定到目录快照 commit。
 - API 3 与 API 4 的能力说明分开。JavaScript API 4 必须使用独立目录、最低客户端不低于 4.1.2、声明 `system.full`；详情页明确完整系统权限、非沙箱、默认实验总闸关闭和逐插件授权。所需客户端尚未发布时显示开发测试提示，不把 main 上的实现冒充正式发行。
-- GitHub Pages 使用 `.github/workflows/pages.yml` 自动生成与部署。保留正式发行事件触发、每日刷新和手动触发；插件市场更新最迟在下一次官网刷新同步。直接打开源码 `index.html` 不等于完整生成后的官网。
+- GitHub Pages 使用 `.github/workflows/pages.yml` 自动生成与部署。每小时第 13、43 分钟刷新，正式发行和手动触发仍可用。首页和打赏公示页共用爱发电公开榜单的昵称和同步时间，请求失败时沿用上次成功发布的快照。打赏公示页有经人工核对的逐笔记录时才显示金额、统计和筛选表格。
 - Pages 上传与部署使用包含 run ID 和 attempt 的同一产物名；`scripts/wait-pages-artifact.js` 在上传后最多查询 12 次，确认元数据可见且没有重名后才部署，避免重跑污染。查询失败、过期、重名或等待超时均终止，不删除其他运行的产物。
 
 ### 本地预览
@@ -126,13 +132,14 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 ### 域名
 
-正式域名是 `bot.zyyc.cc`，不要使用 `www.` 前缀。换域名时以下三处必须同时改，缺一处就会出现 canonical 与实际访问地址不一致：
+正式域名是 `wgirl.zyyc.cc`，不要使用 `www.` 前缀。换域名时同步更新以下配置：
 
-1. `website/CNAME`：只写裸域名，例如 `bot.zyyc.cc`。
+1. `website/CNAME`：只写裸域名。
 2. `index.html` 的 `<link rel="canonical">`：与 CNAME 完全一致，保留结尾 `/`。
-3. GitHub 仓库 **Settings → Pages → Custom domain**：与 CNAME 完全一致。
+3. `scripts/build-website.js` 的 `ORIGIN`：用于教程、下载页和 sitemap。
+4. GitHub 仓库 **Settings → Pages → Custom domain** 与公网 DNS：`wgirl` 的 CNAME 应指向当前实际托管 Pages 的账号。切换域名前先验证目标站点和证书。
 
-`website/CNAME` 会随 Actions 产物一起发布；DNS 与 Pages 自定义域名在仓库外配置，改域名时一并在对应平台更新。
+`website/CNAME` 会随 Actions 产物一起发布。GitHub Actions 部署的实际域名由 Pages 设置和公网 DNS 决定。
 
 ### 内容
 
@@ -160,3 +167,7 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 ### 隐私
 
 网站不收集访客数据；仅在浏览器 localStorage 保存主题和动态效果偏好。筛选和排序在浏览器本地进行，字体、图片与头像随官网托管。跳转 GitHub、各支持渠道等外站后适用对应网站的隐私规则；站内公开打赏数据经人工筛选和同意核对。
+
+## 安卓公开测试入口
+
+首页链接指向下载中心的 Android 区块。测试 APK 独立发布到 Banan1cee/whale_girl_android，桌面正式版本和更新源保持独立。安卓发版后先核对两个 APK 均可公开下载，再更新 scripts/build-website.js 中的 androidDownload 版本和 tests/website-hub.test.js 的链接断言。

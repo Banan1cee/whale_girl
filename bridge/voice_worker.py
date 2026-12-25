@@ -1,0 +1,311 @@
+"""One-shot automatic voice worker without .NET/WPF dependencies."""
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from ctypes import wintypes
+from pathlib import Path
+
+# 单独的语音进程没有窗口消息循环。先指定 COM 多线程模式，否则 UIA 加载的
+# comtypes 默认使用 STA，WinRT 的播放结束回调可能一直得不到分发。
+if __name__ == "__main__":
+    sys.coinit_flags = 0  # COINIT_MULTITHREADED
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import voice_media
+
+
+user32 = ctypes.windll.user32
+ULONG_PTR = ctypes.c_ulonglong if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_ulong
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+# Win32 校验完整 INPUT 的大小，即使只发送键盘事件也必须包含联合体中最大的成员。
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG), ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class INPUT_UNION(ctypes.Union):
+    _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ("u",)
+    _fields_ = [("type", wintypes.DWORD), ("u", INPUT_UNION)]
+
+
+def _valid_path(root: str, path: str) -> bool:
+    try:
+        directory = (Path(root) / "data" / "voice-send-jobs").resolve()
+        full = Path(path).resolve()
+        return (
+            full.parent == directory
+            and re.fullmatch(r"[a-f0-9]{32}\.json", full.name) is not None
+            and not any(parent.is_symlink() for parent in [full.parent, full])
+        )
+    except OSError:
+        return False
+
+
+def _key(vk: int, up: bool) -> None:
+    flags = 0x0002 if up else 0
+    event = INPUT(type=1, u=INPUT_UNION(ki=KEYBDINPUT(vk, 0, flags, 0, 0)))
+    if user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)) != 1:
+        raise RuntimeError("录音按键操作失败，请检查程序权限")
+
+
+def _shortcut_pressed(keys: list[int]) -> bool:
+    return any(user32.GetAsyncKeyState(key) & 0x8000 for key in keys)
+
+
+def _clean_chat_name(value: str) -> str:
+    return re.sub(r"(?:(?:长按|按住)鼠标\s*)?语音输入(?:文字)?$", "", str(value or "").strip()).strip()
+
+
+def _uia_root(hwnd: int):
+    import uiautomation as auto
+
+    return auto, auto.ControlFromHandle(hwnd)
+
+
+def _chat_name(hwnd: int) -> str:
+    auto, root = _uia_root(hwnd)
+    field = root.Control(searchDepth=30, AutomationId="chat_input_field")
+    if not field.Exists(1) or not str(field.Name or "").strip():
+        raise RuntimeError("无法确认当前微信会话")
+    return _clean_chat_name(field.Name)
+
+
+def _has_recording_button(hwnd: int, shortcut: str) -> bool:
+    auto, root = _uia_root(hwnd)
+    pending = [(root, 0)]
+    while pending:
+        control, depth = pending.pop()
+        if control.ControlTypeName == "ButtonControl" and voice_media.shortcut_matches_button(
+            control.Name, shortcut
+        ):
+            return True
+        if depth < 40:
+            pending.extend((child, depth + 1) for child in control.GetChildren())
+    return False
+
+
+def _capture(hwnd: int, shortcut: str) -> str:
+    foreground = int(user32.GetForegroundWindow())
+    if foreground != hwnd:
+        raise RuntimeError("请保持微信目标聊天在前台")
+    chat = _chat_name(hwnd)
+    if not _has_recording_button(hwnd, shortcut):
+        raise RuntimeError(
+            "微信的发语音快捷键与配置不一致，请在两边设置为 "
+            + voice_media.shortcut_label(shortcut)
+        )
+    return chat
+
+
+def _check_target(hwnd: int, chat: str) -> None:
+    if int(user32.GetForegroundWindow()) != hwnd or _chat_name(hwnd) != chat:
+        raise RuntimeError("窗口或会话已变化，取消本次录音")
+
+
+def _write_result(path: Path, value: dict) -> None:
+    temporary = Path(str(path) + ".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _verify_cover(audio: Path, expected_hash: str, expected_size: int) -> None:
+    if not audio.is_file() or audio.stat().st_size != int(expected_size):
+        raise RuntimeError("cover audio size mismatch")
+    if hashlib.sha256(audio.read_bytes()).hexdigest().lower() != str(expected_hash).lower():
+        raise RuntimeError("cover audio hash mismatch")
+
+
+def run(root: str, path_text: str) -> int:
+    if not _valid_path(root, path_text):
+        return 2
+    path = Path(path_text)
+    audio = Path(str(path) + ".wav")
+    recording = False
+    releasing = False
+    held: list[int] = []
+    metrics: dict = {}
+    started = time.monotonic()
+    stage = "任务准备"
+    cancel_path = Path(str(path) + ".cancel")
+
+    def cancelled():
+        return cancel_path.exists() or voice_media.load_settings(root).get("Enabled") is not True
+
+    try:
+        with open(str(path) + ".claimed", "x", encoding="utf-8"):
+            pass
+        if time.time() - path.stat().st_mtime > 180:
+            raise RuntimeError("任务已过期")
+        job = json.loads(path.read_text(encoding="utf-8-sig"))
+        if cancel_path.exists():
+            raise RuntimeError("语音任务已取消")
+        settings = voice_media.load_settings(root)
+        if settings.get("Enabled") is not True:
+            raise RuntimeError("自动语音未启用")
+        stage = "虚拟声卡"
+        settings["Device"] = voice_media.require_device(settings.get("Device", ""))
+        stage = "录音快捷键"
+        keys, _labels = voice_media.parse_shortcut(settings["RecordingHotkey"])
+        stage = "语音合成"
+        if str(job.get("Mode") or "tts").lower() == "cover":
+            _verify_cover(audio, str(job.get("Sha256") or ""), int(job.get("Size") or 0))
+        else:
+            key = voice_media.load_key(voice_media.key_file(root, settings["Provider"]))
+            timeout = min(90, max(5, float(settings.get("SynthTimeoutSec") or 85)),
+                          max(5, float(job.get("SynthTimeoutSec") or 90)))
+            instructions = job.get("Instructions")
+            if not isinstance(instructions, str) or len(instructions) > 8000:
+                instructions = settings.get("Instructions", "")
+            metrics = voice_media.synthesize(
+                settings,
+                key,
+                str(job.get("Text") or ""),
+                str(audio),
+                instructions,
+                timeout,
+            )
+        voice_media.validate_wave(audio)
+        stage = "微信会话校验"
+        Path(str(path) + ".ready").write_text("ready", encoding="utf-8")
+        deadline = time.monotonic() + 25
+        while not Path(str(path) + ".go").exists():
+            if cancelled():
+                raise RuntimeError("语音发送已取消或实验开关已关闭")
+            if time.monotonic() > deadline:
+                raise RuntimeError("桥接没有确认目标会话")
+            time.sleep(0.1)
+        target = json.loads(Path(str(path) + ".go").read_text(encoding="utf-8-sig"))
+        # .go 和 .cancel 可能同时到达，切换窗口前再检查一次。
+        if cancelled():
+            raise RuntimeError("语音发送已取消或实验开关已关闭")
+        hwnd = int(job.get("Hwnd") or 0)
+        user32.ShowWindow(hwnd, 9)
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(0.2)
+        stage = "微信录音按钮与快捷键"
+        chat = _capture(hwnd, settings["RecordingHotkey"])
+        if chat != str(target.get("Chat") or ""):
+            raise RuntimeError("目标窗口或会话校验失败")
+        deadline = time.monotonic() + 5
+        while _shortcut_pressed(keys):
+            if cancelled():
+                raise RuntimeError("语音发送已取消")
+            if time.monotonic() > deadline:
+                raise RuntimeError("请松开录音快捷键")
+            time.sleep(0.03)
+        _check_target(hwnd, chat)
+        if cancelled():
+            raise RuntimeError("语音发送已取消")
+        for key in keys:
+            _key(key, False)
+            held.append(key)
+        recording = True
+        time.sleep(0.5)
+        stage = "声卡播放"
+        voice_media.play_audio(
+            str(audio),
+            settings["Device"],
+            lambda: _check_target(hwnd, chat),
+            cancelled,
+        )
+        time.sleep(0.35)
+        _check_target(hwnd, chat)
+        if cancelled():
+            raise RuntimeError("录音已取消")
+        # 微信松键才会提交。松键失败时维持结果未知，只清理还按着的键。
+        stage = "松开录音快捷键"
+        releasing = True
+        while held:
+            _key(held[-1], True)
+            held.pop()
+        _write_result(
+            Path(str(path) + ".result"),
+            {
+                "Status": "sent_unconfirmed",
+                "RequestMs": metrics.get("RequestMs"),
+                "HeadersMs": metrics.get("HeadersMs"),
+                "HttpStatus": metrics.get("HttpStatus"),
+            },
+        )
+        return 0
+    except Exception as exc:
+        timed_out = isinstance(exc, TimeoutError) or "timed out" in str(exc).lower()
+        kind = (
+            "timeout"
+            if timed_out
+            else "http"
+            if "HTTP" in str(exc)
+            else "network"
+            if "Connection" in str(exc)
+            else "local"
+        )
+        _write_result(
+            Path(str(path) + ".result"),
+            {
+                "Status": "uncertain" if recording else "failed",
+                "Error": f"{stage}超时，请稍后再试" if timed_out else f"{stage}：{exc}",
+                "ErrorKind": kind,
+                "RequestMs": metrics.get("RequestMs"),
+                "HeadersMs": metrics.get("HeadersMs"),
+                "HttpStatus": metrics.get("HttpStatus"),
+            },
+        )
+        return 3 if recording else 2
+    finally:
+        if held:
+            # 失败也有 .result，不能据此认定录音完成。只对刚才验证过的窗口取消。
+            if recording and not releasing and hwnd:
+                try:
+                    user32.SendMessageTimeoutW(
+                        wintypes.HWND(hwnd), 0x0100, wintypes.WPARAM(0x1B),
+                        wintypes.LPARAM(0), 2, 300, None,
+                    )
+                except OSError:
+                    pass
+            for key in reversed(held):
+                try:
+                    _key(key, True)
+                except Exception:
+                    pass
+        try:
+            audio.unlink()
+        except OSError:
+            pass
+
+
+def main() -> int:
+    # 桥接、试发和翻唱沿用 4.3 的调用约定，只传任务文件。
+    # 从程序位置确定安装目录，不能从任务路径反推，也不依赖启动时的工作目录。
+    if len(sys.argv) == 2:
+        return run(str(Path(__file__).resolve().parent.parent), sys.argv[1])
+    if len(sys.argv) == 3:
+        return run(str(Path(sys.argv[1]).resolve()), sys.argv[2])
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

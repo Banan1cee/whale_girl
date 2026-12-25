@@ -16,10 +16,14 @@ const ROOT = path.resolve(__dirname, '..');
 const RECV = fs.readFileSync(path.join(ROOT, 'bridge/receiver_mixin.py'), 'utf8');
 
 test('引用消息：解析在类型分支之前，文本重写不会覆盖解析结果', () => {
-  const parseAt = RECV.indexOf('quote = parse_quote_content(quote_source)');
+  // 只认给 quote 赋值的那次调用：include_sender 这类关键字参数可以变，
+  // 但解析必须先于卡片分支、且结果必须落到 quote 上，断言不放宽。
+  const parseAt = RECV.search(/^\s*quote = parse_quote_content\(quote_source(?:,[^\n]*)?\)$/m);
+  const parsedAt = RECV.indexOf('_quote_parsed = quote is not None');
   const cardAt = RECV.indexOf('if not _quote_parsed and mtype not in');
   const textAt = RECV.indexOf("if mtype == '文本' and not _quote_parsed:");
   assert.ok(parseAt >= 0, '缺少引用解析调用');
+  assert.ok(parsedAt > parseAt, '解析结果必须先写入 _quote_parsed 再供分支使用');
   assert.ok(cardAt > parseAt, '引用解析必须排在 type 49 卡片分支之前');
   assert.ok(textAt > cardAt, '文本分支要放在卡片分支之后');
   assert.doesNotMatch(RECV, /\n\s+if mtype == '文本':\s*\n\s+content = G\.fix_garbled/,
@@ -29,6 +33,8 @@ test('引用消息：解析在类型分支之前，文本重写不会覆盖解�
 test('引用消息：解析成功后跳过卡片分支，但不跳过群/白名单等后续检查', () => {
   assert.match(RECV, /if not _quote_parsed and mtype not in \('文本', '语音', '图片', '表情', '动画表情'\):/);
   // 只跳过卡片分支，ONLY_CHATS / 系统通知 / 重复消息等闸门仍在解析之后原样执行
-  assert.ok(RECV.indexOf('if G.ONLY_CHATS:') > RECV.indexOf('quote = parse_quote_content(quote_source)'));
-  assert.ok(RECV.indexOf('G.is_system_notice(') > RECV.indexOf('quote = parse_quote_content(quote_source)'));
+  const parseAt = RECV.search(/^\s*quote = parse_quote_content\(quote_source(?:,[^\n]*)?\)$/m);
+  assert.ok(parseAt >= 0, '缺少引用解析调用');
+  assert.ok(RECV.indexOf('if G.ONLY_CHATS:') > parseAt);
+  assert.ok(RECV.indexOf('G.is_system_notice(') > parseAt);
 });

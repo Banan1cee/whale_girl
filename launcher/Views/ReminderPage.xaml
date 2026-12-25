@@ -172,10 +172,10 @@
                                     DockPanel.Dock="Right" Click="OnOpenCarePolicy"
                                     ToolTip="独立管理主动搭话白名单和全局发言黑名单" />
                         </DockPanel>
-                        <TextBlock Text="没聊的时候她自己来一句。判定只在服务端做一次：时间窗、频率、每日上限、白名单、下面三个开关都算在内。"
+                        <TextBlock Text="定时关心按间隔发送；群聊冷场开话题单独设置在下方。两种方式都遵守微信发言黑白名单。"
                                    Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,0,0,10" />
 
-                        <CheckBox x:Name="ChkCareEnabled" Content="开启主动搭话" Margin="0,0,0,8" />
+                        <CheckBox x:Name="ChkCareEnabled" Content="开启定时关心" Margin="0,0,0,8" />
 
                         <WrapPanel>
                             <StackPanel Margin="0,0,18,0">
@@ -208,7 +208,7 @@
 
                         <WrapPanel Margin="0,10,0,0">
                             <CheckBox x:Name="ChkCareOnlyMaster" Content="只找主人" Margin="0,0,18,0" />
-                            <CheckBox x:Name="ChkCareGroups" Content="允许在群里主动" Margin="0,0,18,0" />
+                            <CheckBox x:Name="ChkCareGroups" Content="允许定时关心群聊" Margin="0,0,18,0" />
                             <CheckBox x:Name="ChkCareOthers" Content="允许主动找别人" />
                         </WrapPanel>
 
@@ -220,6 +220,44 @@
                             <TextBlock x:Name="CareStatus" Style="{StaticResource Small}" Margin="10,0,0,0"
                                        VerticalAlignment="Center" TextWrapping="Wrap" />
                         </WrapPanel>
+                        <Separator Margin="0,18,0,14" />
+                        <TextBlock Text="群聊冷场开话题" Style="{StaticResource H2}" Margin="0,0,0,6" />
+                        <TextBlock Text="群里没人说话时，鲸鲸主动开个轻松话题。独立于上面的定时关心和「只找主人」；一次冷场只开口一次，等群友再次发言后重新计时。"
+                                   Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                        <CheckBox x:Name="ChkGroupIdle" Content="开启群聊冷场开话题" Margin="0,0,0,10" />
+                        <WrapPanel>
+                            <StackPanel Margin="0,0,18,0">
+                                <TextBlock Text="安静多久后开口（分钟）" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                <ui:NumberField x:Name="TxtIdleSilence" Width="100" Minimum="5" Maximum="1440" Fallback="60" Label="群聊安静时长" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,18,0">
+                                <TextBlock Text="同一群两次至少间隔（分钟）" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                <ui:NumberField x:Name="TxtIdleCooldown" Width="100" Minimum="5" Maximum="1440" Fallback="120" Label="群聊开场间隔" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="每个群每天最多几次" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                <ui:NumberField x:Name="TxtIdleMax" Width="100" Minimum="1" Maximum="20" Fallback="2" Label="群聊每日上限" />
+                            </StackPanel>
+                        </WrapPanel>
+                        <TextBlock Text="允许时段（每行一个，可跨零点；留空默认 09:00-23:00，按设置中的时区）"
+                                   Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,10,0,4" />
+                        <ui:TimeField x:Name="TxtIdleWindows" Mode="Ranges" AllowEmpty="True" Label="群聊开场时段"
+                                      MinHeight="48" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" />
+                        <TextBlock Text="选择群聊（最多 20 个；未选群时不会发送）" Style="{StaticResource Small}" Margin="0,10,0,4" />
+                        <ContentControl x:Name="IdleGroupsHost" />
+                        <TextBlock Text="生成开场时如果群里恢复聊天，本次取消。不会补发未确认的消息；运行中的桥接约每分钟检查一次。启用后，选中的群不再接收上方的定时关心，避免重复。"
+                                   Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,8,0,10" />
+                        <WrapPanel>
+                            <Button x:Name="BtnSaveIdle" Content="保存群聊开话题" Style="{StaticResource Primary}" Click="OnSaveIdle" />
+                            <TextBlock x:Name="IdleStatus" Style="{StaticResource Small}" Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </WrapPanel>
+                        <Expander Header="有人说话时，允许在哪些群偶尔插话" Foreground="{DynamicResource Text}" Margin="0,14,0,0">
+                            <StackPanel Margin="0,8,0,0">
+                                <TextBlock Text="在「设置 → 群聊回复方式」开启「允许偶尔插话」并调整概率。这里仅限制插话范围；未选表示沿用所有可发言群，点名或 @ 回复不受此名单限制。"
+                                           Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                <ContentControl x:Name="InterjectionGroupsHost" />
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </Border>
 

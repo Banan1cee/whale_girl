@@ -12,11 +12,13 @@ const modelForm = byId('model-form');
 let providers = [];
 const pages = new Map([
   ['status', '状态'], ['persona', '人设'], ['stickers', '表情包'], ['moments', '朋友圈'],
-  ['voice', '语音发送'], ['reminders', '主动与提醒'], ['bridge', '微信桥接'],
-  ['diagnostics', '诊断'], ['plugins', '插件市场'], ['settings', '设置'],
+  ['voice', '语音发送'], ['reminders', '主动与提醒'], ['account', '微信与登录'],
+  ['bridge', '微信桥接'], ['diagnostics', '诊断'], ['plugins', '插件市场'],
+  ['system', '系统与备份'], ['settings', '设置'],
 ]);
 const editablePages = new Set(['persona', 'reminders', 'bridge', 'settings']);
-const reportPages = new Set(['stickers', 'moments', 'voice', 'reminders', 'bridge', 'plugins', 'settings']);
+const reportPages = new Set(['stickers', 'moments', 'voice', 'reminders', 'account', 'bridge',
+  'plugins', 'system', 'settings']);
 let selectedPage = 'status';
 let diagnosticLines = [];
 let stickerCategory = '';
@@ -28,6 +30,55 @@ let lastPresetList = '';
 // 主机卡片数据独立于 /console/status：启动器没开时状态页其余部分仍要能刷新。
 let host = null;
 let hostError = '';
+let desktopView = null;
+
+async function desktopSession(action) {
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  if (location.protocol !== 'https:' && !local) throw new Error('请通过 HTTPS 连接鲸鲸。');
+  const response = await fetch('/console/desktop/session', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }), credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+    signal: AbortSignal.timeout(12000),
+  });
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error || '微信画面连接失败。'), { status: response.status });
+  return result;
+}
+
+async function closeDesktop(release = true) {
+  const view = desktopView;
+  if (!view) return;
+  desktopView = null;
+  clearInterval(view.timer);
+  view.frame.remove();
+  view.panel.hidden = true;
+  if (release && token) await desktopSession('close');
+}
+
+async function openDesktop() {
+  if (desktopView) return;
+  const result = await desktopSession('open');
+  const panel = byId('desktop-panel');
+  const frame = document.createElement('iframe');
+  frame.title = '微信画面';
+  frame.src = result.url;
+  frame.allow = 'fullscreen; clipboard-read; clipboard-write';
+  frame.referrerPolicy = 'no-referrer';
+  panel.append(frame);
+  panel.hidden = false;
+  const view = { panel, frame, timer: 0, renewing: false };
+  desktopView = view;
+  view.timer = setInterval(async () => {
+    if (view.renewing || desktopView !== view) return;
+    view.renewing = true;
+    try { await desktopSession('renew'); }
+    catch (error) {
+      await closeDesktop().catch(() => {});
+      notice(error.message || '微信画面连接已断开，请重新打开。', true);
+    } finally { view.renewing = false; }
+  }, 20000);
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 
 function storedToken(value) {
   for (const kind of ['localStorage', 'sessionStorage']) {
@@ -77,11 +128,14 @@ function elapsed(seconds) {
 }
 
 function hostStateLabel(data) {
+  if (data.runtime) return data.runtime.overall === 'running' ? 'Linux 会话运行中' : 'Linux 会话待检查';
   // 只看 locked：LogonUI 进程在部分机器上解锁后仍常驻，不能拿它当锁屏判据。
   return data.locked ? '🔒 已锁屏' : '已登录';
 }
 
 function renderHost() {
+  byId('runtime-edition').textContent = host?.runtime
+    ? (host.runtime.browserDesktop ? '可视化版' : '轻量版') : '';
   const offline = byId('host-offline');
   const panel = byId('host-panel');
   offline.textContent = hostError;
@@ -236,6 +290,7 @@ function setSnapshot(value) {
 }
 
 function lock(message = '') {
+  void closeDesktop().catch(() => {});
   token = '';
   storedToken('');
   pairingKey.value = '';
@@ -462,8 +517,11 @@ async function loadModelSettings() {
 
 async function runPageCommand(action, value, body) {
   const result = await request(token, '/console/page-command', { action, value, body });
-  if (action !== 'read-moments') await loadPageSummary(selectedPage);
+  const localResult = ['read-moments', 'login-qr', 'login-refresh', 'backup-create',
+    'backup-inspect', 'backup-restore', 'migration-preflight'];
+  if (!localResult.includes(action)) await loadPageSummary(selectedPage);
   notice(result.message);
+  return result;
 }
 
 function featureButton(title, action, primary = false, type = 'button') {
@@ -473,6 +531,13 @@ function featureButton(title, action, primary = false, type = 'button') {
   button.textContent = title;
   if (action) button.addEventListener('click', action);
   return button;
+}
+
+function markUnavailable(control, reason = '') {
+  control.dataset.unavailable = 'true';
+  control.disabled = true;
+  if (reason) control.title = reason;
+  return control;
 }
 
 function featureField(parent, title, control) {
@@ -522,8 +587,21 @@ function featureSection(parent, title) {
 
 function voicePanel(voice) {
   const panel = document.createElement('div');
+  if (voice.available === false) {
+    const state = featureSection(panel, '当前不可用');
+    const reason = document.createElement('p');
+    reason.textContent = voice.reason || '语音管理当前不可用。';
+    const boundary = document.createElement('p');
+    boundary.textContent = 'Linux 原生录音发送验证不会伪造网页配置、模型目录、声卡选择或试发结果。';
+    state.append(reason, boundary);
+    return panel;
+  }
   featureGate(panel, '启用语音发送（实验性）', '开关即时保存。关闭时停止新的语音任务并取消待处理任务。', voice.enabled, 'voice-toggle');
-  if (!voice.enabled) return panel;
+  if (!voice.enabled) {
+    const hint = document.createElement('p');
+    hint.textContent = '可先保存声卡、模型和音色。打开语音开关后才能发送测试语音。';
+    panel.append(hint);
+  }
 
   const form = document.createElement('form');
   form.className = 'feature-form';
@@ -623,7 +701,7 @@ function voicePanel(voice) {
   const audio = featureSection(form, '声卡与测试');
   const device = featureField(audio, '虚拟声卡播放端（例如 CABLE Input）', document.createElement('select'));
   function loadDevices(devices, selected) {
-    device.replaceChildren(new Option('请选择电脑上的播放设备', ''), ...devices.map(item => new Option(item.label, item.id)));
+    device.replaceChildren(new Option(devices.length ? '请选择电脑上的播放设备' : '未读到播放设备，请刷新声卡', ''), ...devices.map(item => new Option(item.label, item.id)));
     device.value = selected;
   }
   loadDevices(voice.devices, voice.device);
@@ -642,6 +720,7 @@ function voicePanel(voice) {
   };
   showTest(voice.test);
   audio.append(featureButton('发送测试语音到文件传输助手', () => {
+    if (!voice.enabled) return notice('请先打开语音发送。');
     if (!form.reportValidity() || !window.confirm('保存本页设置，并向电脑微信的文件传输助手发送一条测试语音？')) return;
     const body = { ...values(), confirm: true };
     run(async () => {
@@ -690,7 +769,7 @@ function marketPanel(market) {
   tabs.className = 'actions';
   tabs.setAttribute('aria-label', '插件分类');
   const listings = document.createElement('div');
-  const categories = [['', '全部'], ['persona', '人格预设'], ['message', '消息插件'], ['tool', '功能工具']];
+  const categories = [['', '全部'], ['theme', '主题'], ['message', '消息插件'], ['tool', '功能工具']];
   const marketButton = (label, action, body, confirmation) => {
     const button = document.createElement('button');
     button.className = 'button secondary';
@@ -722,7 +801,7 @@ function marketPanel(market) {
       if (item.installed) {
         if (item.fullAccess && !item.enabled) {
           const authorization = document.createElement('small');
-          authorization.textContent = '请在电脑上确认并授权完整系统权限。';
+          authorization.textContent = '请在电脑上查看并确认插件权限。';
           controls.append(authorization);
         } else {
           const confirmation = !item.enabled && item.kind === 'message' ? '允许这个插件按它的权限参与对话？' : '';
@@ -794,12 +873,22 @@ function readStickerFile(file) {
 function stickerPanel(sticker) {
   const panel = document.createElement('div');
   featureGate(panel, '启用表情包', '开关即时保存。关闭时立即取消未发送的表情包任务。', sticker.enabled, 'sticker-toggle');
+  if (sticker.capabilityNote) {
+    const capability = featureSection(panel, '当前能力');
+    const note = document.createElement('p');
+    note.textContent = sticker.capabilityNote;
+    capability.append(note);
+  }
   const settings = featureSection(panel, '表情包设置');
   const folder = featureInput(settings, '目录（安装目录内的相对路径）', sticker.folder);
   folder.maxLength = 480;
   folder.placeholder = 'data/stickers';
-  settings.append(featureButton('保存目录', () => run(() => runPageCommand('sticker-folder', undefined, { folder: folder.value }))));
-  settings.append(featureButton('打开总目录', () => run(() => runPageCommand('sticker-open'))));
+  const saveFolder = featureButton('保存目录', () => run(() => runPageCommand('sticker-folder', undefined, { folder: folder.value })));
+  const openFolder = featureButton('打开总目录', () => run(() => runPageCommand('sticker-open')));
+  if (sticker.folderConfigAvailable === false) markUnavailable(saveFolder, 'Linux 管理页不提供表情包目录设置。');
+  if (sticker.folderOpenAvailable === false) markUnavailable(openFolder, 'Linux 管理页不能打开电脑上的文件夹。');
+  if (sticker.folderConfigAvailable === false) markUnavailable(folder, 'Linux 管理页不提供表情包目录设置。');
+  settings.append(saveFolder, openFolder);
   const frequency = featureInput(settings, '表情包频率（0～100%）', sticker.frequency, 'number');
   Object.assign(frequency, { min: 0, max: 100, step: 1, required: true });
   const ensure = featureInput(settings, '没写标记也补一张（必发）', sticker.ensure, 'checkbox');
@@ -809,11 +898,14 @@ function stickerPanel(sticker) {
     }
   }));
   const collect = featureInput(settings, '自动收集收到的表情包', sticker.collect, 'checkbox');
+  if (sticker.collectAvailable === false) markUnavailable(collect, 'Linux 管理页不支持自动收集收到的表情包。');
   collect.addEventListener('change', () => run(async () => {
     try { await runPageCommand('sticker-collect', undefined, { enabled: collect.checked }); }
     catch (error) { collect.checked = sticker.collect; throw error; }
   }));
-  settings.append(featureButton('打开电脑上的收集文件夹', () => run(() => runPageCommand('sticker-open-collected'))));
+  const openCollected = featureButton('打开电脑上的收集文件夹', () => run(() => runPageCommand('sticker-open-collected')));
+  if (sticker.folderOpenAvailable === false) markUnavailable(openCollected, 'Linux 管理页不能打开电脑上的收集文件夹。');
+  settings.append(openCollected);
   if (!sticker.manageable) return panel;
 
   const library = featureSection(panel, '表情包库');
@@ -916,6 +1008,25 @@ function stickerPanel(sticker) {
 
 function momentsPanel(moments) {
   const panel = document.createElement('div');
+  if (moments.available === false) {
+    const state = featureSection(panel, '当前不可用');
+    const reason = document.createElement('p');
+    reason.textContent = moments.reason || 'Linux 朋友圈管理当前不可用。';
+    const capabilities = document.createElement('p');
+    capabilities.textContent = '读取：不可用 · 点赞/评论：不可用 · 发表：不可用 · 自动读取/发表：不可用';
+    state.append(reason, capabilities);
+    const disabled = featureSection(panel, '已禁用的操作');
+    const publish = featureInput(disabled, '启用朋友圈发表（总开关）', false, 'checkbox');
+    const automatic = featureInput(disabled, '定时自动发表', false, 'checkbox');
+    const read = featureInput(disabled, '自动读取并允许模型点赞', false, 'checkbox');
+    const now = featureButton('立即发表一条');
+    const collect = featureButton('读取最近 20 条');
+    for (const control of [publish, automatic, read, now, collect]) {
+      markUnavailable(control, reason.textContent);
+    }
+    disabled.append(now, collect);
+    return panel;
+  }
   featureGate(panel, '启用朋友圈发表（总开关）', '发表会操作电脑上的微信窗口。', moments.featureEnabled, 'moments-publish-toggle');
   const publish = featureSection(panel, '自动发表朋友圈（OCR 实验）');
   const automatic = featureInput(publish, '定时自动发表', moments.scheduled, 'checkbox');
@@ -1016,6 +1127,184 @@ function momentsPanel(moments) {
   return panel;
 }
 
+function loginPanel(login) {
+  const panel = document.createElement('div');
+  panel.className = 'feature-section';
+  const title = document.createElement('h3');
+  title.textContent = '登录状态';
+  const state = document.createElement('p');
+  const labels = {
+    logged_in: '已登录', awaiting_login: '等待点击登录', awaiting_scan: '等待扫码', awaiting_phone: '等待手机确认',
+    verification_required: '需要人工确认', logged_out: '未登录', unavailable: '不可用',
+  };
+  state.textContent = labels[login.status] || login.status || '未知';
+  const meta = document.createElement('p');
+  const reasons = {
+    remembered_account_login_required: '微信已记住账号', phone_confirmation_required: '请在手机微信确认登录',
+    login_network_unavailable: '微信网络连接异常', qr_view_visible: '二维码登录页面已打开',
+    chat_view_not_ready: '微信会话界面尚未就绪',
+    conversation_list_ready: '微信账号已登录，尚未打开聊天',
+  };
+  meta.textContent = [login.profile, login.sessionMode, reasons[login.reason] || login.reason].filter(Boolean).join(' · ');
+  const output = document.createElement('div');
+  output.className = 'feature-grid';
+  const refresh = featureButton('刷新登录状态', () => run(async () => {
+    const result = await runPageCommand('login-refresh');
+    notice('登录状态已刷新。');
+    if (result.status && panel.isConnected) panel.replaceWith(loginPanel({ ...login, ...result }));
+  }));
+  const qr = featureButton('显示登录二维码', () => run(async () => {
+    const result = await runPageCommand('login-qr');
+    if (!output.isConnected) return;
+    if (result.mime === 'image/png' && result.data) {
+      const image = document.createElement('img');
+      image.alt = '微信登录二维码';
+      const bytes = Uint8Array.from(atob(result.data), value => value.charCodeAt(0));
+      const src = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+      image.addEventListener('load', () => URL.revokeObjectURL(src), { once: true });
+      image.addEventListener('error', () => URL.revokeObjectURL(src), { once: true });
+      image.src = src;
+      image.className = 'runtime-qr';
+      for (const previous of output.querySelectorAll('.runtime-qr')) previous.remove();
+      output.append(image);
+      const lifetime = Math.max(0, Math.min(180000, Number(result.expiresAt) * 1000 - Date.now()));
+      setTimeout(() => { image.remove(); URL.revokeObjectURL(src); }, lifetime || 60000);
+      window.addEventListener('pagehide', () => { image.remove(); URL.revokeObjectURL(src); }, { once: true });
+      notice('二维码不会被缓存或写入日志。');
+    } else {
+      throw new Error(result.reason || '当前没有可显示的二维码。');
+    }
+  }));
+  if (login.status !== 'awaiting_scan') qr.dataset.unavailable = 'true';
+  output.append(refresh, qr);
+  if (login.wechatOwner === 'supervisor') {
+    for (const operation of login.availableActions || []) {
+      const label = { continue: '登录当前账号', 'show-qr': '切换为扫码登录' }[operation];
+      if (!label) continue;
+      output.append(featureButton(label, () => run(async () => {
+        if (operation === 'show-qr' && !window.confirm('切换到微信扫码登录页面？')) return;
+        await runPageCommand('login-action', undefined, { operation, confirm: true });
+      })));
+    }
+  }
+  for (const [label, action] of [
+    ['接管微信', 'control-claim'], ['释放控制', 'control-release'],
+    ['检查并恢复自动操作', 'control-recover'],
+  ]) output.append(featureButton(label, () => run(() => runPageCommand(action))));
+  panel.append(title, state, meta);
+  if (login.wechatOwner === 'supervisor') {
+    output.append(featureButton('重新启动受管微信', () => {
+      if (!window.confirm('仅重启由鲸鲸管理的微信进程，是否继续？')) return;
+      run(async () => {
+        await runPageCommand('restart-wechat', undefined, { confirm: true });
+        notice('已请求重启受管微信。');
+      });
+    }));
+  }
+  panel.append(output);
+  return panel;
+}
+
+function systemPanel(system) {
+  const panel = document.createElement('div');
+  panel.className = 'feature-section';
+  const title = document.createElement('h3');
+  title.textContent = '运行与备份';
+  const state = document.createElement('p');
+  state.textContent = [system.overall, system.profile, system.sessionMode].filter(Boolean).join(' · ');
+  const actions = document.createElement('div');
+  actions.className = 'feature-grid';
+  const backup = document.createElement('p');
+  actions.append(featureButton('创建脱敏备份', () => run(async () => {
+    const result = await runPageCommand('backup-create');
+    backup.textContent = result.path || '备份已创建。';
+    notice('备份已创建。');
+  })));
+  const path = featureInput(actions, '备份文件路径', '', 'text');
+  actions.append(featureButton('预检备份', () => run(async () => {
+    if (!path.value.trim()) throw new Error('请输入备份文件路径。');
+    const result = await runPageCommand('backup-inspect', undefined, { path: path.value.trim() });
+    backup.textContent = [result.entryCount, result.sha256].filter(Boolean).join(' · ');
+    notice('备份预检完成。');
+  })));
+  actions.append(featureButton('恢复此备份', () => {
+    if (!path.value.trim()) return;
+    if (!window.confirm('恢复会停止内核与桥接，并在完成后保持自动发送暂停。继续？')) return;
+    run(async () => {
+      const result = await runPageCommand('backup-restore', undefined, {
+        path: path.value.trim(),
+        confirm: true,
+      });
+      backup.textContent = result.message || '备份已恢复，自动发送保持暂停。';
+      notice(backup.textContent);
+    });
+  }));
+  const source = document.createElement('select');
+  source.append(
+    new Option('Windows', 'windows'),
+    new Option('Ubuntu 桌面', 'ubuntu-desktop'),
+    new Option('原生服务器', 'native-server'),
+    new Option('Docker', 'docker'),
+    new Option('Docker 轻量版（往返）', 'docker-headless'),
+    new Option('Docker 可视化版', 'docker-browser'),
+  );
+  source.value = 'windows';
+  featureField(actions, '迁移源', source);
+  const target = document.createElement('select');
+  target.append(
+    new Option('Ubuntu 桌面', 'ubuntu-desktop'),
+    new Option('原生服务器', 'native-server'),
+    new Option('Docker 轻量版', 'docker'),
+    new Option('Docker 可视化版', 'docker-browser'),
+  );
+  target.value = 'docker';
+  featureField(actions, '迁移目标', target);
+  const migration = document.createElement('p');
+  actions.append(featureButton('预检迁移', () => run(async () => {
+    if (!path.value.trim()) throw new Error('请输入备份文件路径。');
+    const result = await runPageCommand('migration-preflight', undefined, {
+      path: path.value.trim(),
+      source: source.value,
+      target: target.value === 'docker' && source.value === 'docker-browser' ? 'docker-headless' : target.value,
+    });
+    migration.textContent = [
+      result.route?.source,
+      result.route?.target,
+      result.requiresReauthorization ? '需要重新授权' : '',
+      result.requiresPluginVerification ? '需要复核插件' : '',
+    ].filter(Boolean).join(' · ');
+    notice('迁移预检完成。');
+  })));
+  actions.append(migration);
+  const auto = featureButton(system.autoStart ? '关闭服务自启动' : '开启服务自启动', () => {
+    if (!window.confirm('这会更改宿主 systemd 的自启动设置，是否继续？')) return;
+    run(async () => {
+      await runPageCommand(system.autoStart ? 'service-disable' : 'service-enable', undefined, { confirm: true });
+      system.autoStart = !system.autoStart;
+      auto.textContent = system.autoStart ? '关闭服务自启动' : '开启服务自启动';
+      notice('服务自启动设置已更新。');
+    });
+  });
+  actions.append(auto);
+  if (system.restartRequired || system.restartPending) {
+    actions.append(featureButton(
+      system.restartPending ? '正在应用 runtime 配置' : '应用 runtime 配置',
+      () => {
+        if (!window.confirm('这会短暂停止当前 Linux session、内核和桥接，是否继续？')) return;
+        run(async () => {
+          await runPageCommand('restart-runtime', undefined, { confirm: true });
+          notice('已安排重新加载 Linux runtime 配置。');
+        });
+      },
+    ));
+  }
+  if (system.browserDesktop) {
+    actions.append(featureButton('打开微信画面', () => run(openDesktop)));
+  }
+  panel.append(title, state, actions, backup);
+  return panel;
+}
+
 async function loadPageSummary(page) {
   const summary = byId('page-summary');
   const result = await request(token, '/console/page', { page }).catch(error => {
@@ -1039,6 +1328,11 @@ async function loadPageSummary(page) {
   }
   if (result.sticker) rows.push(stickerPanel(result.sticker));
   if (result.moments) rows.push(momentsPanel(result.moments));
+  if (result.login) rows.push(loginPanel(result.login));
+  if (page === 'account' && host?.runtime?.browserDesktop) {
+    rows.push(featureButton('打开微信画面', () => run(openDesktop)));
+  }
+  if (result.system) rows.push(systemPanel(result.system));
   if (result.appearance) {
     const appearance = document.createElement('div');
     appearance.className = 'feature-section';
@@ -1194,6 +1488,7 @@ byId('diagnostic-export').addEventListener('click', () => {
 });
 for (const button of document.querySelectorAll('[data-action]')) {
   button.addEventListener('click', () => run(async () => {
+    if (button.dataset.action === 'restart-wechat' && !window.confirm('将关闭并重新打开电脑微信，可能中断当前会话。确定继续？')) return;
     const result = await request(token, '/console/control', { action: button.dataset.action });
     try { setSnapshot(await request(token, '/console/status')); }
     catch { setSnapshot(null); }
@@ -1267,6 +1562,17 @@ byId('logout').addEventListener('click', () => {
   lock();
   render();
   pairingKey.focus();
+});
+byId('desktop-close').addEventListener('click', () => run(async () => {
+  await closeDesktop();
+  notice('已释放微信控制，可检查并恢复自动操作。');
+}));
+window.addEventListener('pagehide', () => {
+  if (!desktopView) return;
+  void fetch('/console/desktop/session', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'close' }), credentials: 'same-origin', keepalive: true,
+  }).catch(() => {});
 });
 byId('refresh').addEventListener('click', () => refresh(true));
 preset.addEventListener('change', render);

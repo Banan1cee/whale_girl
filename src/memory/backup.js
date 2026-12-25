@@ -37,6 +37,7 @@ function stamp(date = new Date()) {
 }
 
 function dataDir(root) {
+  if (root && root.paths && root.paths.dataDir) return root.paths.dataDir;
   return path.join(root, 'data');
 }
 

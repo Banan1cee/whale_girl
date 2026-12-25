@@ -1,7 +1,9 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { textMeta } = require('../infra/privacy');
 
@@ -38,6 +40,12 @@ function newestDbMtime(storageDir) {
 
 /** 微信 4.x 数据目录的常见名字（和桥接 bridge/wechat_db.py 的 DB_ROOT_NAMES 保持一致） */
 const DB_ROOT_NAMES = ['xwechat_files', 'WeChat Files', 'xwechat_files_data'];
+const LINUX_DEFAULT_DB_DIRS = [
+  ['文档', 'xwechat_files'],
+  ['Documents', 'xwechat_files'],
+  ['.local', 'share', 'wechat', 'xwechat_files'],
+  ['xwechat_files'],
+];
 
 /**
  * 扫 dbDir 下所有账号目录（判定标准：子目录里有 db_storage）。
@@ -110,18 +118,125 @@ function matchAccountDir(accounts, wanted) {
   if (!w) return '';
   const exact = accounts.find((a) => a.account === w);
   if (exact) return exact.account;
-  const byWxid = accounts.find((a) => a.wxid === w);
-  if (byWxid) return byWxid.account;
+  const byWxid = accounts.filter((a) => a.wxid === w);
+  if (byWxid.length) return byWxid.length === 1 ? byWxid[0].account : '';
   const loose = accounts.filter(
     (a) => a.account.toLowerCase().startsWith(w.toLowerCase()) || (a.nick && a.nick === w)
   );
   return loose.length === 1 ? loose[0].account : '';
 }
 
-function wechatAccountsPayload(runtime) {
+function autoDiscoveryAllowed(config, options) {
+  if (typeof options.allowAutoDiscovery === 'boolean') return options.allowAutoDiscovery;
+  if (options.home) return true;
+  return true;
+}
+
+function resolveWechatDbDir(config, cache, options = {}) {
+  const platform = options.platform || process.platform;
+  const configured = String((config.wechat && config.wechat.dbDir) || '').trim();
+  if (configured) {
+    return { dbDir: configured, source: 'config' };
+  }
+  const cached = String((cache && cache.dbDir) || '').trim();
+  if (platform !== 'linux') {
+    return { dbDir: cached, source: cached ? 'cache' : '' };
+  }
+  if (!autoDiscoveryAllowed(config, options)) {
+    return { dbDir: cached, source: cached ? 'cache' : '' };
+  }
+  const home = path.resolve(options.home || os.homedir());
+  const candidates = [];
+  if (cached) candidates.push(cached);
+  for (const parts of LINUX_DEFAULT_DB_DIRS) {
+    candidates.push(path.join(home, ...parts));
+  }
+  for (const candidate of [...new Set(candidates)]) {
+    if (scanWechatAccounts(candidate).length) {
+      return { dbDir: candidate, source: candidate === cached ? 'cache' : 'auto' };
+    }
+  }
+  const firstExisting = candidates.find((candidate) => {
+    try { return fs.statSync(candidate).isDirectory(); } catch { return false; }
+  });
+  return { dbDir: firstExisting || candidates[0] || '', source: firstExisting ? 'auto' : '' };
+}
+
+function writeAccountsCache(config, payload) {
+  fs.mkdirSync(config.paths.dataDir, { recursive: true });
+  const file = path.join(config.paths.dataDir, 'accounts.json');
+  const temporary = `${file}.${crypto.randomUUID()}.tmp`;
+  let descriptor;
+  let owned = false;
+  try {
+    descriptor = fs.openSync(temporary, 'wx', 0o600);
+    owned = true;
+    fs.writeFileSync(descriptor, JSON.stringify(payload, null, 2), 'utf8');
+    fs.closeSync(descriptor);
+    descriptor = undefined;
+    fs.renameSync(temporary, file);
+    owned = false;
+  } finally {
+    if (descriptor !== undefined) {
+      try { fs.closeSync(descriptor); } catch { /* 保留原始写入错误 */ }
+    }
+    if (owned) {
+      try { fs.unlinkSync(temporary); } catch { /* 保留原始写入错误 */ }
+    }
+  }
+  return file;
+}
+
+function refreshLinuxWechatAccounts(runtime, options = {}) {
+  const payload = wechatAccountsPayload(runtime, options);
+  if (!payload.dbDir) {
+    return {
+      ok: false,
+      code: 'wechat_db_dir_not_found',
+      error: 'wechat_db_dir_not_found：没有找到 Linux 微信数据目录',
+    };
+  }
+  if (!payload.accounts.length) {
+    return {
+      ok: false,
+      code: 'wechat_accounts_not_found',
+      error: 'wechat_accounts_not_found：没有扫描到 Linux 微信账号，请确认微信已登录且目录可读',
+      dbDir: payload.dbDir,
+    };
+  }
+  const cache = readAccountsCache(runtime.config);
+  const nickMap = new Map(((cache && cache.accounts) || []).map((a) => [a.account, a.nick || '']));
+  const accounts = payload.accounts.map((account) => ({
+    account: account.account,
+    wxid: account.wxid,
+    lastActive: account.lastActive,
+    nick: nickMap.get(account.account) || '',
+  }));
+  const next = { dbDir: payload.dbDir, generatedAt: Date.now(), accounts };
+  try {
+    const file = writeAccountsCache(runtime.config, next);
+    return { ok: true, cache: next, file, mode: 'linux-readonly' };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'accounts_cache_write_failed',
+      error: `accounts_cache_write_failed：${err.code || err.name || 'write_error'}`,
+      dbDir: payload.dbDir,
+    };
+  }
+}
+
+function wechatAccountsPayload(runtime, options = {}) {
   const { config, gateways } = runtime;
   const cache = readAccountsCache(config);
-  const dbDir = String((config.wechat && config.wechat.dbDir) || (cache && cache.dbDir) || '').trim();
+  const resolveOptions = { ...options };
+  if (resolveOptions.allowAutoDiscovery === undefined) {
+    resolveOptions.allowAutoDiscovery = Boolean(
+      options.home || (gateways && typeof gateways.get === 'function')
+    );
+  }
+  const resolved = resolveWechatDbDir(config, cache, resolveOptions);
+  const dbDir = resolved.dbDir;
   const nickMap = new Map(((cache && cache.accounts) || []).map((a) => [a.account, a.nick || '']));
   const accounts = scanWechatAccounts(dbDir).map((a) => ({
     ...a,
@@ -131,11 +246,12 @@ function wechatAccountsPayload(runtime) {
   const wanted = String((config.wechat && config.wechat.account) || '').trim();
   const current = matchAccountDir(accounts, wanted) || (wanted ? '' : '');
   for (const a of accounts) a.active = a.account === current;
-  const gw = gateways.get('wechat');
+  const gw = gateways && typeof gateways.get === 'function' ? gateways.get('wechat') : null;
   const bridge = gw ? gw.status().bridge : null;
   return {
     ok: true,
     dbDir,
+    dbDirSource: resolved.source,
     wanted,
     current,
     accounts,
@@ -153,8 +269,12 @@ function wechatAccountsPayload(runtime) {
 }
 
 /** 让桥接脚本扫一遍账号（会开库读昵称，慢；只在用户点「刷新」时调） */
-function refreshWechatAccounts(runtime, timeoutMs = 30000) {
+function refreshWechatAccounts(runtime, timeoutMs = 30000, options = {}) {
   const { config, logger } = runtime;
+  const platform = options.platform || process.platform;
+  if (platform === 'linux') {
+    return Promise.resolve(refreshLinuxWechatAccounts(runtime, { ...options, platform }));
+  }
   const bundled = path.join(config.root, 'runtime', 'python', 'python.exe');
   const exe = fs.existsSync(bundled) ? bundled : 'python';
   const script = path.join(config.root, 'bridge', '__main__.py');
@@ -201,6 +321,7 @@ function refreshWechatAccounts(runtime, timeoutMs = 30000) {
 module.exports = {
   newestDbMtime,
   scanWechatAccounts,
+  resolveWechatDbDir,
   readAccountsCache,
   matchAccountDir,
   wechatAccountsPayload,

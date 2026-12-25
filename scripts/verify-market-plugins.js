@@ -14,7 +14,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { validateManifest } = require('../src/services/pluginProtocol');
+const { validateManifest, validateThemeManifest } = require('../src/services/pluginProtocol');
 
 const DEFAULT_INDEX = 'index-v5.json';
 
@@ -35,11 +35,14 @@ function verifyEntry(entry, { market, appVersion }) {
     id: manifest && typeof manifest.id === 'string' ? manifest.id : '',
     version: manifest && typeof manifest.version === 'string' ? manifest.version : '',
     level: manifest && Number.isInteger(manifest.level) ? manifest.level : null,
+    kind: manifest?.kind === 'theme' ? 'theme' : (manifest ? 'plugin' : null),
   };
   if (!manifest) return { ...identity, ok: false, reasons: ['目录条目缺少 manifest 对象'] };
 
   try {
-    validateManifest(Buffer.from(JSON.stringify(manifest)), { appVersion });
+    const raw = Buffer.from(JSON.stringify(manifest));
+    if (identity.kind === 'theme') validateThemeManifest(raw, { appVersion });
+    else validateManifest(raw, { appVersion });
   } catch (error) {
     reasons.push(describe(error));
   }
@@ -71,7 +74,7 @@ function verifyEntry(entry, { market, appVersion }) {
 }
 
 /**
- * 复验整个目录。条目按 manifest.level 统计，方便看出「新版本一上线会伤到哪一级插件」。
+ * 复验整个目录。条目按插件等级和主题类型统计，方便看出新版本会伤到哪一类扩展。
  * personas 走另一个目录，这里只处理 index-v5.json 的功能插件与主题。
  */
 function verifyMarket(root, { appVersion, index = DEFAULT_INDEX } = {}) {
@@ -82,7 +85,7 @@ function verifyMarket(root, { appVersion, index = DEFAULT_INDEX } = {}) {
   const results = entries.map((entry) => verifyEntry(entry, { market, appVersion }));
   const levels = {};
   for (const row of results) {
-    const key = row.level === null ? 'unknown' : String(row.level);
+    const key = row.kind === 'theme' ? 'theme' : row.level === null ? 'unknown' : String(row.level);
     levels[key] = (levels[key] || 0) + 1;
   }
   return {
@@ -99,7 +102,7 @@ function formatSummary(report) {
   const lines = [
     `宿主 ${report.kernelVersion} 复验 ${report.index}：${report.checked} 个条目，`
       + `${report.compatible} 个可用，${report.incompatible.length} 个会被拒。`,
-    `按等级：${Object.entries(report.levels).map(([level, count]) => `${level} 级 ${count} 个`).join('，')}`,
+    `按类型：${Object.entries(report.levels).map(([level, count]) => `${level === 'theme' ? '主题' : `${level} 级`} ${count} 个`).join('，')}`,
   ];
   for (const row of report.incompatible) {
     lines.push(`- ${row.id || '(无 id)'}@${row.version || '(无版本)'}：${row.reasons.join('；')}`);

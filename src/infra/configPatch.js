@@ -9,6 +9,7 @@ const { parseBoolean, parseNumber } = require('./configValues');
 const { getByPath } = require('./objpath');
 const time = require('./time');
 const { describeError } = require('./errors');
+const { replaceFileAtomicSync } = require('./atomicFile');
 
 /* ------------------------------------------------------------------ */
 /* 设置接口：直接读写 config.json（改完立刻生效，不用重启）            */
@@ -205,7 +206,7 @@ function clearSettingsShadow(runtime, paths) {
   }
   if (cleared.length) {
     try {
-      fs.writeFileSync(file, JSON.stringify(cur, null, 2), 'utf8');
+      replaceFileAtomicSync(file, JSON.stringify(cur, null, 2), 'utf8');
     } catch (err) {
       runtime.logger?.error?.('清理 settings.json 覆盖项失败：' + describeError(err));
       // 没真正清掉就返回空，调用方不会假装“已清掉旧覆盖项”。
@@ -354,7 +355,7 @@ function prepareConfigPatch(config, patch) {
 function writeConfigPatch(file, raw, pending) {
   for (const [p, next] of pending) setByPath(raw, p, next);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(raw, null, 2) + '\n', 'utf8');
+  replaceFileAtomicSync(file, JSON.stringify(raw, null, 2) + '\n', 'utf8');
 }
 
 /** 把接口提交的 { "persona.name": "新名字" } 写进 config.json 并立刻生效 */
@@ -397,7 +398,7 @@ function clearSecrets(runtime, paths) {
       changed = true;
     }
   }
-  if (changed) fs.writeFileSync(file, JSON.stringify(raw, null, 2) + '\n', 'utf8');
+  if (changed) replaceFileAtomicSync(file, JSON.stringify(raw, null, 2) + '\n', 'utf8');
 
   // settings.json 只有同路径的旧覆盖项才删；不去猜顶层 apiKey，免得误删聊天 Key。
   const settingsFile = runtime.config.paths.settingsFile;
@@ -423,7 +424,7 @@ function clearSecrets(runtime, paths) {
         }
       }
     }
-    if (settingsChanged) fs.writeFileSync(settingsFile, JSON.stringify(st, null, 2), 'utf8');
+    if (settingsChanged) replaceFileAtomicSync(settingsFile, JSON.stringify(st, null, 2), 'utf8');
   } catch { /* 没有 settings.json 或写不了：config 已经清掉，运行时会以后者为准 */ }
 
   reloadRuntimeConfig(runtime);

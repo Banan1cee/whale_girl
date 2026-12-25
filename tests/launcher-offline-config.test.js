@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { readSnapshot } = require('../src/services/launcherSnapshot');
+const { readSnapshot, saveLocalConfiguration } = require('../src/services/launcherSnapshot');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-offline-'));
@@ -15,7 +15,52 @@ function fixture(t) {
   return root;
 }
 
+test('启动器判断离线后内核抢先取得锁，不得重复写入配置', t => {
+  const root = fixture(t);
+  const dataDir = path.join(root, 'data');
+  const lock = require('../src/memory/dataLock').acquire({ dataDir, purpose: 'server' });
+  const request = { path: '/api/config', body: { patch: { 'group.requireAt': false } } };
+  const save = () => JSON.parse(execFileSync(process.execPath, [require.resolve('../src/services/launcherSnapshot'), '--save'], {
+    cwd: root, encoding: 'utf8', timeout: 15000, input: JSON.stringify(request),
+    env: { ...process.env, WHALE_DATA_HOME: dataDir, WHALE_CONFIG_HOME: root },
+  }));
+  try {
+    assert.equal(save().ok, false);
+    assert.equal(fs.existsSync(path.join(dataDir, 'config.json')), false);
+  } finally {
+    lock.releaseSync();
+  }
+  assert.equal(save().ok, true);
+  assert.equal(fs.existsSync(path.join(dataDir, '.data.lock')), false);
+});
+
 function write(root, file, value) { fs.writeFileSync(path.join(root, file), JSON.stringify(value)); }
+
+test('离线手动绑定只接受已识别的微信账号，错误输入保留原账号', async (t) => {
+  const root = fixture(t);
+  const dbDir = path.join(root, 'fake');
+  const account = 'wxid_aaaa1111_cedb';
+  const storage = path.join(dbDir, account, 'db_storage', 'message');
+  fs.mkdirSync(storage, { recursive: true });
+  fs.writeFileSync(path.join(storage, 'message_0.db'), 'fixture');
+  write(root, 'data/config.json', { wechat: { dbDir } });
+  const bind = value => saveLocalConfiguration(root, {
+    path: '/api/wechat/account', body: { account: value },
+  }, {});
+  assert.equal((await bind(account)).current, account);
+  const snapshot = () => JSON.parse(execFileSync(process.execPath,
+    [require.resolve('../src/services/launcherSnapshot'), '--accounts'], { cwd: root }));
+  const cached = snapshot();
+  assert.equal(cached.accounts[0].wxid, 'wxid_aaaa1111');
+  assert.equal(cached.accounts[0].active, true);
+  assert.equal(cached.live, null);
+  fs.mkdirSync(path.join(dbDir, 'wxid_aaaa1111_beef', 'db_storage'), { recursive: true });
+  assert.equal((await bind('wxid_aaaa1111')).ok, false);
+  assert.equal(snapshot().current, account);
+  assert.equal((await bind('unknown')).ok, false);
+  assert.equal(readSnapshot(root, {})['/api/config'].config.wechat.account, account);
+  assert.equal((await bind('')).wanted, '');
+});
 
 test('未启动内核也能读取保存的人设、模型、高级选项及提醒，且不会改写或迁移数据', (t) => {
   const root = fixture(t);

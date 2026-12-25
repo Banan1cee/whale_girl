@@ -59,15 +59,43 @@ namespace WhaleLauncher
                 if (_loading != null && !_loading.IsCompleted) return _loading;
                 if (!force && _loaded && (DateTime.UtcNow - _loadedAt).TotalSeconds < CacheSeconds)
                     return Task.FromResult(Snapshot(true, ""));
-                _loading = FetchAsync();
+                _loading = FetchAsync(force);
                 return _loading;
             }
         }
 
         public Task<ContactSnapshot> RefreshAsync() => LoadAsync(true);
 
-        private async Task<ContactSnapshot> FetchAsync()
+        private async Task<ContactSnapshot> FetchAsync(bool refresh)
         {
+            if (refresh)
+            {
+                var request = await Api.PostJson(_sup.Url, "/api/wechat/contacts/refresh", new { });
+                if (!request.Ok)
+                {
+                    lock (_gate) return Snapshot(false, Api.Message(request));
+                }
+                // Bridge heartbeat delivers the request (up to 20 seconds).
+                // Report timeout with the previous selection intact.
+                var deadline = DateTime.UtcNow.AddSeconds(35);
+                var completed = false;
+                while (DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(1000);
+                    var status = await Api.Get(_sup.Url, "/api/wechat/contacts?type=all&refreshStatus=1", 5);
+                    var refreshState = status.Prop("refreshRequestedAt");
+                    if (status.Ok && refreshState.ValueKind == JsonValueKind.Number
+                        && refreshState.TryGetInt64(out var pending) && pending == 0)
+                    {
+                        completed = true;
+                        break;
+                    }
+                }
+                if (!completed)
+                {
+                    lock (_gate) return Snapshot(false, "桥接尚未完成联系人重读，请检查桥接在线状态后重试。");
+                }
+            }
             var res = await Api.Get(_sup.Url, "/api/wechat/contacts?type=all&includeWechatId=1");
             if (!res.Ok)
             {

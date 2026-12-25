@@ -92,6 +92,8 @@ function computeTrigger(bot, { msg, atMe, clean, isGroup, state, nowMs, isMaster
   }
 
   const g = bot.config.group;
+  if (Array.isArray(g.freeChatGroups) && g.freeChatGroups.length
+      && !g.freeChatGroups.includes(msg.chatId)) return { wake: false, reason: 'outside_interjection_groups' };
   const cooldownMs = (Number(g.cooldownSec) || 0) * 1000;
   const tooSoon = Number(state.lastReplyAt) + cooldownMs > nowMs;
   // 每分钟回复上限（原来按小时，1000 基本等于不限；改成分钟制后才有防刷屏的意义）。

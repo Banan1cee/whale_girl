@@ -111,6 +111,14 @@ test('invalid batches fail closed before even the valid first entry can execute'
   });
 });
 
+test('tool diagnostics never infer execution failure from plugin text', async () => {
+  const lines = [];
+  const llm = model(batch(call('a')), answer());
+  await runAgentLoop({ llm, logger: { debug: line => lines.push(line) },
+    tools: [lookup(() => '{"error":"tool_failed"}')] });
+  assert.ok(lines.includes('[agent] stage=result tool=lookup status=returned'));
+});
+
 test('bounded UTF-8 results and generic tool failures are sent only as tool messages', async () => {
   const llm = model(batch(call('1'), call('2', 'lookup', '{"query":"b"}')), answer());
   const marker = 'private failure detail';

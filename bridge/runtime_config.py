@@ -38,6 +38,7 @@ def runtime_snapshot(config, environ=None):
     w = _section(config, 'wechat')
     chat = _section(config, 'chat')
     care = _section(config, 'care')
+    idle = _section(config, 'groupIdle')
     voice = _section(config, 'voice')
     persona = _section(config, 'persona')
     _section(config, 'server')
@@ -96,6 +97,8 @@ def runtime_snapshot(config, environ=None):
         'ACCOUNT_WANTED': str(w.get('account') or '').strip(),
         'LOW_BATTERY_PCT': _finite(w.get('lowBatteryPercent', 5), 5),
         'GOODNIGHT_TEXT': str(w.get('goodnightText', '晚安，电量快没了，我先睡啦，明天见～')),
+        'GROUP_IDLE_ENABLED': as_bool(idle.get('enabled', False), False),
+        'GROUP_IDLE_GROUPS': tuple(x for x in (idle.get('groups') or []) if isinstance(x, str) and x.endswith('@chatroom'))[:20],
         'CARE_ENABLED': as_bool(care.get('enabled', True), True),
         'CARE_ALLOW_GROUPS': as_bool(care.get('allowGroups', False), False),
         'CARE_ONLY_MASTER': as_bool(care.get('onlyMaster', True), True),

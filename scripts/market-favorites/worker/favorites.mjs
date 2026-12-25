@@ -1,6 +1,6 @@
 const idPattern = /^[a-z][a-z0-9-]{0,47}$/;
 const installationPattern = /^Bearer ([0-9a-f]{64})$/;
-const catalogRoot = 'https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/';
+const catalogRoot = 'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/';
 const catalogs = ['index.json', 'index-v2.json', 'index-v3.json', 'index-v4.json', 'index-personas.json'];
 let knownPlugins;
 let refreshAfter = 0;

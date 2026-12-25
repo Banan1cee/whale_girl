@@ -31,6 +31,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 for _path in (BRIDGE, COMPAT):
     sys.path.insert(0, _path)
 
+from instance_lock import InstanceLock, InstanceLockError  # noqa: E402
+
 os.environ.setdefault("WECHATAUTO_RHYTHM", "off")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 # 逐条打印 UIA 步骤耗时：卡死时能直接看出停在哪一步
@@ -99,20 +101,6 @@ def warn(msg):
     log.warning("! %s", msg)
 
 
-def bridge_running():
-    """桥接进程占着 47821 的单实例锁；能连上说明它还在跑。"""
-    import socket
-    s = socket.socket()
-    s.settimeout(0.5)
-    try:
-        s.connect(("127.0.0.1", 47821))
-        return True
-    except Exception:                            # noqa: BLE001
-        return False
-    finally:
-        s.close()
-
-
 def rect_of(hwnd, win32gui):
     """最小化窗口的 GetWindowRect 是 (-16000,-16000,…)，要问 GetWindowPlacement
     要「还原后」的位置，否则面积判断会把它当小窗丢掉。"""
@@ -130,16 +118,34 @@ def rect_of(hwnd, win32gui):
 
 
 def main():
+    """先独占桥接单实例锁，整段 UIA 自检结束前不释放。"""
+    lock = InstanceLock()
+    try:
+        acquired = lock.acquire()
+    except InstanceLockError as exc:
+        log.error("单实例锁获取失败，自检不会开始：%s", exc)
+        return 2
+    if not acquired:
+        log.error("")
+        log.error("先在启动器里点「停止」把桥接停掉再自检——")
+        log.error("否则两个程序会一起抢微信窗口，结果不准（桥接或另一个 UIA 自检正占用单实例锁）。")
+        return 2
+    if lock.abandoned:
+        log.warning("已接管上次异常退出遗留的单实例锁。")
+    try:
+        return _run_selftest()
+    finally:
+        try:
+            lock.release()
+        except Exception as exc:                 # noqa: BLE001
+            log.error("释放单实例锁失败：%s", exc)
+
+
+def _run_selftest():
     section("0. 环境")
     log.info("Python      : %s", sys.version.replace("\n", " "))
     log.info("解释器位数  : %d 位", ctypes.sizeof(ctypes.c_void_p) * 8)
     log.info("项目目录    : %s", ROOT)
-
-    if bridge_running():
-        log.error("")
-        log.error("先在启动器里点「停止」把桥接停掉再自检——")
-        log.error("否则两个程序会一起抢微信窗口，结果不准（单实例锁 47821 还占着）。")
-        return 2
 
     # ---------------------------------------------------------------- 1. 窗口
     section("1. 微信窗口扫描（含托盘/最小化）")
@@ -219,6 +225,9 @@ def main():
     # ---------------------------------------------------------------- 3. 补丁
     section("3. 打 uia_compat 补丁并认主窗")
     try:
+        from window_activation import install as install_safe_activation
+        install_safe_activation()
+        log.info("已安装安全窗口激活（不合并输入队列、不改全机前台锁）")
         import uia_compat
         uia_compat.apply()
     except Exception:                            # noqa: BLE001
@@ -231,6 +240,12 @@ def main():
         log.error("wechatauto 导入失败：%s", traceback.format_exc())
         return 5
     log.info("库里认的顶层类名 MAIN_CLASSES = %s", MAIN_CLASSES)
+    need_pat = ('poke', '_find_friend_avatar', '_poke_menu_item', '_uia_click_menu_item', '_click_at')
+    missing_pat = [name for name in need_pat if not callable(getattr(WeChatUIA, name, None))]
+    if missing_pat:
+        fail("wechatauto 缺少桥接复用的拍一拍接口：%s" % "、".join(missing_pat))
+    else:
+        log.info("拍一拍复用接口齐全：%s", " / ".join(need_pat))
 
     uia = None
     win = None

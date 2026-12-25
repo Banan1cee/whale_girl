@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const declaration = require('./release-resources.json');
+const { verifyPresetCatalog } = require('./sticker-presets');
 // Windows junctions need native resolution before checking containment.
 const realpath = process.platform === 'win32' ? fs.realpathSync.native : fs.realpathSync;
 const hash = (data) => crypto.createHash('sha256').update(data).digest('hex');
@@ -35,17 +36,16 @@ function resourcePlan(catalogRoot, role) {
     vendor.push({ relative, sha256: match[1] });
   }
   if (!vendor.length) throw new Error('vendor资源清单为空');
+  const presetCatalog = verifyPresetCatalog(path.join(catalogRoot, 'assets', 'stickers'));
+  const presets = presetCatalog.manifest;
   const presetBytes = fs.readFileSync(safePath(catalogRoot, declaration.presetsManifest));
-  const presets = JSON.parse(presetBytes.toString('utf8'));
-  if (presets.version !== 1 || !Array.isArray(presets.files) || presets.files.length !== 27 || new Set(presets.files.map((item) => item.file)).size !== 27) throw new Error('程序预设清单必须有27个唯一资源');
-  for (const label of ['傲娇', '开心', '炸毛']) if (presets.files.filter((item) => item.file.startsWith(label + '/')).length !== 9) throw new Error('程序预设分类数量无效');
   const files = vendor.filter((item) => role === 'source' || /\.(png|jpe?g|gif|ico|webp)$/i.test(item.relative)).map((item) => ({
     path: role === 'source' ? 'vendor/' + item.relative : selected.runtimePackage + '/' + item.relative.slice('wechatauto/'.length),
     source: 'vendor/' + item.relative, sha256: item.sha256, kind: 'vendor',
   }));
   for (const item of presets.files) {
     relativeFile(item.file);
-    if (!/^(傲娇|开心|炸毛)\/whale-[a-f0-9]{16}\.png$/.test(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw new Error('程序预设资源路径/校验值无效');
+    if (!/^whale-[a-f0-9]{16}\.(png|gif|jpe?g|webp)$/.test(item.file.split('/')[1] || '') || !/^[a-f0-9]{64}$/.test(item.sha256)) throw new Error('程序预设资源路径/校验值无效');
     files.push({ path: 'assets/stickers/' + item.file, source: 'assets/stickers/' + item.file, sha256: item.sha256, kind: 'preset' });
   }
   const metadata = [{ path: declaration.presetsManifest, sha256: hash(presetBytes) }];
@@ -58,7 +58,16 @@ function verifyTree(root, { role, catalogRoot, payload = false } = {}) {
   const plan = resourcePlan(catalogRoot || root, role), errors = [];
   const metadata = plan.metadata.filter((item) => !(payload && item.stageOnly));
   // installer输入是源码+已准备runtime；vendor不在Inno文件列表，.built也不安装。
-  for (const relative of plan.forbiddenRoots) if (!(role === 'installer' && !payload && relative === 'vendor') && fs.existsSync(path.join(root, relative))) errors.push('禁止发行内容：' + relative);
+  for (const relative of plan.forbiddenRoots) {
+    if (role === 'installer' && !payload && relative === 'vendor') continue;
+    const target = path.join(root, relative);
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!stat) continue;
+    // Inno 创建可写空目录，发行包仍不得携带用户数据。
+    if (role === 'installer' && payload && relative === 'data' &&
+        stat.isDirectory() && fs.readdirSync(target).length === 0) continue;
+    errors.push('禁止发行内容：' + relative);
+  }
   for (const item of [...plan.files, ...metadata]) {
     try {
       const bytes = fs.readFileSync(safePath(root, item.path));

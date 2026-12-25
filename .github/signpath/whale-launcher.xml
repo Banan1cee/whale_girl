@@ -5,7 +5,7 @@
        下面这几个属性是 SignPath Foundation 要求的 file metadata restrictions：
        签名时会核对 exe 里真实的版本资源，对不上就不给签。
        product-name / company-name / product-version 要和
-       launcher/WhaleLauncher.csproj 里的 <Product> / <Company> / <Version> 一致；
+       launcher_flutter/windows/runner/Runner.rc 里的版本资源一致；
        version 由 CI 通过签名请求的 parameters 传进来（见 installer.yml）。 -->
   <parameters>
     <parameter name="version" required="true" />

@@ -13,14 +13,16 @@ on:
       - '.github/workflows/pages.yml'
       - 'scripts/render-website-releases.js'
       - 'scripts/build-website.js'
+      - 'scripts/platform-*.js'
       - 'scripts/fetch-website-data.js'
       - 'scripts/wait-pages-artifact.js'
       - 'scripts/website-support.js'
+      - 'scripts/website-supporters.js'
   release:
     types: [published, edited, unpublished, deleted]
   schedule:
-    # 旧维护分支没有此工作流时，用定时部署补齐。
-    - cron: '23 2 * * *'
+    # 同步公开赞助名单，同时刷新官网的发行与插件数据。
+    - cron: '13,43 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -63,9 +65,9 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: '24.24.0'
 
-      - name: 获取完整发行历史与插件目录快照
+      - name: 获取发行、插件与公开赞助名单
         run: |
           node scripts/fetch-website-data.js "$RUNNER_TEMP/website-data.json"
         env:
@@ -77,6 +79,15 @@ jobs:
           node tests/website-experience.test.js
           node tests/website-polish.test.js
           node scripts/build-website.js "$RUNNER_TEMP/website-data.json" "$RUNNER_TEMP/site"
+
+      - name: 为现有官网域名生成同一份静态站点
+        if: github.repository == 'Banan1cee/whale_girl'
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/site.tar.gz" -C "$RUNNER_TEMP/site" .
+          cd "$RUNNER_TEMP/site"
+          mv "$RUNNER_TEMP/site.tar.gz" .
+          sha256sum site.tar.gz > site.sha256
 
       - uses: actions/configure-pages@v5
 

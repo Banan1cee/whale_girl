@@ -127,7 +127,10 @@ function encodeResult(result) {
 }
 
 /** tools 是调用方已授权的只读能力。未授权的功能不能注册进来。 */
-async function runAgentLoop({ llm, system, turns, tools = [], signal, requestContext } = {}) {
+async function runAgentLoop({ llm, system, turns, tools = [], signal, requestContext, maxCalls = MAX_CALLS, logger } = {}) {
+  // 预算是调用方的决定：内置只读工具多了以后 2 次不够用，但插件-only 的旧回合
+  // 仍然按 2 次走，默认值不变。
+  const budget = Number.isFinite(maxCalls) && maxCalls > 0 ? Math.floor(maxCalls) : MAX_CALLS;
   const controller = new AbortController();
   const abort = () => controller.abort(agentError('aborted', 'agent cancelled', FRIENDLY.network));
   const timeout = () => controller.abort(agentError('timeout', 'agent deadline exceeded', FRIENDLY.timeout));
@@ -170,7 +173,7 @@ async function runAgentLoop({ llm, system, turns, tools = [], signal, requestCon
     const continuation = [];
     const seen = new Set();
     while (true) {
-      const remaining = definitions.length ? MAX_CALLS - seen.size : 0;
+      const remaining = definitions.length ? budget - seen.size : 0;
       const { finishReason, message } = (await runStep(() => llm.completeAgent({
         system, turns, continuation: continuation.slice(), tools: definitions, toolChoice: remaining ? 'auto' : 'none',
         signal: controller.signal, requestContext: usageContext,
@@ -184,6 +187,7 @@ async function runAgentLoop({ llm, system, turns, tools = [], signal, requestCon
         throw agentError('agent_invalid_response', 'malformed agent assistant message');
       }
       const calls = message.tool_calls || [];
+      logger?.debug?.('[agent] stage=response calls=' + calls.length);
       if (finishReason === 'stop' && !calls.length) {
         const answer = typeof message.content === 'string' ? stripThinking(message.content) : '';
         if (!answer) throw agentError('empty', 'agent final answer was empty', FRIENDLY.empty);
@@ -202,14 +206,19 @@ async function runAgentLoop({ llm, system, turns, tools = [], signal, requestCon
       });
       for (const { args, tool, wire } of prepared) {
         seen.add(wire.id);
-        let content;
+        let content, status;
         try {
-          content = encodeResult(await runStep(() => tool.execute(args, { signal: controller.signal })));
+          const result = await runStep(() => tool.execute(args, { signal: controller.signal }));
+          content = encodeResult(result);
+          // returned 只表示执行函数已返回，插件文本可能包含业务错误。
+          status = 'returned';
         } catch {
           checkActive();
           content = TOOL_FAILED;
+          status = 'failed';
         }
         continuation.push({ role: 'tool', tool_call_id: wire.id, content });
+        logger?.debug?.(`[agent] stage=result tool=${wire.function.name} status=${status}`);
       }
     }
   } finally {
@@ -218,4 +227,4 @@ async function runAgentLoop({ llm, system, turns, tools = [], signal, requestCon
   }
 }
 
-module.exports = { runAgentLoop };
+module.exports = { runAgentLoop, MAX_CALLS };

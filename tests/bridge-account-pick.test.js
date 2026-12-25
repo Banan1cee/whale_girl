@@ -17,51 +17,6 @@ const path = require('node:path');
 
 const { startServer } = require('../server');
 
-const root = path.resolve(__dirname, '..');
-const readLauncher = (rel) => fs.readFileSync(path.join(root, 'launcher', rel), 'utf8').replace(/^\uFEFF/, '');
-
-const xaml = readLauncher('Views/BridgePage.xaml');
-const code = readLauncher('Views/BridgePage.xaml.cs');
-
-/* ---------------- 界面契约 ---------------- */
-
-test('账号卡是按钮，点了调 OnPickAccount', () => {
-  assert.match(xaml, /<Style x:Key="AccountPick" TargetType="Button">/, '缺账号卡按钮样式');
-  const tpl = xaml.slice(xaml.indexOf('<ItemsControl x:Name="Accounts">'), xaml.indexOf('</ItemsControl>', xaml.indexOf('<ItemsControl x:Name="Accounts">')));
-  assert.match(tpl, /<Button Style="\{StaticResource AccountPick\}"/, '账号卡应该是 Button，不是只读 Border');
-  assert.match(tpl, /Click="OnPickAccount"/, '账号卡没接点击事件');
-  assert.doesNotMatch(tpl, /<Border Style="\{StaticResource Card\}"/, '账号卡不该还留着只读 Border');
-});
-
-test('当前在用的那张卡高亮且点不动，其余卡提示可切换', () => {
-  assert.match(xaml, /<DataTrigger Binding="\{Binding IsActive\}" Value="True">/, '当前账号卡没有高亮触发器');
-  assert.match(xaml, /<DataTrigger Binding="\{Binding CanPick\}" Value="False">/, '不可点的卡没有光标/透明度处理');
-  assert.match(code, /CanPick = !active/, '当前在用的卡应该 CanPick=false');
-  assert.match(code, /if \(!card\.CanPick\)/, 'OnPickAccount 没拦住不可点的卡');
-  assert.match(code, /点此切换|点一下切到/, '卡片上要写清楚能点');
-});
-
-test('切账号走 /api/wechat/account 校验，失败提示后端原因', () => {
-  const start = code.indexOf('private async Task PickAccountAsync');
-  assert.ok(start > 0, '缺 PickAccountAsync');
-  const block = code.slice(start, start + 1600);
-  assert.match(block, /\/api\/wechat\/account/, '切账号必须走 /api/wechat/account');
-  assert.match(block, /!res\.Ok/, '没处理后端校验失败');
-  assert.match(block, /Api\.Message\(/, '失败时应把后端的 error 原文显示出来');
-  assert.match(block, /_lastAccounts = DateTime\.MinValue/, '切完要强制重拉账号列表');
-  assert.match(block, /TxtAccount\.Text = account/, '切完要让输入框和后端一致');
-  // 现场：启动阶段点账号卡，桥接的 config_watch 还没起（基线吞了这次写盘），
-  // 结果「几秒内自动重启」没发生，回复还是从大号发出去。切完必须直接重启。
-  assert.match(block, /_sup\.RestartBridge\(\)/, '切完要直接重启桥接，别只等它自己发现');
-  assert.doesNotMatch(block, /桥接会在几秒内自动重启/, '别再只承诺「几秒内」，要真的重启');
-  // 别再用 /api/config 直接改账号，绕过「本机有没有这个号」的校验
-  assert.match(xaml, /x:Name="TxtAccount"[^>]*LostFocus="OnSaveManualAccount"/, '手填账号仍绑定保存入口');
-  const saveBlock = code.slice(code.indexOf('private async void OnSaveManualAccount'), code.indexOf('private async void OnSaveSendSettings'));
-  assert.match(saveBlock, /\["wechat\.account"\] = TxtAccount\.Text\.Trim\(\)/, '手填输入框仍然要能保存账号（保留高级用法）');
-});
-
-/* ---------------- 后端行为 ---------------- */
-
 function makeFakeWechatDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-wx-'));
   for (const name of ['wxid_aaaa1111_cedb', 'wxid_bbbb2222_a51e']) {

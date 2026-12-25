@@ -1,0 +1,37 @@
+services:
+  whale-girl:
+    build:
+      context: ../../..
+      dockerfile: installer/linux/docker/Dockerfile.browser
+      args:
+        SELKIES_BASE_IMAGE: ${SELKIES_BASE_IMAGE:-ghcr.io/selkies-project/selkies/base@sha256:8a890be941b2f6413db3c8f6b7625d1bebd53298c6679dfc8f88e1b216c631ea}
+        WECHAT_DEB_URL: ${WECHAT_DEB_URL:-https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb}
+        WECHAT_DEB_SHA256: ${WECHAT_DEB_SHA256:-d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b}
+    image: ${WHALE_IMAGE:-whale-girl:browser-local}
+    platform: linux/amd64
+    restart: unless-stopped
+    stop_grace_period: 45s
+    shm_size: ${SHM_SIZE:-1gb}
+    ports:
+      - "127.0.0.1:${WHALE_CONSOLE_PORT:-8788}:8788"
+    volumes:
+      - whale-config:/config
+      - whale-data:/data
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      WHALE_LINUX_PROFILE: server-browser
+      WHALE_LINUX_BROWSER_DESKTOP: "1"
+      WHALE_STREAM_MANAGER: supervisor
+      WHALE_CONSOLE_HOST: "0.0.0.0"
+      WHALE_CONSOLE_PORT: "8788"
+      WHALE_KERNEL_PORT: "8787"
+      WHALE_STREAM_PORT: "3001"
+      SELKIES_BASIC_AUTH_PASSWORD: ${SELKIES_BASIC_AUTH_PASSWORD:-}
+      SELKIES_BASIC_AUTH_USER: ${SELKIES_BASIC_AUTH_USER:-whale}
+      SELKIES_ALLOWED_ORIGINS: ${SELKIES_ALLOWED_ORIGINS:-}
+      TZ: ${TZ:-Asia/Shanghai}
+
+volumes:
+  whale-config:
+  whale-data:

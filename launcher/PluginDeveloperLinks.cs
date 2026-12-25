@@ -7,7 +7,7 @@ namespace WhaleLauncher
 {
     internal static class PluginDeveloperLinks
     {
-        internal const string Repository = "https://github.com/Banan1cee/whale-girl-plugins";
+        internal const string Repository = "https://github.com/Muzi0336/WG-plugins";
         internal const string Readme = Repository + "#readme";
         internal const string Examples = Repository + "/tree/main/examples";
         internal const string Issues = Repository + "/issues";
@@ -18,7 +18,7 @@ namespace WhaleLauncher
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
                 || uri.Scheme != Uri.UriSchemeHttps
                 || uri.Host != "github.com"
-                || !uri.AbsolutePath.StartsWith("/Banan1cee/whale-girl-plugins", StringComparison.Ordinal))
+                || !uri.AbsolutePath.StartsWith("/Muzi0336/WG-plugins", StringComparison.Ordinal))
                 throw new InvalidDataException("插件开发链接无效");
             try
             {

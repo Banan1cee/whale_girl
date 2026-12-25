@@ -17,7 +17,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
-const { validateManifest } = require('../src/services/pluginProtocol');
+const { validateManifest, validateThemeManifest } = require('../src/services/pluginProtocol');
 const { UnifiedPluginRuntime } = require('../src/services/unifiedPluginRuntime');
 const registry = require('../src/services/pluginProtocolRegistry.json');
 
@@ -25,14 +25,13 @@ const policy = registry.manifest.compat;
 const APP = { appVersion: '4.3.0' };
 // 与 tests/plugin-market/Program.cs、test_validate.py 的用例名一一对应。
 const VALUE_CASES = ['api4', 'API3', '', ' api3', 'api3.0'];
-const LEVEL_CASES = [0, 1, 2, 4];
+const LEVEL_CASES = [1, 2, 4];
 const RUNTIME_CASES = ['node-full', 'wasm-sandbox'];
 
 function manifest(level, extra = {}) {
   const levelPolicy = registry.levels[String(level)];
   assert.ok(levelPolicy, `注册表没有 ${level} 级`);
-  const provides = level === 0 ? {}
-    : level === 3 ? { 'chat.reply@1': { mode: 'enhance', scope: 'all' } }
+  const provides = level === 3 ? { 'chat.reply@1': { mode: 'enhance', scope: 'all' } }
       : { 'tool.run@1': { mode: 'tool', scope: 'manual' } };
   return Buffer.from(JSON.stringify({
     format: 'whale-plugin/1', level, id: 'compat-parity', name: '一致测试', author: 'tester',
@@ -75,6 +74,11 @@ test('合法 compat 被接受，而且值/等级/运行时都按注册表判定'
     assert.throws(() => validateManifest(manifest(3, { compat: policy.values[0], runtime }), APP),
       /manifest_(format_unsupported|compat_invalid)/);
   }
+  assert.throws(() => validateThemeManifest(Buffer.from(JSON.stringify({
+    format: 'whale-plugin/1', kind: 'theme', id: 'theme-compat', name: '主题', author: 'tester',
+    version: '1.0.0', minAppVersion: '4.5.0', description: 'theme', entry: 'theme.json',
+    runtime: 'theme-runtime', compat: policy.values[0],
+  })), { appVersion: '4.5.0' }), /manifest_theme_field_invalid/);
   // 旧包不声明 compat 时判定不变：3 级 wasm-restricted 照常通过。
   assert.equal(validateManifest(manifest(3), APP).compat, undefined);
 });

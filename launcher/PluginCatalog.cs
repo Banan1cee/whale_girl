@@ -16,7 +16,7 @@ namespace WhaleLauncher
 {
     internal static class PluginCatalog
     {
-        internal const string V5CatalogUrl = "https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/index-v5.json";
+        internal const string V5CatalogUrl = "https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/index-v5.json";
         // 唯一裸 raw 链接：人设目录、README/图片都从同一根前缀派生，避免再写第二条裸链接。
         private static readonly string MarketRoot = V5CatalogUrl[..(V5CatalogUrl.LastIndexOf('/') + 1)];
         private static readonly string PersonaCatalogUrl = MarketRoot + "index-personas.json";
@@ -351,7 +351,7 @@ namespace WhaleLauncher
 
         internal static async Task<Dictionary<int, PluginFeedback>> FeedbackAsync()
         {
-            const string url = "https://api.github.com/repos/Banan1cee/whale-girl-plugins/issues?state=open&per_page=100";
+            const string url = "https://api.github.com/repos/Muzi0336/WG-plugins/issues?state=open&per_page=100";
             using var payload = JsonDocument.Parse(await DownloadAsync(url, 1024 * 1024, feedback: true));
             var feedback = new Dictionary<int, PluginFeedback>();
             foreach (var issue in payload.RootElement.EnumerateArray())

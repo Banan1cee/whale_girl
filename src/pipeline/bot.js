@@ -45,6 +45,7 @@ const { extractMentionNames } = require('../core/mentions');
 const { cannedReply, dismissReply } = require('./stages/canned');
 const reminderCore = require('../core/reminder');
 const stickers = require('../adapters/stickers');
+const stickerMeanings = require('../adapters/stickerMeanings');
 const voiceReply = require('../core/voiceReply');
 const envInfo = require('../services/envInfo');
 const { LIMITS } = require('../memory/constants');
@@ -104,7 +105,7 @@ function isContextLengthError(err) {
 // 这个是防「同时开了几十个群，每个都没超但加起来停不下来」。固定 30，不给配。
 const GLOBAL_REPLY_CAP_PER_MINUTE = 30;
 const memoryBudget = require('../memory/budget');
-const buildPromptDecision = require('./decisionPrompt').createPromptStage({ persona, features, envInfo, memoryBudget, momentsIntent, separateReplyRe: SEPARATE_REPLY_RE, describeError });
+const buildPromptDecision = require('./decisionPrompt').createPromptStage({ persona, features, envInfo, memoryBudget, momentsIntent, separateReplyRe: SEPARATE_REPLY_RE, describeError, chatAgentTools });
 const usage = require('./usage').createUsage({ memoryBudget, budgetPricing });
 const { createFinalizer, splitActionControlMarks, stripActionControlMarks } = require('./finalize');
 const ACTION_MARK_STRIPPERS = { stripSilenceMark, stripStickerMarks, stripPatMark };
@@ -556,6 +557,8 @@ class Bot {
       senderId: String(msg.senderId ?? 'anonymous').slice(0, 100),
       senderName: String(msg.senderName ?? '群友').slice(0, 60),
       text: String(msg.text ?? '').slice(0, 2000),
+      ...(msg.platform === 'wechat' && msg.chatType === 'group' && typeof msg.quoteReplyText === 'string'
+        ? { quoteReplyText: msg.quoteReplyText.slice(0, 2000) } : {}),
       // 拍一拍不是消息：桥接把「谁拍了我」解析成这个标记，正文可能为空；被拍也算「点到她」。
       pat,
       atMe: at || pat,
@@ -884,7 +887,10 @@ class Bot {
     const isAdminSpell = Boolean(spell && rawText.trim() === spell);
     if (isAdminSpell) msg.text = '（已隐藏：管理员魔咒）';
     const selfNames = addressing.herNames(this, msg);
-    const clean = persona.cleanIncomingForPersona(isAdminSpell ? msg.text : rawText, this.config, selfNames);
+    // 保留引用给上下文，点名、插话、语音请求只看本轮新写的内容。
+    const addressingText = isAdminSpell ? msg.text : (msg.quoteReplyText ?? rawText);
+    const current = persona.cleanIncomingForPersona(addressingText, this.config, selfNames);
+    const clean = msg.quoteReplyText == null ? current : { ...current, text: rawText, replyText: current.text };
     msg.cleanText = isAdminSpell ? msg.text : clean.text;
     let atMe = msg.atMe || clean.atMe;
     const isGroup = msg.chatType === 'group';
@@ -893,11 +899,11 @@ class Bot {
     const mentionedNames = isGroup
       ? addressing.filterSelfMentions([
         ...(Array.isArray(msg.mentionedNames) ? msg.mentionedNames : []),
-        ...extractMentionNames(isAdminSpell ? msg.text : rawText, persona.aliasList(this.config, selfNames)),
+        ...extractMentionNames(addressingText, persona.aliasList(this.config, selfNames)),
       ], selfNames).slice(0, 4)
       : addressing.filterSelfMentions(msg.mentionedNames, selfNames).slice(0, 4);
     msg.mentionedNames = mentionedNames;
-    const voiceRequested = msg.platform === 'wechat' && voiceReply.enabled(this.config, isGroup) && voiceReply.requested(clean.text);
+    const voiceRequested = msg.platform === 'wechat' && voiceReply.enabled(this.config, isGroup) && voiceReply.requested(current.text);
     if (voiceRequested && !mentionedNames.length) {
       atMe = true;
       msg.atMe = true;                 // 插件和 trace 也读 msg.atMe，不能只改局部变量
@@ -1128,10 +1134,11 @@ class Bot {
     // 显式 @/回复她、主人说话、正叫她的名字、明确骂她时不能被 60 秒前的
     // 旧 @ 记录一票否决，否则主人刚 @ 过同事下一句就被无视。
     const _earlyNames = addressing.herNames(this, msg);
+    const triggerClean = clean.replyText == null ? clean : { ...clean, text: clean.replyText };
     const _earlyForHer = addressing.isAddressed(atMe, msg)
       || isMaster
-      || addressing.namedHerIn(clean.text || '', _earlyNames)
-      || INSULT_RE.test(clean.text || '');
+      || addressing.namedHerIn(triggerClean.text || '', _earlyNames)
+      || INSULT_RE.test(triggerClean.text || '');
     if (isGroup && msg.directedElsewhere && !_earlyForHer) {
       return { action: 'ignore', key, msg, reason: 'addressed_to_other' };
     }
@@ -1141,7 +1148,7 @@ class Bot {
     // 必须排在静音/禁言闸门之前（被赶走也得有交代）；实现见 pipeline/stages/canned.js。
     const dismiss = dismissReply(this, {
       msg,
-      text: clean.text,
+      text: triggerClean.text,
       isGroup,
       isMaster,
       atMe,
@@ -1167,7 +1174,7 @@ class Bot {
     const staged = replyDecision.draftReplyState(state);
     turn.before = staged.before;
     turn.draft = state = staged.draft;
-    let triggerResult = this.computeTrigger({ msg, atMe, clean, isGroup, state, nowMs, isMaster, muted });
+    let triggerResult = this.computeTrigger({ key, msg, atMe, clean: triggerClean, isGroup, state, nowMs, isMaster, muted });
     // 门禁在触发判定之后问一次：skip 压制，wake 覆盖「本来不回复」的判定。
     const gate = await this.preReplyAction(msg, { signal: turn.signal, localWechat });
     if (gate === 'skip') return { action: 'ignore', reason: 'plugin_skip', key, msg, atMe };
@@ -1309,7 +1316,7 @@ class Bot {
     const modelInfo = this.modelContext();
     const trimScale = this.calibrationEngine().trimScale(modelInfo);
     const mem = this.loadMemoryContext({ key, msg, clean, displayName, isGroup, mentionedNames, nowMs, tokenScale: trimScale });
-    const decision = await buildPromptDecision(this, { msg, key, clean, atMe, isGroup, mentionedNames, voiceRequested, now, nowMs, session, profile, displayName, appended, triggerResult, linkText, isMaster, state, mem, relationsOn, modelInfo, trimScale });
+    const decision = await buildPromptDecision(this, { msg, key, clean, atMe, isGroup, mentionedNames, voiceRequested, now, nowMs, session, profile, displayName, appended, triggerResult, linkText, isMaster, state, mem, relationsOn, modelInfo, trimScale, useAgent });
     if (useAgent && decision.action === 'reply') agentDecisions.add(decision);
     return decision;
   }
@@ -1537,13 +1544,15 @@ class Bot {
         used = true;
         this.logger?.info?.('[agent] stage=call tool=' + name);
       };
-      const tools = chatAgentTools.catalog(this, onUse);
+      const tools = chatAgentTools.catalog(this, onUse, decision.msg);
       const metadata = {};
       const options = this.chatModelOptions(decision, metadata);
       const networkAllowed = () => this.config.agentTools?.enabled === true
         && this.config.agentTools?.webSearch === true && this.config.websearch?.enabled !== false;
       const llm = createChatAgentClient(this.llm, { ...options, networkAllowed }, onUse);
-      const answer = await runAgentLoop({ llm, system, turns, tools, signal });
+      this.logger?.debug?.(`[agent] stage=request transport=${llm === this.llm ? 'native' : 'text'} tools=${tools.length}`);
+      const answer = await runAgentLoop({ llm, system, turns, tools, signal,
+        maxCalls: chatAgentTools.budgetFor(tools), logger: this.logger });
       decision.generatedTitle = metadata.generatedTitle;
       decision.nativeLinkCalls = metadata.nativeLinkCalls;
       this.logger?.info?.('[agent] stage=final usedTools=' + used);
@@ -1972,11 +1981,20 @@ class Bot {
     }
     // 私聊的直接请求由程序处理，避免模型漏写标记或误报已送达。
     const msg = decision.msg;
+    const stickerCategories = Object.values(stickers.EMOTIONS)
+      .sort((a, b) => b.length - a.length)
+      .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('|');
     const stickerRequest = localWechat && msg?.platform === 'wechat' && msg.chatType === 'private'
       && stickers.isOn(this.config)
-      && /^(?:请|麻烦)?\s*(?:给我|帮我)?\s*(?:发(?:给我)?|来|甩|丢)\s*(?:一?[个张]|点)?\s*(?:(傲娇|炸毛|开心)(?:的)?\s*)?(?:表情包|表情|动图|贴纸|梗图)(?:吧|呗|嘛|呀|啊|吗)?[\s。！!？?~～]*$/.exec(String(msg.text || '').trim());
-    if (stickerRequest) {
-      const sticker = this.stickerFor({ msg, stickerCategory: stickerRequest[1] });
+      && new RegExp(`^(?:请|麻烦)?\\s*(?:给我|帮我)?\\s*(?:发(?:给我)?|来|甩|丢)\\s*(?:一?[个张]|点)?\\s*(?:(${stickerCategories})(?:的)?\\s*)?(?:表情包|表情|动图|贴纸|梗图)(?:吧|呗|嘛|呀|啊|吗)?[\\s。！!？?~～]*$`)
+        .exec(String(msg.text || '').trim());
+    const repeat = localWechat && msg?.platform === 'wechat' && stickers.isOn(this.config)
+      && stickerMeanings.settings(this.config).mode !== 'category' && stickerMeanings.repeatRequest(msg.text)
+      && this.store.events(decision.key, 12).some(e => e.type === 'sticker');
+    if (stickerRequest || repeat) {
+      const first = decision.stickerChoices?.[0];
+      const sticker = this.stickerFor({ msg, stickerCategory: first?.code || stickerRequest?.[1], stickerChoice: first });
       const reply = sticker ? '给你挑了一张' : '这次没能排上表情包，可能没图或上一张还在发送';
       const text = await this.applyBeforeSend(decision, reply, { signal });
       const bubbles = this.finalize(decision, text);
@@ -2099,7 +2117,13 @@ class Bot {
       ...(decision.pat ? { pat: true } : {}),
       ...(decision.pat && decision.patId ? { patId: decision.patId } : {}),
       ...(decision.separateText ? { separateText: true } : {}),
-      // 表情包分类由模型写在正文里的标记决定，这里带出去给网关排队
+      // 仅把本轮实际命中的一张交给网关，插件输出仍不能产生宿主动作。
+      ...(decision.stickerChoices?.length ? {
+        stickerChoice: decision.stickerCategory
+          ? decision.stickerChoices.find(item => item.code === decision.stickerCategory)
+          : decision.stickerChoices[0],
+        hasStickerChoices: true,
+      } : {}),
       ...(decision.stickerCategory ? { stickerCategory: decision.stickerCategory } : {}),
       // 这一轮是否命中“提醒带一张”；网关用它决定 ensureSend 要不要补图
       ...(decision.msg && decision.msg.stickerDemand ? { stickerDemand: true } : {}),

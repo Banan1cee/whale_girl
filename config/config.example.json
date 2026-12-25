@@ -19,6 +19,50 @@
     "host": "127.0.0.1",
     "port": 8787
   },
+  "linux": {
+    "_说明": "Linux runtime 使用同一份 config.json。profile 只能为 desktop、server-headless 或 server-browser；修改后运行 whale-linux doctor 并重启 runtime。",
+    "schemaVersion": 1,
+    "profile": "desktop",
+    "session": "host-x11",
+    "wechat": {
+      "mode": "attached",
+      "executable": "/usr/bin/wechat"
+    },
+    "web": {
+      "enabled": false
+    },
+    "browserDesktop": false,
+    "control": {
+      "transport": "unix",
+      "socket": "$XDG_RUNTIME_DIR/whale-girl/runtime.sock",
+      "tokenFile": "$XDG_RUNTIME_DIR/whale-girl/runtime.token"
+    },
+    "desktop": {
+      "closeAction": "keep-running",
+      "autoStart": false
+    },
+    "ports": {
+      "kernel": 8787,
+      "web": 8788,
+      "stream": 3001
+    },
+    "stream": {
+      "manager": "systemd"
+    },
+    "sessionOptions": {
+      "display": "",
+      "screen": "1440x900x24",
+      "windowManager": "openbox",
+      "audio": "auto"
+    },
+    "restart": {
+      "maxAttempts": 3,
+      "windowSeconds": 600,
+      "initialBackoffSeconds": 1,
+      "maxBackoffSeconds": 30,
+      "stableAfterSeconds": 60
+    }
+  },
   "deepseek": {
     "_说明": "老版本的模型配置，现在一般不用改这里——Key 建议在启动器「设置」里填（存 data/settings.json）。这里留空也行",
     "provider": "deepseek",
@@ -73,6 +117,7 @@
     "turnTimeoutMs": 120000
   },
   "group": {
+    "freeChatGroups": [],
     "_说明": "群聊行为：requireAt=只有 @ 她/叫她名字才回；freeChat=允许她偶尔主动接话（概率 freeChatChance）；cooldownSec 两次回复最少隔几秒；silentMinutes 冷场多久算这个话题结束；engagedMinutes 接话后保持参与多少分钟",
     "requireAt": true,
     "freeChat": false,
@@ -95,8 +140,19 @@
     "spell": "",
     "minutes": 30
   },
+  "groupIdle": {
+    "_说明": "群聊冷场开话题，独立于定时关心。仅选中群，空名单不发送；每次冷场只开口一次，等群友发言后重新计时。",
+    "enabled": false,
+    "groups": [],
+    "silenceMinutes": 60,
+    "cooldownMinutes": 120,
+    "maxPerDay": 2,
+    "windows": [
+      "09:00-23:00"
+    ]
+  },
   "care": {
-    "_说明": "主动找话题（她没事时自己来一句「在干啥」）。默认只找主人，不进群、不找别人： enabled=总开关；onlyMaster=只找主人；allowGroups=允许群聊；allowOthers=允许主动私聊别人。windows 是允许搭话的时间段，按 env.timezone 算，支持 09:00~12:00 / 09:00到12:00 / 跨零点 / 结束点 24:00，保存时统一写成 09:00-12:00。",
+    "_说明": "主动找话题（她没事时自己来一句「在干啥」）。默认只找主人，不进群、不找别人： enabled=定时关心开关（不影响 groupIdle）；onlyMaster=只找主人；allowGroups=允许群聊；allowOthers=允许主动私聊别人。windows 是允许搭话的时间段，按 env.timezone 算，支持 09:00~12:00 / 09:00到12:00 / 跨零点 / 结束点 24:00，保存时统一写成 09:00-12:00。",
     "enabled": true,
     "windows": [
       "09:00-12:00",
@@ -231,7 +287,9 @@
   "sticker": {
     "collectReceived": false,
     "_收集说明": "开启后将收到的表情原图去重保存到 data/收集的表情包，保留动图；独立于发送开关。",
-    "_说明": "表情包（实验性）：总闸在 features.stickers。文件夹 data/stickers/<傲娇|炸毛|开心|自定义>/（中英文名都认）。发哪一类优先由模型在回复里用 [[sticker:分类名]] 决定，程序不猜情绪、不按概率配图；分类没有图或名字不对就不发。demandChance 决定“这一轮要不要在尾部提醒她带一张”（0=不提醒，0.7≈五到六成轮次，1=每轮提醒）；ensureSend=true 时，命中提醒的轮次即使模型没写标记也由程序补一张（1.0 + 开启才约等于每轮都发，难过/求助除外）。控制台可以上传/删除/预览缩略图。",
+    "mode": "smart",
+    "fallback": false,
+    "_说明": "总开关为 features.stickers。category 沿用分类选图，smart 按图意匹配，strict 只用明确合适的图片。只有 smart 在没有候选时可通过 fallback 开启分类回退。demandChance 控制提醒频率，ensureSend 允许命中提醒但没写标记时补图，不能绕过严格筛选或替换失效的编号。聊天模型只收到候选的简短文字资料，原图仅在确认识别时发给看图服务。",
     "dir": "data/stickers",
     "testChat": "文件传输助手",
     "demandChance": 0.7,

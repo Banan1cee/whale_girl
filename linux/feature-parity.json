@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "releaseRule": "linux-stable-requires-all-required-features",
+  "codeRule": "linux-code-and-certification-are-tracked-separately",
+  "statusDefinitions": {
+    "implemented": "Linux 端到端可用。",
+    "backend-only": "已有配置、Node/UI 或桥接基础代码，但 Linux 原生端到端执行链未完成。",
+    "not-implemented": "Linux 执行实现不存在。",
+    "certification-required": "代码路径存在，但仍需真实微信客户端认证和端到端验收。"
+  },
+  "features": [
+    { "id": "status", "required": true, "linux": "implemented", "code": "implemented" },
+    { "id": "start-stop", "required": true, "linux": "implemented", "code": "implemented" },
+    { "id": "model-settings", "required": true, "linux": "implemented", "code": "implemented" },
+    { "id": "persona", "required": true, "linux": "implemented", "code": "implemented" },
+    { "id": "plugins", "required": true, "linux": "backend-only", "code": "certification-required" },
+    { "id": "stickers", "required": true, "linux": "backend-only", "code": "certification-required" },
+    { "id": "moments", "required": true, "linux": "backend-only", "code": "backend-only" },
+    { "id": "voice", "required": true, "linux": "backend-only", "code": "certification-required" },
+    { "id": "reminders", "required": true, "linux": "backend-only", "code": "certification-required" },
+    { "id": "diagnostics", "required": true, "linux": "implemented", "code": "implemented" },
+    { "id": "settings", "required": true, "linux": "implemented", "code": "implemented" },
+    { "id": "text-send", "required": true, "linux": "certification-required", "code": "certification-required" },
+    { "id": "mention-send", "required": true, "linux": "certification-required", "code": "certification-required" },
+    { "id": "message-receive", "required": true, "linux": "certification-required", "code": "certification-required" },
+    { "id": "image-send", "required": true, "linux": "certification-required", "code": "certification-required" },
+    { "id": "sticker-send", "required": true, "linux": "certification-required", "code": "certification-required" },
+    { "id": "voice-send", "required": true, "linux": "certification-required", "code": "certification-required" },
+    { "id": "contacts-sync", "required": true, "linux": "certification-required", "code": "certification-required" },
+    { "id": "account-switch", "required": true, "linux": "backend-only", "code": "certification-required" }
+  ]
+}

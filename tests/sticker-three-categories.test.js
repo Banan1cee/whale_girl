@@ -12,14 +12,17 @@ const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'bas
 function fixture(t, on = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-3cat-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 80 }));
-  const cfg = { root, features: { stickers: on }, sticker: { dir: 'data/stickers', chances: { cute: 1, angry: 1, other: 1 } } };
+  const cfg = { root, features: { stickers: on }, sticker: { mode: 'category', dir: 'data/stickers', chances: { cute: 1, angry: 1, other: 1 } } };
   const dir = path.join(root, 'data/stickers');
   function put(rel, bytes = GIF) { const file = path.join(dir, rel); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); return file; }
   return { root, cfg, dir, put };
 }
 
-test('分类白名单仅三类，旧key可读但原型属性不被接受', () => {
-  assert.deepEqual(stickers.EMOTIONS, { cute: '傲娇', angry: '炸毛', happy: '开心' });
+test('内置分类白名单固定，旧key可读但原型属性不被接受', () => {
+  for (const [key, label] of Object.entries(stickers.EMOTIONS)) {
+    assert.equal(stickers.normalizeEmotion(key), key);
+    assert.equal(stickers.normalizeEmotion(label), '');
+  }
   for (const key of ['constructor', '__proto__', 'toString', 'valueOf', '', 'other/../../', undefined, {}, 1]) {
     assert.equal(stickers.hasEmotion(key), false, String(key));
   }
@@ -251,7 +254,7 @@ test('HTTP三类旧图迁移、预览字节与删除对象一致；不改主人/
     await new Promise((r) => setTimeout(r, 25));
   }
   const status = await (await get('/api/stickers/status')).json();
-  assert.deepEqual(status.emotions.map((e) => e.key), ['cute','angry','happy']);
+  assert.deepEqual(status.emotions.map((e) => e.key), Object.keys(stickers.EMOTIONS));
   const other = status.emotions.find((e) => e.key === 'happy');
   assert.equal(other.count, 2);
   assert.equal(new Set(other.items.map((i) => i.id)).size, 2);

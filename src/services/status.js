@@ -2,6 +2,7 @@
 
 const { maskKey } = require('../infra/config');
 const { LIMITS } = require('../memory/constants');
+const { wechatBridgeStatus } = require('./platformStatus');
 
 /** 状态接口用的精简记忆统计 */
 function storeSummary(runtime) {
@@ -65,8 +66,13 @@ function statusPayload(runtime) {
   const apiKey = llm.apiKey;
   return {
     ok: true,
+    platform: runtime.platform || process.platform,
+    pid: process.pid,
+    port: runtime.listenPort ?? null,
     name: config.persona.name,
     version: runtime.version,
+    coreVersion: runtime.coreVersion || runtime.version,
+    packageVersion: runtime.packageVersion || runtime.version,
     node: process.version,
     uptimeSec: Math.round((Date.now() - runtime.startedAt) / 1000),
     mock: llm.isMock,
@@ -88,6 +94,7 @@ function statusPayload(runtime) {
       maxRepliesPerMinute: config.group.maxRepliesPerMinute,
     },
     gateways: [...gateways.values()].map((g) => g.status()),
+    wechatBridge: wechatBridgeStatus(runtime),
     webhookPaths: [...gateways.keys()].map((p) => `/webhook/${p}`),
     // 统一调度的只读快照：下次什么时候跑、上轮有没有失败（不含业务正文）。
     scheduler: runtime.scheduler && typeof runtime.scheduler.list === 'function' ? runtime.scheduler.list() : [],

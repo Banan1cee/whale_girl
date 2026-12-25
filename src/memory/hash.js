@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
  * 规格：chatHash = sha1(chatId).slice(0, 16)，personHash = sha1(uid).slice(0, 16)。
  */
 function sha1Hex(value) {
+  // 旧数据依赖这个摘要定位文件和去重；它只作为本地标识，不提供加密或认证。
   return crypto.createHash('sha1').update(String(value), 'utf8').digest('hex');
 }
 

@@ -56,9 +56,31 @@ test('local keeps every C# project while CI uses the ordered required tasks', ()
   assert.ok(legacyWasm);
   assert.ok(legacyWasm.commands.some((command) =>
     command.includes('tests/legacy-wasm-mapper/Checks.csproj')), 'legacy mapper project must be executed');
+  const taskById = (id) => plan.tasks.find((task) => task.id === id);
+  assert.deepEqual(taskById('flutter-analyze'), {
+    id: 'flutter-analyze',
+    cwd: 'launcher_flutter',
+    commands: [['{flutter}', 'pub', 'get'], ['{flutter}', 'analyze', '--no-pub']],
+  });
+  assert.deepEqual(taskById('flutter-test'), {
+    id: 'flutter-test',
+    cwd: 'launcher_flutter',
+    commands: [['{flutter}', 'test', '--no-pub']],
+  });
+  assert.deepEqual(taskById('launcher-build'), {
+    id: 'launcher-build',
+    cwd: 'launcher_flutter',
+    commands: [[
+      '{flutter}', 'build', 'bundle', '--no-pub', '--target-platform', 'windows-x64'
+    ]],
+  });
   assert.ok(plan.tasks.some((t) => t.id === 'actionlint'));
   assert.ok(plan.tasks.findIndex((t) => t.id === 'python-dependencies') < plan.tasks.findIndex((t) => t.id === 'node-tests'));
   assert.ok(plan.tasks.findIndex((t) => t.id === 'privacy') < plan.tasks.findIndex((t) => t.id === 'launcher-build'));
+  assert.ok(plan.tasks.findIndex((t) => t.id === 'flutter-analyze') <
+    plan.tasks.findIndex((t) => t.id === 'flutter-test'));
+  assert.ok(plan.tasks.findIndex((t) => t.id === 'flutter-test') <
+    plan.tasks.findIndex((t) => t.id === 'launcher-build'));
   assert.match(workflow, /name: 测试 \/ 分层 \/ 编译/);
   assert.match(workflow, /needs: \[checks\]/);
   assert.match(workflow, /if: always\(\)/);
@@ -68,6 +90,47 @@ test('local keeps every C# project while CI uses the ordered required tasks', ()
     const step = workflow.slice(workflow.lastIndexOf('      - name:', offset), offset);
     assert.match(step, /if: always\(\)/, `${task.id} must run after a preceding failure`);
   }
+});
+
+test('shared runner validates cwd, resolves Flutter from the option or environment, and spawns there', () => {
+  const { loadPlan, runTasks, validatePlan } = require(runner);
+  const fullPlan = loadPlan(ROOT);
+  assert.deepEqual(validatePlan(fullPlan, ROOT), []);
+  const invalid = JSON.parse(JSON.stringify(fullPlan));
+  invalid.tasks.find((task) => task.id === 'flutter-test').cwd = '../outside';
+  assert.ok(validatePlan(invalid, ROOT).includes('invalid cwd for flutter-test'));
+
+  const plan = { schemaVersion: 1, tasks: [{
+    id: 'flutter-test',
+    cwd: 'launcher_flutter',
+    commands: [['{flutter}', 'test', '--no-pub']],
+  }] };
+
+  const calls = [];
+  const spawn = (file, args, options) => {
+    calls.push({ file, args, options });
+    return { status: 0 };
+  };
+  const expectedCwd = path.join(ROOT, 'launcher_flutter');
+  const fromOption = runTasks(plan, { root: ROOT, flutter: 'C:\\sdk\\flutter\\bin\\flutter.bat',
+    env: { FLUTTER_BIN: 'C:\\ignored\\flutter.bat' }, spawn });
+  assert.equal(fromOption.exitCode, 0);
+  assert.deepEqual(Array.from(calls[0].args), [
+    '/d', '/s', '/c',
+    '""C:\\sdk\\flutter\\bin\\flutter.bat" "test" "--no-pub""'
+  ]);
+  assert.equal(calls[0].file, process.env.ComSpec || 'cmd.exe');
+  assert.equal(calls[0].options.cwd, expectedCwd);
+  assert.equal(calls[0].options.windowsVerbatimArguments, true);
+  assert.equal(calls[0].options.env.FLUTTER_BIN, 'C:\\sdk\\flutter\\bin\\flutter.bat');
+
+  calls.length = 0;
+  const fromEnvironment = runTasks(plan, { root: ROOT,
+    env: { FLUTTER_BIN: 'C:\\env\\flutter\\bin\\flutter.bat' }, spawn });
+  assert.equal(fromEnvironment.exitCode, 0);
+  assert.equal(calls[0].file, process.env.ComSpec || 'cmd.exe');
+  assert.match(calls[0].args[3], /C:\\env\\flutter\\bin\\flutter\.bat/);
+  assert.equal(calls[0].options.cwd, expectedCwd);
 });
 
 test('missing commands, unsupported hosts and unrequested task IDs fail visibly', () => {
@@ -101,6 +164,7 @@ const jsonEntry = 'tests/refactor-t17-configuration.test.js';
 function nestedFixture({ entry = jsonEntry, projectPresent = true, entryPresent = true, declared = true,
   commands } = {}) {
   const plan = require(runner).loadPlan(ROOT);
+  plan.tasks = plan.tasks.filter(task => task.id !== 'launcher-json-checks');
   const nodeTask = plan.tasks.find((task) => task.id === 'node-tests');
   nodeTask.projectEntries = declared ? [{ project: jsonProject, entry }] : [];
   if (commands) nodeTask.commands = commands;
@@ -136,12 +200,19 @@ function nestedFixture({ entry = jsonEntry, projectPresent = true, entryPresent 
   return { plan, api: module.exports, errors: module.exports.validatePlan(plan, ROOT) };
 }
 
-test('known JsonChecks is explicitly delegated to its existing required Node entry', () => {
-  const plan = require(runner).loadPlan(ROOT);
-  assert.deepEqual(plan.tasks.find((task) => task.id === 'node-tests').projectEntries,
-    [{ project: jsonProject, entry: jsonEntry }]);
-  assert.equal(plan.tasks.some((task) => task.commands.some((command) => command.includes(jsonProject))), false,
-    'do not add a second dotnet invocation to satisfy inventory');
+test('historical C# projects require an explicit invocation', () => {
+  const { loadPlan, runTasks } = require(runner);
+  const plan = loadPlan(ROOT);
+  const options = { root: ROOT, platform: 'win32', spawn: () => ({ status: 0 }) };
+  const defaultRun = runTasks(plan, options);
+  assert.deepEqual(defaultRun.tasks.map(task => task.id),
+    plan.tasks.filter(task => !task.manual).map(task => task.id));
+  assert.ok(defaultRun.tasks.some(task => task.id === 'python-test-audit'));
+  assert.ok(defaultRun.tasks.every(task => task.commands.every(cmd => cmd.command[0] !== 'dotnet')));
+  const explicit = runTasks(plan, { ...options, ids: ['launcher-json-checks'] });
+  assert.equal(explicit.exitCode, 0);
+  assert.equal(explicit.tasks[0].commands[0].command[0], 'dotnet');
+  assert.ok(explicit.tasks[0].commands[0].command.includes(jsonProject));
 });
 
 test('an existing selected Node entry declares its nested C# project without source-call heuristics', () => {

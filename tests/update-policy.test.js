@@ -118,14 +118,3 @@ test('brake 同时撤销新旧强制，显式旧命令可恢复兼容协议', t 
     else assert.equal(Object.hasOwn(value, 'force_versions'), false);
   }
 });
-
-test('启动和更新横幅必须执行同一策略，后台轮询保持不打断', () => {
-  const source = fs.readFileSync(path.join(root, 'launcher/MainWindow.xaml.cs'), 'utf8');
-  const loaded = source.slice(source.indexOf('Loaded +='), source.indexOf('Closing +='));
-  assert.match(loaded, /await SilentUpdateCheckAsync\(allowBlocking: true\)/);
-  const toast = source.slice(source.indexOf('private void OnToastUpdateClick'), source.indexOf('private void OnToastDismissClick'));
-  assert.match(toast, /ApplyManifestPolicy\(_lastManifest, interactive: true\)/);
-  assert.doesNotMatch(toast, /askFirst: true/);
-  const periodic = source.slice(source.indexOf('private async Task MaybePeriodicUpdateCheckAsync'), source.indexOf('private void ApplyManifestPolicy'));
-  assert.match(periodic, /await SilentUpdateCheckAsync\(\)/);
-});

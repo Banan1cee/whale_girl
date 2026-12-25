@@ -322,6 +322,22 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(res['reason'], 'asleep')
             restore.assert_not_called()
 
+    def test_ensure_pulses_gate_when_byte_is_already_one(self):
+        win = dict(hwnd=123, pid=456, version='4.2.0.9', dll=r'C:\Weixin.dll', base=0x140000000)
+        writes = []
+        with patch.object(boot, 'pick_window', return_value=win), \
+                patch.object(boot, 'tree_state', side_effect=['shell', 'ok']), \
+                patch.object(boot, 'restore_wechat', return_value=False), \
+                patch.object(boot, '_open_process', return_value=(999, 0)), \
+                patch.object(boot, 'candidate_rvas', return_value=[0xB4F7C08]), \
+                patch.object(boot, '_read_byte', return_value=1), \
+                patch.object(boot, '_write_byte', side_effect=lambda _h, _a, value: writes.append(value) or True), \
+                patch.object(boot, '_remember'), \
+                patch.object(boot, '_close'):
+            res = boot.ensure(settle=0.1)
+        self.assertEqual(res['reason'], 'activated')
+        self.assertEqual(writes, [0, 1])
+
     def test_stray_login_window_filter_keeps_wide_or_tall_main_windows(self):
         windows = [
             dict(hwnd=100, pid=1, title='微信'),

@@ -3,33 +3,33 @@
 本文件是进入这个仓库时的默认约定。任务书 / 用户当次指令与这里冲突时，以任务书 / 当次指令为准；
 它们没写到的部分，按下面来，不要每次再问。
 
-## 1. UI 改动的默认落点：**EXE，不是 WebUI**
+## 1. UI 改动的默认落点：Flutter 启动器
 
-本项目说「UI / 界面 / 设置项 / 加个开关 / 加个按钮 / 改个文案」，**默认指启动器 EXE**。
+本项目说「UI / 界面 / 设置项 / 加个开关 / 加个按钮 / 改个文案」，**默认指 `launcher_flutter/` 中的 Flutter 启动器**，Windows 入口仍叫 `WhaleLauncher.exe`。
 
-- 默认改 `launcher/`（WPF：`launcher/Views/*.xaml` + `*.xaml.cs`），成品是仓库根目录的 `WhaleLauncher.exe`。
-- 内核**不再提供网页界面**（4.0.2 删除了 `web/` 与 `src/http/static.js`；浏览器打开 `127.0.0.1:8787` 只会拿到 404 JSON）。
-  启动器与桥接只走 HTTP API（`/api/*`），这些接口一个都不能删。
-- 不要顺手往仓库里加 `web/` 或静态文件服务；确实要恢复网页界面，等任务书明确写。
-- 安全闸（CSRF / Origin / 远程 token）与 `web/` 是两回事：网页没了，这些闸更要留着。
+- 页面在 `launcher_flutter/lib/ui/`，状态与操作编排在 `lib/app/`，进程和平台能力在 `lib/platform/`。
+- `launcher/` 的 WPF 源码只保留作历史视觉与行为参考，停止功能维护；不要把新功能默认写到 WPF。
+- 内核不提供网页界面，`GET /` 返回 404 JSON；启动器与桥接使用的 `/api/*` 及 CSRF / Origin / 远程 token 安全校验必须保留。
+- 手机远程控制台在 `tools/remote-console/`，使用独立回环端口。调整手机设置时核对桌面入口与共用配置接口，不要在内核恢复静态网页服务。
 
-### 改完 launcher 必须重新发布 EXE
+### 启动器验证与构建
 
-只改源码不重发 EXE，用户是看不到的。发布命令：
+在 `launcher_flutter/` 运行 `flutter analyze`、`flutter test`；Windows 发布构建从仓库根目录运行：
 
 ```powershell
-dotnet publish launcher/WhaleLauncher.csproj -c Release -o launcher/publish `
-  -p:PublishSingleFile=true -p:SelfContained=false
-Copy-Item launcher/publish/WhaleLauncher.exe .\WhaleLauncher.exe -Force
+$launcherVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launcherVersion
 ```
 
-- 本机没有 .NET SDK 时：只提交源码，并在回复里明确写「EXE 待发布」，**不要**假装 EXE 已更新。
-- CI 的 `tests.yml` 会 `dotnet build` 校验 launcher 编译；`installer.yml` 在 `test/**` 分支构建安装包（不含正式发布）。
-- 详细打包 / 签名流程见 `CONTRIBUTING.md` 第四节和 `docs/打包与签名.md`。
+- Flutter SDK 放入 PATH，或给脚本传 `-Flutter <flutter.bat 的路径>`；Windows 编译还需要 Visual Studio C++ 桌面构建工具、Windows SDK 和可在 PATH 找到的 `nuget.exe`。
+- 产物位于 `launcher_flutter/build/windows/x64/runner/Release/`。运行时需要完整目录中的 DLL 和 `launcher_runtime/`，不能只复制 EXE；用户数据保留在 `data/`。
+- 未实际构建时明确写「启动器待构建」，未做客户端安装自测时明确说明范围，不把源码检查写成客户端验证通过。
+- 安装包由 `.github/workflows/installer.yml` 构建，内置 Node、Python 和 Flutter 运行库；不再安装 .NET 桌面运行时。默认回归验证现行 Node、Python 和 Flutter 实现。WPF 的 C# 回归可通过 `node scripts/test-tasks.js --task <id>` 手动执行。
+- 详细步骤见 `CONTRIBUTING.md` 第五节、`launcher_flutter/README.md` 和 `docs/打包与签名.md`。
 
 ## 2. 代码与测试
 
-- CommonJS、**零 npm 运行时依赖**、Node ≥ 18；不要引入需要 `npm install` 的运行时依赖。
+- CommonJS、**零 npm 运行时依赖**、Node ≥ 22；不要引入需要 `npm install` 的运行时依赖。
 - 每个行为改动配一条能复现它的测试；修 bug 要「修复前失败、修复后通过」。
 - 测试逐文件跑：`node tests/xxx.test.js`。
   （沙箱里 `node --test "tests/*.test.js"` 可能因 spawn EPERM 失败，这不代表测试坏了。）
@@ -48,7 +48,7 @@ Copy-Item launcher/publish/WhaleLauncher.exe .\WhaleLauncher.exe -Force
 - 每轮修改开始及交付前，先核对 GitHub 最新 main 和待合并 PR，避免覆盖其他协作者更新；本地未提交修改先保留并比较，不直接覆盖。
 - 不直接 push `main`：改分支 → PR → CI 绿了再合并。
 - 提交信息按 `CONTRIBUTING.md` 第三节（新增 / 改进 / 修复 / 其他 四段），不再另设规范副本。
-- 用户可见行为变了，`docs/CHANGELOG.md` 补一段，版本规则见第 5 节。
+- 用户可见行为变了，在 `docs/CHANGELOG.md` 补一段，版本规则见第 5 节。
 
 ## 5. 版本与 CHANGELOG
 
@@ -63,6 +63,10 @@ Copy-Item launcher/publish/WhaleLauncher.exe .\WhaleLauncher.exe -Force
 - **新改动进下一个补丁版本**：已发布版本是 `4.0.8`，新的修复 / 改进就写进 `4.0.9`；
   已发布 `4.0.9` 就写进 `4.0.10`。同时把 `package.json` 的 `version` 改成同一个版本，
   保证 `release-check` 的「package.json 版本 = CHANGELOG 最新条目」通过。
+- **Windows/内核主线只维护一份更新记录**：`docs/CHANGELOG.md` 按版本倒序收录全部 Windows 主线版本，
+  包括 Flutter 的 `4.4` 和表情包的 `4.5`；不要把 Windows 主线拆成多个版本文件。
+  Linux 使用 `docs/linux/CHANGELOG.md`，Docker 使用 `docs/docker/CHANGELOG.md`，
+  两者各自维护独立版本，不随根目录 `package.json` 递增，也不混入 4.x 主线更新记录。
 - **版本号规范**：
   - 第二位（次版本）只在**增加新功能**时升：`4.0` → `4.1`；没有新功能不许升次版本。
   - 修复与改进只升第三位（补丁）：`4.0.8` → `4.0.9`。
@@ -90,7 +94,7 @@ Copy-Item launcher/publish/WhaleLauncher.exe .\WhaleLauncher.exe -Force
 
 - 必须保留：`README.md`、`LICENSE`、`CONTRIBUTING.md`、`.gitignore`、`.gitattributes`、`.github/`、`WhaleLauncher.exe`。
 - 兼容性例外，不要移动：`AGENTS.md`（agent 规则入口）、`package.json`（Node/npm 与启动器读版本）、`server.js`（内核入口，老快捷方式也靠它识别安装目录）、`release-manifest.json`（已发布启动器固定从根目录拉更新清单）。
-- 其余文档放 `docs/`（`CHANGELOG.md`、`BUGS.md`、`NOTICE.md`、`PRIVACY.md`、`README.zh-CN.md`），配置模板放 `config/config.example.json`，Python 依赖放 `bridge/requirements.txt`。
+- 其余文档放 `docs/`（`CHANGELOG.md`、`BUGS.md`、`NOTICE.md`、`PRIVACY.md`、`README.en.md` 以及 `linux/`、`docker/` 等独立版本目录），配置模板放 `config/config.example.json`，Python 依赖放 `bridge/requirements.txt`。
 - 新增文件先想清楚归属目录，不要再往根目录丢新的 `.md` / `.json` / `.txt` / `.js`。
 
 ## 7. Release 更新报告与用户摘要
@@ -107,29 +111,7 @@ Copy-Item launcher/publish/WhaleLauncher.exe .\WhaleLauncher.exe -Force
   官网域名已更新
   ```
 
-## 8. 第三方 / 环境目录只读
+## 8. WeChatauto 源码保护
 
-以下目录是**上游源码、生成产物或运行环境**，默认只读，禁止为了修 bug 直接改里面的文件：
-
-- `vendor/`（`vendor/wechatauto` 等固定上游源码）
-- `runtime/`（随包 Node / Python / ffmpeg / .NET 运行时）
-- `node_modules/`、`wheelhouse/`、`data/` 里的第三方缓存
-- 任何 `dist-info/`、`site-packages/`、`.venv/`、`venv/`、`__pycache__/` 里的内容
-
-需要兼容/修复时：
-
-1. 优先写外部兼容层，例如 `bridge/moment_compat.py`、`bridge/wechatauto_*`、`scripts/prepare-*.py`，在加载或构建时注入；
-2. 不修改 `vendor/wechatauto` 的源码；升级上游只做“替换目录 + 重算 `vendor/MANIFEST.sha256` + 更新版本断言/测试”，不手改文件；
-3. `runtime/` 不手改；需要补丁时改 `scripts/build-runtime.ps1` 或 `scripts/prepare-*.py`，重新生成运行时；
-4. 如果确实必须修改第三方源码，先在任务书/PR 说明原因，并把改动移出 vendor；否则 `tests/vendor-wechatauto.test.js`、构建期的 MANIFEST 校验或 CI 会失败。
-
-## 9. 删除与破坏性命令
-
-2026-11-25 夜里出过一次事故：清理临时目录时用 `cmd /c rd /s /q "<变量路径>"`，路径被错误展开成工作区根，非 Git 跟踪的内容（含未提交改动）全部丢失。此后按下面的规则来：
-
-- 优先用**单个、字面量、绝对路径**的 `Remove-Item -LiteralPath`，不要用通配符；删除前先 `Resolve-Path` 打印目标，再确认它不等于仓库根、不在仓库根的父级。
-- **禁止**把变量拼进 `cmd /c rd /s /q`、`del /s`、`rm -rf` 这类命令；也不要为了绕过权限失败而升级为更激进的删除方式。
-- 删除 Git 跟踪文件前先 `git status` / `git ls-files` 确认；未提交改动不在 Git 里，删了就是永久丢失。
-- 清理临时目录属于低优先级；拿不准就保留，并在交付说明里列出来让维护者处理。
-- 批量清理交给单独任务，写明「删什么、不删什么」，执行者只做清点与报告，由主代理决定是否落刀。
-
+禁止直接修改 `vendor/wechatauto/` 中的上游源码。兼容修复放在 `bridge/` 或构建脚本中。
+允许按上游原样整包升级，并同步更新 `vendor/MANIFEST.sha256` 和版本断言 / 测试。

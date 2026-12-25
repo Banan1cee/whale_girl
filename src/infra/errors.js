@@ -61,6 +61,9 @@ function clipWithEllipsis(value, max) {
  * @returns {string}
  */
 function errorMessage(err, fallback = '操作失败', { maxLength = 200 } = {}) {
+  if (err && (err.code === 'EPERM' || err.code === 'EACCES')) {
+    return 'Windows 拒绝写入启动器数据。请检查鲸鲸目录的 data 文件夹是否允许当前用户修改，并在 Windows 安全中心“受控文件夹访问”中允许鲸鲸启动器及内核运行时；关闭占用配置文件的程序后重试。';
+  }
   const raw = (err && err.message) || (typeof err === 'string' ? err : '') || '';
   const line = redactSecrets(String(raw)).split(/[\r\n]/)[0].trim();
   return line ? line.slice(0, maxLength) : fallback;

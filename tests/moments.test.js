@@ -619,27 +619,6 @@ test('朋友圈配图在目录后建或图片放入子目录后可见，超大�
 });
 
 
-test('朋友圈内置图与表情包清单一致，三类自动补齐并保留已有图', async t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-moments-presets-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const repo = path.resolve(__dirname, '..');
-  const publisher = new MomentsPublisher({ config: {
-    root: repo, paths: { dataDir: root }, features: { stickers: false },
-    moments: { publishFeatureEnabled: true },
-  } });
-  const existing = path.join(publisher.images, '开心', 'custom.png');
-  fs.mkdirSync(path.dirname(existing), { recursive: true });
-  fs.writeFileSync(existing, 'keep-my-image');
-  assert.equal(await publisher.prepareImages(), 27);
-  const manifest = JSON.parse(fs.readFileSync(path.join(repo, 'assets/stickers/manifest.json'), 'utf8'));
-  for (const item of manifest.files)
-    assert.deepEqual(fs.readFileSync(path.join(publisher.images, item.file)),
-      fs.readFileSync(path.join(repo, 'assets/stickers', item.file)));
-  assert.equal(await publisher.prepareImages(), 0);
-  assert.equal(fs.readFileSync(existing, 'utf8'), 'keep-my-image');
-  assert.equal(publisher.config.features.stickers, false);
-});
-
 test('素材不足时清除上次文案和配图状态，本次没有进入发表队列', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-moments-empty-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

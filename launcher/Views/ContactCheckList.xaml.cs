@@ -38,6 +38,7 @@ namespace WhaleLauncher.Views
         private readonly RuntimeSupervisor _sup;
         private readonly string _configPath;
         private readonly bool _allowAllMute;
+        private readonly bool _groupsOnly;
         private readonly ConfigSaver _saver;
 
         private readonly List<ContactItem> _all = new List<ContactItem>();
@@ -52,12 +53,13 @@ namespace WhaleLauncher.Views
         /// <summary>把一行结果文字抛给宿主页面（宿主自己决定显示在哪）。</summary>
         public event Action<string> Status;
 
-        public ContactCheckList(RuntimeSupervisor sup, string configPath, bool allowAllMute)
+        public ContactCheckList(RuntimeSupervisor sup, string configPath, bool allowAllMute, bool groupsOnly = false)
         {
             InitializeComponent();
             _sup = sup;
             _configPath = configPath;
             _allowAllMute = allowAllMute;
+            _groupsOnly = groupsOnly;
             _saver = new ConfigSaver(sup);
 
             AllMuteCheck.Visibility = allowAllMute ? Visibility.Visible : Visibility.Collapsed;
@@ -76,7 +78,7 @@ namespace WhaleLauncher.Views
                 {
                     if (x.ValueKind != JsonValueKind.String) continue;
                     var id = (x.GetString() ?? "").Trim();
-                    if (id.Length == 0) continue;
+                    if (id.Length == 0 || (_groupsOnly && !id.EndsWith("@chatroom", StringComparison.Ordinal))) continue;
                     if (id == "*")
                     {
                         // 只有黑名单认「全部静音」；白名单里的 * 是老配置残留，不往 care.whitelist 写回去。
@@ -116,6 +118,7 @@ namespace WhaleLauncher.Views
                 _all.Clear();
                 foreach (var info in snap.Items)
                 {
+                    if (_groupsOnly && !info.IsGroup) continue;
                     _all.Add(new ContactItem
                     {
                         Wxid = info.Wxid,
@@ -134,7 +137,7 @@ namespace WhaleLauncher.Views
                     {
                         Wxid = id,
                         Name = id == "filehelper" ? "文件传输助手" : "",
-                        IsGroup = false,
+                        IsGroup = id.EndsWith("@chatroom", StringComparison.Ordinal),
                         IsSelected = true
                     });
                 }
@@ -171,6 +174,12 @@ namespace WhaleLauncher.Views
         private async void OnItemToggled(object sender, RoutedEventArgs e)
         {
             if (!_ready || !(sender is CheckBox cb) || !(cb.DataContext is ContactItem item)) return;
+            if (cb.IsChecked == true && _groupsOnly && !_chosen.Contains(item.Wxid) && _chosen.Count >= 20)
+            {
+                cb.IsChecked = false;
+                SetError("最多选择 20 个群。");
+                return;
+            }
             item.IsSelected = cb.IsChecked == true;
             if (item.IsSelected)
             {

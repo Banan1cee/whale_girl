@@ -38,7 +38,7 @@ test('示例公告文件本身符合规格', () => {
 test('追加公告：默认值、序号递增、写盘前校验', () => {
   withDir((dir) => {
     const file = path.join(dir, 'announcements.json');
-    assert.equal(main(['域名已更新', '官网正式域名为 bot.zyyc.cc', '--file', file], quiet), 0);
+    assert.equal(main(['域名已更新', '官网正式域名为 wgirl.zyyc.cc', '--file', file], quiet), 0);
     const feed = readFeed(file);
     assert.equal(feed.manifest_version, 1);
     assert.equal(feed.announcements.length, 1);
@@ -49,10 +49,12 @@ test('追加公告：默认值、序号递增、写盘前校验', () => {
     assert.equal(item.priority, 10);
     assert.deepEqual(validateFeed(feed), []);
 
-    assert.equal(main(['第二条', '正文', '--file', file, '--id', 'second', '--level', 'warn'], quiet), 0);
+    assert.equal(main(['第二条', '正文', '--file', file, '--id', 'second', '--level', 'warn',
+      '--action', 'open_url', '--url', 'https://wgirl.zyyc.cc/guide/'], quiet), 0);
     const next = readFeed(file);
     assert.equal(next.manifest_version, 2);
     assert.equal(next.announcements[1].id, 'second');
+    assert.equal(next.announcements[1].url, 'https://wgirl.zyyc.cc/guide/');
   });
 });
 

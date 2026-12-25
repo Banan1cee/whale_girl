@@ -21,10 +21,6 @@ const root = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 const iss = read('installer/whale.iss');
-const page = read('launcher/Views/VoiceSendPage.cs');
-const remote = read('launcher/PhoneFeatures.cs');
-const packageSource = read('launcher/VbCablePackage.cs');
-const guide = read('launcher/Views/VoiceSendGuide.cs');
 const wf = read('.github/workflows/installer.yml');
 const fetch = read('scripts/fetch-vb-cable.ps1');
 
@@ -90,7 +86,8 @@ test('whale.iss：[InstallDelete] 清掉 4.0.1 才有的文件', () => {
 
 test('whale.iss：[InstallDelete] 不碰用户数据与运行期库', () => {
   const del = section('InstallDelete').toLowerCase();
-  for (const bad of ['data', 'config.json', 'backup', 'wechatauto_db', 'wechatauto_logs']) {
+  assert.doesNotMatch(del, /name:\s*"\{app\}\\data"/, '[InstallDelete] 整目录删了 data，升级会删用户数据');
+  for (const bad of ['config.json', 'backup', 'wechatauto_db', 'wechatauto_logs']) {
     assert.ok(!del.includes(bad), `[InstallDelete] 里出现了 ${bad}，升级会删用户数据`);
   }
   // 整目录删 src / bridge / runtime 会让安装器删不掉正在使用的文件，直接失败
@@ -105,25 +102,7 @@ test('whale.iss：覆盖安装三件套（占用检测 / 沿用原目录 / 不�
   assert.match(iss, /^UsePreviousAppDir=yes$/m, '缺 UsePreviousAppDir=yes，改过目录的老用户会多装一份');
   // 这三样是「认作同一个程序」的依据，动了就变成并行安装两份
   assert.match(iss, /^AppId=\{\{7C1E2A54-9B3D-4E88-9A21-5D6F0C4B1A77\}$/m, 'AppId 被改了');
-  assert.match(iss, /^PrivilegesRequired=lowest$/m, 'PrivilegesRequired 被改了（会变成要 UAC 的另一种安装）');
-});
-
-test('启动器：先找新位置，再兜底旧安装位置', () => {
-  assert.match(page, /VbCablePackage\.OpenInstaller\(root\)/);
-  assert.match(remote, /VbCablePackage\.OpenInstaller\(_root\)/);
-  const current = packageSource.indexOf(`Path.Combine(root, "${FOLDER}", installer)`);
-  const legacy = packageSource.indexOf('Path.Combine(root, "runtime", "vb-cable", installer)');
-  assert.ok(current >= 0 && legacy > current, '先使用新安装位置，再回退到旧安装位置');
-  assert.ok(packageSource.includes('安装目录\\\\' + FOLDER + '\\\\' + EXE), '找不到驱动时显示准确位置');
-  const missingDriver = packageSource.split(/\r?\n/).find(line => line.includes('找不到驱动安装程序'));
-  const downloadUrl = missingDriver?.match(/https?:\/\/[^\s"。]+/)?.[0];
-  assert.ok(downloadUrl, '找不到驱动时提供下载地址');
-  assert.equal(new URL(downloadUrl).href, 'https://vb-audio.com/Cable/', '下载地址指向 VB-Audio 官网');
-});
-
-test('教程：两处提到声卡安装包时都说明在新文件夹', () => {
-  assert.ok(guide.includes('包内已附 VB-CABLE 安装程序，装完就在安装目录的 ' + FOLDER), '未展开的入口说明没提新位置');
-  assert.ok(guide.includes(`包内那份在安装目录的 ${FOLDER} 文件夹里`), '第 1 步的兜底说明没提新位置');
+  assert.match(iss, /^PrivilegesRequired=admin$/m, 'ProgramData 安装需要管理员权限');
 });
 
 test('安装烟测：期望清单含新位置，且断言 runtime 里没有第二份', () => {
@@ -161,7 +140,7 @@ test('下载脚本：官方地址与 SHA256 原样未动', () => {
 
 /**
  * 覆盖安装时 WhaleLauncher.exe 被占用：CloseApplications=yes 走 Restart Manager，
- * 但旧版启动器默认提权、安装器是 PrivilegesRequired=lowest，RM 停不掉
+ * 但旧版启动器默认提权、旧安装器是 PrivilegesRequired=lowest，RM 停不掉
  * 完整性级别更高的进程，用户就停在「DeleteFile failed; code 5 拒绝访问」上。
  * 所以安装器必须自己 taskkill（必要时提权），光靠 [Setup] 那三个开关不够。
  */
@@ -191,7 +170,7 @@ test('whale.iss：卸载前也先关掉鲸鲸，且静默卸载不弹框', () =>
 });
 
 test('启动器从桌面或安装向导打开时使用原用户权限，兼容旧版提权进程升级', () => {
-  const manifest = read('launcher/app.manifest');
+  const manifest = read('launcher_flutter/windows/runner/runner.exe.manifest');
   assert.match(
     manifest,
     /requestedExecutionLevel level="asInvoker"/,
@@ -200,5 +179,5 @@ test('启动器从桌面或安装向导打开时使用原用户权限，兼容�
   const postInstall = iss.split(/\r?\n/).find(line => line.startsWith('Filename: "{app}\\{#AppExe}"; Description:'));
   assert.match(postInstall, /runasoriginaluser/);
   assert.doesNotMatch(postInstall, /Verb:/);
-  assert.match(iss, /^PrivilegesRequired=lowest$/m, '安装器不再是非提权安装，意味着 UAC 取舍变了');
+  assert.match(iss, /^Name: "\{app\}\\data"; Permissions: users-modify$/m);
 });

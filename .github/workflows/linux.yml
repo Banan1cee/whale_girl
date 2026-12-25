@@ -1,0 +1,259 @@
+name: Linux runtime
+
+on:
+  pull_request:
+    paths:
+      - 'server.js'
+      - 'src/infra/localIpc.js'
+      - 'tests/localIpc.test.js'
+      - 'launcher_flutter/lib/platform/linux_runtime_client.dart'
+      - 'launcher_flutter/lib/platform/launcher_platform.dart'
+      - 'launcher_flutter/lib/platform/desktop_endpoint.dart'
+      - 'launcher_flutter/lib/app/launcher_controller.dart'
+      - 'launcher_flutter/lib/data/api/**'
+      - 'launcher_flutter/test/**/*ipc*'
+      - 'launcher_flutter/test/*kernel_integration_test.dart'
+      - 'launcher_flutter/test/unix_socket_client_test.dart'
+      - 'bridge_linux/**'
+      - 'linux/**'
+      - 'installer/linux/**'
+      - 'compose.yaml'
+      - 'docker-start.*'
+      - '.dockerignore'
+      - 'tools/remote-console/**'
+      - 'tests/*linux*'
+      - 'tests/test_bridge_linux*.py'
+      - '.github/workflows/linux.yml'
+  push:
+    branches: [main]
+    tags: ['linux-v*', 'docker-v*']
+    paths:
+      - 'server.js'
+      - 'src/infra/localIpc.js'
+      - 'tests/localIpc.test.js'
+      - 'launcher_flutter/lib/platform/linux_runtime_client.dart'
+      - 'launcher_flutter/lib/platform/launcher_platform.dart'
+      - 'launcher_flutter/lib/platform/desktop_endpoint.dart'
+      - 'launcher_flutter/lib/app/launcher_controller.dart'
+      - 'launcher_flutter/lib/data/api/**'
+      - 'launcher_flutter/test/**/*ipc*'
+      - 'launcher_flutter/test/*kernel_integration_test.dart'
+      - 'launcher_flutter/test/unix_socket_client_test.dart'
+      - 'bridge_linux/**'
+      - 'linux/**'
+      - 'installer/linux/**'
+      - 'compose.yaml'
+      - 'docker-start.*'
+      - '.dockerignore'
+      - '.github/workflows/linux.yml'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 手动构建候选包
+        type: choice
+        default: tests
+        options: [tests, linux, docker, all]
+
+permissions:
+  contents: read
+
+jobs:
+  static-and-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Install Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-cryptography python3-gi gir1.2-atspi-2.0 \
+            at-spi2-core dbus-x11 xvfb openbox x11-utils
+      - name: Python bridge tests
+        run: /usr/bin/python3 -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v
+      - name: Node Linux runtime tests
+        run: |
+          node tests/linux-runtime-supervisor.test.js
+          node tests/linux-runtime-control.test.js
+          node tests/localIpc.test.js
+          node tests/linux-profile-contract.test.js
+          node tests/linux-web-console.test.js
+          node tests/linux-certification.test.js
+          node tests/linux-deployment.test.js
+          node tests/platform-bundles.test.js
+          node tests/linux-plugin-manager.test.js
+      - name: Bridge policy
+        run: /usr/bin/python3 -B -c "from pathlib import Path; from bridge_linux.policy import assert_safe; assert_safe(Path('bridge_linux'))"
+      - name: Xvfb/DBus capability smoke
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          cat > /tmp/whale-xvfb-smoke.py <<'PY'
+          import json
+          from bridge_linux.contracts import validate_linux_config
+          from bridge_linux.session import probe_environment
+          config = validate_linux_config({'profile': 'server-headless', 'wechat': {'executable': '/usr/bin/true'}})
+          report = probe_environment(config)
+          print(json.dumps(report.as_dict(), ensure_ascii=False))
+          raise SystemExit(0 if report.ok else 1)
+          PY
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 -B /tmp/whale-xvfb-smoke.py
+      - name: Docker Compose contract
+        run: |
+          sh -n docker-start.sh
+          REQUIRE_DOCKER_COMPOSE=1 node tests/linux-docker-install.test.js
+          docker compose -f installer/linux/docker/docker-compose.headless.yml config >/dev/null
+          docker compose -f installer/linux/docker/docker-compose.browser.yml config >/dev/null
+
+  flutter-linux:
+    env:
+      WHALE_TEST_DESKTOP_KERNEL: '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install Flutter Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - name: Analyze and test
+        working-directory: launcher_flutter
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+  macos-ipc:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    # PR 使用 Intel 池，避开 ARM64 排队超时。主线仍验证 Apple Silicon。
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Check Unix socket permissions and lifecycle
+        run: node tests/localIpc.test.js
+      - name: Exercise the launcher against the real kernel
+        working-directory: launcher_flutter
+        env:
+          WHALE_TEST_DESKTOP_KERNEL: '1'
+        run: |
+          flutter pub get
+          flutter test --no-pub test/unix_socket_client_test.dart test/launcher_api_ipc_test.dart test/desktop_kernel_integration_test.dart
+
+  certification:
+    if: startsWith(github.ref, 'refs/tags/linux-v') || (github.ref_type == 'branch' && (inputs.platform == 'linux' || inputs.platform == 'all'))
+    needs: [static-and-unit, flutter-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Require certified evidence
+        env:
+          WHALE_WECHAT_BINARY: /opt/wechat/wechat
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then node scripts/platform-version.js linux --tag "$GITHUB_REF_NAME"; fi
+          args=$(docker compose config --format json | jq -r '.services["whale-girl"].build.args')
+          deb="$RUNNER_TEMP/wechat.deb"
+          curl -fsSL --retry 3 "$(jq -er .WECHAT_DEB_URL <<< "$args")" -o "$deb"
+          echo "$(jq -er .WECHAT_DEB_SHA256 <<< "$args")  $deb" | sha256sum -c -
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/wechat"
+          WHALE_WECHAT_BINARY="$RUNNER_TEMP/wechat$WHALE_WECHAT_BINARY" node linux/scripts/check-bridge-certification.js --package "$deb"
+
+  package-server:
+    if: startsWith(github.ref, 'refs/tags/linux-v') || (github.ref_type == 'branch' && (inputs.platform == 'linux' || inputs.platform == 'all'))
+    needs: certification
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build Linux archives
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then node scripts/platform-version.js linux --tag "$GITHUB_REF_NAME"; fi
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+          version=$(node -p "require('./scripts/platform-version').resolvePlatform('linux').version")
+          (cd launcher_flutter && flutter build linux --release --build-name="$version")
+          bash installer/linux/build-server-package.sh
+          bash installer/linux/build-desktop-package.sh
+      - name: Verify Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp 'repos/Banan1cee/whale_girl/releases?per_page=100' > history.json || echo '[]' > history.json
+          node scripts/package-report.js linux artifacts/linux history.json
+          cd artifacts/linux
+          sha256sum -c SHA256SUMS.txt
+          for file in *.tar.gz; do tar tzf "$file" >/dev/null; done
+      - name: Attest Linux archives
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: artifacts/linux/whale-linux-*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whale-linux
+          compression-level: 0
+          path: |
+            artifacts/linux/SHA256SUMS.txt
+            artifacts/linux/packages.json
+            artifacts/linux/whale-linux-*.tar.gz
+            artifacts/linux/whale-linux-*.sha256
+
+  docker-bundle:
+    if: startsWith(github.ref, 'refs/tags/docker-v') || (github.ref_type == 'branch' && (inputs.platform == 'docker' || inputs.platform == 'all'))
+    needs: static-and-unit
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Verify both images and create online bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_IMAGES: ${{ github.event_name == 'push' && github.repository == 'Banan1cee/whale_girl' && startsWith(github.ref, 'refs/tags/docker-v') }}
+        run: bash installer/linux/docker/build-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whale-docker
+          compression-level: 0
+          path: |
+            artifacts/docker/whale-docker-*.tar.gz
+            artifacts/docker/SHA256SUMS.txt
+            artifacts/docker/docker-images.json
+            artifacts/docker/packages.json

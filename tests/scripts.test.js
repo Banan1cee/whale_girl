@@ -47,7 +47,9 @@ test('stop-all.ps1 会写暂停标记，并覆盖服务/桥接/守护', () => {
   assert.match(ps1, /bridge\\__main__\.py/);
   assert.match(ps1, /server\.js/);
   assert.match(ps1, /python/, '要按 python.exe 找桥接进程');
-  assert.match(ps1, /8787/, '要有按端口兜底');
+  assert.match(ps1, /server-port\.txt/, 'HTTP 服务必须读取本目录的实际监听端口');
+  assert.doesNotMatch(ps1, /\$port\s*=\s*8787\b/, '没有端口记录时不能猜测本地内核地址');
+  assert.match(ps1, /if \(-not \$port\) \{ throw [^}]*启动器/, '本地 IPC 应提示从启动器停止');
 });
 
 /* ---------------- 维护脚本（部署 / 出包） ---------------- */
@@ -80,12 +82,6 @@ test('出包脚本会跑测试与发布自检，并从 zip 里复核内容', () 
   assert.match(text, /src\/http\/routes\/vision\.js/, '要从 zip 里复核看图接口真的在包里（3.0.3 事故）');
 });
 
-test('维护文档与 bug 台账在', () => {
-  assert.ok(fs.existsSync(path.join(root, 'docs', '维护手册.md')), '缺少 docs/维护手册.md');
-  assert.ok(fs.existsSync(path.join(root, 'docs', 'BUGS.md')), '缺少 docs/BUGS.md');
-  const bugs = fs.readFileSync(path.join(root, 'docs', 'BUGS.md'), 'utf8');
-  assert.match(bugs, /回归测试/, '每个 bug 要有回归测试列');
-});
 test('桥接会定时发心跳，启动器才看得到「桥接在线 / UIA 不可用」', () => {
   const bridge = require('./helpers/bridge-source');
   assert.match(bridge, /def bridge_heartbeat/);
@@ -119,12 +115,6 @@ test('恢复出厂会备份、清空 data/config、并用示例重建', () => {
   assert.doesNotMatch(text, /'src'|'web'|'runtime'/, '不能删程序本体');
 });
 
-test('维护手册写了「重置全部 = 恢复出厂」和备份位置', () => {
-  const doc = fs.readFileSync(path.join(root, 'docs', '维护手册.md'), 'utf8');
-  assert.match(doc, /重置全部/);
-  assert.match(doc, /恢复出厂/);
-  assert.match(doc, /backup/);
-});
 test('版本号工具存在，且 release-check 会拦「重复/跳号/空条目」', () => {
   assert.ok(fs.existsSync(path.join(root, 'scripts', 'bump-version.js')), '缺少 scripts/bump-version.js');
   const bump = fs.readFileSync(path.join(root, 'scripts', 'bump-version.js'), 'utf8');
@@ -224,12 +214,6 @@ test('发行包自带 ffmpeg（微信 4.x 图片是 wxHEVC，没它看不了图�
     return;
   }
   assert.ok(fs.statSync(probe).size > 10 * 1024 * 1024, 'ffmpeg.exe 应该是完整二进制');
-});
-
-test('README 不再引导用户去点脚本文件（入口只有 WhaleLauncher.exe）', () => {
-  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-  assert.equal(readme.includes('.' + 'bat'), false, 'README 里不该再出现启动脚本名');
-  assert.match(readme, /WhaleLauncher\.exe/, '要指向唯一的双击入口');
 });
 
 test('服务把实际端口写盘，桥接优先读（换端口不至于满屏积极拒绝）', () => {

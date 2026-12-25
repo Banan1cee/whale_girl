@@ -1,0 +1,39 @@
+name: release-all
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 构建哪个平台
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - windows
+          - linux
+          - docker
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: 触发所选平台构建
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ inputs.platform }}
+          REF: ${{ github.ref_name }}
+        run: |
+          if [ "$PLATFORM" = "all" ] || [ "$PLATFORM" = "windows" ]; then
+            gh workflow run installer.yml --ref "$REF"
+          fi
+          if [ "$PLATFORM" != "windows" ]; then
+            if [ "$PLATFORM" = "all" ]; then sleep 1; fi
+            gh workflow run linux.yml --ref "$REF" -f platform="$PLATFORM"
+          fi

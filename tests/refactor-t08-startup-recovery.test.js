@@ -74,6 +74,7 @@ function startup(f, onStore, recovery = recoverRestore) {
   const config = { paths: { storeFile: path.join(f.data, 'store.json') }, log: { level: 'error' }, memory: {} };
   const stubs = {
     'node:path': path,
+    './infra/platform': require('../src/infra/platform'),
     './infra/config': {
       ensureConfigFile(root) { assert.equal(root, f.root); events.push('config'); },
       loadConfig() { return config; },

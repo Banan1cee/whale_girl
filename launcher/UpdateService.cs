@@ -35,7 +35,8 @@ namespace WhaleLauncher
         }
 
         // 资产名与 installer/whale.iss 的 OutputBaseFilename=whale-girl-{#AppVersion}-setup 对应
-        private const string ReleasePage = "https://github.com/Banan1cee/whale_girl/releases/latest";
+        private const string Releases = "https://github.com/" + UpdateManifestService.Repo + "/releases";
+        private const string ReleasePage = Releases + "/latest";
 
         /// <summary>
         /// 安装包和校验清单的候选源，顺序就是尝试顺序：GitHub 直连在前，镜像兜底。
@@ -45,13 +46,24 @@ namespace WhaleLauncher
         /// 但资产只有 GitHub 一条路，国内直连 github.com 经常 TLS 直接断，
         /// 于是卡在「下载校验清单失败」——明明知道有新版本，却一个字节都下不来。
         /// </summary>
-        private static readonly string[] AssetBases =
+        private static readonly string[] AssetPrefixes =
         {
-            "https://github.com/Banan1cee/whale_girl/releases/latest/download",
-            "https://gh-proxy.com/https://github.com/Banan1cee/whale_girl/releases/latest/download",
-            "https://ghfast.top/https://github.com/Banan1cee/whale_girl/releases/latest/download",
-            "https://ghproxy.net/https://github.com/Banan1cee/whale_girl/releases/latest/download",
+            "",
+            "https://gh-proxy.com/",
+            "https://ghfast.top/",
+            "https://ghproxy.net/",
         };
+
+        internal static string[] GetAssetBases(string version)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(version ?? "", @"\A[0-9]+(?:\.[0-9]+){1,3}\z"))
+                return Array.Empty<string>();
+
+            // 使用固定版本的标签，避免下载时 Latest 指向另一版。
+            return new[] { "windows-v", "v" }
+                .SelectMany(tagPrefix => AssetPrefixes.Select(mirror => mirror + Releases + "/download/" + tagPrefix + version))
+                .ToArray();
+        }
 
         // 不调 GitHub API：未认证的 60 次/小时/IP 在共享网络里很容易用完，而且只会更慢。
         // 下载必须跟随系统代理：国内用户基本都挂着代理，直连 176MB 等于必然失败。
@@ -84,19 +96,18 @@ namespace WhaleLauncher
         /// </summary>
         private static async Task<ApplyOutcome> SetupAsync(string baseDir, string latest, IProgress<Progress> progress)
         {
-            if (string.IsNullOrWhiteSpace(latest)) return Fail("更新清单里没有版本号");
+            var assetBases = GetAssetBases(latest);
+            if (assetBases.Length == 0) return Fail("更新清单里没有有效版本号");
 
             try
             {
                 var name = "whale-girl-" + latest + "-setup.exe";
-                var assetBases = AssetBases.Select(b => b.Replace("/releases/latest/download",
-                    "/releases/download/v" + latest)).ToArray();
                 var dir = Path.Combine(Path.GetTempPath(), "whale-update", latest);
                 Directory.CreateDirectory(dir);
                 var setup = Path.Combine(dir, name);
 
-                // 校验清单：4 个源并行拿、哈希必须一致（安全锚）。拿不到才谈下载。
-                progress?.Report(new Progress { Text = "读取校验清单…（" + AssetBases.Length + " 个源并行）", Percent = -1 });
+                // 校验清单并行读取，多个来源提供的哈希必须一致。
+                progress?.Report(new Progress { Text = "读取校验清单…（" + assetBases.Length + " 个候选并行）", Percent = -1 });
                 var sums = await FetchSumsAsync(name, assetBases);
                 if (sums.Hash.Length == 0) return Fail(sums.Error);
                 if (sums.SourcesHit > 1)

@@ -2,7 +2,7 @@
 
 // 离线配置复用内核的验证和保存规则，不启动聊天服务。
 const { loadConfig } = require('../infra/config');
-const { publicConfig, applyConfigPatch, resetConfig } = require('../infra/configPatch');
+const { publicConfig, applyConfigPatch, resetConfig, clearSecrets } = require('../infra/configPatch');
 const { DeepSeekClient } = require('../llm/client');
 const { getSettings, applySettings } = require('./settings');
 const persona = require('../persona/store');
@@ -20,6 +20,17 @@ const {
   applyFeatureToggle, momentsSettings, prepareMomentsSettingsPatch, applyMomentsSettings, prepareMomentsPublishPatch,
 } = require('./configCommands');
 
+async function saveOffline(root, request, env = process.env) {
+  // 启动器确认离线到子进程写盘之间，内核可能已抢先启动。
+  const { dataDir } = require('../infra/platform').resolveRuntimePaths(root, env);
+  const lock = require('../memory/dataLock').acquire({ dataDir, purpose: 'launcher-save' });
+  try {
+    return await saveLocalConfiguration(root, request, env);
+  } finally {
+    lock.releaseSync();
+  }
+}
+
 async function saveLocalConfiguration(root, { path, body }, env = process.env) {
   const config = loadConfig({ root, env, readOnly: true });
   persona.apply(config, persona.load(config));
@@ -30,7 +41,22 @@ async function saveLocalConfiguration(root, { path, body }, env = process.env) {
     gateways: new Map(), store: { summary: () => ({}) }, startedAt: Date.now(), offlineConfiguration: true };
   const save = patch => { applyConfigPatch(runtime, patch); return { ok: true, ...publicConfig(config) }; };
   switch (path) {
+    case '/api/wechat/account': {
+      // 离线手动绑定也只接受本机唯一匹配的账号，留空恢复自动选择。
+      const { wechatAccountsPayload, matchAccountDir } = require('./wechat');
+      const wanted = String(body.account ?? '').trim();
+      const accounts = wechatAccountsPayload(runtime).accounts;
+      if (wanted && !matchAccountDir(accounts, wanted)) {
+        return { ok: false, error: '请填写本机已登录的微信账号目录或内部 ID。' };
+      }
+      applyConfigPatch(runtime, { 'wechat.account': wanted });
+      return { ...wechatAccountsPayload(runtime), offline: true };
+    }
     case '/api/config': return save(body.patch);
+    case '/api/config/clear-secrets': {
+      const result = clearSecrets(runtime, body.paths);
+      return { ok: true, ...result, ...publicConfig(config) };
+    }
     case '/api/config/reset': {
       const result = resetConfig(runtime, body.paths);
       return { ok: true, ...result, ...publicConfig(config) };
@@ -118,6 +144,11 @@ function readSnapshot(root, env = process.env) {
 
 if (require.main === module) {
   (async () => {
+    // 账号列表单独读取，避免每次打开普通设置时遍历微信目录。
+    if (process.argv[2] === '--accounts') {
+      const config = loadConfig({ root: process.cwd(), readOnly: true });
+      return { ...require('./wechat').wechatAccountsPayload({ config }), offline: true };
+    }
     if (process.argv[2] === '--preview-preset') {
       const config = loadConfig({ root: process.cwd(), readOnly: true });
       const patch = presets.toPatch(presets.load(config, process.argv[3]));
@@ -126,7 +157,7 @@ if (require.main === module) {
     if (process.argv[2] !== '--save') return readSnapshot(process.cwd());
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
-    try { return await saveLocalConfiguration(process.cwd(), JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+    try { return await saveOffline(process.cwd(), JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
     catch (error) { return { ok: false, error: error.message }; }
   })().then(result => process.stdout.write(JSON.stringify(result))).catch(() => {
     process.stderr.write('无法读取本地配置，请检查配置文件格式与目录权限。');

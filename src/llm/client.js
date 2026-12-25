@@ -546,7 +546,7 @@ class DeepSeekClient {
   supportsAgentTools() {
     // “OpenAI 兼容”不保证同轮 reasoning 回传或 tool_choice 生效。
     if (this.provider === 'opencode') {
-      return !this.isMock && this.model === 'deepseek-v4-pro'
+      return !this.isMock && ['deepseek-v4-pro', 'deepseek-v4.1-flash'].includes(this.model)
         && this.endpoint() === 'https://opencode.ai/inference/go/openai/v1/chat/completions';
     }
     return this.supportsNativeProtocol() && ['deepseek-flash', 'deepseek-v4-pro'].includes(this.model);
@@ -855,7 +855,7 @@ class DeepSeekClient {
    *   5) 仍空 → 抛 LlmError(empty, detail)，detail 带 finish/usage/reasoning_tokens。
    * 参数被 400/422 拒时（不同服务商字段名不一样），按候选表换下一档再试。
    */
-  async complete({ system, turns, maxTokens, signal, thinking, allowOverflow = false, purpose = 'background', requestContext, webSearch = false, readUrl = false, title = false, safetyCheck = false, latestReminder, onWebSearch, onTitle } = {}) {
+  async complete({ system, turns, maxTokens, signal, thinking, allowOverflow = false, purpose = 'background', requestContext, webSearch = false, readUrl = false, title = false, safetyCheck = false, latestReminder, isControlResponse, onWebSearch, onTitle } = {}) {
     const requestId = requestIdOf(requestContext);
     this.lastUsage = null;
     let lastErr = null;
@@ -961,7 +961,8 @@ class DeepSeekClient {
           throw new LlmError(FRIENDLY.empty, { code: 'empty', detail: emptyDetail, retryable: true });
         }
         const truncated = choice.finish_reason === 'length';
-        const degenerate = looksDegenerate(text);
+        // 控制消息可能整段没有自然语言标点，不能让正文重试覆盖已生成的请求。
+        const degenerate = !isControlResponse?.(text, choice.finish_reason) && looksDegenerate(text);
         if ((degenerate || truncated) && !safe) {
           sawDegenerate = true;
           this.logger &&

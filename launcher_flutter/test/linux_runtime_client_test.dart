@@ -1,0 +1,120 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
+import 'package:whale_launcher/platform/linux_runtime_client.dart';
+
+class _ControlFixture extends LinuxRuntimeClient {
+  _ControlFixture(this.result);
+  final Map<String, dynamic> result;
+
+  @override
+  Future<Map<String, dynamic>> request(String action,
+      [Map<String, dynamic> payload = const {}]) async {
+    expect(action, 'kernel-endpoint');
+    return result;
+  }
+}
+
+void main() {
+  test('malformed control replies cannot signal an offline kernel', () async {
+    for (final raw in ['{"ok":true}', '{"ok":true,"data":[]}']) {
+      expect(() => decodeRuntimeResponse(raw),
+          throwsA(isA<LinuxRuntimeException>()));
+    }
+    expect(await _ControlFixture({}).kernelEndpoint(), isNull);
+    const validPath = '/tmp/whale-fixture/kernel.sock';
+    final session = {'key': 'a' * 64, 'pid': 123, 'path': validPath};
+    expect((await _ControlFixture(session).kernelEndpoint())?.path, validPath);
+    for (final path in [
+      'relative/kernel.sock',
+      '/tmp/../kernel.sock',
+      '/tmp/aa\x00/kernel.sock',
+      '/tmp/${'中' * 34}/kernel.sock'
+    ]) {
+      await expectLater(
+          _ControlFixture({...session, 'path': path}).kernelEndpoint(),
+          throwsA(isA<LinuxRuntimeException>()));
+    }
+  });
+
+  test('runtime response requires ok true and returns data', () {
+    final value = decodeRuntimeResponse(
+      '{"ok":true,"data":{"overall":"running"}}\n',
+    );
+    expect(value['overall'], 'running');
+  });
+
+  test('runtime errors keep stable code', () {
+    expect(
+      () => decodeRuntimeResponse(
+        '{"ok":false,"error":{"code":"manual_control_active","message":"paused"}}\n',
+      ),
+      throwsA(
+        isA<LinuxRuntimeException>()
+            .having((error) => error.code, 'code', 'manual_control_active'),
+      ),
+    );
+  });
+
+  test('Linux close action defaults only through explicit parser', () {
+    expect(
+      linuxCloseActionFromConfig({
+        'linux': {
+          'desktop': {'closeAction': 'stop-runtime'},
+        },
+      }),
+      'stop-runtime',
+    );
+    expect(linuxCloseActionFromConfig({}), isNull);
+  });
+
+  test('configured runtime paths expand XDG once', () {
+    expect(
+      expandLinuxControlPath(
+        r'$XDG_RUNTIME_DIR/whale-girl/runtime.sock',
+        {'HOME': '/home/test', 'XDG_RUNTIME_DIR': '/run/user/1000'},
+      ).replaceAll('\\', '/'),
+      '/run/user/1000/whale-girl/runtime.sock',
+    );
+    expect(
+      expandLinuxControlPath(
+        r'$XDG_RUNTIME_DIR/whale-girl/runtime.token',
+        {'HOME': '/home/test', 'WHALE_DATA_HOME': '/data/whale'},
+      ).replaceAll('\\', '/'),
+      '/data/whale/runtime/runtime.token',
+    );
+  });
+
+  test('kernel port follows config and environment overrides', () {
+    expect(
+      linuxKernelPortFromConfig({
+        'linux': {
+          'ports': {'kernel': 19000},
+        },
+      }),
+      19000,
+    );
+    expect(
+      linuxKernelPortFromConfig(
+        {
+          'linux': {
+            'ports': {'kernel': 19000},
+          },
+        },
+        environment: {'WHALE_KERNEL_PORT': '19001'},
+      ),
+      19001,
+    );
+    expect(linuxKernelPortFromConfig({}), 8787);
+  });
+
+  test('plugin market accepts an XDG data directory', () {
+    final service = PluginMarketService(
+      rootDirectory: '/opt/whale-girl',
+      dataDirectory: '/var/lib/whale-girl',
+    );
+    expect(
+      service.preferredPluginsRoot.replaceAll('\\', '/'),
+      '/var/lib/whale-girl/plugins',
+    );
+  });
+}
