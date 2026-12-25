@@ -20,7 +20,7 @@ fi
 if [ "${1:-}" = --init ] && [ -f "$override" ]; then
   saved=$(sed -n 's/^    image: //p' "$override")
   case "$saved" in
-    ghcr.io/whalegirl12/whale_girl:"$profile"-*@sha256:*) image=$saved ;;
+    ghcr.io/banan1cee/whale_girl:"$profile"-*@sha256:*) image=$saved ;;
   esac
 fi
 case "$image" in *@sha256:*) ;; *) echo 'Candidate has no published image digest.' >&2; exit 1 ;; esac

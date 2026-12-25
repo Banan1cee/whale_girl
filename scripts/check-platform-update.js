@@ -22,7 +22,7 @@ function selectUpdate(platform, current, feed, nodeVersion = process.versions.no
   return { platform, current, latest: version, available: compareVersions(version, current) > 0,
     ...(images && Object.hasOwn(images, flavor) ? { image: images[flavor] } : {}),
     ...(meta?.name === selected && /^[a-f0-9]{64}$/.test(meta.sha256) ? { bytes: meta.bytes, sha256: meta.sha256 } : {}),
-    download: 'https://github.com/whalegirl12/whale_girl/releases/download/' + feed.tag + '/' + selected };
+    download: 'https://github.com/Banan1cee/whale_girl/releases/download/' + feed.tag + '/' + selected };
 }
 
 async function check() {

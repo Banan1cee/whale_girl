@@ -7,8 +7,8 @@ void Check(bool ok, string message) { if (!ok) throw new Exception(message); Con
 
 var updateSources = UpdateService.GetAssetBases("4.3.0");
 Check(updateSources.Length == 8
-    && updateSources[0] == "https://github.com/whalegirl12/whale_girl/releases/download/windows-v4.3.0"
-    && updateSources[4] == "https://github.com/whalegirl12/whale_girl/releases/download/v4.3.0",
+    && updateSources[0] == "https://github.com/Banan1cee/whale_girl/releases/download/windows-v4.3.0"
+    && updateSources[4] == "https://github.com/Banan1cee/whale_girl/releases/download/v4.3.0",
     "Update downloads use versioned assets from the migrated repository");
 Check(UpdateService.GetAssetBases("../main").Length == 0, "Invalid version cannot become a download URL");
 var parse = typeof(UpdateManifestService).GetMethod("Parse", BindingFlags.Static | BindingFlags.NonPublic);

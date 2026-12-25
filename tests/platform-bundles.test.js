@@ -14,7 +14,7 @@ const { build } = require('../scripts/build-docker-bundles');
 
 const digest = 'a'.repeat(64);
 const refs = version => Object.fromEntries(['browser', 'headless'].map(edition =>
-  [edition, 'ghcr.io/whalegirl12/whale_girl:' + edition + '-' + version + '@sha256:' + digest]));
+  [edition, 'ghcr.io/banan1cee/whale_girl:' + edition + '-' + version + '@sha256:' + digest]));
 function release(platform, version, slim = true, desktop = false) {
   const names = packageNames(platform, version, desktop);
   const files = [names.full];
@@ -74,7 +74,7 @@ test('安装包报告和 Windows CI 不按体积拦截或告警', () => {
 
 test('仅正式上游 Docker 标签允许发布', () => {
   const workflow = fs.readFileSync(path.join(__dirname,'../.github/workflows/linux.yml'),'utf8');
-  assert.match(workflow,/PUBLISH_IMAGES: .*'push'.*'whalegirl12\/whale_girl'.*'refs\/tags\/docker-v'/);
+  assert.match(workflow,/PUBLISH_IMAGES: .*'push'.*'Banan1cee\/whale_girl'.*'refs\/tags\/docker-v'/);
   assert.throws(() => build('unused',{}), /缺少正式镜像摘要/);
 });
 

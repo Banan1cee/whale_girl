@@ -1,14 +1,17 @@
 # 鲸鲸 Whale Girl
 
-[![GitHub release](https://img.shields.io/github/v/release/whalegirl12/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/latest)
+> **主仓库已恢复**。后续版本、问题反馈和代码贡献统一在 [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) 维护。
+> [临时仓库的历史版本](https://github.com/whalegirl12/whale_girl/releases) 继续保留。已安装 4.6.3 的用户无需重复安装，今后若应用内未发现新版，可从[主仓库发布页](https://github.com/Banan1cee/whale_girl/releases/latest)下载完整包，退出鲸鲸后覆盖原目录。
+
+[![GitHub release](https://img.shields.io/github/v/release/Banan1cee/whale_girl)](https://github.com/Banan1cee/whale_girl/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-339933)](https://nodejs.org/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
 [![Wechatauto](https://img.shields.io/badge/wechatauto-1.3.0.10-4B8BBE)](https://pypi.org/project/wechatauto-replica/)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 
-![GitHub Stars](https://img.shields.io/github/stars/whalegirl12/whale_girl?style=flat-square&label=Stars)<br>
-![GitHub Commits](https://img.shields.io/github/commit-activity/total/whalegirl12/whale_girl?style=flat-square&label=Commits)
+![GitHub Stars](https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&label=Stars)<br>
+![GitHub Commits](https://img.shields.io/github/commit-activity/total/Banan1cee/whale_girl?style=flat-square&label=Commits)
 
 [English](docs/README.en.md)
 
@@ -18,7 +21,7 @@ Linux 代码基线提供统一 Runtime Supervisor、CLI、Flutter/Web 控制入�
 systemd 和 headless/browser Docker。正式 Linux 支持仍以 Ubuntu 24.04 实机认证
 记录为准，详见 [Linux 部署与验收](docs/linux-deployment.md)。
 
-> 想直接使用，请到 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
+> 想直接使用，请到 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
 
 ## Docker 快速启动（试用）
 
@@ -50,7 +53,7 @@ systemd 和 headless/browser Docker。正式 Linux 支持仍以 Ubuntu 24.04 实
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载并运行 Windows 安装包。
+1. 从 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载并运行 Windows 安装包。
 2. 打开桌面上的「鲸鲸」快捷方式。
 3. 在「设置」中选择模型服务商并填写所需的 API Key。Ollama 等本地接口不要求鉴权时可留空。
 4. 打开「微信桥接」，选择账号后点击「启动」。
@@ -190,7 +193,7 @@ npm run ci
 
 ## 下载与签名
 
-只从 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases) 下载安装包。请核对 Release 中的版本、附件和 `SHA256SUMS.txt`，校验命令见 [DOWNLOAD.md](docs/DOWNLOAD.md)。
+只从 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases) 下载安装包。请核对 Release 中的版本、附件和 `SHA256SUMS.txt`，校验命令见 [DOWNLOAD.md](docs/DOWNLOAD.md)。
 
 当前公开发行包尚未完成生产签名，Windows 可能显示「未知发布者」。签名规则见 [CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md)。
 

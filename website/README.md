@@ -131,7 +131,7 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 1. `website/CNAME`：只写裸域名。
 2. `index.html` 的 `<link rel="canonical">`：与 CNAME 完全一致，保留结尾 `/`。
 3. `scripts/build-website.js` 的 `ORIGIN`：用于教程、下载页和 sitemap。
-4. GitHub 仓库 **Settings → Pages → Custom domain** 与公网 DNS：`wgirl` 的 CNAME 指向 `whalegirl12.github.io`。
+4. GitHub 仓库 **Settings → Pages → Custom domain** 与公网 DNS：`wgirl` 的 CNAME 应指向当前实际托管 Pages 的账号。切换域名前先验证目标站点和证书。
 
 `website/CNAME` 会随 Actions 产物一起发布。GitHub Actions 部署的实际域名由 Pages 设置和公网 DNS 决定。
 
@@ -164,4 +164,4 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 ## 安卓公开测试入口
 
-首页链接指向下载中心的 Android 区块。测试 APK 独立发布到 whalegirl12/whale_girl_android，桌面正式版本和更新源保持独立。安卓发版后先核对两个 APK 均可公开下载，再更新 scripts/build-website.js 中的 androidDownload 版本和 tests/website-hub.test.js 的链接断言。
+首页链接指向下载中心的 Android 区块。测试 APK 独立发布到 Banan1cee/whale_girl_android，桌面正式版本和更新源保持独立。安卓发版后先核对两个 APK 均可公开下载，再更新 scripts/build-website.js 中的 androidDownload 版本和 tests/website-hub.test.js 的链接断言。

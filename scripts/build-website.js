@@ -7,7 +7,7 @@ const { describeError } = require('../src/infra/errors');
 const { validateSupport } = require('./website-support');
 const { COMMIT_ID } = require('./fetch-website-data');
 const { SNAPSHOT_FILE, validateSnapshot } = require('./website-supporters');
-const APP = 'https://github.com/whalegirl12/whale_girl';
+const APP = 'https://github.com/Banan1cee/whale_girl';
 const APP_PATH = new URL(APP).pathname;
 const MARKET = 'https://github.com/Muzi0336/WG-plugins';
 const ORIGIN = 'https://wgirl.zyyc.cc/';
@@ -271,7 +271,7 @@ function selectFilter(label, key, options) {
 
 // 小头像随页面到达，旧浏览器仍可选择原始 PNG。
 function memberAvatar(member, prefix) {
-  const png = `<img class="person-avatar" src="${prefix}images/team/${e(member.login)}.png" alt="" width="96" height="96">`;
+  const png = `<img class="person-avatar" src="${prefix}images/team/${e(member.avatar || member.login)}.png" alt="" width="96" height="96">`;
   if (!member.avatarWebp) return png;
   return `<picture><source type="image/webp" srcset="data:image/webp;base64,${member.avatarWebp}">${png}</picture>`;
 }
@@ -282,8 +282,8 @@ function teamCards(team, prefix, preview = false) {
 
 // Android has an independent prerelease channel. Keep it out of desktop update feeds.
 function androidDownload() {
-  const repo = 'https://github.com/whalegirl12/whale_girl_android';
-  const version = '0.7.3';
+  const repo = 'https://github.com/Banan1cee/whale_girl_android';
+  const version = '0.8.1';
   const files = repo + '/releases/download/v' + version;
   return ['<section id="android" class="info-panel android-download" aria-labelledby="android-heading">',
     '<div><span class="tag">正在测试</span>',
@@ -542,8 +542,13 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   if (target === root || target === site || root.startsWith(target + path.sep) || target.startsWith(site + path.sep)) throw new Error('官网输出目录不能覆盖源码');
   if (!isRelease(data.latest) || data.latest.prerelease || !Array.isArray(data.releases) || !Number.isFinite(Date.parse(data.fetchedAt))) throw new Error('官网发行数据无效');
   const tags = new Set();
-  const releases = [data.latest, ...data.releases].filter(isRelease).filter(item => {
+  const published = [data.latest, ...data.releases].filter(isRelease);
+  const stableTags = new Set(published.filter(item => !item.prerelease).map(item => item.tag_name));
+  const releases = published.filter(item => {
     releaseSlug(item.tag_name);
+    // 旧启动器固定读取 vX.Y.Z。保留兼容附件地址，下载中心只列同版的 Windows 正式入口。
+    if (/^v\d/.test(item.tag_name) && stableTags.has('windows-' + item.tag_name) &&
+        item.name?.endsWith('旧版启动器兼容下载')) return false;
     if (tags.has(item.tag_name)) return false;
     tags.add(item.tag_name); return true;
   }).sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
@@ -559,7 +564,9 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   const team = JSON.parse(fs.readFileSync(path.join(site, 'content/team.json'), 'utf8'));
   for (const member of team.members) {
     if (!/^[a-z0-9-]+$/i.test(member.login)) throw new Error('官网成员账号无效');
-    const file = path.join(site, 'images/team', member.login + '.webp');
+    const avatar = member.avatar || member.login;
+    if (typeof avatar !== 'string' || !/^[a-z0-9-]+$/i.test(avatar)) throw new Error('官网成员头像无效');
+    const file = path.join(site, 'images/team', avatar + '.webp');
     if (fs.existsSync(file)) member.avatarWebp = fs.readFileSync(file, 'base64');
   }
   let home = render(fs.readFileSync(path.join(site, 'index.html'), 'utf8'), data.latest, releases, { localLinks: true });
