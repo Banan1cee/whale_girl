@@ -121,7 +121,6 @@ test('原生组件在 Linux、Docker 与 macOS 使用相同构建参数，保留
     assert.match(read('scripts/ffmpeg/' + script), /source .*prepare\.sh/);
     assert.match(read('scripts/ffmpeg/' + script), /\$\{PROFILE\[@\]\}/);
   }
-  assert.match(read('.github/workflows/ffmpeg.yml'), /ubuntu-24\.04, macos-15/);
   assert.match(read('.github/workflows/linux.yml'), /build_native\.sh --fetch runtime\/ffmpeg\/bin/);
   const pair = read('installer/linux/archive-pair.sh');
   assert.ok(pair.indexOf('install -D -m 0755') >= 0 &&

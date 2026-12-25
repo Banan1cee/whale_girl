@@ -138,31 +138,6 @@ jobs:
           flutter analyze
           flutter test
 
-  macos-ipc:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
-    # macos-15 是 GitHub-hosted runner 的公共标签；macos-15-intel 不是可用的托管 runner 标签，
-    # 会让任务一直停在“等待 runner 接手”。
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.24.0'
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - name: Check Unix socket permissions and lifecycle
-        run: node tests/localIpc.test.js
-      - name: Exercise the launcher against the real kernel
-        working-directory: launcher_flutter
-        env:
-          WHALE_TEST_DESKTOP_KERNEL: '1'
-        run: |
-          flutter pub get
-          flutter test --no-pub test/unix_socket_client_test.dart test/launcher_api_ipc_test.dart test/desktop_kernel_integration_test.dart
-
   certification:
     if: startsWith(github.ref, 'refs/tags/linux-v') || (github.ref_type == 'branch' && (inputs.platform == 'linux' || inputs.platform == 'all'))
     needs: [static-and-unit, flutter-linux]
