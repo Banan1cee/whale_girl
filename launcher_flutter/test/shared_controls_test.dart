@@ -22,7 +22,7 @@ void main() {
                 title: '检查更新',
                 load: () => result.future,
                 releasePage:
-                    'https://github.com/whalegirl12/whale_girl/releases')))));
+                    'https://github.com/Banan1cee/whale_girl/releases')))));
     await tester.tap(find.text('检查'));
     await tester.pumpAndSettle();
     expect(find.text('正在获取，请稍候…'), findsOneWidget);

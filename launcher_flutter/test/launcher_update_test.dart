@@ -14,6 +14,41 @@ void main() {
   final bytes = utf8.encode('fake installer');
   final hash = sha256.convert(bytes).toString();
 
+  test('Windows hotfix uses the restored repository for checksum and setup',
+      () async {
+    const base = 'https://github.com/Banan1cee/whale_girl/releases';
+    const file = 'whale-girl-4.6.3.1-setup.exe';
+    const tag = 'windows-v4.6.3.1';
+    final update = LauncherUpdate.parse(jsonEncode({
+      'brand_latest': '4.6.3.1',
+      'target': '4.6.3.1',
+      'epoch': 1,
+      'manifest_version': 28,
+      'packages': {
+        'full': {'name': file, 'bytes': bytes.length, 'sha256': hash},
+      },
+    }))!;
+    expect(update.newerThan('4.6.3', 1), isTrue);
+    expect(update.newerThan('4.6.3.1', 1), isFalse);
+    expect(update.newerThan('4.6.4', 1), isFalse);
+    expect(update.releasePage, '$base/tag/$tag');
+    expect(update.downloadUrl, '$base/download/$tag/$file');
+    final requests = <String>[];
+    final client = MockClient((req) async {
+      requests.add(req.url.toString());
+      return req.url.path.endsWith('SHA256SUMS.txt')
+          ? http.Response('$hash  $file', 200)
+          : http.Response.bytes(bytes, 200);
+    });
+    final setup = await WindowsUpdate(update, client).download((_) {});
+    addTearDown(() => setup.parent.delete(recursive: true));
+    expect(requests, [
+      '$base/download/$tag/SHA256SUMS.txt',
+      '$base/download/$tag/$file',
+    ]);
+    expect(await setup.readAsBytes(), bytes);
+  });
+
   test('platform tags and file names must match the running client', () {
     for (final entry in {
       'windows': 'whale-girl-1.2.3-setup.exe',

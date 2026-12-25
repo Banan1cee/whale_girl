@@ -74,10 +74,10 @@ class LauncherUpdate {
   final int epoch;
   final String notes;
   final int manifestVersion;
-  static const releases = 'https://github.com/whalegirl12/whale_girl/releases';
+  static const releases = 'https://github.com/Banan1cee/whale_girl/releases';
   static const _sources = [
     '$releases/latest/download/release-manifest.json',
-    'https://raw.githubusercontent.com/whalegirl12/whale_girl/main/release-manifest.json',
+    'https://raw.githubusercontent.com/Banan1cee/whale_girl/main/release-manifest.json',
   ];
   static final _version = RegExp(r'^\d{1,9}\.\d{1,9}(?:\.\d{1,9}){0,2}$');
 
@@ -190,6 +190,11 @@ class LauncherUpdate {
 
   static Future<LauncherUpdate?> _platformRelease() async {
     final platform = currentPlatform;
+    // 官网有同步延迟，Windows 先读主仓库，避免旧标签遮住已发布的热修。
+    if (platform == 'windows') {
+      final direct = await fetch();
+      if (direct != null) return direct;
+    }
     final raw = await firstValidFeed([
       'https://wgirl.zyyc.cc/updates/${platform == 'linux' ? 'linux-desktop' : platform}.json'
     ], (raw) => raw, const Duration(seconds: 4));
@@ -213,12 +218,8 @@ class LauncherUpdate {
           if (pinned?.version == release.version) return pinned;
         }
       } on FormatException {
-        // 部署期间可能收到 HTML 错误页，Windows 继续尝试旧清单。
+        // 部署期间可能收到 HTML，按清单不可用处理。
       }
-    }
-    if (platform == 'windows') {
-      final legacy = await fetch();
-      if (legacy != null) return legacy;
     }
     throw const FormatException('无法读取当前平台更新清单');
   }

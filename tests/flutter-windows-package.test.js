@@ -126,7 +126,10 @@ test('manual Windows build archives the Flutter runner Release bundle', () => {
 });
 
 test('Windows build script injects the release version and validates the bundle', () => {
-  assert.match(buildScript, /version: \$Version/);
+  assert.match(buildScript, /version: \$flutterVersion/);
+  assert.ok(buildScript.includes("'$1+$2'"));
+  assert.match(read('launcher_flutter/windows/runner/CMakeLists.txt'),
+    /string\(REPLACE "\+" "\." FLUTTER_VERSION/);
   assert.match(buildScript, /@\('build', 'windows', '--release', '--no-tree-shake-icons'\)/);
   assert.match(buildScript, /WhaleLauncher\.exe ProductVersion/);
   assert.doesNotMatch(buildScript, /voice_host/);
