@@ -3,6 +3,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { releaseNotes, popupSummary } = require('../scripts/release-notes');
 
+test('当前 Windows 发版的真实弹窗摘要和详细说明均可生成', () => {
+  const changelog = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, '../docs/CHANGELOG.md'), 'utf8');
+  const { version } = require('../package.json');
+  assert.ok(popupSummary(changelog, version));
+  assert.ok(releaseNotes(changelog, version));
+});
+
 test('更新说明只来自指定版本，不混入未发布或其他版本', () => {
   const changelog = '# 更新记录\n\n## 未发布\n\n尚未发布\n\n## 4.0.6\n\n### 修复\n\n- 修复编码切换。\n- 支持私聊记忆清理。\n\n## 4.0.5\n\n旧版内容\n';
   const notes = releaseNotes(changelog, 'v4.0.6');
