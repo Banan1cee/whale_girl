@@ -10,6 +10,7 @@ import json
 import os
 import re
 import stat
+import sys
 import time
 
 MAX_BYTES = 64 * 1024 * 1024
@@ -17,6 +18,32 @@ IMAGE_TYPES = {'.gif': 'GIF', '.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.
 MEDIA_TYPES = {'图片', '表情', '动画表情'}
 
 FILE_TYPES = {'文件', '文件/链接/卡片', '链接/卡片'}
+
+
+def resolve_directory(config, root):
+    """与内核 stickerDir 共用目录语义，避免已入队图片被当作越界文件。"""
+    directory = str((config.get('sticker') or {}).get('dir') or 'data/stickers')
+    parts = directory.replace('\\', '/').split('/')
+    if parts[0] == 'data' and len(parts) > 1 and '..' not in parts:
+        data_dir = (config.get('paths') or {}).get('dataDir')
+        if not data_dir:
+            def expanded(value):
+                value = str(value or '').strip()
+                if value == '~' or value.startswith('~/'):
+                    value = os.path.expanduser(value)
+                return os.path.abspath(value) if value else ''
+
+            data_dir = expanded(os.environ.get('WHALE_DATA_HOME'))
+            use_xdg = (data_dir or expanded(os.environ.get('WHALE_CONFIG_HOME'))
+                       or (sys.platform == 'linux' and not os.access(root, os.W_OK)))
+            if not data_dir:
+                if use_xdg:
+                    xdg = expanded(os.environ.get('XDG_DATA_HOME')) or os.path.expanduser('~/.local/share')
+                    data_dir = os.path.join(xdg, 'whale-girl')
+                else:
+                    data_dir = os.path.join(root, 'data')
+        return os.path.abspath(os.path.join(data_dir, *parts[1:]))
+    return os.path.abspath(os.path.join(root, directory))
 
 
 def _file_marker(path):
