@@ -7,6 +7,18 @@ const os = require('node:os');
 const path = require('node:path');
 const { collect } = require('../launcher_flutter/scripts/diagnostic-report.cjs');
 
+test('离线配置自检失败保留退出码和步骤，不输出异常中的配置值', () => {
+  const { spawnSync } = require('node:child_process');
+  const result = spawnSync(process.execPath, ['-e', `
+    require('./src/services/launcherSnapshot').readSnapshot = () => { throw Error('private-fixture-value'); };
+    require('./launcher_flutter/scripts/test-local-configuration.cjs');
+  `], { cwd: path.resolve(__dirname, '..'), encoding: 'utf8' });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /离线配置自检失败.*读取配置/);
+  assert.doesNotMatch(result.stdout + result.stderr, /private-fixture-value/);
+});
+
 test('Flutter diagnostic export redacts settings and session logs and keeps raw traces opt-in', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-diagnostic-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

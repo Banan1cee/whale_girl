@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { readSnapshot, saveLocalConfiguration } = require('../../src/services/launcherSnapshot');
+let step = '读取配置';
 (async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-flutter-local-'));
   try {
@@ -12,6 +13,7 @@ const { readSnapshot, saveLocalConfiguration } = require('../../src/services/lau
     assert.equal(snapshot['/api/config'].ok, true);
     assert.equal(snapshot['/api/persona'].ok, true);
     assert.equal(snapshot['/api/settings'].ok, true);
+    step = '保存配置和人设';
     let saved = await saveLocalConfiguration(root, { path: '/api/config', body: { patch: {
       'reminder.enabled': true, 'reminder.maxPerDay': 7,
       'sticker.demandChance': 0.42, 'wechat.accountGuard': true,
@@ -27,6 +29,7 @@ const { readSnapshot, saveLocalConfiguration } = require('../../src/services/lau
     assert.equal(loaded['/api/persona'].persona.name, '离线测试');
     assert.equal(loaded['/api/persona'].persona.background, '离线背景');
     assert.equal(fs.existsSync(path.join(root, 'data/persona.json')), true);
+    step = '保存并清除密钥';
     saved = await saveLocalConfiguration(root, { path: '/api/config', body: { patch: {
       'websearch.deepseek.apiKey': 'isolated-secret-12345',
       'plugins.disclaimer.acknowledged': true,
@@ -39,6 +42,7 @@ const { readSnapshot, saveLocalConfiguration } = require('../../src/services/lau
     } }, {});
     assert.equal(saved.ok, true);
     assert.equal(readSnapshot(root, {})['/api/config'].secrets['websearch.deepseek.apiKey'], false);
+    step = '诊断脱敏';
     const report = require('./diagnostic-report.cjs');
     const redacted = report.collect(root, { logs: 'apiKey=isolated-secret-12345 wxid_testaccount 13812345678' });
     const text = JSON.stringify(redacted);
@@ -48,4 +52,8 @@ const { readSnapshot, saveLocalConfiguration } = require('../../src/services/lau
     console.log('PASS: offline read/save/reload, disclaimer, secret clearing, diagnostic redaction');
 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+})().catch(() => {
+  // 断言错误可能带上完整的配置值，只记录预定义的测试步骤。
+  console.error('离线配置自检失败，步骤为' + step);
+  process.exitCode = 1;
+});

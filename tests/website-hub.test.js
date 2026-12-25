@@ -82,6 +82,9 @@ async function main() {
     const read = file => fs.readFileSync(path.join(output, file), 'utf8');
     const home = read('index.html');
     assert.match(home, /名单暂未同步/);
+    assert.ok(home.includes('id="letter-title">鲸鲸回家了</h2>'));
+    assert.ok(home.includes('谢谢你们这段时间的不离不弃。'));
+    assert.ok(home.includes('href="https://github.com/Banan1cee/whale_girl">前往已恢复的主仓库'));
     assert.equal(fs.existsSync(path.join(output, 'supporters.json')), false);
     buildSite({ root, output, data: { ...data, supporters: { ...synced.snapshot, syncedAt: previous.syncedAt } } });
     const updatedHome = read('index.html');
