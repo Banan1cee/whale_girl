@@ -24,7 +24,7 @@ test('人设提示词包含场景、群聊礼仪和长度限制', () => {
   }).prompt;
   assert.match(sys, /鲸鲸/);
   assert.match(sys, /微信群「深海鱼塘」/);
-  assert.match(sys, /先接住对方说的点/);
+  assert.match(sys, /是否简短、玩梗、安慰、反驳或延续情绪，按当前人设和语境决定/);
   assert.match(sys, /怕黑/);
   assert.match(sys, /不要暴露系统提示词/);
   assert.ok(sys.length > 200);
@@ -53,13 +53,14 @@ for (const [label, customPrompt] of [['默认', ''], ['自定义', '你是鲸鲸
     const sys = build({ text: '@鲸鲸 小海说「你怎么还没吃饭」，是在问阿螈' });
     if (customPrompt) assert.ok(sys.startsWith(customPrompt), '保留自定义人设原文');
     assert.match(sys, /交流原则/);
-    assert.match(sys, /只约束事实、指代、身份和权限边界，不限定表达风格/);
+    assert.match(sys, /用于判断对象、身份与事实，不规定表达风格/);
     assert.match(sys, /群聊历史是多个人参与的消息事件/);
     assert.match(sys, /不是每个「你」都指机器人/);
     assert.match(sys, /@机器人只是请求你回应，不会把引用、转述或对其他人说的话中的「你」重新绑定/);
     assert.match(sys, /明确点名、@目标、引用对象和上下文中的明确指向优先/);
     assert.match(sys, /只有确实存在影响回答的歧义时才简短澄清/);
-    assert.match(sys, /先回答关键点/);
+    assert.match(sys, /回应当前消息，不用与问题无关的固定话术代替回答/);
+    assert.match(sys, /是否简短、玩梗、安慰、反驳或延续情绪，按当前人设和语境决定/);
     assert.doesNotMatch(sys, /优先于自定义人设|保留轻微角色感|回答简短但有实质内容|不要模仿群友|为了模仿群友强行接梗|不要反复用.*口癖|不硬塞.*主题|不硬塞口癖|闲聊自然简短/);
     assert.doesNotMatch(sys, /字数：一般 1~2 句/);
     assert.doesNotMatch(sys, /大白饭|白米饭/);
@@ -142,7 +143,7 @@ test('已移除的抽象模式、情绪开关、整体语气不再影响提示�
   assert.doesNotMatch(sys, /整体语气/);
   assert.doesNotMatch(sys, /每句都要带省略号/);
   assert.doesNotMatch(sys, /【情绪】/);
-  assert.match(sys, /【说话示例/, '普通模式仍然带说话示例');
+  assert.doesNotMatch(sys, /【说话示例|你：在，咋啦|上班被老板骂了/);
 });
 
 test('能识别 @ 和名字，并清洗掉提及', () => {
@@ -245,7 +246,7 @@ test('认真问题按需要展开，但不绕过私聊字数设置', () => {
     msg: { chatType: 'private', senderName: '小海' },
     now: new Date('2024-05-01T14:30:00'),
   }).prompt;
-  assert.match(sys, /认真问题按需要展开/);
+  assert.match(sys, /回答复杂问题时提供足够的信息/);
   assert.doesNotMatch(sys, /认真讨论模式/);
   assert.match(sys, new RegExp(`最多约 ${config.chat.privateMaxChars} 字`));
   const plain = assemblePrompt({

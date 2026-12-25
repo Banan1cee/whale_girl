@@ -356,6 +356,8 @@ class Gateway {
       ...(sticker ? { sticker } : {}),
       ...(localWechat && result.separateText ? { separateText: true } : {}),
       ...(localWechat && result.voice ? { voice: result.voice } : {}),
+      // 桥接依靠异常标记跳过语音合成，不能在重组回复时丢掉它。
+      ...(result.error ? { error: true } : {}),
       // 群里要真的 @ 某人时，桥接据此调 at_member
       mention: result.mention || '',
       ...(result.commandType ? { commandType: result.commandType } : {}),
