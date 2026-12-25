@@ -20,6 +20,7 @@ void main() {
   final patches = <Map<String, dynamic>>[];
   var account = 'wxid_me';
   var configuredAccount = 'wxid_me_abcd';
+  var resolvedAccount = 'wxid_me_abcd';
   Completer<void>? holdContacts;
   var failed = false;
   final contacts = [
@@ -41,6 +42,7 @@ void main() {
   setUp(() {
     account = 'wxid_me';
     configuredAccount = 'wxid_me_abcd';
+    resolvedAccount = 'wxid_me_abcd';
     holdContacts = null;
     failed = false;
     items = contacts;
@@ -78,6 +80,13 @@ void main() {
               }
             },
           };
+        case 'GET /api/wechat/accounts':
+          body['wanted'] = configuredAccount;
+          body['current'] = resolvedAccount;
+          body['accounts'] = [
+            {'account': 'wxid_me_abcd', 'wxid': 'wxid_me'},
+            {'account': 'wxid_other_abcd', 'wxid': 'wxid_other'}
+          ];
         case 'GET /api/wechat/contacts':
           requests.add(request.url);
           await holdContacts?.future;
@@ -218,6 +227,34 @@ void main() {
     await tap(tester, '确认绑定');
     expect(patches, isEmpty);
     expect(find.textContaining('配置已变化'), findsOneWidget);
+  });
+
+  for (final selector in ['我的小号', 'wxid_m']) {
+    testWidgets('a unique selector resolves to the contact source: $selector',
+        (tester) async {
+      configuredAccount = selector;
+      await open(tester);
+      expect(find.text('bob'), findsOneWidget);
+      await tap(tester, 'bob');
+      await tap(tester, '确认绑定');
+      expect(
+          patches.single['persona.master.wxids'], ['wxid_bound', 'wxid_two']);
+    });
+  }
+
+  testWidgets('an ambiguous or remapped account cannot bind cached contacts',
+      (tester) async {
+    configuredAccount = '我的小号';
+    resolvedAccount = '';
+    await open(tester);
+    expect(find.textContaining('账号不一致'), findsOneWidget);
+    resolvedAccount = 'wxid_me_abcd';
+    await tap(tester, '重新读取');
+    await tap(tester, 'bob');
+    resolvedAccount = 'wxid_other_abcd';
+    await tap(tester, '确认绑定');
+    expect(find.textContaining('账号不一致'), findsOneWidget);
+    expect(patches, isEmpty);
   });
 
   testWidgets('unknown source cannot authorize an owner', (tester) async {

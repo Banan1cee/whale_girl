@@ -126,19 +126,40 @@ class LauncherUpdate {
   }
 
   // main 上的副本可能落后于 Releases，不能按两个来源的响应速度判定最新版。
-  static Future<LauncherUpdate?> fetch(
-      {List<String> sources = _sources}) async {
+  static Future<LauncherUpdate?> fetch({
+    List<String> sources = _sources,
+    String? windowsFeed,
+    String releaseBase = releases,
+  }) async {
     if (sources.isEmpty) return null;
     final primary =
         firstValidFeed([sources.first], parse, const Duration(seconds: 4));
     final backup = firstValidFeed(
         sources.skip(1).toList(), parse, const Duration(seconds: 4));
+    // GitHub 的 latest 可能指向其他平台。并行读取 Windows 目录，
+    // 只用它发现版本号，安装包与升级策略仍以主仓库固定标签为准。
+    final discovery = windowsFeed == null
+        ? null
+        : firstValidFeed([windowsFeed], (raw) => fromFeed(raw, 'windows'),
+            const Duration(seconds: 4));
     final candidates = await Future.wait<LauncherUpdate?>([primary, backup]);
     LauncherUpdate? best;
     for (final candidate in candidates) {
       if (candidate != null &&
           (best == null || candidate.manifestVersion > best.manifestVersion)) {
         best = candidate;
+      }
+    }
+    final release = await discovery;
+    if (release != null &&
+        (best == null || release.newerThan(best.version, 0))) {
+      final pinned = await firstValidFeed([
+        '$releaseBase/download/windows-v${release.version}/release-manifest.json'
+      ], parse, const Duration(seconds: 5));
+      if (pinned != null &&
+          pinned.version == release.version &&
+          (best == null || pinned.manifestVersion > best.manifestVersion)) {
+        return pinned;
       }
     }
     return best;
@@ -190,33 +211,26 @@ class LauncherUpdate {
 
   static Future<LauncherUpdate?> _platformRelease() async {
     final platform = currentPlatform;
-    // 官网有同步延迟，Windows 先读主仓库，避免旧标签遮住已发布的热修。
+    const base = 'https://wgirl.zyyc.cc/updates';
     if (platform == 'windows') {
-      final direct = await fetch();
-      if (direct != null) return direct;
+      return await fetch(windowsFeed: '$base/windows.json') ??
+          (throw const FormatException('无法读取当前平台更新清单'));
     }
-    final raw = await firstValidFeed([
-      'https://wgirl.zyyc.cc/updates/${platform == 'linux' ? 'linux-desktop' : platform}.json'
-    ], (raw) => raw, const Duration(seconds: 4));
+    final raw = await firstValidFeed(
+        ['$base/${platform == 'linux' ? 'linux-desktop' : platform}.json'],
+        (raw) => raw,
+        const Duration(seconds: 4));
     if (raw != null) {
       try {
         final data = jsonDecode(raw);
         if (data is Map &&
-            platform != 'windows' &&
             data['platform'] == platform &&
             data.containsKey('latest') &&
             data['latest'] == null) {
           return null;
         }
         final release = fromFeed(raw, platform);
-        if (release != null) {
-          if (platform != 'windows') return release;
-          // 官网只用于发现标签，Windows 安装策略与运行库要求仍从 GitHub 固定标签读取。
-          final pinned = await firstValidFeed([
-            '$releases/download/windows-v${release.version}/release-manifest.json'
-          ], parse, const Duration(seconds: 5));
-          if (pinned?.version == release.version) return pinned;
-        }
+        if (release != null) return release;
       } on FormatException {
         // 部署期间可能收到 HTML，按清单不可用处理。
       }

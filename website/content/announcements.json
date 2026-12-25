@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "manifest_version": 4,
-  "updated_at": "2026-12-25T11:52:28.458Z",
+  "manifest_version": 5,
+  "updated_at": "2026-12-25T12:00:35.629Z",
   "kill": false,
   "config": {
     "popups_enabled": true,
@@ -39,6 +39,17 @@
       "published_at": "2026-12-25T11:52:28.457Z",
       "url": "https://github.com/Banan1cee/whale_girl",
       "min_version": "4.2.0"
+    },
+    {
+      "id": "windows-4631-return",
+      "title": "4.6.3.1 是旧仓库最后一个版本",
+      "body": "whalegirl12/whale_girl 将保留历史下载，后续版本只在 Banan1cee/whale_girl 发布。请点「检查更新」升级到 4.6.3.1。未收到更新提示时，可以点下方链接下载完整安装包，退出鲸鲸后覆盖安装到原目录。升级后会自动从主仓库检查更新，无需改配置。",
+      "level": "info",
+      "action": "open_url",
+      "priority": 30,
+      "published_at": "2026-12-25T12:00:35.628Z",
+      "url": "https://github.com/Banan1cee/whale_girl/releases/tag/windows-v4.6.3.1",
+      "max_version": "4.6.3"
     }
   ]
 }

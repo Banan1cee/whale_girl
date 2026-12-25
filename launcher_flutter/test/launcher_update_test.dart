@@ -225,6 +225,61 @@ void main() {
         await LauncherUpdate.fetch(sources: ['$base/down', '$base/main']);
     expect(fallback?.version, '4.5.0');
   });
+  test('a missing latest asset cannot hide a newer pinned Windows release',
+      () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final base = 'http://127.0.0.1:${server.port}';
+    var pinned = '4.6.3.1';
+    var serial = 28;
+    final requests = <String>[];
+    server.listen((request) async {
+      requests.add(request.uri.path);
+      switch (request.uri.path) {
+        case '/main':
+          request.response.write('{"latest":"4.6.3","manifest_version":27}');
+        case '/feed':
+          request.response.write(jsonEncode({
+            'platform': 'windows',
+            'latest': '4.6.3.1',
+            'tag': 'windows-v4.6.3.1',
+            'files': ['whale-girl-4.6.3.1-setup.exe'],
+          }));
+        case '/download/windows-v4.6.3.1/release-manifest.json':
+          request.response.write(jsonEncode({
+            'latest': pinned,
+            'manifest_version': serial,
+            'epoch': 1,
+          }));
+        default:
+          request.response.statusCode = 404;
+      }
+      await request.response.close();
+    });
+    Future<LauncherUpdate?> check() => LauncherUpdate.fetch(
+          sources: ['$base/missing', '$base/main'],
+          windowsFeed: '$base/feed',
+          releaseBase: base,
+        );
+    final update = await check();
+    expect(update?.version, '4.6.3.1');
+    expect(update?.manifestVersion, 28);
+    expect(
+        requests, contains('/download/windows-v4.6.3.1/release-manifest.json'));
+    pinned = '4.6.5';
+    expect((await check())?.version, '4.6.3');
+    pinned = '4.6.3.1';
+    serial = 26;
+    expect((await check())?.version, '4.6.3');
+    expect(
+        (await LauncherUpdate.fetch(
+                sources: ['$base/main'],
+                windowsFeed: '$base/down',
+                releaseBase: base))
+            ?.version,
+        '4.6.3');
+  });
+
   test('update track and selected target must match', () {
     expect(LauncherUpdate.parse('{"latest":"9.1","target":"4.2"}'), isNull);
     expect(LauncherUpdate.parse('{"latest":"4.5","channel":"dev"}'), isNull);

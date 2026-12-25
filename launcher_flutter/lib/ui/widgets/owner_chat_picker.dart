@@ -99,6 +99,29 @@ class _OwnerChatPickerState extends State<OwnerChatPicker> {
     return chats;
   }
 
+  Future<bool> _matchesSource(String account, String source) async {
+    if (account.isEmpty || _sameAccount(account, source)) return true;
+    // 旧配置也可能保存昵称或唯一前缀。只接受内核解析出的唯一账号，
+    // 不用昵称或前缀直接匹配通讯录来源。确认时重新解析，防止中途切号。
+    final snapshot =
+        await widget.api.get('/api/wechat/accounts', timeoutSeconds: 5);
+    final current = snapshot.string('current').trim();
+    final accounts = snapshot.data['accounts'];
+    if (!snapshot.ok ||
+        snapshot.string('wanted').trim() != widget.account.trim() ||
+        current.isEmpty ||
+        accounts is! List) {
+      return false;
+    }
+    final matches = accounts
+        .whereType<Map<String, dynamic>>()
+        .where((a) => a['account'] == current);
+    if (matches.length != 1) return false;
+    final wxid = matches.single['wxid'];
+    return current.toLowerCase() == source ||
+        (wxid is String && wxid.trim().toLowerCase() == source);
+  }
+
   Future<void> _load({bool confirm = false}) async {
     if (confirm && (_loading || _selected.isEmpty)) return;
     if (!_loading) setState(() => _loading = true);
@@ -127,11 +150,10 @@ class _OwnerChatPickerState extends State<OwnerChatPicker> {
       } else if (items.isNotEmpty && source.isEmpty) {
         _message = '无法核对通讯录来源账号，请启动桥接并等待同步后再试。';
       } else if ((confirm && source != _source) ||
-          (source.isNotEmpty &&
-              account.isNotEmpty &&
-              !_sameAccount(account, source))) {
+          (source.isNotEmpty && !await _matchesSource(account, source))) {
         _message = '通讯录与当前微信账号不一致，请核对桥接账号并等待同步后再试。';
       } else {
+        if (!mounted) return;
         _source = source;
         _chats = _privateChats(items, account, source);
         if (confirm) {
