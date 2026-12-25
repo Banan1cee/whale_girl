@@ -35,7 +35,7 @@ try {
 
   for (const page of [pluginsPage, guide, level2, level4]) {
     assert.doesNotMatch(page, /docs\/插件协议\.md/, '失效的插件协议文档链接不应再出现');
-    for (const match of page.matchAll(/https:\/\/github\.com\/whalegirl12\/whale_girl\/blob\/main\/(docs\/[^"#?]+)/g)) {
+    for (const match of page.matchAll(/https:\/\/github\.com\/Banan1cee\/whale_girl\/blob\/main\/(docs\/[^"#?]+)/g)) {
       const doc = decodeURIComponent(match[1]);
       assert.ok(fs.existsSync(path.join(root, doc)), `生成的页面指向不存在的文档：${doc}`);
     }

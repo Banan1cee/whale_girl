@@ -13,7 +13,7 @@ const release = (tag, extra = {}) => ({
   tag_name: tag, name: `鲸鲸 ${tag} · 更新`, draft: false, prerelease: false,
   published_at: '2026-11-13T08:00:00Z', body: '## 修复\n- 保留所有说明。\n\n<script>alert(1)</script>',
   assets: [{ name: `whale-girl-${tag}-setup.exe`, size: 1024,
-    browser_download_url: `https://github.com/whalegirl12/whale_girl/releases/download/${tag}/whale-girl-${tag}-setup.exe` }],
+    browser_download_url: `https://github.com/Banan1cee/whale_girl/releases/download/${tag}/whale-girl-${tag}-setup.exe` }],
   ...extra,
 });
 
@@ -69,7 +69,7 @@ async function main() {
     const latest = release('windows-v4.3.0');
     const old = release('v3.60');
     const preview = release('v4.2.0-rc.1', { prerelease: true });
-    const data = { latest, releases: [latest, old, preview, release('v9.0.0', { draft: true })],
+    const data = { latest, releases: [latest, release('v4.3.0', { name: '鲸鲸 4.3.0 · 旧版启动器兼容下载' }), old, preview, release('v9.0.0', { draft: true })],
       fetchedAt: '2026-11-13T08:00:00Z', sourceCommit: 'a'.repeat(64), plugins: [{
         Id: 'text-counter', Name: '<测试插件>', Author: 'Banan1cee', Api: 5, Level: 2, Kind: 'plugin',
         Version: '1.0.0', MinAppVersion: '4.3.0', Description: '真实目录内容。', Sha256: 'b'.repeat(64),
@@ -93,14 +93,16 @@ async function main() {
     assert.equal(fs.existsSync(path.join(output, 'supporters.json')), false, '输出复用时移除旧快照');
     const latestPage = read('downloads/windows-v4.3.0/index.html');
     assert.match(home, /class="release-version">4\.3\.0/);
-    assert.match(latestPage, /github\.com\/whalegirl12\/whale_girl\/releases\/download\/windows-v4\.3\.0\//);
+    assert.match(latestPage, /github\.com\/Banan1cee\/whale_girl\/releases\/download\/windows-v4\.3\.0\//);
     const archive = read('downloads/index.html');
     assert.ok(home.includes('href="./downloads/#android"'));
+    assert.ok(!archive.includes('href="./v4.3.0/"'), '同版兼容下载不重复占用历史列表');
+    assert.ok(archive.includes('href="./windows-v4.3.0/"'));
     assert.ok(archive.includes('id="android"'));
     assert.ok(archive.includes('仍在测试阶段，尚非正式版'));
     assert.ok(archive.includes('同时长按音量＋和音量－约 3 秒'));
     for (const suffix of ['.apk', '-arm64-v8a.apk']) {
-      assert.ok(archive.includes('https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.3/WhaleGirl-0.7.3' + suffix + '"'));
+      assert.ok(archive.includes('https://github.com/Banan1cee/whale_girl_android/releases/download/v0.8.1/WhaleGirl-0.8.1' + suffix + '"'));
     }
     const oldPage = read('downloads/v3.60/index.html');
     const guide = read('guide/index.html');
@@ -158,11 +160,11 @@ async function main() {
     assert.match(read('support/transparency/index.html'), /尚未公布打赏记录/);
     assert.doesNotMatch(read('support/transparency/index.html'), /累计打赏[^<]*0/);
     const team = read('team/index.html');
-    assert.ok(home.includes('class="repo-star" href="https://github.com/whalegirl12/whale_girl"'));
+    assert.ok(home.includes('class="repo-star" href="https://github.com/Banan1cee/whale_girl"'));
     assert.ok(!home.includes('class="star-count"'), '没有 Star 数据时仍保留仓库入口');
     assert.ok(home.includes('--seaside-preview:url(data:image/jpeg;base64,'));
     for (const page of [home, team]) {
-      assert.ok(page.includes('href="https://github.com/whalegirl12"') && page.includes('@whalegirl12'));
+      assert.ok(page.includes('href="https://github.com/Banan1cee"') && page.includes('@Banan1cee'));
       assert.ok(!page.includes('images/team/Banan1cee.png'));
       assert.equal((page.match(/srcset="data:image\/webp;base64,/g) || []).length, 3);
     }

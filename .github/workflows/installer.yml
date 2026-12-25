@@ -812,7 +812,7 @@ jobs:
           $slim = Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe"
           if ($env:SIGNING_MODE -and (Get-AuthenticodeSignature $slim.FullName).Status -ne 'Valid') { throw '精简包签名无效' }
           $history = Join-Path $env:RUNNER_TEMP 'history.json'
-          gh api --paginate --slurp repos/whalegirl12/whale_girl/releases?per_page=100 | Set-Content $history -Encoding utf8NoBOM
+          gh api --paginate --slurp repos/Banan1cee/whale_girl/releases?per_page=100 | Set-Content $history -Encoding utf8NoBOM
           if ($LASTEXITCODE) { Set-Content $history '[]' }
           node scripts/package-report.js windows artifacts/setup $history
           if ($LASTEXITCODE) { throw '双包校验失败' }

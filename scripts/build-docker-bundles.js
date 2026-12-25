@@ -42,7 +42,7 @@ function build(out, refs, previous = []) {
       const file = 'docker-compose.' + edition + '.yml';
       const source = fs.readFileSync(path.join(dir, file), 'utf8');
       write(file, source.replace(/    build:[\s\S]*?    image: [^\n]*/, '    image: ' +
-        (images?.[edition] || 'ghcr.io/whalegirl12/whale_girl:' + edition + '-' + version)));
+        (images?.[edition] || 'ghcr.io/banan1cee/whale_girl:' + edition + '-' + version)));
     }
     write('.env.example', fs.readFileSync(path.join(dir, 'release.env.example'), 'utf8')
       .replace(/^# (仅在|WECHAT_DEB_URL|WHALE_IMAGE).*[\r\n]+/gm, '').replace('源码根目录', '部署目录'));

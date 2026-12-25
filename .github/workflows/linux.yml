@@ -218,7 +218,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api --paginate --slurp 'repos/whalegirl12/whale_girl/releases?per_page=100' > history.json || echo '[]' > history.json
+          gh api --paginate --slurp 'repos/Banan1cee/whale_girl/releases?per_page=100' > history.json || echo '[]' > history.json
           node scripts/package-report.js linux artifacts/linux history.json
           cd artifacts/linux
           sha256sum -c SHA256SUMS.txt
@@ -276,7 +276,7 @@ jobs:
       - name: Verify both images and create online bundles
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLISH_IMAGES: ${{ github.event_name == 'push' && github.repository == 'whalegirl12/whale_girl' && startsWith(github.ref, 'refs/tags/docker-v') }}
+          PUBLISH_IMAGES: ${{ github.event_name == 'push' && github.repository == 'Banan1cee/whale_girl' && startsWith(github.ref, 'refs/tags/docker-v') }}
         run: bash installer/linux/docker/build-release.sh
       - uses: actions/upload-artifact@v4
         with:

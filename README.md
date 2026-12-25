@@ -1,14 +1,14 @@
 # 鲸鲸 Whale Girl
 
-[![GitHub release](https://img.shields.io/github/v/release/whalegirl12/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/latest)
+[![GitHub release](https://img.shields.io/github/v/release/Banan1cee/whale_girl)](https://github.com/Banan1cee/whale_girl/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-339933)](https://nodejs.org/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
 [![Wechatauto](https://img.shields.io/badge/wechatauto-1.3.0.13-4B8BBE)](https://pypi.org/project/wechatauto-replica/)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 
-![GitHub Stars](https://img.shields.io/github/stars/whalegirl12/whale_girl?style=flat-square&label=Stars)<br>
-![GitHub Commits](https://img.shields.io/github/commit-activity/total/whalegirl12/whale_girl?style=flat-square&label=Commits)
+![GitHub Stars](https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&label=Stars)<br>
+![GitHub Commits](https://img.shields.io/github/commit-activity/total/Banan1cee/whale_girl?style=flat-square&label=Commits)
 
 [English](docs/README.en.md)
 
@@ -16,7 +16,7 @@
 
 Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 会话、systemd 与 headless / browser Docker 的代码基线，其中 Docker 已做过部分链路验证。正式 Linux 支持仍以 Ubuntu 24.04 实机认证为准：真实账号登录与收发、原生 systemd 开机启动和长期稳定性尚待实测，详见 [Linux 部署与验收](docs/linux-deployment.md)。
 
-> 想直接使用，请到 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
+> 想直接使用，请到 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
 
 ## Docker 快速启动（试用）
 
@@ -50,7 +50,7 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载并运行 Windows 安装包。
+1. 从 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载并运行 Windows 安装包。
 2. 打开桌面上的「鲸鲸」快捷方式。
 3. 在「设置 → API 接入」中选择模型服务商并填写所需的 API Key；Ollama 等本地接口不要求鉴权时可留空。看图、语音识别与搜索可在同页对应页签单独配置。
 4. 打开「人设」，填写名字、称呼和性格等，并在「主人账号」中添加一位或多位主人（建议填微信内部 ID）。需要长期资料时，可在「上下文与记忆 → 知识库」添加条目或导入 TXT / Markdown；私聊 / 群聊历史条数、清空指定对话记忆也在这个分区。
@@ -256,7 +256,7 @@ node scripts/theme-dev.js serve ../my-theme 4173 # 本机预览
 
 ## 下载与签名
 
-只从 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases) 下载安装包。请核对 Release 中的版本、附件和 `SHA256SUMS.txt`，校验命令见 [DOWNLOAD.md](docs/DOWNLOAD.md)。
+只从 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases) 下载安装包。请核对 Release 中的版本、附件和 `SHA256SUMS.txt`，校验命令见 [DOWNLOAD.md](docs/DOWNLOAD.md)。
 
 当前公开发行包尚未完成生产签名，Windows 可能显示「未知发布者」。签名规则见 [CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md)。
 

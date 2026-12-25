@@ -2,7 +2,7 @@
 
 ## 官方下载
 
-**官方安装包渠道 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases)**
+**官方安装包渠道 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases)**
 
 迁移前安装的启动器仍会从旧仓库检查更新。请从上面的新仓库手动下载已发布的 Windows 安装包并覆盖安装一次。覆盖前请备份配置和数据。若安装的是临时预览版 4.99.99，改用正式版也需要手动下载。
 
@@ -14,7 +14,7 @@
 
 ## 本地源码与覆盖安装
 
-源码当前开发版本以根目录 `package.json` 为准，不等于同版本安装包已经公开发布；已公开发布版本以 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases) 和根目录 `release-manifest.json` 为准。Windows 主线更新记录见 [docs/CHANGELOG.md](CHANGELOG.md)，Linux 与 Docker 使用独立版本线（[Linux](linux/CHANGELOG.md) / [Docker](docker/CHANGELOG.md)）。请核对 Release 标签、附件版本和校验值，不按源码版本猜测下载地址。
+源码当前开发版本以根目录 `package.json` 为准，不等于同版本安装包已经公开发布；已公开发布版本以 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases) 和根目录 `release-manifest.json` 为准。Windows 主线更新记录见 [docs/CHANGELOG.md](CHANGELOG.md)，Linux 与 Docker 使用独立版本线（[Linux](linux/CHANGELOG.md) / [Docker](docker/CHANGELOG.md)）。请核对 Release 标签、附件版本和校验值，不按源码版本猜测下载地址。
 
 当前源码中的安装向导支持再次运行安装包：默认沿用原目录，也允许选择新目录。覆盖前备份 `data/` 和 `config.json`；更换位置后需自行迁移配置与数据。启动器需要同级 DLL 和 `launcher_runtime/`，不要单独移动 `WhaleLauncher.exe`。
 

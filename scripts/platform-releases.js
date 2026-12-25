@@ -17,7 +17,7 @@ function packageNames(platform, version, desktop = false) {
 function imageReferences(version, images) {
   const result = {};
   for (const edition of ['browser', 'headless']) {
-    const prefix = 'ghcr.io/whalegirl12/whale_girl:' + edition + '-' + version + '@sha256:';
+    const prefix = 'ghcr.io/banan1cee/whale_girl:' + edition + '-' + version + '@sha256:';
     const value = images?.[edition];
     if (typeof value !== 'string' || !value.startsWith(prefix) || !/^[a-f0-9]{64}$/.test(value.slice(prefix.length))) return null;
     result[edition] = value;
