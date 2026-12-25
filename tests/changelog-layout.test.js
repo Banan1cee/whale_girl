@@ -13,7 +13,8 @@ const versionHeadings = (text) => [...text.matchAll(/^##\s+(\d+\.\d+(?:\.\d+){0,
 test('Windows 主线版本、启动器和更新记录一致，保留完整的旧版更新记录', () => {
   const pkg = JSON.parse(read('package.json'));
   const launcher = read('launcher_flutter/pubspec.yaml').match(/^version:\s*(\S+)$/m);
-  assert.equal(launcher?.[1], pkg.version);
+  const dartVersion = pkg.version.replace(/^(\d+\.\d+\.\d+)\.(\d+)$/, '$1+$2');
+  assert.equal(launcher?.[1], dartVersion);
 
   const headings = versionHeadings(read('docs/CHANGELOG.md'));
   assert.equal(headings[0], pkg.version);

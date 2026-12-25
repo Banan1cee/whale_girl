@@ -22,6 +22,10 @@ apply_standard_settings(${BINARY_NAME})
 target_compile_options(${BINARY_NAME} PRIVATE /utf-8)
 
 # Add preprocessor definitions for the build version.
+if(FLUTTER_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+[+][0-9]+$")
+  # Keep the product string in sync with the numeric Windows file version.
+  string(REPLACE "+" "." FLUTTER_VERSION "${FLUTTER_VERSION}")
+endif()
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MAJOR=${FLUTTER_VERSION_MAJOR}")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MINOR=${FLUTTER_VERSION_MINOR}")
