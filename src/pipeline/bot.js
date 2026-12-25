@@ -903,12 +903,12 @@ class Bot {
       ? msg.quoteReplyText
       : (typeof msg.replyBody === 'string' ? msg.replyBody : null);
     const quoted = msg.chatType === 'group' && quoteReplyText != null && !containsAdminSpell;
-    const addressingText = isAdminSpell ? msg.text : (quoted ? quoteReplyText : rawText);
+    const addressingText = containsAdminSpell ? msg.text : (quoted ? quoteReplyText : rawText);
     const current = persona.cleanIncomingForPersona(addressingText, this.config, selfNames);
     const clean = quoted ? { ...current, text: rawText, replyText: current.text } : current;
     // 下游的群聊路由只读本轮正文；模型上下文仍使用 clean.text 中的完整引用。
     msg.spokenText = current.text;
-    msg.cleanText = isAdminSpell ? msg.text : clean.text;
+    msg.cleanText = containsAdminSpell ? msg.text : clean.text;
     let atMe = msg.atMe || clean.atMe;
     const isGroup = msg.chatType === 'group';
     // 群里：@ 名单 + 文本里出现的别名；私聊：只认桥接明确给的提及名单（不做别名猜测）。
