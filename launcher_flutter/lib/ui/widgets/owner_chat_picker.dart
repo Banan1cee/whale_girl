@@ -46,6 +46,7 @@ class _OwnerChatPickerState extends State<OwnerChatPicker> {
   final _selected = <String, _Chat>{};
   List<_Chat> _chats = [];
   String _query = '';
+  String _source = '';
   String? _message;
   bool _loading = true;
 
@@ -98,32 +99,65 @@ class _OwnerChatPickerState extends State<OwnerChatPicker> {
     return chats;
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool confirm = false}) async {
+    if (confirm && (_loading || _selected.isEmpty)) return;
     if (!_loading) setState(() => _loading = true);
     try {
+      // 弹窗打开期间可能切号。仅在确认时复核配置和缓存，输入搜索词仍完全在本地完成。
+      final account = widget.account.trim().toLowerCase();
+      if (confirm) {
+        final config = (await widget.api.config(timeoutSeconds: 5))['config'];
+        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+        final wechat = config is Map ? config['wechat'] : null;
+        final current = wechat is Map ? '${wechat['account'] ?? ''}' : '';
+        if (config is! Map || current.trim().toLowerCase() != account) {
+          _message = '微信账号配置已变化，请关闭弹窗并刷新人设页。';
+          return;
+        }
+      }
       final result = await widget.api.get(
         '/api/wechat/contacts?type=user&includeWechatId=1',
         timeoutSeconds: 5,
       );
       if (!mounted) return;
-      final account = widget.account.toLowerCase();
       final source = result.string('account').trim().toLowerCase();
       final items = result.data['items'];
       if (!result.ok || items is! List) {
         _message = '暂时读不到私聊，请启动桥接后重新读取。';
-      } else if (source.isNotEmpty &&
-          account.isNotEmpty &&
-          !_sameAccount(account, source)) {
+      } else if (items.isNotEmpty && source.isEmpty) {
+        _message = '无法核对通讯录来源账号，请启动桥接并等待同步后再试。';
+      } else if ((confirm && source != _source) ||
+          (source.isNotEmpty &&
+              account.isNotEmpty &&
+              !_sameAccount(account, source))) {
         _message = '通讯录与当前微信账号不一致，请核对桥接账号并等待同步后再试。';
       } else {
+        _source = source;
         _chats = _privateChats(items, account, source);
+        if (confirm) {
+          if (ModalRoute.of(context)?.isCurrent != true) return;
+          final available = {for (final chat in _chats) chat.id: chat};
+          if (!_selected.keys.every(available.containsKey)) {
+            _message = '已选联系人发生变化，请重新读取后再选择。';
+            return;
+          }
+          Navigator.pop(context, [
+            for (final id in _selected.keys) available[id]!.entry,
+          ]);
+          return;
+        }
         _message =
             _chats.isEmpty ? '没有可添加的私聊。请启动桥接并等待通讯录同步，已绑定的主人不会重复列出。' : null;
       }
     } catch (_) {
       _message = '暂时读不到私聊，请启动桥接后重新读取。';
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          if (_message != null) _selected.clear();
+        });
+      }
     }
   }
 
@@ -184,10 +218,8 @@ class _OwnerChatPickerState extends State<OwnerChatPicker> {
         LauncherButton(
           '确认绑定',
           kind: LauncherButtonKind.primary,
-          onPressed: _selected.isEmpty
-              ? null
-              : () => Navigator.pop(
-                  context, _selected.values.map((chat) => chat.entry).toList()),
+          onPressed:
+              _loading || _selected.isEmpty ? null : () => _load(confirm: true),
         ),
       ],
       child: SizedBox(

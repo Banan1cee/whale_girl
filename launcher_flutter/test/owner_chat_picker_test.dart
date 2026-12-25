@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -18,6 +19,8 @@ void main() {
   final requests = <Uri>[];
   final patches = <Map<String, dynamic>>[];
   var account = 'wxid_me';
+  var configuredAccount = 'wxid_me_abcd';
+  Completer<void>? holdContacts;
   var failed = false;
   final contacts = [
     {'name': 'Bella', 'remark': '朋友', 'wxid': 'wxid_One', 'wechatId': 'Sun'},
@@ -37,6 +40,8 @@ void main() {
 
   setUp(() {
     account = 'wxid_me';
+    configuredAccount = 'wxid_me_abcd';
+    holdContacts = null;
     failed = false;
     items = contacts;
   });
@@ -49,7 +54,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {bool configFails = false}) async {
     requests.clear();
     patches.clear();
     tester.view.physicalSize = const Size(1240, 1000);
@@ -64,8 +69,9 @@ void main() {
         case 'GET /api/persona/presets':
           body['presets'] = <Object>[];
         case 'GET /api/config':
+          if (configFails) return http.Response('{"ok":false}', 503);
           body['config'] = {
-            'wechat': {'account': 'wxid_me_abcd'},
+            'wechat': {'account': configuredAccount},
             'persona': {
               'master': {
                 'wxids': ['wxid_bound']
@@ -74,6 +80,7 @@ void main() {
           };
         case 'GET /api/wechat/contacts':
           requests.add(request.url);
+          await holdContacts?.future;
           if (failed) return http.Response('{"ok":false}', 503);
           body['account'] = account;
           body['items'] = items;
@@ -101,6 +108,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(requests, isEmpty);
+    if (configFails) return;
     await tap(tester, '添加主人');
     expect(find.text('绑定主人私聊'), findsOneWidget);
   }
@@ -177,6 +185,79 @@ void main() {
     expect(patches.single['persona.master.wxids'], ['wxid_bound']);
   });
 
+  testWidgets('failed settings read cannot clear owners when saving persona',
+      (tester) async {
+    await open(tester, configFails: true);
+    await tap(tester, '保存人设');
+    expect(patches, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('changing account after selection invalidates pending owners',
+      (tester) async {
+    await open(tester);
+    await tap(tester, 'bob');
+    account = 'wxid_other';
+    await tap(tester, '确认绑定');
+    expect(patches, isEmpty);
+    expect(find.textContaining('账号'), findsWidgets);
+    expect(find.text('bob'), findsNothing);
+    account = 'wxid_me';
+    await tap(tester, '重新读取');
+    await tap(tester, 'Amber');
+    await tap(tester, '确认绑定');
+    expect(
+        patches.single['persona.master.wxids'], ['wxid_bound', 'wxid_three']);
+  });
+
+  testWidgets('a new configured account rejects the old contact cache',
+      (tester) async {
+    await open(tester);
+    await tap(tester, 'bob');
+    configuredAccount = 'wxid_other_abcd';
+    await tap(tester, '确认绑定');
+    expect(patches, isEmpty);
+    expect(find.textContaining('配置已变化'), findsOneWidget);
+  });
+
+  testWidgets('unknown source cannot authorize an owner', (tester) async {
+    account = '';
+    await open(tester);
+    expect(find.textContaining('来源账号'), findsOneWidget);
+    expect(find.byType(CheckboxListTile), findsNothing);
+    expect(patches, isEmpty);
+  });
+
+  testWidgets('cancel during confirmation discards late results',
+      (tester) async {
+    await open(tester);
+    await tap(tester, 'bob');
+    final pending = holdContacts = Completer<void>();
+    await tester.tap(find.text('确认绑定'));
+    await tester.pump();
+    expect(requests, hasLength(2));
+    await tester.tap(find.text('取消'));
+    await tester.pump();
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('添加主人'), findsOneWidget);
+    expect(patches, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'a removed contact cannot be replaced by a namesake on confirmation',
+      (tester) async {
+    await open(tester);
+    await tap(tester, 'bob');
+    items = [
+      {'name': 'bob', 'wxid': 'wxid_new'}
+    ];
+    await tap(tester, '确认绑定');
+    expect(patches, isEmpty);
+    expect(find.text('重新读取'), findsOneWidget);
+  });
+
   testWidgets('reads again after a failure and filters the last of 5000 chats',
       (tester) async {
     failed = true;
@@ -199,7 +280,8 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, '最后一位');
     await tap(tester, '确认绑定');
-    expect(requests, hasLength(2));
+    // 首次失败、重读和确认各一次，筛选 5000 个联系人期间无额外请求。
+    expect(requests, hasLength(3));
     expect(patches.single['persona.master.wxids'],
         ['wxid_bound', 'wxid_last_abcd']);
   });
