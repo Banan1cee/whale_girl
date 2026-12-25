@@ -83,10 +83,11 @@ test('正常回答不会被改动，也不会白跑一次重写', async () => {
   cleanup();
 });
 
-test('提示词里明确禁止复读', async () => {
+test('提示词避免无意义复读并保留人设短答', async () => {
   const { bot, cleanup } = makeBot({ replies: ['随便'] });
   const d = await bot.decide(g('@鲸鲸 在吗'));
-  assert.match(d.system, /不复读对方的话/);
+  assert.match(d.system, /避免无意义地照抄对方整句话/);
+  assert.match(d.system, /是否简短、玩梗、安慰、反驳或延续情绪，按当前人设和语境决定/);
   cleanup();
 });
 
