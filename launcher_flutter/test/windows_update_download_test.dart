@@ -57,6 +57,24 @@ void main() {
     expect(await result.readAsBytes(), data);
   }
 
+  test(
+      'legacy metadata without package sizes can switch using the official digest',
+      () async {
+    final dir = await runtime();
+    final legacy =
+        LauncherUpdate('4.6.3.1', 1, '', '', 28, hash, 'windows', full);
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('.txt')) return http.Response(sums, 200);
+      if (request.url.path.endsWith(slim)) return http.Response('', 503);
+      expect(request.url.path, endsWith(full));
+      return http.Response.bytes(data, 200);
+    });
+    var switched = 0;
+    await checkFull(WindowsUpdate(legacy, client)
+        .download((_) {}, root: dir.path, onFallback: () => switched++));
+    expect(switched, 1);
+  });
+
   test('network failure on slim switches to the verified full package',
       () async {
     final dir = await runtime();
