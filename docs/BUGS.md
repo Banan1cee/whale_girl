@@ -9,14 +9,15 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
-| 169 | 群友或机器人的话进入用户人物卡 | 证据未核对发言人，或用整段聊天替代缺失证据 | 按本人消息过滤、去重并保存证据来源 | 4.6.4 | tests/memory-episode.test.js、tests/memory-evidence-source.test.js |
-| 168 | 迁移包无法还原混合文件名 | 文件名排序标准不一，解包时丢失文件内容 | 按完整路径统一排序并还原已验证内容 | 4.6.4 | tests/memory-archive-order.test.js |
-| 167 | 失败回复被压缩为新记忆 | 历史过滤规则未覆盖摘要和抽取 | 过滤出错行并保留原始序号边界 | 4.6.4 | tests/memory-error-rows.test.js |
-| 166 | 每次清理都淘汰相同记录，摘要不断累积 | 归档条目占活跃上限，缺少周期清理 | 限定活跃集、保留置顶并每天调度 | 4.6.4 | tests/memory-sweep-integrity.test.js、tests/server.test.js |
-| 165 | 只读查询生成空会话 | 查询使用了创建会话的入口 | 缺失时返回独立默认值 | 4.6.4 | tests/memory-readonly.test.js |
-| 164 | 闲置会话归档后空目录重现 | 延迟写入持有旧会话引用 | 归档前完成写盘，失效引用停止写入 | 4.6.4 | tests/memory-idle-archive.test.js |
-| 163 | 聊天归档后恢复备份丢失旧偏好 | 是否备份仅依据活跃聊天和消息数量 | 依据实际存储内容创建并核验恢复前快照，按结果提示 | 4.6.4 | tests/memory-snapshot-integrity.test.js、tests/user-experience.test.js |
-| 162 | 中断写入后下一条聊天或时间线记录重启丢失 | 末尾残行与新记录粘连 | 打开追加文件时检查末尾并隔开残行 | 4.6.4 | tests/memory-jsonl-tail.test.js |
+| 170 | 群友或机器人的话进入用户人物卡 | 证据未核对发言人，或用整段聊天替代缺失证据 | 按本人消息过滤、去重并保存证据来源 | 4.6.4 | tests/memory-episode.test.js、tests/memory-evidence-source.test.js |
+| 169 | 迁移包无法还原混合文件名 | 文件名排序标准不一，解包时丢失文件内容 | 按完整路径统一排序并还原已验证内容 | 4.6.4 | tests/memory-archive-order.test.js |
+| 168 | 失败回复被压缩为新记忆 | 历史过滤规则未覆盖摘要和抽取 | 过滤出错行并保留原始序号边界 | 4.6.4 | tests/memory-error-rows.test.js |
+| 167 | 每次清理都淘汰相同记录，摘要不断累积 | 归档条目占活跃上限，缺少周期清理 | 限定活跃集、保留置顶并每天调度 | 4.6.4 | tests/memory-sweep-integrity.test.js、tests/server.test.js |
+| 166 | 只读查询生成空会话 | 查询使用了创建会话的入口 | 缺失时返回独立默认值 | 4.6.4 | tests/memory-readonly.test.js |
+| 165 | 闲置会话归档后空目录重现 | 延迟写入持有旧会话引用 | 归档前完成写盘，失效引用停止写入 | 4.6.4 | tests/memory-idle-archive.test.js |
+| 164 | 聊天归档后恢复备份丢失旧偏好 | 是否备份仅依据活跃聊天和消息数量 | 依据实际存储内容创建并核验恢复前快照，按结果提示 | 4.6.4 | tests/memory-snapshot-integrity.test.js、tests/user-experience.test.js |
+| 163 | 中断写入后下一条聊天或时间线记录重启丢失 | 末尾残行与新记录粘连 | 打开追加文件时检查末尾并隔开残行 | 4.6.4 | tests/memory-jsonl-tail.test.js |
+| 162 | 流式回复偶尔重复文字，用量也重复统计 | 收到完整 JSON 就提前消费，跨块的空行到达时又消费同一事件 | 只处理空行分隔的完整事件，保留尾段等下一块 | 4.6.4 | `tests/llm.test.js` |
 | 161 | Windows 4.6.3.1 只能点铃铛查看主仓库恢复公告 | Flutter 启动流程仅检查更新，公告列表未保存已读状态 | 等更新对话框结束后显示未读公告，按公告 ID 保存已读记录，离线缓存供铃铛回看 | 4.6.3.2 | `launcher_startup_announcement_test.dart`、`launcher_announcement_popup_test.dart` |
 | 160 | 语音试发一直显示等待，重启桥接也不结束 | 已认领的请求仍然等旧桥接回写，最长等 200 秒 | 追踪接收请求的桥接进程，分阶段显示进度，支持取消，试发合成最多等 30 秒 | 4.6.2 | tests/test_voice_send_test.py、launcher_flutter/test/voice_upgrade_test.dart |
 | 159 | 语音播完还在录音，或还没开始录音就回退文字 | 启动参数不匹配，录音按键结构大小不对，窗口识别组件初始化后可能收不到播放结束通知 | 按安装位置解析任务，修正按键结构，核对播放位置和时长后才松键 | 4.6.2 | tests/test_voice_upgrade.py、tests/test_voice_media.py |
