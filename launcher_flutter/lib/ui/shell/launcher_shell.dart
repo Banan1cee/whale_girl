@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 import 'dart:typed_data';
@@ -7,11 +8,13 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:path/path.dart' as p;
 
+import '../../app/launcher_announcement_inbox.dart';
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/launcher_theme_html.dart';
 import '../../data/api/launcher_announcements.dart';
+import '../widgets/announcement_dialog.dart';
 import '../widgets/update_dialog.dart';
 import '../widgets/launcher_links.dart';
 import '../../ui/tokens/launcher_tokens.dart';
@@ -38,22 +41,58 @@ class LauncherShell extends StatefulWidget {
 
 class _LauncherShellState extends State<LauncherShell> with WindowListener {
   bool _closing = false;
+  late final _inbox = LauncherAnnouncementInbox(
+    client: LauncherAnnouncements(
+      controller.platform.dataDirectory,
+      rootDirectory: controller.platform.rootDirectory,
+      version: controller.version,
+    ),
+  );
 
   @override
   void initState() {
     super.initState();
     windowManager.addListener(this);
-    if (Platform.isWindows &&
-        !Platform.environment.containsKey('FLUTTER_TEST')) {
+    if (controller.platform.isWindows &&
+        !controller.platform.environment.containsKey('FLUTTER_TEST')) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) showUpdateDialog(context, controller, automatic: true);
+        if (mounted) unawaited(_runStartupChecks());
       });
     }
   }
 
+  Future<void> _runStartupChecks() async {
+    // 公告请求可以并行，但必须让更新检查和可能出现的更新对话框先结束。
+    final notices = _inbox.refresh();
+    await showUpdateDialog(context, controller, automatic: true);
+    await notices;
+    if (!mounted || _closing || controller.shuttingDown) return;
+    _inbox.startPeriodicRefresh();
+    await showStartupAnnouncementPopups(
+      context,
+      _inbox,
+      onCheckUpdate: () => showUpdateDialog(context, controller),
+    );
+  }
+
+  Future<void> _openAnnouncements() => showAnnouncementCenter(
+        context,
+        load: () async {
+          var feed = _inbox.feed;
+          if (feed == null || feed.fromCache) {
+            feed = await _inbox.refresh() ?? feed;
+          }
+          if (feed == null) throw const HttpException('无法获取公告');
+          return feed;
+        },
+        onRead: _inbox.markAllRead,
+        onCheckUpdate: () => showUpdateDialog(context, controller),
+      );
+
   @override
   void dispose() {
     windowManager.removeListener(this);
+    _inbox.dispose();
     super.dispose();
   }
 
@@ -115,7 +154,8 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
           ),
           Column(
             children: <Widget>[
-              _TopBar(controller: controller),
+              _TopBar(
+                  controller: controller, onAnnouncements: _openAnnouncements),
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
@@ -400,8 +440,9 @@ class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.controller});
+  const _TopBar({required this.controller, required this.onAnnouncements});
   final LauncherAppController controller;
+  final VoidCallback onAnnouncements;
 
   @override
   Widget build(BuildContext context) {
@@ -606,21 +647,7 @@ class _TopBar extends StatelessWidget {
         return _TopIcon(
           icon: Icons.notifications_none_rounded,
           tooltip: '通知',
-          onTap: () => showLauncherFeed(
-            context,
-            title: '公告',
-            load: () async {
-              final items = await LauncherAnnouncements(
-                controller.platform.dataDirectory,
-              ).load();
-              return items.isEmpty
-                  ? '暂时没有公告。'
-                  : items
-                      .map((item) =>
-                          '${item.title.isEmpty ? '公告' : item.title}\n${item.body}')
-                      .join('\n\n');
-            },
-          ),
+          onTap: onAnnouncements,
         );
       case 'theme':
         return _TopIcon(

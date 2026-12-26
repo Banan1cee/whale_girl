@@ -1,0 +1,91 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:whale_launcher/app/launcher_controller.dart';
+import 'package:whale_launcher/data/api/launcher_api.dart';
+import 'package:whale_launcher/main.dart';
+import 'package:whale_launcher/platform/launcher_platform.dart';
+import 'package:whale_launcher/platform/windows_host_platform.dart';
+
+const noticeId = '2026-12-main-repository-restored-startup';
+const noticeTitle = '鲸鲸主仓库已恢复，感谢大家一路支持';
+
+void main() {
+  testWidgets('Windows 首次启动显示恢复公告，关闭后重开只在铃铛里回看', (tester) async {
+    tester.view.physicalSize = const Size(1240, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final root = Directory.systemTemp.createTempSync('whale-notice-launch-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final data = Directory('${root.path}/data')..createSync();
+    final state = File('${data.path}/announcements-state.json');
+    File('${root.path}/package.json')
+        .writeAsStringSync('{"version":"4.6.3.2","updateEpoch":1}');
+    File('${data.path}/announcements.json').writeAsStringSync(jsonEncode({
+      'schema': 1,
+      'manifest_version': 6,
+      'config': {
+        'popups_enabled': true,
+        'max_popups_per_launch': 1,
+        'popup_delay_ms': 0,
+      },
+      'announcements': [
+        {
+          'id': noticeId,
+          'title': noticeTitle,
+          'body': '主仓库已恢复访问，感谢大家的支持。',
+          'min_version': '4.2.0',
+          'action': 'open_url',
+          'url': 'https://github.com/Banan1cee/whale_girl',
+        },
+      ],
+    }));
+
+    Future<void> start() async {
+      final controller = LauncherAppController(
+        platform: LauncherPlatform(root.path,
+            environment: const {}, hostPlatform: WindowsHostPlatform()),
+        api: LauncherApi(
+          client: MockClient((_) async => http.Response('{"ok":false}', 200)),
+          localRead: (_) async => {'ok': false},
+        ),
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(LauncherApp(controller: controller));
+      await tester.pumpAndSettle();
+    }
+
+    // 等文件 I/O 完成，虚拟时钟单独前进不会驱动系统文件读写。
+    Future<void> waitFor(bool Function() ready) async {
+      for (var attempt = 0; attempt < 60 && !ready(); attempt++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    await start();
+    await waitFor(() => find.text(noticeTitle).evaluate().isNotEmpty);
+    expect(find.text(noticeTitle), findsOneWidget);
+    await tester.tap(find.text('知道了'));
+    await waitFor(state.existsSync);
+    expect(jsonDecode(state.readAsStringSync())['read'], contains(noticeId));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await start();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text(noticeTitle), findsNothing);
+    await tester.tap(find.byTooltip('通知'));
+    await waitFor(() => find.textContaining(noticeTitle).evaluate().isNotEmpty);
+    expect(find.textContaining(noticeTitle), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+}
