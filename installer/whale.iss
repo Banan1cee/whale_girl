@@ -187,6 +187,7 @@ Source: "..\launcher_flutter\build\windows\x64\runner\Release\*.dll"; DestDir: "
 Source: "..\launcher_flutter\build\windows\x64\runner\Release\launcher_runtime\*"; DestDir: "{app}\launcher_runtime"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\launcher_flutter\scripts\local-stickers.cjs"; DestDir: "{app}\launcher_flutter\scripts"; Flags: ignoreversion
+Source: "..\launcher_flutter\scripts\diagnostic-report.cjs"; DestDir: "{app}\launcher_flutter\scripts"; Flags: ignoreversion
 Source: "..\server.js"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 ; 诊断页入口会继续调用 uia-diag.py，两个脚本必须一起安装。
 Source: "..\scripts\tools\uia-check.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion

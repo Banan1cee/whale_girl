@@ -15,8 +15,7 @@ Future<void> showUpdateDialog(
     BuildContext context, LauncherAppController controller,
     {bool automatic = false}) async {
   if (_showingUpdate || controller.version.isEmpty) return;
-  final request = LauncherUpdate.check(
-      controller.platform.rootDirectory, controller.version);
+  final request = controller.checkForUpdates();
   if (automatic) {
     try {
       if (await request == null) return;
@@ -158,6 +157,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
       builder: (context, snapshot) {
         final release = snapshot.data;
         final current = widget.controller.version;
+        final policy = release?.policyFor(current) ?? UpdatePolicy.ok;
         final fullPackage = release?.packages['full'];
         final selected = release?.packages[_slim ? 'slim' : 'full'];
         return PopScope(
@@ -172,7 +172,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
                   Navigator.pop(context);
                 }),
               if (!_busy) ...[
-                LauncherButton('关闭', onPressed: () => Navigator.pop(context)),
+                LauncherButton(policy.blocksStart ? '返回启动器' : '关闭',
+                    onPressed: () => Navigator.pop(context)),
                 LauncherButton('打开发布页',
                     onPressed: () => openLauncherLink(context,
                         release?.releasePage ?? LauncherUpdate.releases)),
@@ -213,6 +214,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
                     Small('当前版本 $current，暂无可用更新。')
                   else ...[
                     Small('当前版本 $current'),
+                    if (policy.blocksStart)
+                      Small(policy == UpdatePolicy.kill
+                          ? '此版本已停用，需要更新后才能启动内核或桥接。仍可返回启动器备份数据。'
+                          : '此版本需要更新后才能启动内核或桥接。仍可返回启动器备份数据。'),
                     if (_checking)
                       const Small('正在检查运行环境…')
                     else if (selected != null) ...[
@@ -220,9 +225,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           '更新方式  ${_slim ? "精简升级" : "完整包"}    下载大小  ${(selected.bytes / 1048576).toStringAsFixed(1)} MiB'),
                       if (Platform.isWindows || Platform.isLinux)
                         Small(_slim ? '可以复用已有运行环境' : '使用完整包更新运行环境'),
-                      if (_slim && Platform.isWindows && fullPackage != null)
-                        Small(
-                            '精简包下载失败时会自动改用完整包（${(fullPackage.bytes / 1048576).toStringAsFixed(1)} MiB）。'),
+                      if (_slim && Platform.isWindows)
+                        Small(fullPackage == null
+                            ? '精简包不可用时会尝试下载完整包，可能需要更多流量。'
+                            : '精简包下载失败时会自动改用完整包（${(fullPackage.bytes / 1048576).toStringAsFixed(1)} MiB）。'),
                     ],
                     const SizedBox(height: 12),
                     SelectableText(release.notes),

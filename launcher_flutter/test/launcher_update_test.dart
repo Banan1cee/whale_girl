@@ -9,6 +9,49 @@ import 'package:whale_launcher/data/api/launcher_update.dart';
 import 'package:whale_launcher/data/api/remote_feed.dart';
 
 void main() {
+  test('精确强制名单、熔断、旧清单时间和跨代策略互不串用', () {
+    LauncherUpdate parse(Map<String, dynamic> fields) => LauncherUpdate.parse(
+        jsonEncode({'latest': '4.6.4', 'epoch': 1, ...fields}))!;
+    final exact = parse({
+      'force_versions': ['4.6.1'],
+      'force': false
+    });
+    expect(exact.policyFor('4.6.1.0'), UpdatePolicy.force);
+    expect(exact.policyFor('4.6.1.1'), UpdatePolicy.warn);
+    expect(exact.policyFor('4.6.4'), UpdatePolicy.ok);
+    expect(exact.policyFor('4.6.5'), UpdatePolicy.ok);
+    expect(exact.policyFor(''), UpdatePolicy.ok);
+    for (final bad in [
+      null,
+      <String>[],
+      '4.6.1',
+      [123],
+      ['4.6.1', 'bad'],
+      List.filled(257, '4.6.1')
+    ]) {
+      expect(parse({'force': true, 'force_versions': bad}).policyFor('4.6.1'),
+          UpdatePolicy.warn);
+    }
+    final kill = parse({'force_versions': <String>[], 'kill_below': '4.6.2'});
+    expect(kill.policyFor('4.6.1'), UpdatePolicy.kill);
+    expect(kill.policyFor('4.6.2'), UpdatePolicy.warn);
+    expect(parse({'kill_below': '4.17'}).policyFor('4.6.1'), UpdatePolicy.warn);
+    final old = parse({'force': true, 'force_from': '4.6.1'});
+    expect(old.policyFor('4.6.0'), UpdatePolicy.warn);
+    expect(old.policyFor('4.6.1'), UpdatePolicy.force);
+    final clock =
+        parse({'released_at': '2026-01-01T00:00:00Z', 'force_after_hours': 2});
+    expect(clock.policyFor('4.6.1', now: DateTime.utc(2026, 1, 1, 1, 59, 59)),
+        UpdatePolicy.warn);
+    expect(clock.policyFor('4.6.1', now: DateTime.utc(2026, 1, 1, 2)),
+        UpdatePolicy.force);
+    expect(parse({'released_at': 'bad'}).policyFor('4.6.1'), UpdatePolicy.warn);
+    final next = parse({'epoch': 2, 'kill_below': '4.6.3', 'force': true});
+    expect(next.forInstallation('4.6.1', 1)!.policyFor('4.6.1'),
+        UpdatePolicy.warn);
+    expect(next.forInstallation('4.6.1', 3), isNull);
+  });
+
   const release = LauncherUpdate('4.4.1', 1, '摘要');
   const name = 'whale-girl-4.4.1-setup.exe';
   final bytes = utf8.encode('fake installer');

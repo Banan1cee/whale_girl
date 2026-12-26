@@ -49,6 +49,30 @@ test('端口发现文件与状态返回实际端口和进程，关停后撤销�
   assert.equal(fs.existsSync(file), false);
 });
 
+test('桌面临时兼容连接只可使用回环随机端口，不沿用配置端口或修改配置', async t => {
+  const busy = await boot();
+  t.after(() => busy.close());
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-local-only-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 6 }));
+  const file = path.join(root, 'config.json');
+  const original = JSON.stringify({ server: { host: '127.0.0.1', port: busy.port } });
+  fs.writeFileSync(file, original);
+  const options = { root, env: { WHALE_LOG_FILE: '' }, desktopLoopback: true };
+  const app = await startServer(options);
+  try {
+    assert.equal(app.host, '127.0.0.1');
+    assert.notEqual(app.port, busy.port);
+    assert.ok(app.port > 0);
+    const denied = await fetch(app.url + '/api/bridge/heartbeat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+  } finally { await app.close(); }
+  await assert.rejects(startServer({ ...options, port: 0 }), /不能同时/);
+  await assert.rejects(startServer({ ...options, desktopIpc: true }), /不能同时/);
+});
+
 test('桌面本机内核遇到占用时由系统另分端口，明确指定的端口仍严格执行', async t => {
   const other = await boot();
   t.after(() => other.close());
