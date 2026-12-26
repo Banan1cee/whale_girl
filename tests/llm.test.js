@@ -100,6 +100,29 @@ test('流式请求能拼出完整回复', async () => {
   await fake.close();
 });
 
+test('流式请求在分隔符跨块时每个事件只输出一次文本、记录一次用量', async () => {
+  const client = makeClient('http://127.0.0.1');
+  const frame = 'data: {"choices":[{"delta":{"content":"鲸"}}],"usage":{"total_tokens":3}}';
+  for (const sep of ['\n\n', '\r\n\r\n', '\n\r\n', '\r\n\n']) {
+    const text = frame + sep + frame + sep + 'data: [DONE]' + sep;
+    // 逐字符送入，覆盖合法 JSON、行尾和空行之间的每个切分点。
+    const chunks = Array.from(text);
+    client._open = async () => ({
+      req: { destroy() {} },
+      res: {
+        statusCode: 200, setEncoding() {}, destroy() {},
+        async *[Symbol.asyncIterator]() { yield* chunks; },
+      },
+    });
+    let usage = 0;
+    client._recordUsage = (json) => { usage += json.usage.total_tokens; };
+    const parts = [];
+    for await (const piece of client.stream({ turns: [] })) parts.push(piece);
+    assert.deepEqual(parts, ['鲸', '鲸']);
+    assert.equal(usage, 6);
+  }
+});
+
 test('API Key 错误会变成鲸鱼娘口吻的提示', async () => {
   const fake = await startFake((req, res) => {
     req.resume();

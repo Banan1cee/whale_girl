@@ -20,15 +20,14 @@ Future<void> showAnnouncementDialog(
             items: items,
             readIds: items.map((item) => item.id).toSet(),
           )),
-      onCheckUpdate:
-          onCheckUpdate == null ? null : () async => onCheckUpdate(),
+      onCheckUpdate: onCheckUpdate == null ? null : () async => onCheckUpdate(),
     );
 
-/// 公告中心：展示已读摘要与未读圆点；内容加载后通过 [onRead] 标记全部已读。
+/// 公告中心只标记这次展示的条目，避免刷新期间把新到的公告一起清掉。
 Future<void> showAnnouncementCenter(
   BuildContext context, {
   required Future<LauncherAnnouncementFeed> Function() load,
-  Future<void> Function()? onRead,
+  Future<void> Function(Iterable<String> ids)? onRead,
   FutureOr<void> Function()? onCheckUpdate,
 }) =>
     _showAnnouncementFeedDialog(
@@ -41,7 +40,7 @@ Future<void> showAnnouncementCenter(
 Future<void> _showAnnouncementFeedDialog(
   BuildContext context, {
   required Future<LauncherAnnouncementFeed> Function() request,
-  Future<void> Function()? onRead,
+  Future<void> Function(Iterable<String> ids)? onRead,
   FutureOr<void> Function()? onCheckUpdate,
 }) async {
   var readScheduled = false;
@@ -66,7 +65,10 @@ Future<void> _showAnnouncementFeedDialog(
             if (!readScheduled && onRead != null) {
               readScheduled = true;
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                unawaited(onRead());
+                if (context.mounted &&
+                    ModalRoute.of(context)?.isCurrent == true) {
+                  unawaited(onRead(feed.unread.map((item) => item.id)));
+                }
               });
             }
             final unread = feed.unreadCount;
@@ -74,7 +76,8 @@ Future<void> _showAnnouncementFeedDialog(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Small('共 ${feed.items.length} 条${unread > 0 ? ' · 未读 $unread 条' : ''}'),
+                Small(
+                    '共 ${feed.items.length} 条${unread > 0 ? ' · 未读 $unread 条' : ''}'),
                 const SizedBox(height: 10),
                 for (final item in feed.items)
                   _AnnouncementCard(
@@ -95,15 +98,26 @@ Future<bool> showAnnouncementPopup(
   BuildContext context,
   LauncherAnnouncement item, {
   required bool moreAfter,
+  VoidCallback? onShown,
   FutureOr<void> Function()? onCheckUpdate,
 }) async {
   final openUrl = item.canOpenUrl;
   final checkUpdate = item.canCheckUpdate && onCheckUpdate != null;
   final hasAction = openUrl || checkUpdate;
+  var shown = false;
   final actionChosen = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
     builder: (dialog) {
+      if (!shown && onShown != null) {
+        // Windows 直接关闭主窗口不会等待对话框返回。首帧可见后即记录本条。
+        shown = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (dialog.mounted && ModalRoute.of(dialog)?.isCurrent == true) {
+            onShown();
+          }
+        });
+      }
       final theme = LauncherTheme.of(dialog);
       final colors = theme.colors;
       return PopScope(
@@ -156,17 +170,15 @@ Future<bool> showAnnouncementPopup(
     if (!context.mounted) return true;
     if (!LauncherAnnouncements.isAllowedUrl(item.url)) {
       await showAppDialog(context,
-          title: '公告',
-          body: '这条公告的链接不在允许的域名内，已拒绝打开。',
-          confirm: '知道了');
+          title: '公告', body: '这条公告的链接不在允许的域名内，已拒绝打开。', confirm: '知道了');
     } else {
       openLauncherLink(context, item.url);
     }
   } else if (actionTaken && checkUpdate) {
     await Future<void>.sync(() => onCheckUpdate());
   }
-  if (!moreAfter) return true;
-  return actionTaken;
+  // 只有明确点了“跳过本批”才跳过其余公告。
+  return !moreAfter || !hasAction || actionTaken;
 }
 
 /// 启动时按 config 顺序弹出未读公告，最多 [LauncherNoticeConfig.maxPopupsPerLaunch] 条。
@@ -186,20 +198,24 @@ Future<bool> showStartupAnnouncementPopups(
       .toList(growable: false);
   var shown = false;
   for (var index = 0; index < pending.length; index++) {
-    if (!context.mounted) break;
+    if (!context.mounted || Navigator.canPop(context)) break;
     final item = pending[index];
     final moreAfter = index + 1 < pending.length;
+    Future<void>? read;
     final keepGoing = await showAnnouncementPopup(
       context,
       item,
       moreAfter: moreAfter,
+      onShown: () => read = inbox.markRead(<String>[item.id]),
       onCheckUpdate: onCheckUpdate,
     );
     shown = true;
-    await inbox.markRead(<String>[item.id]);
+    await (read ?? inbox.markRead(<String>[item.id]));
     if (!keepGoing) {
-      await inbox.markRead(
-          pending.skip(index + 1).map((next) => next.id).toList(growable: false));
+      await inbox.markRead(pending
+          .skip(index + 1)
+          .map((next) => next.id)
+          .toList(growable: false));
       break;
     }
   }

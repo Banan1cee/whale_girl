@@ -8,8 +8,8 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:path/path.dart' as p;
 
-import '../../app/launcher_controller.dart';
 import '../../app/launcher_announcement_inbox.dart';
+import '../../app/launcher_controller.dart';
 import '../../app/theme/theme_bridge.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
@@ -18,8 +18,8 @@ import '../../data/theme/theme_web_document.dart';
 import '../../data/theme/theme_top_bar.dart';
 import '../../data/theme/launcher_theme_package.dart';
 import '../../data/api/launcher_announcements.dart';
-import '../widgets/update_dialog.dart';
 import '../widgets/announcement_dialog.dart';
+import '../widgets/update_dialog.dart';
 import '../widgets/launcher_links.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../pages/bridge_page.dart';
@@ -40,6 +40,7 @@ class LauncherShell extends StatefulWidget {
   const LauncherShell(
       {super.key, required this.controller, this.announcementInbox});
   final LauncherAppController controller;
+
   /// 测试可注入；默认由启动器数据目录创建，并负责公告状态与周期刷新。
   final LauncherAnnouncementInbox? announcementInbox;
 
@@ -63,8 +64,9 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                 version: controller.version));
     _ownsAnnouncementInbox = widget.announcementInbox == null;
     _announcementInbox.addListener(_onAnnouncementsChanged);
-    final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
-    if (desktop && !Platform.environment.containsKey('FLUTTER_TEST')) {
+    final platform = controller.platform;
+    final desktop = platform.isWindows || platform.isLinux || platform.isMacOS;
+    if (desktop && !platform.environment.containsKey('FLUTTER_TEST')) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_runStartupChecks());
       });
@@ -76,43 +78,48 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   }
 
   Future<void> _runStartupChecks() async {
-    final update = Platform.isWindows
-        ? showUpdateDialog(context, controller, automatic: true)
-        : Future<void>.value();
-    // 公告与更新同时开始读取，但启动弹窗等更新检查结束；强制/熔断优先。
-    final refreshed =
-        _announcementInbox.refresh().whenComplete(() {
-      if (mounted) _announcementInbox.startPeriodicRefresh();
-    });
-    await update;
-    await refreshed;
-    if (!mounted || controller.updateBlocked) return;
-    await showStartupAnnouncementPopups(
-      context,
-      _announcementInbox,
-      onCheckUpdate: () => showUpdateDialog(context, controller),
-    );
-  }
-
-  Future<void> _openAnnouncements() async {
-    var feed = _announcementInbox.feed;
-    feed ??= await _announcementInbox.refresh();
-    if (!mounted) return;
-    if (feed == null) {
-      await showAnnouncementDialog(
-        context,
-        load: () async => throw const HttpException('无法获取公告'),
-      );
+    // 公告请求可以并行，但必须让更新检查和可能出现的更新对话框先结束。
+    final notices = _announcementInbox.refreshOnLaunch();
+    await showUpdateDialog(context, controller, automatic: true);
+    await notices;
+    if (!mounted ||
+        _closing ||
+        controller.shuttingDown ||
+        controller.updateBlocked) {
       return;
     }
-    final snapshot = feed;
-    await showAnnouncementCenter(
-      context,
-      load: () async => snapshot,
-      onRead: _announcementInbox.markAllRead,
-      onCheckUpdate: () => showUpdateDialog(context, controller),
-    );
+    _announcementInbox.startPeriodicRefresh();
+    if (_announcementInbox.startupPopupBatch.isEmpty) return;
+    // Windows 默认直接销毁窗口。仅在弹窗期间拦截关闭，以便写完已读记录。
+    final guardClose = Platform.isWindows &&
+        !Platform.environment.containsKey('FLUTTER_TEST') &&
+        !await windowManager.isPreventClose();
+    if (guardClose) await windowManager.setPreventClose(true);
+    try {
+      if (!mounted || _closing) return;
+      await showStartupAnnouncementPopups(
+        context,
+        _announcementInbox,
+        onCheckUpdate: () => showUpdateDialog(context, controller),
+      );
+    } finally {
+      if (guardClose && !_closing) await windowManager.setPreventClose(false);
+    }
   }
+
+  Future<void> _openAnnouncements() => showAnnouncementCenter(
+        context,
+        load: () async {
+          var feed = _announcementInbox.feed;
+          if (feed == null || feed.fromCache) {
+            feed = await _announcementInbox.refresh() ?? feed;
+          }
+          if (feed == null) throw const HttpException('无法获取公告');
+          return feed;
+        },
+        onRead: _announcementInbox.markRead,
+        onCheckUpdate: () => showUpdateDialog(context, controller),
+      );
 
   @override
   void dispose() {
@@ -126,6 +133,10 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   void onWindowClose() async {
     if (_closing) return;
     _closing = true;
+    await _announcementInbox.flushReadState().timeout(
+          const Duration(seconds: 3),
+          onTimeout: () {},
+        );
     var stopLinuxRuntime = false;
     if (controller.platform.usesManagedRuntime &&
         await controller.platform.linuxCloseAction() == 'ask') {
@@ -1105,7 +1116,8 @@ class _TopBar extends StatelessWidget {
           base: base,
           foreground: skin['bar'].color,
           icon: Icons.notifications_none_rounded,
-          tooltip: announcementUnread > 0 ? '通知（$announcementUnread 条未读）' : '通知',
+          tooltip:
+              announcementUnread > 0 ? '通知（$announcementUnread 条未读）' : '通知',
           badge: announcementUnread,
           onTap: onAnnouncements ??
               () => showAnnouncementDialog(
@@ -1282,11 +1294,12 @@ class _TopIcon extends StatelessWidget {
                                             right: -3,
                                             top: -1,
                                             child: Container(
-                                              constraints:
-                                                  const BoxConstraints(minWidth: 16),
+                                              constraints: const BoxConstraints(
+                                                  minWidth: 16),
                                               height: 16,
-                                              padding: const EdgeInsets.symmetric(
-                                                  horizontal: 3),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 3),
                                               alignment: Alignment.center,
                                               decoration: BoxDecoration(
                                                 color: colors.bad,

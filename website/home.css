@@ -270,3 +270,23 @@ section.highlights .highlights-list .story-caption {
 .android-entry span { padding: 2px 8px; font-size: 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }
 .android-entry:hover { text-decoration: underline; text-underline-offset: 4px; }
 .android-entry:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; border-radius: 6px; }
+
+.homecoming {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr);
+  gap: clamp(32px, 6vw, 88px);
+  padding-block: clamp(40px, 6vw, 80px);
+  border-bottom: 1px solid var(--line);
+  scroll-margin-top: 90px;
+}
+.letter-heading p { margin: 0 0 8px; color: var(--muted); font-size: 14px; }
+.letter-heading h2 { margin: 0 0 18px; font-size: clamp(30px, 3.2vw, 42px); }
+.letter-heading a { color: var(--accent); font-size: 15px; font-weight: 600; }
+.letter-heading a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.letter-copy { max-width: 44em; color: var(--text); font-size: 16px; line-height: 1.95; }
+.letter-copy p { margin: 0 0 1em; }
+.letter-copy .letter-signature { margin-bottom: 0; text-align: right; font-weight: 600; }
+@media (max-width: 760px) {
+  .homecoming { grid-template-columns: 1fr; gap: 22px; }
+  .letter-copy { font-size: 15px; }
+}

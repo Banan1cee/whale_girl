@@ -37,6 +37,7 @@ def runtime_snapshot(config, environ=None):
     env = os.environ if environ is None else environ
     w = _section(config, 'wechat')
     chat = _section(config, 'chat')
+    group = _section(config, 'group')
     care = _section(config, 'care')
     idle = _section(config, 'groupIdle')
     voice = _section(config, 'voice')
@@ -85,6 +86,7 @@ def runtime_snapshot(config, environ=None):
     values = {
         'STALE_AFTER': stale, 'LOG_LEVEL': level if level in ('debug', 'info', 'error') else 'info',
         'MESSAGE_SETTLE_MS': message_settle_ms, 'GROUP_MAX_BATCH_WAIT_MS': group_max_wait_ms,
+        'GROUP_MAX_REPLIES_PER_MINUTE': max(5, min(30, as_int(group.get('maxRepliesPerMinute'), 15))),
         'KEYBOARD_FALLBACK': as_bool(w.get('keyboardFallback', True), True),
         'BACKGROUND_SEND': as_bool(w.get('backgroundSend', True), True),
         'IMAGE_FETCH_MODE': 'window' if w.get('imageFetchMode') == 'window' else 'clear',

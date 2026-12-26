@@ -19,10 +19,7 @@ Future<void> showUpdateDialog(
     BuildContext context, LauncherAppController controller,
     {bool automatic = false}) async {
   if (_showingUpdate || controller.version.isEmpty) return;
-  final request = LauncherUpdate.check(
-      controller.platform.rootDirectory, controller.version);
-  // 结论先落到控制器：即使弹窗来不及展示，force/kill 也会阻止旧版继续启动内核。
-  controller.trackUpdateCheck(request);
+  final request = controller.checkForUpdates();
   if (automatic) {
     final LauncherUpdateDecision decision;
     try {
@@ -49,7 +46,10 @@ Future<void> showUpdateDialog(
 
 class UpdateDialog extends StatefulWidget {
   const UpdateDialog(
-      {super.key, required this.controller, required this.request, this.onExit});
+      {super.key,
+      required this.controller,
+      required this.request,
+      this.onExit});
   final LauncherAppController controller;
   final Future<LauncherUpdateDecision> request;
 
@@ -82,6 +82,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
   bool _slim = false;
   bool _checking = true;
+  bool _downloadFailed = false;
 
   @override
   void initState() {
@@ -126,17 +127,27 @@ class _UpdateDialogState extends State<UpdateDialog> {
     if (_busy) return;
     setState(() {
       _busy = true;
+      _downloadFailed = false;
       _message = '正在准备下载…';
     });
     final client = http.Client();
     _client = client;
     File? setup;
     try {
-      setup = await WindowsUpdate(release, client).download((value) {
-        if (mounted && value != _message) setState(() => _message = value);
-      },
+      setup = await WindowsUpdate(
+        release,
+        client,
+        log: (message) => widget.controller.appendUiLog('W', '更新 · $message'),
+        cancelled: () => !mounted || _client != client,
+      ).download(
+          (value) {
+            if (mounted && value != _message) setState(() => _message = value);
+          },
           root: widget.controller.platform.rootDirectory,
-          forceFull: full || !_slim);
+          forceFull: full || !_slim,
+          onFallback: () {
+            if (mounted) setState(() => _slim = false);
+          });
       if (!mounted || _client == null) return;
       setState(() {
         _installing = true;
@@ -157,8 +168,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
       await widget.controller.shutdownForExit();
       exit(0);
     } on FormatException catch (error) {
+      _downloadFailed = !_installing;
       if (!_cancelled) _message = error.message;
     } catch (_) {
+      _downloadFailed = !_installing;
       if (!_cancelled) _message = '更新失败，请重试或打开发布页手动下载。';
     } finally {
       client.close();
@@ -200,6 +213,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
         final warning = decision?.warning ?? '';
         final colors = LauncherTheme.of(context).colors;
         final current = widget.controller.version;
+        final fullPackage = release?.packages['full'];
         final selected = release?.packages[_slim ? 'slim' : 'full'];
         return PopScope(
           canPop: !_busy && !blocking,
@@ -246,6 +260,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           selected == null
                               ? release.downloadUrl
                               : '${LauncherUpdate.releases}/download/${release.platform}-v${release.version}/${selected.name}')),
+                if (_downloadFailed && release != null && Platform.isWindows)
+                  LauncherButton('浏览器下载完整包',
+                      onPressed: () =>
+                          openLauncherLink(context, release.downloadUrl)),
                 if (release != null && _slim && !_checking)
                   LauncherButton('下载完整包',
                       onPressed: () => Platform.isWindows
@@ -280,8 +298,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
                               fontSize: LauncherTokens.body,
                               height: 1.5)),
                       const SizedBox(height: 6),
-                      Small('当前版本已被停用，请安装最新版后再继续使用。',
-                          color: colors.bad),
+                      Small('当前版本已被停用，请安装最新版后再继续使用。', color: colors.bad),
                     ],
                     if (policy == LauncherUpdatePolicy.force) ...[
                       const SizedBox(height: 6),
@@ -297,8 +314,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
                         decoration: BoxDecoration(
                           color: colors.warn.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(8),
-                          border:
-                              Border.all(color: colors.warn.withValues(alpha: 0.45)),
+                          border: Border.all(
+                              color: colors.warn.withValues(alpha: 0.45)),
                         ),
                         child: SelectableText('更新提示：$warning',
                             style: TextStyle(
@@ -316,6 +333,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           '更新方式  ${_slim ? "精简升级" : "完整包"}    下载大小  ${(selected.bytes / 1048576).toStringAsFixed(1)} MiB'),
                       if (Platform.isWindows || Platform.isLinux)
                         Small(_slim ? '可以复用已有运行环境' : '使用完整包更新运行环境'),
+                      if (_slim && Platform.isWindows && fullPackage != null)
+                        Small(
+                            '精简包下载失败时会自动改用完整包（${(fullPackage.bytes / 1048576).toStringAsFixed(1)} MiB）。'),
                     ],
                     if (Platform.isWindows)
                       const Small('校验通过后将退出鲸鲸，覆盖当前安装目录并重新启动。'),

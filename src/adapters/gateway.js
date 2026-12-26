@@ -1,6 +1,7 @@
 'use strict';
 
 const { isLocalRequest } = require('../infra/localIpc');
+const { randomBytes } = require('node:crypto');
 
 const { sendDenial } = require('../core/wechatSendPolicy');
 const { describeError } = require('../infra/errors');
@@ -152,7 +153,8 @@ class Gateway {
     this.bot = bot;
     this.chat = chat;
     this.logger = logger;
-    this.stats = { received: 0, replied: 0, sent: 0, failed: 0, lastMessageAt: 0, lastError: '' };
+    this.stats = { received: 0, replied: 0, sent: 0, failed: 0, unconfirmed: 0, lastMessageAt: 0, lastError: '' };
+    this.localDeliveries = new Map();
     // 被单轮预算取消的次数：诊断页据此判断「是不是模型太慢」，只计数不含正文。
     this.turnTimeouts = 0;
     // 本地桥接的存活信息：桥接每 20 秒来一次心跳，状态接口据此报告「桥接在线 / 离线」
@@ -222,6 +224,36 @@ class Gateway {
       : null;
     const fromBody = body && (body.token || body.verify_token || body.signature);
     return [header, query, fromBody].some((v) => String(v || '') === expected);
+  }
+
+  // 回执只用于统计本地桥接已明确放弃的回复，不保存会话和正文，也不触发重投。
+  issueDeliveryId() {
+    const now = Date.now();
+    for (const [id, expires] of this.localDeliveries) {
+      if (expires > now && this.localDeliveries.size < 1024) break;
+      this.localDeliveries.delete(id);
+    }
+    const id = randomBytes(16).toString('hex');
+    this.localDeliveries.set(id, now + 5 * 60000);
+    return id;
+  }
+
+  reportDelivery(id, reason) {
+    const messages = {
+      rate_limited: '桥接限流，未发送本次回复',
+      foreground_timeout: '微信未进入前台，发送失败。请确认微信主窗口可用并保持解锁',
+      foreground_changed: '发送前窗口或账号已变化，已中止发送',
+      text_not_sent: '回复发送失败，请在桥接日志核对会话、草稿和窗口状态',
+      text_unconfirmed: '文字可能已提交，尚未确认送达。请先核对微信，不要重复发送',
+    };
+    if (!Object.hasOwn(messages, reason)) return false;
+    const expires = this.localDeliveries.get(id);
+    if (!this.localDeliveries.delete(id) || expires <= Date.now()) return false;
+    if (reason === 'text_unconfirmed') this.stats.unconfirmed += 1;
+    else this.stats.failed += 1;
+    this.stats.lastError = reason;
+    this.logger?.warn?.('[wechat] ' + messages[reason] + ' reason=' + reason);
+    return true;
   }
 
   async handleInbound(payload, { local = false } = {}) {
@@ -303,7 +335,7 @@ class Gateway {
       return { ok: true, action: 'ignore', reason: result.reason || 'ignored' };
     }
     if (localWechat && result.reason === 'sticker_request' && result.sticker) {
-      return { ok: true, action: 'reply', reply: result.reply, stickerOnly: true, sticker: result.sticker };
+      return { ok: true, action: 'reply', deliveryId: this.issueDeliveryId(), reply: result.reply, stickerOnly: true, sticker: result.sticker };
     }
     const out = await this.send({
       chatId: msg.chatId,
@@ -351,6 +383,7 @@ class Gateway {
       ok: true,
       action: 'reply',
       reply: result.reply,
+      ...(localWechat ? { deliveryId: this.issueDeliveryId() } : {}),
       bubbles: result.bubbles || [result.reply],
       ...(wantsPat ? { pat: true, ...(patId ? { patId } : {}) } : {}),
       ...(sticker ? { sticker } : {}),

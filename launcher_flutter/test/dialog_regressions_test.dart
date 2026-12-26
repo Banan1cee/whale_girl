@@ -93,6 +93,20 @@ Future<void> settleIo(WidgetTester tester) async {
   }
 }
 
+// 文档读取、哈希校验和保存后的回读使用真实文件 I/O，不能只推进虚拟时钟。
+Future<void> waitForDialogState(
+    WidgetTester tester, bool Function() ready, String expected) async {
+  final timer = Stopwatch()..start();
+  while (!ready() || tester.binding.hasScheduledFrame) {
+    if (timer.elapsed > const Duration(seconds: 10)) {
+      fail('等待对话框状态超时，预期$expected');
+    }
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
 void main() {
   for (final colors in [LauncherColors.dark(), LauncherColors.light()]) {
     testWidgets(

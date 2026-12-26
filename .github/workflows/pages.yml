@@ -79,6 +79,15 @@ jobs:
           node tests/website-experience.test.js
           node scripts/build-website.js "$RUNNER_TEMP/website-data.json" "$RUNNER_TEMP/site"
 
+      - name: 为现有官网域名生成同一份静态站点
+        if: github.repository == 'Banan1cee/whale_girl'
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/site.tar.gz" -C "$RUNNER_TEMP/site" .
+          cd "$RUNNER_TEMP/site"
+          mv "$RUNNER_TEMP/site.tar.gz" .
+          sha256sum site.tar.gz > site.sha256
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3

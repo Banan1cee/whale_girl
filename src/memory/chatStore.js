@@ -97,11 +97,12 @@ function normalizeSummary(raw, chatId) {
 }
 
 class ChatStore {
-  constructor({ dir, logger = null, now = () => Date.now(), maxMessages = LIMITS.maxMessagesPerChat }) {
+  constructor({ dir, logger = null, now = () => Date.now(), maxMessages = LIMITS.maxMessagesPerChat, digestCap = LIMITS.digestCap }) {
     this.dir = dir;
     this.logger = logger;
     this.now = typeof now === 'function' ? now : () => now;
     this.maxMessages = Math.max(100, Number(maxMessages) || LIMITS.maxMessagesPerChat);
+    this.digestCap = digestCap;
     this.chats = new Map();
     this.manifest = null;
     this._saveTimers = new Map();
@@ -452,7 +453,13 @@ class ChatStore {
 
     fs.mkdirSync(chat.dir, { recursive: true });
     const fd = this._fd(chat);
-    fs.writeSync(fd, JSON.stringify(entry) + '\n');
+    try {
+      fs.writeFileSync(fd, JSON.stringify(entry) + '\n');
+    } catch (err) {
+      // 短写或磁盘满也可能留下残行，下次追加需要重新检查文件尾。
+      this._closeFd(chat);
+      throw err;
+    }
     // 用户消息必须先落盘再回复；assistant 也 fsync，代价很小
     if (MESSAGE_FSYNC_EVERY === 1 || entry.role === 'user') {
       try { fs.fsyncSync(fd); } catch { /* 有些文件系统不支持，忽略 */ }
@@ -551,6 +558,8 @@ class ChatStore {
 
   /** 只删「已被 summary 覆盖」的原文；未覆盖的一条都不删 */
   pruneRaw(chat, now = this.now()) {
+    // 摘要写入失败时内存水位可能领先磁盘，不能据此删除唯一可恢复的原文。
+    if (chat.dirtySummary) return { dropped: 0 };
     const covered = Number(chat.summary && chat.summary.coveredThroughSeq) || 0;
     const cutoff = now - LIMITS.rawRetentionDays * DAY_MS;
     const recent = now - DAY_MS;
@@ -584,7 +593,7 @@ class ChatStore {
   _fd(chat) {
     if (chat.fd != null) return chat.fd;
     fs.mkdirSync(chat.dir, { recursive: true });
-    chat.fd = fs.openSync(path.join(chat.dir, 'messages.jsonl'), 'a');
+    chat.fd = recordStore.openJsonlAppend(path.join(chat.dir, 'messages.jsonl'));
     return chat.fd;
   }
 
@@ -650,6 +659,7 @@ class ChatStore {
       writeJsonAtomic(path.join(chat.dir, 'summary.json'), chat.summary);
       chat.dirtySummary = false;
     } catch (err) {
+      chat.dirtySummary = true;
       if (this.logger) this.logger.error('写摘要失败：' + (err && err.message));
     }
   }
@@ -734,11 +744,19 @@ class ChatStore {
       // 这些几年没动静的老会话第二天就被扫进 archive/ 找不到了。
       if (chat.meta.importedAt && now - chat.meta.importedAt < 7 * DAY_MS) continue;
       if (now - chat.lastActiveAt < LIMITS.chatArchiveIdleDays * DAY_MS) continue;
-      this._closeFd(chat);
       const target = path.join(this.dir, 'archive', chat.hash);
       try {
+        // 即使目录马上会搬走，也要先提交最后一次修改并撤掉旧路径的延迟写。
+        // 活跃会话不必因每日清理重写；仅归档时把可直接修改的 state 一并落盘。
+        chat.dirtyMeta = true;
+        this._flushPending(chat);
+        if (chat.dirtyMeta || chat.dirtySummary) continue;
+        if (chat.fd != null) fs.fsyncSync(chat.fd);
+        this._closeFd(chat);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.renameSync(chat.dir, target);
+        // 和删除会话一样，异步摘要等任务可能仍握着旧对象，不能写回活跃目录。
+        chat.deleted = true;
         this.chats.delete(chat.chatId);
         moved.push(chat.chatId);
       } catch (err) {
@@ -749,18 +767,21 @@ class ChatStore {
     return moved;
   }
 
+  _flushPending(chat) {
+    const timer = this._saveTimers.get(chat.chatId);
+    if (timer) { clearTimeout(timer); this._saveTimers.delete(chat.chatId); }
+    if (!chat.dirtyMeta && !chat.dirtySummary) return false;
+    this._flushMeta(chat);
+    if (chat.dirtySummary) this.saveSummary(chat);
+    return true;
+  }
+
   flush({ strict = false } = {}) {
     let n = 0;
     const errors = [];
     for (const chat of this.chats.values()) {
-      const timer = this._saveTimers.get(chat.chatId);
-      if (timer) { clearTimeout(timer); this._saveTimers.delete(chat.chatId); }
       try {
-        if (chat.dirtyMeta || chat.dirtySummary) {
-          this._flushMeta(chat);
-          if (chat.dirtySummary) this.saveSummary(chat);
-          n += 1;
-        }
+        if (this._flushPending(chat)) n += 1;
       } catch (err) {
         if (!strict) throw err;
         errors.push(err);

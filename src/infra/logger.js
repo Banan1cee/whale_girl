@@ -82,7 +82,7 @@ function callerSite() {
   return '';
 }
 
-function createLogger({ level = 'info', fileLevel = 'debug', file = null, tag = '' } = {}) {
+function createLogger({ level = 'info', fileLevel = 'debug', file = null, tag = '', levelOverride } = {}) {
   let stream = null;
   let lastRotateCheck = 0;
   let closed = false;
@@ -128,8 +128,13 @@ function createLogger({ level = 'info', fileLevel = 'debug', file = null, tag = 
   }
   openStream();
 
-  const threshold = LEVELS[level] ?? LEVELS.info;
-  const fileThreshold = LEVELS[fileLevel] ?? LEVELS.debug;
+  // 子 logger 共用同一个输出流和阈值。显式启动参数始终优先于文件配置。
+  function setLevels(next = {}) {
+    const requested = levelOverride || next.level;
+    level = Object.hasOwn(LEVELS, requested) ? requested : 'info';
+    fileLevel = Object.hasOwn(LEVELS, next.fileLevel) ? next.fileLevel : 'debug';
+  }
+  setLevels({ level, fileLevel });
 
   function rotateIfNeeded() {
     if (!file || !stream) return;
@@ -147,8 +152,8 @@ function createLogger({ level = 'info', fileLevel = 'debug', file = null, tag = 
 
   function emit(lv, args, tagName) {
     const n = LEVELS[lv] ?? 0;
-    const toConsole = n >= threshold;
-    const toFile = !closed && !!stream && n >= fileThreshold;
+    const toConsole = n >= LEVELS[level];
+    const toFile = !closed && !!stream && n >= LEVELS[fileLevel];
     if (!toConsole && !toFile) return;
 
     const ts = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date());
@@ -192,8 +197,9 @@ function createLogger({ level = 'info', fileLevel = 'debug', file = null, tag = 
       error: (...a) => emit('error', a, tagName),
       child: (name) => make(tagName ? `${tagName}/${name}` : String(name)),
       tag: tagName,
-      level,
-      fileLevel,
+      get level() { return level; },
+      get fileLevel() { return fileLevel; },
+      setLevels,
       close() {
         if (closePromise) return closePromise;
         closed = true;

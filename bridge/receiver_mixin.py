@@ -100,6 +100,26 @@ def image_dir_note(db, path):
 def _nested_quote_text(quoted):
     """多层引用取被引用消息自己的回复，缺失时最多向内回退两层。"""
     import xml.etree.ElementTree as _et
+
+    def _is_emoji_xml(candidate):
+        # 引用表情时 refermsg/content 是 <msg><emoji .../></msg>:0，原文没有可读文字；
+        # 原始 XML 不能漏进提示词，只标出类型，不猜画面。
+        for text in (candidate, html.unescape(candidate)):
+            emoji_xml = re.match(r'^\s*(<msg>\s*<emoji\b.*?</msg>|<emoji\b.*?(?:/>|</emoji>))\s*(?::\d+)?\s*$', text, re.S)
+            if not emoji_xml:
+                continue
+            try:
+                root = _et.fromstring(emoji_xml.group(1))
+            except _et.ParseError:
+                break
+            node = root[0] if root.tag == 'msg' and len(root) == 1 else root
+            if node.tag == 'emoji' and len(root) <= 1 and not (root.text or '').strip() and not (node.tail or '').strip():
+                return True
+            break
+        return False
+
+    if _is_emoji_xml(quoted):
+        return '（一个表情）'
     for _ in range(2):
         if not quoted.startswith('<') or '<refermsg' not in quoted:
             break
@@ -119,6 +139,9 @@ def _nested_quote_text(quoted):
         if reply:
             return reply
         quoted = references[0].findtext('content', '').strip()
+        # 内层引用没有 <title> 时会回退到它的 refermsg/content，可能正是表情 XML。
+        if _is_emoji_xml(quoted):
+            return '（一个表情）'
     return quoted
 
 
@@ -748,6 +771,31 @@ class ReceiverMixin:
             G.log_throttled('voice-fail:' + type(e).__name__, '语音识别失败：', repr(e))
             return ''
 
+    def _report_delivery(self, delivery_id, headers, reason='rate_limited'):
+        """只回传本次投递的固定原因，不带目标、正文，也不触发消息重投。"""
+        from urllib.parse import urlsplit
+        if not isinstance(delivery_id, str) or not re.fullmatch('[0-9a-f]{32}', delivery_id):
+            return
+        if reason not in ('rate_limited', 'foreground_timeout', 'foreground_changed',
+                          'text_not_sent', 'text_unconfirmed'):
+            return
+        try:
+            origin = urlsplit(self.bot_url)
+            if (origin.scheme not in ('http', 'https')
+                    or origin.hostname not in ('localhost', '127.0.0.1', '::1')
+                    or origin.username is not None or origin.password is not None):
+                return
+            url = origin._replace(path='/api/bridge/delivery-fail', query='', fragment='').geturl()
+            response = G.LOCAL_HTTP.post(
+                url, json={'deliveryId': delivery_id, 'reason': reason},
+                headers=headers, timeout=3, allow_redirects=False)
+            if response.status_code == 200:
+                return
+        except Exception:
+            # 异常可能包含请求地址、凭据或敏感正文，诊断只保留失败类型。
+            pass
+        G.log('[delivery] stage=delivery_ack result=failed reason=ack_unavailable')
+
     def on_message_inner(self, msg, listener):
         # 拍一拍的解析按需导入：tests/bridge_ast.py 会把函数抽出来在 mock env 里执行，
         # 模块级 import 在那里是未定义名字；函数内 import 在真实运行时只查一次 sys.modules。
@@ -1055,6 +1103,9 @@ class ReceiverMixin:
                     G.log_throttled('adapter-disabled', '微信网关未开启，请在启动器设置中开启 gateway.wechat.enabled')
                     return
             except Exception as e:
+                if msg.get('_inbox_ids') and not msg.get('_inbox_effect'):
+                    # 发送态未落盘，尚未调用内核。交给批次处理统一退还占位。
+                    raise
                 _msg = repr(e)
                 if '10061' in _msg or 'refused' in _msg.lower() or '积极拒绝' in _msg:
                     G.log_throttled('conn-refused', '连不上本地服务（积极拒绝 = 127.0.0.1 上没有程序在监听）。先在启动器里点「启动」，等状态变成「运行中」再来。')
@@ -1101,10 +1152,16 @@ class ReceiverMixin:
             if not bubbles:
                 bubbles = [str(data['reply'])]
             mention = str(data.get('mention') or '').strip()
-            if not G.rate_guard(username):
+            if not G.rate_guard(username, G.GROUP_MAX_REPLIES_PER_MINUTE):
+                failure = flow.record('text', 'dispatch', 'failed', 'TEXT_RATE_LIMITED') if flow else None
                 if isinstance(data.get('sticker'), dict):
-                    self.cancel_reply_sticker(data['sticker'], username)
-                G.log('这一分钟回太多了，先停一下：', G.safe_name(target))
+                    cancelled = self.cancel_reply_sticker(data['sticker'], username)
+                    if flow:
+                        flow.record('sticker', 'dispatch', 'cancelled' if cancelled else 'unconfirmed',
+                                    'STICKER_STOPPED_AFTER_RATE_LIMIT', caused_by=failure)
+                G.log('[delivery] stage=reply result=failed reason=rate_limited 这一分钟回太多了，先停一下')
+                if data.get('deliveryId'):
+                    self._report_delivery(data['deliveryId'], headers)
                 return
             if data.get('stickerOnly') is True:
                 sticker = data.get('sticker')
@@ -1139,27 +1196,47 @@ class ReceiverMixin:
             for line in bubbles:
                 if not line:
                     continue
+                from send_attempt import last_result
+                # 发送布尔值也包含「可能已提交」。只有本行新产生的结果才可决定后续气泡与表情。
+                before = last_result()
+                sent = None
                 if first and mention and is_group:
                     body = line
                     for prefix in ('@%s' % mention, '@ %s' % mention):
                         if body.startswith(prefix):
                             body = body[len(prefix):].lstrip(' ，,：:')
                             break
-                    if self.send_at(mention, body, target, username):
-                        first = False
-                        G.time.sleep(0.6)
-                        continue
-                    G.log('真 @ 失败，退回普通文本：', G.safe_name(mention))
-                    if not line.startswith('@'):
-                        line = '@%s %s' % (mention, line)
-                if not self.send_text(line, target, username):
-                    failure = flow.record('text', 'dispatch', 'failed', 'TEXT_SEND_FAILED') if flow else None
+                    sent = bool(self.send_at(mention, body, target, username))
+                    result = last_result()
+                    if not sent and (result is before or not result.terminal):
+                        G.log('真 @ 准备未完成，退回普通文本：', G.safe_name(mention))
+                        if not line.startswith('@'):
+                            line = '@%s %s' % (mention, line)
+                        sent = None
+                if sent is None:
+                    sent = self.send_text(line, target, username)
+                result = last_result()
+                fresh = result is not None and result is not before
+                uncertain = fresh and result.status == 'uncertain'
+                if not sent or uncertain:
+                    reason = 'text_unconfirmed' if uncertain else 'text_not_sent'
+                    if fresh and not uncertain:
+                        if result.reason == 'foreground_timeout':
+                            reason = 'foreground_timeout'
+                        elif result.reason in ('foreground_changed', 'foreground_identity_changed', 'uia_foreground_lost'):
+                            reason = 'foreground_changed'
+                    status = 'unconfirmed' if uncertain else 'failed'
+                    code = 'TEXT_SEND_UNCONFIRMED' if uncertain else 'TEXT_SEND_FAILED'
+                    failure = flow.record('text', 'dispatch', status, code) if flow else None
                     if isinstance(data.get('sticker'), dict):
                         cancelled = self.cancel_reply_sticker(data['sticker'], username)
                         if flow:
                             flow.record('sticker', 'dispatch', 'cancelled' if cancelled else 'unconfirmed',
                                         'STICKER_STOPPED_AFTER_TEXT_FAILURE', caused_by=failure)
-                    G.log('[delivery] stage=text result=failed reason=send_failed remainingBubbles=cancelled stickers=cancelled')
+                    G.log('[delivery] stage=text result=%s reason=%s remainingBubbles=cancelled stickers=cancelled'
+                          % (status, 'send_failed' if reason == 'text_not_sent' else reason))
+                    if data.get('deliveryId'):
+                        self._report_delivery(data['deliveryId'], headers, reason)
                     return
                 first = False
                 G.time.sleep(0.6)
@@ -1173,6 +1250,9 @@ class ReceiverMixin:
         except Exception as e:
             if msg.get('_inbox_effect'):
                 msg['_inbox_webhook_ok'] = False
+            elif msg.get('_inbox_ids'):
+                # 发生在请求前的处理异常不能被当作正常返回并标成 done。
+                raise
             G.log('处理消息异常：会话=%s 消息id=%s:%s 原因=%r'
                   % (G.safe_id(msg.get('username') or ''),
                      msg.get('shard') or '', msg.get('local_id'), e))

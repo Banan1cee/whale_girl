@@ -74,9 +74,10 @@ class LauncherNoticeConfig {
 
     return LauncherNoticeConfig(
       popupsEnabled: enabled is bool ? enabled : true,
-      maxPopupsPerLaunch: number(raw['max_popups_per_launch'],
-          defaultMaxPopups, 0, maxPopupsLimit),
-      popupDelayMs: number(raw['popup_delay_ms'], defaultDelayMs, 0, maxDelayMs),
+      maxPopupsPerLaunch: number(
+          raw['max_popups_per_launch'], defaultMaxPopups, 0, maxPopupsLimit),
+      popupDelayMs:
+          number(raw['popup_delay_ms'], defaultDelayMs, 0, maxDelayMs),
     );
   }
 }
@@ -86,12 +87,14 @@ class LauncherAnnouncementFeed {
   LauncherAnnouncementFeed({
     required List<LauncherAnnouncement> items,
     this.config = const LauncherNoticeConfig(),
+    this.fromCache = false,
     Set<String> readIds = const <String>{},
   })  : items = List<LauncherAnnouncement>.unmodifiable(items),
         readIds = Set<String>.unmodifiable(readIds);
 
   final List<LauncherAnnouncement> items;
   final LauncherNoticeConfig config;
+  final bool fromCache;
   final Set<String> readIds;
 
   Iterable<LauncherAnnouncement> get unread =>
@@ -151,8 +154,7 @@ class LauncherAnnouncements {
   static final Map<String, Future<void>> _stateLocks = <String, Future<void>>{};
 
   static final RegExp _idPattern = RegExp(r'^[a-z0-9][a-z0-9._-]{0,63}$');
-  static final RegExp _versionPattern =
-      RegExp(r'^[vV]?\d+(?:\.\d+){1,3}$');
+  static final RegExp _versionPattern = RegExp(r'^[vV]?\d+(?:\.\d+){1,3}$');
   static final RegExp _titleControl = RegExp(
       r'[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]');
   static final RegExp _bodyControl = RegExp(
@@ -298,7 +300,7 @@ class LauncherAnnouncements {
     final best = await _fetchBest(timeout);
     if (best == null || best.version < cachedVersion) {
       if (cachedRaw != null) {
-        return _parse(cachedRaw, version, localEpoch, readIds);
+        return _parse(cachedRaw, version, localEpoch, readIds, fromCache: true);
       }
       throw const HttpException('无法获取公告');
     }
@@ -368,14 +370,14 @@ class LauncherAnnouncements {
   static Future<({String version, int epoch})> _readMetadata(
       String rootDirectory) async {
     try {
-      final decoded =
-          jsonDecode(await File(p.join(rootDirectory, 'package.json')).readAsString());
+      final decoded = jsonDecode(
+          await File(p.join(rootDirectory, 'package.json')).readAsString());
       if (decoded is! Map) return (version: '', epoch: 0);
       final rawVersion = decoded['version'];
-      final version = rawVersion is String &&
-              _versionPattern.hasMatch(rawVersion.trim())
-          ? rawVersion.trim()
-          : '';
+      final version =
+          rawVersion is String && _versionPattern.hasMatch(rawVersion.trim())
+              ? rawVersion.trim()
+              : '';
       final rawEpoch = decoded['updateEpoch'];
       return (
         version: version,
@@ -389,11 +391,29 @@ class LauncherAnnouncements {
   static bool _validId(Object? value) =>
       value is String && _idPattern.hasMatch(value);
 
-  Future<Map<String, String>> _readReadMap() async {
+  // Windows 上另一个读句柄也可能短暂阻止原子替换。总等待 250 ms，
+  // 长期只读或占用时保留原件，不能卡住启动和退出。
+  static Future<T> _stateFileIo<T>(Future<T> Function() action) async {
+    const delays = [30, 70, 150];
+    for (var attempt = 0;; attempt++) {
+      try {
+        return await action();
+      } on FileSystemException catch (error) {
+        if (!Platform.isWindows ||
+            attempt >= delays.length ||
+            !const {5, 32, 33}.contains(error.osError?.errorCode)) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: delays[attempt]));
+      }
+    }
+  }
+
+  Future<Map<String, String>> _readReadMap({bool forUpdate = false}) async {
     try {
       final file = File(statePath);
-      if (!await file.exists()) return <String, String>{};
-      final decoded = jsonDecode(await file.readAsString());
+      final decoded =
+          jsonDecode(utf8.decode(await _stateFileIo(file.readAsBytes)));
       if (decoded is! Map || decoded['read'] is! Map) {
         return <String, String>{};
       }
@@ -404,8 +424,13 @@ class LauncherAnnouncements {
         }
       }
       return read;
-    } catch (_) {
-      // 状态文件损坏或读不到就当没用过；下次成功读取仍能恢复功能。
+    } on PathNotFoundException {
+      return <String, String>{};
+    } on FileSystemException {
+      // 读不到旧记录时不能拿本次的几个 ID 覆盖整份历史。
+      if (forUpdate) rethrow;
+      return <String, String>{};
+    } on FormatException {
       return <String, String>{};
     }
   }
@@ -418,8 +443,7 @@ class LauncherAnnouncements {
     final entries = read.entries.toList(growable: false)
       ..sort((a, b) => b.value.compareTo(a.value));
     return <String, String>{
-      for (final entry in entries.take(maxReadEntries))
-        entry.key: entry.value,
+      for (final entry in entries.take(maxReadEntries)) entry.key: entry.value,
     };
   }
 
@@ -440,7 +464,7 @@ class LauncherAnnouncements {
     await prior;
     Map<String, String> saved = <String, String>{};
     try {
-      final read = await _readReadMap();
+      final read = await _readReadMap(forUpdate: true);
       final stamp = (now ?? DateTime.now()).toUtc().toIso8601String();
       for (final id in valid) {
         read[id] = stamp;
@@ -453,7 +477,7 @@ class LauncherAnnouncements {
         await temporary.writeAsString(
             jsonEncode(<String, Object?>{'read': saved}),
             flush: true);
-        await temporary.rename(file);
+        await _stateFileIo(() => temporary.rename(file));
       } catch (_) {
         try {
           if (await temporary.exists()) await temporary.delete();
@@ -475,7 +499,8 @@ class LauncherAnnouncements {
   }
 
   LauncherAnnouncementFeed _parse(
-      String raw, String localVersion, int localEpoch, Set<String> readIds) {
+      String raw, String localVersion, int localEpoch, Set<String> readIds,
+      {bool fromCache = false}) {
     final empty = LauncherAnnouncementFeed(items: <LauncherAnnouncement>[]);
     try {
       final decoded = jsonDecode(raw);
@@ -496,9 +521,12 @@ class LauncherAnnouncements {
       }
 
       final entries = <({int index, LauncherAnnouncement item})>[];
+      final seen = <String>{};
       for (var i = 0; i < list.length; i++) {
         final item = _parseItem(list[i], localVersion, localEpoch);
-        if (item != null) entries.add((index: i, item: item));
+        if (item != null && seen.add(item.id)) {
+          entries.add((index: i, item: item));
+        }
       }
       entries.sort((a, b) {
         final byPriority = b.item.priority.compareTo(a.item.priority);
@@ -510,6 +538,7 @@ class LauncherAnnouncements {
       });
       return LauncherAnnouncementFeed(
         items: entries.map((entry) => entry.item).toList(growable: false),
+        fromCache: fromCache,
         config: config,
         readIds: readIds,
       );
@@ -570,8 +599,9 @@ class LauncherAnnouncements {
         : 0;
     if (itemEpoch > 0 && localEpoch > 0 && itemEpoch != localEpoch) return null;
 
-    var publishedAt =
-        raw['published_at'] is String ? (raw['published_at'] as String).trim() : '';
+    var publishedAt = raw['published_at'] is String
+        ? (raw['published_at'] as String).trim()
+        : '';
     if (publishedAt.isNotEmpty && DateTime.tryParse(publishedAt) == null) {
       publishedAt = '';
     }

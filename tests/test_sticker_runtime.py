@@ -121,6 +121,18 @@ class RuntimeSourceTest(unittest.TestCase):
                 scope['hint']([(111, True, 0), (222, False, 5)])
             self.assertIn('PID 222', out.getvalue())
             self.assertIn('错误码 5', out.getvalue())
+            # 只验证合成的权限结果格式，多个失败项的 PID 和错误码必须一一对应。
+            multiple = io.StringIO()
+            with contextlib.redirect_stdout(multiple):
+                scope['hint']([(111, False, 5), (222, True, 0), (333, False, 87)])
+            self.assertIn('PID 111, 333', multiple.getvalue())
+            self.assertIn('错误码 5, 87', multiple.getvalue())
+            self.assertNotIn('222', multiple.getvalue())
+            clean = io.StringIO()
+            with contextlib.redirect_stdout(clean):
+                scope['hint']([])
+                scope['hint']([(111, True, 0)])
+            self.assertEqual(clean.getvalue(), '')
 
     def test_unknown_key_hint_layout_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -9,14 +9,44 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
-| 165 | UIA 搜索超时后继续重试、迟到线程仍点击窗口；微信闪到前台后在其他程序输入也会取消发送 | 搜索线程复用其他线程的控件且未初始化 COM，超时不取消；接管判断把不同时间的前台状态与全局输入合并 | 搜索线程独立初始化和构造控件，保留窗口进程归属，共享发送剩余预算，取消后阻断后续动作并隔离仍在运行的窗口；按同次采样关联前台与输入 | 4.9.3 | `tests/test_uia_navigation.py`、`tests/test_refactor_t14_attempts.py`；微信 4.2.2.13 文件传输助手实测（搜索、中文、多行、emoji、后台发送） |
-| 164 | 开启语音时，模型故障提示也可能被合成为语音 | Bot 生成了 `error` 标记，Gateway 重组回复时遗漏，桥接异常保护无法识别 | 网关保留异常标记，并用真实 Node 回复执行 Python 语音判断和文字发送循环 | 4.9.3 | `tests/bridge-module-contracts.test.js`、`tests/test_bridge_module_contracts.py` |
-| 163 | 自定义数据目录后，插件图片和表情入队成功但桥接发送失败 | 内核将 `data/stickers` 解析到运行数据目录，桥接仍拼接程序根目录 | 图片发送和发送前复核共用与内核一致的目录解析，保留越界和文件安全校验 | 4.9.3 | `tests/bridge-module-contracts.test.js`、`tests/test_bridge_module_contracts.py` |
-| 162 | 非主人输入管理员魔咒后，口令虽被遮蔽，仍残留在消息字段并可能进入提示词或会话记忆 | 仅替换 `msg.text`，`spokenText` 与 `cleanText` 仍从原始正文生成 | 魔咒命中时统一用遮蔽文本构造下游消息；未授权输入仍按普通对话处理，口令不进入上下文、提示词或记忆 | 4.9.3 | `tests/bot.test.js`（非主人魔咒不进入结构化消息、回合、提示词和会话历史） |
-| 161 | Bing 返回首页或区域不符的结果，360 同址循环跳转或超时 | Bing 搜索入口缺少明确区域与语言，HTTP 跳转丢失服务端会话 Cookie | 使用明确区域的国际入口，识别首页响应并停止重复补搜；同源请求链携带临时 Cookie，补齐榜单错题过滤 | 4.7.3 | `tests/search-network.test.js`、`tests/search-adaptation.test.js`，真实联网查询 |
-| 160 | Flutter 启动器迁移后状态、主人/群聊选择、提醒与日记反馈、记忆恢复、诊断包和插件授权细节缺失或不一致 | Flutter 页面未完整承接旧版展示、联系人选择、恢复选择及权限确认行为，部分写入与命令结果处理也不完整 | 补齐状态字段与服务端时间戳、联系人选择及旧配置兼容、待保存设置刷新、提醒目标和日记状态、自动快照与失败处理、脱敏诊断资料和逐项权限选择 | 4.7.2 | `launcher_flutter/test/launcher_api_test.dart`、`persona_page_test.dart`、`reminders_page_test.dart`、`plugin_market_service_test.dart`、`launcher_regressions_test.dart`、`scripts/test-local-configuration.cjs` |
-| 159 | Markdown 的四至六级标题、引用及分隔线未完整适配启动器主题，长文和宽表格阅读不便 | 文档样式只覆盖部分元素，两个展示入口分别维护 Markdown 参数 | 统一为 LauncherMarkdown，补齐主题样式与阅读层级、限制正文宽度并让表格横向滚动 | 4.6.1 | `launcher_flutter/test/launcher_markdown_test.dart`（全部文字类型、5 份实际文档、深浅主题与窄宽窗口、表格滚动） |
-| 158 | 插件市场免责声明在深色模式下文字过暗，难以阅读 | Markdown 读取 Flutter 原生 Material 主题，无法继承 material_ui 启动器配色 | 文档页与插件图文介绍共用显式 Markdown 样式，标题、正文和链接使用启动器主题颜色 | 4.6.1 | `launcher_flutter/test/dialog_regressions_test.dart`（深色、浅色实际文字颜色及确认重试） |
+| 195 | 跨代迁移继承旧代强制更新，错误停用阈值也可能阻止启动 | 两条开发线使用不同的更新决策接口，旧策略没有完整隔离发布代次和无效阈值 | 统一决策入口，跨代只提示迁移，无效阈值不参与熔断；保留离线时已经确认的阻断结果 | 4.9.3 | `launcher_flutter/test/launcher_update_test.dart`、`launcher_flutter/test/launcher_lifecycle_test.dart`、`launcher_flutter/test/launcher_update_policy_test.dart` |
+| 194 | UIA 搜索超时后继续重试、迟到线程仍点击窗口；微信闪到前台后在其他程序输入也会取消发送 | 搜索线程复用其他线程的控件且未初始化 COM，超时不取消；接管判断把不同时间的前台状态与全局输入合并 | 搜索线程独立初始化和构造控件，保留窗口进程归属，共享发送剩余预算，取消后阻断后续动作并隔离仍在运行的窗口；按同次采样关联前台与输入 | 4.9.3 | `tests/test_uia_navigation.py`、`tests/test_refactor_t14_attempts.py`；微信 4.2.2.13 文件传输助手实测（搜索、中文、多行、emoji、后台发送） |
+| 193 | 开启语音时，模型故障提示也可能被合成为语音 | Bot 生成了 `error` 标记，Gateway 重组回复时遗漏，桥接异常保护无法识别 | 网关保留异常标记，并用真实 Node 回复执行 Python 语音判断和文字发送循环 | 4.9.3 | `tests/bridge-module-contracts.test.js`、`tests/test_bridge_module_contracts.py` |
+| 192 | 自定义数据目录后，插件图片和表情入队成功但桥接发送失败 | 内核将 `data/stickers` 解析到运行数据目录，桥接仍拼接程序根目录 | 图片发送和发送前复核共用与内核一致的目录解析，保留越界和文件安全校验 | 4.9.3 | `tests/bridge-module-contracts.test.js`、`tests/test_bridge_module_contracts.py` |
+| 191 | 非主人输入管理员魔咒后，口令虽被遮蔽，仍残留在消息字段并可能进入提示词或会话记忆 | 仅替换 `msg.text`，`spokenText` 与 `cleanText` 仍从原始正文生成 | 魔咒命中时统一用遮蔽文本构造下游消息；未授权输入仍按普通对话处理，口令不进入上下文、提示词或记忆 | 4.9.3 | `tests/bot.test.js`（非主人魔咒不进入结构化消息、回合、提示词和会话历史） |
+| 190 | Bing 返回首页或区域不符的结果，360 同址循环跳转或超时 | Bing 搜索入口缺少明确区域与语言，HTTP 跳转丢失服务端会话 Cookie | 使用明确区域的国际入口，识别首页响应并停止重复补搜；同源请求链携带临时 Cookie，补齐榜单错题过滤 | 4.7.3 | `tests/search-network.test.js`、`tests/search-adaptation.test.js`，真实联网查询 |
+| 189 | Flutter 启动器迁移后状态、主人/群聊选择、提醒与日记反馈、记忆恢复、诊断包和插件授权细节缺失或不一致 | Flutter 页面未完整承接旧版展示、联系人选择、恢复选择及权限确认行为，部分写入与命令结果处理也不完整 | 补齐状态字段与服务端时间戳、联系人选择及旧配置兼容、待保存设置刷新、提醒目标和日记状态、自动快照与失败处理、脱敏诊断资料和逐项权限选择 | 4.7.2 | `launcher_flutter/test/launcher_api_test.dart`、`persona_page_test.dart`、`reminders_page_test.dart`、`plugin_market_service_test.dart`、`launcher_regressions_test.dart`、`scripts/test-local-configuration.cjs` |
+| 188 | Markdown 的四至六级标题、引用及分隔线未完整适配启动器主题，长文和宽表格阅读不便 | 文档样式只覆盖部分元素，两个展示入口分别维护 Markdown 参数 | 统一为 LauncherMarkdown，补齐主题样式与阅读层级、限制正文宽度并让表格横向滚动 | 4.6.1 | `launcher_flutter/test/launcher_markdown_test.dart`（全部文字类型、5 份实际文档、深浅主题与窄宽窗口、表格滚动） |
+| 187 | 插件市场免责声明在深色模式下文字过暗，难以阅读 | Markdown 读取 Flutter 原生 Material 主题，无法继承 material_ui 启动器配色 | 文档页与插件图文介绍共用显式 Markdown 样式，标题、正文和链接使用启动器主题颜色 | 4.6.1 | `launcher_flutter/test/dialog_regressions_test.dart`（深色、浅色实际文字颜色及确认重试） |
+| 186 | 已生成回复但微信未发出，首条结果不明时还继续发送后面的内容 | 窗口异步激活后单次检查过早，已处理被误作已送达 | 等待并复核前台，明确未发与未确认回执，停止后续气泡与附件 | 4.6.4 | tests/test_text_foreground_wait.py、tests/test_user_flows.py、tests/server.test.js |
+| 185 | 旧格式没有包大小时，精简包失败后无法切换 | 切换前额外要求完整包元数据 | 缺少整组元数据时仍核验同标签的完整包校验值，部分冲突不放行 | 4.6.4 | windows_update_download_test.dart、launcher_update_test.dart |
+| 184 | 正常桥接信息标红并计入错误 | 直接按 stderr 判断所有级别 | 两页优先取结构化级别，保留真实错误 | 4.6.4 | launcher_regressions_test.dart |
+| 183 | Windows 导出日志提示资料收集失败 | 安装清单未列出收集脚本 | 补齐脚本，在临时安装布局核对默认脱敏导出 | 4.6.4 | tests/flutter-windows-package.test.js |
+| 182 | 指定事故版本仍可跳过更新并启动 | Flutter 只判断是否有更新 | 恢复精确名单、停用阈值、旧协议和跨代隔离 | 4.6.4 | launcher_update_test.dart、launcher_lifecycle_test.dart |
+| 181 | 命名管道创建失败后内核退出，用户无从重试 | 管道失败与普通退出使用同一退出码 | 专用错误提示及一次性回环端口选项，保留鉴权 | 4.6.4 | tests/server.test.js、launcher_lifecycle_test.dart |
+| 180 | 低完整性进程写入被拒难排查 | 管理员标记无法区分普通用户和低完整性进程 | 诊断只读本机进程完整性等级并提示检查安装目录 | 4.6.4 | tests/test_diagnostic_integrity.py、launcher_regressions_test.dart |
+| 179 | 后台打字激活微信、回读慢时误判残稿 | 后台优先调用控件写入，连续读到相同前缀便判为完整 | 后台按窗口投递，保留完整回读与会话检查 | 4.6.4 | tests/test_bg_live_encoding.py、tests/test_bg_text_encoding.py |
+| 178 | 微信最小化后继续使用过期坐标 | 控件可读但窗口已最小化 | 导航和提交前重新确认窗口状态 | 4.6.4 | tests/test_bg_live_encoding.py |
+| 177 | 达到桥接限流时回复没有交代 | 内核和桥接上限不同，放弃任务时只记日志 | 按配置限流并向本机发送一次性失败回执 | 4.6.4 | tests/server.test.js、tests/test_user_flows.py |
+| 176 | 待重投的消息卡住或被当成已处理 | 占位未释放，重放路径走了普通去重 | 按提交状态控制回退，结果未知不重投 | 4.6.4 | tests/test_wechat_reliability.py |
+| 175 | 停止脚本漏掉相对入口的桥接 | 只能匹配绝对脚本路径 | 按解释器或有效就绪记录确认进程归属，检查残留 | 4.6.4 | tests/windows-script-endpoint.test.js |
+| 174 | 日志等级保存不生效 | 旧输出器固化阈值，文件事件反复重载 | 同步已有子日志并对成功应用的内容去重 | 4.6.4 | tests/refactor-t03-config-values.test.js |
+| 173 | 超长定时任务提前触发，同名后续任务消失 | 最大延迟当成到期时间，旧任务按名清除 | 分段等待到期，按实例清理 | 4.6.4 | tests/scheduler.test.js |
+| 172 | 提醒时间与正文错误 | 拆分时间只匹配一部分，开头的“下”被移除 | 解析完整时分和复合单位，保留正文 | 4.6.4 | tests/reminder.test.js |
+| 171 | 群聊中名字丢失，主动搭话误叫主人 | 唤醒词全局替换，普通群搭话使用私聊模板 | 分离唤醒与内容，群聊使用群历史和群提示 | 4.6.4 | tests/addressing.test.js、tests/care-chat.test.js |
+| 170 | 群友或机器人的话进入用户人物卡 | 证据未核对发言人，或用整段聊天替代缺失证据 | 按本人消息过滤、去重并保存证据来源 | 4.6.4 | tests/memory-episode.test.js、tests/memory-evidence-source.test.js |
+| 169 | 迁移包无法还原混合文件名 | 文件名排序标准不一，解包时丢失文件内容 | 按完整路径统一排序并还原已验证内容 | 4.6.4 | tests/memory-archive-order.test.js |
+| 168 | 失败回复被压缩为新记忆 | 历史过滤规则未覆盖摘要和抽取 | 过滤出错行并保留原始序号边界 | 4.6.4 | tests/memory-error-rows.test.js |
+| 167 | 每次清理都淘汰相同记录，摘要不断累积 | 归档条目占活跃上限，缺少周期清理 | 限定活跃集、保留置顶并每天调度 | 4.6.4 | tests/memory-sweep-integrity.test.js、tests/server.test.js |
+| 166 | 只读查询生成空会话 | 查询使用了创建会话的入口 | 缺失时返回独立默认值 | 4.6.4 | tests/memory-readonly.test.js |
+| 165 | 闲置会话归档后空目录重现 | 延迟写入持有旧会话引用 | 归档前完成写盘，失效引用停止写入 | 4.6.4 | tests/memory-idle-archive.test.js |
+| 164 | 聊天归档后恢复备份丢失旧偏好 | 是否备份仅依据活跃聊天和消息数量 | 依据实际存储内容创建并核验恢复前快照，按结果提示 | 4.6.4 | tests/memory-snapshot-integrity.test.js、tests/user-experience.test.js |
+| 163 | 中断写入后下一条聊天或时间线记录重启丢失 | 末尾残行与新记录粘连 | 打开追加文件时检查末尾并隔开残行 | 4.6.4 | tests/memory-jsonl-tail.test.js |
+| 162 | 流式回复偶尔重复文字，用量也重复统计 | 收到完整 JSON 就提前消费，跨块的空行到达时又消费同一事件 | 只处理空行分隔的完整事件，保留尾段等下一块 | 4.6.4 | `tests/llm.test.js` |
+| 161 | Windows 4.6.3.1 只能点铃铛查看恢复公告，已读文件被占用时可能重复弹出 | 启动时未取公告，短时断网只取到旧缓存，文件占用会阻止读写 | 等更新对话框结束，首轮离线时重试一次，只标记实际展示的公告，短暂占用时重试读写并保护原件 | 4.6.4 | `launcher_startup_announcement_test.dart`、`launcher_announcement_popup_test.dart`、`launcher_announcement_inbox_test.dart`、`launcher_announcement_state_test.dart` |
+| 160 | 语音试发一直显示等待，重启桥接也不结束 | 已认领的请求仍然等旧桥接回写，最长等 200 秒 | 追踪接收请求的桥接进程，分阶段显示进度，支持取消，试发合成最多等 30 秒 | 4.6.2 | tests/test_voice_send_test.py、launcher_flutter/test/voice_upgrade_test.dart |
+| 159 | 语音播完还在录音，或还没开始录音就回退文字 | 启动参数不匹配，录音按键结构大小不对，窗口识别组件初始化后可能收不到播放结束通知 | 按安装位置解析任务，修正按键结构，核对播放位置和时长后才松键 | 4.6.2 | tests/test_voice_upgrade.py、tests/test_voice_media.py |
+| 158 | 升级后音色列表为空、原虚拟声卡无法选中 | 在线列表失败时缺少内置选项，旧版设备编号与新版格式不同 | 提供内置音色，按模型保留选择，精确匹配旧设备编号 | 4.6.2 | tests/test_voice_upgrade.py、launcher_flutter/test/voice_upgrade_test.dart |
 | 157 | 他人引用消息时，原文缺失、夹带 CDATA/XML，或多层引用被算到错误的人名下 | 验证 XML 后仍用正则取字段，无法正确处理 CDATA、带属性的引用节点与正文内的标签；多层引用跳过当前被引用者的回复，取成更早的原文 | 沿用 wechatauto 读库与正文解码，按已验证的 XML 节点读取字段；多层引用优先取本层回复，再限层回退；保留群发送者前缀处理、引用身份及后续资格检查 | 4.6.1 | `tests/test_receive_quote.py`、`tests/test_refactor_t14_upstream_guards.py`、`tests/bridge-quote-receive.test.js` |
 | 156 | 高 DPI、透明渲染层或新版微信下，拍一拍仍可能点偏、右键落空或认不出菜单 | 桥接另维护旧版截图判行、固定 `+56/+40` 坐标、独立菜单窗 OCR 和 `AttachThreadInput` 抢前台，绕过 `wechatauto 1.3.0.10` 的 DPI 头像定位、`WS_EX_TRANSPARENT` 安全点击与原生 UIA 菜单 | 删除桥接重复实现：只读探测复用 `_find_friend_avatar`，点击复用 `poke()`，前台复用 `force_send_foreground`；保留账号/会话复核、`send_lock` 上下限、失败退避和 `/api/pat/ack` 回执 | 4.6.1 | `tests/test_pat_send.py`、`tests/vendor-wechatauto.test.js`、`tests/test_window_activation.py` |
 | 155 | 部分微信 GIF 出现在图库却无法识别 | 结束符后附有账号尾标，校验失败导致未生成指纹 | 索引保留原文件指纹，确认识别时只提交图像部分，拒绝未知尾部 | 4.6.0 | `tests/sticker-http.test.js` |

@@ -139,6 +139,19 @@ test('命令行记忆工具可运行，服务在线或数据锁存活时拒绝�
   } finally {
     lock.releaseSync();
   }
+  fs.unlinkSync(path.join(root, 'data', 'store.json'));
+  const restore = () => spawnSync(process.execPath, [script, 'restore', bundle], {
+    encoding: 'utf8', windowsHide: true, timeout: 10000,
+  });
+  const first = restore();
+  assert.equal(first.status, 0, first.stderr);
+  assert.doesNotMatch(first.stdout, /已另存/);
+  assert.match(first.stdout, /无需创建恢复前快照/);
+  const second = restore();
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(second.stdout, /已另存/);
+  assert.equal(fs.readdirSync(path.join(root, 'data', 'backups'))
+    .filter(name => name.includes('before-restore')).length, 1);
 });
 
 test('恢复出厂在备份失败时立即停止，不执行任何删除',t=>{

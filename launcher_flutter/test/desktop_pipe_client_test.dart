@@ -356,8 +356,10 @@ void main() {
     )
       ..headers['Content-Type'] = 'application/json'
       ..body = '{"fixture":true}';
+    // 这里验证断连不重放；给 CI 的 isolate 调度留出余量，避免先触发超时。
+    // 请求超时和取消仍由独立的 deadline 用例验证。
     await expectLater(
-      client.sendWithTimeout(dropRequest, const Duration(seconds: 3)),
+      client.sendWithTimeout(dropRequest, const Duration(seconds: 15)),
       throwsA(
         isA<http.ClientException>().having(
           (http.ClientException error) => error.message,

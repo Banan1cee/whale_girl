@@ -9,9 +9,9 @@ import '../../app/theme/persona_operations.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
 import '../../ui/widgets/launcher_widgets.dart';
-import '../../ui/widgets/contact_picker.dart';
 import '../widgets/persona_preset_picker.dart';
 import '../widgets/knowledge_panel.dart';
+import '../../ui/widgets/owner_chat_picker.dart';
 
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key, required this.controller});
@@ -30,6 +30,9 @@ class _PersonaPageState extends State<PersonaPage> {
   int _loadSequence = 0;
   bool _applyingPreset = false;
   final _formKey = GlobalKey<AutoSaveFormState>();
+  String _wechatAccount = '';
+  bool _ownerReady = false;
+  bool get _canEditOwners => _ownerReady && !_loading && !_saving;
   final _name = TextEditingController();
   final _age = TextEditingController();
   final _job = TextEditingController();
@@ -185,6 +188,9 @@ class _PersonaPageState extends State<PersonaPage> {
           : const <dynamic>[];
       setState(() {
         _restoringDraft = true;
+        final wechat = config['wechat'];
+        _wechatAccount =
+            wechat is Map ? '${wechat['account'] ?? ''}'.trim() : '';
         _name.text = str('name');
         _age.text = str('age');
         _job.text = str('job');
@@ -229,6 +235,7 @@ class _PersonaPageState extends State<PersonaPage> {
                   'wechatId': '${value['wechatId'] ?? ''}',
                 };
               }).toList();
+        _ownerReady = true;
         _sourcePreset = str('sourcePreset');
         // 已应用的人设变更优先于旧表单，不能把上一份人设草稿写回新预设。
         if (_ops.sourcePreset != _sourcePreset || discardDraft) {
@@ -274,6 +281,7 @@ class _PersonaPageState extends State<PersonaPage> {
       if (!mounted || sequence != _loadSequence) return;
       setState(() {
         _loading = false;
+        _ownerReady = false;
         _error = error.message;
       });
     }
@@ -374,17 +382,19 @@ class _PersonaPageState extends State<PersonaPage> {
         if (!ownerResult.ok) {
           throw LauncherApiException(ownerResult.error ?? '称呼保存失败');
         }
-        await c.api.patchConfig(<String, dynamic>{
-          'persona.master.names': masters
-              .map((entry) => entry['name'] ?? '')
-              .where((name) => name.trim().isNotEmpty)
-              .toList(),
-          'persona.master.wxids':
-              masters.map((entry) => entry['wxid'] ?? '').toList(),
-          'persona.master.ownerContacts': <String, dynamic>{
-            'entries': masters,
-          },
-        });
+        if (_ownerReady) {
+          await c.api.patchConfig(<String, dynamic>{
+            'persona.master.names': masters
+                .map((entry) => entry['name'] ?? '')
+                .where((name) => name.trim().isNotEmpty)
+                .toList(),
+            'persona.master.wxids':
+                masters.map((entry) => entry['wxid'] ?? '').toList(),
+            'persona.master.ownerContacts': <String, dynamic>{
+              'entries': masters,
+            },
+          });
+        }
         if (generation == _ops.generation) {
           final latestDraft = c.themeSettingsDrafts.read(_draftScope);
           c.themeSettingsDrafts.commit(_draftScope, savedDraft);
@@ -591,54 +601,29 @@ class _PersonaPageState extends State<PersonaPage> {
   }
 
   Future<void> _editMasterAccount([int? index]) async {
-    final current = index == null ? <String, String>{} : _masterAccounts[index];
-    try {
-      final contacts = await c.api.contacts();
-      if (!mounted) return;
-      final selected = await showContactPicker(
-        context,
-        contacts: contacts.where((item) {
-          final id = '${item['wxid'] ?? item['id'] ?? ''}'.trim().toLowerCase();
-          return !contactIsGroup(item) &&
-              id.isNotEmpty &&
-              id != 'filehelper' &&
-              id != 'unknown' &&
-              !_masterAccounts.asMap().entries.any((entry) =>
-                  entry.key != index &&
-                  (entry.value['wxid'] ?? '').toLowerCase() == id);
-        }).toList(),
-        title: index == null ? '选择主人联系人' : '更换主人联系人',
-        selectedIds: current['wxid']?.isNotEmpty == true
-            ? <String>{current['wxid']!}
-            : const <String>{},
-      );
-      if (selected == null || selected.isEmpty || !mounted) return;
-      final contact = selected.first;
-      final wxid = '${contact['wxid'] ?? contact['id'] ?? ''}'.trim();
-      final name =
-          '${contact['name'] ?? contact['nickname'] ?? contact['remark'] ?? contact['label'] ?? ''}'
-              .trim();
-      if (wxid.isEmpty || name.isEmpty) {
-        setState(() => _error = '所选联系人缺少昵称或微信内部 ID，未修改主人名单。');
-        return;
+    final picked = await showDialog<List<Map<String, String>>>(
+      context: context,
+      builder: (_) => OwnerChatPicker(
+        api: c.api,
+        account: _wechatAccount,
+        multiple: index == null,
+        boundIds: {
+          for (var i = 0; i < _masterAccounts.length; i++)
+            if (i != index)
+              (_masterAccounts[i]['wxid'] ?? '').trim().toLowerCase(),
+        },
+      ),
+    );
+    if (!mounted || picked == null || picked.isEmpty) return;
+    setState(() {
+      if (index == null) {
+        _masterAccounts.addAll(picked);
+      } else {
+        _masterAccounts[index] = picked.single;
       }
-      final entry = <String, String>{
-        'name': name,
-        'wxid': wxid,
-        'wechatId': '${contact['wechatId'] ?? ''}'.trim(),
-      };
-      setState(() {
-        if (index == null) {
-          _masterAccounts.add(entry);
-        } else {
-          _masterAccounts[index] = entry;
-        }
-      });
-      _stageDraft();
-      _formKey.currentState?.changed(immediate: true);
-    } catch (error) {
-      if (mounted) setState(() => _error = '读取联系人失败：$error');
-    }
+    });
+    _stageDraft();
+    _formKey.currentState?.changed(immediate: true);
   }
 
   void _removeMasterAccount(int index) {
@@ -826,11 +811,12 @@ class _PersonaPageState extends State<PersonaPage> {
                       const Expanded(child: H2('主人账号（可添加多位）')),
                       LauncherButton(
                         '添加主人',
-                        onPressed: () => _editMasterAccount(),
+                        onPressed:
+                            _canEditOwners ? () => _editMasterAccount() : null,
                       ),
                     ]),
                     const SizedBox(height: 6),
-                    const Small('内部 ID 用于授权核对；昵称用于提示词展示。'),
+                    const Small('从微信私聊中选择，可一次绑定多位主人。授权时按微信内部 ID 核对。'),
                     if (_masterAccounts.isEmpty)
                       const Padding(
                         padding: EdgeInsets.only(top: 8),
@@ -854,19 +840,26 @@ class _PersonaPageState extends State<PersonaPage> {
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: <Widget>[
                                 ValueText(
-                                  (_masterAccounts[index]['name'] ?? '').isEmpty
-                                      ? '${_masterAccounts[index]['wxid']}'
-                                      : '${_masterAccounts[index]['name']} · ${_masterAccounts[index]['wxid']}',
+                                  ['name', 'wechatId', 'wxid']
+                                      .map((key) =>
+                                          _masterAccounts[index][key] ?? '')
+                                      .where((value) => value.isNotEmpty)
+                                      .toSet()
+                                      .join(' · '),
                                   bold: false,
                                 ),
                                 LauncherButton(
-                                  '编辑',
-                                  onPressed: () => _editMasterAccount(index),
+                                  '更换',
+                                  onPressed: _canEditOwners
+                                      ? () => _editMasterAccount(index)
+                                      : null,
                                 ),
                                 LauncherButton(
                                   '删除',
                                   danger: true,
-                                  onPressed: () => _removeMasterAccount(index),
+                                  onPressed: _canEditOwners
+                                      ? () => _removeMasterAccount(index)
+                                      : null,
                                 ),
                               ],
                             ),

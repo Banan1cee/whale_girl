@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:whale_launcher/app/launcher_controller.dart';
+import 'package:whale_launcher/data/api/launcher_update.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/platform/desktop_endpoint.dart';
 import 'package:whale_launcher/platform/host_control.dart';
@@ -309,6 +310,42 @@ void _expectDesktopEnvironmentAbsent(Map<String, String>? environment) {
 }
 
 void main() {
+  test('启动等待正在进行的更新检查，强制升级时拒绝启动、重启和桥接', () async {
+    final platform = _LifecyclePlatform(
+        createKernel: (_) => throw StateError('unexpected kernel'));
+    final c =
+        LauncherAppController(platform: platform, initialVersion: '4.6.1');
+    addTearDown(c.dispose);
+    final pending = Completer<LauncherUpdateDecision>();
+    final lookup = c.checkForUpdates(lookup: () => pending.future);
+    final starting = c.startAll();
+    await Future<void>.delayed(Duration.zero);
+    expect(platform.kernels, isEmpty);
+    pending.complete(LauncherUpdate.parse(
+            '{"latest":"4.6.4","epoch":1,"force_versions":["4.6.1"]}')!
+        .evaluate('4.6.1', 1));
+    await lookup;
+    await starting;
+    expect(c.statusText, contains('请先完成更新'));
+    expect(c.starting, isFalse);
+    await expectLater(
+        c.checkForUpdates(
+            lookup: () async => throw const SocketException('offline')),
+        throwsA(isA<SocketException>()));
+    await c.restartAll();
+    expect(c.statusText, contains('请先完成更新'));
+    await c.restartBridge();
+    expect(c.statusText, contains('请先完成更新'));
+    expect(platform.kernels, isEmpty);
+    expect(platform.bridges, isEmpty);
+    await c.checkForUpdates(
+        lookup: () async => LauncherUpdate.parse(
+                '{"latest":"4.6.4","epoch":1,"force_versions":[]}')!
+            .evaluate('4.6.1', 1));
+    await c.restartBridge();
+    expect(c.statusText, isNot(contains('请先完成更新')));
+  });
+
   testWidgets('first start waits for real readiness before starting bridge',
       (tester) async {
     var ready = false;
@@ -377,6 +414,44 @@ void main() {
     expect(platform.bridges, hasLength(1));
   });
 
+  test('本机端口重试不带管道凭据，下一次正常启动恢复专用管道', () async {
+    final root = await _createLifecycleRoot();
+    final platform = _CapturePlatform(root.path, environment: const {});
+    await platform.startLoopbackKernel();
+    expect(platform.desktopEndpoint, isNull);
+    final first = platform.launches.single;
+    expect(first.arguments, contains('--desktop-loopback-once'));
+    expect(first.arguments, isNot(contains('--desktop-pipe')));
+    expect(first.environment?.containsKey(DesktopEndpoint.keyEnvironment),
+        isFalse);
+    expect(first.environment?.containsKey(DesktopEndpoint.pipeEnvironment),
+        isFalse);
+    await platform.startKernel();
+    expect(platform.launches.last.arguments, contains('--desktop-pipe'));
+    await expectLater(platform.startLoopbackKernel(), throwsStateError);
+  });
+
+  testWidgets('Windows 管道权限初始化失败时明确提示，未经选择绝不改用端口', (tester) async {
+    final kernel = _FakeProcess(label: 'kernel');
+    final platform = _LifecyclePlatform(
+      createKernel: (_) => kernel,
+      desktopIpc: true,
+    );
+    final api = _LifecycleApi(() async => const LauncherRuntimeSnapshot());
+    final controller = LauncherAppController(platform: platform, api: api);
+    addTearDown(controller.dispose);
+    final starting = controller.startAll();
+    await tester.pump();
+    kernel.exitWith(78);
+    await tester.pump(const Duration(milliseconds: 1100));
+    await starting;
+    expect(platform.kernels, hasLength(1));
+    expect(platform.endpoints, isEmpty);
+    expect(controller.statusText, contains('管道'));
+    expect(controller.statusText, contains('诊断'));
+    expect(controller.canRetryLoopback, isTrue);
+  });
+
   testWidgets(
       'early owned-kernel exit is reported without creating a duplicate',
       (tester) async {
@@ -401,6 +476,7 @@ void main() {
     expect(platform.bridges, isEmpty);
     expect(controller.kernelOwned, isFalse);
     expect(controller.statusText, contains('退出'));
+    expect(controller.canRetryLoopback, isFalse);
   });
 
   testWidgets(

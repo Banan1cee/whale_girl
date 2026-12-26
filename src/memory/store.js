@@ -9,7 +9,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { ChatStore } = require('./chatStore');
+const { ChatStore, normalizeState } = require('./chatStore');
 const personCard = require('./personCard');
 const episode = require('./episode');
 const compression = require('./compression');
@@ -20,6 +20,7 @@ const recordStore = require('./recordStore');
 const { chatHash } = require('./hash');
 const format = require('./format');
 const extractor = require('./extractor');
+const { usableMessage } = require('./text');
 const formatVersion = require('./formatVersion');
 const budgetPlan = require('./budgetPlan');
 const relations = require('./relations');
@@ -77,6 +78,10 @@ class Store {
     this.llm = llm;
     this.limits = {
       maxMessages: Number(limits.maxMessages) || LIMITS.maxMessagesPerChat,
+      maxNotesPerUser: Number(limits.maxNotesPerUser) || LIMITS.maxPreferencesPerPerson,
+      maxEventsPerChat: Number.isSafeInteger(limits.maxEventsPerChat) && limits.maxEventsPerChat > 0
+        ? limits.maxEventsPerChat : LIMITS.maxEventsPerChat,
+      digestCap: Number.isSafeInteger(limits.digestCap) && limits.digestCap > 0 ? limits.digestCap : LIMITS.digestCap,
       // 对话预算由 config.memory.dialogueBudget 传入（app.js 就是这么传的），没传就用默认 5,500。
       // 分片（recent / memory / summary / reserve / relations）全部由 budgetPlan 按比例算出来，
       // 这里只保存用户可调的那一个数。
@@ -108,6 +113,7 @@ class Store {
     this.chatStore = new ChatStore({
       dir: this.memoryDir, logger, now: () => this._now(),
       maxMessages: this.limits.maxMessages,
+      digestCap: this.limits.digestCap,
     });
     this._syncSessions();
   }
@@ -170,6 +176,11 @@ class Store {
 
   /* ------------------------------ 会话 ------------------------------ */
 
+  // 未知或已归档的会话不能因为一次查询就重新落盘，键的裁剪规则与 ensureChat 一致。
+  _peekChat(key) {
+    return this.chatStore.chats.get(String(key || '').slice(0, 240));
+  }
+
   ensureSession(key, meta = {}) {
     this._assertOpen();
     const chatId = String(key || 'default').slice(0, 240);
@@ -183,20 +194,20 @@ class Store {
     this._assertOpen();
     const title = String(value || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 60);
     if (!title) return;
-    const chat = this.chatStore.ensureChat(key);
-    if (chat.title || chat.platform !== 'web' || chat.chatType !== 'private') return;
+    const chat = this._peekChat(key);
+    if (!chat || chat.title || chat.platform !== 'web' || chat.chatType !== 'private') return;
     chat.title = title;
     this.sessions.set(chat.chatId, this._view(chat));
     this.chatStore.saveMeta(chat, { immediate: true });
   }
 
   getState(key) {
-    return this.ensureSession(key).state;
+    return this._peekChat(key || 'default')?.meta.state || normalizeState(null);
   }
 
   isDuplicate(key, msgId) {
     if (!msgId) return false;
-    return this.ensureSession(key).seenIds.includes(String(msgId));
+    return this._peekChat(key || 'default')?.meta.seenIds.includes(String(msgId)) || false;
   }
 
   markSeen(key, msgId) {
@@ -213,7 +224,9 @@ class Store {
 
   redactLastMessage(key, replacement = '（已隐藏）') {
     this._assertOpen();
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return false;
+    this._archiveCache?.delete(chat.chatId);
     return this.chatStore.redactLast(chat, replacement);
   }
 
@@ -224,7 +237,7 @@ class Store {
     const chat = this.chatStore.ensureChat(key);
     const at = Number(message.ts) || this._now();
     const role = message.role === 'assistant' ? 'assistant' : 'user';
-    if (role === 'user' && message.text) {
+    if (role === 'user' && usableMessage(message)) {
       episode.ensureEpisode(chat, { now: at });
       const rotation = episode.rotateIfNeeded({
         chat,
@@ -244,7 +257,7 @@ class Store {
     // 消息和去重 id 一起落盘：崩溃后重启不会把同一条再回一遍
     if (entry.msgId) this.markSeen(key, entry.msgId);
     episode.touchEpisode(chat, entry, { now: at });
-    if (role === 'user') {
+    if (role === 'user' && usableMessage(entry)) {
       this._onUserMessage(chat, entry);
       // 关系边：规则即时（「我和小明是同事」这种），不调模型、不建卡
       this._onRelationMention(chat, entry);
@@ -320,7 +333,7 @@ class Store {
     // 连续 20 条 user 消息：轻量候选，只写偏好，不写 L2
     if (chat.meta.stats.userMessagesSinceExtract >= LIMITS.factExtractEveryUserMessages) {
       try {
-        const last = chat.messages.filter((m) => m.role === 'user').slice(-LIMITS.factExtractEveryUserMessages);
+        const last = chat.messages.filter((m) => usableMessage(m) && m.role === 'user').slice(-LIMITS.factExtractEveryUserMessages);
         const candidates = extractor.lightweightCandidates(last, { now: entry.ts });
         const byUid = new Map();
         for (const c of candidates) {
@@ -410,21 +423,20 @@ class Store {
 
   messages(key, limit = 24) {
     this._assertOpen();
-    const chat = this.chatStore.chats.get(String(key || '').slice(0, 240));
+    const chat = this._peekChat(key);
     if (!chat) return [];
     return chat.messages.slice(-Math.max(0, Number(limit) || 0));
   }
 
   recentCareMessages(key, limit = 3) {
     this._assertOpen();
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
     const count = Math.max(0, Math.min(10, Number(limit) || 0));
-    if (!count) return [];
+    if (!chat || !count) return [];
     return chat.messages
-      .filter((message) => message.role === 'assistant'
+      .filter((message) => usableMessage(message) && message.role === 'assistant'
         && typeof message.msgId === 'string'
-        && message.msgId.startsWith('care:')
-        && message.text)
+        && message.msgId.startsWith('care:'))
       .slice(-count);
   }
 
@@ -435,16 +447,17 @@ class Store {
    * 全部花在同一份没变的数据上。消息一追加缓存就自动失效，不需要手动清。
    */
   _archiveIndex(key) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
     if (!chat) return null;
-    const last = chat.messages[chat.messages.length - 1] || {};
-    const stamp = `${chat.messages.length}:${last.seq || 0}`;
+    const last = chat.messages[chat.messages.length - 1];
+    const stamp = `${chat.messages.length}:${last?.seq || 0}`;
     if (!this._archiveCache) this._archiveCache = new Map();
-    const hit = this._archiveCache.get(key);
-    if (hit && hit.stamp === stamp) return hit.index;
+    const hit = this._archiveCache.get(chat.chatId);
+    // 重置、归档重建或重新载入后，条数和末序号都可能与旧会话相同。
+    if (hit && hit.stamp === stamp && hit.last === last) return hit.index;
     const chunks = search.buildChunks(chat.messages, { chatId: chat.chatId });
     const index = search.buildIndex(chunks);
-    this._archiveCache.set(key, { stamp, index });
+    this._archiveCache.set(chat.chatId, { stamp, last, index });
     // 只留最近 16 个会话，别把几千个群的索引都揣在内存里
     if (this._archiveCache.size > 16) {
       const oldest = this._archiveCache.keys().next().value;
@@ -487,16 +500,21 @@ class Store {
     historyTurns = 0, groupHistoryTurns = 0,
   } = {}) {
     this._assertOpen();
-    const chat = this.chatStore.ensureChat(key);
+    // 空会话仍需返回完整的预算和上下文结构，但没有可物化、压缩或保存的记录。
+    const stored = this._peekChat(key);
+    const chat = stored || {
+      chatId: String(key || '').slice(0, 240), messages: [], people: new Map(),
+      summary: { text: '', tokens: 0 }, meta: { relations: [] },
+    };
     const at = Number(now) || this._now();
     const factor = Number(tokenScale);
     const relationsOn = relationsEnabled === undefined ? this.limits.relationsEnabled : relationsEnabled === true;
     const plan = Number.isFinite(factor) && factor > 0 && factor !== 1
       ? budgetPlan.planBudget(this.limits.dialogueBudget / factor, { relations: relationsOn })
       : this.plan;
-    let card = this.chatStore.getCard(chat, uid);
-    if (!card) card = this.chatStore.ensurePerson(chat, uid, name);
-    const last = chat.messages[chat.messages.length - 1];
+    const card = (stored && this.chatStore.getCard(chat, uid))
+      || personCard.newCard({ chatId: chat.chatId, uid, name, now: at });
+    const last = chat.messages.findLast(usableMessage);
     const protectSeq = Number(currentSeq) || (last && last.role === 'user' ? last.seq : 0);
     const compressed = compression.compressSync(chat, {
       currentSeq: protectSeq,
@@ -521,7 +539,7 @@ class Store {
         : (isGroup ? plan.groupRecentCount : plan.recentCount),
     });
     const recentUser = chat.messages
-      .filter((m) => m.role === 'user' && m.seq !== protectSeq && m.text)
+      .filter((m) => usableMessage(m) && m.role === 'user' && m.seq !== protectSeq)
       .slice(-2)
       .map((m) => m.text);
     const events = retrieval.selectEvents(card, {
@@ -592,7 +610,7 @@ class Store {
       const edge = relations.find(chat.meta.relations, uid, targetUid);
       const card = this.chatStore.getCard(chat, targetUid);
       const recent = chat.messages
-        .filter((m) => m.role === 'user' && String(m.uid) === String(targetUid) && m.text)
+        .filter((m) => usableMessage(m) && m.role === 'user' && String(m.uid) === String(targetUid))
         .slice(-2)
         .map((m) => m.text);
       if (!edge && !card && !recent.length) continue;
@@ -642,10 +660,16 @@ class Store {
 
   profile(key, uid, name) {
     this._assertOpen();
-    const chat = this.chatStore.ensureChat(key);
-    const registry = this.chatStore.ensurePerson(chat, uid, name);
-    const card = this.chatStore.getCard(chat, uid) || registry;
-    return this._profileView({ ...registry, ...card, uid: registry.uid });
+    const chat = this._peekChat(key);
+    const id = String(uid || 'anonymous').slice(0, 100);
+    const registry = chat?.people.get(id);
+    if (!registry) {
+      // 兼容首次发言的展示次数；真正登记与计数只由写入路径负责。
+      const card = personCard.newCard({ chatId: key, uid: id, name, now: this._now() });
+      if (name) card.count = 1;
+      return this._profileView(card);
+    }
+    return this._profileView({ ...registry, ...this.chatStore.getCard(chat, id), uid: id });
   }
 
   setNickname(key, uid, nickname) {
@@ -659,7 +683,8 @@ class Store {
 
   displayName(key, uid, fallback = '群友') {
     this._assertOpen();
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return fallback;
     const card = this.chatStore.getCard(chat, uid);
     if (!card) return fallback;
     return card.nickname || card.name || fallback;
@@ -743,7 +768,8 @@ class Store {
 
   removeNote(key, uid, needle) {
     this._assertOpen();
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return { removed: 0, notes: [] };
     const target = personCard.normalizeText(needle);
     const scope = `chat:${chat.hash}`;
     let removed = 0;
@@ -760,12 +786,13 @@ class Store {
 
   touchNotes(key, uid, texts, now = null) {
     this._assertOpen();
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return [];
     const at = Number(now) || this._now();
     const targets = new Set((texts || []).map((t) => personCard.normalizeText(t)).filter(Boolean));
     if (targets.size) {
       this._saveSubjectRecords(chat, uid, (list) => list.map((item) => {
-        if (item.state !== 'active') return item;
+        if (item.state !== 'active' || item.scope !== `chat:${chat.hash}`) return item;
         const body = personCard.normalizeText(item.text);
         if (!body || !targets.has(body)) return item;
         return {
@@ -780,7 +807,8 @@ class Store {
 
   listNotes(key) {
     this._assertOpen();
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return [];
     const out = [];
     for (const registry of chat.people.values()) {
       const card = this._viewCard(chat, registry.uid);
@@ -1025,14 +1053,16 @@ class Store {
 
   events(key, limit = 12) {
     this._assertOpen();
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return [];
     return chat.meta.events.slice(-Math.max(0, Number(limit) || 0));
   }
 
   updateEvent(key, ts, patch = {}) {
     this._assertOpen();
     if (!key || !ts) return null;
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return null;
     for (let i = chat.meta.events.length - 1; i >= 0; i -= 1) {
       if (Number(chat.meta.events[i].ts) !== Number(ts)) continue;
       let next = { ...chat.meta.events[i], ...patch, ts };
@@ -1055,7 +1085,8 @@ class Store {
   }
 
   async _closeEpisode(key, { reason = 'manual', now = null, llm = null } = {}) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return { closed: false, reason: 'no_episode' };
     const at = Number(now) || this._now();
     if (!chat.meta.episode) {
       return { closed: false, reason: chat.meta.lastClosedEpisodeId ? 'already_closed' : 'no_episode' };
@@ -1131,9 +1162,9 @@ class Store {
       const freshImport = chat.meta.importedAt && at - chat.meta.importedAt < 7 * DAY_MS;
       if (!freshImport) this.chatStore.pruneRaw(chat, at);
       evicted += this._expireRecords(chat, at);
-      this.chatStore.saveMeta(chat);
     }
     const archived = this.chatStore.archiveIdle(at);
+    for (const id of archived) this._archiveCache?.delete(id);
     this._syncSessions();
     if (evicted || archived.length) {
       if (this.logger) this.logger.info(`记忆清理：淘汰 ${evicted} 条，归档 ${archived.length} 个聊天`);
@@ -1154,42 +1185,41 @@ class Store {
     const cutoff = now - LIMITS.eventRetentionDays * DAY_MS;
     let evicted = 0;
 
-    // 中期 timeline：过期 + 去重 + 上限
+    // 归档、已删除及外会话记录不能参与活跃记录的去重和排名。
     const timeline = recordStore.readTimeline(chat.dir);
-    let timelineChanged = false;
-    const kept = [];
+    const localActive = (item) => item.state === 'active' && item.scope === scope;
+    const eventKey = (item) => JSON.stringify([item.subject, item.text]);
+    const seen = new Set();
     for (const item of timeline) {
-      if (item.kind === 'event' && item.scope === scope && !item.pinned) {
-        const ts = Number(item.ts) || 0;
-        if (ts && ts < cutoff) { evicted += 1; timelineChanged = true; continue; }
+      if (localActive(item) && item.kind === 'event' && item.pinned) seen.add(eventKey(item));
+    }
+    const kept = [];
+    const events = [];
+    const digests = [];
+    for (const item of timeline) {
+      if (localActive(item) && item.kind === 'event') {
+        if (!item.pinned) {
+          const key = eventKey(item);
+          if (item.ts < cutoff || seen.has(key)) { evicted += 1; continue; }
+          seen.add(key);
+        }
+        events.push(item);
+      } else if (localActive(item) && item.kind === 'digest') {
+        digests.push(item);
       }
       kept.push(item);
     }
-    const seen = new Set();
-    let deduped = [];
-    for (const item of kept) {
-      if (item.kind === 'event') {
-        const key = `${item.subject}|${item.text}`;
-        if (seen.has(key)) { evicted += 1; timelineChanged = true; continue; }
-        seen.add(key);
-      }
-      deduped.push(item);
+    // 时间相同时优先保留后写入的一条；只改状态，时间线仍保留原有顺序。
+    const overflow = new Set([
+      ...record.overflowRecords(events.reverse(), this.limits.maxEventsPerChat, (item) => this._recordScore(item, now)),
+      ...record.overflowRecords(digests.reverse(), this.limits.digestCap, (item) => item.ts),
+    ]);
+    if (evicted || overflow.size) {
+      recordStore.writeTimeline(chat.dir, kept.map((item) =>
+        overflow.has(item) ? { ...item, state: 'archived', archivedAt: now } : item));
+      evicted += overflow.size;
+      this.chatStore.markRecordsDirty(chat);
     }
-    const events = deduped.filter((r) => r.kind === 'event');
-    if (events.length > LIMITS.maxEventsPerChat) {
-      const overflow = events.length - LIMITS.maxEventsPerChat;
-      const ranked = events.slice().sort((a, b) => this._recordScore(a, now) - this._recordScore(b, now));
-      const drop = new Set(ranked.slice(0, overflow).map((r) => r.id));
-      deduped = deduped.map((item) => (
-        drop.has(item.id) && item.state === 'active'
-          ? { ...item, state: 'archived', archivedAt: now }
-          : item
-      ));
-      evicted += overflow;
-      timelineChanged = true;
-    }
-    // 只有真的改了才重写：sweep 每天跑，空写一遍整份 timeline 纯属浪费
-    if (timelineChanged) recordStore.writeTimeline(chat.dir, deduped);
 
     // 长期 subjects：闲置话题关闭、软删记录过期清掉
     for (const registry of chat.people.values()) {
@@ -1197,7 +1227,8 @@ class Store {
       let changed = false;
       const next = [];
       for (const item of all) {
-        if (item.scope === scope && item.kind === 'thread' && item.open) {
+        if (item.scope !== scope || item.pinned) { next.push(item); continue; }
+        if (item.state === 'active' && item.kind === 'thread' && item.open) {
           const last = Number(item.meta && item.meta.lastMentionedAt) || Number(item.ts) || now;
           if (now - last > LIMITS.threadIdleCloseDays * DAY_MS) {
             next.push({ ...item, open: false, meta: { ...(item.meta || {}), status: 'closed', closedAt: now } });
@@ -1205,14 +1236,17 @@ class Store {
             continue;
           }
         }
-        if (item.state === 'deleted' && now - (Number(item.ts) || now) > 30 * DAY_MS) {
+        if (item.state === 'deleted' && now - (item.deletedAt || item.ts || now) > 30 * DAY_MS) {
           changed = true;
           evicted += 1;
           continue;
         }
         next.push(item);
       }
-      if (changed) recordStore.writeSubjects(this.memoryDir, registry.uid, next);
+      if (changed) {
+        recordStore.writeSubjects(this.memoryDir, registry.uid, next);
+        this.chatStore.markRecordsDirty(chat);
+      }
     }
     return evicted;
   }

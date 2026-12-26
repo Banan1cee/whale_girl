@@ -65,7 +65,12 @@ function createHandler(runtime, router = createRouter(runtime)) {
 /* 启动 / 停止                                                         */
 /* ------------------------------------------------------------------ */
 
-async function startServer({ root = projectRoot(), env = process.env, port, host, desktopFallback = false, desktopIpc = false } = {}) {
+async function startServer({ root = projectRoot(), env = process.env, port, host, desktopFallback = false, desktopIpc = false, desktopLoopback = false } = {}) {
+  if (desktopLoopback) {
+    if (desktopIpc || desktopFallback || port != null || host) throw new Error('本机临时连接不能同时指定其他监听参数');
+    host = '127.0.0.1';
+    port = 0;
+  }
   if (desktopIpc && (port != null || host || desktopFallback)) throw new Error('本地 IPC 与端口参数不能同时使用');
   const session = desktopIpc ? localIpc.takeSession(env) : null;
   // 显式 HTTP 模式也不允许遗留的会话参数进入配置和插件子进程。
@@ -218,10 +223,16 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
       if (config.server.allowRemote) throw new Error('启用远程访问时请使用 HTTP 模式');
       // 只在持有数据锁时清除上一次异常结束遗留的地址。
       try { fs.unlinkSync(portFile); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-      server.listen(session.path);
-      await once(server, 'listening');
-      localIpc.restrictSession(session, root);
-  } else {
+      try {
+        server.listen(session.path);
+        await once(server, 'listening');
+        localIpc.restrictSession(session, root);
+      } catch (error) {
+        // 只标识已验证的 Windows 管道创建/权限失败。配置、数据锁及鉴权错误不能触发兼容重试。
+        if (process.platform === 'win32') error.desktopPipeUnavailable = true;
+        throw error;
+      }
+    } else {
       await listen(listenPort).catch(async err => {
         // 仅桌面自管的本机服务允许回退。复用当前数据锁和服务，避免探测空闲端口的竞争窗口。
         if (!desktopFallback || port != null || !listenPort || listenHost !== '127.0.0.1'
@@ -430,11 +441,11 @@ async function main() {
     if (desktopIpc && args.includes('--http')) throw new Error('不能同时指定本地 IPC 和 HTTP');
     instance = await startServer({
       port, desktopFallback: args.includes('--desktop-port-fallback'),
-      desktopIpc,
+      desktopIpc, desktopLoopback: args.includes('--desktop-loopback-once'),
     });
   } catch (err) {
     console.error('❌ ' + startupError(err));
-    process.exit(1);
+    process.exit(err.desktopPipeUnavailable ? 78 : 1);
   }
   printBanner(instance.runtime, instance.url);
   instance.runtime.logger.info(`服务已启动 ${instance.url || '本地 IPC'}，模式=${instance.runtime.llm.isMock ? '演示' : '真实 API'}`);
