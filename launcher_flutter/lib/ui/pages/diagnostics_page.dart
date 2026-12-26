@@ -29,6 +29,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   bool _includeRaw = false;
   int _tail = 500;
   bool _busy = false;
+  Map<String, String> _integrity = const {};
+  int _inspectedPid = -1;
+  int _integrityCheck = 0;
 
   LauncherAppController get c => widget.controller;
 
@@ -44,6 +47,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   void initState() {
     super.initState();
     c.addListener(_onControllerChanged);
+    unawaited(_checkIntegrity());
   }
 
   @override
@@ -54,13 +58,30 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   }
 
   void _onControllerChanged() {
+    unawaited(_checkIntegrity());
     if (mounted) setState(() {});
+  }
+
+  Future<void> _checkIntegrity({bool refresh = false}) async {
+    if (!c.platform.isWindows || !mounted) return;
+    final pid = c.snapshot.ownedNode ? c.snapshot.kernelPid : 0;
+    if (!refresh && pid == _inspectedPid) return;
+    _inspectedPid = pid;
+    final check = ++_integrityCheck;
+    final result = await c.platform.readProcessIntegrity(pid);
+    if (!mounted || check != _integrityCheck) return;
+    setState(() => _integrity = result);
+    if (result.isNotEmpty) {
+      c.appendUiLog(result.containsValue('low') ? 'W' : 'I',
+          '进程完整性 launcher=${result['launcher'] ?? 'unknown'} kernel=${result['kernel'] ?? 'unknown'}');
+    }
   }
 
   Future<void> _recheck() async {
     if (_busy) return;
     setState(() => _busy = true);
     await c.refreshStatus();
+    await _checkIntegrity(refresh: true);
     if (!mounted) return;
     setState(() => _busy = false);
   }
@@ -497,6 +518,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         children: <Widget>[
           const H2('自检'),
           const SizedBox(height: 10),
+          if (_integrity.containsValue('low'))
+            const Small(
+                '检测到低完整性进程，可能无法保存记忆或设置。请退出鲸鲸，检查启动器文件和安装目录的完整性标签，再从可信目录正常启动。'),
           _CheckRow(
             ok: snap.nodeUp,
             title: '内核在跑',

@@ -236,6 +236,38 @@ class LauncherPlatform {
         : data[path] as Map<String, dynamic>?;
   }
 
+  Future<Map<String, String>> readProcessIntegrity(int kernelPid) async {
+    if (!isWindows) return const {};
+    final script = p.join(rootDirectory, 'bridge', 'process_integrity.py');
+    if (!File(script).existsSync() || !File(bridgeRuntime).existsSync()) {
+      return const {};
+    }
+    try {
+      final child = await spawnProcess(
+          bridgeRuntime, ['-IB', script, '$kernelPid'],
+          workingDirectory: p.absolute(rootDirectory), runInShell: false);
+      final output = child.stdout.transform(utf8.decoder).join();
+      final errors = child.stderr.drain<void>();
+      final exit = await child.exitCode.timeout(const Duration(seconds: 3),
+          onTimeout: () {
+        child.kill();
+        return -1;
+      });
+      if (exit < 0) return const {};
+      await errors;
+      final encoded = await output;
+      if (exit != 0) return const {};
+      final data = jsonDecode(encoded) as Map<String, dynamic>;
+      const allowed = {'low', 'medium', 'high', 'system'};
+      return {
+        for (final k in ['launcher', 'kernel'])
+          if (allowed.contains(data[k])) k: data[k] as String
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
   Future<LauncherProcessInfo> startKernel() => _spawnKernel();
 
   Future<LauncherProcessInfo> startLoopbackKernel() async {

@@ -25,6 +25,16 @@ import 'package:whale_launcher/ui/pages/voice_page.dart';
 import 'package:whale_launcher/ui/pages/moments_page.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 
+class _LowIntegrityPlatform extends LauncherPlatform {
+  _LowIntegrityPlatform() : super(Directory.systemTemp.path);
+  @override
+  bool get isWindows => true;
+
+  @override
+  Future<Map<String, String>> readProcessIntegrity(int kernelPid) async =>
+      {'launcher': 'low', 'kernel': 'unknown'};
+}
+
 class _SwitchController extends LauncherAppController {
   _SwitchController({required super.platform, required super.api});
 
@@ -420,6 +430,16 @@ void main() {
       expect(find.textContaining('text [INFO]'), findsOneWidget);
     });
   }
+
+  testWidgets('低完整性和普通非管理员分开提示，不自动改系统权限', (tester) async {
+    final c = LauncherAppController(platform: _LowIntegrityPlatform());
+    addTearDown(c.dispose);
+    await tester.pumpWidget(themed(DiagnosticsPage(controller: c)));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.textContaining('低完整性'), findsOneWidget);
+    expect(find.textContaining('可能无法保存'), findsOneWidget);
+    expect(find.textContaining('自动提权'), findsNothing);
+  });
 
   testWidgets('强制更新清单会显示启动限制，关闭后仍可备份', (tester) async {
     final c = LauncherAppController(
