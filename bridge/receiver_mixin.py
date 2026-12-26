@@ -748,6 +748,28 @@ class ReceiverMixin:
             G.log_throttled('voice-fail:' + type(e).__name__, '语音识别失败：', repr(e))
             return ''
 
+    def _report_rate_limit(self, delivery_id, headers):
+        """仅对本机内核签发的回执报告限流；回执结果不触发重新投递。"""
+        from urllib.parse import urlsplit
+        if not isinstance(delivery_id, str) or not re.fullmatch('[0-9a-f]{32}', delivery_id):
+            return
+        try:
+            origin = urlsplit(self.bot_url)
+            if (origin.scheme not in ('http', 'https')
+                    or origin.hostname not in ('localhost', '127.0.0.1', '::1')
+                    or origin.username is not None or origin.password is not None):
+                return
+            url = origin._replace(path='/api/bridge/delivery-fail', query='', fragment='').geturl()
+            response = G.LOCAL_HTTP.post(
+                url, json={'deliveryId': delivery_id, 'reason': 'rate_limited'},
+                headers=headers, timeout=3, allow_redirects=False)
+            if response.status_code == 200:
+                return
+        except Exception:
+            # 异常可能包含请求地址、凭据或敏感正文，诊断只保留失败类型。
+            pass
+        G.log('[delivery] stage=rate_limit_ack result=failed reason=ack_unavailable')
+
     def on_message_inner(self, msg, listener):
         # 拍一拍的解析按需导入：tests/bridge_ast.py 会把函数抽出来在 mock env 里执行，
         # 模块级 import 在那里是未定义名字；函数内 import 在真实运行时只查一次 sys.modules。
@@ -1095,10 +1117,16 @@ class ReceiverMixin:
             if not bubbles:
                 bubbles = [str(data['reply'])]
             mention = str(data.get('mention') or '').strip()
-            if not G.rate_guard(username):
+            if not G.rate_guard(username, G.GROUP_MAX_REPLIES_PER_MINUTE):
+                failure = flow.record('text', 'dispatch', 'failed', 'TEXT_RATE_LIMITED') if flow else None
                 if isinstance(data.get('sticker'), dict):
-                    self.cancel_reply_sticker(data['sticker'], username)
-                G.log('这一分钟回太多了，先停一下：', G.safe_name(target))
+                    cancelled = self.cancel_reply_sticker(data['sticker'], username)
+                    if flow:
+                        flow.record('sticker', 'dispatch', 'cancelled' if cancelled else 'unconfirmed',
+                                    'STICKER_STOPPED_AFTER_RATE_LIMIT', caused_by=failure)
+                G.log('[delivery] stage=reply result=failed reason=rate_limited 这一分钟回太多了，先停一下')
+                if data.get('deliveryId'):
+                    self._report_rate_limit(data['deliveryId'], headers)
                 return
             if data.get('stickerOnly') is True:
                 sticker = data.get('sticker')
