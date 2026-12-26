@@ -81,10 +81,21 @@ class PluginRelayManager {
       throw failure('invalid_host_capability_input');
     }
     const existing = this.servers.get(owner.pluginId);
-    if (existing && existing.bind === bind && existing.port === port) return this.view(existing);
-    if (existing) await this.stop(plugin);
+    if (existing && existing.bind === bind && existing.requestedPort === port
+        && existing.pluginHash === owner.pluginHash && existing.pluginEpoch === owner.pluginEpoch
+        && existing.pluginAuthRevision === owner.pluginAuthRevision) {
+      // 端口 0 表示自动选择，重入时应共享本次分配的端口及失败结果。
+      return existing.starting || this.view(existing);
+    }
+    if (existing) {
+      await this.stop(plugin);
+      // 等待旧监听退出期间若已有新启动，不能覆盖它。
+      if (this.servers.has(owner.pluginId)) throw failure('plugin_relay_start_superseded');
+      if (this.closed) throw failure('capability_shutdown');
+      this.owned(plugin);
+    }
 
-    const entry = { ...owner, pluginCall: 'relay.start@1', bind, port, sockets: new Set() };
+    const entry = { ...owner, pluginCall: 'relay.start@1', bind, requestedPort: port, port, sockets: new Set() };
     const server = http.createServer((req, res) => { void this.handle(entry, req, res); });
     server.on('connection', socket => {
       entry.sockets.add(socket);
@@ -105,17 +116,23 @@ class PluginRelayManager {
       server.once('listening', onListening);
       server.listen(port, bind);
     }).then(async () => {
-      if (this.closed) {
+      if (this.closed || this.servers.get(owner.pluginId) !== entry ||
+          !isPluginTaskAuthorized(this.runtime.plugins, entry, entry.pluginCall)) {
+        if (this.servers.get(owner.pluginId) === entry) this.servers.delete(owner.pluginId);
         await this.closeEntry(entry);
         throw failure('capability_shutdown');
       }
       entry.port = server.address().port;
       return this.view(entry);
     }, async error => {
-      this.servers.delete(owner.pluginId);
+      if (this.servers.get(owner.pluginId) === entry) this.servers.delete(owner.pluginId);
       if (server.listening) await this.closeEntry(entry);
       throw failure('plugin_relay_bind_failed');
-    }).finally(() => this.pendingStarts.delete(starting));
+    }).finally(() => {
+      entry.starting = null;
+      this.pendingStarts.delete(starting);
+    });
+    entry.starting = starting;
     this.pendingStarts.add(starting);
     return starting;
   }
@@ -250,6 +267,11 @@ class PluginRelayManager {
     const entry = this.servers.get(owner.pluginId);
     if (!entry) return { listening: false, bind: '', port: 0 };
     this.servers.delete(owner.pluginId);
+    if (entry.starting) {
+      try { await entry.starting; } catch (err) {
+        if (!['capability_shutdown', 'plugin_relay_bind_failed'].includes(err?.code)) throw err;
+      }
+    }
     await this.closeEntry(entry);
     return { listening: false, bind: '', port: entry.port };
   }

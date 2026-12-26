@@ -249,6 +249,61 @@ test('R29 stopAll reports close callback errors after attempting every listener'
 });
 
 
+function pendingRelay(t) {
+  const manager = new PluginRelayManager({ plugins: { isApproved: () => true } });
+  t.after(() => manager.stopAll());
+  const servers = [];
+  t.mock.method(http, 'createServer', () => {
+    const server = new EventEmitter();
+    const port = 43123 + servers.length;
+    server.listen = () => {};
+    server.address = () => ({ port });
+    server.resolve = () => { server.listening = true; server.emit('listening'); };
+    server.close = callback => { server.listening = false; setImmediate(callback); };
+    servers.push(server);
+    return server;
+  });
+  return { manager, servers, start: () => manager.start({ bind: '127.0.0.1', port: 0 }, plugin) };
+}
+
+test('重复启动等待同一监听成功，随机端口不触发第二次绑定', async t => {
+  const f = pendingRelay(t);
+  const a = f.start(), b = f.start();
+  f.servers[0].resolve();
+  const started = await a;
+  assert.equal(started.port, 43123);
+  assert.deepEqual(await b, started);
+  const c = f.start();
+  await new Promise(setImmediate);
+  f.servers[1]?.resolve();
+  assert.deepEqual(await c, started);
+  assert.equal(f.servers.length, 1);
+});
+
+test('停止中的待建服务不能在停止完成后另行监听', async t => {
+  const f = pendingRelay(t);
+  const starting = f.start();
+  const stopped = f.manager.stop(plugin);
+  f.servers[0].resolve();
+  await assert.rejects(starting, { code: 'capability_shutdown' });
+  assert.equal((await stopped).listening, false);
+  assert.equal(f.servers[0].listening, false);
+  assert.equal(f.manager.servers.size, 0);
+});
+
+test('旧监听失败不能误删后来启动的新监听', async t => {
+  const f = pendingRelay(t);
+  const first = f.start();
+  const stopping = f.manager.stop(plugin);
+  const next = f.start();
+  f.servers[1].resolve();
+  f.servers[0].emit('error', new Error('old request'));
+  await assert.rejects(first);
+  await stopping;
+  await next;
+  assert.equal(f.manager.servers.get(plugin.id)?.server, f.servers[1]);
+});
+
 test('R29 start racing stopAll closes the late listener and rejects its start', async t => {
   const { EventEmitter } = require('node:events');
   const manager = new PluginRelayManager({ plugins: { isApproved: () => true }, logger: { warn() {} } });
