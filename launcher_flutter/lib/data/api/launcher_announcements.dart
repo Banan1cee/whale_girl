@@ -391,11 +391,29 @@ class LauncherAnnouncements {
   static bool _validId(Object? value) =>
       value is String && _idPattern.hasMatch(value);
 
-  Future<Map<String, String>> _readReadMap() async {
+  // Windows 上另一个读句柄也可能短暂阻止原子替换。总等待 250 ms，
+  // 长期只读或占用时保留原件，不能卡住启动和退出。
+  static Future<T> _stateFileIo<T>(Future<T> Function() action) async {
+    const delays = [30, 70, 150];
+    for (var attempt = 0;; attempt++) {
+      try {
+        return await action();
+      } on FileSystemException catch (error) {
+        if (!Platform.isWindows ||
+            attempt >= delays.length ||
+            !const {5, 32, 33}.contains(error.osError?.errorCode)) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: delays[attempt]));
+      }
+    }
+  }
+
+  Future<Map<String, String>> _readReadMap({bool forUpdate = false}) async {
     try {
       final file = File(statePath);
-      if (!await file.exists()) return <String, String>{};
-      final decoded = jsonDecode(await file.readAsString());
+      final decoded =
+          jsonDecode(utf8.decode(await _stateFileIo(file.readAsBytes)));
       if (decoded is! Map || decoded['read'] is! Map) {
         return <String, String>{};
       }
@@ -406,8 +424,13 @@ class LauncherAnnouncements {
         }
       }
       return read;
-    } catch (_) {
-      // 状态文件损坏或读不到就当没用过；下次成功读取仍能恢复功能。
+    } on PathNotFoundException {
+      return <String, String>{};
+    } on FileSystemException {
+      // 读不到旧记录时不能拿本次的几个 ID 覆盖整份历史。
+      if (forUpdate) rethrow;
+      return <String, String>{};
+    } on FormatException {
       return <String, String>{};
     }
   }
@@ -441,7 +464,7 @@ class LauncherAnnouncements {
     await prior;
     Map<String, String> saved = <String, String>{};
     try {
-      final read = await _readReadMap();
+      final read = await _readReadMap(forUpdate: true);
       final stamp = (now ?? DateTime.now()).toUtc().toIso8601String();
       for (final id in valid) {
         read[id] = stamp;
@@ -454,7 +477,7 @@ class LauncherAnnouncements {
         await temporary.writeAsString(
             jsonEncode(<String, Object?>{'read': saved}),
             flush: true);
-        await temporary.rename(file);
+        await _stateFileIo(() => temporary.rename(file));
       } catch (_) {
         try {
           if (await temporary.exists()) await temporary.delete();

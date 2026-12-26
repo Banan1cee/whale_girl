@@ -113,6 +113,65 @@ void main() {
     expect((await LauncherAnnouncements(dir.path).loadFeed()).unreadCount, 0);
   });
 
+  test('Windows 短暂打开已读文件时，旧记录与新公告在重启后都保留', () async {
+    final client = LauncherAnnouncements(dir.path);
+    await writeLocal(_feed([_notice('restored', '主仓库恢复')]));
+    await client.markRead(['previous']);
+    final state = File(client.statePath);
+    final handle = state.openSync();
+    final release = Future<void>.delayed(
+        const Duration(milliseconds: 85), handle.closeSync);
+    try {
+      await client.markRead(['restored']);
+    } finally {
+      await release;
+    }
+    final restarted = await LauncherAnnouncements(dir.path).loadFeed();
+    expect(restarted.readIds, containsAll(['previous', 'restored']));
+    expect(restarted.unreadCount, 0);
+    expect(dir.listSync().where((f) => f.path.endsWith('.tmp')), isEmpty);
+  }, skip: !Platform.isWindows);
+
+  test('Windows 短暂无法读取时不会把已读公告当成未读或丢掉历史', () async {
+    final client = LauncherAnnouncements(dir.path);
+    await writeLocal(_feed([_notice('previous', '已读公告')]));
+    await client.markRead(['previous']);
+    final handle = File(client.statePath).openSync(mode: FileMode.append);
+    handle.lockSync(FileLock.exclusive, 0, 1);
+    final release = Future<void>.delayed(const Duration(milliseconds: 85), () {
+      handle.unlockSync(0, 1);
+      handle.closeSync();
+    });
+    try {
+      final feed = client.loadFeed();
+      final saved = client.markRead(['restored']);
+      expect((await feed).unreadCount, 0);
+      expect((await saved).keys, containsAll(['previous', 'restored']));
+    } finally {
+      await release;
+    }
+    final restarted = await LauncherAnnouncements(dir.path).loadFeed();
+    expect(restarted.readIds, containsAll(['previous', 'restored']));
+  }, skip: !Platform.isWindows);
+
+  test('Windows 状态文件一直被占用时不覆盖原件，释放后下一次可以继续写入', () async {
+    final client = LauncherAnnouncements(dir.path);
+    await client.markRead(['previous']);
+    final state = File(client.statePath);
+    final before = state.readAsStringSync();
+    final handle = state.openSync();
+    try {
+      await client.markRead(['restored']).timeout(const Duration(seconds: 2));
+      expect(state.readAsStringSync(), before);
+      expect(dir.listSync().where((f) => f.path.endsWith('.tmp')), isEmpty);
+    } finally {
+      handle.closeSync();
+    }
+    await client.markRead(['restored']);
+    final read = jsonDecode(state.readAsStringSync())['read'] as Map;
+    expect(read.keys, containsAll(['previous', 'restored']));
+  }, skip: !Platform.isWindows);
+
   test('损坏的状态文件不丢公告，下一次已读写入覆盖为有效 JSON', () async {
     await writeLocal(_feed([_notice('notice-ok', '仍可显示')]));
     await File('${dir.path}/announcements-state.json').writeAsString('{broken');
