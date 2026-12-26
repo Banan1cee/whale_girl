@@ -1337,9 +1337,13 @@ class _ForegroundWatch:
         self.thread = None
         self.minimize_on_exit = True
         self.started_input = None
+        self.last_input = None
+        self.takeover = False
+        self.lock = threading.Lock()
 
     def start(self):
         self.started_input = _last_input_tick()
+        self.last_input = self.started_input
         if _foreground_hwnd() == self.hwnd:
             self.changed = True
         self.thread = threading.Thread(target=self._sample, daemon=True)
@@ -1347,19 +1351,28 @@ class _ForegroundWatch:
 
     def _sample(self):
         while not self.stop.wait(.002):
-            if self.started_input is not None and _last_input_tick() != self.started_input:
+            self._observe()
+
+    def _observe(self):
+        with self.lock:
+            foreground = _foreground_hwnd() == self.hwnd
+            tick = _last_input_tick()
+            previous = self.last_input if self.last_input is not None else self.started_input
+            if tick is not None and previous is not None and tick != previous:
                 self.user_input = True
-            if _foreground_hwnd() == self.hwnd:
+                if foreground:
+                    self.takeover = True
+            self.last_input = tick
+            if foreground:
                 self.changed = True
+                if tick is None or self.started_input is None:
+                    self.takeover = True
+            return self.takeover
 
     @property
     def user_takeover(self):
         # Check synchronously too, so a last-moment click cannot race the poller.
-        if self.started_input is not None and _last_input_tick() != self.started_input:
-            self.user_input = True
-        if _foreground_hwnd() == self.hwnd:
-            self.changed = True
-        return self.changed and (self.user_input or self.started_input is None)
+        return self._observe()
 
     def close(self):
         self.stop.set()
@@ -1773,6 +1786,13 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
         hwnd = 0
     if not hwnd:
         return False, "no_window"
+    try:
+        from uia_navigation import busy
+    except ImportError:
+        from .uia_navigation import busy
+    if busy(hwnd):
+        operation.record('cancelled', 'uia_search_busy')
+        raise SendPreparationStopped('UIA navigation still running')
     version = _running_wechat_version(hwnd)
     prefer_click = not version or version >= (4, 2)
     if not prefer_click and not allow_legacy_invoke:
