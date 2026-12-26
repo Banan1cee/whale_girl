@@ -1504,6 +1504,9 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             if info["edit"] is None:
                 # 点完会话后微信会重建一次控件树（实测 150 → 81 再回来），补一次物化
                 info = _ensure_tree(hwnd, log=log, unhide=False)
+            # 导航期间用户可能重新最小化微信，旧的 UIA 矩形仍然可读。
+            if user32.IsIconic(hwnd):
+                return False, "minimized"
             if info["edit"] is None:
                 return False, "no_input_field"
             if info["send_xy"] is None:
@@ -1560,6 +1563,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if not operation.can_continue():
                     raise SendPreparationStopped('background input stopped')
                 current = read_ui(hwnd)
+                if user32.IsIconic(hwnd):
+                    return False, "input_dirty" if draft_dirty else "minimized"
                 if not _target_composer(current, chat) or not _is_blank(current.get("value")):
                     return False, "input_dirty" if attempt else "input_not_empty"
                 expected = _composer_text(_expected_text(text, mode, strip_unencodable))
@@ -1625,7 +1630,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                         invoke = button.GetInvokePattern().Invoke
                     except Exception:
                         pass  # 获取接口没有提交消息，可以继续走坐标点击。
-            if invoke is None and not _click_point_on_window(hwnd, xy):
+            # Invoke 不经过坐标校验，两条提交路径都必须再次确认窗口状态。
+            if user32.IsIconic(hwnd) or (invoke is None and not _click_point_on_window(hwnd, xy)):
                 sender.end_input()
                 log("后台通道：发送按钮移出可用窗口范围，保留草稿")
                 return False, "input_dirty"

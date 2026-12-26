@@ -130,6 +130,32 @@ class LiveEncodingTests(unittest.TestCase):
     def send(self, **kwargs):
         return bg.send('鲸鲸测试', chat='测试群', hwnd=4242, **kwargs)
 
+    def test_minimized_after_open_chat_never_starts_input(self):
+        minimized = False
+
+        def navigate(*args, **kwargs):
+            nonlocal minimized
+            minimized = True
+            return True
+
+        with patch.object(bg.user32, 'IsIconic', side_effect=lambda _: minimized), \
+                patch.object(bg, 'open_chat', side_effect=navigate), \
+                patch.object(bg, '_type_text') as write:
+            self.assertEqual(self.send(char_mode='gbk'), (False, 'minimized'))
+        write.assert_not_called()
+        self.assertEqual(self.state['probes'], [])
+        self.assertEqual(self.state['clicks'], 0)
+
+    def test_minimized_after_typing_preserves_draft_instead_of_invoking_send(self):
+        invoke = Mock()
+        self.state['send_button'] = SimpleNamespace(
+            IsEnabled=True, GetInvokePattern=lambda: SimpleNamespace(Invoke=invoke))
+        with patch.object(bg.user32, 'IsIconic', side_effect=lambda _: bool(self.state['modes'])):
+            self.assertEqual(self.send(char_mode='gbk'), (False, 'input_dirty'))
+        invoke.assert_not_called()
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertEqual(self.state['text'], '鲸鲸测试')
+
     def test_ambiguous_group_navigation_is_a_terminal_identity_failure(self):
         try:
             from send_attempt import operation_for_call
