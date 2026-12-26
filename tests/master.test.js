@@ -46,8 +46,7 @@ test('主人在群里也不能绕过魔咒改配置', async () => {
   const { bot, config, cleanup } = makeBot();
   const before = config.chat.historyTurns;
   const r = await bot.decide(master('上下文 20'));
-  assert.equal(r.commandType, 'admin_hint');
-  assert.match(r.text, /管理员魔咒/);
+  assert.notEqual(r.commandType, 'admin_hint', '群聊不进入管理员提示通道');
   assert.equal(config.chat.historyTurns, before);
   cleanup();
 });
@@ -107,7 +106,7 @@ test('当前认证优先于旧记忆，不再常驻大段身份纠错', async ()
   const { bot, cleanup } = makeBot();
   const r = await bot.decide(master('我是你主人吗'));
   assert.doesNotMatch(promptOf(r), /身份纠错/);
-  assert.match(promptOf(r), /以当前认证为准/);
+  assert.match(promptOf(r), /主人身份和操作权限以程序认证为准/);
   cleanup();
 });
 
