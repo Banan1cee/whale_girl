@@ -94,6 +94,31 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
         self.assertNotIn('pass_fds', spawned.call_args.kwargs)
         self.assertNotIn('WHALE_WECHAT_MEMORY_FD', spawned.call_args.kwargs['env'])
 
+    def test_invalid_pairing_override_preserves_previous_key_and_file(self):
+        runtime, _, now = self.make_runtime()
+        original = runtime._pairing_create()
+        self.assertEqual(len(original['pairingKey']), 48)
+        self.assertGreater(original['expiresAt'], now[0])
+        saved = runtime._load_pairing()
+        for invalid in ('short', 'x' * 65, 'no+space', 'bad key!', ' validkey', '非英文字符测试用例'):
+            with self.subTest(invalid=invalid):
+                runtime.environ['WHALE_PAIRING_TOKEN'] = invalid
+                with self.assertRaises(SupervisorError) as rejected:
+                    runtime._pairing_create()
+                self.assertEqual(rejected.exception.code, 'pairing_token_invalid')
+                self.assertNotIn(invalid, str(rejected.exception))
+                self.assertEqual(runtime._pairing, saved)
+                self.assertEqual(runtime._load_pairing(), saved)
+
+    def test_console_compatible_pairing_key_boundaries_survive_restart(self):
+        runtime, _, _ = self.make_runtime()
+        for valid in ('aB12_x-Z', 'x' * 64):
+            with self.subTest(length=len(valid)):
+                runtime.environ['WHALE_PAIRING_TOKEN'] = valid
+                result = runtime._pairing_create()
+                self.assertEqual(result['pairingKey'], valid)
+                self.assertEqual(runtime._load_pairing(), {'token': valid, 'expiresAt': 0})
+
     def test_recovery_rejects_control_changes_during_probe(self):
         runtime, _, _ = self.make_runtime()
         runtime.lease.mark_recovery(reason='fixture')

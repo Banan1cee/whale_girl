@@ -79,6 +79,9 @@ CONFIG_WRITE_PATHS = frozenset({
 })
 
 
+_PAIRING_TOKEN = re.compile(r"[A-Za-z0-9_-]{8,64}")
+
+
 class SupervisorError(RuntimeError):
     def __init__(self, code: str, message: str):
         super().__init__(message)
@@ -262,7 +265,7 @@ class Supervisor:
         token = str(value.get("token") or "")
         expires = float(value.get("expiresAt") or 0)
         # 兼容自定义配对密钥及永不过期配置（expires == 0）
-        if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", token) or (expires > 0 and expires <= self.clock()):
+        if not _PAIRING_TOKEN.fullmatch(token) or (expires > 0 and expires <= self.clock()):
             try:
                 runtime_pairing_file(self.environ).unlink()
             except OSError:
@@ -811,8 +814,13 @@ class Supervisor:
 
     def _pairing_create(self) -> dict[str, Any]:
         # 允许通过 WHALE_PAIRING_TOKEN 指定不过期的自定义配对密钥
-        custom = str(self.environ.get("WHALE_PAIRING_TOKEN") or "").strip()
+        custom = str(self.environ.get("WHALE_PAIRING_TOKEN") or "")
         if custom:
+            if not _PAIRING_TOKEN.fullmatch(custom):
+                raise SupervisorError(
+                    "pairing_token_invalid",
+                    "WHALE_PAIRING_TOKEN must contain 8–64 ASCII letters, digits, underscores or hyphens",
+                )
             token = custom
             expires = 0
         else:

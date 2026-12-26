@@ -128,6 +128,28 @@ class TestBridgeLinuxNoProcessMemory(unittest.TestCase):
             mock_open.assert_not_called()
             mock_scan.assert_not_called()
 
+    def test_only_active_atspi_polling_counts_as_listener_without_database(self):
+        for ready, code, live in (
+            (True, "atspi_only_ready", True),
+            (False, "atspi_only_ready", False),
+            (True, "memory_permission_denied", False),
+        ):
+            with self.subTest(ready=ready, code=code), mock.patch.object(daemon, "_post") as post:
+                daemon._heartbeat(None, 123, token="fixture", atspi_ready=ready,
+                                  db_ready=False, state_code=code)
+                body = post.call_args.args[1]
+                self.assertEqual(body["listener"], live)
+                self.assertFalse(body["rest"])
+
+    def test_config_alone_does_not_switch_daemon_away_from_supervised_atspi(self):
+        config = {"wechat": {"linuxAllowMemoryRead": True}}
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertTrue(settings.process_memory_disabled())
+            self.assertTrue(settings.process_memory_disabled(config))
+            os.environ["WHALE_ALLOW_WECHAT_MEMORY_READ"] = "1"
+            os.environ["WHALE_NO_PROCESS_MEMORY"] = "1"
+            self.assertTrue(settings.process_memory_disabled(config))
+
     def test_supervisor_does_not_open_proc_mem_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -155,8 +177,8 @@ class TestBridgeLinuxNoProcessMemory(unittest.TestCase):
                 with mock.patch("bridge_linux.session.wechat_pids", return_value=[123]), \
                      mock.patch.object(supervisor.os, "open") as mock_open:
                     comp = sup._popen_component(spec)
-                self.addCleanup(comp.log_handle.close)
-                mock_open.assert_not_called()
+                with comp.log_handle:
+                    mock_open.assert_not_called()
 
     def test_atspi_current_chat_full_loop_without_echo_or_memory(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -332,9 +332,8 @@ def _heartbeat(
         "platform": "wechat",
         "uia": atspi_ready,
         "rest": db_ready,
-        # Current accessibility snapshots lack sender/direction metadata and
-        # never reach the inbound webhook; only the database is a listener.
-        "listener": db_ready,
+        # 只有实际运行入站轮询的 AT-SPI 模式才计入监听，诊断快照不计入。
+        "listener": db_ready or (atspi_ready and state_code == "atspi_only_ready"),
         "ffmpeg": False,
         "account": account.account if account else "",
         "account_wxid": account.account.rsplit("_", 1)[0] if account else "",

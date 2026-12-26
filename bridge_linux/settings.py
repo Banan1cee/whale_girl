@@ -31,14 +31,10 @@ def sending_enabled(config: dict) -> bool:
 
 
 def process_memory_disabled(config: dict | None = None) -> bool:
-    """默认禁用读取微信进程内存；仅在显式授权且未强制禁用时允许。"""
+    """父子进程只认相同的进程级开关，磁盘配置不能单独让桥接离开 AT-SPI。"""
     if os.environ.get('WHALE_NO_PROCESS_MEMORY') == '1':
         return True
-    if os.environ.get('WHALE_ALLOW_WECHAT_MEMORY_READ') == '1':
-        return False
-    if isinstance(config, dict) and _section(config, 'wechat').get('linuxAllowMemoryRead') is True:
-        return False
-    return True
+    return os.environ.get('WHALE_ALLOW_WECHAT_MEMORY_READ') != '1'
 
 
 def _section(config: dict, name: str) -> dict:
