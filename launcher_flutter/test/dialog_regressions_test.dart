@@ -89,6 +89,20 @@ Future<void> settleIo(WidgetTester tester) async {
   }
 }
 
+// 文档读取、哈希校验和保存后的回读使用真实文件 I/O，不能只推进虚拟时钟。
+Future<void> waitForDialogState(
+    WidgetTester tester, bool Function() ready, String expected) async {
+  final timer = Stopwatch()..start();
+  while (!ready() || tester.binding.hasScheduledFrame) {
+    if (timer.elapsed > const Duration(seconds: 10)) {
+      fail('等待对话框状态超时，预期$expected');
+    }
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
 void main() {
   for (final size in [
     const Size(390, 508),
@@ -221,33 +235,31 @@ void main() {
           child: LauncherButton('侧栏', onPressed: () => navigation++)),
       Expanded(child: PluginsPage(controller: controller)),
     ])));
-    await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)));
-    await settleIo(tester);
+    await waitForDialogState(
+        tester,
+        () => find.text('阅读完整免责声明').hitTestable().evaluate().isNotEmpty &&
+            find.byType(CircularProgressIndicator).evaluate().isEmpty,
+        '可打开免责声明');
     await tester.tap(find.text('侧栏'));
     expect(navigation, 1);
     await tester.tap(find.text('阅读完整免责声明'));
-    await settleIo(tester);
-    await tester.pumpAndSettle();
+    await waitForDialogState(
+        tester, () => find.text('我已阅读并理解').evaluate().isNotEmpty, '文档加载完成');
     expect(find.text('插件免责声明'), findsOneWidget);
     await tester.drag(
         find.byType(SingleChildScrollView).last, const Offset(0, -5000));
     await tester.pumpAndSettle();
     await tester.tap(find.text('我已阅读并理解'));
-    await settleIo(tester);
-    await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)));
-    await tester.pumpAndSettle();
+    await waitForDialogState(
+        tester, () => find.text('免责声明确认失败').evaluate().isNotEmpty, '拒绝写入时显示失败提示');
     expect(find.text('免责声明确认失败'), findsOneWidget);
     await tester.tap(find.text('知道了'));
     await tester.pumpAndSettle();
     expect(find.text('我已阅读并理解'), findsOneWidget);
     fail = false;
     await tester.tap(find.text('我已阅读并理解'));
-    await settleIo(tester);
-    await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)));
-    await tester.pumpAndSettle();
+    await waitForDialogState(tester,
+        () => writes == 2 && find.text('我已阅读并理解').evaluate().isEmpty, '回读成功后关闭文档');
     expect(find.text('我已阅读并理解'), findsNothing);
     expect(writes, 2);
     await tester.tap(find.text('已安装'));
