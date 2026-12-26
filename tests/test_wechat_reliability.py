@@ -73,6 +73,37 @@ class InboxTests(unittest.TestCase):
         self.box.release(first[0]['_inbox_ids'])
         self.assertEqual(len(self.box.pending()), 1)
 
+    def test_returning_pending_releases_only_the_requested_claim(self):
+        first, second = self.box.accept(message(1)), self.box.accept(message(2))
+        self.assertEqual(len(self.box.pending()), 2)
+        self.box.transition([first], 'pending')
+        self.assertEqual([m['_inbox_ids'] for m in self.box.pending()], [[first]])
+        self.assertIn(second, self.box.active)
+        self.assertEqual(self.box.pending(), [])
+
+    def test_pending_cannot_revive_a_possibly_submitted_or_completed_message(self):
+        for n, state in enumerate(('sending', 'uncertain', 'done', 'expired')):
+            with self.subTest(state=state):
+                key = self.box.accept(message(100 + n))
+                self.box.pending()
+                self.box.transition([key], state)
+                self.box.transition([key], 'pending')
+                self.assertEqual(self.box.db.execute(
+                    'SELECT state FROM inbox WHERE id=?', (key,)).fetchone()[0], state)
+                self.assertEqual(self.box.pending(), [])
+
+    def test_pending_rollback_does_not_release_a_partially_written_batch(self):
+        keys = [self.box.accept(message(n)) for n in (1, 2)]
+        self.box.pending()
+        self.box.transition(keys, 'processing')
+        self.box.db.execute("""CREATE TRIGGER stop_second BEFORE UPDATE ON inbox
+                            WHEN NEW.rowid=2 BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.box.transition(keys, 'pending')
+        self.assertEqual(self.box.active, set(keys))
+        self.assertEqual(self.box.snapshot(), {'processing': 2})
+        self.assertEqual(self.box.db.execute('SELECT count(*) FROM inbox_retry').fetchone()[0], 0)
+
     def test_retry_survives_reopen_and_does_not_starve_new_messages(self):
         with patch('inbox.time.time', return_value=1000) as now:
             key = self.box.accept(message())

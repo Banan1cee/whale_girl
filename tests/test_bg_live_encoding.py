@@ -130,6 +130,32 @@ class LiveEncodingTests(unittest.TestCase):
     def send(self, **kwargs):
         return bg.send('鲸鲸测试', chat='测试群', hwnd=4242, **kwargs)
 
+    def test_minimized_after_open_chat_never_starts_input(self):
+        minimized = False
+
+        def navigate(*args, **kwargs):
+            nonlocal minimized
+            minimized = True
+            return True
+
+        with patch.object(bg.user32, 'IsIconic', side_effect=lambda _: minimized), \
+                patch.object(bg, 'open_chat', side_effect=navigate), \
+                patch.object(bg, '_type_text') as write:
+            self.assertEqual(self.send(char_mode='gbk'), (False, 'minimized'))
+        write.assert_not_called()
+        self.assertEqual(self.state['probes'], [])
+        self.assertEqual(self.state['clicks'], 0)
+
+    def test_minimized_after_typing_preserves_draft_instead_of_invoking_send(self):
+        invoke = Mock()
+        self.state['send_button'] = SimpleNamespace(
+            IsEnabled=True, GetInvokePattern=lambda: SimpleNamespace(Invoke=invoke))
+        with patch.object(bg.user32, 'IsIconic', side_effect=lambda _: bool(self.state['modes'])):
+            self.assertEqual(self.send(char_mode='gbk'), (False, 'input_dirty'))
+        invoke.assert_not_called()
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertEqual(self.state['text'], '鲸鲸测试')
+
     def test_ambiguous_group_navigation_is_a_terminal_identity_failure(self):
         try:
             from send_attempt import operation_for_call
@@ -292,6 +318,49 @@ class LiveEncodingTests(unittest.TestCase):
         self.assertEqual(self.send(), (True, 'sent'))
         self.assertEqual(self.state['modes'], ['utf16'])
         self.assertEqual(self.state['clears'], 0)
+
+    def test_background_prefers_window_messages_and_verifies_chinese_and_emoji(self):
+        self.state.update(actual='utf16', foreground=9876, uia_ok=True, stale_reads=3)
+        with patch.object(bg, '_uia_write', wraps=bg._uia_write) as uia:
+            result = bg.send('你好🐋', chat='测试群', hwnd=4242, char_mode='utf16')
+        self.assertEqual(result, (True, 'sent'))
+        uia.assert_not_called()
+        self.assertEqual(self.state['modes'], ['utf16'])
+        self.assertEqual(self.state['sent'], ['你好🐋'])
+        self.assertEqual(self.state['clicks'], 1)
+        self.assertEqual(self.state['clears'], 0)
+
+    def test_partial_background_write_cannot_be_replaced_by_uia(self):
+        self.state.update(actual='utf16', foreground=9876, uia_ok=True)
+
+        def partial(*args, **kwargs):
+            self.state['text'] = '鲸'
+            raise OSError('fixture partial post')
+
+        with patch.object(bg.WeChatSender, 'type_text', side_effect=partial) as typed, \
+                patch.object(bg, '_uia_write', wraps=bg._uia_write) as uia:
+            self.assertEqual(self.send(char_mode='utf16'), (False, 'input_dirty'))
+        typed.assert_called_once()
+        uia.assert_not_called()
+        self.assertEqual(self.state['text'], '鲸')
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertEqual(self.state['clears'], 0)
+
+    def test_background_partial_readback_never_overwrites_pending_characters(self):
+        self.state.update(actual='utf16', foreground=9876, short_first=True)
+        self.assertEqual(self.send(char_mode='utf16'), (False, 'input_dirty'))
+        self.assertEqual(self.state['text'], '鲸鲸测')
+        self.assertEqual(self.state['modes'], ['utf16'])
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertEqual(self.state['clears'], 0)
+
+    def test_background_legacy_uses_gbk_without_typing_a_probe(self):
+        self.state.update(actual='gbk', foreground=9876, uia_ok=True)
+        with patch.object(bg, '_detect_char_mode_by_version', return_value='gbk'):
+            self.assertEqual(self.send(), (True, 'sent'))
+        self.assertEqual(self.state['modes'], ['gbk'])
+        self.assertEqual(self.state['probes'], [])
+        self.assertEqual(self.state['sent'], ['鲸鲸测试'])
 
     def test_failed_recalibration_keeps_last_proven_mode(self):
         self.assertEqual(self.send(), (True, 'sent'))
@@ -469,11 +538,12 @@ class DirtyDraftPipelineTests(unittest.TestCase):
 
 
 class InputChannelTests(unittest.TestCase):
-    def test_uia_value_pattern_is_preferred_over_wm_char(self):
+    def test_uia_value_pattern_is_preferred_when_wechat_already_has_focus(self):
         edit = Mock()
         sender = SimpleNamespace(hwnd=4242, type_text=Mock())
         bg._UIA_WRITE_LOGGED.clear()
-        ok, skipped = bg._type_text(sender, edit, '鲸鲸测试', mode='utf16', log=Mock())
+        with patch.object(bg.user32, 'GetForegroundWindow', return_value=4242):
+            ok, skipped = bg._type_text(sender, edit, '鲸鲸测试', mode='utf16', log=Mock())
         self.assertTrue(ok)
         self.assertEqual(skipped, [])
         edit.GetValuePattern.return_value.SetValue.assert_called_once_with('鲸鲸测试')
@@ -484,10 +554,29 @@ class InputChannelTests(unittest.TestCase):
         edit.GetValuePattern.side_effect = RuntimeError('no ValuePattern')
         sender = SimpleNamespace(hwnd=4242, type_text=Mock(return_value=(True, [])))
         bg._UIA_WRITE_LOGGED.clear()
-        ok, _skipped = bg._type_text(sender, edit, '鲸鲸测试', mode='utf16',
-                                     log=Mock())
+        with patch.object(bg.user32, 'GetForegroundWindow', return_value=4242):
+            ok, _skipped = bg._type_text(sender, edit, '鲸鲸测试', mode='utf16', log=Mock())
         self.assertTrue(ok)
         sender.type_text.assert_called_once()
+
+    def test_unknown_foreground_does_not_attempt_setvalue_or_clear(self):
+        sender = SimpleNamespace(hwnd=4242, type_text=Mock(return_value=(True, [])))
+        edit = Mock()
+        with patch.object(bg.user32, 'GetForegroundWindow', return_value=0), \
+                patch.object(bg, '_composer_value', return_value='部分内容'), patch.object(bg.time, 'sleep'):
+            self.assertEqual(bg._type_text(sender, edit, '中文', mode='utf16'), (True, []))
+            self.assertFalse(bg._clear_composer(4242, edit))
+        edit.GetValuePattern.assert_not_called()
+        sender.type_text.assert_called_once()
+
+    def test_foreground_setvalue_exception_does_not_append_wm_char(self):
+        sender = SimpleNamespace(hwnd=4242, type_text=Mock(return_value=(True, [])))
+        edit = Mock()
+        edit.GetValuePattern.return_value.SetValue.side_effect = OSError('unknown write result')
+        with patch.object(bg.user32, 'GetForegroundWindow', return_value=4242):
+            with self.assertRaises(OSError):
+                bg._type_text(sender, edit, '中文', mode='utf16')
+        sender.type_text.assert_not_called()
 
     def test_open_chat_refuses_fuzzy_row_and_lets_search_channel_handle_it(self):
         clicked = []

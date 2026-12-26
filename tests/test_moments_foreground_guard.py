@@ -17,9 +17,11 @@ def method(file, name):
 class MomentsForegroundGuardTest(unittest.TestCase):
     def test_model_wait_has_no_bridge_read_deadline(self):
         tree = ast.parse((ROOT / 'bridge/receiver_mixin.py').read_text(encoding='utf-8-sig'))
+        # 同源回执也解析 bot_url，模型等待策略只约束提交给 webhook 的 POST。
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Attribute) and n.func.attr == 'post'
                  and n.args and isinstance(n.args[0], ast.Attribute) and n.args[0].attr == 'bot_url']
-        self.assertTrue(calls)
+        self.assertEqual(len(calls), 1)
         timeout = next(k.value for k in calls[0].keywords if k.arg == 'timeout')
         self.assertEqual(ast.literal_eval(timeout), (10, None))
 

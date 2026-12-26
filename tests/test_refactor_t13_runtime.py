@@ -176,6 +176,16 @@ class ConfigSnapshotTests(unittest.TestCase):
         self.assertTrue(scope['VOICE_ENABLED'])
         self.assertEqual(scope['MASTER_WXID'], '')
 
+    def test_reply_quota_matches_kernel_and_hot_reloads_without_restart(self):
+        scope = self.scope({})
+        self.assertEqual(scope['GROUP_MAX_REPLIES_PER_MINUTE'], 15)
+        for value, expected in [('12', 12), (1, 5), (42, 30), ('bad', 15)]:
+            self.assertTrue(scope['reload_config'](config={'group': {'maxRepliesPerMinute': value}}))
+            self.assertEqual(scope['GROUP_MAX_REPLIES_PER_MINUTE'], expected)
+        self.assertTrue(scope['reload_config'](config={}))
+        self.assertEqual(scope['GROUP_MAX_REPLIES_PER_MINUTE'], 15)
+        scope['restart_for_config_change'].assert_not_called()
+
     def test_moments_publish_switch_overrides_and_restores_text_send_mode(self):
         config = {'wechat': {'bgSend': {'enabled': True, 'fallbackToForeground': False}}}
         scope = self.scope(config)
