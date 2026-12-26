@@ -96,6 +96,7 @@ class TestVoiceSend(unittest.TestCase):
             }), "utf-8")
             (folder / "voice-send-breeze.key").write_text("test-key", "utf-8")
             atspi = _FakeAtspi("alice", ["21:30", "旧消息"])
+            atspi.read_current_chat = lambda: (atspi.title, tuple(atspi.messages), False)
             webhook_calls = []
             sent_paths = []
 
@@ -120,6 +121,7 @@ class TestVoiceSend(unittest.TestCase):
                     self.target = target
                     self.assert_exists = self.path.exists()
                     sent_paths.append(self)
+                    atspi.messages.append('语音2"秒')
                     return {"status": "submitted", "kind": "voice", "bytes": 32044, "durationSeconds": 2.0}
 
             with mock.patch.object(voice_send, "synthesize", side_effect=fake_synth), \
@@ -132,6 +134,7 @@ class TestVoiceSend(unittest.TestCase):
                 self.assertTrue(sent_paths[0].assert_exists)
                 self.assertFalse(sent_paths[0].path.exists(), "临时音频发送后应删除")
                 self.assertEqual(outbox["items"][next(iter(outbox["items"]))]["status"], "confirmed")
+                self.assertFalse(daemon.consume_atspi_echo(state["atspi"][daemon._safe_label("alice")], "在呢"))
                 # 下一次轮询看到自己的语音条占位与时间线，不触发回环。
                 atspi.messages.extend(["语音2\"秒", "21:33"])
                 outbox_path = folder / "outbox.json"
@@ -203,7 +206,7 @@ class TestVoiceSend(unittest.TestCase):
             self.assertEqual(outbox["items"][next(iter(outbox["items"]))]["status"], "confirmed")
             self.assertEqual(daemon._VOICE_HEALTH["failures"], 0)
 
-    def test_voice_click_without_new_bubble_falls_back_to_text(self):
+    def test_voice_click_without_new_bubble_blocks_resend_across_reload(self):
         class StuckAtspi(_FakeAtspi):
             def read_current_chat(self, expected_chat: str = ""):
                 return self.title, tuple(self.messages), False
@@ -226,16 +229,59 @@ class TestVoiceSend(unittest.TestCase):
                     pass
 
                 def send(self, path, target):
-                    # 模拟点击提交被微信忽略：返回 submitted，但会话里没有新语音气泡。
+                    # 回读超时不能证明点击失败。
                     return {"status": "submitted", "kind": "voice", "bytes": 32044, "durationSeconds": 2.0}
 
             with mock.patch.object(voice_send, "synthesize", side_effect=fake_synth), \
                  mock.patch.object(daemon, "VoicePressSender", FakeSender):
                 state, outbox = self._run_once(atspi, folder, fake_post)
-            self.assertEqual(atspi.sent_texts, [("alice", "文字回复")])
-            self.assertEqual(outbox["items"][next(iter(outbox["items"]))]["status"], "confirmed")
-            self.assertEqual(daemon._VOICE_HEALTH["failures"], 1)
+            self.assertEqual(atspi.sent_texts, [])
+            key, = outbox["items"]
+            self.assertEqual(outbox["items"][key]["status"], "uncertain")
+            path = folder / "outbox.json"
+            reloaded = daemon.load_outbox(path)
+            self.assertEqual(reloaded["items"][key]["status"], "uncertain")
+            atspi.messages.append('语音2"秒')
+            with mock.patch.object(daemon, "_post") as post, mock.patch.object(daemon, "VoicePressSender") as sender:
+                self.assertFalse(daemon.process_atspi_current_chat(
+                    atspi=atspi, state=state, outbox=reloaded, outbox_path=path,
+                    token="tok", sender_enabled=True, control=_FakeControl(), voice_dir=folder,
+                ))
+                post.assert_not_called()
+                sender.assert_not_called()
+                self.assertEqual(atspi.sent_texts, [])
             self.assertFalse(any((folder / "voice-send-jobs").glob("*.wav")))
+
+    def test_unreadable_snapshot_and_recorder_cleanup_error_cannot_trigger_another_send(self):
+        for outcome in ({"status": "submitted"}, {"status": "uncertain"}, OSError("cleanup")):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                self._voice_folder(folder)
+                atspi = _FakeAtspi("alice", ["旧消息"])
+                with mock.patch.object(voice_send, "synthesize", return_value={}), \
+                     mock.patch.object(daemon.VoicePressSender, "send", side_effect=[outcome]) as send:
+                    _, outbox = self._run_once(atspi, folder, lambda *a, **kw: {"bubbles": ["回应"]})
+                send.assert_called_once()
+                self.assertEqual(atspi.sent_texts, [])
+                self.assertEqual(next(iter(outbox["items"].values()))["status"], "uncertain")
+
+    def test_stop_during_synthesis_leaves_reply_pending_without_voice_or_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self._voice_folder(folder)
+            atspi = _FakeAtspi("alice", ["旧消息"])
+
+            def stop(*args, **kwargs):
+                daemon._stop()
+                return {}
+
+            with mock.patch.object(daemon, "STOP", False), \
+                 mock.patch.object(voice_send, "synthesize", side_effect=stop), \
+                 mock.patch.object(daemon.VoicePressSender, "send") as send:
+                _, outbox = self._run_once(atspi, folder, lambda *a, **kw: {"bubbles": ["回应"]})
+            send.assert_not_called()
+            self.assertEqual(atspi.sent_texts, [])
+            self.assertEqual(next(iter(outbox["items"].values()))["status"], "pending")
 
     def test_outbox_reply_keeps_only_safe_voice_turn_fields(self):
         reply = daemon.outbox_reply({

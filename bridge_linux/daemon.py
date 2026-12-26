@@ -1054,24 +1054,26 @@ def process_atspi_current_chat(
         if decision == "blocked":
             break
         if decision == "send":
-            if not control.auto_allowed():
+            if STOP or not control.auto_allowed():
                 break
             reply = outbox_reply(record["reply"])
-            bubbles = reply.get("bubbles") or []
-            # 发送前先登记回声指纹，保证哪怕紧接着重启也不会把自己的话再送入内核
-            working_entry = record_atspi_echoes(working_entry, bubbles)
-            state["atspi"][chat_key] = working_entry
             set_outbox_status(outbox, key, "sending")
             write_outbox(outbox, outbox_path)
-            voice_status = _send_voice_reply(
+            status = _send_voice_reply(
                 atspi=atspi,
+                control=control,
                 title=title,
                 reply=reply,
                 incoming=text,
                 is_group=is_group,
                 data_dir=Path(voice_dir) if voice_dir is not None else data_home(),
             )
-            status = "sent" if voice_status == "sent" else _send_reply(atspi, title, record["reply"])
+            if status in {"not_selected", "failed"}:
+                # 只有从未提交的语音才可改发文字，且合成期间可能已被接管。
+                status = _send_reply(atspi, title, reply, control=control)
+                if status in {"sent", "uncertain"}:
+                    working_entry = record_atspi_echoes(working_entry, reply["bubbles"])
+                    state["atspi"][chat_key] = working_entry
             if status == "sent":
                 has_image = bool(record["reply"].get("sticker"))
                 set_outbox_status(outbox, key, "sticker_pending" if has_image else "confirmed")
@@ -1171,8 +1173,9 @@ def _send_voice_reply(
     incoming: str,
     is_group: bool,
     data_dir: Path,
+    control: ControlLease,
 ) -> str:
-    """按配置合成并发送语音；仅确认点击发送成功后返回 sent，其余结果回退文字。"""
+    """明确未提交才回退文字；提交后无法确认时阻止重发。"""
     if time.monotonic() < _VOICE_HEALTH["cooldown_until"]:
         return "not_selected"
     config = voice_send.read_settings(data_dir)
@@ -1190,6 +1193,7 @@ def _send_voice_reply(
         _voice_failed("voice_empty_text")
         return "failed"
     path: Path | None = None
+    submitting = False
     try:
         job_dir = data_dir / "voice-send-jobs"
         job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1207,27 +1211,30 @@ def _send_voice_reply(
             flush=True,
         )
         voice_bubbles_before = _atspi_voice_bubble_count(atspi, title)
-        result = VoicePressSender(atspi).send(path, title)
-        if isinstance(result, dict) and result.get("status") == "submitted":
-            confirmed = _wait_atspi_voice_bubble(atspi, title, voice_bubbles_before)
-            if confirmed is False:
-                _voice_failed("voice_bubble_not_visible")
-                print(
-                    f"[voice] submitted but bubble missing seconds={result.get('durationSeconds')}",
-                    flush=True,
-                )
-                return "failed"
-            if confirmed is True:
-                print("[voice] bubble confirmed", flush=True)
-            else:
-                print("[voice] bubble confirmation unavailable", flush=True)
-            _VOICE_HEALTH["failures"] = 0
-            _VOICE_HEALTH["cooldown_until"] = 0.0
-            print(f"[voice] submitted seconds={result.get('durationSeconds')}", flush=True)
-            return "sent"
-        _voice_failed("voice_submit_not_confirmed")
-        return "failed"
+        if STOP or not control.auto_allowed():
+            return "defer"
+        recorder = VoicePressSender(atspi)
+        submitting = True
+        try:
+            result = recorder.send(path, title)
+        except MediaError as exc:
+            # 录音器的显式拒绝发生在提交之前，其他异常可能来自点击后的清理。
+            _voice_failed(exc.code)
+            return "failed"
+        if isinstance(result, dict) and result.get("status") == "not_sent":
+            _voice_failed("voice_submit_rejected")
+            return "failed"
+        if not isinstance(result, dict) or result.get("status") != "submitted":
+            return "uncertain"
+        if _wait_atspi_voice_bubble(atspi, title, voice_bubbles_before) is not True:
+            print("[voice] submission unconfirmed", flush=True)
+            return "uncertain"
+        _VOICE_HEALTH.update(failures=0, cooldown_until=0.0)
+        return "sent"
     except Exception as exc:
+        if submitting:
+            print(f"[voice] submission uncertain type={type(exc).__name__}", flush=True)
+            return "uncertain"
         _voice_failed(str(getattr(exc, "code", "") or type(exc).__name__))
         return "failed"
     finally:
@@ -1238,7 +1245,7 @@ def _send_voice_reply(
                 pass
 
 
-def _send_reply(sender: AtspiWechat, title: str, result: dict) -> str:
+def _send_reply(sender: AtspiWechat, title: str, result: dict, *, control: ControlLease | None = None) -> str:
     bubbles = result.get("bubbles")
     if not isinstance(bubbles, list):
         bubbles = [result.get("reply")] if result.get("reply") else []
@@ -1246,6 +1253,8 @@ def _send_reply(sender: AtspiWechat, title: str, result: dict) -> str:
     for bubble in bubbles:
         if not isinstance(bubble, str) or not bubble.strip():
             continue
+        if STOP or (control is not None and not control.auto_allowed()):
+            return "uncertain" if sent_any else "not_sent"
         outcome = sender.send_text(
             bubble,
             title,
