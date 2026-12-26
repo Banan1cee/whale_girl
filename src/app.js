@@ -69,8 +69,8 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   const logFileFromEnv = Object.prototype.hasOwnProperty.call(env || {}, 'WHALE_LOG_FILE') ? String(env.WHALE_LOG_FILE) : null;
   const logFile = logFileFromEnv === null ? config.paths.logFile : (logFileFromEnv || null);
   const logger = createLogger({
-    level: loggerLevel || config.log.level,
-    // 文件永远记 debug 全量：界面按 level 过滤，出问题回看文件时不能丢细节
+    levelOverride: loggerLevel,
+    level: config.log.level,
     fileLevel: (config.log && config.log.fileLevel) || 'debug',
     file: logFile,
   });
