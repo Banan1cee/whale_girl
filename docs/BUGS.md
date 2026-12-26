@@ -9,6 +9,12 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 185 | 旧格式没有包大小时，精简包失败后无法切换 | 切换前额外要求完整包元数据 | 缺少整组元数据时仍核验同标签的完整包校验值，部分冲突不放行 | 4.6.4 | windows_update_download_test.dart、launcher_update_test.dart |
+| 184 | 正常桥接信息标红并计入错误 | 直接按 stderr 判断所有级别 | 两页优先取结构化级别，保留真实错误 | 4.6.4 | launcher_regressions_test.dart |
+| 183 | Windows 导出日志提示资料收集失败 | 安装清单未列出收集脚本 | 补齐脚本，在临时安装布局核对默认脱敏导出 | 4.6.4 | tests/flutter-windows-package.test.js |
+| 182 | 指定事故版本仍可跳过更新并启动 | Flutter 只判断是否有更新 | 恢复精确名单、停用阈值、旧协议和跨代隔离 | 4.6.4 | launcher_update_test.dart、launcher_lifecycle_test.dart |
+| 181 | 命名管道创建失败后内核退出，用户无从重试 | 管道失败与普通退出使用同一退出码 | 专用错误提示及一次性回环端口选项，保留鉴权 | 4.6.4 | tests/server.test.js、launcher_lifecycle_test.dart |
+| 180 | 低完整性进程写入被拒难排查 | 管理员标记无法区分普通用户和低完整性进程 | 诊断只读本机进程完整性等级并提示检查安装目录 | 4.6.4 | tests/test_diagnostic_integrity.py、launcher_regressions_test.dart |
 | 179 | 后台打字激活微信、回读慢时误判残稿 | 后台优先调用控件写入，连续读到相同前缀便判为完整 | 后台按窗口投递，保留完整回读与会话检查 | 4.6.4 | tests/test_bg_live_encoding.py、tests/test_bg_text_encoding.py |
 | 178 | 微信最小化后继续使用过期坐标 | 控件可读但窗口已最小化 | 导航和提交前重新确认窗口状态 | 4.6.4 | tests/test_bg_live_encoding.py |
 | 177 | 达到桥接限流时回复没有交代 | 内核和桥接上限不同，放弃任务时只记日志 | 按配置限流并向本机发送一次性失败回执 | 4.6.4 | tests/server.test.js、tests/test_user_flows.py |
