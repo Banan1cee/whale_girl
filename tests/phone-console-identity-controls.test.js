@@ -9,6 +9,15 @@ const { randomBytes } = require('node:crypto');
 const { test } = require('node:test');
 const { createConsole } = require('../tools/remote-console/server');
 
+test('控制台拒绝非字符串配对码，保留 Linux 自定义码和默认码', () => {
+  for (const token of [undefined, null, 12345678, ['synthetic'], 'short', 'x'.repeat(65), 'bad+value']) {
+    assert.throws(() => createConsole({ token, linuxRuntime: true }), /Invalid console pairing key/);
+  }
+  for (const token of ['aB-123_4', 'z'.repeat(64), 'a'.repeat(48)]) {
+    assert.equal(createConsole({ token, linuxRuntime: true }).listening, false);
+  }
+});
+
 async function listen(server) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -62,6 +71,22 @@ test('人设表单可回显并保存情绪用量、主动性和主人名单', as
     assert.equal(state.masterRoast, true);
     assert.equal(state.masterNames, 'alice');
     assert.equal(state.masterWxids, '');
+  });
+
+  await t.test('表单刻度能原样显示内核的低频和逐百分点选项', async () => {
+    const html = await (await get('/')).text();
+    const step = Number(/id="emoji-percent"[^>]*step="([0-9]+)"/.exec(html)?.[1]);
+    const { emojiChanceFor } = require('../src/persona/expression');
+    for (const [level, chance] of [['少', 0], ['多', 0], ['正常', 0.37], ['关', 0.37]]) {
+      config.persona.emojiLevel = level;
+      config.chat.emojiChance = chance;
+      const expected = Math.round(emojiChanceFor(config) * 100);
+      const state = await (await get('/console/identity')).json();
+      assert.equal(state.emojiPercent, expected);
+      assert.equal(expected % step, 0);
+    }
+    config.persona.emojiLevel = '';
+    config.chat.emojiChance = 0;
   });
 
   await t.test('情绪用量通过 /api/persona 保存，0% 必须同时设 emoji=关', async () => {

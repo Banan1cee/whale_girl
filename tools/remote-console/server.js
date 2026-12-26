@@ -326,7 +326,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
   discoverWhalePort = false, pairingExpiresAt = 0, linuxRuntime = process.env.WHALE_LINUX_RUNTIME === '1',
   desktopPassword, kernelViaLauncher = false }) {
   // 同步支持自定义配对密钥（8~64 位字母数字下划线连字符）与默认 48 位十六进制密钥
-  if (!/^[A-Za-z0-9_-]{8,64}$/.test(token)) throw new Error('Invalid console pairing key');
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(token)) throw new Error('Invalid console pairing key');
   if (!Number.isInteger(whalePort) || whalePort < 1 || whalePort > 65535) throw new Error('Invalid Whale Girl port');
   const expected = Buffer.from('Bearer ' + token);
   const desktop = createDesktopProxy({ enabled: linuxRuntime, control: controlLauncher,
