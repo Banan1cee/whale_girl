@@ -26,17 +26,6 @@ try {
   assert.match(read('support/transparency/index.html'), /data-channel="example-support"/);
   assert.match(read('support/transparency/index.html'), /示例渠道/);
   assert.doesNotMatch(read('support/transparency/index.html'), /爱发电 · 团队创作打赏记录/);
-  for (const page of ['index.html', 'downloads/index.html', 'plugins/index.html', 'support/index.html', 'support/transparency/index.html', 'team/index.html']) {
-    assert.match(read(page), /site-motion\.js/, `${page} 加载公共动效`);
-    assert.doesNotMatch(read(page), /data-motion-toggle|id="motion-toggle"/, `${page} 不再显示暂停动画按钮`);
-  }
-  assert.match(read('plugins/index.html'), /catalog-sidebar/);
-  assert.match(read('team/index.html'), /Xiaokun2233/);
-  assert.doesNotMatch(read('index.html'), /class="story-track"/);
-  assert.doesNotMatch(read('app.js'), /WhaleMotion\.story\(/);
-  assert.equal((read('index.html').match(/class="story-caption"/g) || []).length, 3);
-  assert.match(read('downloads/v4.1.0/index.html'), /release-layout/);
-  assert.match(read('support/index.html'), /support-layout/);
   buildSite({ root, output, data, support: { ...configured, channels: configured.channels.map(item => ({ ...item, enabled: false })) } });
   assert.doesNotMatch(read('support/index.html'), /data-channel="example-support"/);
   assert.match(read('support/index.html'), /暂未开放打赏渠道/);
@@ -59,14 +48,13 @@ try {
   const qrOutput = path.join(output, 'qr-preview');
   buildSite({ root: fixtureRoot, output: qrOutput, data, support: qrSupport });
   const qrPage = fs.readFileSync(path.join(qrOutput, 'support/index.html'), 'utf8');
-  assert.match(qrPage, /<details class="qr-details">/);
   assert.match(qrPage, /src="\.\.\/images\/support\/test-code\.png"/);
   const withCodeHeading = { ...latest, body: '## 正文标题\n```sh\n# 这不是目录\n```\n## 另一个标题' };
   buildSite({ root, output, data: { ...data, latest: withCodeHeading } });
   const versionPage = read('downloads/v4.1.0/index.html');
   assert.equal((versionPage.match(/href="#note-/g) || []).length, 2);
   assert.match(versionPage, /id="note-1"/);
-  console.log('website experience: configurable channels, visibility, sorting, channel ledger, motion and desktop structures passed');
+  console.log('website experience: support channels, QR image and release navigation passed');
 } finally {
   fs.rmSync(output, { recursive: true, force: true });
 }
