@@ -70,6 +70,32 @@ test('失败不建基线，首次只记历史，重启、账号和白名单隔�
   assert.equal(f.snap().pending.length, 1);
 });
 
+test('评论自动时段和每日额度使用配置时区，跨午夜后重新计数', async t => {
+  const f = fixture(t);
+  f.now = Date.parse('2026-07-02T07:05:00Z');
+  const localHour = new Date(f.now).getHours();
+  const pacific = localHour !== 0;
+  const zone = pacific ? 'America/Los_Angeles' : 'UTC';
+  if (!pacific) f.now = Date.parse('2026-07-02T00:05:00Z');
+  f.service.config.env = { timezone: zone };
+  f.enable();
+  f.set({ daily: 1, start: '00:00', end: '00:50' });
+  await f.run();
+  f.now += 5000;
+  const state = f.service.state(f.account);
+  state.history.push({ id: 'prior', autoAt: f.now - 600000, finished: f.now - 600000, status: 'sent' });
+  assert.equal(f.snap().today, 0);
+  f.posts.push(f.post('first'));
+  await f.run();
+  assert.equal(f.replies.length, 1);
+  assert.equal(f.snap().today, 1);
+  f.now += 5000;
+  f.posts.push(f.post('second'));
+  await f.run();
+  assert.equal(f.replies.length, 1);
+  assert.match(f.snap().pending[0].reason, /上限/);
+});
+
 test('跨午夜、每日限额、设置版本和扩大范围不补发', async t => {
   const f = fixture(t);
   f.enable();
