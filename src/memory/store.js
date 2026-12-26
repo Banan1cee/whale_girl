@@ -9,7 +9,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { ChatStore } = require('./chatStore');
+const { ChatStore, normalizeState } = require('./chatStore');
 const personCard = require('./personCard');
 const episode = require('./episode');
 const compression = require('./compression');
@@ -169,6 +169,11 @@ class Store {
 
   /* ------------------------------ 会话 ------------------------------ */
 
+  // 未知或已归档的会话不能因为一次查询就重新落盘，键的裁剪规则与 ensureChat 一致。
+  _peekChat(key) {
+    return this.chatStore.chats.get(String(key || '').slice(0, 240));
+  }
+
   ensureSession(key, meta = {}) {
     const chatId = String(key || 'default').slice(0, 240);
     const chat = this.chatStore.ensureChat(chatId, meta);
@@ -180,20 +185,20 @@ class Store {
   setGeneratedTitle(key, value) {
     const title = String(value || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 60);
     if (!title) return;
-    const chat = this.chatStore.ensureChat(key);
-    if (chat.title || chat.platform !== 'web' || chat.chatType !== 'private') return;
+    const chat = this._peekChat(key);
+    if (!chat || chat.title || chat.platform !== 'web' || chat.chatType !== 'private') return;
     chat.title = title;
     this.sessions.set(chat.chatId, this._view(chat));
     this.chatStore.saveMeta(chat, { immediate: true });
   }
 
   getState(key) {
-    return this.ensureSession(key).state;
+    return this._peekChat(key || 'default')?.meta.state || normalizeState(null);
   }
 
   isDuplicate(key, msgId) {
     if (!msgId) return false;
-    return this.ensureSession(key).seenIds.includes(String(msgId));
+    return this._peekChat(key || 'default')?.meta.seenIds.includes(String(msgId)) || false;
   }
 
   markSeen(key, msgId) {
@@ -208,7 +213,9 @@ class Store {
   }
 
   redactLastMessage(key, replacement = '（已隐藏）') {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return false;
+    this._archiveCache?.delete(chat.chatId);
     return this.chatStore.redactLast(chat, replacement);
   }
 
@@ -395,15 +402,15 @@ class Store {
   }
 
   messages(key, limit = 24) {
-    const chat = this.chatStore.chats.get(String(key || '').slice(0, 240));
+    const chat = this._peekChat(key);
     if (!chat) return [];
     return chat.messages.slice(-Math.max(0, Number(limit) || 0));
   }
 
   recentCareMessages(key, limit = 3) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
     const count = Math.max(0, Math.min(10, Number(limit) || 0));
-    if (!count) return [];
+    if (!chat || !count) return [];
     return chat.messages
       .filter((message) => message.role === 'assistant'
         && typeof message.msgId === 'string'
@@ -419,16 +426,17 @@ class Store {
    * 全部花在同一份没变的数据上。消息一追加缓存就自动失效，不需要手动清。
    */
   _archiveIndex(key) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
     if (!chat) return null;
-    const last = chat.messages[chat.messages.length - 1] || {};
-    const stamp = `${chat.messages.length}:${last.seq || 0}`;
+    const last = chat.messages[chat.messages.length - 1];
+    const stamp = `${chat.messages.length}:${last?.seq || 0}`;
     if (!this._archiveCache) this._archiveCache = new Map();
-    const hit = this._archiveCache.get(key);
-    if (hit && hit.stamp === stamp) return hit.index;
+    const hit = this._archiveCache.get(chat.chatId);
+    // 重置、归档重建或重新载入后，条数和末序号都可能与旧会话相同。
+    if (hit && hit.stamp === stamp && hit.last === last) return hit.index;
     const chunks = search.buildChunks(chat.messages, { chatId: chat.chatId });
     const index = search.buildIndex(chunks);
-    this._archiveCache.set(key, { stamp, index });
+    this._archiveCache.set(chat.chatId, { stamp, last, index });
     // 只留最近 16 个会话，别把几千个群的索引都揣在内存里
     if (this._archiveCache.size > 16) {
       const oldest = this._archiveCache.keys().next().value;
@@ -464,7 +472,7 @@ class Store {
    * 名单来自本 chat 已建卡的人；宁可少注入，不猜。
    */
   audienceOf(key, { uid = '', isGroup = false } = {}) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
     const roster = new Set();
     if (chat) {
       for (const card of chat.people.values()) {
@@ -481,7 +489,7 @@ class Store {
 
   /** 把「名字」解析成本群里的 uid：只认本 chat 已有的卡，不跨群查人 */
   _resolveMentionUids(key, names = []) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
     const out = [];
     if (!chat || !Array.isArray(names) || !names.length) return out;
     const wanted = new Set(names.map((n) => String(n || '').trim()).filter(Boolean));
@@ -500,6 +508,7 @@ class Store {
    */
   sharedFor(key, { uid = '', isGroup = false, mentionedNames = [] } = {}) {
     const audience = this.audienceOf(key, { uid, isGroup });
+    if (!audience.chatHash) return { records: [], audience };
     const subjects = new Set();
     if (uid) subjects.add(String(uid));
     for (const id of this._resolveMentionUids(key, mentionedNames)) subjects.add(id);
@@ -517,7 +526,7 @@ class Store {
    * @param {{approvedBy?:string, audience?:string}} [opts]
    */
   promoteFact(key, uid, target = {}, { approvedBy = 'explicit', audience = 'all' } = {}) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
     if (!chat || !chat.people.has(String(uid))) return { ok: false, reason: 'no_card' };
     // 记录是唯一事实源：从 subjects/timeline 里找那条要公开的事实
     const records = this.chatStore.recordsOf(chat);
@@ -548,15 +557,20 @@ class Store {
     mentionedNames = [], relationsEnabled = undefined, tokenScale = 1,
     historyTurns = 0, groupHistoryTurns = 0,
   } = {}) {
-    const chat = this.chatStore.ensureChat(key);
+    // 空会话仍需返回完整的预算和上下文结构，但没有可物化、压缩或保存的记录。
+    const stored = this._peekChat(key);
+    const chat = stored || {
+      chatId: String(key || '').slice(0, 240), messages: [], people: new Map(),
+      summary: { text: '', tokens: 0 }, meta: { relations: [] },
+    };
     const at = Number(now) || this._now();
     const factor = Number(tokenScale);
     const relationsOn = relationsEnabled === undefined ? this.limits.relationsEnabled : relationsEnabled === true;
     const plan = Number.isFinite(factor) && factor > 0 && factor !== 1
       ? budgetPlan.planBudget(this.limits.dialogueBudget / factor, { relations: relationsOn })
       : this.plan;
-    let card = this.chatStore.getCard(chat, uid);
-    if (!card) card = this.chatStore.ensurePerson(chat, uid, name);
+    const card = (stored && this.chatStore.getCard(chat, uid))
+      || personCard.newCard({ chatId: chat.chatId, uid, name, now: at });
     const last = chat.messages[chat.messages.length - 1];
     const protectSeq = Number(currentSeq) || (last && last.role === 'user' ? last.seq : 0);
     const compressed = compression.compressSync(chat, {
@@ -700,10 +714,16 @@ class Store {
   /* ------------------------------ 人物卡 ------------------------------ */
 
   profile(key, uid, name) {
-    const chat = this.chatStore.ensureChat(key);
-    const registry = this.chatStore.ensurePerson(chat, uid, name);
-    const card = this.chatStore.getCard(chat, uid) || registry;
-    return this._profileView({ ...registry, ...card, uid: registry.uid });
+    const chat = this._peekChat(key);
+    const id = String(uid || 'anonymous').slice(0, 100);
+    const registry = chat?.people.get(id);
+    if (!registry) {
+      // 兼容首次发言的展示次数；真正登记与计数只由写入路径负责。
+      const card = personCard.newCard({ chatId: key, uid: id, name, now: this._now() });
+      if (name) card.count = 1;
+      return this._profileView(card);
+    }
+    return this._profileView({ ...registry, ...this.chatStore.getCard(chat, id), uid: id });
   }
 
   setNickname(key, uid, nickname) {
@@ -715,7 +735,8 @@ class Store {
   }
 
   displayName(key, uid, fallback = '群友') {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return fallback;
     const card = this.chatStore.getCard(chat, uid);
     if (!card) return fallback;
     return card.nickname || card.name || fallback;
@@ -796,7 +817,8 @@ class Store {
   }
 
   removeNote(key, uid, needle) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return { removed: 0, notes: [] };
     const target = personCard.normalizeText(needle);
     const scope = `chat:${chat.hash}`;
     let removed = 0;
@@ -812,12 +834,13 @@ class Store {
   }
 
   touchNotes(key, uid, texts, now = null) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return [];
     const at = Number(now) || this._now();
     const targets = new Set((texts || []).map((t) => personCard.normalizeText(t)).filter(Boolean));
     if (targets.size) {
       this._saveSubjectRecords(chat, uid, (list) => list.map((item) => {
-        if (item.state !== 'active') return item;
+        if (item.state !== 'active' || item.scope !== `chat:${chat.hash}`) return item;
         const body = personCard.normalizeText(item.text);
         if (!body || !targets.has(body)) return item;
         return {
@@ -831,7 +854,8 @@ class Store {
   }
 
   listNotes(key) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return [];
     const out = [];
     for (const registry of chat.people.values()) {
       const card = this._viewCard(chat, registry.uid);
@@ -924,11 +948,13 @@ class Store {
   resetSession(key) {
     const chatId = String(key || '');
     if (!this.chatStore.deleteChat(chatId)) return false;
+    this._archiveCache?.delete(chatId);
     this.sessions.delete(chatId);
     return true;
   }
 
   resetAll() {
+    this._archiveCache?.clear();
     this.sessions.clear();
     this.digest = [];
     this.stats = { messages: 0, replies: 0 };
@@ -1018,13 +1044,15 @@ class Store {
   }
 
   events(key, limit = 12) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return [];
     return chat.meta.events.slice(-Math.max(0, Number(limit) || 0));
   }
 
   updateEvent(key, ts, patch = {}) {
     if (!key || !ts) return null;
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return null;
     for (let i = chat.meta.events.length - 1; i >= 0; i -= 1) {
       if (Number(chat.meta.events[i].ts) !== Number(ts)) continue;
       let next = { ...chat.meta.events[i], ...patch, ts };
@@ -1042,7 +1070,8 @@ class Store {
   /* ------------------------------ episode / 维护 ------------------------------ */
 
   async closeEpisode(key, { reason = 'manual', now = null, llm = null } = {}) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this._peekChat(key);
+    if (!chat) return { closed: false, reason: 'no_episode' };
     const at = Number(now) || this._now();
     if (!chat.meta.episode) {
       return { closed: false, reason: chat.meta.lastClosedEpisodeId ? 'already_closed' : 'no_episode' };
@@ -1108,6 +1137,7 @@ class Store {
       this.chatStore.saveMeta(chat);
     }
     const archived = this.chatStore.archiveIdle(at);
+    for (const id of archived) this._archiveCache?.delete(id);
     this._syncSessions();
     if (evicted || archived.length) {
       if (this.logger) this.logger.info(`记忆清理：淘汰 ${evicted} 条，归档 ${archived.length} 个聊天`);
