@@ -19,6 +19,32 @@ LauncherAnnouncement _notice(String id, {String action = 'none'}) =>
         id: id, title: '标题-$id', body: '正文-$id', action: action);
 
 void main() {
+  testWidgets('没有操作按钮时点知道了继续显示下一条，不会把未展示的公告一起跳过', (tester) async {
+    final inbox = LauncherAnnouncementInbox(
+      loadFeed: () async => LauncherAnnouncementFeed(
+        items: [_notice('first'), _notice('second')],
+        config: const LauncherNoticeConfig(popupDelayMs: 0),
+      ),
+      markRead: (_) async => const <String, String>{},
+    );
+    addTearDown(inbox.dispose);
+    await inbox.refresh();
+    await tester.pumpWidget(_themed(Builder(
+      builder: (context) => LauncherButton('启动',
+          onPressed: () => showStartupAnnouncementPopups(context, inbox)),
+    )));
+    await tester.tap(find.text('启动'));
+    await tester.pumpAndSettle();
+    expect(find.text('标题-first'), findsOneWidget);
+    expect(inbox.unreadIds, {'second'});
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    expect(find.text('标题-second'), findsOneWidget);
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    expect(inbox.unreadIds, isEmpty);
+  });
+
   testWidgets('公告已经显示时直接退出，下一次启动也不应重复提示', (tester) async {
     final saved = <String, String>{};
     final inbox = LauncherAnnouncementInbox(

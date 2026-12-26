@@ -174,8 +174,8 @@ Future<bool> showAnnouncementPopup(
   } else if (actionTaken && checkUpdate) {
     await Future<void>.sync(() => onCheckUpdate());
   }
-  if (!moreAfter) return true;
-  return actionTaken;
+  // 只有明确点了“跳过本批”才跳过其余公告。
+  return !moreAfter || !hasAction || actionTaken;
 }
 
 /// 启动时按 config 顺序弹出未读公告，最多 [LauncherNoticeConfig.maxPopupsPerLaunch] 条。

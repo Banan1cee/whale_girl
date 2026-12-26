@@ -30,6 +30,7 @@ class LauncherAnnouncementInbox extends ChangeNotifier {
   final Set<String> _knownRead = <String>{};
   Set<String> _unreadIds = <String>{};
   Future<LauncherAnnouncementFeed?>? _activeRefresh;
+  final _pendingWrites = <Future<void>>{};
   Timer? _periodicTimer;
   bool _disposed = false;
 
@@ -92,7 +93,17 @@ class LauncherAnnouncementInbox extends ChangeNotifier {
   }
 
   /// 记已读并立即更新角标；落盘失败时本次会话仍保持已读，避免同批反复弹。
-  Future<void> markRead(Iterable<String> ids) async {
+  Future<void> markRead(Iterable<String> ids) {
+    final write = _saveRead(ids);
+    _pendingWrites.add(write);
+    return write.whenComplete(() => _pendingWrites.remove(write));
+  }
+
+  Future<void> flushReadState() async {
+    await Future.wait(_pendingWrites.toList());
+  }
+
+  Future<void> _saveRead(Iterable<String> ids) async {
     final valid = <String>{
       for (final id in ids)
         if (id.isNotEmpty) id,

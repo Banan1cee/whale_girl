@@ -9,6 +9,26 @@ LauncherAnnouncement _notice(String id, {String action = 'none'}) =>
     LauncherAnnouncement(id: id, title: id, body: '$id 正文', action: action);
 
 void main() {
+  test('关窗时等待首帧触发的已读状态写入结束', () async {
+    final disk = Completer<Map<String, String>>();
+    final inbox = LauncherAnnouncementInbox(
+      loadFeed: () async => LauncherAnnouncementFeed(items: [_notice('main')]),
+      markRead: (_) => disk.future,
+    );
+    addTearDown(inbox.dispose);
+    await inbox.refresh();
+    final writing = inbox.markRead(['main']);
+    var closed = false;
+    final closing = inbox.flushReadState().then((_) => closed = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(closed, isFalse);
+    disk.complete({'main': '2026-12-26T00:00:00Z'});
+    await writing;
+    await closing;
+    expect(closed, isTrue);
+    expect(inbox.unreadCount, 0);
+  });
+
   test('离线时旧版缓存可以回看，但不能在升级时弹出之前撤回的公告', () async {
     final data = await Directory.systemTemp.createTemp('whale-old-notices-');
     addTearDown(() => data.delete(recursive: true));

@@ -68,11 +68,22 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     await notices;
     if (!mounted || _closing || controller.shuttingDown) return;
     _inbox.startPeriodicRefresh();
-    await showStartupAnnouncementPopups(
-      context,
-      _inbox,
-      onCheckUpdate: () => showUpdateDialog(context, controller),
-    );
+    if (_inbox.startupPopupBatch.isEmpty) return;
+    // Windows 默认直接销毁窗口。仅在弹窗期间拦截关闭，以便写完已读记录。
+    final guardClose = Platform.isWindows &&
+        !Platform.environment.containsKey('FLUTTER_TEST') &&
+        !await windowManager.isPreventClose();
+    if (guardClose) await windowManager.setPreventClose(true);
+    try {
+      if (!mounted || _closing) return;
+      await showStartupAnnouncementPopups(
+        context,
+        _inbox,
+        onCheckUpdate: () => showUpdateDialog(context, controller),
+      );
+    } finally {
+      if (guardClose && !_closing) await windowManager.setPreventClose(false);
+    }
   }
 
   Future<void> _openAnnouncements() => showAnnouncementCenter(
@@ -100,6 +111,10 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   void onWindowClose() async {
     if (_closing) return;
     _closing = true;
+    await _inbox.flushReadState().timeout(
+          const Duration(seconds: 3),
+          onTimeout: () {},
+        );
     var stopLinuxRuntime = false;
     if (controller.platform.usesManagedRuntime &&
         await controller.platform.linuxCloseAction() == 'ask') {
@@ -155,7 +170,9 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
           Column(
             children: <Widget>[
               _TopBar(
-                  controller: controller, onAnnouncements: _openAnnouncements),
+                  controller: controller,
+                  inbox: _inbox,
+                  onAnnouncements: _openAnnouncements),
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
@@ -440,8 +457,12 @@ class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.controller, required this.onAnnouncements});
+  const _TopBar(
+      {required this.controller,
+      required this.inbox,
+      required this.onAnnouncements});
   final LauncherAppController controller;
+  final LauncherAnnouncementInbox inbox;
   final VoidCallback onAnnouncements;
 
   @override
@@ -644,10 +665,14 @@ class _TopBar extends StatelessWidget {
       BuildContext context, String action, bool dense, bool running) {
     switch (action) {
       case 'announcement':
-        return _TopIcon(
-          icon: Icons.notifications_none_rounded,
-          tooltip: '通知',
-          onTap: onAnnouncements,
+        return ListenableBuilder(
+          listenable: inbox,
+          builder: (context, _) => _TopIcon(
+            icon: Icons.notifications_none_rounded,
+            tooltip: inbox.unreadCount > 0 ? '通知（${inbox.unreadCount} 条未读）' : '通知',
+            badge: inbox.unreadCount,
+            onTap: onAnnouncements,
+          ),
         );
       case 'theme':
         return _TopIcon(
@@ -750,8 +775,9 @@ class _PopupStatusRow extends StatelessWidget {
 
 class _TopIcon extends StatelessWidget {
   const _TopIcon(
-      {required this.icon, required this.tooltip, this.label, this.onTap});
+      {required this.icon, required this.tooltip, this.label, this.onTap, this.badge = 0});
   final IconData icon;
+  final int badge;
   final String tooltip;
   final String? label;
   final VoidCallback? onTap;
@@ -768,10 +794,14 @@ class _TopIcon extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
           child: Row(
             children: <Widget>[
-              Icon(icon,
-                  size:
-                      LauncherTheme.of(context).tokens.font('icon', 19, 'size'),
-                  color: colors.text2),
+              Badge.count(
+                count: badge,
+                maxCount: 9,
+                isLabelVisible: badge > 0,
+                child: Icon(icon,
+                    size: LauncherTheme.of(context).tokens.font('icon', 19, 'size'),
+                    color: colors.text2),
+              ),
               if (label != null) ...<Widget>[
                 const SizedBox(width: 5),
                 Text(label!,
