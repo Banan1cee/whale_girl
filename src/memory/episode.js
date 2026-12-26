@@ -191,7 +191,8 @@ async function closeEpisode({ chat, chatStore, llm = null, logger = null, now = 
           subject: speaker.uid,
           source,
           confidence: trait.confidence,
-          meta: { evidence: (trait.evidence && trait.evidence.length ? trait.evidence : messageIds).slice(-8) },
+          // 不能拿整段用户消息顶替缺失的证据，那样任何性格都能凑够条数
+          meta: { evidence: trait.evidence.slice(-8) },
         }));
       }
       for (const thread of personThreads) {
