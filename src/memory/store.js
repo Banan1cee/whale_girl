@@ -21,6 +21,7 @@ const record = require('./record');
 const recordStore = require('./recordStore');
 const format = require('./format');
 const extractor = require('./extractor');
+const { usableMessage } = require('./text');
 const formatVersion = require('./formatVersion');
 const budgetPlan = require('./budgetPlan');
 const relations = require('./relations');
@@ -229,7 +230,7 @@ class Store {
     const chat = this.chatStore.ensureChat(key);
     const at = Number(message.ts) || this._now();
     const role = message.role === 'assistant' ? 'assistant' : 'user';
-    if (role === 'user' && message.text) {
+    if (role === 'user' && usableMessage(message)) {
       episode.ensureEpisode(chat, { now: at });
       const rotation = episode.rotateIfNeeded({
         chat,
@@ -249,7 +250,7 @@ class Store {
     // 消息和去重 id 一起落盘：崩溃后重启不会把同一条再回一遍
     if (entry.msgId) this.markSeen(key, entry.msgId);
     episode.touchEpisode(chat, entry, { now: at });
-    if (role === 'user') {
+    if (role === 'user' && usableMessage(entry)) {
       this._onUserMessage(chat, entry);
       // 关系边：规则即时（「我和小明是同事」这种），不调模型、不建卡
       this._onRelationMention(chat, entry);
@@ -325,7 +326,7 @@ class Store {
     // 连续 20 条 user 消息：轻量候选，只写偏好，不写 L2
     if (chat.meta.stats.userMessagesSinceExtract >= LIMITS.factExtractEveryUserMessages) {
       try {
-        const last = chat.messages.filter((m) => m.role === 'user').slice(-LIMITS.factExtractEveryUserMessages);
+        const last = chat.messages.filter((m) => usableMessage(m) && m.role === 'user').slice(-LIMITS.factExtractEveryUserMessages);
         const candidates = extractor.lightweightCandidates(last, { now: entry.ts });
         const byUid = new Map();
         for (const c of candidates) {
@@ -416,10 +417,9 @@ class Store {
     const count = Math.max(0, Math.min(10, Number(limit) || 0));
     if (!chat || !count) return [];
     return chat.messages
-      .filter((message) => message.role === 'assistant'
+      .filter((message) => usableMessage(message) && message.role === 'assistant'
         && typeof message.msgId === 'string'
-        && message.msgId.startsWith('care:')
-        && message.text)
+        && message.msgId.startsWith('care:'))
       .slice(-count);
   }
 
@@ -575,7 +575,7 @@ class Store {
       : this.plan;
     const card = (stored && this.chatStore.getCard(chat, uid))
       || personCard.newCard({ chatId: chat.chatId, uid, name, now: at });
-    const last = chat.messages[chat.messages.length - 1];
+    const last = chat.messages.findLast(usableMessage);
     const protectSeq = Number(currentSeq) || (last && last.role === 'user' ? last.seq : 0);
     const compressed = compression.compressSync(chat, {
       currentSeq: protectSeq,
@@ -600,7 +600,7 @@ class Store {
         : (isGroup ? plan.groupRecentCount : plan.recentCount),
     });
     const recentUser = chat.messages
-      .filter((m) => m.role === 'user' && m.seq !== protectSeq && m.text)
+      .filter((m) => usableMessage(m) && m.role === 'user' && m.seq !== protectSeq)
       .slice(-2)
       .map((m) => m.text);
     const events = retrieval.selectEvents(card, {
@@ -671,7 +671,7 @@ class Store {
       const edge = relations.find(chat.meta.relations, uid, targetUid);
       const card = this.chatStore.getCard(chat, targetUid);
       const recent = chat.messages
-        .filter((m) => m.role === 'user' && String(m.uid) === String(targetUid) && m.text)
+        .filter((m) => usableMessage(m) && m.role === 'user' && String(m.uid) === String(targetUid))
         .slice(-2)
         .map((m) => m.text);
       if (!edge && !card && !recent.length) continue;

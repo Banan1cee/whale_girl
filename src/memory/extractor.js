@@ -11,7 +11,7 @@
 const personCard = require('./personCard');
 const { LIMITS } = require('./constants');
 const { describeError } = require('../infra/errors');
-const { cleanIncoming } = require('./text');
+const { cleanIncoming, usableMessage } = require('./text');
 
 const QUESTION_RE = /[?？]|(?:吗|呢|吧)\s*$|如果|要是|假如|假设|开玩笑|哈哈|呵呵|不是吧/;
 const THIRD_PERSON_RE = /^(?:他|她|他们|她们|别人|人家|我朋友|我同事|我同学|我妈|我爸|我哥|我姐|我弟|我妹|我家那位)/;
@@ -128,7 +128,7 @@ function applyFacts(card, facts, { chatId, now = Date.now() } = {}) {
 /** 连续 20 条 user 消息：只做轻量候选，不调模型、不写 L2 */
 function lightweightCandidates(messages, { now = Date.now() } = {}) {
   const out = [];
-  for (const m of (messages || []).filter((x) => x && x.role === 'user' && x.text).slice(-LIMITS.factExtractEveryUserMessages)) {
+  for (const m of (messages || []).filter((x) => usableMessage(x) && x.role === 'user').slice(-LIMITS.factExtractEveryUserMessages)) {
     const { facts } = extractSelfFacts(m.text, { msgId: m.id || '', now });
     for (const f of facts) out.push({ ...f, uid: m.uid || '', name: m.name || '', confidence: Math.min(f.confidence, 0.55) });
   }
@@ -265,7 +265,7 @@ function isTransientActionEvidence(text) {
 function extractiveSummary(messages, maxChars = 160) {
   const parts = [];
   for (const m of messages || []) {
-    if (!m || !m.text) continue;
+    if (!usableMessage(m)) continue;
     const who = m.role === 'assistant' ? '鲸鲸' : (m.name || '对方');
     const body = String(m.text).replace(/\s+/g, ' ').trim();
     if (!body) continue;
@@ -294,7 +294,8 @@ function existingFactsPrompt(existingFacts = {}) {
 }
 
 async function extractEpisode({ messages, llm, speakers = [], existingFacts = {}, logger = null, now = Date.now() }) {
-  const users = (messages || []).filter((m) => m && m.role === 'user' && m.text);
+  messages = (messages || []).filter(usableMessage);
+  const users = messages.filter((m) => m.role === 'user');
   const fallback = () => {
     const facts = [];
     for (const m of users) {
@@ -312,7 +313,7 @@ async function extractEpisode({ messages, llm, speakers = [], existingFacts = {}
       fallback: true,
     };
   };
-  if (!llm || llm.isMock || speakers.length === 0) return fallback();
+  if (!llm || llm.isMock || !users.length || speakers.length === 0) return fallback();
   const allowed = new Set(speakers.map((s) => String(s.uid)));
   const speakerText = speakers.map((s) => `${s.uid}=${s.name || '群友'}`).join('、');
   try {

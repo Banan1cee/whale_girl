@@ -9,6 +9,7 @@
  */
 const { LIMITS, DAY_MS } = require('./constants');
 const record = require('./record');
+const { usableMessage } = require('./text');
 const recordStore = require('./recordStore');
 const extractor = require('./extractor');
 const compression = require('./compression');
@@ -69,6 +70,7 @@ function ensureEpisode(chat, { now = Date.now() } = {}) {
 
 /** 每条消息进来后更新 episode 计数 */
 function touchEpisode(chat, message, { now = Date.now() } = {}) {
+  if (message?.error) return;
   const ep = ensureEpisode(chat, { now });
   ep.lastMessageAt = now;
   ep.tokens += Number(message && message.tokens) || 0;
@@ -94,7 +96,7 @@ function shouldClose(chat, { text = '', now = Date.now() } = {}) {
   if (ep.userMessages >= LIMITS.topicShiftMinMessages) {
     if (TOPIC_SHIFT_RE.test(String(text || ''))) return 'topic_shift';
     const recent = chat.messages
-      .filter((m) => m.role === 'user' && m.seq <= ep.messageSeqTo && m.text)
+      .filter((m) => usableMessage(m) && m.role === 'user' && m.seq <= ep.messageSeqTo)
       .slice(-6)
       .map((m) => m.text);
     if (text && recent.length >= 5 && retrieval.topicOverlap(text, recent) < LIMITS.topicShiftOverlap) {
@@ -106,13 +108,13 @@ function shouldClose(chat, { text = '', now = Date.now() } = {}) {
 
 function episodeMessages(chat, ep) {
   if (!ep) return [];
-  return chat.messages.filter((m) => m.seq >= ep.messageSeqFrom && m.seq <= ep.messageSeqTo && m.text);
+  return chat.messages.filter((m) => usableMessage(m) && m.seq >= ep.messageSeqFrom && m.seq <= ep.messageSeqTo);
 }
 
 function speakersOf(messages) {
   const seen = new Map();
   for (const m of messages) {
-    if (m.role !== 'user' || !m.uid) continue;
+    if (!usableMessage(m) || m.role !== 'user' || !m.uid) continue;
     if (!seen.has(String(m.uid))) seen.set(String(m.uid), m.name || '群友');
   }
   return [...seen.entries()].map(([uid, name]) => ({ uid, name }));
@@ -135,6 +137,9 @@ async function closeEpisode({ chat, chatStore, llm = null, logger = null, now = 
   chat.closingEpisode = ep.id;
   try {
     const messages = episodeMessages(chat, ep);
+    // 旧版话题范围可能包括首尾失败行；只让有效原文推进摘要覆盖线。
+    const fromSeq = messages[0]?.seq || 0;
+    const toSeq = messages.at(-1)?.seq || 0;
     const speakers = speakersOf(messages);
     const date = episodeDate(messages, ep, now);
     const allUids = speakers.map((s) => s.uid);
@@ -310,7 +315,7 @@ async function closeEpisode({ chat, chatStore, llm = null, logger = null, now = 
         scope,
         source,
         confidence: 0.7,
-        meta: { fromSeq: ep.messageSeqFrom || 0, toSeq: ep.messageSeqTo || 0, episodeId: ep.id },
+        meta: { fromSeq, toSeq, episodeId: ep.id },
       })].filter(Boolean), { scope, digestCap: chatStore.digestCap, now });
     }
 
@@ -323,8 +328,8 @@ async function closeEpisode({ chat, chatStore, llm = null, logger = null, now = 
     // 原文仍在 messages.jsonl；只是不再占 prompt 的 recent 缓冲。
     if (compression.applySegment(chat, {
       text: summaryText,
-      fromSeq: ep.messageSeqFrom,
-      toSeq: ep.messageSeqTo,
+      fromSeq,
+      toSeq,
       now,
     })) {
       chat.summary.episodeId = ep.id;
