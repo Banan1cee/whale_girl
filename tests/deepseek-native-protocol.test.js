@@ -81,3 +81,32 @@ test('complete reports native title and turns content-filter refusal into friend
   client._readAll = async () => JSON.stringify({ choices: [{ finish_reason: 'content_filter', message: { content: '', refusal: 'blocked' } }] });
   await assert.rejects(() => client.complete({ turns: [{ role: 'user', content: 'unsafe' }], safetyCheck: true }), err => err instanceof LlmError && err.code === 'refusal' && !err.message.includes('blocked'));
 });
+
+test('流式事件跨数据块只分发一次，空行之前的半帧不参与计费', async () => {
+  const event = 'data: {"choices":[{"delta":{"content":"海"}}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}';
+  for (const eol of ['\n', '\r\n']) {
+    const client = makeClient();
+    const chunks = [': ping\n\n' + event + eol, '\n' + event.slice(0, 24), event.slice(24) + '\r\n\r', '\ndata: [DONE]\n\n'];
+    client._open = async () => ({
+      req: { destroy() {} },
+      res: { statusCode: 200, setEncoding() {}, destroy() {}, async *[Symbol.asyncIterator]() { yield* chunks; } },
+    });
+    const pieces = [];
+    for await (const piece of client.stream({ turns: [] })) pieces.push(piece);
+    assert.deepEqual(pieces, ['海', '海']);
+    assert.equal(client.usageSeq, 2);
+  }
+});
+
+test('流被截断时欠缺空行的 DONE 不能解锁需审核的输出', async () => {
+  const client = makeClient();
+  client._open = async () => ({
+    req: { destroy() {} },
+    res: { statusCode: 200, setEncoding() {}, destroy() {}, async *[Symbol.asyncIterator]() {
+      yield 'data: {"choices":[{"delta":{"content":"未完成"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n';
+    } },
+  });
+  await assert.rejects(async () => {
+    for await (const piece of client.stream({ turns: [], safetyCheck: true })) assert.fail(piece);
+  }, { code: 'incomplete_stream' });
+});
