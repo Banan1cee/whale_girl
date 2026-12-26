@@ -9,6 +9,15 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 179 | 后台打字激活微信、回读慢时误判残稿 | 后台优先调用控件写入，连续读到相同前缀便判为完整 | 后台按窗口投递，保留完整回读与会话检查 | 4.6.4 | tests/test_bg_live_encoding.py、tests/test_bg_text_encoding.py |
+| 178 | 微信最小化后继续使用过期坐标 | 控件可读但窗口已最小化 | 导航和提交前重新确认窗口状态 | 4.6.4 | tests/test_bg_live_encoding.py |
+| 177 | 达到桥接限流时回复没有交代 | 内核和桥接上限不同，放弃任务时只记日志 | 按配置限流并向本机发送一次性失败回执 | 4.6.4 | tests/server.test.js、tests/test_user_flows.py |
+| 176 | 待重投的消息卡住或被当成已处理 | 占位未释放，重放路径走了普通去重 | 按提交状态控制回退，结果未知不重投 | 4.6.4 | tests/test_wechat_reliability.py |
+| 175 | 停止脚本漏掉相对入口的桥接 | 只能匹配绝对脚本路径 | 按解释器或有效就绪记录确认进程归属，检查残留 | 4.6.4 | tests/windows-script-endpoint.test.js |
+| 174 | 日志等级保存不生效 | 旧输出器固化阈值，文件事件反复重载 | 同步已有子日志并对成功应用的内容去重 | 4.6.4 | tests/refactor-t03-config-values.test.js |
+| 173 | 超长定时任务提前触发，同名后续任务消失 | 最大延迟当成到期时间，旧任务按名清除 | 分段等待到期，按实例清理 | 4.6.4 | tests/scheduler.test.js |
+| 172 | 提醒时间与正文错误 | 拆分时间只匹配一部分，开头的“下”被移除 | 解析完整时分和复合单位，保留正文 | 4.6.4 | tests/reminder.test.js |
+| 171 | 群聊中名字丢失，主动搭话误叫主人 | 唤醒词全局替换，普通群搭话使用私聊模板 | 分离唤醒与内容，群聊使用群历史和群提示 | 4.6.4 | tests/addressing.test.js、tests/care-chat.test.js |
 | 170 | 群友或机器人的话进入用户人物卡 | 证据未核对发言人，或用整段聊天替代缺失证据 | 按本人消息过滤、去重并保存证据来源 | 4.6.4 | tests/memory-episode.test.js、tests/memory-evidence-source.test.js |
 | 169 | 迁移包无法还原混合文件名 | 文件名排序标准不一，解包时丢失文件内容 | 按完整路径统一排序并还原已验证内容 | 4.6.4 | tests/memory-archive-order.test.js |
 | 168 | 失败回复被压缩为新记忆 | 历史过滤规则未覆盖摘要和抽取 | 过滤出错行并保留原始序号边界 | 4.6.4 | tests/memory-error-rows.test.js |

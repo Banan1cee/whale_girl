@@ -889,11 +889,11 @@ class Bot {
     const selfNames = addressing.herNames(this, msg);
     // 保留引用给上下文，点名、插话、语音请求只看本轮新写的内容。
     const addressingText = isAdminSpell ? msg.text : (msg.quoteReplyText ?? rawText);
-    const current = persona.cleanIncomingForPersona(addressingText, this.config, selfNames);
+    const isGroup = msg.chatType === 'group';
+    const current = persona.cleanIncomingForPersona(addressingText, this.config, selfNames, { group: isGroup });
     const clean = msg.quoteReplyText == null ? current : { ...current, text: rawText, replyText: current.text };
     msg.cleanText = isAdminSpell ? msg.text : clean.text;
     let atMe = msg.atMe || clean.atMe;
-    const isGroup = msg.chatType === 'group';
     // 群里：@ 名单 + 文本里出现的别名；私聊：只认桥接明确给的提及名单（不做别名猜测）。
     // 关系块两种会话都用同一套逻辑（当前说话人 → 提到的第三人）。
     const mentionedNames = isGroup

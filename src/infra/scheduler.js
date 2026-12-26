@@ -31,7 +31,7 @@ class Scheduler {
     const delay = this._delay(at);
     job.timer = this.timers.setTimeout(() => this._fire(job), delay);
     if (job.timer && typeof job.timer.unref === 'function') job.timer.unref();
-    job.nextAt = this.now() + delay;
+    job.nextAt = at;
   }
 
   _register(name, kind, fn, opts) {
@@ -106,6 +106,11 @@ class Scheduler {
   _fire(job) {
     if (this.jobs.get(job.name) !== job) return;
     job.timer = null;
+    // 超长等待按 Node 的最大延迟分段，不能把分段的唤醒当成到期。
+    if (this.now() < job.nextAt) {
+      this._schedule(job, job.nextAt);
+      return;
+    }
     if (job.running) {
       // 上一轮还没跑完（模型/IO 慢）：跳过这一轮，绝不重入。
       job.skipped += 1;
@@ -148,7 +153,7 @@ class Scheduler {
       this.logger?.warn?.(`定时任务失败 name=${job.name} runs=${job.runs} ${job.lastError}`);
     } finally {
       job.running = false;
-      if (job.kind === 'at') this.cancel(job.name);
+      if (job.kind === 'at' && this.jobs.get(job.name) === job) this.cancel(job.name);
     }
   }
 

@@ -243,3 +243,36 @@ test('日记 tick 接到统一调度：到点才跑，stop 后不再跑', async 
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 80 });
   }
 });
+
+test('定时器：跨越最大延迟的任务按实际到期时间调度，分段等待可取消', async () => {
+  const clock = fakeClock();
+  const scheduler = new Scheduler({ now: clock.now, timers: clock.timers });
+  const delay = 30 * 86400000;
+  const fired = [];
+  scheduler.at('once', new Date(delay), () => fired.push('once'));
+  scheduler.at('cancelled', delay, () => fired.push('cancelled'));
+  scheduler.every('repeat', delay, () => fired.push('repeat'));
+  await clock.advance(0x7fffffff);
+  assert.deepEqual(fired, []);
+  assert.ok(scheduler.list().every(job => job.nextAt === delay));
+  assert.equal(scheduler.cancel('cancelled'), true);
+  await clock.advance(delay - 0x7fffffff);
+  assert.deepEqual(fired, ['once', 'repeat']);
+  await clock.advance(delay);
+  assert.deepEqual(fired, ['once', 'repeat', 'repeat']);
+  scheduler.stopAll();
+  assert.equal(clock.pending(), 0);
+});
+
+test('定时器：执行中的一次性任务不能注销后来注册的同名任务', async () => {
+  const clock = fakeClock();
+  const scheduler = new Scheduler({ now: clock.now, timers: clock.timers });
+  const calls = [];
+  scheduler.at('once', 10, () => {
+    calls.push(1);
+    scheduler.at('once', 20, () => calls.push(2));
+  });
+  await clock.advance(21);
+  assert.deepEqual(calls, [1, 2]);
+  assert.deepEqual(scheduler.list(), []);
+});

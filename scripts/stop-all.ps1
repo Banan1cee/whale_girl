@@ -54,6 +54,23 @@ function Test-LocalLockHost($Name) {
   } catch { return $false }
 }
 
+function Test-RelativeBridgeOwner($Process) {
+  # CIM 不提供其他进程的工作目录。只信任本目录解释器，或本次桥接启动写入的就绪记录。
+  try {
+    if ($Process.ExecutablePath) {
+      $bundled = Join-Path $root ('runtime\python\' + $Process.Name)
+      if ([IO.Path]::GetFullPath($Process.ExecutablePath) -ieq [IO.Path]::GetFullPath($bundled)) { return $true }
+    }
+    if (-not $Process.CreationDate) { return $false }
+    $ready = Get-Content -LiteralPath (Join-Path $dataDir 'bridge-ready.json') -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ([int]$ready.pid -ne [int]$Process.ProcessId -or -not $ready.readyAt) { return $false }
+    # 就绪文件只存到整秒，早于进程的旧 PID 不能用作凭据。
+    $started = [datetime]$Process.CreationDate
+    $at = [datetime]$ready.readyAt
+    return $at.AddSeconds(1) -gt $started -and $at -le [datetime]::Now
+  } catch { return $false }
+}
+
 function Find-Targets {
   $found = @()
   $procs = Get-CimInstance Win32_Process -ErrorAction Stop
@@ -62,13 +79,29 @@ function Find-Targets {
       if (-not $proc.CommandLine) { continue }
       if ($proc.ProcessId -eq $PID) { continue }
       if ($proc.Name -notin $p.Names) { continue }
-      if ($proc.CommandLine -notlike ('*' + $p.Match + '*')) { continue }
+      if ($proc.CommandLine.Replace('/', '\') -notlike ('*' + $p.Match + '*')) { continue }
       # 命令行可能只有父目录是 8.3 短名。按完整入口文件核对，不能靠目录子串猜测。
       $entryRoot = $null
       $suffix = '\' + $p.Match
       $entry = [IO.Path]::GetFullPath((Join-Path $root $p.Match))
+      $isBridge = $p.Match -eq 'bridge\__main__.py'
+      $argIndex = 0
       foreach ($part in [regex]::Matches($proc.CommandLine, '(?:^|\s)(?:"([^"]+)"|([^\s"]+))(?=\s|$)')) {
         $arg = ($part.Groups[1].Value + $part.Groups[2].Value).Replace('/', '\')
+        if ($isBridge) {
+          # 只认 Python 入口参数，不能把其他脚本的参数当成桥接。
+          $argIndex++
+          if ($argIndex -eq 1 -or $arg -cmatch '^-[uBEIsSOq]+$') { continue }
+          if ($arg -in @('bridge\__main__.py', '.\bridge\__main__.py')) {
+            if (Test-RelativeBridgeOwner $proc) { $entryRoot = $rootFull }
+            break
+          }
+          if ($arg -notmatch '^[a-z]:\\' -or -not $arg.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) { break }
+          try {
+            if ([IO.Path]::GetFullPath($arg) -ieq $entry) { $entryRoot = $arg.Substring(0, $arg.Length - $suffix.Length) }
+          } catch { }
+          break
+        }
         # deploy.ps1 从安装目录的 runtime\node.exe 启动相对路径，仍须通过后面的数据锁和健康检查。
         if ($arg -in @('server.js', '.\server.js') -and $p.Match -eq 'server.js' -and $proc.ExecutablePath -and
             [IO.Path]::GetFullPath($proc.ExecutablePath) -ieq [IO.Path]::GetFullPath((Join-Path $root 'runtime\node.exe'))) {
@@ -246,6 +279,7 @@ if ($left.Count -eq 0) {
   Say '  还有没停干净的：' 'Yellow'
   foreach ($x in $left) { Say ('    - ' + $x.Label + ' pid ' + $x.Pid) 'Yellow' }
   Say '  再运行一次这个脚本，或者用任务管理器结束。' 'Yellow'
+  exit 1
 }
 Say ''
 Say '  恢复方法：在启动器点「启动」或「重启桥接」，桥接启动成功后会清掉 data\PAUSED。'

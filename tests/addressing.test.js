@@ -30,6 +30,28 @@ const g = (text, extra = {}) => ({
   senderId: 'wxid_stranger', senderName: '路人', text, chatTitle: '深海鱼塘', ...extra,
 });
 
+test('群聊唤醒时只移除开头的呼叫，保留正文中作为主语和宾语的名字', t => {
+  const { bot, cleanup } = makeBot();
+  t.after(cleanup);
+  bot.config.persona.aliases = ['大肥鱼', '小鲸'];
+  for (const [text, expected] of [
+    ['@大肥鱼你知道自己叫大肥鱼吗？', '你知道自己叫大肥鱼吗？'],
+    ['@鲸鲸\u2005大肥鱼是谁？', '大肥鱼是谁？'],
+    ['大肥鱼，鲸鲸和大肥鱼是同一个人吗', '鲸鲸和大肥鱼是同一个人吗'],
+    ['你知道自己叫大肥鱼吗', '你知道自己叫大肥鱼吗'],
+    ['大肥鱼是谁呀', '大肥鱼是谁呀'],
+    ['@大肥鱼\u2005', ''],
+  ]) {
+    const prepared = bot.prepareIncoming(g(text));
+    assert.equal(prepared.atMe, true, text);
+    assert.equal(prepared.msg.cleanText, expected, text);
+    assert.equal(prepared.clean.text, expected, text);
+  }
+  const other = bot.prepareIncoming(g('@小鲸鱼 你好'));
+  assert.equal(other.clean.text, '@小鲸鱼 你好');
+  assert.equal(other.atMe, false);
+});
+
 test('句尾叫名字也算在叫她：你好响呀鲸鲸', () => {
   const { cleanup } = makeBot();
   const r = persona.cleanIncomingForPersona('你好响呀鲸鲸', DEFAULT_CONFIG);

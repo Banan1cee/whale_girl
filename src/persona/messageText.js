@@ -8,15 +8,26 @@ function aliasList(config, extraNames = []) {
     .sort((a, b) => b.length - a.length);
 }
 
-function cleanIncomingForPersona(text, config, extraNames = []) {
+function cleanIncomingForPersona(text, config, extraNames = [], { group = false } = {}) {
   let s = String(text || '').replace(/\u2005/g, ' ').replace(/\u200b/g, '');
   const aliases = aliasList(config, extraNames);
   let hadAlias = false;
   // 系统生成的图片说明可能含角色名，但不代表用户真的点名。
   if (/^（对方/.test(s)) return { text: s.trim(), atMe: false, hadAlias: false };
+  // 群里「点名唤醒」和「传给模型的原话」分开。只剥一次明确的开头称呼。
+  let groupText = s;
+  let prefixFound = false;
   for (const alias of aliases) {
     const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const atBoundary = '(?=$|[\\s，,：:！!~～…?？。\\-—])';
+    if (group && !prefixFound) {
+      const prefix = new RegExp(`^\\s*(?:[@＠]\\s*${escaped}(?![娘鱼鲸乐妹姐哥儿仔])|${escaped}${atBoundary})[\\s，,：:！!~～\\-—]*`);
+      if (prefix.test(groupText)) {
+        hadAlias = true;
+        prefixFound = true;
+        groupText = groupText.replace(prefix, '');
+      }
+    }
     const atRe = new RegExp(`@\\s*${escaped}${atBoundary}`, 'g');
     if (atRe.test(s)) { hadAlias = true; s = s.replace(atRe, ' '); }
     const bareBoundary = '(?=$|[\\s，,：:！!~～…?？。\\-—]|[你我他她它今明昨在有是想要能会可帮给跟来去看听说问怎为干做吃喝睡别快先再这那真太好还就又请把让])';
@@ -27,7 +38,7 @@ function cleanIncomingForPersona(text, config, extraNames = []) {
       if (midRe.test(s)) { hadAlias = true; s = s.replace(midRe, ' ').replace(/[ \t]{2,}/g, ' ').trim(); }
     }
   }
-  s = s.replace(/[ \t]{2,}/g, ' ').trim();
+  s = (group ? groupText : s).replace(/[ \t]{2,}/g, ' ').trim();
   return { text: s, atMe: hadAlias, hadAlias };
 }
 

@@ -369,6 +369,41 @@ test('factory-reset.ps1 只认本次数据锁 PID 的实际端口健康身份', 
   assert.match(rejected.stdout, /服务未就绪/, rejected.stdout + rejected.stderr);
 });
 
+test('stop-all 只匹配本目录相对桥接入口或本次启动的就绪进程', async t => {
+  if (!isWindows) return t.skip('Windows 脚本');
+  const fixture = makeFixture(t);
+  const source = fs.readFileSync(path.join(scripts, 'stop-all.ps1'), 'utf8');
+  const end = source.indexOf('function Request-DesktopStop');
+  assert.ok(end > 0);
+  // 只载入进程匹配函数。所有进程来自夹具，不调用实际停止路径。
+  const probe = path.join(fixture, 'probe.ps1');
+  writeFile(path.join(fixture, 'data', 'bridge-ready.json'), JSON.stringify({ pid: 913, readyAt: '2026-01-01T10:00:00' }));
+  writeFile(probe, source.slice(0, end) + String.raw`
+function Get-CimInstance {
+  $local = Join-Path $root 'runtime\python\python.exe'
+  $other = Join-Path $root 'elsewhere\python.exe'
+  function SampleProc($id, $exe, $line, $created = '2026-01-01T09:59:00') {
+    [pscustomobject]@{ Name='python.exe'; ProcessId=$id; ExecutablePath=$exe; CommandLine=$line; CreationDate=[datetime]$created }
+  }
+  SampleProc 911 $local 'python.exe -u bridge\__main__.py'
+  SampleProc 912 $local 'python.exe -B -u ".\bridge/__main__.py"'
+  SampleProc 913 $other 'python.exe -u bridge\__main__.py'
+  SampleProc 914 $other 'python.exe -u bridge\__main__.py'
+  SampleProc 915 $local 'python.exe unrelated.py bridge\__main__.py'
+  SampleProc 916 $local 'python.exe -c "pass" bridge\__main__.py'
+  SampleProc 917 $local 'python.exe other\bridge\__main__.py'
+  SampleProc 918 $local ('python.exe "' + (Join-Path $root 'bridge\__main__.py') + '"')
+}
+Write-Output ("targets=" + ((Find-Targets).Pid -join ','))
+Set-Content -LiteralPath (Join-Path $root 'data\bridge-ready.json') -Value '{"pid":913,"readyAt":"2025-02-01T00:00:00"}'
+Write-Output ("stale=" + ((Find-Targets).Pid -join ','))
+`);
+  const result = await runPowerShell(probe, ['-Quiet', '-AppRoot', fixture]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /targets=911,912,913,918\r?\n/);
+  assert.match(result.stdout, /stale=911,912,918\r?\n/);
+});
+
 test('stop-all 桌面管道只接受原启动器的保存停止确认，不强杀或回退旧端口', { timeout: 45000 }, async t => {
   if (!isWindows) return t.skip('Windows PowerShell');
   // 模拟 CI 的混合路径：用户目录已缩短，安装目录仍为长名，脚本再由全短路径调用。

@@ -6,7 +6,7 @@
 
     物化  节点 ≤ 1 先按 Ctrl+Alt+W 唤醒；再 SPI_SETSCREENREADER / gate 热激活
     读    UIA FindAll(Descendants)，认 AutomationId=chat_input_field / Name=发送
-    写    优先 UIA ValuePattern.SetValue()；失败才回退 WM_CHAR 逐字投递
+    写    后台用 WM_CHAR 投递并回读校验；目标窗口本来就在前台时可用 UIA SetValue
 
 全程不调用 `SetForegroundWindow` / `SetWindowPos` / `SetFocus` / `SendInput` /
 `keybd_event`，所以是**结构上不碰前台**，不是「碰完再还原」。
@@ -219,6 +219,14 @@ def _last_input_tick():
 
 def _input_snapshot():
     return user32.GetForegroundWindow(), _last_input_tick()
+
+
+def _has_foreground(hwnd):
+    """无法确认前台归属时，避免调用可能激活微信的 SetValue。"""
+    try:
+        return bool(hwnd) and user32.GetForegroundWindow() == hwnd
+    except OSError:
+        return False
 
 
 def _draft_may_have_changed(hwnd, before):
@@ -804,6 +812,8 @@ def _composer_value(hwnd):
 
 def _clear_composer(hwnd, edit=None):
     """只用已定位的输入框清理本次输入；UIA 不支持时不要盲发退格。"""
+    if not _has_foreground(hwnd):
+        return False
     try:
         ctrl = edit
         if ctrl is None:
@@ -818,6 +828,9 @@ def _clear_composer(hwnd, edit=None):
 
 def sniff_char_mode(hwnd, log=None, chat=None):
     """初次使用老版本候选值时，先在空框里实测，避免仅按版本号猜。"""
+    if not _has_foreground(hwnd):
+        # 探测字必须能通过 SetValue 清理；后台沿用已知版本的编码并校验正文。
+        return ""
     info = read_ui(hwnd)
     chat = chat or info.get("chat")
     if not _target_composer(info, chat) or not _is_blank(info.get("value")):
@@ -889,9 +902,11 @@ def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15):
         observed = _composer_text(value)
         if observed == expected:
             return info, observed, True
-        # 连续两次读到同一个值才算稳定；空框（期望非空）继续等。
-        if attempt >= 3 and value == previous and not (observed == "" and expected):
-            return info, observed, True
+        # WM_CHAR 逐字落入，UIA 连续读到同一段前缀也可能只是队列尚未排空。
+        # 仍在原有回读次数内等齐正文；目标变化、超时和草稿保护沿用原判据。
+        if attempt >= 3 and value == previous and observed:
+            if not expected.startswith(observed) or attempt + 1 == attempts:
+                return info, observed, True
         previous = value
     return info, observed, False
 
@@ -991,24 +1006,20 @@ _UIA_WRITE_LOGGED = set()
 
 
 def _uia_write(edit, text):
-    """用 UIA ValuePattern 直接写正文，不经过键盘。
-
-    后台补发第二个气泡时，``WM_CHAR`` 常因为焦点/时序问题丢字（回读 0 字，
-    触发 input_dirty）。SetValue 直接落到控件模型里，不怕抢焦点，也没有
-    逐字投递的时序问题；只有它失败时才回退 WM_CHAR。
-    """
+    """仅在获取接口失败时允许换通道；开始写入后异常必须保留现场。"""
     if edit is None:
         return False
     try:
-        edit.GetValuePattern().SetValue(str(text or ""))
-        return True
+        write = edit.GetValuePattern().SetValue
     except Exception:
         return False
+    write(str(text or ""))
+    return True
 
 
 def _type_text(sender, edit, text, *, mode, char_gap=0.04,
                strip_unencodable=True, log=None):
-    """写正文：优先 UIA SetValue，失败才回退 WM_CHAR。返回 (ok, skipped)。"""
+    """后台只投递窗口消息，防止微信在 SetValue 内激活主窗。"""
     log = log or _noop
     expected = _expected_text(text, mode, strip_unencodable)
     if expected is None:
@@ -1016,16 +1027,12 @@ def _type_text(sender, edit, text, *, mode, char_gap=0.04,
     skipped = []
     if mode != "utf16":
         _payload, skipped = encode_gbk(text, strip_unencodable)
-    if _uia_write(edit, expected):
-        try:
-            hwnd = int(getattr(sender, "hwnd", 0) or 0)
-        except Exception:
-            hwnd = 0
+    hwnd = getattr(sender, "hwnd", 0)
+    if _has_foreground(hwnd) and _uia_write(edit, expected):
         if hwnd not in _UIA_WRITE_LOGGED:
             _UIA_WRITE_LOGGED.add(hwnd)
             log("后台通道：打字通道 = UIA SetValue")
         return True, skipped
-    log("后台通道：UIA SetValue 不可用，回退 WM_CHAR")
     return sender.type_text(text, char_gap=char_gap,
                             strip_unencodable=strip_unencodable, mode=mode)
 
@@ -1504,6 +1511,9 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             if info["edit"] is None:
                 # 点完会话后微信会重建一次控件树（实测 150 → 81 再回来），补一次物化
                 info = _ensure_tree(hwnd, log=log, unhide=False)
+            # 导航期间用户可能重新最小化微信，旧的 UIA 矩形仍然可读。
+            if user32.IsIconic(hwnd):
+                return False, "minimized"
             if info["edit"] is None:
                 return False, "no_input_field"
             if info["send_xy"] is None:
@@ -1546,6 +1556,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                     return False, "input_dirty"
             if mode == "gbk" and not _composer_text(_expected_text(text, mode, strip_unencodable)):
                 # GBK 连本条内容都装不下；UTF-16 经实测可用时可留在后台发送。
+                if not _has_foreground(hwnd):
+                    return False, "gbk_unsupported"
                 confirmed, clean = _calibrate_char_mode(sender, chat, ("utf16",), log)
                 if not clean:
                     return False, "input_dirty"
@@ -1554,12 +1566,14 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 mode = confirmed
             if mode not in _MODE_LOGGED:
                 _MODE_LOGGED.add(mode)
-                log("后台通道：打字编码 = %s（UIA SetValue 优先，失败回退 WM_CHAR）" % mode)
+                log("后台通道：打字编码 = %s（后台使用 WM_CHAR）" % mode)
             # 校验失败本身无法区分丢字、格式差异和乱码。只有短探测读回正确，才重写正文。
             for attempt in range(2):
                 if not operation.can_continue():
                     raise SendPreparationStopped('background input stopped')
                 current = read_ui(hwnd)
+                if user32.IsIconic(hwnd):
+                    return False, "input_dirty" if draft_dirty else "minimized"
                 if not _target_composer(current, chat) or not _is_blank(current.get("value")):
                     return False, "input_dirty" if attempt else "input_not_empty"
                 expected = _composer_text(_expected_text(text, mode, strip_unencodable))
@@ -1584,6 +1598,9 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 sender.end_input()
                 log("后台通道：正文校验不符（编码=%s，预期长度=%d，回读长度=%s，稳定=%s）"
                     % (mode, len(expected), len(observed) if observed is not None else "未知", stable))
+                # 窗口消息可能只到达一部分。正文前缀不能当作编码错误清空重写。
+                if input_before[0] != hwnd and observed and expected.startswith(observed):
+                    return False, "input_dirty"
                 if not stable or not _reset_typed_composer(hwnd, chat, info.get("value"), input_before):
                     log("后台通道：无法确认本次输入已清空，停止发送")
                     return False, "input_dirty"
@@ -1625,7 +1642,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                         invoke = button.GetInvokePattern().Invoke
                     except Exception:
                         pass  # 获取接口没有提交消息，可以继续走坐标点击。
-            if invoke is None and not _click_point_on_window(hwnd, xy):
+            # Invoke 不经过坐标校验，两条提交路径都必须再次确认窗口状态。
+            if user32.IsIconic(hwnd) or (invoke is None and not _click_point_on_window(hwnd, xy)):
                 sender.end_input()
                 log("后台通道：发送按钮移出可用窗口范围，保留草稿")
                 return False, "input_dirty"

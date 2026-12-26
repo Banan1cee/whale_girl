@@ -7,6 +7,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -152,7 +153,8 @@ def test_sniff_prefers_utf16_when_this_build_uses_utf16():
         bg_sender.read_ui = read_ui
         bg_sender.WeChatSender = sender
         bg_sender.time.sleep = lambda s: None
-        assert bg_sender.sniff_char_mode(4242) == 'utf16'
+        with patch.object(bg_sender.user32, 'GetForegroundWindow', return_value=4242):
+            assert bg_sender.sniff_char_mode(4242) == 'utf16'
         # 探测完输入框必须是空的
         assert bg_sender.read_ui(4242)['value'] == ''
         assert bg_sender._DETECT_DIRTY == []
@@ -168,7 +170,8 @@ def test_sniff_falls_back_to_gbk_on_old_build():
         bg_sender.read_ui = read_ui
         bg_sender.WeChatSender = sender
         bg_sender.time.sleep = lambda s: None
-        assert bg_sender.sniff_char_mode(4243) == 'gbk'
+        with patch.object(bg_sender.user32, 'GetForegroundWindow', return_value=4243):
+            assert bg_sender.sniff_char_mode(4243) == 'gbk'
         assert bg_sender.read_ui(4243)['value'] == ''
     finally:
         (bg_sender.read_ui, bg_sender.WeChatSender, bg_sender.time.sleep) = saved
@@ -182,7 +185,8 @@ def test_sniff_refuses_when_composer_has_draft():
         bg_sender.read_ui = lambda hwnd: {'edit': object(), 'value': '草稿', 'nodes': [1] * 170}
         bg_sender.WeChatSender = sender
         bg_sender.time.sleep = lambda s: None
-        assert bg_sender.sniff_char_mode(4244) == ''   # 有草稿 → 不探测、不清空
+        with patch.object(bg_sender.user32, 'GetForegroundWindow', return_value=4244):
+            assert bg_sender.sniff_char_mode(4244) == ''   # 有草稿 → 不探测、不清空
     finally:
         (bg_sender.read_ui, bg_sender.WeChatSender, bg_sender.time.sleep) = saved
         bg_sender._DETECT_DIRTY.clear()

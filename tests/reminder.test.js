@@ -34,6 +34,25 @@ function serviceAt(config, clock) {
 
 /* ---------------- 解析 ---------------- */
 
+test('半点、刻钟和复合时长完整解析，保留下载和下楼等正文', () => {
+  const now = new Date('2026-12-24T10:00:00+08:00');
+  for (const [text, when, what] of [
+    ['明天下午3点半提醒我开会', '2026-12-25T15:30:00', '开会'],
+    ['1小时30分钟后提醒我出门', '2026-12-24T11:30:00', '出门'],
+    ['明天早上8点提醒我下载文件', '2026-12-25T08:00:00', '下载文件'],
+    ['两个小时十五分五秒后提醒我下楼', '2026-12-24T12:15:05', '下楼'],
+    ['明天9点一刻提醒我下班', '2026-12-25T09:15:00', '下班'],
+    ['明天15时20分提醒我一下接人', '2026-12-25T15:20:00', '接人'],
+    ['明天十二点三十五分叫我起床', '2026-12-25T12:35:00', '起床'],
+  ]) {
+    const out = reminder.parseReminder(text, now, 'Asia/Shanghai');
+    assert.equal(out?.at.getTime(), Date.parse(when + '+08:00'), text);
+    assert.equal(out.what, what, text);
+  }
+  assert.equal(reminder.parseReminder('721小时3分钟后提醒我下单', now), null);
+  assert.equal(reminder.parseReminder('10点提醒我一下', now), null);
+});
+
 test('「十点半提醒我开会」这类说法都能解析', () => {
   const cases = [
     ['十点半提醒我开会', '2026-10-31 10:30', '开会'],
