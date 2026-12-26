@@ -78,7 +78,7 @@
 | 天气 | Open-Meteo 地理编码与预报接口 | 城市名或经纬度、预报参数 | 查询今明两天常规天气 |
 | 所在地探测 | Windows 定位服务；BigDataCloud；`ipinfo.io`；Open-Meteo 地理编码 | ① 本机定位请求；② 经纬度；③ 出口 IP；④ 城市名 | 环境块开启且未手填地点（默认自动探测，可关） |
 | 读链接 | 链接指向的网站 | 该 URL 和常规请求头；返回的网页内容会作为本轮资料，可能随提示词发往你配置的模型 | 消息里有链接且链接读取开启 |
-| 检查/下载更新 | GitHub（`github.com/whalegirl12/whale_girl` Releases、`raw.githubusercontent.com`）、`cdn.jsdelivr.net`、`gh-proxy.com`、`ghfast.top` 等镜像 | 版本清单或安装包请求；不含聊天内容 | 启动器检查更新或你点击更新 |
+| 检查/下载更新 | GitHub（`github.com/Banan1cee/whale_girl` Releases、`raw.githubusercontent.com`）、`cdn.jsdelivr.net`、`gh-proxy.com`、`ghfast.top` 等镜像 | 版本清单或安装包请求；不含聊天内容 | 启动器检查更新或你点击更新 |
 | 公告 | `raw.githubusercontent.com`、`cdn.jsdelivr.net`、项目官网 `wgirl.zyyc.cc` | 获取静态公告 JSON；不发送聊天内容或已读记录 | 桌面启动器启动时、运行期间每 6 小时静默检查，以及启动读取失败后点击通知入口重试时；结果缓存在启动器数据目录 |
 | 插件市场 / 主题市场 | `raw.githubusercontent.com`（`Muzi0336/WG-plugins` 目录与安装包）、`cdn.jsdelivr.net`、`gh-proxy.com`、`ghfast.top` 等镜像、`api.github.com`（仅公开评论数）；收藏服务 `whalegirl-market-favorites.chrisgao0312.workers.dev`（Cloudflare Worker） | 市场目录、插件/主题 ZIP、签名和校验文件；公开 Issue 计数。收藏服务：本机随机生成的 64 位收藏标识（作 Bearer 凭据，存放在插件目录 `data/plugins/` 下的 `market-favorites.key`；目录不可写时按启动器回退位置保存）、当前目录中各插件/主题 ID 的查询，以及点收藏/取消收藏时提交的插件 ID 和布尔状态；用于按该标识保存你的收藏并汇总总数。点击「评论」会在外部浏览器打开 GitHub Issue。不发送聊天、账号或 Key | 打开或刷新插件/主题市场、安装/更新、收藏时；汇总插件只把用户确认的所选日期聊天片段交给已配置的模型 |
 | 外部网关 | 你配置的 `gateway.*.outboundUrl` | 回复文本、会话标识、消息类型等 | 你配置了出站网关并产生回复 |

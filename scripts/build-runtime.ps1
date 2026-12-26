@@ -78,7 +78,6 @@ if (-not $PythonUrl) {
 }
 $env:PIP_DISABLE_PIP_VERSION_CHECK = '1'
 $env:PIP_CACHE_DIR = Join-Path $env:TEMP 'whale-pipcache'
-$mirrorHost = ([uri]$Mirror).Host
 
 function Step($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
 function Info($msg) { Write-Host "  $msg" }
@@ -116,7 +115,7 @@ function Get-File($url, $out) {
 function Get-Wheel($name) {
   $how = if (Test-SdistOnly $name) { @('--no-binary', ':all:') } else { $targetArgs }
   & python -m pip download --dest $wheelhouse --no-deps --prefer-binary @how `
-    -i $Mirror --trusted-host $mirrorHost $name 2>&1 | Out-Null
+    -i $Mirror $name 2>&1 | Out-Null
   if ($LASTEXITCODE -eq 0) { Info "  抓到 $name"; return }
   Fail "拿不到 $name（镜像源或网络问题）"
 }
@@ -128,12 +127,12 @@ function Get-Closure($packages) {
   $bin = @($packages | Where-Object { -not (Test-SdistOnly $_) })
   if ($bin.Count -gt 0) {
     & python -m pip download --dest $wheelhouse --prefer-binary @targetArgs `
-      -i $Mirror --trusted-host $mirrorHost @bin 2>&1 | Out-Null
+      -i $Mirror @bin 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail '依赖闭包下载失败（镜像源或网络问题）' }
   }
   # 只有 sdist 的那几个（pyautogui 及其纯 Python 依赖）：单独抓源码包，安装时现场构建
   & python -m pip download --dest $wheelhouse --no-deps --no-binary ':all:' `
-    -i $Mirror --trusted-host $mirrorHost @sdistOnly 2>&1 | Out-Null
+    -i $Mirror @sdistOnly 2>&1 | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail 'sdist 依赖下载失败（镜像源或网络问题）' }
   $n = (Get-ChildItem $wheelhouse -File | Measure-Object).Count
   Info "wheelhouse 现有 $n 个包"
@@ -236,6 +235,20 @@ if ($SkipNode) {
 }
 
 if ((& $nodeExe -v) -ne $nodeVersion) { Fail "内置 Node 版本必须为 $nodeVersion" }
+$nodeLicense = Join-Path $runtime 'NODE-LICENSE.txt'
+if ($sysNode -or -not (Test-Path -LiteralPath $nodeLicense)) {
+  $installedNode = (Get-Command node.exe -ErrorAction Stop).Source
+  if ((& $installedNode -v) -ne $nodeVersion) { Fail "需要 Node $nodeVersion 的发行许可" }
+  $nodeHome = Split-Path -Parent $installedNode
+  $license = @('LICENSE', 'LICENSE.txt') | ForEach-Object { Join-Path $nodeHome $_ } |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+  if (-not $license) { Fail "请使用含 LICENSE 的官方 Node $nodeVersion 发行目录" }
+  Copy-Item -LiteralPath $license -Destination $nodeLicense -Force
+}
+$buildInfo = Join-Path (Split-Path $ffmpegArtifact) 'build-info.json'
+if (Test-Path -LiteralPath $buildInfo) {
+  Copy-Item -LiteralPath $buildInfo -Destination (Join-Path $runtime 'ffmpeg\build-info.json') -Force
+}
 
 # ---------------------------------------------------------------- 2. python
 Step '2/6 CPython embeddable'

@@ -1,7 +1,7 @@
 'use strict';
 
 const { configuredWhitelist, sendDenial } = require('../core/wechatSendPolicy');
-const { masterLists, masterTargetFacts, sameWxid } = require('../core/master');
+const { masterLists, masterTargetFacts, sameWxid, looksLikeWxid } = require('../core/master');
 const { parseBoolean } = require('../infra/configValues');
 const time = require('../infra/time');
 
@@ -280,9 +280,12 @@ function careTargets(config, options = {}) {
   }
   const out = [];
   for (const raw of whitelist) {
-    const wxid = String(raw).trim();
+    const entry = String(raw).trim();
+    const hit = contacts && typeof contacts.get === 'function' ? contacts.get(entry) : null;
+    // 白名单可写唯一别名，实际向已绑定主人发消息时只传核对过的内部 ID。
+    const wxid = hit?.wxid && !looksLikeWxid(entry) && !hit.isGroup &&
+      isMasterTarget(config, hit.wxid, contacts) ? hit.wxid : entry;
     const isFile = wxid.toLowerCase() === 'filehelper';
-    const hit = contacts && typeof contacts.get === 'function' ? contacts.get(wxid) : null;
     const isGroup = !isFile && (/@chatroom$/i.test(wxid) || hit?.isGroup === true);
     const name = isFile ? '文件传输助手' : (hit ? hit.label || hit.name : wxid);
     if (sendDenial(config, { chatId: wxid, names: [name, hit?.name, hit?.remark], isGroup }, contacts)) continue;
@@ -290,6 +293,7 @@ function careTargets(config, options = {}) {
     if (isGroup && parseBoolean(config.groupIdle?.enabled) === true && config.groupIdle?.groups?.includes(wxid)) continue;
     if (master && !masterHit) continue;
     if (isGroup ? !groups : !isFile && !masterHit && !others) continue;
+    if (out.some((target) => sameWxid(target.wxid, wxid))) continue;
     out.push({ wxid, name, isGroup, kind: isGroup ? 'group' : (masterHit ? 'master' : 'other') });
   }
   // 排序：真主人 → 文件传输助手 → 别人的私聊 → 群（主人优先，别先发给自己）

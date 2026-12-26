@@ -65,18 +65,7 @@ function matchMaster(config, msg = {}, contacts = null) {
 
   const idHit = Boolean(senderId) && !/^(unknown|filehelper)$|@chatroom$/i.test(senderId)
     && wxids.some((w) => sameWxid(w, senderId));
-  // 三号合一：主人的 wxid 栏里填的也可能是自定义微信号，或者旧配置里的昵称/备注。
-  // 用联系人缓存把发送者的 wxid 解析成同一个人，再拿这个人的各个标识去对主人名单；
-  // 不传联系人缓存时保持旧规则（只认 senderId 字面量）。
-  let contactHit = false;
-  if (!idHit && platform === 'wechat' && senderId && contacts && typeof contacts.get === 'function') {
-    const contact = contacts.get(senderId);
-    if (contact && !contact.isGroup) {
-      const identifiers = [contact.wxid, contact.wechatId, contact.name, contact.remark, contact.label]
-        .map((value) => String(value || '').trim()).filter(Boolean);
-      contactHit = wxids.some((w) => identifiers.some((value) => sameWxid(value, w)));
-    }
-  }
+  // 微信号、昵称、备注和标签用于查找联系人。选中后保存内部 ID，运行时只核对发送者。
   const nameHit = Boolean(senderName) && names.some((n) => n.toLowerCase() === senderName.toLowerCase());
   const hardIds = wxids.filter(looksLikeWxid);
   // 微信里只信 senderId；网页这类渠道没有稳定 id，才允许昵称兜底
@@ -84,10 +73,10 @@ function matchMaster(config, msg = {}, contacts = null) {
   const hasSelectedOwner = !hardIds.length && Array.isArray(bindings) && bindings.some((entry) =>
     wxids.some((wxid) => entry?.wxid && sameWxid(wxid, entry.wxid)));
   const nameFallback = platform !== 'wechat' || (!hardIds.length && !hasSelectedOwner);
-  const isMaster = idHit || contactHit || (nameFallback && nameHit);
+  const isMaster = idHit || (nameFallback && nameHit);
 
   let reason = '';
-  if (idHit || contactHit) reason = 'wxid';
+  if (idHit) reason = 'wxid';
   else if (isMaster) reason = 'nickname';
   else if (nameHit) reason = 'name_blocked';
 
@@ -146,8 +135,8 @@ function masterTargetFacts(config, wxid, contacts = null) {
 
   const contact = contacts && typeof contacts.get === 'function' ? contacts.get(id) : null;
   if (contact?.isGroup === true) return { ...out, isGroup: true };
-  const identity = matchMaster(config, { platform: 'wechat', senderId: id }, contacts);
-  if (identity.isMaster) return { ...out, isMaster: true, verified: true, reason: identity.reason };
+  const identity = matchMaster(config, { platform: 'wechat', senderId: id });
+  if (identity.reason === 'wxid') return { ...out, isMaster: true, verified: true, reason: identity.reason };
   const labels = contactLabels(contact);
   const names = identity.names.filter(name => labels.includes(name.toLowerCase()));
   if (!names.length) return out;

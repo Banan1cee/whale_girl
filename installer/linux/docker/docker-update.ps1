@@ -20,7 +20,7 @@ $image = switch ($profile) {
 }
 $old = Invoke-WhaleDocker compose ps -aq whale-girl
 if (!$old -and !$Init) { throw 'No prior deployment. Use the full package.' }
-if ($Init -and (Test-Path $override) -and $service.image -like "ghcr.io/whalegirl12/whale_girl:$($profile.Substring(7))-*@sha256:*") {
+if ($Init -and (Test-Path $override) -and $service.image -like "ghcr.io/banan1cee/whale_girl:$($profile.Substring(7))-*@sha256:*") {
   $image = $service.image
 }
 if ($image -notmatch '@sha256:[a-f0-9]{64}$') { throw 'Candidate has no published image digest.' }

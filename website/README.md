@@ -135,7 +135,7 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 1. `website/CNAME`：只写裸域名。
 2. `index.html` 的 `<link rel="canonical">`：与 CNAME 完全一致，保留结尾 `/`。
 3. `scripts/build-website.js` 的 `ORIGIN`：用于教程、下载页和 sitemap。
-4. GitHub 仓库 **Settings → Pages → Custom domain** 与公网 DNS：`wgirl` 的 CNAME 指向 `whalegirl12.github.io`。
+4. GitHub 仓库 **Settings → Pages → Custom domain** 与公网 DNS：`wgirl` 的 CNAME 应指向当前实际托管 Pages 的账号。切换域名前先验证目标站点和证书。
 
 `website/CNAME` 会随 Actions 产物一起发布。GitHub Actions 部署的实际域名由 Pages 设置和公网 DNS 决定。
 

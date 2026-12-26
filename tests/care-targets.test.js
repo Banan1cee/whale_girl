@@ -205,10 +205,22 @@ test('主人绑定 wxid，白名单写自定义微信号或昵称，仍认成同
     config.care = { ...config.care, whitelist: [form], onlyMaster: true, allowOthers: false };
     const out = decide(config, contacts);
     assert.equal(out.due, true, form);
-    assert.equal(out.target.wxid, form);
+    assert.equal(out.target.wxid, 'wxid_master', form);
     assert.equal(out.target.kind, 'master', form);
     assert.equal(out.target.name, '主人备注', form);
   }
+});
+
+test('重复微信号不猜人，昵称不能冒用内部 ID，主人多个别名只发一次', (t) => {
+  const { config, contacts } = fixture(t);
+  contacts.sync({ account: 'wxid_master', items: [
+    { wxid: 'wxid_master', name: '小鲸', wechatId: 'shared' },
+    { wxid: 'wxid_other', name: 'wxid_missing', wechatId: 'SHARED' },
+  ] });
+  assert.equal(contacts.get('shared'), null);
+  assert.equal(contacts.get('wxid_missing'), null);
+  config.care.whitelist = ['shared', '小鲸', 'wxid_master'];
+  assert.deepEqual(care.careTargets(config, { contacts }).map(t => t.wxid), ['wxid_master']);
 });
 
 test('联系人缓存落盘后能重新读出来（原子写）', (t) => {

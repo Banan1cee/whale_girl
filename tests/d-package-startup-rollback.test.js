@@ -41,7 +41,9 @@ function loadServer(createRuntime, { failListen = false, events, lockState } = {
     './src/services/debug': { debugState() {}, debugSessions() {} },
     './src/services/status': { statusPayload() {}, replyChannelLabel: () => '' },
     './src/services/settings': { applySettings() {} },
-    './src/services/prepareStop': { prepareStop: async () => true },
+    './src/services/prepareStop': {
+      prepareStop() { assert.fail('startup rollback must not run the normal stop backup'); },
+    },
     './src/infra/probe': { now: () => 0, ms: () => 0, emit() {} },
     './src/infra/parentGuard': { watchParentPipe() {} },
     './src/infra/errors': { describeError: error => String(error?.message || error) },

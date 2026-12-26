@@ -7,6 +7,7 @@
 """
 import json
 import os
+import subprocess
 import sys
 import types
 import unittest
@@ -48,6 +49,58 @@ class _FakeDB:
 class _FakeBot(account_mixin.AccountMixin):
     def __init__(self, account_dir):
         self.db = _FakeDB(account_dir)
+
+
+class OpenFilesQueryTest(unittest.TestCase):
+    def test_timeout_returns_none_instead_of_blocking(self):
+        with patch.object(proc_files.subprocess, 'run',
+                          side_effect=subprocess.TimeoutExpired(['python'], 3)):
+            self.assertIsNone(proc_files.open_files(1234))
+
+    def test_timeout_is_passed_to_subprocess(self):
+        done = subprocess.CompletedProcess(['python'], 0, stdout='[]', stderr='')
+        with patch.object(proc_files.subprocess, 'run', return_value=done) as run:
+            proc_files.open_files(1234, timeout=2.5)
+        self.assertEqual(run.call_args.kwargs['timeout'], 2.5)
+
+    def test_paths_are_parsed(self):
+        done = subprocess.CompletedProcess(['python'], 0, stdout='["C:\\\\wx\\\\db"]', stderr='')
+        with patch.object(proc_files.subprocess, 'run', return_value=done):
+            self.assertEqual(proc_files.open_files(1234), ['C:\\wx\\db'])
+
+    def test_failed_probe_returns_none(self):
+        done = subprocess.CompletedProcess(['python'], 1, stdout='', stderr='boom')
+        with patch.object(proc_files.subprocess, 'run', return_value=done):
+            self.assertIsNone(proc_files.open_files(1234))
+
+
+class WindowAccountMatchTest(unittest.TestCase):
+    def test_timeout_means_unknown_account(self):
+        bot = _FakeBot('wxid_aaa_1234')
+        with patch.object(proc_files, 'open_files', return_value=None):
+            self.assertIsNone(bot._window_account_matches(4321))
+
+    def test_probe_runtime_error_means_unknown_account(self):
+        bot = _FakeBot('wxid_aaa_1234')
+        budget = Mock()
+        budget.query.side_effect = RuntimeError('SystemExtendedHandleInformation buffer too big')
+        with patch.object(proc_files, 'current_budget', return_value=budget):
+            self.assertIsNone(bot._window_account_matches(4321))
+
+    def test_owner_of_the_account_database_matches(self):
+        account_dir = os.path.join('root', 'xwechat_files', 'wxid_aaa_1234')
+        db = os.path.join(account_dir, 'db_storage', 'message', 'message_0.db')
+        bot = _FakeBot(account_dir)
+        with patch.object(proc_files, 'open_files', return_value=[db]):
+            self.assertTrue(bot._window_account_matches(4321))
+
+    def test_another_account_does_not_match(self):
+        account_dir = os.path.join('root', 'xwechat_files', 'wxid_aaa_1234')
+        other = os.path.join('root', 'xwechat_files', 'wxid_bbb_5678',
+                             'db_storage', 'message', 'message_0.db')
+        bot = _FakeBot(account_dir)
+        with patch.object(proc_files, 'open_files', return_value=[other]):
+            self.assertFalse(bot._window_account_matches(4321))
 
 
 class MultiAccountTests(unittest.TestCase):
@@ -146,6 +199,7 @@ class MultiAccountTests(unittest.TestCase):
                     ])
                     self.enterContext(patch.object(proc_files, 'open_files', side_effect=failure))
                 self.assertIsNone(self.bot._logged_in_account_dirs())
+
 
 
 if __name__ == '__main__':

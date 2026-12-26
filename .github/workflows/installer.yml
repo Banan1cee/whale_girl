@@ -6,6 +6,7 @@ name: installer
 #
 # 触发：
 #   · main：推送 main 后执行版本判断和必要构建
+#   · 测试分支：tests.yml 回归通过后调用，只上传未签名的内测完整包和校验值
 #   · PR：只接收合向 main 的 PR；由版本判断决定是否真打包，PR 不上传构建产物
 #   · tag：生成含安装包、校验值、更新清单的 Release 资产包，维护者账号校验后发布
 #
@@ -15,6 +16,11 @@ name: installer
 # Node、Python 和 FFmpeg 从仓库 runtime/ 直接取用；仅更新依赖时准备并提交。
 
 on:
+  workflow_call:
+    inputs:
+      cold_launcher:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       cold_launcher:
@@ -34,7 +40,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
   # SignPath 那步要读本次运行的 artifact 和 job 信息
   actions: read
 
@@ -50,7 +56,8 @@ env:
   #   signpath = SignPath.io 免费 OSS 签名（不需要证书，签名在 SignPath 服务器上做）
   #   pfx      = 自备 PFX 证书 + secrets（老路子，还留着）
   #   留空     = 不签名，摘要里写明
-  SIGNING_MODE: ${{ vars.SIGNING_MODE }}
+  PREVIEW: ${{ startsWith(github.ref, 'refs/heads/test/') }}
+  SIGNING_MODE: ${{ !startsWith(github.ref, 'refs/heads/test/') && vars.SIGNING_MODE || '' }}
 
 jobs:
   version-gate:
@@ -290,7 +297,7 @@ jobs:
           }
 
       - name: 签启动器（PFX 证书，没有证书就跳过）
-        if: env.SIGNING_MODE != 'signpath'
+        if: env.SIGNING_MODE != 'signpath' && env.PREVIEW != 'true'
         shell: pwsh
         env:
           WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
@@ -431,7 +438,7 @@ jobs:
           }
 
       - name: 签安装包（PFX 证书，没有证书就跳过）
-        if: env.SIGNING_MODE != 'signpath'
+        if: env.SIGNING_MODE != 'signpath' && env.PREVIEW != 'true'
         shell: pwsh
         env:
           WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
@@ -788,7 +795,7 @@ jobs:
           $slim = Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe"
           if ($env:SIGNING_MODE -and (Get-AuthenticodeSignature $slim.FullName).Status -ne 'Valid') { throw '精简包签名无效' }
           $history = Join-Path $env:RUNNER_TEMP 'history.json'
-          gh api --paginate --slurp repos/whalegirl12/whale_girl/releases?per_page=100 | Set-Content $history -Encoding utf8NoBOM
+          gh api --paginate --slurp repos/Banan1cee/whale_girl/releases?per_page=100 | Set-Content $history -Encoding utf8NoBOM
           if ($LASTEXITCODE) { Set-Content $history '[]' }
           node scripts/package-report.js windows artifacts/setup $history
           if ($LASTEXITCODE) { throw '双包校验失败' }
@@ -796,7 +803,7 @@ jobs:
           $sig = Get-AuthenticodeSignature $setup.FullName
           $launcherSig = Get-AuthenticodeSignature '.\WhaleLauncher.exe'
           $signState = if ($sig.Status -eq 'Valid') { "已签名（$($sig.SignerCertificate.Subject)）" } else { "未签名（$($sig.Status)）" }
-          $modeText = if ($env:SIGNING_MODE) { $env:SIGNING_MODE } else { '（没配 SIGNING_MODE）' }
+          $modeText = if ($env:PREVIEW -eq 'true') { '内测版不签名' } elseif ($env:SIGNING_MODE) { $env:SIGNING_MODE } else { '（没配 SIGNING_MODE）' }
 
           Write-Output "安装包：$($setup.Name)（$mb MB）"
           Write-Output "SHA256：$hash"
@@ -827,12 +834,47 @@ jobs:
           "| 内置运行时 | Node $(& .\runtime\node.exe -v) / CPython $((& .\runtime\python\python.exe -c 'import sys;print(sys.version.split()[0])')) |" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           "| 运行框架 | Flutter + 包内 Python/WinRT，无 .NET 运行时依赖 |" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
-          if ($sig.Status -ne 'Valid') {
+          if ($env:PREVIEW -eq 'true') {
+            '内测包未签名。请使用单独的测试目录并备份个人数据。' >> $env:GITHUB_STEP_SUMMARY
+          } elseif ($sig.Status -ne 'Valid') {
             '未签名：没有配置签名（SignPath 变量 / PFX secrets）。配置步骤见 `docs/打包与签名.md`。' | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           }
 
+      - name: 整理 Windows 内测包
+        if: env.PREVIEW == 'true'
+        id: preview
+        shell: pwsh
+        run: |
+          $name = "whale-girl-$env:version-preview-$($env:GITHUB_SHA.Substring(0,8))-windows-x64"
+          $file = "$name-setup.exe"
+          New-Item -ItemType Directory -Path artifacts/preview -ErrorAction Stop | Out-Null
+          Copy-Item -LiteralPath "artifacts/setup/whale-girl-$env:version-setup.exe" -Destination "artifacts/preview/$file"
+          $hash = (Get-FileHash -LiteralPath "artifacts/preview/$file" -Algorithm SHA256).Hash
+          "$hash  $file" | Set-Content artifacts/preview/SHA256SUMS.txt -Encoding ascii
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - name: 上传 Windows 内测包
+        if: env.PREVIEW == 'true'
+        id: preview-upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.preview.outputs.name }}
+          path: artifacts/preview/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: 添加内测包下载链接
+        if: env.PREVIEW == 'true'
+        shell: pwsh
+        env:
+          ARTIFACT_URL: ${{ steps.preview-upload.outputs.artifact-url }}
+        run: |
+          "[下载 Windows 内测完整包和 SHA256 校验值]($env:ARTIFACT_URL)（保留 14 天）" >> $env:GITHUB_STEP_SUMMARY
+
       - name: 上传安装包
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && env.PREVIEW != 'true'
         uses: actions/upload-artifact@v4
         with:
           compression-level: 0

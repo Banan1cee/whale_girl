@@ -133,6 +133,17 @@ test('共享规则三号合一：白名单/静音写自定义微信号或昵称�
     { chatId: 'wxid_other', platform: 'wechat' }, lookup), 'not_whitelisted');
 });
 
+test('白名单拒绝重名和与另一个会话 ID 相同的备注', () => {
+  const contacts = { get: id => ({
+    wxid_a: { wxid: 'wxid_a', name: '重名', remark: 'wxid_b' },
+    wxid_b: { wxid: 'wxid_b', name: '重名' },
+  })[id] };
+  for (const form of ['重名', 'wxid_b']) {
+    assert.equal(sendDenial({ care: { whitelist: [form] }, wechat: { whitelistOnly: true } },
+      { chatId: 'wxid_a' }, contacts), 'not_whitelisted');
+  }
+});
+
 test('共享规则对残缺输入不抛错，也不会把没解析出的会话当成可发', () => {
   assert.equal(sendDenial(null, null), null);
   assert.equal(sendDenial({}, { names: 'not-an-array' }), null);

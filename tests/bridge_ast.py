@@ -100,18 +100,19 @@ def _load_module_helpers(env):
             load_function(helper, env)
 
 
-def _functions(name):
-    for path, tree in _TREES:
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-                yield path, node
+# 只索引定义，沿用原有的文件和遍历顺序。每个测试仍复制节点并使用自己的 mock 环境。
+_FUNCTIONS = {}
+for _path, _tree in _TREES:
+    for _node in ast.walk(_tree):
+        if isinstance(_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            _FUNCTIONS.setdefault(_node.name, []).append((_path, _node))
 
 
 def load_function(name, env):
     init(env)
     if name not in _MODULE_HELPERS:
         _load_module_helpers(env)
-    for path, node in _functions(name):
+    for path, node in _FUNCTIONS.get(name, ()):
         node = copy.deepcopy(node)
         # 类方法去掉 self；保留原参数表。
         if getattr(node, 'args', None) and node.args.args and node.args.args[0].arg == 'self':

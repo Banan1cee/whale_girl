@@ -25,7 +25,7 @@ void main() {
         body: '第一行\n第二行',
         level: 'critical',
         action: 'open_url',
-        url: 'https://github.com/whalegirl12/whale_girl/releases',
+        url: 'https://github.com/Banan1cee/whale_girl/releases',
         publishedAt: '2026-11-25T12:00:00Z',
         priority: 10,
       ),

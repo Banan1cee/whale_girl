@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { matchMaster, masterWarnings, looksLikeWxid, isVerifiedOwner } = require('../src/core/master');
+const { matchMaster, masterWarnings, looksLikeWxid, isVerifiedOwner, masterTargetFacts } = require('../src/core/master');
 
 const cfg = (names, wxids) => ({ persona: { master: { names, wxids } } });
 const wechat = (senderId, senderName) => ({ platform: 'wechat', senderId, senderName });
@@ -32,20 +32,20 @@ test('wxids 错填成微信号（不是 wxid_ 开头）时，昵称还能兜底'
   assert.deepEqual(r.hardIds, []);
 });
 
-test('三号合一：wxid 栏填自定义微信号或昵称时，凭联系人缓存仍认回同一个人', () => {
-  const contact = { wxid: 'wxid_master_test', wechatId: 'my_own_wechat_id', name: '阿鲸', remark: '' };
-  const contacts = { get: (id) => (id === contact.wxid ? contact : null) };
-  for (const form of ['wxid_master_test', 'my_own_wechat_id', '阿鲸']) {
-    const c = { persona: { master: { names: [], wxids: [form] } } };
-    assert.equal(matchMaster(c, wechat('wxid_master_test', '别的昵称'), contacts).isMaster, true, form);
+test('联系人搜索字段不能代替绑定的发送者 ID，选择联系人后按完整 ID 认主', () => {
+  const contact = { wxid: 'wxid_master_test', wechatId: 'my_own_wechat_id', name: '阿鲸', remark: '测试联系人', label: '联系人标签' };
+  const contacts = { get: (id) => (id === contact.wxid ? contact : null), items: [contact] };
+  const msg = wechat(contact.wxid, '别的昵称');
+  for (const form of [contact.wechatId, contact.name, contact.remark, contact.label]) {
+    const unbound = cfg([], [form]);
+    assert.equal(matchMaster(unbound, msg, contacts).isMaster, false);
+    assert.equal(isVerifiedOwner(unbound, msg, contacts), false);
+    assert.equal(masterTargetFacts(unbound, msg.senderId, contacts).verified, false);
   }
-  // 缓存里另一个人的标识对不上主人名单，不能因为昵称相同就放行
-  const fake = { ...contact, wxid: 'wxid_fake', wechatId: 'fake_wechat_id' };
-  const lookup = { get: (id) => (id === fake.wxid ? fake : contact) };
-  const c = { persona: { master: { names: [], wxids: ['my_own_wechat_id'] } } };
-  assert.equal(matchMaster(c, wechat('wxid_fake', '阿鲸'), lookup).isMaster, false);
-  // 不传缓存时保持旧行为
-  assert.equal(matchMaster(cfg([], ['my_own_wechat_id']), wechat('wxid_master_test', '阿鲸')).isMaster, false);
+  const bound = cfg([], [contact.wxid]);
+  assert.equal(matchMaster(bound, msg, contacts).reason, 'wxid');
+  assert.equal(isVerifiedOwner(bound, msg, contacts), true);
+  assert.equal(masterTargetFacts(bound, msg.senderId, contacts).verified, true);
 });
 
 test('一条真 wxid + 一条错填的，仍然只认真 wxid', () => {

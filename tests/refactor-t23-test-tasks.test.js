@@ -254,3 +254,22 @@ test('the delegated Node task honors CI concurrency and preserves failure status
     assert.equal(result.tasks[0].caseExecution, 'not_observed');
   }
 });
+
+test('Windows CI can serialize Node tests without changing local defaults or suppressing failures', () => {
+  const { plan, api } = nestedFixture();
+  for (const [platform, env, expected] of [
+    ['win32', { WHALE_NODE_TEST_CONCURRENCY: '1' }, 1],
+    ['win32', {}, 4],
+    ['linux', { WHALE_NODE_TEST_CONCURRENCY: '1' }, 4],
+  ]) {
+    const calls = [];
+    const result = api.runTasks(plan, {
+      ids: ['node-tests'], root: ROOT, platform, env,
+      spawn(file, args) { calls.push([file, ...args]); return { status: 23 }; },
+    });
+    assert.deepEqual(calls, [[process.execPath, '--test', '--test-concurrency=' + expected, 'tests/*.test.js']]);
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.tasks[0].commands[0].exitCode, 23);
+    assert.equal(result.tasks[0].status, 'error');
+  }
+});

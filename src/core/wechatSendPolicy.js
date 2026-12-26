@@ -59,18 +59,12 @@ function sendDenial(config = {}, target = {}, contacts = null) {
   // 把目标与配置条目都归一到同一个联系人再比较。没传缓存时保持旧的字面量规则。
   const contact = contacts && typeof contacts.get === 'function' && id ? contacts.get(id) : null;
   const canonicalKey = String(contact?.wxid || '').trim().toLowerCase() || key;
-  const forms = new Set([key, canonicalKey].filter(Boolean));
-  if (contact) {
-    [contact.wechatId, contact.name, contact.remark, contact.label].forEach((value) => {
-      const folded = String(value || '').trim().toLowerCase();
-      if (folded) forms.add(folded);
-    });
-  }
+  // 别名必须能唯一反查到当前会话，重名或备注撞上别人的 ID 时不能放行。
   const sameContact = (entry) => {
     const text = String(entry || '').trim();
     if (!text) return false;
     const folded = text.toLowerCase();
-    if (forms.has(folded)) return true;
+    if (folded === key || folded === canonicalKey) return true;
     if (!contact || typeof contacts?.get !== 'function') return false;
     const other = contacts.get(text);
     return Boolean(other?.wxid && String(other.wxid).trim().toLowerCase() === canonicalKey);

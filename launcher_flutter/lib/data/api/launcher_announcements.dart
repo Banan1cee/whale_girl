@@ -129,8 +129,8 @@ class LauncherAnnouncements {
   final AnnouncementFetcher? _fetcher;
 
   static const List<String> defaultSources = <String>[
-    'https://raw.githubusercontent.com/whalegirl12/whale_girl/main/website/content/announcements.json',
-    'https://cdn.jsdelivr.net/gh/whalegirl12/whale_girl@main/website/content/announcements.json',
+    'https://raw.githubusercontent.com/Banan1cee/whale_girl/main/website/content/announcements.json',
+    'https://cdn.jsdelivr.net/gh/Banan1cee/whale_girl@main/website/content/announcements.json',
     'https://wgirl.zyyc.cc/content/announcements.json',
   ];
 

@@ -17,12 +17,12 @@ function mockFetch(t, { v5Status = 200, v5 } = {}) {
     let data;
     if (route.endsWith('/index-v5.json')) { status = v5Status; data = v5; }
     else if (route.endsWith('/index-personas.json')) data = [];
-    else if (route === '/repos/whalegirl12/whale_girl') data = { stargazers_count: 42 };
+    else if (route === '/repos/Banan1cee/whale_girl') data = { stargazers_count: 42 };
     else if (route.endsWith('/commits/main')) data = { sha: 'a'.repeat(40) };
     else if (route.endsWith('/releases')) data = [{
       tag_name: 'windows-v4.2.2', name: 'v4.2.2', published_at: '2026-11-30T00:00:00Z',
       assets: ['whale-girl-4.2.2-setup.exe', 'release-manifest.json', 'SHA256SUMS.txt'].map(name => ({
-        name, size: 1024, browser_download_url: 'https://github.com/whalegirl12/whale_girl/releases/download/windows-v4.2.2/' + name,
+        name, size: 1024, browser_download_url: 'https://github.com/Banan1cee/whale_girl/releases/download/windows-v4.2.2/' + name,
       })),
     }];
     else throw new Error(`unexpected fetch: ${url}`);

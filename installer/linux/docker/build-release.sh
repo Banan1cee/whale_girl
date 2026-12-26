@@ -2,7 +2,7 @@
 set -euo pipefail
 if [ "$GITHUB_REF_TYPE" = tag ]; then node scripts/platform-version.js docker --tag "$GITHUB_REF_NAME"; fi
 version=$(node -p "require('./scripts/platform-version').resolvePlatform('docker').version")
-registry=ghcr.io/whalegirl12/whale_girl
+registry=ghcr.io/banan1cee/whale_girl
 for edition in browser headless; do
   image="$registry:$edition-$version"
   WHALE_EDITION="$edition" WHALE_IMAGE="$image" docker compose build whale-girl
@@ -42,7 +42,7 @@ if [ "$PUBLISH_IMAGES" = true ] && [ "$GITHUB_REF_TYPE" = tag ]; then
     docker pull "$(jq -er ".$edition" refs.json)"
   done
 fi
-gh api --paginate --slurp 'repos/whalegirl12/whale_girl/releases?per_page=100' > history.json || echo '[]' > history.json
+gh api --paginate --slurp 'repos/Banan1cee/whale_girl/releases?per_page=100' > history.json || echo '[]' > history.json
 node scripts/build-docker-bundles.js artifacts/docker "$refs" history.json
 cd artifacts/docker
 sha256sum -c SHA256SUMS.txt

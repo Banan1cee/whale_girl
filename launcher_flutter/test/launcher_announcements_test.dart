@@ -91,7 +91,7 @@ void main() {
       item('good-url', '好链接',
           priority: 4,
           action: 'open_url',
-          url: 'https://github.com/whalegirl12/whale_girl/releases'),
+          url: 'https://github.com/Banan1cee/whale_girl/releases'),
       item('update', '更新', priority: 2, action: 'check_update'),
       <String, Object?>{'title': '缺 id', 'body': '跳过'},
       item('UPPER', '非法 id'),
@@ -104,7 +104,7 @@ void main() {
     expect(notices.first.level, 'critical');
     expect(notices[2].level, 'warn');
     expect(notices[3].canOpenUrl, isTrue);
-    expect(notices[3].url, 'https://github.com/whalegirl12/whale_girl/releases');
+    expect(notices[3].url, 'https://github.com/Banan1cee/whale_girl/releases');
     expect(notices[4].action, 'none');
     expect(notices[4].url, '');
     expect(notices[4].canOpenUrl, isFalse);
@@ -209,9 +209,9 @@ void main() {
 
   test('URL whitelist only allows https on approved hosts and port 443', () {
     expect(LauncherAnnouncements.isAllowedUrl(
-        'https://github.com/whalegirl12/whale_girl/releases'), isTrue);
+        'https://github.com/Banan1cee/whale_girl/releases'), isTrue);
     expect(LauncherAnnouncements.isAllowedUrl(
-        'https://raw.githubusercontent.com/whalegirl12/whale_girl/main/x.json'),
+        'https://raw.githubusercontent.com/Banan1cee/whale_girl/main/x.json'),
         isTrue);
     expect(LauncherAnnouncements.isAllowedUrl('https://wgirl.zyyc.cc/guide/'),
         isTrue);

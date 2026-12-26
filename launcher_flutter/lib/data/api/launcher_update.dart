@@ -104,10 +104,10 @@ class LauncherUpdate {
   final int manifestVersion;
   final UpdatePolicySpec policySpec;
   String get message => policySpec.message;
-  static const releases = 'https://github.com/whalegirl12/whale_girl/releases';
+  static const releases = 'https://github.com/Banan1cee/whale_girl/releases';
   static const _sources = [
     '$releases/latest/download/release-manifest.json',
-    'https://raw.githubusercontent.com/whalegirl12/whale_girl/main/release-manifest.json',
+    'https://raw.githubusercontent.com/Banan1cee/whale_girl/main/release-manifest.json',
   ];
   static final _version = RegExp(r'^\d{1,9}\.\d{1,9}(?:\.\d{1,9}){0,2}$');
 
