@@ -119,6 +119,36 @@ class BridgeUserFlows(unittest.TestCase):
                 self.assertFalse(post.call_args.kwargs['allow_redirects'])
                 self.assertEqual(sent, [])
 
+    def test_unsubmitted_error_after_duplicate_guard_replays_same_id_once(self):
+        import guards
+        import mention
+        from inbox import Inbox
+        from msg_pipeline import split_runs, mergeable
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        box = Inbox(root, 'replay-fixture')
+        self.addCleanup(box.db.close)
+        self.enterContext(patch.dict(guards._recent_dup, {}, clear=True))
+        env, _, sent, _, _ = self.env()
+        env.update(inbox=box, duplicate_guard=guards.duplicate_guard,
+                   split_runs=split_runs, mergeable=mergeable,
+                   batches=types.SimpleNamespace(take=lambda _: box.pending()),
+                   mention=types.SimpleNamespace(analyze=Mock(side_effect=[
+                       RuntimeError('before webhook'), mention.analyze('问题', [], '')])))
+        env['on_message_inner'] = function('on_message_inner', env)
+        flush = function('flush_chat', env)
+        post = env['LOCAL_HTTP'].post = Mock(return_value=Response(
+            {'ok': True, 'action': 'reply', 'reply': '回答'}))
+        box.accept(self.message())
+        flush('peer', None)
+        post.assert_not_called()
+        flush('peer', None)
+        self.assertEqual(sent, ['回答'])
+        self.assertEqual(post.call_args.kwargs['json']['msg_id'], 'peer::1')
+        box.accept(dict(self.message(), local_id=2))
+        flush('peer', None)
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(box.snapshot(), {'done': 2})
+
     def test_ambiguous_webhook_failure_is_never_replayed(self):
         import requests
         from http.client import RemoteDisconnected

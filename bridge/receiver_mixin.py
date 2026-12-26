@@ -1046,6 +1046,9 @@ class ReceiverMixin:
                     G.log_throttled('adapter-disabled', '微信网关未开启，请在启动器设置中开启 gateway.wechat.enabled')
                     return
             except Exception as e:
+                if msg.get('_inbox_ids') and not msg.get('_inbox_effect'):
+                    # 发送态未落盘，尚未调用内核。交给批次处理统一退还占位。
+                    raise
                 _msg = repr(e)
                 if '10061' in _msg or 'refused' in _msg.lower() or '积极拒绝' in _msg:
                     G.log_throttled('conn-refused', '连不上本地服务（积极拒绝 = 127.0.0.1 上没有程序在监听）。先在启动器里点「启动」，等状态变成「运行中」再来。')
@@ -1162,6 +1165,9 @@ class ReceiverMixin:
         except Exception as e:
             if msg.get('_inbox_effect'):
                 msg['_inbox_webhook_ok'] = False
+            elif msg.get('_inbox_ids'):
+                # 发生在请求前的处理异常不能被当作正常返回并标成 done。
+                raise
             G.log('处理消息异常：会话=%s 消息id=%s:%s 原因=%r'
                   % (G.safe_id(msg.get('username') or ''),
                      msg.get('shard') or '', msg.get('local_id'), e))
