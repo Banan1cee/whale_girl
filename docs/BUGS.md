@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 186 | 已生成回复但微信未发出，首条结果不明时还继续发送后面的内容 | 窗口异步激活后单次检查过早，已处理被误作已送达 | 等待并复核前台，明确未发与未确认回执，停止后续气泡与附件 | 4.6.4 | tests/test_text_foreground_wait.py、tests/test_user_flows.py、tests/server.test.js |
 | 185 | 旧格式没有包大小时，精简包失败后无法切换 | 切换前额外要求完整包元数据 | 缺少整组元数据时仍核验同标签的完整包校验值，部分冲突不放行 | 4.6.4 | windows_update_download_test.dart、launcher_update_test.dart |
 | 184 | 正常桥接信息标红并计入错误 | 直接按 stderr 判断所有级别 | 两页优先取结构化级别，保留真实错误 | 4.6.4 | launcher_regressions_test.dart |
 | 183 | Windows 导出日志提示资料收集失败 | 安装清单未列出收集脚本 | 补齐脚本，在临时安装布局核对默认脱敏导出 | 4.6.4 | tests/flutter-windows-package.test.js |

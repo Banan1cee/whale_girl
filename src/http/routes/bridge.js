@@ -24,11 +24,12 @@ module.exports = function register(router) {
       return json(res, 403, { ok: false, error: '需要本机桥接凭据' });
     }
     const body = await readBody(req);
-    if (body?.reason !== 'rate_limited' || typeof body.deliveryId !== 'string' ||
+    if (!['rate_limited', 'foreground_timeout', 'foreground_changed', 'text_not_sent', 'text_unconfirmed'].includes(body?.reason)
+        || typeof body.deliveryId !== 'string' ||
         !/^[a-f0-9]{32}$/.test(body.deliveryId)) {
       return json(res, 400, { ok: false, error: '回执不正确' });
     }
-    if (!gateway.reportRateLimited(body.deliveryId)) {
+    if (!gateway.reportDelivery(body.deliveryId, body.reason)) {
       return json(res, 404, { ok: false, error: '回执已失效' });
     }
     return json(res, 200, { ok: true });
