@@ -448,6 +448,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               ),
             ],
           ),
+          if (_integrity.containsValue('low')) ...[
+            const SizedBox(height: 12),
+            const Small(
+                '检测到低完整性进程，可能无法保存记忆或设置。请退出鲸鲸，检查启动器文件和安装目录的完整性标签，再从可信目录正常启动。'),
+          ],
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -518,9 +523,6 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         children: <Widget>[
           const H2('自检'),
           const SizedBox(height: 10),
-          if (_integrity.containsValue('low'))
-            const Small(
-                '检测到低完整性进程，可能无法保存记忆或设置。请退出鲸鲸，检查启动器文件和安装目录的完整性标签，再从可信目录正常启动。'),
           _CheckRow(
             ok: snap.nodeUp,
             title: '内核在跑',

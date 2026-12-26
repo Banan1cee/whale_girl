@@ -225,10 +225,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           '更新方式  ${_slim ? "精简升级" : "完整包"}    下载大小  ${(selected.bytes / 1048576).toStringAsFixed(1)} MiB'),
                       if (Platform.isWindows || Platform.isLinux)
                         Small(_slim ? '可以复用已有运行环境' : '使用完整包更新运行环境'),
-                      if (_slim && Platform.isWindows)
-                        Small(fullPackage == null
-                            ? '精简包不可用时会尝试下载完整包，可能需要更多流量。'
-                            : '精简包下载失败时会自动改用完整包（${(fullPackage.bytes / 1048576).toStringAsFixed(1)} MiB）。'),
+                      if (_slim && Platform.isWindows && fullPackage != null)
+                        Small(
+                            '精简包下载失败时会自动改用完整包（${(fullPackage.bytes / 1048576).toStringAsFixed(1)} MiB）。'),
                     ],
                     const SizedBox(height: 12),
                     SelectableText(release.notes),

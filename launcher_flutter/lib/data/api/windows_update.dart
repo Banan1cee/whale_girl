@@ -174,7 +174,9 @@ class WindowsUpdate {
           } on _SourcesExhausted catch (error) {
             _checkActive();
             // 旧清单可能没有包元数据，仍须由同一官方标签给出唯一的完整包摘要。
-            if (fullHash == null) {
+            if (fullHash == null ||
+                (release.packages.isNotEmpty &&
+                    !release.packages.containsKey('full'))) {
               throw FormatException(error.message);
             }
             log?.call('精简包下载失败，切换同版本完整包');
