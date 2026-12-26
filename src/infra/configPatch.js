@@ -254,7 +254,9 @@ const appliedConfigs = new WeakMap();
 const fingerprint = raw => createHash('sha256').update(JSON.stringify(raw)).digest('hex');
 
 function reloadRuntimeConfig(runtime, raw) {
-  const next = loadConfig({ root: runtime.config.root, env: runtime.config.env, readOnly: runtime.offlineConfiguration === true });
+  // loadConfig 把进程环境放在原型上。旧文件的自有键不能参与下一次选目录、端口或模型。
+  const env = runtime.config.env ? Object.getPrototypeOf(runtime.config.env) || {} : undefined;
+  const next = loadConfig({ root: runtime.config.root, env, readOnly: runtime.offlineConfiguration === true });
   // 人设另存在 persona.json；重载时必须与启动时一样合并，否则改称呼会把名字盖回默认。
   const personaStore = require('../persona/store');
   personaStore.apply(next, personaStore.load(next));
