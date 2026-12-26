@@ -182,8 +182,9 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   // 导出日志包时默认不带（要带得在启动器里手动勾选）。
   const trace = createTrace({
     dataDir: config.paths.dataDir,
-    enabled: !(config.log && config.log.trace === false),
-    raw: Boolean(config.log && config.log.traceRaw !== false),
+    // Bot 持有同一个记录器。每次写入前读取已生效的配置，配置异常时不留副本。
+    enabled: () => config.log?.trace === true,
+    raw: () => config.log?.traceRaw === true,
   });
   runtime.trace = trace;
   runtime.bot = new Bot({ config, store, llm: runtime.llm, logger: child('pipeline'), trace, version: VERSION });
