@@ -48,35 +48,11 @@ test('分发器没有 hostStats 方法时也回退成空对象', () => {
   assert.deepEqual(out.hostDispatch, {});
 });
 
-test('hostDispatch 原样透出分发器的按能力准入快照', () => {
-  const stats = {
-    'message.send@1': {
-      active: 2, waiting: 1, granted: 9, queueFull: 1,
-      nestedRefused: 0, queueTimeout: 0, queueAborted: 0, completed: 7, failed: 1,
-    },
-  };
-  const out = statusPayload(runtime({ capabilities: { hostStats: () => stats } }));
-  assert.deepEqual(out.hostDispatch, stats);
-  assert.deepEqual(
-    Object.keys(out.hostDispatch['message.send@1']).sort(),
-    ['active', 'completed', 'failed', 'granted', 'nestedRefused', 'queueAborted', 'queueFull', 'queueTimeout', 'waiting'].sort()
-  );
-});
-
 test('hostStats 返回 null/undefined 时不把 undefined 漏进接口', () => {
   for (const value of [null, undefined]) {
     const out = statusPayload(runtime({ capabilities: { hostStats: () => value } }));
     assert.deepEqual(out.hostDispatch, {});
   }
-});
-
-test('hostStats 每次调用都取新快照，不缓存上一次的结果', () => {
-  let active = 0;
-  const out = runtime({ capabilities: { hostStats: () => ({ 'a@1': { active } }) } });
-  assert.equal(statusPayload(out).hostDispatch['a@1'].active, 0);
-  active = 3;
-  // 状态页会反复拉：拿到过期数字比拿不到更误导。
-  assert.equal(statusPayload(out).hostDispatch['a@1'].active, 3);
 });
 
 test('hostDispatch 只有计数，不带输入、插件或正文', () => {

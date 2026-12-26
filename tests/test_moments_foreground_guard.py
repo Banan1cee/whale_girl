@@ -15,7 +15,7 @@ def method(file, name):
 
 
 class MomentsForegroundGuardTest(unittest.TestCase):
-    def test_model_wait_has_no_bridge_read_deadline(self):
+    def test_model_wait_has_bounded_bridge_read_deadline(self):
         tree = ast.parse((ROOT / 'bridge/receiver_mixin.py').read_text(encoding='utf-8-sig'))
         # 同源回执也解析 bot_url，模型等待策略只约束提交给 webhook 的 POST。
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
@@ -23,7 +23,8 @@ class MomentsForegroundGuardTest(unittest.TestCase):
                  and n.args and isinstance(n.args[0], ast.Attribute) and n.args[0].attr == 'bot_url']
         self.assertEqual(len(calls), 1)
         timeout = next(k.value for k in calls[0].keywords if k.arg == 'timeout')
-        self.assertEqual(ast.literal_eval(timeout), (10, None))
+        # 读超时是兜底而不是单轮预算：内核单轮最大 600 秒，桥接给 20 秒余量。
+        self.assertEqual(ast.literal_eval(timeout), (10, 620))
 
     def test_account_probe_keeps_verified_identity_without_uia(self):
         pick = method('account_mixin.py', 'pick_account_window')

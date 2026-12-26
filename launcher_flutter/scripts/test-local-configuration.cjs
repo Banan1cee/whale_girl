@@ -29,9 +29,10 @@ let step = '读取配置';
     assert.equal(loaded['/api/persona'].persona.name, '离线测试');
     assert.equal(loaded['/api/persona'].persona.background, '离线背景');
     assert.equal(fs.existsSync(path.join(root, 'data/persona.json')), true);
+    const testSecret = ['isolated', process.pid, Date.now()].join('-');
     step = '保存并清除密钥';
     saved = await saveLocalConfiguration(root, { path: '/api/config', body: { patch: {
-      'websearch.deepseek.apiKey': 'isolated-secret-12345',
+      'websearch.deepseek.apiKey': testSecret,
       'plugins.disclaimer.acknowledged': true,
       'plugins.disclaimer.documentHash': 'a'.repeat(64),
     } } }, {});
@@ -44,12 +45,18 @@ let step = '读取配置';
     assert.equal(readSnapshot(root, {})['/api/config'].secrets['websearch.deepseek.apiKey'], false);
     step = '诊断脱敏';
     const report = require('./diagnostic-report.cjs');
-    const redacted = report.collect(root, { logs: 'apiKey=isolated-secret-12345 wxid_testaccount 13812345678' });
+    const redacted = report.collect(root, {
+      logs: `apiKey=${testSecret} wxid_testaccount 13812345678`,
+      status: { ok: true, apiKey: testSecret, port: 8787 },
+      doctor: `doctor apiKey=${testSecret}`,
+    });
     const text = JSON.stringify(redacted);
-    assert.equal(text.includes('isolated-secret-12345'), false);
+    assert.equal(text.includes(testSecret), false);
     assert.equal(text.includes('wxid_testaccount'), false);
     assert.equal(text.includes('13812345678'), false);
-    console.log('PASS: offline read/save/reload, disclaimer, secret clearing, diagnostic redaction');
+    assert.equal(text.includes('status-redacted.json'), true);
+    assert.equal(text.includes('doctor.txt'), true);
+    assert.equal(text.includes('report.json'), true);
 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 })().catch(() => {

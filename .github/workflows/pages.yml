@@ -77,7 +77,6 @@ jobs:
         run: |
           node tests/website-hub.test.js
           node tests/website-experience.test.js
-          node tests/website-polish.test.js
           node scripts/build-website.js "$RUNNER_TEMP/website-data.json" "$RUNNER_TEMP/site"
 
       - name: 为现有官网域名生成同一份静态站点

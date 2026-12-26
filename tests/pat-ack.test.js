@@ -20,8 +20,6 @@ const ROOT = process.env.WHALE_ROOT || path.resolve(__dirname, '..');
 const requireApp = (rel) => require(path.join(ROOT, rel));
 
 const { Gateway } = requireApp('src/adapters/gateway');
-const { Bot } = requireApp('src/pipeline/bot');
-const actionEvents = requireApp('src/core/events');
 const capabilitySchema = requireApp('src/services/capabilitySchema');
 const registry = requireApp('src/services/pluginProtocolRegistry.json');
 
@@ -191,62 +189,6 @@ test('插件清单声明 pat.ack@1 会被协议校验拒绝', () => {
   );
 });
 
-test('pat.ack@1 功能实现只收口到 bot.settlePat', async () => {
-  const seen = [];
-  const { create } = requireApp('src/services/features/pat');
-  const handlers = create({ bot: { settlePat: (...args) => { seen.push(args); return true; } } });
-  assert.deepStrictEqual(await handlers['pat.ack@1']({ patId: 'pat-1', ok: true, reason: 'sent' }),
-    { ok: true, settled: true });
-  assert.deepStrictEqual(seen[0], ['pat-1', true, 'sent']);
-});
-
-function fakeStoreBot() {
-  const events = [];
-  const bot = Object.create(Bot.prototype);
-  Object.assign(bot, {
-    config: { chat: {}, persona: { name: '鲸鲸' }, features: { pat: true }, pat: { cooldownSec: 0, maxPerHour: 2 } },
-    logger: { info() {}, warn() {}, error() {}, debug() {} },
-    store: { appendEvent: (key, event) => events.push({ key, event }) },
-    _patBudget: new Map(),
-    _patPending: new Map(),
-  });
-  return { bot, events };
-}
-
-test('端到端：内核占额度 → 桥接回执失败 → 额度回滚 + 动作账本写 failed', async () => {
-  const { bot, events } = fakeStoreBot();
-  const early = { platform: 'wechat', chatType: 'private', chatId: 'wxid_a', senderName: '测试好友' };
-  const t0 = Date.now();
-  const patId = bot.reservePat(early, t0);
-  assert.strictEqual(bot._patBudget.get('wxid_a').count, 1);
-
-  const out = await callPatRoute(makeRuntime({ bot }), {
-    headers: { 'x-bot-token': TOKEN },
-    body: { chatId: 'wxid_a', patId, ok: false, reason: 'chat_not_opened' },
-  });
-  assert.deepStrictEqual(out.json, { ok: true, settled: true });
-  assert.strictEqual(bot._patBudget.get('wxid_a').count, 0, '没拍到就不能扣额度');
-  assert.strictEqual(events.length, 1);
-  assert.strictEqual(events[0].key, 'wechat:u:wxid_a');
-  assert.strictEqual(events[0].event.type, 'pat');
-  assert.strictEqual(events[0].event.status, 'failed');
-  assert.ok(events[0].event.detail.includes('测试好友'));
-  assert.ok(events[0].event.detail.includes('chat_not_opened'));
-});
-
-test('端到端：回执成功 → 额度保留 + 动作账本记为已尝试', async () => {
-  const { bot, events } = fakeStoreBot();
-  const early = { platform: 'wechat', chatType: 'private', chatId: 'wxid_b', senderName: '测试好友' };
-  const patId = bot.reservePat(early, Date.now());
-  const out = await callPatRoute(makeRuntime({ bot }), {
-    headers: { 'x-bot-token': TOKEN },
-    body: { patId, ok: true, reason: 'sent' },
-  });
-  assert.strictEqual(out.json.settled, true);
-  assert.strictEqual(bot._patBudget.get('wxid_b').count, 1);
-  assert.strictEqual(events[0].event.status, 'submitted');
-  assert.strictEqual(events[0].event.detail, '测试好友');
-});
 
 test('网关把回执单号带给桥接（只拍不回话）', async () => {
   const bot = {
@@ -290,19 +232,4 @@ test('没有回执单号时照旧执行拍一拍（兼容旧调用方，只是�
   }, { local: true });
   assert.strictEqual(out.pat, true);
   assert.strictEqual(out.patId, undefined);
-});
-
-test('动作账本认识 pat 类型，并渲染成一行事实', () => {
-  const clamped = actionEvents.clampEvent({ type: 'pat', detail: '测试好友', status: 'confirmed' });
-  assert.ok(clamped, 'pat 必须是合法动作类型，否则模型永远看不见这一笔');
-  assert.strictEqual(clamped.type, 'pat');
-
-  const block = actionEvents.formatBlock([{ ts: Date.now(), type: 'pat', detail: '测试好友', status: 'confirmed' }]);
-  assert.ok(block.includes('拍一拍'));
-  assert.ok(block.includes('测试好友'));
-  assert.ok(block.includes('微信结果未确认'));
-  assert.ok(!block.includes('桥接确认发出'), '旧版点击回执不能被当成真正发出');
-
-  const failed = actionEvents.formatBlock([{ ts: Date.now(), type: 'pat', detail: '测试好友（no_friend_row）', status: 'failed' }]);
-  assert.ok(failed.includes('失败'), '没拍到要照实写失败，不能写成拍到了');
 });

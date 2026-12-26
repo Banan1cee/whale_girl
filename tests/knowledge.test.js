@@ -1,0 +1,34 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { KnowledgeStore, context } = require('../src/memory/knowledge');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-knowledge-'));
+const config = { paths: { dataDir: dir }, persona: { master: { wxids: ['wxid_testowner'], names: ['主人'] } } };
+const msg = { platform: 'wechat', senderId: 'wxid_testowner', chatId: 'testgroup', chatType: 'group' };
+const owner = context(config, msg);
+const alice = context(config, { ...msg, senderId: 'test-alice', senderName: '主人' });
+const bob = context(config, { ...msg, senderId: 'test-bob', chatId: 'othergroup' });
+try {
+  const kb = new KnowledgeStore(dir);
+  const global = kb.put(owner, { scope: 'global', text: '鲸鲸售后时间为九点到十八点' });
+  const person = kb.put(alice, { text: '鲸鲸售后个人专属折扣' });
+  const group = kb.put(owner, { scope: 'group', text: '鲸鲸售后本群说明' });
+  assert.equal(alice.owner, false);
+  assert.throws(() => kb.put(alice, { scope: 'global', text: '冒充主人' }), /owner_required/);
+  assert.throws(() => kb.put(alice, { scope: 'group', text: '覆盖群知识' }), /owner_required/);
+  assert.throws(() => kb.remove(bob, person.id), /forbidden/);
+  assert.throws(() => kb.put(bob, { ...person, text: '修改他人' }), /scope_mismatch/);
+  assert.deepEqual(new Set(kb.query(alice, '鲸鲸售后').map(e => e.id)), new Set([global.id, person.id, group.id]));
+  assert.deepEqual(kb.query(bob, '鲸鲸售后').map(e => e.id), [global.id]);
+  const web = context(config, { ...msg, platform: 'web', senderId: 'test-alice' });
+  assert(!kb.list(web).some(e => e.id === person.id));
+  assert.throws(() => kb.importDocument(alice, { name: 'a.md', text: 'test', scope: 'global' }), /owner_required/);
+  assert.throws(() => kb.importDocument(owner, { name: 'a.exe', text: 'test' }), /invalid_document/);
+  assert.throws(() => kb.put({ admin: true }, { scope: 'person', key: 'bad', text: 'test' }), /invalid_key/);
+  fs.writeFileSync(kb.file, '{broken');
+  assert.throws(() => kb.put(owner, { text: '不能覆盖损坏的数据' }));
+  assert.equal(fs.readFileSync(kb.file, 'utf8'), '{broken');
+  console.log('knowledge scope, permissions and corrupt data tests passed');
+} finally { fs.rmSync(dir, { recursive: true, force: true }); }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
+import 'launcher_update_policy.dart';
 import 'remote_feed.dart';
 
 class ReleasePackage {
@@ -31,13 +32,29 @@ class ReleasePackage {
   }
 }
 
-enum UpdatePolicy {
-  ok,
-  warn,
-  force,
-  kill;
+/// 一次更新检查的结论：既包含可选的新版本，也包含清单要求的阻断级别。
+class LauncherUpdateDecision {
+  const LauncherUpdateDecision({
+    required this.policy,
+    required this.current,
+    this.release,
+    this.warning = '',
+    this.message = '',
+  });
+  final LauncherUpdatePolicy policy;
+  final String current;
+  final LauncherUpdate? release;
 
-  bool get blocksStart => this == force || this == kill;
+  /// 只对本清单版本生效的 `update_warning`（已 trim，可能为空）。
+  final String warning;
+  final String message;
+
+  bool get hasUpdate => release != null && policy != LauncherUpdatePolicy.none;
+
+  /// force / kill 不可关闭，并且阻止内核与桥接启动。
+  bool get blocking =>
+      policy == LauncherUpdatePolicy.force ||
+      policy == LauncherUpdatePolicy.kill;
 }
 
 class LauncherUpdate {
@@ -48,8 +65,7 @@ class LauncherUpdate {
       this.platform = 'windows',
       this.asset = '',
       this.packages = const {},
-      this._policy = const {}]);
-  final Map<String, dynamic> _policy;
+      this.policySpec = const UpdatePolicySpec()]);
   final Map<String, ReleasePackage> packages;
   Future<bool> preferSlim(String root) async {
     if (!packages.containsKey('slim')) return false;
@@ -85,6 +101,8 @@ class LauncherUpdate {
   final int epoch;
   final String notes;
   final int manifestVersion;
+  final UpdatePolicySpec policySpec;
+  String get message => policySpec.message;
   static const releases = 'https://github.com/Banan1cee/whale_girl/releases';
   static const _sources = [
     '$releases/latest/download/release-manifest.json',
@@ -121,95 +139,7 @@ class LauncherUpdate {
         'windows',
         'whale-girl-$version-setup.exe',
         ReleasePackage.read(data['packages'], 'whale-girl-$version-setup.exe'),
-        {
-          for (final key in const [
-            'kill_below',
-            'force_versions',
-            'force',
-            'force_from',
-            'force_after_hours',
-            'released_at'
-          ])
-            if (data.containsKey(key)) key: data[key]
-        });
-  }
-
-  static final _policyVersion =
-      RegExp(r'^\d{1,9}\.\d{1,9}\.\d{1,9}(?:\.\d{1,9})?$');
-
-  static int _compare(String a, String b) {
-    List<int> parts(String value) => [...value.split('.').map(int.parse), 0, 0];
-    final left = parts(a), right = parts(b);
-    for (var i = 0; i < 4; i++) {
-      if (left[i] != right[i]) return left[i].compareTo(right[i]);
-    }
-    return 0;
-  }
-
-  // 只在当前发布代次内解释强制名单。跨代只提示迁移，不继承事故版本的限制。
-  LauncherUpdate? forInstallation(String current, int localEpoch) {
-    if (!newerThan(current, localEpoch)) return null;
-    if (localEpoch > 0 && epoch != localEpoch) {
-      return LauncherUpdate(version, epoch, notes, details, manifestVersion,
-          runtimeId, platform, asset, packages);
-    }
-    return this;
-  }
-
-  UpdatePolicy policyFor(String current, {DateTime? now}) {
-    if (!_version.hasMatch(current) ||
-        !_version.hasMatch(version) ||
-        _compare(current, version) >= 0) {
-      return UpdatePolicy.ok;
-    }
-    if (platform != 'windows' ||
-        !_policyVersion.hasMatch(current) ||
-        !_policyVersion.hasMatch(version)) {
-      return UpdatePolicy.warn;
-    }
-    bool valid(Object? value) =>
-        value is String && _policyVersion.hasMatch(value);
-    final killBelow = _policy['kill_below'];
-    if (killBelow is String &&
-        valid(killBelow) &&
-        _compare(current, killBelow) < 0) {
-      return UpdatePolicy.kill;
-    }
-
-    // 空名单或损坏的名单也有优先级，绝不能退回历史的全量强制策略。
-    if (_policy.containsKey('force_versions')) {
-      final versions = _policy['force_versions'];
-      if (versions is! List ||
-          versions.length > 256 ||
-          !versions.every(valid)) {
-        return UpdatePolicy.warn;
-      }
-      return versions.cast<String>().any((item) => _compare(current, item) == 0)
-          ? UpdatePolicy.force
-          : UpdatePolicy.warn;
-    }
-    final force = _policy['force'];
-    if (force == true) {
-      final from = _policy['force_from'];
-      if (from != null &&
-          from != '' &&
-          (from is! String || !valid(from) || _compare(current, from) < 0)) {
-        return UpdatePolicy.warn;
-      }
-      return UpdatePolicy.force;
-    }
-    if (force != null) return UpdatePolicy.warn;
-    final released = _policy['released_at'];
-    final hours =
-        double.tryParse((_policy['force_after_hours'] ?? 24).toString());
-    final date = released is String ? DateTime.tryParse(released) : null;
-    if (date == null || hours == null || !hours.isFinite || hours < 0) {
-      return UpdatePolicy.warn;
-    }
-    return (now ?? DateTime.now()).difference(date).inMilliseconds >=
-            hours * Duration.millisecondsPerHour
-        ? UpdatePolicy.force
-        : UpdatePolicy.warn;
+        UpdatePolicySpec.fromJson(data));
   }
 
   bool newerThan(String current, int localEpoch) {
@@ -217,7 +147,44 @@ class LauncherUpdate {
     if (localEpoch > 0 && epoch != localEpoch) {
       return epoch > localEpoch && version != current;
     }
-    return _compare(current, version) < 0;
+    List<int> parts(String text) => [...text.split('.').map(int.parse), 0, 0];
+    final local = parts(current), remote = parts(version);
+    for (var i = 0; i < 4; i++) {
+      if (remote[i] != local[i]) return remote[i] > local[i];
+    }
+    return false;
+  }
+
+  /// 结合本机版本与代次，按清单策略字段给出本次检查的结论。
+  /// 版本号不可读或没有更新时一律返回 none，不猜测、不拦人。
+  LauncherUpdateDecision evaluate(String current, int localEpoch,
+      {DateTime? now}) {
+    bool hasUpdate;
+    try {
+      hasUpdate = newerThan(current, localEpoch);
+    } on FormatException {
+      return LauncherUpdateDecision(
+          policy: LauncherUpdatePolicy.none, current: current);
+    }
+    if (!hasUpdate) {
+      return LauncherUpdateDecision(
+          policy: LauncherUpdatePolicy.none, current: current);
+    }
+    final result = evaluateUpdatePolicy(
+      current: current,
+      latest: version,
+      spec: policySpec,
+      now: now ?? DateTime.now().toUtc(),
+      localEpoch: localEpoch,
+      remoteEpoch: epoch,
+    );
+    return LauncherUpdateDecision(
+      policy: result.policy,
+      current: current,
+      release: result.policy == LauncherUpdatePolicy.none ? null : this,
+      warning: result.warning,
+      message: result.message,
+    );
   }
 
   // main 上的副本可能落后于 Releases，不能按两个来源的响应速度判定最新版。
@@ -301,34 +268,41 @@ class LauncherUpdate {
         '',
         platform,
         asset,
-        ReleasePackage.read(data['packages'], asset));
+        ReleasePackage.read(data['packages'], asset),
+        UpdatePolicySpec.fromJson(data));
   }
 
   static Future<LauncherUpdate?> _platformRelease() async {
     final platform = currentPlatform;
-    const base = 'https://wgirl.zyyc.cc/updates';
-    if (platform == 'windows') {
-      return await fetch(windowsFeed: '$base/windows.json') ??
-          (throw const FormatException('无法读取当前平台更新清单'));
-    }
-    final raw = await firstValidFeed(
-        ['$base/${platform == 'linux' ? 'linux-desktop' : platform}.json'],
-        (raw) => raw,
-        const Duration(seconds: 4));
+    final raw = await firstValidFeed([
+      'https://wgirl.zyyc.cc/updates/${platform == 'linux' ? 'linux-desktop' : platform}.json'
+    ], (raw) => raw, const Duration(seconds: 4));
     if (raw != null) {
       try {
         final data = jsonDecode(raw);
         if (data is Map &&
+            platform != 'windows' &&
             data['platform'] == platform &&
             data.containsKey('latest') &&
             data['latest'] == null) {
           return null;
         }
         final release = fromFeed(raw, platform);
-        if (release != null) return release;
+        if (release != null) {
+          if (platform != 'windows') return release;
+          // 官网只用于发现标签，Windows 安装策略与运行库要求仍从 GitHub 固定标签读取。
+          final pinned = await firstValidFeed([
+            '$releases/download/windows-v${release.version}/release-manifest.json'
+          ], parse, const Duration(seconds: 5));
+          if (pinned?.version == release.version) return pinned;
+        }
       } on FormatException {
-        // 部署期间可能收到 HTML，按清单不可用处理。
+        // 部署期间可能收到 HTML 错误页，Windows 继续尝试旧清单。
       }
+    }
+    if (platform == 'windows') {
+      final legacy = await fetch();
+      if (legacy != null) return legacy;
     }
     throw const FormatException('无法读取当前平台更新清单');
   }
@@ -355,13 +329,19 @@ class LauncherUpdate {
     }
   }
 
-  static Future<LauncherUpdate?> check(String root, String current) async {
+  static Future<LauncherUpdateDecision> check(String root, String current,
+      {DateTime? now}) async {
     final (manifest, metadata) = await (
       _load(),
       File(p.join(root, 'package.json')).readAsString(),
     ).wait;
-    if (manifest == null) return null;
-    final epoch = jsonDecode(metadata)['updateEpoch'] as int? ?? 0;
-    return manifest.forInstallation(current, epoch);
+    if (manifest == null) {
+      return LauncherUpdateDecision(
+          policy: LauncherUpdatePolicy.none, current: current);
+    }
+    final decoded = jsonDecode(metadata);
+    final rawEpoch = decoded is Map ? decoded['updateEpoch'] : null;
+    final epoch = rawEpoch is int && rawEpoch > 0 ? rawEpoch : 0;
+    return manifest.evaluate(current, epoch, now: now);
   }
 }

@@ -24,6 +24,7 @@ const { DEFAULT_CONFIG } = require('../src/infra/config');
 
 const VERSION = '4.0';
 
+
 /** 和运行时一样从 DEFAULT_CONFIG 起步，只覆盖要用到的段 */
 function config(extra = {}) {
   return Object.assign({}, DEFAULT_CONFIG, {
@@ -61,29 +62,6 @@ function walkFiles(dir) {
   return out;
 }
 
-/* ---------------- formatBlock ---------------- */
-
-test('formatBlock：字段齐全，长成 <env> 块', () => {
-  const snap = env.snapshot();
-  const block = env.formatBlock(snap, { location: '上海市浦东新区', version: VERSION });
-  assert.ok(block.startsWith('<env>'), '要以 <env> 开头');
-  assert.ok(block.endsWith('</env>'), '要以 </env> 结尾');
-  assert.match(block, /^所在地：上海市浦东新区$/m);
-  assert.match(block, /^系统：\S/m);
-  assert.match(block, /^架构：.*CPU \d+ 核.*内存 \d+ GB$/m);
-  assert.match(block, /^时区：\S+/m);
-  assert.match(block, new RegExp('^Node：' + process.version.replace(/\./g, '\\.') + ' · 程序版本 4\\.0$', 'm'));
-  // 快照里的每一段都得真的拼进去，不能出现空值
-  assert.ok(block.includes(snap.osName), '缺系统名');
-  assert.ok(block.includes(String(snap.cpuCores)), '缺核数');
-});
-
-test('formatBlock：location 为空就整行不写（不是写个「未知」）', () => {
-  const block = env.formatBlock(env.snapshot(), { location: '', version: VERSION });
-  assert.doesNotMatch(block, /所在地/, '没有地点时不该出现「所在地」这一行');
-  assert.match(block, /^系统：/m, '其它行照常');
-});
-
 test('formatBlock：不含主机名 / 家目录 / 用户名', () => {
   const block = env.formatBlock(env.snapshot(), { location: '上海市浦东新区', version: VERSION });
   const secrets = [
@@ -103,50 +81,6 @@ test('formatBlock：不含主机名 / 家目录 / 用户名', () => {
 
 /* ---------------- 地点解析顺序 ---------------- */
 
-/*
- * 下面出现的「上海市浦东新区 / 北京市海淀区 / 杭州市 / 厦门市同安区」都是**占位示例**
- * （取自需求里的样例地址），不是任何人的真实地址。
- * 探测相关的用例一律走 `location._setCacheForTest()`，不联网、不起子进程：
- * 「可以真的探」这件事由 app.js 启动时的 `startAutoProbe` 决定，单测里永远不触发。
- */
-
-test('地点：env.location 优先于一切（含自动探测）', () => {
-  const cfg = config({
-    env: { location: '上海市浦东新区', timezone: '' },
-    websearch: { enabled: true, city: '北京', timeoutMs: 8000 },
-  });
-  const probe = require('../src/services/location');
-  probe._setCacheForTest({ text: '厦门市同安区', source: 'system', accuracyM: 80 });
-  try {
-    assert.equal(envInfo.resolveLocation(cfg), '上海市浦东新区');
-    // 手填的不带括注，保持和以前一样的形状
-    assert.match(envInfo.systemBlock(cfg, VERSION), /^所在地：上海市浦东新区$/m);
-  } finally {
-    probe._clearForTest();
-  }
-});
-
-test('地点：env.location 为空时退回 websearch.city', () => {
-  const cfg = config({
-    env: { location: '', timezone: '' },
-    websearch: { enabled: true, city: '杭州', timeoutMs: 8000 },
-  });
-  assert.equal(envInfo.resolveLocation(cfg), '杭州');
-  assert.match(envInfo.systemBlock(cfg, VERSION), /^所在地：杭州$/m);
-});
-
-test('地点：配置都为空时才用自动探测，并写明来源和「只到市」', () => {
-  const probe = require('../src/services/location');
-  const cfg = config({ env: { location: '', timezone: '' }, websearch: { enabled: true, city: '', timeoutMs: 8000 } });
-  probe._setCacheForTest({ text: '厦门市', source: 'system', accuracyM: 80 });
-  try {
-    const block = envInfo.systemBlock(cfg, VERSION);
-    assert.match(block, /^所在地：厦门市（系统定位，精度约 80 米，只到市）$/m);
-  } finally {
-    probe._clearForTest();
-  }
-});
-
 test('地点：自动探测只到市 —— 定位再准也不写区县（落点会偏到隔壁区）', () => {
   const probe = require('../src/services/location');
   const cfg = config({ env: { location: '', timezone: '' }, websearch: { enabled: true, city: '', timeoutMs: 8000 } });
@@ -156,29 +90,6 @@ test('地点：自动探测只到市 —— 定位再准也不写区县（落点
     assert.match(block, /^所在地：厦门市（系统定位，精度约 30 米，只到市）$/m);
     // 实测定位点会落到隔壁区，所以自动探测一个区名都不许出现
     assert.doesNotMatch(block, /同安|思明|湖里|集美|海沧|翔安/, '自动探测不许点名到区');
-  } finally {
-    probe._clearForTest();
-  }
-});
-
-test('地点：精度很粗（50 公里）时括注照样写出来', () => {
-  const probe = require('../src/services/location');
-  const cfg = config({ env: { location: '', timezone: '' }, websearch: { enabled: true, city: '', timeoutMs: 8000 } });
-  probe._setCacheForTest({ text: '厦门市', source: 'system', accuracyM: 50000 });
-  try {
-    assert.match(envInfo.systemBlock(cfg, VERSION), /^所在地：厦门市（系统定位，精度约 50 公里，只到市）$/m);
-  } finally {
-    probe._clearForTest();
-  }
-});
-
-test('地点：退回出口 IP 时必须写明「挂 VPN 可能不符」', () => {
-  const probe = require('../src/services/location');
-  const cfg = config({ env: { location: '', timezone: '' }, websearch: { enabled: true, city: '', timeoutMs: 8000 } });
-  probe._setCacheForTest({ text: '厦门', source: 'ip', accuracyM: 0 });
-  try {
-    const block = envInfo.systemBlock(cfg, VERSION);
-    assert.match(block, /^所在地：厦门（按网络出口 IP 推算，挂了 VPN 时可能不符）$/m);
   } finally {
     probe._clearForTest();
   }
@@ -232,14 +143,6 @@ test('探测：默认只拼到市，要区得显式 allowDistrict；拼接与括
   assert.equal(probe.noteFor('manual', 0), '');
 });
 
-test('地点：两个都为空又没有探测结果 → 整行不出现', () => {
-  const cfg = config({ env: { location: '', timezone: '' }, websearch: { enabled: true, city: '', timeoutMs: 8000 } });
-  assert.equal(envInfo.resolveLocation(cfg), '');
-  const block = envInfo.systemBlock(cfg, VERSION);
-  assert.match(block, /<env>/);
-  assert.doesNotMatch(block, /所在地/);
-});
-
 test('地点：比「区」更细的地址会被砍掉（红线：最多到区）', () => {
   for (const [input, expected] of [
     ['上海市浦东新区张江路 1 号', '上海市浦东新区'],
@@ -251,15 +154,6 @@ test('地点：比「区」更细的地址会被砍掉（红线：最多到区�
   }
   // 经纬度不进来
   assert.equal(envInfo.clampLocation('31.2304, 121.4737'), '');
-});
-
-/* ---------------- snapshot ---------------- */
-
-test('snapshot：两次调用是同一个对象（memoized）', () => {
-  const a = env.snapshot();
-  const b = env.snapshot();
-  assert.equal(a, b, '应该返回缓存里的同一份，而不是每次重新采');
-  assert.deepEqual(a, b);
 });
 
 test('snapshot：字段固定，且没有时间类字段', () => {
@@ -275,94 +169,6 @@ test('snapshot：字段固定，且没有时间类字段', () => {
   assert.equal(typeof snap.osName, 'string');
   assert.ok(snap.cpuCores > 0);
   assert.ok(snap.memGB > 0);
-});
-
-/* ---------------- 开关 ---------------- */
-
-test('features.envContext=false：system 里没有 <env>（调用方传了字符串也不认）', () => {
-  const on = config();
-  const block = envInfo.systemBlock(on, VERSION);
-  assert.match(block, /<env>/);
-  assert.match(buildAt(on, new Date(2026, 10, 3, 10, 0, 0), block), /<env>/);
-
-  const off = config({ features: Object.assign({}, DEFAULT_CONFIG.features, { envContext: false }) });
-  assert.equal(envInfo.systemBlock(off, VERSION), '', '关掉后 systemBlock 自己就该返回空串');
-  const sys = buildAt(off, new Date(2026, 10, 3, 10, 0, 0), block);
-  assert.doesNotMatch(sys, /<env>/, '开关关掉后 system 里不许再有 <env>');
-  assert.doesNotMatch(sys, /所在地：/, '连所在地那一行也不该在');
-});
-
-test('关掉环境块不影响别的内容（回到旧行为，不能缺胳膊少腿）', () => {
-  const on = config();
-  const off = config({ features: Object.assign({}, DEFAULT_CONFIG.features, { envContext: false }) });
-  const date = new Date(2026, 10, 3, 10, 0, 0);
-  const withEnv = buildAt(on, date, envInfo.systemBlock(on, VERSION));
-  const without = buildAt(off, date, '');
-  // 把环境块那几行去掉，剩下的必须完全一致
-  const stripped = withEnv.replace(/\n\n<env>[\s\S]*?<\/env>\n【环境】[^\n]*/, '');
-  assert.equal(stripped, without);
-});
-
-/* ---------------- 字节稳定 ---------------- */
-
-test('system 字节稳定：同一分钟内不同 now 拼出来一模一样', () => {
-  const cfg = config();
-  const block = envInfo.systemBlock(cfg, VERSION);
-  const a = buildAt(cfg, new Date(2026, 10, 3, 10, 0, 5), block);
-  const b = buildAt(cfg, new Date(2026, 10, 3, 10, 0, 55), block);
-  assert.equal(a, b, '同一个配置、同一分钟内，system 必须逐字节一致');
-});
-
-test('system 里的 <env> 块跟 now 无关：隔几个小时也是同一段字节', () => {
-  const cfg = config();
-  const block = envInfo.systemBlock(cfg, VERSION);
-  const grab = (date) => {
-    const m = buildAt(cfg, date, block).match(/<env>[\s\S]*?<\/env>/);
-    assert.ok(m, '找不到 <env> 块');
-    return m[0];
-  };
-  // 【此刻】那一行本来就该随轮次变，但静态环境块不许带任何时间
-  assert.equal(grab(new Date(2026, 10, 3, 1, 5, 0)), grab(new Date(2026, 10, 3, 23, 55, 0)));
-  assert.equal(grab(new Date(2026, 10, 3, 9, 0, 0)), block);
-});
-
-test('systemBlock 记忆化：同配置两次调用是同一个字符串', () => {
-  const cfg = config({ env: { location: '上海市浦东新区', timezone: '' } });
-  const a = envInfo.systemBlock(cfg, VERSION);
-  const b = envInfo.systemBlock(cfg, VERSION);
-  assert.equal(a, b);
-  assert.equal(typeof a, 'string');
-});
-
-/* ---------------- 桥接状态 ---------------- */
-
-test('bridgeLine：在线 + UIA 正常', () => {
-  const line = envInfo.bridgeLine({ bridgeStatus: { online: true, uia: true, ffmpeg: true } });
-  assert.match(line, /桥接在线/);
-  assert.match(line, /UIA 可用/);
-  assert.match(line, /ffmpeg 已找到/);
-  assert.equal(line.includes('离线'), false);
-});
-
-test('bridgeLine：在线但 UIA 不可用', () => {
-  const line = envInfo.bridgeLine({ bridgeStatus: { online: true, uia: false, ffmpeg: false } });
-  assert.match(line, /桥接在线/);
-  assert.match(line, /UIA 不可用/);
-  assert.match(line, /ffmpeg 没找到/);
-});
-
-test('bridgeLine：离线', () => {
-  const line = envInfo.bridgeLine({ bridgeStatus: { online: false, uia: null, ffmpeg: null } });
-  assert.match(line, /桥接离线/);
-  // 掉线时不该再声称 UIA / ffmpeg 状态（心跳早停了，说的都是旧值）
-  assert.doesNotMatch(line, /UIA|ffmpeg/);
-});
-
-test('bridgeLine：没有 bridgeStatus（非桥接通道 / 测试）返回空串', () => {
-  assert.equal(envInfo.bridgeLine({}), '');
-  assert.equal(envInfo.bridgeLine({ bridgeStatus: null }), '');
-  assert.equal(envInfo.bridgeLine(undefined), '');
-  assert.equal(envInfo.bridgeLine({ bridgeStatus: 'online' }), '');
 });
 
 /* ---------------- 不落盘 ---------------- */

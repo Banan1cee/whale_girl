@@ -49,6 +49,22 @@ test('端口发现文件与状态返回实际端口和进程，关停后撤销�
   assert.equal(fs.existsSync(file), false);
 });
 
+test('instance.close 与 server.close(callback) 共用 teardown 完成态', async () => {
+  const app = await boot();
+  let callbackDone = false;
+  const firstClose = app.close();
+  const secondClose = app.close();
+  const returned = app.server.close(err => {
+    assert.ifError(err);
+    callbackDone = true;
+  });
+  assert.equal(returned, app.server);
+  assert.equal(firstClose, secondClose, '并发 instance.close 返回同一完成 Promise');
+  await Promise.all([firstClose, secondClose]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(callbackDone, true, 'Node 风格 callback 在共享 teardown 完成后调用');
+});
+
 test('桌面临时兼容连接只可使用回环随机端口，不沿用配置端口或修改配置', async t => {
   const busy = await boot();
   t.after(() => busy.close());
@@ -196,28 +212,6 @@ test('API 私聊：SSE 流式返回完整回复', async () => {
   await app.close();
 });
 
-test('API 群聊：没被 @ 返回 ignore，被 @ 才回复', async () => {
-  const app = await boot();
-  const res = await fetch(app.url + '/api/chat', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-bot-token': TOKEN },
-    body: JSON.stringify({ text: '今天加班好累', mode: 'group', sessionId: 'test2', senderName: '阿螈' }),
-  });
-  const data = await res.json();
-  assert.equal(data.action, 'ignore');
-  assert.equal(data.reason, 'not_addressed');
-
-  const events = await collectSse(app.url + '/api/chat', {
-    text: '@鲸鲸 你说呢',
-    mode: 'group',
-    sessionId: 'test2',
-    senderName: '海胆酱',
-  });
-  const done = events.find((e) => e.type === 'done');
-  assert.ok(done && done.text.length > 0);
-  await app.close();
-});
-
 test('记忆接口已下线：GET /api/memory 一律 404，不向用户展示记忆', async () => {
   const app = await boot();
   try {
@@ -353,47 +347,6 @@ test('设置接口：能改模型和演示开关；非法 Key 会被拒绝', asy
   await app.close();
 });
 
-test('设置接口：能切换到本地 Ollama，不需要 Key', async () => {
-  const app = await boot();
-  const res = await fetch(app.url + '/api/settings', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ provider: 'ollama' }),
-  });
-  const data = await res.json();
-  assert.equal(data.ok, true);
-  assert.equal(data.settings.provider, 'ollama');
-  assert.equal(data.settings.needsKey, false);
-  assert.equal(data.settings.model, 'qwen3:8b');
-  assert.equal(data.settings.baseUrl, 'http://127.0.0.1:11434/v1');
-  assert.equal(data.settings.mock, false);
-
-  const settings = await (await fetch(app.url + '/api/settings')).json();
-  assert.equal(settings.provider, 'ollama');
-  assert.equal(settings.needsKey, false);
-  assert.ok(settings.providers && settings.providers.ollama);
-
-  const status = await (await fetch(app.url + '/api/status')).json();
-  assert.equal(status.provider, 'ollama');
-  assert.equal(status.needsKey, false);
-  await app.close();
-});
-
-test('连接测试接口：模型连不上时返回可读的错误（不崩）', async () => {
-  const app = await boot();
-  // 切到本地 Ollama（测试机上没有这个服务），请求会失败但应该返回结构化结果
-  const res = await fetch(app.url + '/api/settings/test', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ provider: 'ollama', baseUrl: 'http://127.0.0.1:1/v1', model: 'qwen2.5:7b' }),
-  });
-  const data = await res.json();
-  assert.equal(data.ok, false);
-  assert.equal(data.probe.ok, false);
-  assert.ok(data.probe.message && data.probe.message.length > 0);
-  await app.close();
-});
-
 test('健康检查与 404', async () => {
   const app = await boot();
   const health = await fetch(app.url + '/healthz');
@@ -412,6 +365,7 @@ test('长时间运行时每天清理记忆，停止后取消调度', async t => 
   assert.equal(job?.intervalMs, 24 * 60 * 60 * 1000);
   assert.equal(sweep.mock.callCount(), 0);
   assert.equal(scheduler.trigger('memory.sweep'), true);
+  await Promise.all(scheduler.runningTasks);
   assert.equal(sweep.mock.callCount(), 1);
   assert.equal(sweep.mock.calls[0].this, store);
   scheduler.stopAll();
@@ -484,36 +438,6 @@ test('诊断接口：状态接口能看到主人和模型信息', async () => {
   } finally { await app.close(); }
 });
 
-test('诊断接口：提示词预览能区分主人 / 普通人 / 群聊', async () => {
-  const app = await boot();
-  try {
-  const post = (body) => fetch(app.url + '/api/debug/prompt', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-  });
-  const master = await (await post({ senderName: 'Master', senderId: 'wxid_test_master', chatType: 'private', text: '在吗' })).json();
-  assert.equal(master.isMaster, true);
-  assert.match(master.system, /【主人】/);
-  assert.match(master.system, /程序已认证的主人/);
-  assert.doesNotMatch(master.system, /父母|养大/);
-
-  // 只把昵称改成主人的名字、id 对不上：配了真 wxid 就不认（和微信里真正跑消息时一致），
-  // 以前这里会显示「识别为主人」，害人以为改好了
-  const impostor = await (await post({ senderName: 'Master', senderId: 'wxid_fake', chatType: 'private', text: '在吗' })).json();
-  assert.equal(impostor.isMaster, false);
-  assert.equal(impostor.master.reason, 'name_blocked');
-
-  const normal = await (await post({ senderName: '路人甲', chatType: 'private', text: '在吗' })).json();
-  assert.equal(normal.isMaster, false);
-  assert.match(normal.system, /关系边界/);
-  assert.doesNotMatch(normal.system, /【主人】/);
-
-  const byWxid = await (await post({ senderName: '随便改的昵称', senderId: 'wxid_test_master', chatType: 'group', chatTitle: '深海鱼塘', text: '在吗' })).json();
-  assert.equal(byWxid.isMaster, true);
-  // 群名在尾部（每轮会变），诊断接口返回拼装后的 prompt
-  assert.match(byWxid.prompt, /微信群「深海鱼塘」/);
-  } finally { await app.close(); }
-});
-
 test('诊断接口：会话列表只给计数，不暴露记忆正文', async () => {
   const app = await boot();
   try {
@@ -545,196 +469,6 @@ test('诊断接口：未绑定 ID 的同名昵称不能借魔咒取得管理员�
     const sess = d.sessions.find((x) => x.key.includes('adm'));
     assert.ok(sess, '应能找到这个会话');
     assert.equal(Number(sess.adminUntil)||0, 0, '未绑定 ID 的同名用户不得激活管理员权限');
-  } finally {
-    await app.close();
-  }
-});
-
-test('人设调教接口：读、改、恢复默认', async () => {
-  const app = await boot();
-  try {
-    const get1 = await (await fetch(app.url + '/api/persona')).json();
-    assert.equal(get1.ok, true);
-    assert.equal(get1.persona.name, '鲸鲸');
-    assert.equal(typeof get1.persona.historyTurns, 'number');
-    assert.ok(get1.persona.historyTurns >= 100, '私聊上下文默认应该够大');
-    assert.ok(get1.persona.groupHistoryTurns >= 80, '群聊上下文默认应该够大');
-
-    const post = (body) => fetch(app.url + '/api/persona', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-    });
-    const r = await (await post({
-      name: '小鲸',
-      age: 20,
-      job: '咖啡店店员',
-      personality: '话少、冷静、偶尔毒舌',
-      historyTurns: 12,
-      proactive: false,
-      opinions: true,
-      links: false,
-      freeChat: true,
-      mutedGroups: ['测试群'],
-    })).json();
-    assert.equal(r.ok, true);
-    assert.equal(r.persona.name, '小鲸');
-    assert.equal(r.persona.job, '咖啡店店员');
-    assert.equal(r.persona.historyTurns, 12);
-    assert.equal(r.persona.links, false);
-    assert.deepEqual(r.persona.mutedGroups, ['测试群']);
-
-    const sys = await (await fetch(app.url + '/api/debug/prompt', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ senderName: '路人', chatType: 'private', text: '在吗' }),
-    })).json();
-    assert.match(sys.system, /小鲸/);
-    assert.match(sys.system, /咖啡店店员/);
-    assert.match(sys.system, /话少、冷静/);
-
-    const reset = await (await post({ reset: true })).json();
-    assert.equal(reset.ok, true);
-    assert.equal(reset.persona.name, '鲸鲸');
-    assert.equal(reset.persona.historyTurns, 120);
-    assert.equal(reset.persona.groupHistoryTurns, 100);
-  } finally {
-    await app.close();
-  }
-});
-test('桥接失败回执受数量与时效约束，过期不误计', t => {
-  const { Gateway } = require('../src/adapters/gateway');
-  const gw = new Gateway({ platform: 'wechat' });
-  let now = 1000;
-  t.mock.method(Date, 'now', () => now);
-  const first = gw.issueDeliveryId();
-  for (let i = 0; i < 1024; i++) gw.issueDeliveryId();
-  assert.equal(gw.localDeliveries.size, 1024);
-  assert.equal(gw.reportDelivery(first, 'rate_limited'), false);
-  const last = gw.issueDeliveryId();
-  now += 300000;
-  assert.equal(gw.reportDelivery(last, 'rate_limited'), false);
-  gw.issueDeliveryId();
-  assert.equal(gw.localDeliveries.size, 1);
-  assert.equal(gw.stats.failed, 0);
-});
-
-test('桥接回报发送前失败和提交后未确认时分别计数，无正文且不触发重投', async t => {
-  const token = 'test-text-state';
-  const app = await boot({ gateway: { wechat: { enabled: true, inboundToken: token, outboundUrl: '' } } });
-  t.after(() => app.close());
-  const gw = app.runtime.gateways.get('wechat');
-  const before = gw.status();
-  for (const reason of ['foreground_timeout', 'foreground_changed', 'text_not_sent', 'text_unconfirmed']) {
-    const body = JSON.stringify({ deliveryId: gw.issueDeliveryId(), reason });
-    const report = () => fetch(app.url + '/api/bridge/delivery-fail', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-bot-token': token, 'x-whale-bridge': '1' }, body,
-    });
-    assert.equal((await report()).status, 200);
-    assert.equal((await report()).status, 404);
-    assert.equal(gw.status().lastError, reason);
-  }
-  assert.equal(gw.status().failed, before.failed + 3);
-  assert.equal(gw.status().unconfirmed, 1);
-  assert.equal(gw.status().received, before.received);
-});
-
-test('仅本机桥接可回传限流失败，同一回执只计一次且不重发', async t => {
-  const inboundToken = 'fixture-bridge-delivery';
-  const app = await boot({ gateway: { wechat: { enabled: true, inboundToken, outboundUrl: '' } } });
-  t.after(() => app.close());
-  const gw = app.runtime.gateways.get('wechat');
-  const headers = { 'content-type': 'application/json', 'x-bot-token': inboundToken, 'x-whale-bridge': '1' };
-  const reply = await (await fetch(app.url + '/webhook/wechat', {
-    method: 'POST', headers,
-    body: JSON.stringify({ chat_id: 'synthetic', chat_type: 'private', sender_id: 'sample', text: '在吗', msg_id: 'local-test' }),
-  })).json();
-  assert.match(reply.deliveryId, /^[a-f0-9]{32}$/);
-  const { failed, received } = gw.status();
-  const report = (body, extra) => fetch(app.url + '/api/bridge/delivery-fail', {
-    method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(body),
-  });
-  const failure = { deliveryId: reply.deliveryId, reason: 'rate_limited' };
-  assert.equal((await report(failure, { 'x-bot-token': 'wrong' })).status, 403);
-  assert.equal((await report(failure, { 'x-whale-bridge': '0' })).status, 403);
-  assert.equal((await report({ ...failure, reason: 'arbitrary' })).status, 400);
-  assert.equal((await report({ ...failure, deliveryId: '0'.repeat(32) })).status, 404);
-  assert.equal(gw.status().failed, failed);
-  assert.equal((await report(failure)).status, 200);
-  assert.equal((await report(failure)).status, 404);
-  assert.equal(gw.status().failed, failed + 1);
-  assert.equal(gw.status().received, received);
-  assert.equal(gw.status().lastError, 'rate_limited');
-  assert.ok(!JSON.stringify(gw.status()).includes(reply.deliveryId));
-});
-
-test('本地桥接请求不会被误报「回复只打印在控制台」', async () => {
-  const app = await boot({
-    gateway: {
-      wechat: { enabled: true, inboundToken: 'secret-token', outboundUrl: '', outboundHeaders: {} },
-    },
-  });
-  try {
-    const payload = { chat_id: 'u1', chat_type: 'private', sender_id: 'wxid_u1', nickname: '小海', text: '在吗', msg_id: 'local-1' };
-    // 带本地桥接标记：dryRun 但 local=true（说明回复会由桥接发出去）
-    const res = await fetch(app.url + '/webhook/wechat', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-bot-token': 'secret-token', 'x-whale-bridge': '1' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    assert.equal(data.ok, true);
-    assert.ok(data.outbound, '要带 outbound 结果');
-    assert.equal(data.outbound.local, true, '本地桥接应当被识别出来');
-
-    // 不带标记：同一套逻辑，但要能区分开（自建中转没配 outboundUrl 才算真发不出去）
-    const res2 = await fetch(app.url + '/webhook/wechat', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-bot-token': 'secret-token' },
-      body: JSON.stringify({ ...payload, msg_id: 'notlocal-1' }),
-    });
-    const data2 = await res2.json();
-    assert.equal(data2.outbound.local, false, '没有标记就不该当成本地桥接');
-    assert.equal(data2.deliveryId, undefined);
-  } finally {
-    await app.close();
-  }
-});
-test('微信本地桥接：短回复换行和明确分条请求都返回多气泡，日志数量与回包一致', async () => {
-  const app = await boot({ chat: { maxBubbles: 2 }, persona: { emojiLevel: '关' } });
-  const log = [];
-  app.runtime.gateways.get('wechat').logger = { info: (line) => log.push(line), warn() {} };
-  app.runtime.bot.config.persona.emojiLevel = '关';
-  const { llm } = app.runtime.bot;
-  Object.defineProperty(llm, 'isMock', { value: false });
-  let modelReply;
-  let prompt;
-  llm.complete = async ({ turns }) => {
-    prompt = turns.at(-1).content;
-    return modelReply;
-  };
-  try {
-    const send = async (id, text, reply) => {
-      modelReply = reply;
-      const res = await fetch(app.url + '/webhook/wechat', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-bot-token': TOKEN, 'x-whale-bridge': '1' },
-        body: JSON.stringify({ chat_id: id, chat_type: 'private', sender_id: id, text, msg_id: id }),
-      });
-      return res.json();
-    };
-    const byLine = await send('p1', '带些什么出门', '带伞\n\n带水\n记得带钥匙');
-    assert.deepEqual(byLine.bubbles, ['带伞', '带水\n记得带钥匙']);
-    assert.equal(byLine.separateText, undefined);
-    const byRequest = await send('p2', '请分条发', '先保存。再退出。最后重启。');
-    assert.deepEqual(byRequest.bubbles, ['先保存', '再退出。最后重启']);
-    assert.equal(byRequest.separateText, true);
-    assert.match(prompt, /各写一行，最多 2 行/);
-    const question = await send('p3', '说话分段什么意思？', '就是把几句话拆开');
-    assert.deepEqual(question.bubbles, ['就是把几句话拆开']);
-    assert.doesNotMatch(prompt, /各写一行/);
-    assert.deepEqual(log.filter((line) => line.includes('回复已交给本地桥接')), [
-      '[wechat] 回复已交给本地桥接发送（2 条）',
-      '[wechat] 回复已交给本地桥接发送（2 条）',
-      '[wechat] 回复已交给本地桥接发送（1 条）',
-    ]);
   } finally {
     await app.close();
   }

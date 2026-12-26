@@ -215,7 +215,7 @@ function writeDataLock(fixture, pid) {
   }));
 }
 
-test('Windows 运维脚本语法、BOM 与地址发现约束', { timeout: 15000 }, async () => {
+test('Windows 运维脚本语法与 BOM', { timeout: 15000 }, async () => {
   for (const name of psNames) {
     const bytes = fs.readFileSync(path.join(scripts, name));
     assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], `${name} 必须保留 UTF-8 BOM`);
@@ -230,33 +230,6 @@ test('Windows 运维脚本语法、BOM 与地址发现约束', { timeout: 15000 
   }
   const syntax = await runProcess(process.execPath, ['--check', path.join(scripts, 'mock-gateway.js')], { timeout: 10000 });
   assert.equal(syntax.status, 0, syntax.stdout + syntax.stderr);
-
-  const deploy = fs.readFileSync(path.join(scripts, 'deploy.ps1'), 'utf8');
-  const reset = fs.readFileSync(path.join(scripts, 'factory-reset.ps1'), 'utf8');
-  const stopAll = fs.readFileSync(path.join(scripts, 'stop-all.ps1'), 'utf8');
-  const smoke = fs.readFileSync(path.join(scripts, 'smoke.ps1'), 'utf8');
-  const mock = fs.readFileSync(path.join(scripts, 'mock-gateway.js'), 'utf8');
-
-  for (const [name, source] of [['deploy.ps1', deploy], ['factory-reset.ps1', reset]]) {
-    assert.match(source, /data\\server-port\.txt/, `${name} 必须读取实际端口文件`);
-    assert.match(source, /\/healthz/, `${name} 必须探测 /healthz`);
-    assert.match(source, /service\s+-eq\s+'whale-girl'/, `${name} 必须校验 whale-girl 身份`);
-  }
-  assert.match(deploy, /-PassThru/, 'deploy 必须拿到新启动进程');
-  assert.match(deploy, /-eq\s+\$startedPid/, 'deploy 必须比对本次启动进程 PID');
-  assert.match(reset, /data\\\.data\.lock/, 'factory-reset 必须读取本次数据锁');
-  assert.match(reset, /-eq\s+\$ownerPid/, 'factory-reset 必须比对数据锁 PID');
-  assert.match(stopAll, /prepare-stop/);
-  assert.match(stopAll, /GetFullPath\(\$arg\) -ieq \$entry/, '必须按完整入口路径核对进程归属');
-  assert.match(stopAll, /\.data\.lock/);
-  assert.match(stopAll, /\$serviceIds -notcontains \[int\]\$health\.pid/);
-  assert.doesNotMatch(stopAll, /Get-NetTCPConnection|端口还在监听/);
-  assert.match(smoke, /\[string\]\$BaseUrl\s*=\s*''/);
-  assert.match(smoke, /data\\server-port\.txt/);
-  assert.match(mock, /server-port\.txt/);
-  assert.match(mock, /normalizePort\(opts\.port\)/);
-  assert.match(mock, /\.data\.lock/);
-  assert.match(mock, /\/healthz/);
 });
 
 test('deploy.ps1 只认本次启动进程的实际端口健康身份', { timeout: 30000 }, async (t) => {

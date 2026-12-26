@@ -9,6 +9,15 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 195 | 跨代迁移继承旧代强制更新，错误停用阈值也可能阻止启动 | 两条开发线使用不同的更新决策接口，旧策略没有完整隔离发布代次和无效阈值 | 统一决策入口，跨代只提示迁移，无效阈值不参与熔断；保留离线时已经确认的阻断结果 | 4.9.3 | `launcher_flutter/test/launcher_update_test.dart`、`launcher_flutter/test/launcher_lifecycle_test.dart`、`launcher_flutter/test/launcher_update_policy_test.dart` |
+| 194 | UIA 搜索超时后继续重试、迟到线程仍点击窗口；微信闪到前台后在其他程序输入也会取消发送 | 搜索线程复用其他线程的控件且未初始化 COM，超时不取消；接管判断把不同时间的前台状态与全局输入合并 | 搜索线程独立初始化和构造控件，保留窗口进程归属，共享发送剩余预算，取消后阻断后续动作并隔离仍在运行的窗口；按同次采样关联前台与输入 | 4.9.3 | `tests/test_uia_navigation.py`、`tests/test_refactor_t14_attempts.py`；微信 4.2.2.13 文件传输助手实测（搜索、中文、多行、emoji、后台发送） |
+| 193 | 开启语音时，模型故障提示也可能被合成为语音 | Bot 生成了 `error` 标记，Gateway 重组回复时遗漏，桥接异常保护无法识别 | 网关保留异常标记，并用真实 Node 回复执行 Python 语音判断和文字发送循环 | 4.9.3 | `tests/bridge-module-contracts.test.js`、`tests/test_bridge_module_contracts.py` |
+| 192 | 自定义数据目录后，插件图片和表情入队成功但桥接发送失败 | 内核将 `data/stickers` 解析到运行数据目录，桥接仍拼接程序根目录 | 图片发送和发送前复核共用与内核一致的目录解析，保留越界和文件安全校验 | 4.9.3 | `tests/bridge-module-contracts.test.js`、`tests/test_bridge_module_contracts.py` |
+| 191 | 非主人输入管理员魔咒后，口令虽被遮蔽，仍残留在消息字段并可能进入提示词或会话记忆 | 仅替换 `msg.text`，`spokenText` 与 `cleanText` 仍从原始正文生成 | 魔咒命中时统一用遮蔽文本构造下游消息；未授权输入仍按普通对话处理，口令不进入上下文、提示词或记忆 | 4.9.3 | `tests/bot.test.js`（非主人魔咒不进入结构化消息、回合、提示词和会话历史） |
+| 190 | Bing 返回首页或区域不符的结果，360 同址循环跳转或超时 | Bing 搜索入口缺少明确区域与语言，HTTP 跳转丢失服务端会话 Cookie | 使用明确区域的国际入口，识别首页响应并停止重复补搜；同源请求链携带临时 Cookie，补齐榜单错题过滤 | 4.7.3 | `tests/search-network.test.js`、`tests/search-adaptation.test.js`，真实联网查询 |
+| 189 | Flutter 启动器迁移后状态、主人/群聊选择、提醒与日记反馈、记忆恢复、诊断包和插件授权细节缺失或不一致 | Flutter 页面未完整承接旧版展示、联系人选择、恢复选择及权限确认行为，部分写入与命令结果处理也不完整 | 补齐状态字段与服务端时间戳、联系人选择及旧配置兼容、待保存设置刷新、提醒目标和日记状态、自动快照与失败处理、脱敏诊断资料和逐项权限选择 | 4.7.2 | `launcher_flutter/test/launcher_api_test.dart`、`persona_page_test.dart`、`reminders_page_test.dart`、`plugin_market_service_test.dart`、`launcher_regressions_test.dart`、`scripts/test-local-configuration.cjs` |
+| 188 | Markdown 的四至六级标题、引用及分隔线未完整适配启动器主题，长文和宽表格阅读不便 | 文档样式只覆盖部分元素，两个展示入口分别维护 Markdown 参数 | 统一为 LauncherMarkdown，补齐主题样式与阅读层级、限制正文宽度并让表格横向滚动 | 4.6.1 | `launcher_flutter/test/launcher_markdown_test.dart`（全部文字类型、5 份实际文档、深浅主题与窄宽窗口、表格滚动） |
+| 187 | 插件市场免责声明在深色模式下文字过暗，难以阅读 | Markdown 读取 Flutter 原生 Material 主题，无法继承 material_ui 启动器配色 | 文档页与插件图文介绍共用显式 Markdown 样式，标题、正文和链接使用启动器主题颜色 | 4.6.1 | `launcher_flutter/test/dialog_regressions_test.dart`（深色、浅色实际文字颜色及确认重试） |
 | 186 | 已生成回复但微信未发出，首条结果不明时还继续发送后面的内容 | 窗口异步激活后单次检查过早，已处理被误作已送达 | 等待并复核前台，明确未发与未确认回执，停止后续气泡与附件 | 4.6.4 | tests/test_text_foreground_wait.py、tests/test_user_flows.py、tests/server.test.js |
 | 185 | 旧格式没有包大小时，精简包失败后无法切换 | 切换前额外要求完整包元数据 | 缺少整组元数据时仍核验同标签的完整包校验值，部分冲突不放行 | 4.6.4 | windows_update_download_test.dart、launcher_update_test.dart |
 | 184 | 正常桥接信息标红并计入错误 | 直接按 stderr 判断所有级别 | 两页优先取结构化级别，保留真实错误 | 4.6.4 | launcher_regressions_test.dart |

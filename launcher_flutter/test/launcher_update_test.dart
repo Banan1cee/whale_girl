@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:whale_launcher/data/api/windows_update.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/api/launcher_update.dart';
+import 'package:whale_launcher/data/api/launcher_update_policy.dart';
 import 'package:whale_launcher/data/api/remote_feed.dart';
 
 void main() {
@@ -16,11 +17,11 @@ void main() {
       'force_versions': ['4.6.1'],
       'force': false
     });
-    expect(exact.policyFor('4.6.1.0'), UpdatePolicy.force);
-    expect(exact.policyFor('4.6.1.1'), UpdatePolicy.warn);
-    expect(exact.policyFor('4.6.4'), UpdatePolicy.ok);
-    expect(exact.policyFor('4.6.5'), UpdatePolicy.ok);
-    expect(exact.policyFor(''), UpdatePolicy.ok);
+    expect(exact.evaluate('4.6.1.0', 1).policy, LauncherUpdatePolicy.force);
+    expect(exact.evaluate('4.6.1.1', 1).policy, LauncherUpdatePolicy.notify);
+    expect(exact.evaluate('4.6.4', 1).policy, LauncherUpdatePolicy.none);
+    expect(exact.evaluate('4.6.5', 1).policy, LauncherUpdatePolicy.none);
+    expect(exact.evaluate('', 1).policy, LauncherUpdatePolicy.none);
     for (final bad in [
       null,
       <String>[],
@@ -29,27 +30,34 @@ void main() {
       ['4.6.1', 'bad'],
       List.filled(257, '4.6.1')
     ]) {
-      expect(parse({'force': true, 'force_versions': bad}).policyFor('4.6.1'),
-          UpdatePolicy.warn);
+      expect(
+          parse({'force': true, 'force_versions': bad})
+              .evaluate('4.6.1', 1)
+              .policy,
+          LauncherUpdatePolicy.notify);
     }
     final kill = parse({'force_versions': <String>[], 'kill_below': '4.6.2'});
-    expect(kill.policyFor('4.6.1'), UpdatePolicy.kill);
-    expect(kill.policyFor('4.6.2'), UpdatePolicy.warn);
-    expect(parse({'kill_below': '4.17'}).policyFor('4.6.1'), UpdatePolicy.warn);
+    expect(kill.evaluate('4.6.1', 1).policy, LauncherUpdatePolicy.kill);
+    expect(kill.evaluate('4.6.2', 1).policy, LauncherUpdatePolicy.notify);
+    expect(parse({'kill_below': '4.17'}).evaluate('4.6.1', 1).policy,
+        LauncherUpdatePolicy.notify);
     final old = parse({'force': true, 'force_from': '4.6.1'});
-    expect(old.policyFor('4.6.0'), UpdatePolicy.warn);
-    expect(old.policyFor('4.6.1'), UpdatePolicy.force);
+    expect(old.evaluate('4.6.0', 1).policy, LauncherUpdatePolicy.notify);
+    expect(old.evaluate('4.6.1', 1).policy, LauncherUpdatePolicy.force);
     final clock =
         parse({'released_at': '2026-01-01T00:00:00Z', 'force_after_hours': 2});
-    expect(clock.policyFor('4.6.1', now: DateTime.utc(2026, 1, 1, 1, 59, 59)),
-        UpdatePolicy.warn);
-    expect(clock.policyFor('4.6.1', now: DateTime.utc(2026, 1, 1, 2)),
-        UpdatePolicy.force);
-    expect(parse({'released_at': 'bad'}).policyFor('4.6.1'), UpdatePolicy.warn);
+    expect(
+        clock
+            .evaluate('4.6.1', 1, now: DateTime.utc(2026, 1, 1, 1, 59, 59))
+            .policy,
+        LauncherUpdatePolicy.notify);
+    expect(clock.evaluate('4.6.1', 1, now: DateTime.utc(2026, 1, 1, 2)).policy,
+        LauncherUpdatePolicy.force);
+    expect(parse({'released_at': 'bad'}).evaluate('4.6.1', 1).policy,
+        LauncherUpdatePolicy.notify);
     final next = parse({'epoch': 2, 'kill_below': '4.6.3', 'force': true});
-    expect(next.forInstallation('4.6.1', 1)!.policyFor('4.6.1'),
-        UpdatePolicy.warn);
-    expect(next.forInstallation('4.6.1', 3), isNull);
+    expect(next.evaluate('4.6.1', 1).policy, LauncherUpdatePolicy.notify);
+    expect(next.evaluate('4.6.1', 3).hasUpdate, isFalse);
   });
 
   const release = LauncherUpdate('4.4.1', 1, '摘要');
@@ -202,6 +210,21 @@ void main() {
     final setup = await WindowsUpdate(release, client).download((_) {});
     addTearDown(() => setup.parent.delete(recursive: true));
     expect(await setup.readAsBytes(), bytes);
+  });
+
+  test('download reports bytes without content length', () async {
+    final messages = <String>[];
+    final client = MockClient.streaming((request, body) async =>
+        http.StreamedResponse(
+            Stream.value(request.url.path.endsWith('.txt')
+                ? utf8.encode('$hash  $name')
+                : bytes),
+            200));
+    addTearDown(client.close);
+    final setup = await WindowsUpdate(release, client).download(messages.add);
+    addTearDown(() => setup.parent.delete(recursive: true));
+    expect(messages, contains('正在连接官方下载源…'));
+    expect(messages.any((m) => m.contains('MB（总大小未知）')), isTrue);
   });
 
   test('mismatched, conflicting and missing checksums fail closed', () async {

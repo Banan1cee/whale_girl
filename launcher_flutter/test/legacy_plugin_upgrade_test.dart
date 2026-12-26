@@ -16,7 +16,7 @@ import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/pages/plugins_page.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
-import 'launcher_regressions_test.dart' show themed;
+import 'support/themed.dart' show themed;
 
 const id = 'context-notes';
 const author = 'Xiaokun2233';
@@ -204,7 +204,9 @@ void main() {
       }
       Future<void> waitFor(Finder target) async {
         for (var attempts = 0;
-            attempts < 25 && target.evaluate().isEmpty;
+            // Windows CI can keep the installed page in its refresh state for
+            // over a second; wait for the action to become enabled before tapping.
+            attempts < 100 && target.evaluate().isEmpty;
             attempts++) {
           await tester.runAsync(
               () => Future<void>.delayed(const Duration(milliseconds: 20)));
@@ -331,7 +333,7 @@ void main() {
               _candidate(candidate, {
                 ...candidate.manifest.raw,
                 'appCompatibility': [
-                  {'appEpoch': 1, 'minAppVersion': '4.0.0'},
+                  {'appEpoch': 1, 'minAppVersion': '4.1.2'},
                   {'appEpoch': 2, 'minAppVersion': '1.0.0'}
                 ]
               })

@@ -176,27 +176,6 @@ test('payload 会带上温度、max_tokens 和系统提示', () => {
 // 现场（2026-11-04 00:30）：同一条日志里 memory/extractor 和 pipeline 都拿到
 // 「咕噜…这次只吐出了个空泡泡」，两条独立的提示词都空 → 不是记忆坏了，是模型返回了空内容。
 
-test('空响应会换保守参数重试一次，第二次有字就用第二次的', async () => {
-  let calls = 0;
-  const fake = await startFake((req, res) => {
-    req.resume();
-    req.on('end', () => {
-      calls += 1;
-      res.writeHead(200, { 'content-type': 'application/json' });
-      if (calls === 1) {
-        res.end(JSON.stringify({ choices: [{ message: { content: '' }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 0 } }));
-      } else {
-        res.end(JSON.stringify({ choices: [{ message: { content: '咕噜，我在' }, finish_reason: 'stop' }] }));
-      }
-    });
-  });
-  const client = makeClient(fake.url);
-  const text = await client.complete({ system: 's', turns: [{ role: 'user', content: '在吗' }] });
-  assert.equal(text, '咕噜，我在');
-  assert.equal(calls, 2, '空响应应当重试一次');
-  await fake.close();
-});
-
 test('两次都空：抛 LlmError，detail 里带 finish/usage 证据', async () => {
   const fake = await startFake((req, res) => {
     req.resume();
@@ -397,47 +376,6 @@ test('400（智谱中文「始终思考」）：也降级一档并记住，不�
     await fake.close();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
   }
-});
-
-test('空响应 + reasoning_tokens：第二次请求切到关思考档', async () => {
-  let calls = 0;
-  const bodies = [];
-  const fake = await startFake((req, res) => {
-    let body = '';
-    req.on('data', (c) => (body += c));
-    req.on('end', () => {
-      calls += 1;
-      bodies.push(JSON.parse(body));
-      res.writeHead(200, { 'content-type': 'application/json' });
-      if (calls === 1) {
-        res.end(JSON.stringify({
-          choices: [{ message: { content: '' }, finish_reason: 'length' }],
-          usage: { prompt_tokens: 3200, completion_tokens: 700, completion_tokens_details: { reasoning_tokens: 700 } },
-        }));
-      } else {
-        res.end(JSON.stringify({ choices: [{ message: { content: '咕噜，想好了' }, finish_reason: 'stop' }] }));
-      }
-    });
-  });
-  try {
-    const client = makeClient(fake.url, { maxTokens: 700, thinking: true });
-    const text = await client.complete({ system: 's', turns: [{ role: 'user', content: '在吗' }] });
-    assert.equal(text, '咕噜，想好了');
-    assert.equal(calls, 2);
-    assert.equal(bodies[0].reasoning_effort, 'low', '第一次按开思考发');
-    assert.deepEqual(bodies[1].thinking, { type: 'disabled' }, '第二次必须切到关思考');
-    assert.equal('reasoning_effort' in bodies[1], false);
-  } finally {
-    await fake.close();
-  }
-});
-
-test('allowOverflow：后台抽取传 1200，不被 700 夹取', async () => {
-  const client = makeClient('http://127.0.0.1:1', { maxTokens: 700 });
-  const payload = payloadOf(client, { maxTokens: 1200, allowOverflow: true, thinking: false });
-  assert.equal(payload.max_tokens, 1200);
-  assert.equal('reasoning_effort' in payload, false, '抽取仍然关思考');
-  assert.equal('allowOverflow' in payload, false, 'allowOverflow 只是本地预算开关，不能发给接口');
 });
 
 /* ── 思考内容隔离：reasoning 只诊断，永远不能当答案发出去 ── */

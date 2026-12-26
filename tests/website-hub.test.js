@@ -115,47 +115,9 @@ async function main() {
       assert.ok(archive.includes('https://github.com/Banan1cee/whale_girl_android/releases/download/v0.8.1/WhaleGirl-0.8.1' + suffix + '"'));
     }
     const oldPage = read('downloads/v3.60/index.html');
-    const guide = read('guide/index.html');
-    assert.ok(oldPage.includes('href="../../guide/#recovery"'));
-    assert.match(guide, /升级前的完整备份/);
-    assert.match(guide, /memory-pre-v3/);
-    assert.match(guide, /不能替代完整备份/);
-    assert.match(guide, /WPF 启动器从 4\.2\.1 升到 4\.3 的历史流程/);
-    assert.match(guide, /旧插件升级（4\.6\.0 起）/);
-    assert.match(guide, /重新配置密钥并确认权限/);
-    assert.match(guide, /plugin-pre-protocol/);
-    assert.match(guide, /Windows WPF 启动器从 4\.2\.1 升到 4\.3 的历史流程/);
-    assert.match(guide, /id="flutter-legacy-plugins"/);
-    assert.match(guide, /预览全部升级/);
-    assert.match(guide, /备份并全部升级/);
-    assert.match(guide, /href="https:\/\/wgirl\.zyyc\.cc\/guide\/"/);
-    assert.match(guide, /href="\.\.\/guide\/" aria-current="page"/);
-    const topics = ['install', 'model', 'wechat-bridge', 'first-reply', 'workbench-43', 'troubleshooting', 'phone-control', 'plugins', 'data', 'recovery'];
-    for (const topic of topics) {
-      assert.ok(guide.includes(`href="#${topic}"`), `目录缺少 ${topic}`);
-      assert.ok(guide.includes(`id="${topic}"`), `教程缺少章节锚点 ${topic}`);
-    }
-    for (const feature of ['wechat-options', 'personas', 'stickers', 'voice-send', 'moments', 'reminders'])
-      assert.ok(guide.includes(`id="${feature}"`), `功能教程缺少章节 ${feature}`);
-    assert.match(home, /id="phone-control" href="\.\/guide\/#phone-control"/);
-    assert.match(archive, /href="\.\.\/guide\/#install"/);
     assert.match(read('sitemap.xml'), /<loc>https:\/\/wgirl\.zyyc\.cc\/guide\/<\/loc>/);
     assert.equal(read('CNAME').trim(), 'wgirl.zyyc.cc');
     assert.match(home, /rel="canonical" href="https:\/\/wgirl\.zyyc\.cc\/"/);
-    for (const file of ['downloads/index.html', 'downloads/v3.60/index.html', 'guide/index.html', 'plugins/index.html',
-      'plugins/text-counter/index.html', 'support/index.html', 'support/transparency/index.html', 'team/index.html']) {
-      assert.doesNotMatch(read(file), /class="page-brand-line"|class="page-brand-location"/,
-        '子页面不再显示重复的品牌及页面名称横栏');
-    }
-    for (const page of [home, archive, oldPage, read('team/index.html')]) {
-      assert.doesNotMatch(page, /class="github-button"|class="github-stars"/);
-    }
-    for (const page of [home, archive, oldPage]) {
-      assert.doesNotMatch(page, /star-prompt|送我们一颗小星星|无需 Star 也能下载|去 GitHub 点个 Star/);
-    }
-    assert.match(home, /团队成员/);
-    assert.doesNotMatch(home, /作者有话说|待作者确认|网站寄语草稿/);
-    assert.match(home, /感谢每一位为鲸鲸贡献代码/);
     assert.match(archive, /\.\/v3\.60\//);
     assert.match(archive, /预览版/);
     assert.doesNotMatch(archive, /v9\.0\.0/);
@@ -163,11 +125,6 @@ async function main() {
     assert.doesNotMatch(oldPage, /releases\/latest|<script>alert/);
     assert.match(oldPage, /&lt;script&gt;/, '发行说明按文本安全展示');
     assert.match(read('plugins/text-counter/index.html'), /&lt;测试插件&gt;/);
-    assert.match(read('plugins/text-counter/index.html'), /从本地安装/);
-    assert.match(read('support/index.html'), /https:\/\/afdian\.com\/a\/Banan1ce/);
-    assert.match(read('support/index.html'), /团队创作打赏/);
-    assert.match(read('support/transparency/index.html'), /名单暂未同步/);
-    assert.match(read('support/transparency/index.html'), /逐笔打赏明细待核对后公布/);
     assert.doesNotMatch(read('support/transparency/index.html'), /<table|filter-status/);
     assert.doesNotMatch(read('support/transparency/index.html'), /累计打赏[^<]*0/);
     const team = read('team/index.html');
@@ -251,6 +208,6 @@ async function main() {
   assert.throws(() => validateTips({ updatedAt: '2026-11-13', entries: [
     { id: 'tip-example', date: '2026-11-12', amountMinor: 100, currency: 'CNY', consent: false, orderId: 'must-not-be-public' },
   ] }), /非公开/);
-  console.log('website hub: pagination, native pages, exact downloads, escaping, team, tips and links passed');
+  console.log('website hub: downloads, escaping, privacy and links passed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

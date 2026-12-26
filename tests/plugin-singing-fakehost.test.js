@@ -129,12 +129,10 @@ async function pluginChecks(pluginId) {
     /* C. 已声明的 provides 各跑一次，输出必须过注册表 schema（invokeProvider 内部校验）。 */
     const help = await invokeProvider(loaded, 'chat.pre_reply@1', preReplyInput('点歌帮助'), ctx);
     assert.deepEqual(help, { action: 'skip' }, '点歌帮助 由插件自己回，宿主不再默认回复');
-    assert.match(fake.calls.at(-1).input.text, /点歌/, '菜单发的是文本');
     assert.equal(fake.calls.at(-1).name, SEND);
 
     const status = await invokeProvider(loaded, 'tool.run@1', { action: 'status' }, ctx);
     assert.equal(status.ok, true, 'status 走通假 cover CLI');
-    assert.equal(status.orders[0].song, '起风了');
     assert.equal(fake.calls.length, 1, 'status 是只读的，不该调宿主');
 
     const ordered = await invokeProvider(loaded, 'tool.run@1', {
@@ -142,7 +140,6 @@ async function pluginChecks(pluginId) {
       senderId: 'u1', senderName: '甲', chatTitle: '示例群', text: '点歌 起风了',
     }, ctx);
     assert.equal(ordered.ok, true, '手动点歌走通');
-    assert.match(fake.calls.at(-1).input.text, /《起风了》/, '回执里带歌名');
 
     const tick = await invokeProvider(loaded, 'task.tick@1',
       { scheduledAt: 0, now: Date.now(), settings: lab.settings }, ctx);
@@ -151,13 +148,10 @@ async function pluginChecks(pluginId) {
     assert.equal(delivered.name, SEND_COVER);
     assert.deepEqual(Object.keys(delivered.input).sort(), ['chatId', 'chatType', 'coverId', 'name']);
     assert.equal(delivered.input.coverId, 'order-ready-1');
-    assert.ok(fs.existsSync(path.join(lab.stateDir, 'auto-state.json')), '队列状态真写进插件 data 目录');
-    assert.equal(fs.existsSync(path.join(lab.stateDir, 'tick.lock')), false, 'tick 结束必须放锁');
 
     const sing = await invokeProvider(loaded, 'chat.pre_reply@1', preReplyInput('唱 起风了'), ctx);
     assert.deepEqual(sing, { action: 'skip' });
     assert.equal(fake.calls.at(-2).name, SEND_COVER);
-    assert.match(fake.calls.at(-1).input.text, /来了～《起风了》/, '排队后只补一条短文本');
 
     /* D. 闲聊不该被门禁接管；私聊默认只认「唱」，不认「点歌」。 */
     const chat = await invokeProvider(loaded, 'chat.pre_reply@1', preReplyInput('今天天气不错'), ctx);

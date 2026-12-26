@@ -50,7 +50,7 @@ from reminder_watch import start_reminder_watch
 import voice_reply
 import agent_diagnostics
 import voice_send_test
-from sticker_transport import guarded_send as guarded_sticker_send, read_enabled_config, resolve_target as resolve_sticker_target, result as sticker_result, WindowsDesktop, quarantined_input_value, account_evidence_allowed as sticker_account_evidence_ok, alias_match as sticker_alias_match, _is_blank as sticker_input_is_blank
+from sticker_transport import guarded_send as guarded_sticker_send, read_enabled_config, resolve_target as resolve_sticker_target, resolve_directory as resolve_sticker_directory, result as sticker_result, WindowsDesktop, quarantined_input_value, account_evidence_allowed as sticker_account_evidence_ok, alias_match as sticker_alias_match, _is_blank as sticker_input_is_blank
 from config_values import as_bool as _as_bool, as_int as _as_int, as_float as _as_float, parse_bg_send as _parse_bg_send
 import mention
 import mention_meta
@@ -201,6 +201,15 @@ def _publish_runtime_config(cfg, snapshot):
     globals().update(values)
     set_system_senders(SYSTEM_SENDER_NAMES)
     bridge_log.set_level(LOG_LEVEL)
+    # Media senders use the same timing table as text sending. Configure it
+    # when publishing startup/hot-reloaded settings, not only after a text
+    # message happens to be sent first.
+    if os.name == 'nt':
+        try:
+            import bg_sender
+            bg_sender.configure(BG_SEND, state_file=os.path.join(ROOT, 'data', 'wechat-encoding.json'))
+        except Exception as exc:
+            log('后台发送配置应用失败：', type(exc).__name__)
     CURRENT_CONFIG, CONFIG_SNAPSHOT = cfg, snapshot
 
 
