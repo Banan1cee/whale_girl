@@ -313,8 +313,10 @@ function mergeFacts(existing, facts, { uid, scope, source, now, explicit = false
     const candidates = [...result.values()].filter(item => item.scope === scope && item.subject === uid
       && item.state === 'active' && ['preference', 'fact'].includes(item.kind)
       && (item.meta?.subject || 'self') === subject);
+    // 模型提供已核对的证据列表，规则提取提供单条原始消息，不能把整段群聊都标成本人来源。
+    const evidence = fact.evidence?.length ? fact.evidence : (fact.source ? [fact.source] : null);
     const item = makeRecord({ kind: 'preference', text: fact.text, ts: now, tier: 'L', scope, subject: uid,
-      source, confidence: fact.confidence,
+      source: evidence ? { ...source, messageIds: evidence } : source, confidence: fact.confidence,
       meta: { subject, key: fact.key || '', tag: fact.kind || 'fact', explicit } });
     if (fact.kind === 'recent') continue;
     for (const old of candidates) {

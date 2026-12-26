@@ -174,8 +174,8 @@ async function closeEpisode({ chat, chatStore, llm = null, logger = null, now = 
     const source = { chatId: chat.chatId, messageIds };
     for (const speaker of speakers) {
       chatStore.ensurePerson(chat, speaker.uid, speaker.name);
-      const personFacts = extracted.facts.filter((f) => !f.uid || f.uid === speaker.uid);
-      const personTraits = extracted.traits.filter((t) => !t.uid || t.uid === speaker.uid);
+      const personFacts = extracted.facts.filter((f) => f.uid === speaker.uid);
+      const personTraits = extracted.traits.filter((t) => t.uid === speaker.uid);
       const personThreads = extracted.threads.filter((t) => !t.uid || t.uid === speaker.uid);
       const personEvents = extracted.events.filter((e) => !e.uid || e.uid === speaker.uid);
 
@@ -189,7 +189,7 @@ async function closeEpisode({ chat, chatStore, llm = null, logger = null, now = 
           tier: 'L',
           scope,
           subject: speaker.uid,
-          source,
+          source: { ...source, messageIds: trait.evidence },
           confidence: trait.confidence,
           // 不能拿整段用户消息顶替缺失的证据，那样任何性格都能凑够条数
           meta: { evidence: trait.evidence.slice(-8) },

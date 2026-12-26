@@ -139,12 +139,12 @@ function lightweightCandidates(messages, { now = Date.now() } = {}) {
 
 const EPISODE_SYSTEM = [
   '你在整理一段聊天 episode，供以后回忆用。只输出 JSON，不要解释、不要代码块。',
-  '格式：{"summary":"...","facts":[{"uid":"u1","subject":"self","key":"preference:drink","operation":"set|replace|retract","kind":"preference|taboo|fact|recent","text":"...","confidence":0.8,"evidence":["msg_1"],"supersedesIds":["pf_old"]}],"traits":[{"uid":"u1","text":"...","confidence":0.7,"evidence":["msg_1"]}],"events":[{"uid":"u1","title":"≤20字","summary":"60~150字","keywords":["..."],"importance":0.6,"confidence":0.8}],"threads":[{"uid":"u1","text":"..."}],"relations":[{"a":"u1","b":"u2","text":"同事","confidence":0.8}]}',
+  '格式：{"summary":"...","facts":[{"uid":"u1","subject":"self","key":"preference:drink","operation":"set|replace|retract","kind":"preference|taboo|fact|recent","text":"...","confidence":0.8,"evidence":["msg_1"],"supersedesIds":["pf_old"]}],"traits":[{"uid":"u1","text":"...","confidence":0.7,"evidence":["msg_1","msg_3"]}],"events":[{"uid":"u1","title":"≤20字","summary":"60~150字","keywords":["..."],"importance":0.6,"confidence":0.8}],"threads":[{"uid":"u1","text":"..."}],"relations":[{"a":"u1","b":"u2","text":"同事","confidence":0.8}]}',
   'summary：80~150 字，写这段在聊什么、情绪基调、有没有没解决的事；群聊必须保留「谁说的」，不要揉成「用户说」。',
   'facts：只写这些人自己明确说过的、以后还用得上的事实；第三人称转述、玩笑、假设、反问不写。subject 用 self 表示发言人本人；对象、伴侣、朋友等第三方用稳定短标签（如 partner、friend:小明），不要把第三方事实伪装成 self。text 要明确写出 subject 对应的人。明确偏好用 kind=preference/taboo；稳定背景用 fact；短期信息用 recent（默认不要进长期 facts）。',
   'facts 的 operation：新事实用 set；同一 subject+key 的当前值变化用 replace；明确表示旧事实不再成立用 retract。replace/retract 优先填写已有事实列表里的 supersedesIds，不能编造 ID。若旧状态只出现在本段聊天、人物卡里没有旧 ID，仍必须输出当前最终状态（可用 set，或 replace 且 supersedesIds 为空），不能因为没有 ID 就把长期事实省略。',
   'facts 的 key 必须稳定、短小、可复用（如 preference:drink、preference:food、location）；value 放在 text 里写完整事实，短期一次性行为不要作为长期 fact。',
-  'traits：至少两次独立观察才写，confidence ≥ 0.65，evidence 填消息 id；一次情绪不写。',
+  'facts 和 traits 必须在 evidence 中引用该 uid 本人的消息 ID，不要引用助手或其他人的发言。traits 至少两条不同消息，confidence ≥ 0.65，一次情绪不写。',
   'events：一段事一条，不要每句话一条；summary 60~150 字。',
   'relations：只写两人之间明确说出口的关系（朋友 / 同事 / 同学 / 室友 / 情侣 / 夫妻 / 兄弟 / 姐妹 / 亲戚等），text ≤40 字；a、b 都必须是下面发言人列表里的 uid，不确定就不写。',
   'uid 只能从下面给出的发言人列表里选；不要编造没出现的人。',
@@ -244,7 +244,7 @@ function parseEpisode(raw) {
     if (!a || !b || a === b || !body) return null;
     return { a, b, text: body, confidence: clamp01(r.confidence, 0.75) };
   }).filter(Boolean);
-  if (!summary && !facts.length && !events.length && !threads.length && !relations.length) return null;
+  if (!summary && !facts.length && !traits.length && !events.length && !threads.length && !relations.length) return null;
   return { summary, facts, traits, events, threads, relations };
 }
 
@@ -298,6 +298,7 @@ async function extractEpisode({ messages, llm, speakers = [], existingFacts = {}
   const fallback = () => {
     const facts = [];
     for (const m of users) {
+      if (!m.uid) continue;
       const { facts: got } = extractSelfFacts(m.text, { msgId: m.id || '', now });
       for (const f of got) facts.push({ ...f, uid: m.uid || '', confidence: Math.min(0.7, f.confidence) });
     }
@@ -339,42 +340,41 @@ async function extractEpisode({ messages, llm, speakers = [], existingFacts = {}
       if (!item.uid || !allowed.has(item.uid)) item.uid = lastUid;
       return allowed.has(item.uid) ? item : null;
     };
-    parsed.facts = parsed.facts.map(fix).filter(Boolean);
-    const userMessageIds = new Map();
+    // 群聊里不能把身份不明的长期记忆交给最后说话的人；历史重复 ID 也不能证明归属。
     const userMessagesById = new Map();
-    for (const message of users) {
-      if (!message.id || !message.uid) continue;
-      if (!userMessageIds.has(String(message.uid))) userMessageIds.set(String(message.uid), new Set());
-      userMessageIds.get(String(message.uid)).add(String(message.id));
-      userMessagesById.set(String(message.id), message);
+    for (const message of messages || []) {
+      if (!message?.id) continue;
+      const id = String(message.id);
+      const uniqueUser = !userMessagesById.has(id) && message.role === 'user' && message.text && message.uid;
+      userMessagesById.set(id, uniqueUser ? message : null);
     }
+    const ownsEvidence = (item) => {
+      if (!item.uid && allowed.size === 1) item.uid = lastUid;
+      if (!item.uid || !allowed.has(item.uid)) return false;
+      item.evidence = [...new Set(item.evidence.filter((id) =>
+        String(userMessagesById.get(id)?.uid || '') === item.uid))];
+      return item.evidence.length > 0;
+    };
     const knownFactIds = new Map(Object.entries(existingFacts || {}).map(([uid, facts]) => [
       String(uid), new Map((Array.isArray(facts) ? facts : [])
         .filter((fact) => fact && fact.id)
         .map((fact) => [String(fact.id), String(fact.subject || 'self')])),
     ]));
-    parsed.facts = parsed.facts.map((fact) => {
-      const evidence = userMessageIds.get(fact.uid) || new Set();
-      fact.evidence = [...new Set(fact.evidence.filter((id) => evidence.has(id)))];
-      // 模型写的事实必须有本人说过的话撑着：证据全是别人的（含机器人的猜测）会安错人；
-      // 没给证据的放行时，一条凭空的 set 能按 subject+key 顶掉已核验的旧事实
-      if (!fact.evidence.length) return null;
+    parsed.facts = parsed.facts.filter(ownsEvidence).map((fact) => {
       const known = knownFactIds.get(fact.uid) || new Map();
+      const cited = fact.supersedesIds.length > 0;
       fact.supersedesIds = fact.supersedesIds.filter((id) => known.get(id) === fact.subject);
-      if (fact.operation === 'set' && fact.kind !== 'recent'
-        && fact.evidence.length > 0
+      // 明确引用了错误的旧事实时，不能再退回到按 key 覆盖。
+      if (cited && !fact.supersedesIds.length) return null;
+      if (fact.kind !== 'recent'
         && fact.evidence.every((id) => isTransientActionEvidence(userMessagesById.get(id)?.text))) return null;
-      if (fact.operation === 'retract' && (!fact.supersedesIds.length || !fact.evidence.length)) return null;
+      if (fact.operation === 'retract' && !fact.supersedesIds.length) return null;
       if (fact.operation === 'replace' && !fact.key) fact.operation = 'set';
-      if (fact.operation === 'replace' && fact.supersedesIds.length === 0 && !fact.key) return null;
       return fact;
     }).filter(Boolean);
     // 性格要由本人的话撑起来：助手自己的说话方式曾被模型当证据写成用户性格；同一条证据写两遍只算一次
-    parsed.traits = parsed.traits.map(fix).filter(Boolean).filter((trait) => {
-      const own = userMessageIds.get(trait.uid) || new Set();
-      trait.evidence = [...new Set(trait.evidence.filter((id) => own.has(id)))];
-      return trait.evidence.length >= LIMITS.traitMinEvidence;
-    });
+    parsed.traits = parsed.traits.filter(ownsEvidence)
+      .filter((trait) => trait.evidence.length >= LIMITS.traitMinEvidence);
     parsed.events = parsed.events.map(fix).filter(Boolean);
     parsed.threads = parsed.threads.map(fix).filter(Boolean);
     // 关系边：a/b 必须都是本段发言人。任一端不认识就整条丢——不猜、也不落到最后一个说话人。
