@@ -823,24 +823,35 @@ def process_sticker_queue_atspi(
     control: ControlLease,
     current_chat: str = "",
     reservation: dict | None = None,
+    is_group: bool | None = None,
 ) -> bool:
-    """纯 AT-SPI 无内存模式发送表情包（支持回复附带预留任务与手动排队测试任务）。"""
-    if not control.auto_allowed():
+    """返回任务是否已结束处理；未领取且可恢复时必须保留发件箱。"""
+    if STOP or not control.auto_allowed():
         return False
-    if reservation is not None:
+
+    def gate_status(item: dict) -> str:
         try:
             gate = _get("/api/stickers/gate", token=token)
         except KernelHttpError as exc:
             if exc.status == 404:
-                return True
+                return "cancelled"
             raise
-        if not any(
-            job.get("id") == reservation.get("id")
-            and job.get("status") == "reserved"
-            and job.get("generation") == reservation.get("generation")
-            for job in gate.get("jobs", [])
-        ):
-            return True
+        if gate.get("ok") is False or not isinstance(gate.get("jobs"), list):
+            return "unknown"
+        if gate.get("enabled") is False or gate.get("generation", item["generation"]) != item["generation"]:
+            return "cancelled"
+        return next((job.get("status") for job in gate["jobs"] if isinstance(job, dict)
+                     and job.get("id") == item["id"] and job.get("generation") == item["generation"]),
+                    "cancelled")
+
+    if reservation is not None:
+        if (not current_chat or not reservation.get("generation")
+                or reservation.get("chatUsername") != _atspi_chat_id(current_chat)):
+            return False
+        status = gate_status(reservation)
+        if status != "reserved":
+            # 已领取的任务可能已提交，不能重新领取。内核重启或预留过期也不再发送。
+            return status in {"cancelled", "sending", "confirmed", "unconfirmed", "failed"}
         items = [reservation]
     else:
         try:
@@ -850,46 +861,70 @@ def process_sticker_queue_atspi(
                 return False
             raise
         items = response.get("items")
-    if not isinstance(items, list) or not items:
-        return False
-
-    sender = ImageClipboardSender(atspi)
-    handled = False
+        if not isinstance(items, list) or response.get("ok") is False:
+            return False
 
     def ack(job_id: str, status: str, error: str = "") -> None:
         try:
             _post("/api/stickers/ack", {"id": job_id, "status": status, "error": error}, token=token)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[bridge] sticker ack failed code={failure_diagnostic(exc)[0]}", flush=True)
 
+    handled = False
     for item in items:
-        if not isinstance(item, dict):
+        if STOP or not control.auto_allowed():
+            break
+        if not isinstance(item, dict) or not item.get("id") or not item.get("generation"):
             continue
-        job_id = str(item.get("id") or "")
-        if not job_id:
+        job_id = item["id"]
+        name = current_chat if reservation else str(item.get("chatName") or item.get("chat") or "").strip()
+        target = item.get("chatUsername") or item.get("chat")
+        if target == "filehelper" or (not item.get("chatUsername") and is_filehelper_title(target)):
+            target, name = "filehelper", ATSPI_TEST_CHAT
+        if not name or target != _atspi_chat_id(name):
             continue
-        candidates = [str(item.get("chatName") or ""), str(item.get("chat") or "")]
-        if reservation is not None and current_chat:
-            candidates.insert(0, current_chat)
-        active_title = _atspi_switch_to_title(atspi, current_chat, candidates)
-        if not active_title:
+        active_title = _atspi_switch_to_title(atspi, current_chat, [name])
+        if not active_title or _atspi_chat_id(active_title) != target or STOP or not control.auto_allowed():
             continue
         try:
-            claimed_response = _post("/api/stickers/claim", {"id": job_id}, token=token)
-            claimed = claimed_response.get("item")
-            if not isinstance(claimed, dict) or str(claimed.get("status") or "") != "sending":
-                handled = True
+            response = _post("/api/stickers/claim", {"id": job_id}, token=token)
+        except Exception:
+            # 领取请求断线时不能伪造失败回执，下次先查 gate 再决定是否仍可领取。
+            continue
+        claimed = response.get("item")
+        if response.get("ok") is False or not isinstance(claimed, dict) or claimed.get("id") != job_id:
+            continue
+        if claimed.get("status") != "sending":
+            handled |= claimed.get("status") in {"confirmed", "unconfirmed", "failed", "cancelled"}
+            continue
+        handled = True
+        if (claimed.get("generation") != item["generation"]
+                or claimed.get("chatUsername") != item.get("chatUsername")
+                or (reservation is None and claimed.get("chat") != item.get("chat"))):
+            ack(job_id, "cancelled", "claim_target_changed")
+            continue
+        try:
+            title, _, group = _atspi_snapshot(atspi)
+            if (not title or _atspi_chat_id(title) != target or (is_group is not None and group != is_group)
+                    or gate_status(item) != "sending" or STOP or not control.auto_allowed()):
+                ack(job_id, "cancelled", "delivery_stopped")
                 continue
-            media_path = Path(str(claimed.get("path") or ""))
-            submitted_result = sender.send(media_path, active_title)
-            if submitted_result.get("status") == "submitted":
-                ack(job_id, "confirmed")
-            else:
+            current_chat = title
+        except Exception:
+            ack(job_id, "cancelled", "target_not_verified")
+            continue
+        try:
+            result = ImageClipboardSender(atspi).send(Path(str(claimed.get("path") or "")), title)
+        except MediaError as exc:
+            ack(job_id, "failed", exc.code)
+        except Exception:
+            ack(job_id, "unconfirmed", "media_submit_uncertain")
+        else:
+            # 点击仅表示已提交。纯 AT-SPI 不具备数据库中的本人图片回读证据。
+            if result.get("status") == "not_sent":
                 ack(job_id, "failed", "media_not_submitted")
-            handled = True
-        except Exception as exc:
-            ack(job_id, "failed", str(getattr(exc, "code", type(exc).__name__)))
-            handled = True
+            else:
+                ack(job_id, "unconfirmed", "atspi_no_media_readback")
     return handled
 
 
@@ -1087,16 +1122,15 @@ def process_atspi_current_chat(
         text = str(item.get("text") or "")
         msg_id = str(item.get("msg_id") or "")
         idx = int(item.get("index") or 0)
-        # 过滤桥接自发消息回声、时间分隔线与系统提示，防止自回环
-        if consume_atspi_echo(working_entry, text) or is_ignorable_atspi_message(text):
-            working_entry = advance(idx)
-            changed = True
-            continue
-
         key = outbox_key("atspi", msg_id)
         record = outbox.setdefault("items", {}).get(key)
         decision = outbox_record_decision(record, sender_enabled)
         if decision == "new":
+            # 图文回复可能照抄原文。已有发件箱记录的入站不能被自己的回声跳过。
+            if consume_atspi_echo(working_entry, text) or is_ignorable_atspi_message(text):
+                working_entry = advance(idx)
+                changed = True
+                continue
             response = _post(
                 "/webhook/wechat",
                 atspi_inbound_payload(title, text, msg_id, is_group=is_group),
@@ -1123,9 +1157,7 @@ def process_atspi_current_chat(
             write_outbox(outbox, outbox_path)
             decision = outbox_record_decision(record, sender_enabled)
 
-        if decision == "defer":
-            break
-        if decision == "blocked":
+        if decision in {"defer", "blocked"}:
             break
         if decision == "send":
             if STOP or not control.auto_allowed():
@@ -1164,14 +1196,16 @@ def process_atspi_current_chat(
 
         if decision == "sticker":
             reservation = record["reply"].get("sticker")
-            if reservation and control.auto_allowed():
-                process_sticker_queue_atspi(
-                    atspi=atspi,
-                    token=token,
-                    control=control,
-                    current_chat=title,
-                    reservation=reservation,
-                )
+            if (not reservation or record.get("targetId") != chat_key or record.get("targetTitle") != title
+                    or reservation.get("chatUsername") != _atspi_chat_id(title)):
+                set_outbox_status(outbox, key, "uncertain")
+                write_outbox(outbox, outbox_path)
+                break
+            if STOP or not control.auto_allowed() or not process_sticker_queue_atspi(
+                atspi=atspi, token=token, control=control, current_chat=title,
+                reservation=reservation, is_group=is_group,
+            ):
+                break
             set_outbox_status(outbox, key, "sticker_finished")
             write_outbox(outbox, outbox_path)
 

@@ -263,16 +263,20 @@ class TestBridgeLinuxNoProcessMemory(unittest.TestCase):
         state = daemon._state_default()
         acked = []
 
+        image = {"id": "stk-1", "chat": "文件传输助手", "chatUsername": "filehelper", "generation": "test"}
+
         def fake_get(path: str, token: str = ""):
             if path == "/api/stickers/pending":
-                return {"items": [{"id": "stk-1", "chat": "文件传输助手", "chatName": "文件传输助手"}]}
+                return {"items": [image]}
+            if path == "/api/stickers/gate":
+                return {"ok": True, "enabled": True, "generation": "test", "jobs": [dict(image, status="sending")]}
             if path == "/api/reminders/due":
                 return {"items": [{"id": "rem-1", "wxid": "filehelper", "name": "文件传输助手", "delivery": "text", "text": "记得喝水"}]}
             return {}
 
         def fake_post(path: str, body: dict, token: str = "", timeout: int = 20):
             if path == "/api/stickers/claim":
-                return {"item": {"id": "stk-1", "status": "sending", "path": "/private/tmp/demo.png"}}
+                return {"item": dict(image, status="sending", path="/private/tmp/demo.png")}
             acked.append((path, body))
             return {"ok": True}
 
@@ -295,7 +299,8 @@ class TestBridgeLinuxNoProcessMemory(unittest.TestCase):
 
         self.assertTrue(ok_stk)
         self.assertTrue(ok_rem)
-        self.assertIn(("/api/stickers/ack", {"id": "stk-1", "status": "confirmed", "error": ""}), acked)
+        self.assertIn(("/api/stickers/ack", {"id": "stk-1", "status": "unconfirmed",
+                                             "error": "atspi_no_media_readback"}), acked)
         self.assertIn(("/api/reminders/ack", {"id": "rem-1", "ok": True, "error": ""}), acked)
         self.assertEqual(atspi.sent_texts, [("文件传输助手", "记得喝水")])
         # 确认提醒文本已登记进回声表，下一拍不会回环
