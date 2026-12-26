@@ -23,11 +23,12 @@ function cleanIncomingForPersona(text, config, extraNames = []) {
     const bareRe = new RegExp(`^\\s*${escaped}${bareBoundary}\\s*[，,：:！!~～\\-—]*\\s*`, 'g');
     if (bareRe.test(s)) { hadAlias = true; s = s.replace(bareRe, ''); }
     if (alias.length >= 2) {
-      const midRe = new RegExp(`${escaped}(?![娘鱼鲸乐妹姐哥儿仔])\\s*[，,：:！!~～\\-—]*`, 'g');
-      if (midRe.test(s)) { hadAlias = true; s = s.replace(midRe, ' ').replace(/[ \t]{2,}/g, ' ').trim(); }
+      // 引号里的名字是讨论对象。清理称呼时保留正文中原有的空格和代码缩进。
+      const midRe = new RegExp(`(?<![“‘「『"'《])${escaped}(?![娘鱼鲸乐妹姐哥儿仔])[^\\S\\r\\n]*[，,：:！!~～\\-—]*`, 'g');
+      if (midRe.test(s)) { hadAlias = true; s = s.replace(midRe, ' ').trim(); }
     }
   }
-  s = s.replace(/[ \t]{2,}/g, ' ').trim();
+  s = s.trim();
   return { text: s, atMe: hadAlias, hadAlias };
 }
 

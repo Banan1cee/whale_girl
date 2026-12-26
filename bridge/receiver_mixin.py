@@ -942,6 +942,9 @@ class ReceiverMixin:
             _names = self.self_mention_names(username) if is_group else []
             # 引文里的 @ 属于上一条消息，只有本次正文能决定收件人。
             mention_text = quote[2] if is_group and quote is not None else content
+            # 画面描述里的 @ 是识图结果，不能据此认定群成员点名。
+            if is_group and quote is None and (mtype == '图片' or is_emoji):
+                mention_text = ''
             _mention = G.mention.analyze(
                 mention_text, _names, self.display_name(username) if is_group else '')
             addressed = bool(_mention['addressed']) or at_me_pat

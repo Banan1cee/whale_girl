@@ -78,7 +78,8 @@ module.exports = function register(router) {
     }
     const q = info.url.searchParams.get('q') || '';
     const type = String(info.url.searchParams.get('type') || 'all');
-    const payload = await hostCall(runtime, 'contacts.list@1', {
+    // 选择器在本地筛选全量通讯录，不能套用插件列表单页 2000 条的输出上限。
+    const payload = await hostCall(runtime, 'contacts.search@1', {
       q, type: ['user', 'group'].includes(type) ? type : 'all',
     });
     if (isLoopbackRequest(req) && info.url.searchParams.get('includeWechatId') === '1') {
