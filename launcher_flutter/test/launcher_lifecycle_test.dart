@@ -412,6 +412,44 @@ void main() {
     expect(platform.bridges, hasLength(1));
   });
 
+  test('本机端口重试不带管道凭据，下一次正常启动恢复专用管道', () async {
+    final root = await _createLifecycleRoot();
+    final platform = _CapturePlatform(root.path, environment: const {});
+    await platform.startLoopbackKernel();
+    expect(platform.desktopEndpoint, isNull);
+    final first = platform.launches.single;
+    expect(first.arguments, contains('--desktop-loopback-once'));
+    expect(first.arguments, isNot(contains('--desktop-pipe')));
+    expect(first.environment?.containsKey(DesktopEndpoint.keyEnvironment),
+        isFalse);
+    expect(first.environment?.containsKey(DesktopEndpoint.pipeEnvironment),
+        isFalse);
+    await platform.startKernel();
+    expect(platform.launches.last.arguments, contains('--desktop-pipe'));
+    await expectLater(platform.startLoopbackKernel(), throwsStateError);
+  });
+
+  testWidgets('Windows 管道权限初始化失败时明确提示，未经选择绝不改用端口', (tester) async {
+    final kernel = _FakeProcess(label: 'kernel');
+    final platform = _LifecyclePlatform(
+      createKernel: (_) => kernel,
+      desktopIpc: true,
+    );
+    final api = _LifecycleApi(() async => const LauncherRuntimeSnapshot());
+    final controller = LauncherAppController(platform: platform, api: api);
+    addTearDown(controller.dispose);
+    final starting = controller.startAll();
+    await tester.pump();
+    kernel.exitWith(78);
+    await tester.pump(const Duration(milliseconds: 1100));
+    await starting;
+    expect(platform.kernels, hasLength(1));
+    expect(platform.endpoints, isEmpty);
+    expect(controller.statusText, contains('管道'));
+    expect(controller.statusText, contains('诊断'));
+    expect(controller.canRetryLoopback, isTrue);
+  });
+
   testWidgets(
       'early owned-kernel exit is reported without creating a duplicate',
       (tester) async {
@@ -436,6 +474,7 @@ void main() {
     expect(platform.bridges, isEmpty);
     expect(controller.kernelOwned, isFalse);
     expect(controller.statusText, contains('退出'));
+    expect(controller.canRetryLoopback, isFalse);
   });
 
   testWidgets(

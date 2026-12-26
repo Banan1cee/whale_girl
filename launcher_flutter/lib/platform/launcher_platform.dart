@@ -236,7 +236,16 @@ class LauncherPlatform {
         : data[path] as Map<String, dynamic>?;
   }
 
-  Future<LauncherProcessInfo> startKernel() async {
+  Future<LauncherProcessInfo> startKernel() => _spawnKernel();
+
+  Future<LauncherProcessInfo> startLoopbackKernel() async {
+    if (!isWindows || !_shouldUseDesktopIpc || _desktopEndpoint != null) {
+      throw StateError('当前启动条件已改变，请重新检查内核状态。');
+    }
+    return _spawnKernel(loopbackOnce: true);
+  }
+
+  Future<LauncherProcessInfo> _spawnKernel({bool loopbackOnce = false}) async {
     if (usesManagedRuntime) {
       throw StateError(
           'Linux 内核由 Runtime Supervisor 管理，请使用 startLinuxRuntime。');
@@ -248,7 +257,7 @@ class LauncherPlatform {
     DesktopEndpoint? prepared;
     late final Process process;
     try {
-      if (_shouldUseDesktopIpc) {
+      if (!loopbackOnce && _shouldUseDesktopIpc) {
         prepared = await hostPlatform.createDesktopEndpoint();
       }
       process = await spawnProcess(
@@ -256,7 +265,9 @@ class LauncherPlatform {
         <String>[
           _kernelScript,
           '--no-browser',
-          if (prepared != null)
+          if (loopbackOnce)
+            '--desktop-loopback-once'
+          else if (prepared != null)
             hostPlatform.desktopIpcArgument()
           else if (hostPlatform.desktopPortFallback)
             '--desktop-port-fallback',

@@ -786,8 +786,26 @@ class LauncherAppController extends ChangeNotifier {
   bool _startCancelled(int generation) =>
       _disposed || _exiting || generation != _bridgeGeneration;
 
-  Future<void> startAll() async {
+  bool _pipeUnavailable = false;
+  bool get canRetryLoopback =>
+      _pipeUnavailable &&
+      platform.isWindows &&
+      !kernelOwned &&
+      !snapshot.nodeUp &&
+      !bridgeOwned &&
+      !isBusy &&
+      !_exiting &&
+      !_disposed;
+
+  Future<void> startAll() => _startAll();
+
+  Future<void> retryWithLoopback() async {
+    if (canRetryLoopback) await _startAll(loopbackOnce: true);
+  }
+
+  Future<void> _startAll({bool loopbackOnce = false}) async {
     if (isBusy || _disposed || _exiting) return;
+    _pipeUnavailable = false;
     final generation = _bridgeGeneration;
     starting = true;
     notifyListeners();
@@ -817,6 +835,10 @@ class LauncherAppController extends ChangeNotifier {
 
       _KernelWaitOutcome? outcome;
       var spawned = false;
+      if (loopbackOnce && (kernelOwned || snapshot.nodeUp || bridgeOwned)) {
+        statusText = '内核状态已改变，没有另起本机端口。';
+        return;
+      }
       if (snapshot.nodeReady) {
         if (snapshot.externalNode) {
           statusText = '检测到外部内核，将直接连接，不接管进程';
@@ -838,7 +860,9 @@ class LauncherAppController extends ChangeNotifier {
         }
         statusText = '正在启动内核…';
         notifyListeners();
-        final child = await platform.startKernel();
+        final child = await (loopbackOnce
+            ? platform.startLoopbackKernel()
+            : platform.startKernel());
         if (_startCancelled(generation)) {
           await _shutdownKernel(child);
           return;
@@ -868,6 +892,18 @@ class LauncherAppController extends ChangeNotifier {
           await _releaseDesktopIpc(exited);
         }
         final code = exited?.exitCode ?? _kernel?.exitCode;
+        if (spawned &&
+            !loopbackOnce &&
+            platform.isWindows &&
+            code == 78 &&
+            exited?.desktopEndpoint != null &&
+            !kernelOwned &&
+            !_startCancelled(generation)) {
+          _pipeUnavailable = true;
+          statusText = '本地管道初始化失败，请到「诊断」选择本机端口重试。';
+          _appendLog('W', statusText);
+          return;
+        }
         statusText = code == null ? '内核启动失败：进程提前退出' : '内核启动失败：进程已退出（退出码 $code）';
         return;
       }

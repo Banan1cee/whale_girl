@@ -392,6 +392,20 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
             title: '诊断',
             actions: <Widget>[
               RefreshButton(onPressed: _busy ? null : _recheck),
+              if (c.canRetryLoopback)
+                LauncherButton('本机端口重试',
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            final ok = await showAppDialog(
+                              context,
+                              title: '本次改用本机端口？',
+                              body:
+                                  'Windows 未能建立专用管道。本次启动将监听 127.0.0.1 的随机端口。同机其他程序也可能访问本机接口，请只在可信的电脑上使用。下次启动仍优先使用管道。',
+                              confirm: '仅本次重试',
+                            );
+                            if (ok && mounted) await c.retryWithLoopback();
+                          }),
               LauncherButton(
                 'UIA 自检',
                 icon: Icons.accessibility_new,
