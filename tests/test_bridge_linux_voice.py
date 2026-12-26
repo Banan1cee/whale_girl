@@ -260,7 +260,7 @@ class TestVoiceSend(unittest.TestCase):
                 atspi = _FakeAtspi("alice", ["旧消息"])
                 with mock.patch.object(voice_send, "synthesize", return_value={}), \
                      mock.patch.object(daemon.VoicePressSender, "send", side_effect=[outcome]) as send:
-                    _, outbox = self._run_once(atspi, folder, lambda *a, **kw: {"bubbles": ["回应"]})
+                    _, outbox = self._run_once(atspi, folder, lambda *a, **kw: {"ok": True, "bubbles": ["回应"]})
                 send.assert_called_once()
                 self.assertEqual(atspi.sent_texts, [])
                 self.assertEqual(next(iter(outbox["items"].values()))["status"], "uncertain")
@@ -278,7 +278,7 @@ class TestVoiceSend(unittest.TestCase):
             with mock.patch.object(daemon, "STOP", False), \
                  mock.patch.object(voice_send, "synthesize", side_effect=stop), \
                  mock.patch.object(daemon.VoicePressSender, "send") as send:
-                _, outbox = self._run_once(atspi, folder, lambda *a, **kw: {"bubbles": ["回应"]})
+                _, outbox = self._run_once(atspi, folder, lambda *a, **kw: {"ok": True, "bubbles": ["回应"]})
             send.assert_not_called()
             self.assertEqual(atspi.sent_texts, [])
             self.assertEqual(next(iter(outbox["items"].values()))["status"], "pending")

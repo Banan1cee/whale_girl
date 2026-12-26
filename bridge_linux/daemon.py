@@ -12,6 +12,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -468,10 +469,15 @@ def plan_accessibility_messages(
 
     previous = [str(value) for value in entry.get("tail", []) if value]
     overlap = 0
-    for size in range(min(len(previous), len(hashes)), 0, -1):
-        if previous[-size:] == hashes[:size]:
-            overlap = size
-            break
+    # 可见列表可能比保存的 80 条尾部更长，先定位完整尾部，避免每轮都重建基线。
+    if len(previous) == 80 and len(hashes) > len(previous):
+        overlap = next((end for end in range(len(hashes), len(previous), -1)
+                        if hashes[end - len(previous):end] == previous), 0)
+    if not overlap:
+        for size in range(min(len(previous), len(hashes)), 0, -1):
+            if previous[-size:] == hashes[:size]:
+                overlap = size
+                break
     if previous and hashes and overlap == 0:
         return [], {
             **entry,
@@ -648,44 +654,52 @@ def plan_atspi_sidebar_switch(
     rows: list[dict],
     current_chat: str,
 ) -> tuple[str | None, str, bool]:
-    """检测侧边栏非当前会话的新增未读，返回 (目标会话标题, 预览摘要, 状态是否变化)。"""
+    """快照只存摘要；激活或首条处理未成功时，清除未读角标也不撤销待办。"""
     sidebar = state.setdefault("sidebar", {})
     initialized = bool(sidebar.get("_initialized"))
     items = sidebar.setdefault("items", {})
-    changed = False
-    chosen_title = None
-    chosen_preview = ""
+    changed = not initialized
+    candidates = []
+    titles = [str(row.get("title") or "").strip() for row in rows]
+    counts = Counter(title.casefold() for title in titles)
+    ambiguous = sorted({_safe_label(title) for title in titles if counts[title.casefold()] > 1})
+    if sidebar.get("ambiguous", []) != ambiguous:
+        sidebar["ambiguous"] = ambiguous
+        changed = True
 
-    for row in rows:
-        title = str(row.get("title") or "").strip()
-        if not title or title in _ATSPI_IGNORED_SIDEBAR_CHATS:
+    for row, title in zip(rows, titles):
+        key = _safe_label(title)
+        if not title or title in _ATSPI_IGNORED_SIDEBAR_CHATS or key in ambiguous:
             continue
         unread = int(row.get("unread") or 0)
         preview = normalize_atspi_text(row.get("preview") or "")
-        key = _safe_label(title)
-        prev = items.get(key)
-        snapshot = {"unread": unread, "preview": preview}
-        if prev != snapshot:
+        digest = _atspi_text_hash(preview) if preview else ""
+        prev = items.get(key) or {}
+        snapshot = {"unread": unread, "previewHash": digest}
+        previous_digest = prev.get("previewHash")
+        if previous_digest is None and prev.get("preview"):
+            previous_digest = _atspi_text_hash(prev["preview"])
+        active = bool(current_chat and chat_titles_match(current_chat, title))
+        if "pending" in prev:
+            snapshot["pending"] = prev["pending"] or (digest if unread else "")
+        elif (initialized and not active and unread > 0
+              and (unread > int(prev.get("unread") or 0) or (digest and digest != previous_digest))):
+            snapshot["pending"] = digest
+        if "pending" in snapshot:
+            candidates.append((key, title, preview))
+        if snapshot != prev:
+            items[key] = snapshot
             changed = True
-        if (
-            initialized
-            and chosen_title is None
-            and unread > 0
-            and not (current_chat and chat_titles_match(current_chat, title))
-            and (
-                not isinstance(prev, dict)
-                or unread > int(prev.get("unread") or 0)
-                or (preview and preview != str(prev.get("preview") or ""))
-            )
-        ):
-            chosen_title = title
-            chosen_preview = preview
-        items[key] = snapshot
 
-    if not initialized:
-        sidebar["_initialized"] = True
-        changed = True
-    return chosen_title, chosen_preview, changed
+    sidebar["_initialized"] = True
+    if not candidates:
+        return None, "", changed
+    # 失败的首行不能独占所有轮询，其他新增未读也需要尝试。
+    previous = sidebar.get("lastAttempt")
+    start = next((i + 1 for i, row in enumerate(candidates) if row[0] == previous), 0)
+    key, title, preview = candidates[start % len(candidates)]
+    sidebar["lastAttempt"] = key
+    return title, preview, changed or previous != key
 
 
 def normalize_atspi_text(text: str) -> str:
@@ -1031,57 +1045,51 @@ def process_atspi_current_chat(
     if not str(title or "").strip():
         return False
     chat_key = _safe_label(title)
+    sidebar = state.get("sidebar", {})
+    if chat_key in sidebar.get("ambiguous", []):
+        return False
+    row = sidebar.get("items", {}).get(chat_key, {})
+    pending = row.get("pending")
+    if pending is None and bootstrap_unread_preview:
+        pending = _atspi_text_hash(bootstrap_unread_preview)
     entry = state["atspi"].get(chat_key)
     planned, next_entry, reset = plan_accessibility_messages(entry, title, messages)
     if reset:
-        # 若由侧边栏新增未读首次切入该会话，仅把最后一条可回复消息作为本次待处理项，避免漏回也绝不重回旧历史
-        if bootstrap_unread_preview and messages:
-            target_idx = None
-            norm_preview = normalize_atspi_text(bootstrap_unread_preview)
-            for rev_idx in range(len(messages) - 1, -1, -1):
-                cand = messages[rev_idx]
-                if is_ignorable_atspi_message(cand):
-                    continue
-                if norm_preview and normalize_atspi_text(cand) == norm_preview:
-                    target_idx = rev_idx
-                    break
-                if target_idx is None:
-                    target_idx = rev_idx
-            if target_idx is not None:
-                hashes = _accessibility_hashes(messages)
-                next_entry = {
-                    "chat_key": chat_key,
-                    "tail": hashes[:target_idx][-80:],
-                    "next_seq": max(1, int((entry or {}).get("next_seq") or 1)),
-                }
-                if isinstance(entry, dict) and entry.get("sent_echoes"):
-                    next_entry["sent_echoes"] = entry["sent_echoes"]
-                planned = [{
-                    "text": messages[target_idx],
-                    "fingerprint": hashes[target_idx],
-                    "msg_id": f"atspi:{chat_key}:{next_entry['next_seq']}",
-                    "index": target_idx,
-                }]
-                reset = False
-        if reset:
-            # 首次附着或窗口切换后仅建立基线，保留已登记的回声，绝不重回历史消息
-            if isinstance(entry, dict) and entry.get("sent_echoes"):
-                next_entry["sent_echoes"] = entry["sent_echoes"]
+        if pending is None:
             state["atspi"][chat_key] = next_entry
             return True
+        # 激活后首帧可能仍是旧内容。没有对应证据时绝不把最后一条历史当作新增。
+        target_idx = next((idx for idx in reversed(range(len(messages)))
+                           if _atspi_text_hash(messages[idx]) == pending), None)
+        if target_idx is None:
+            return False
+        next_entry["tail"] = _accessibility_hashes(messages[:target_idx])[-80:]
+        next_entry["next_seq"] = max(1, int(next_entry.get("next_seq") or 1))
+        planned = [{
+            "text": messages[target_idx],
+            "msg_id": f"atspi:{chat_key}:{next_entry['next_seq']}",
+            "index": target_idx,
+        }]
     if not planned:
         return False
 
     changed = False
     working_entry = dict(next_entry)
+
+    def advance(index: int) -> dict:
+        if not pending or _atspi_text_hash(messages[index]) == pending:
+            row.pop("pending", None)
+        updated = commit_accessibility_message(working_entry, title, messages, index)
+        state["atspi"][chat_key] = updated
+        return updated
+
     for item in planned:
         text = str(item.get("text") or "")
         msg_id = str(item.get("msg_id") or "")
         idx = int(item.get("index") or 0)
         # 过滤桥接自发消息回声、时间分隔线与系统提示，防止自回环
         if consume_atspi_echo(working_entry, text) or is_ignorable_atspi_message(text):
-            working_entry = commit_accessibility_message(working_entry, title, messages, idx)
-            state["atspi"][chat_key] = working_entry
+            working_entry = advance(idx)
             changed = True
             continue
 
@@ -1094,10 +1102,11 @@ def process_atspi_current_chat(
                 atspi_inbound_payload(title, text, msg_id, is_group=is_group),
                 token=token,
             )
-            pending = outbox_reply(response)
-            if not pending.get("bubbles") and not pending.get("sticker"):
-                working_entry = commit_accessibility_message(working_entry, title, messages, idx)
-                state["atspi"][chat_key] = working_entry
+            if response.get("ok") is not True:
+                break
+            received = outbox_reply(response)
+            if not received.get("bubbles") and not received.get("sticker"):
+                working_entry = advance(idx)
                 changed = True
                 continue
             key = put_outbox(
@@ -1106,7 +1115,7 @@ def process_atspi_current_chat(
                 msg_id=msg_id,
                 target=title,
                 result=response,
-                status="sticker_pending" if pending.get("stickerOnly") else "pending",
+                status="sticker_pending" if received.get("stickerOnly") else "pending",
                 target_id=chat_key,
                 target_title=title,
             )
@@ -1166,8 +1175,7 @@ def process_atspi_current_chat(
             set_outbox_status(outbox, key, "sticker_finished")
             write_outbox(outbox, outbox_path)
 
-        working_entry = commit_accessibility_message(working_entry, title, messages, idx)
-        state["atspi"][chat_key] = working_entry
+        working_entry = advance(idx)
         if outbox_cleanup is not None:
             outbox_cleanup.append(key)
         changed = True
@@ -2082,20 +2090,20 @@ def run() -> int:
         changed = False
         current_chat = str(atspi_state.get("currentChat") or "").strip()
         if memory_disabled and workdir is None and atspi_ready:
-            bootstrap_preview = ""
             # 先巡检左侧会话列表，若其他非系统会话出现新增未读且允许自动操作，则切过去响应
             if sender_enabled and control.auto_allowed():
                 try:
                     sidebar_adapter = AtspiNavigationAdapter(atspi)
                     parsed_rows = [parse_atspi_sidebar_row(r.name) for r in sidebar_adapter._rows()]
-                    switch_title, switch_preview, sb_changed = plan_atspi_sidebar_switch(
+                    switch_title, _, sb_changed = plan_atspi_sidebar_switch(
                         state, parsed_rows, current_chat
                     )
                     if sb_changed:
-                        changed = True
-                    if switch_title and sidebar_adapter._activate(switch_title):
-                        current_chat = sidebar_adapter.current_title() or switch_title
-                        bootstrap_preview = switch_preview
+                        # 激活本身就可能清除角标，先落盘再切换，重启仍能找回同一待办。
+                        write_state(state, state_path)
+                    if (switch_title and not chat_titles_match(current_chat, switch_title)
+                            and not STOP and control.auto_allowed() and sidebar_adapter._activate(switch_title)):
+                        current_chat = sidebar_adapter.current_title()
                 except Exception as exc:
                     code, api_path = failure_diagnostic(exc)
                     suffix = f" path={api_path}" if api_path else ""
@@ -2110,7 +2118,6 @@ def run() -> int:
                     sender_enabled=sender_enabled,
                     control=control,
                     outbox_cleanup=outbox_cleanup,
-                    bootstrap_unread_preview=bootstrap_preview,
                 ):
                     changed = True
             except Exception as exc:
