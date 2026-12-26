@@ -12,6 +12,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 from .atspi import AtspiBridgeError, AtspiWechat, chat_titles_match, is_filehelper_title
@@ -762,10 +763,7 @@ def consume_atspi_echo(entry: dict | None, text: str, *, now: float | None = Non
 def atspi_inbound_payload(title: str, text: str, msg_id: str, *, is_group: bool = False) -> dict:
     """构造无内存纯 AT-SPI 模式的入站 webhook 负载。"""
     clean_title = str(title or "").strip() or ATSPI_TEST_CHAT
-    if is_filehelper_title(clean_title):
-        chat_id = "filehelper"
-    else:
-        chat_id = f"atspi:{_safe_label(clean_title)}"
+    chat_id = _atspi_chat_id(clean_title)
     return {
         "chat_id": chat_id,
         "chat_type": "group" if is_group else "private",
@@ -881,6 +879,30 @@ def process_sticker_queue_atspi(
     return handled
 
 
+def _atspi_chat_id(title: str) -> str:
+    return "filehelper" if is_filehelper_title(title) else f"atspi:{_safe_label(title)}"
+
+
+def _atspi_snapshot(atspi: AtspiWechat):
+    reader = getattr(atspi, "read_current_chat", None)
+    if callable(reader):
+        return reader()
+    title, messages = atspi.read_current_messages()
+    return title, messages, False
+
+
+def _reminder_allowed(item: dict, token: str) -> bool:
+    # 与内核的在途授权一致，也覆盖由插件创建、但 kind 仍是普通提醒的任务。
+    if item.get("kind") != "plugin" and not any(item.get(key) for key in (
+        "pluginId", "pluginHash", "pluginEpoch", "pluginAuthRevision", "pluginCall", "pluginCalls",
+    )):
+        return True
+    try:
+        return _post("/api/reminders/permission", {"id": item["id"]}, token=token, timeout=3).get("ok") is True
+    except Exception:
+        return False
+
+
 def process_due_reminders_atspi(
     *,
     atspi: AtspiWechat,
@@ -888,58 +910,106 @@ def process_due_reminders_atspi(
     control: ControlLease,
     state: dict,
     current_chat: str = "",
+    state_path: Path | None = None,
 ) -> bool:
-    """纯 AT-SPI 无内存模式发送到期定时提醒，并登记自发回声避免回环。"""
-    if not control.auto_allowed():
-        return False
+    """提交与回执各自处理，断线后只重试已保存的回执。"""
+    pending = state.setdefault("atspi_reminder_acks", {})
+    seen = set(pending)
+
+    def acknowledge(item_id: str, status: str) -> None:
+        payload = {"id": item_id, "ok": status == "sent", "error": "" if status == "sent" else status}
+        if status == "uncertain":
+            payload.update(uncertain=True, error="atspi_uncertain")
+        try:
+            result = _post("/api/reminders/ack", payload, token=token, timeout=8)
+        except Exception as exc:
+            # 内核对 done/已确认和 unconfirmed/未确认的同值回执幂等。
+            print(f"[bridge] reminder ack failed code={failure_diagnostic(exc)[0]}", flush=True)
+            return
+        if isinstance(result, dict) and result.get("ok") is True:
+            pending.pop(item_id, None)
+
+    for item_id in seen:
+        acknowledge(item_id, pending[item_id])
+    if STOP or not control.auto_allowed():
+        return bool(seen)
     try:
         response = _get("/api/reminders/due", token=token)
     except KernelHttpError as exc:
         if int(exc.status) in {403, 404}:
-            return False
+            return bool(seen)
         raise
     items = response.get("items")
-    if not isinstance(items, list) or not items:
-        return False
+    if not isinstance(items, list) or response.get("ok") is False:
+        return bool(seen)
 
-    handled = False
     for item in items:
-        if not isinstance(item, dict):
+        if STOP or not control.auto_allowed():
+            break
+        if not isinstance(item, dict) or item.get("status", "sending") != "sending":
             continue
-        item_id = str(item.get("id") or "")
-        if not item_id:
+        item_id = str(item.get("id") or "").strip()
+        if not item_id or item_id in seen:
             continue
+        seen.add(item_id)
         if str(item.get("delivery") or "text") != "text":
-            _post("/api/reminders/ack", {"id": item_id, "ok": False, "error": "linux_delivery_requires_native_adapter"}, token=token)
-            handled = True
+            acknowledge(item_id, "linux_delivery_requires_native_adapter")
             continue
-        active_title = _atspi_switch_to_title(
-            atspi,
-            current_chat,
-            [str(item.get("name") or ""), str(item.get("wxid") or "")],
-        )
-        if not active_title:
+        target_id = str(item.get("wxid") or "").strip()
+        name = str(item.get("name") or "").strip()
+        if target_id == "filehelper":
+            name = ATSPI_TEST_CHAT
+        if not name or target_id != _atspi_chat_id(name):
+            acknowledge(item_id, "target_not_verified")
             continue
-        content = str(item.get("text") or "")
-        bubbles = _split_text(content)
+        bubbles = _split_text(str(item.get("text") or "").strip())
         if not bubbles:
-            _post("/api/reminders/ack", {"id": item_id, "ok": False, "error": "empty_text"}, token=token)
-            handled = True
+            acknowledge(item_id, "empty_text")
             continue
-        chat_key = _safe_label(active_title)
-        state["atspi"][chat_key] = record_atspi_echoes(state["atspi"].get(chat_key), bubbles)
+        if not _reminder_allowed(item, token):
+            acknowledge(item_id, "plugin_permission_denied")
+            continue
+        if STOP or not control.auto_allowed():
+            break
+        active_title = _atspi_switch_to_title(atspi, current_chat, [name])
+        if not active_title:
+            acknowledge(item_id, "target_not_verified")
+            continue
         try:
-            status = _send_reply(atspi, active_title, {"bubbles": bubbles})
-            if status == "sent":
-                _post("/api/reminders/ack", {"id": item_id, "ok": True, "error": ""}, token=token)
-            elif status == "uncertain":
-                _post("/api/reminders/ack", {"id": item_id, "ok": False, "error": "atspi_uncertain", "uncertain": True}, token=token)
-            else:
-                _post("/api/reminders/ack", {"id": item_id, "ok": False, "error": str(status)}, token=token)
-        except Exception as exc:
-            _post("/api/reminders/ack", {"id": item_id, "ok": False, "error": str(getattr(exc, "code", type(exc).__name__))}, token=token)
-        handled = True
-    return handled
+            title, messages, is_group = _atspi_snapshot(atspi)
+        except Exception:
+            acknowledge(item_id, "target_unavailable")
+            continue
+        if (not title or _atspi_chat_id(title) != target_id
+                or is_group != (item.get("chatType") == "group")):
+            acknowledge(item_id, "target_not_verified")
+            continue
+        current_chat = title
+        chat_key = _safe_label(title)
+        if chat_key not in state["atspi"]:
+            _, state["atspi"][chat_key], _ = plan_accessibility_messages(None, title, messages)
+
+        # 点击前持久化不确定状态。即使点击时崩溃、内核超时重领，也不能再次提交。
+        pending[item_id] = "uncertain"
+        if state_path is not None:
+            write_state(state, state_path)
+        try:
+            status = _send_reply(
+                atspi, title, {"bubbles": bubbles}, control=control,
+                permitted=lambda: _reminder_allowed(item, token),
+            )
+        except Exception:
+            status = "uncertain"
+        if status == "not_sent":
+            pending.pop(item_id)
+        else:
+            status = "sent" if status == "sent" else "uncertain"
+            pending[item_id] = status
+            state["atspi"][chat_key] = record_atspi_echoes(state["atspi"][chat_key], bubbles)
+        if state_path is not None:
+            write_state(state, state_path)
+        acknowledge(item_id, status)
+    return bool(seen)
 
 
 def process_atspi_current_chat(
@@ -957,12 +1027,7 @@ def process_atspi_current_chat(
 ) -> bool:
     """纯 AT-SPI 无内存模式：读取当前打开会话的新消息、过滤自发回声并自动回复。"""
     # 群聊识别与消息读取必须来自同一份 AT-SPI 快照；旧版读消息方法不返回群标记时按私聊处理。
-    reader = getattr(atspi, "read_current_chat", None)
-    if callable(reader):
-        title, messages, is_group = reader()
-    else:
-        title, messages = atspi.read_current_messages()
-        is_group = False
+    title, messages, is_group = _atspi_snapshot(atspi)
     if not str(title or "").strip():
         return False
     chat_key = _safe_label(title)
@@ -1245,7 +1310,10 @@ def _send_voice_reply(
                 pass
 
 
-def _send_reply(sender: AtspiWechat, title: str, result: dict, *, control: ControlLease | None = None) -> str:
+def _send_reply(
+    sender: AtspiWechat, title: str, result: dict, *,
+    control: ControlLease | None = None, permitted: Callable[[], bool] | None = None,
+) -> str:
     bubbles = result.get("bubbles")
     if not isinstance(bubbles, list):
         bubbles = [result.get("reply")] if result.get("reply") else []
@@ -1253,7 +1321,9 @@ def _send_reply(sender: AtspiWechat, title: str, result: dict, *, control: Contr
     for bubble in bubbles:
         if not isinstance(bubble, str) or not bubble.strip():
             continue
-        if STOP or (control is not None and not control.auto_allowed()):
+        # 授权请求期间可能发生关停或人工接管，最后一次检查紧挨实际发送。
+        allowed = permitted is None or (not STOP and permitted())
+        if not allowed or STOP or (control is not None and not control.auto_allowed()):
             return "uncertain" if sent_any else "not_sent"
         outcome = sender.send_text(
             bubble,
@@ -2054,6 +2124,7 @@ def run() -> int:
                 try:
                     if process_due_reminders_atspi(
                         atspi=atspi,
+                        state_path=state_path,
                         token=token,
                         control=control,
                         state=state,
