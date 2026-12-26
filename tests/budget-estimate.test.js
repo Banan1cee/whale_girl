@@ -58,6 +58,18 @@ test('真实输入估算：buildBudget 用 system + turns，不拿预算上限�
   assert.equal(buildBudget(system).estimatedPromptTokens, estimatePrompt(system, []));
 });
 
+test('固定前缀区分本人事实与转述，并明确排队与送达的界限', () => {
+  const persona = require('../src/persona');
+  for (const chatType of ['group', 'private']) {
+    const parts = persona.buildPromptParts({
+      config: defaults(), msg: { chatType, senderName: '匿名测试', chatTitle: '示例' },
+      profile: { count: 1, notes: [] }, notes: [], now: new Date('2026-02-01T00:00:00Z'),
+    });
+    assert.match(parts.system, /本人.*偏好/);
+    assert.match(parts.system, /排队.*送达/);
+  }
+});
+
 test('价格：首次全按未命中，稳定期按前缀缓存计费（命中 ≥65%）', () => {
   const r = estimate(defaults(), { dialogueBudget: 5500, outputTokens: 100 });
   const p = r.cache.promptTokens;
