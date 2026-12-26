@@ -31,6 +31,10 @@ class SenderMixin:
         hwnd = self._bg_hwnd()
         if not hwnd:
             return False
+        from uia_navigation import busy
+        if busy(hwnd):
+            operation.record('cancelled', 'uia_search_busy')
+            return False
         allow_foreground = G.BG_SEND.get('fallback', True)
         if allow_foreground and self.BG_STATS.get('residueHwnd') == hwnd:
             operation.record('not_sent', 'background_residue_session')
@@ -155,6 +159,10 @@ class SenderMixin:
         if u is None:
             operation.record('not_sent', 'uia_unavailable')
             return False
+        from uia_navigation import busy
+        if busy(getattr(u, 'hwnd', 0)):
+            operation.record('cancelled', 'uia_search_busy')
+            return False
         if G.BACKGROUND_SEND:
             self.install_quiet_uia(u)
         keys = self.aliases_for(username, who) if username else [who]
@@ -169,6 +177,8 @@ class SenderMixin:
                 hit_cur = bool(cur) and self.open_cache.get(username) == cur
             if not hit_cur:
                 if not u.open_chat(keys):
+                    if not operation.can_continue():
+                        return operation.result.handled
                     try:
                         u.back_to_chat_tab()
                     except Exception:
@@ -742,6 +752,10 @@ class SenderMixin:
 
     def send_text(self, text, chat_display_name, chat_username='', force=False):
         from send_attempt import logical_operation, prepared_adapter, bind_runtime_identity
+        from uia_navigation import busy
+        if busy(self._bg_hwnd()):
+            G.log('UIA 搜索尚未结束，本条不切换会话或输入')
+            return False
         pending = getattr(self, '_text_send_inflight', None)
         if pending is not None and pending.is_alive():
             G.log('前一次不透明发送尚未结束，本条不进入输入框')

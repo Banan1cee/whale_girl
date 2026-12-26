@@ -148,7 +148,8 @@ class ChatSelectionTests(unittest.TestCase):
     def test_empty_group_read_and_temporary_absence_do_not_blacklist(self):
         chat = 'fixture@chatroom'
         db = SimpleNamespace(get_group_members=Mock())
-        bot = SimpleNamespace(db=db, self_wxid='self', dead_chats=set(), chat_paused=lambda _: False)
+        bot = SimpleNamespace(db=db, self_wxid='self', dead_chats=set(), chat_paused=lambda _: False,
+                              _bg_hwnd=lambda: 4242)
         alive = functions('bridge/account_mixin.py', ['group_is_alive'], {})['group_is_alive']
         bot.group_is_alive = lambda name: alive(bot, name)
         send = functions('bridge/sender_mixin.py', ['send_text'],
