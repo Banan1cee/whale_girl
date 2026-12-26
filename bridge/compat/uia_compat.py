@@ -536,24 +536,38 @@ def apply(verbose: bool = True) -> bool:
         return []
 
     def _fallback_open(self, keyword, index, section, retries, timeout=15.0):
-        """搜索框老路很脆（会卡几十秒），放线程里跑，超时就放弃这一条。"""
-        box = {}
+        from uia_navigation import search, SEARCH_TIMEOUT
+        from send_attempt import operation_for_call
+        hwnd = int(self._win.NativeWindowHandle)
+        quiet = bool(getattr(self, 'quiet_mode', False))
+        bound_pid = getattr(self, '_bound_pid', None)
 
-        def _run():
-            try:
-                box["r"] = orig_open_chat(self, keyword, index, section, retries)
-            except Exception as e:               # noqa: BLE001
-                box["e"] = e
+        def create():
+            from uia_navigation import NavigationStopped
+            driver = cls(timeout=min(timeout, SEARCH_TIMEOUT), search_timeout=1.0, hwnd=hwnd)
+            if bound_pid is not None and getattr(driver, '_bound_pid', None) != bound_pid:
+                raise NavigationStopped('uia_search_window_process_changed')
+            driver.quiet_mode = quiet
+            # 搜索值不允许因 ValuePattern 不可用落到全局剪贴板/键盘，避免污染聊天草稿。
+            def set_search_value(control, text, clear=True):
+                from uia_navigation import NavigationStopped
+                if not driver._set_text(control, text):
+                    raise NavigationStopped('uia_search_value_unavailable')
+            driver._paste_into = set_search_value
+            def no_raw_click(*args, **kwargs):
+                from uia_navigation import NavigationStopped
+                raise NavigationStopped('uia_search_raw_click_unavailable')
+            driver._raw_click_ctrl = no_raw_click
+            return driver
 
-        th = threading.Thread(target=_run, daemon=True, name="whale-open-chat")
-        th.start()
-        th.join(timeout)
-        if th.is_alive():
-            log.warning("uia_compat: 搜索框兜底 %.0f 秒没返回（卡住了），放弃这条", timeout)
-            return False
-        if "e" in box:
-            log.warning("uia_compat: 搜索框兜底异常：%r", box["e"])
-        return bool(box.get("r"))
+        operation = operation_for_call()
+        opened = search(hwnd, create,
+                        lambda driver: orig_open_chat(driver, keyword, index, section, 1),
+                        operation, timeout=min(timeout, SEARCH_TIMEOUT))
+        if not opened:
+            log.warning('uia search stage=open_chat status=%s reason=%s',
+                        operation.result.status, operation.result.reason)
+        return opened
 
     def _name_tokens(text):
         return [t.strip() for t in re.split(r"[、,，;；/]", text or "") if t.strip()]
@@ -642,6 +656,12 @@ def apply(verbose: bool = True) -> bool:
 
     def open_chat(self, keyword, index=None, section=None, retries=2):  # noqa: D401
         """keyword 可以是名字，也可以是一串候选名（list/tuple）。"""
+        from uia_navigation import busy
+        from send_attempt import operation_for_call
+        hwnd = getattr(self, 'hwnd', None) or getattr(getattr(self, '_win', None), 'NativeWindowHandle', 0)
+        if busy(hwnd):
+            operation_for_call().record('cancelled', 'uia_search_busy')
+            return False
         if not self.ensure_window():
             return False
         if isinstance(keyword, (list, tuple, set)):
@@ -669,7 +689,7 @@ def apply(verbose: bool = True) -> bool:
         except Exception as e:                   # noqa: BLE001
             log.warning("uia_compat: ensure_chat_page 异常：%s", e)
         try:
-            self._force_foreground(self._win)
+            self._activate(self._win)
         except Exception:                        # noqa: BLE001
             pass
 
@@ -715,6 +735,25 @@ def apply(verbose: bool = True) -> bool:
             return False
 
     cls.open_chat = open_chat
+
+    # 搜索超时后原生调用可能才返回；每个后续动作都必须重新核对取消状态。
+    from uia_navigation import guarded
+    for name in ('ensure_window', 'back_to_chat_tab', '_search_box', '_find_search_list',
+                 '_collect_results', '_set_text', '_paste_into', '_click_ctrl', '_raw_click_ctrl',
+                 '_activate', '_force_foreground', '_click_at', '_set_cursor', '_left_click',
+                 '_right_click', '_double_click', '_clip_set', 'current_chat'):
+        original = getattr(cls, name, None)
+        if original is None:
+            continue
+        if name == '_activate':
+            def activate(self, win, _original=original):
+                if not getattr(self, 'quiet_mode', False):
+                    return _original(self, win)
+            original = activate
+        wrapped = guarded(original)
+        if isinstance(cls.__dict__.get(name), staticmethod):
+            wrapped = staticmethod(wrapped)
+        setattr(cls, name, wrapped)
 
     # ⑤ 步骤埋点：卡死时能看出停在哪一步（WHALE_STEPLOG=1 才逐条打） ---------
     # _search_button 是 staticmethod，包一层会多传 self（TypeError），这里不埋点它。

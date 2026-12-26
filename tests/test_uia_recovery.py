@@ -88,10 +88,11 @@ class RecoveryTests(unittest.TestCase):
             open_chat = Mock()
 
         package = SimpleNamespace(uia_driver=SimpleNamespace(WeChatUIA=Driver, _title_is_main=Mock()))
+        navigate = Driver.back_to_chat_tab
         with patch.dict(sys.modules, {'wechatauto': package}), patch.object(uia_compat, '_APPLIED', False):
             self.assertTrue(uia_compat.apply(verbose=False))
             self.assertTrue(Driver().ensure_chat_page())
-            Driver.back_to_chat_tab.assert_not_called()
+            navigate.assert_not_called()
 
     def test_recovery_requires_materialized_driver(self):
         uia = SimpleNamespace(hwnd=123, is_materialized=Mock(return_value=True))

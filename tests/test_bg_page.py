@@ -91,7 +91,8 @@ class ChatTabTest(unittest.TestCase):
             api.SetForegroundWindow.assert_not_called()
 
     def test_user_takeover_schedules_restore_after_the_operation_stops(self):
-        with patch.object(bg_sender, '_foreground_hwnd', return_value=99), \
+        foreground = {'hwnd': 42}
+        with patch.object(bg_sender, '_foreground_hwnd', side_effect=lambda: foreground['hwnd']), \
                 patch.object(bg_sender, '_last_input_tick', return_value=11), \
                 patch.object(bg_sender, '_schedule_deferred_chat_restore') as schedule, \
                 patch.object(bg_sender.user32, 'IsIconic', return_value=False), \
@@ -99,6 +100,8 @@ class ChatTabTest(unittest.TestCase):
             with bg_sender._restore_minimized(42) as watch:
                 watch.started_input = 10
                 watch.changed = True
+                self.assertTrue(watch.user_takeover)
+                foreground['hwnd'] = 99
         schedule.assert_called_once_with(42)
 
     def test_idle_restore_returns_to_chat_in_background_after_user_leaves(self):
@@ -236,9 +239,11 @@ class ForegroundRecoveryTest(unittest.TestCase):
         watch = bg_sender._ForegroundWatch(42)
         watch.started_input = 10
         watch.changed = True
-        with patch.object(bg_sender, '_last_input_tick', return_value=10):
+        with patch.object(bg_sender, '_foreground_hwnd', return_value=42), \
+                patch.object(bg_sender, '_last_input_tick', return_value=10):
             self.assertFalse(watch.user_takeover)
-        with patch.object(bg_sender, '_last_input_tick', return_value=11):
+        with patch.object(bg_sender, '_foreground_hwnd', return_value=42), \
+                patch.object(bg_sender, '_last_input_tick', return_value=11):
             self.assertTrue(watch.user_takeover)
 
 if __name__ == '__main__':
