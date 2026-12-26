@@ -100,6 +100,26 @@ void main() {
     expect(inbox.unreadIds, {'later'});
   });
 
+  testWidgets('公告中心只标记已展示的内容，刷新刚到的新公告仍未读', (tester) async {
+    final shown = LauncherAnnouncementFeed(items: [_notice('old')]);
+    final inbox = LauncherAnnouncementInbox(
+      loadFeed: () async => LauncherAnnouncementFeed(items: [_notice('new')]),
+      markRead: (_) async => const <String, String>{},
+    );
+    addTearDown(inbox.dispose);
+    await inbox.refresh();
+    await tester.pumpWidget(_themed(Builder(
+        builder: (context) => LauncherButton('打开快照',
+            onPressed: () => showAnnouncementCenter(context,
+                load: () async => shown, onRead: inbox.markRead)))));
+    await tester.tap(find.text('打开快照'));
+    await tester.pumpAndSettle();
+    expect(find.text('标题-old'), findsOneWidget);
+    expect(inbox.unreadIds, {'new'});
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('公告中心显示总数/未读数与未读圆点，加载后通知全部已读', (tester) async {
     var readCalls = 0;
     final feed = LauncherAnnouncementFeed(
@@ -109,7 +129,11 @@ void main() {
     await tester.pumpWidget(_themed(Builder(
         builder: (context) => LauncherButton('打开历史',
             onPressed: () => showAnnouncementCenter(context,
-                load: () async => feed, onRead: () async => readCalls++)))));
+                load: () async => feed,
+                onRead: (ids) async {
+                  expect(ids.toList(), ['notice-a', 'notice-c']);
+                  readCalls++;
+                })))));
     await tester.tap(find.text('打开历史'));
     await tester.pumpAndSettle();
     expect(find.text('共 3 条 · 未读 2 条'), findsOneWidget);
