@@ -131,8 +131,7 @@ class StickerMixin:
                         current = self.sticker_config_now()
                         if current is None:
                             return G.sticker_result('cancelled', 'stickers are disabled')
-                        directory = (current.get('sticker') or {}).get('dir') or 'data/stickers'
-                        directory = directory if G.os.path.isabs(directory) else G.os.path.join(G.ROOT, directory)
+                        directory = G.resolve_sticker_directory(current, G.ROOT)
 
                         def pinned_account_valid():
                             try:
@@ -151,8 +150,7 @@ class StickerMixin:
                             latest = self.sticker_config_now()
                             if latest is None:
                                 return False
-                            latest_dir = (latest.get('sticker') or {}).get('dir') or 'data/stickers'
-                            latest_dir = latest_dir if G.os.path.isabs(latest_dir) else G.os.path.join(G.ROOT, latest_dir)
+                            latest_dir = G.resolve_sticker_directory(latest, G.ROOT)
                             wanted_hwnd = int((latest.get('wechat') or {}).get('windowHwnd') or 0)
                             return G.os.path.normcase(G.os.path.abspath(latest_dir)) == G.os.path.normcase(G.os.path.abspath(directory)) and wanted_hwnd in (0, hwnd)
                         G.SEND_STATE['start'] = G.time.time()
