@@ -99,15 +99,17 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     formatVersionEnforced: features.isOn(config, 'memoryV2'),
     logger: child('memory'),
   });
-  // 启动时先「忘」一遍：太久没被想起、又不重要的记忆沉到归档，别一直占着检索位
-  try {
-    const swept = store.sweep();
-    if (swept.archived || swept.evicted) {
-      logger.info(`记忆清理：归档 ${swept.archived} 条、淘汰 ${swept.evicted} 条（归档共 ${store.archiveCount()} 条）`);
+  function sweepMemory() {
+    try {
+      const swept = store.sweep();
+      if (swept.archived || swept.evicted) {
+        logger.info(`记忆清理：归档 ${swept.archived} 条、淘汰 ${swept.evicted} 条（归档共 ${store.archiveCount()} 条）`);
+      }
+    } catch (err) {
+      logger.warn('记忆清理失败（不影响使用）：' + describeError(err));
     }
-  } catch (err) {
-    logger.warn('记忆清理失败（不影响使用）：' + describeError(err));
   }
+  sweepMemory();
   // 每次启动留一份记忆快照：换目录/重装/误点重置都能捞回来
   try {
     const snap = features.isOn(config, 'memorySnapshot') ? memoryBackup.writeSnapshot(config, 'startup') : null;
@@ -144,6 +146,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   // 进程内定时任务统一入口：日记 tick、记忆快照、朋友圈定时读取共用，
   // 关服务只需要 stopAll；请求超时/桥接轮询不归它管。
   runtime.scheduler = new Scheduler({ logger: child('scheduler') });
+  runtime.scheduler.every('memory.sweep', 24 * 60 * 60 * 1000, sweepMemory);
 
   // 长时间挂着也要有断点：每 30 分钟留一份（启动那份可能已经是几十小时前了）
   try {
