@@ -80,6 +80,9 @@ class Store {
       maxSessions: Number(limits.maxSessions) || 200,
       maxMessages: Number(limits.maxMessages) || LIMITS.maxMessagesPerChat,
       maxNotesPerUser: Number(limits.maxNotesPerUser) || LIMITS.maxPreferencesPerPerson,
+      maxEventsPerChat: Number.isSafeInteger(limits.maxEventsPerChat) && limits.maxEventsPerChat > 0
+        ? limits.maxEventsPerChat : LIMITS.maxEventsPerChat,
+      digestCap: Number.isSafeInteger(limits.digestCap) && limits.digestCap > 0 ? limits.digestCap : LIMITS.digestCap,
       // 对话预算由 config.memory.dialogueBudget 传入（app.js 就是这么传的），没传就用默认 5,500。
       // 分片（recent / memory / summary / reserve / relations）全部由 budgetPlan 按比例算出来，
       // 这里只保存用户可调的那一个数。
@@ -107,6 +110,7 @@ class Store {
     this.chatStore = new ChatStore({
       dir: this.memoryDir, logger, now: () => this._now(),
       maxMessages: this.limits.maxMessages,
+      digestCap: this.limits.digestCap,
     });
     this._syncSessions();
   }
@@ -1134,7 +1138,6 @@ class Store {
       const freshImport = chat.meta.importedAt && at - chat.meta.importedAt < 7 * DAY_MS;
       if (!freshImport) this.chatStore.pruneRaw(chat, at);
       evicted += this._expireRecords(chat, at);
-      this.chatStore.saveMeta(chat);
     }
     const archived = this.chatStore.archiveIdle(at);
     for (const id of archived) this._archiveCache?.delete(id);
@@ -1158,42 +1161,41 @@ class Store {
     const cutoff = now - LIMITS.eventRetentionDays * DAY_MS;
     let evicted = 0;
 
-    // 中期 timeline：过期 + 去重 + 上限
+    // 归档、已删除及外会话记录不能参与活跃记录的去重和排名。
     const timeline = recordStore.readTimeline(chat.dir);
-    let timelineChanged = false;
-    const kept = [];
+    const localActive = (item) => item.state === 'active' && item.scope === scope;
+    const eventKey = (item) => JSON.stringify([item.subject, item.text]);
+    const seen = new Set();
     for (const item of timeline) {
-      if (item.kind === 'event' && item.scope === scope && !item.pinned) {
-        const ts = Number(item.ts) || 0;
-        if (ts && ts < cutoff) { evicted += 1; timelineChanged = true; continue; }
+      if (localActive(item) && item.kind === 'event' && item.pinned) seen.add(eventKey(item));
+    }
+    const kept = [];
+    const events = [];
+    const digests = [];
+    for (const item of timeline) {
+      if (localActive(item) && item.kind === 'event') {
+        if (!item.pinned) {
+          const key = eventKey(item);
+          if (item.ts < cutoff || seen.has(key)) { evicted += 1; continue; }
+          seen.add(key);
+        }
+        events.push(item);
+      } else if (localActive(item) && item.kind === 'digest') {
+        digests.push(item);
       }
       kept.push(item);
     }
-    const seen = new Set();
-    let deduped = [];
-    for (const item of kept) {
-      if (item.kind === 'event') {
-        const key = `${item.subject}|${item.text}`;
-        if (seen.has(key)) { evicted += 1; timelineChanged = true; continue; }
-        seen.add(key);
-      }
-      deduped.push(item);
+    // 时间相同时优先保留后写入的一条；只改状态，时间线仍保留原有顺序。
+    const overflow = new Set([
+      ...record.overflowRecords(events.reverse(), this.limits.maxEventsPerChat, (item) => this._recordScore(item, now)),
+      ...record.overflowRecords(digests.reverse(), this.limits.digestCap, (item) => item.ts),
+    ]);
+    if (evicted || overflow.size) {
+      recordStore.writeTimeline(chat.dir, kept.map((item) =>
+        overflow.has(item) ? { ...item, state: 'archived', archivedAt: now } : item));
+      evicted += overflow.size;
+      this.chatStore.markRecordsDirty(chat);
     }
-    const events = deduped.filter((r) => r.kind === 'event');
-    if (events.length > LIMITS.maxEventsPerChat) {
-      const overflow = events.length - LIMITS.maxEventsPerChat;
-      const ranked = events.slice().sort((a, b) => this._recordScore(a, now) - this._recordScore(b, now));
-      const drop = new Set(ranked.slice(0, overflow).map((r) => r.id));
-      deduped = deduped.map((item) => (
-        drop.has(item.id) && item.state === 'active'
-          ? { ...item, state: 'archived', archivedAt: now }
-          : item
-      ));
-      evicted += overflow;
-      timelineChanged = true;
-    }
-    // 只有真的改了才重写：sweep 每天跑，空写一遍整份 timeline 纯属浪费
-    if (timelineChanged) recordStore.writeTimeline(chat.dir, deduped);
 
     // 长期 subjects：闲置话题关闭、软删记录过期清掉
     for (const registry of chat.people.values()) {
@@ -1201,7 +1203,8 @@ class Store {
       let changed = false;
       const next = [];
       for (const item of all) {
-        if (item.scope === scope && item.kind === 'thread' && item.open) {
+        if (item.scope !== scope || item.pinned) { next.push(item); continue; }
+        if (item.state === 'active' && item.kind === 'thread' && item.open) {
           const last = Number(item.meta && item.meta.lastMentionedAt) || Number(item.ts) || now;
           if (now - last > LIMITS.threadIdleCloseDays * DAY_MS) {
             next.push({ ...item, open: false, meta: { ...(item.meta || {}), status: 'closed', closedAt: now } });
@@ -1209,14 +1212,17 @@ class Store {
             continue;
           }
         }
-        if (item.state === 'deleted' && now - (Number(item.ts) || now) > 30 * DAY_MS) {
+        if (item.state === 'deleted' && now - (item.deletedAt || item.ts || now) > 30 * DAY_MS) {
           changed = true;
           evicted += 1;
           continue;
         }
         next.push(item);
       }
-      if (changed) recordStore.writeSubjects(this.memoryDir, registry.uid, next);
+      if (changed) {
+        recordStore.writeSubjects(this.memoryDir, registry.uid, next);
+        this.chatStore.markRecordsDirty(chat);
+      }
     }
     return evicted;
   }

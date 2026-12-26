@@ -97,11 +97,12 @@ function normalizeSummary(raw, chatId) {
 }
 
 class ChatStore {
-  constructor({ dir, logger = null, now = () => Date.now(), maxMessages = LIMITS.maxMessagesPerChat }) {
+  constructor({ dir, logger = null, now = () => Date.now(), maxMessages = LIMITS.maxMessagesPerChat, digestCap = LIMITS.digestCap }) {
     this.dir = dir;
     this.logger = logger;
     this.now = typeof now === 'function' ? now : () => now;
     this.maxMessages = Math.max(100, Number(maxMessages) || LIMITS.maxMessagesPerChat);
+    this.digestCap = digestCap;
     this.chats = new Map();
     this.manifest = null;
     this._saveTimers = new Map();
@@ -741,6 +742,8 @@ class ChatStore {
       const target = path.join(this.dir, 'archive', chat.hash);
       try {
         // 即使目录马上会搬走，也要先提交最后一次修改并撤掉旧路径的延迟写。
+        // 活跃会话不必因每日清理重写；仅归档时把可直接修改的 state 一并落盘。
+        chat.dirtyMeta = true;
         this._flushPending(chat);
         if (chat.dirtyMeta || chat.dirtySummary) continue;
         if (chat.fd != null) fs.fsyncSync(chat.fd);

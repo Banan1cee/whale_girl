@@ -71,14 +71,26 @@ function readTimeline(chatDir) {
  * 追加记录。返回真正写下去的条数。
  * 每条必须是合法 Record（normalize 后仍存在），空文本直接跳过。
  */
-function appendTimeline(chatDir, records) {
+function appendTimeline(chatDir, records, { scope, digestCap, now = Date.now() } = {}) {
   const incoming = (Array.isArray(records) ? records : [records])
     .map((item) => record.normalizeRecord(item))
     .filter(Boolean);
   // 同 id 已存在就跳过：崩溃后重试同一个 episode 不能把同一条事件写两遍
-  const existing = new Set(readTimeline(chatDir).map((item) => item.id));
+  const previous = readTimeline(chatDir);
+  const existing = new Set(previous.map((item) => item.id));
   const list = incoming.filter((item) => !existing.has(item.id));
   if (!list.length) return 0;
+  // 只在关闭话题时检查摘要上限，复用幂等检查的读取；普通追加不额外扫盘。
+  if (scope && digestCap > 0) {
+    const active = (item) => item.scope === scope && item.kind === 'digest' && item.state === 'active';
+    const digests = previous.filter(active).concat(list.filter(active));
+    const overflow = new Set(record.overflowRecords(digests.reverse(), digestCap, (item) => item.ts));
+    if (overflow.size) {
+      writeNormalizedTimeline(chatDir, previous.concat(list).map((item) =>
+        overflow.has(item) ? { ...item, state: 'archived', archivedAt: now } : item));
+      return list.length;
+    }
+  }
   fs.mkdirSync(chatDir, { recursive: true });
   const body = list.map((item) => JSON.stringify(item)).join('\n') + '\n';
   const fd = openJsonlAppend(timelinePath(chatDir));
@@ -118,10 +130,14 @@ function writeSubjects(memoryDir, uid, records) {
 /** 整份重写 timeline（清理 / 合并时用；正常写入仍然只追加） */
 function writeTimeline(chatDir, records) {
   const list = (Array.isArray(records) ? records : []).map((item) => record.normalizeRecord(item)).filter(Boolean);
+  return writeNormalizedTimeline(chatDir, list);
+}
+
+function writeNormalizedTimeline(chatDir, list) {
   fs.mkdirSync(chatDir, { recursive: true });
   const file = timelinePath(chatDir);
   const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, list.map((item) => JSON.stringify(item)).join('\n') + (list.length ? '\n' : ''));
+  fs.writeFileSync(tmp, list.map((item) => JSON.stringify(item)).join('\n') + (list.length ? '\n' : ''), { flush: true });
   fs.renameSync(tmp, file);
   return list.length;
 }

@@ -310,7 +310,7 @@ async function closeEpisode({ chat, chatStore, llm = null, logger = null, now = 
         source,
         confidence: 0.7,
         meta: { fromSeq: ep.messageSeqFrom || 0, toSeq: ep.messageSeqTo || 0, episodeId: ep.id },
-      })].filter(Boolean));
+      })].filter(Boolean), { scope, digestCap: chatStore.digestCap, now });
     }
 
     // 幂等标记 + 清空 L3
