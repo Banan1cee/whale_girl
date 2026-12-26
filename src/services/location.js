@@ -41,7 +41,8 @@ let inflight = null;
 let timer = null;
 // 只有 app.js 启动时（startAutoProbe）才允许自动探测；
 // 单元测试只直接调用纯函数 / 塞缓存，绝不能因为读一次环境块就去 spawn PowerShell。
-let autoEnabled = false;
+let activeProbe = null;
+const always = () => true;
 
 /* ------------------------------------------------------------------ */
 /* 纯函数：地名拼装（单测直接打这几个）                                */
@@ -169,7 +170,7 @@ function systemPosition({ timeoutMs = SYSTEM_TIMEOUT_MS } = {}) {
  * 极简 JSON GET：带超时、跟最多 3 次重定向（BigDataCloud 会 307 到 api-bdc.io，
  * 不跟就会拿到空 body，逆地理编码直接失败）。
  */
-function fetchJson(url, timeoutMs, hops = 3) {
+function fetchJson(url, timeoutMs, current, hops = 3) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v) => {
@@ -183,9 +184,10 @@ function fetchJson(url, timeoutMs, hops = 3) {
         const status = Number(res.statusCode) || 0;
         if (status >= 300 && status < 400 && res.headers.location && hops > 0) {
           res.resume();
+          if (!current()) return finish(null);
           const next = new URL(res.headers.location, url).toString();
           done = true; // 这一层不再 resolve，交给下一跳
-          fetchJson(next, timeoutMs, hops - 1).then(resolve);
+          fetchJson(next, timeoutMs, current, hops - 1).then(resolve);
           return;
         }
         if (status < 200 || status >= 300) {
@@ -215,10 +217,10 @@ function fetchJson(url, timeoutMs, hops = 3) {
  * 用 BigDataCloud 的公开逆地理接口：免 Key、支持 `localityLanguage=zh-Hans`（简体）。
  * 只发坐标，不带任何账号 / 会话信息。
  */
-async function reverseGeocode(lat, lon, { timeoutMs = REVERSE_TIMEOUT_MS } = {}) {
+async function reverseGeocode(lat, lon, { timeoutMs = REVERSE_TIMEOUT_MS, current = always } = {}) {
   const url = 'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=' +
     encodeURIComponent(lat) + '&longitude=' + encodeURIComponent(lon) + '&localityLanguage=zh-Hans';
-  const j = await fetchJson(url, timeoutMs);
+  const j = await fetchJson(url, timeoutMs, current);
   if (!j) return null;
   // administrative 里带 adminLevel：4=省、5=市、6=区县；没有就用顶层字段兜底
   const list = (j.localityInfo && Array.isArray(j.localityInfo.administrative)) ? j.localityInfo.administrative : [];
@@ -240,10 +242,13 @@ async function reverseGeocode(lat, lon, { timeoutMs = REVERSE_TIMEOUT_MS } = {})
 /* ------------------------------------------------------------------ */
 
 /** 完整探一次：系统定位优先，失败才退回出口 IP */
-async function detect({ logger = null, ipFallback = true } = {}) {
+async function detect({ logger = null, ipFallback = true } = {}, current = always) {
   const pos = await systemPosition();
+  // 系统定位可能在用户关闭开关后才返回，后续每个联网步骤都要重新确认。
+  if (!current()) return null;
   if (pos) {
-    const admin = await reverseGeocode(pos.lat, pos.lon);
+    const admin = await reverseGeocode(pos.lat, pos.lon, { current });
+    if (!current()) return null;
     if (admin) {
       const text = composeLocation(admin, pos.accuracyM);
       if (text) {
@@ -257,14 +262,14 @@ async function detect({ logger = null, ipFallback = true } = {}) {
     try {
       const websearch = require('../adapters/websearch');
       const city = tidy(await websearch.ipCity(REVERSE_TIMEOUT_MS));
-      if (city) {
+      if (city && current()) {
         // ipinfo 的城市名是英文（Xiamen），先换成中文（厦门）再进提示词
         let text = city;
         try {
           const place = await websearch.geocodeCity(city, REVERSE_TIMEOUT_MS);
           if (place && place.name) text = tidy(place.name);
         } catch { /* 换不出来就用原名 */ }
-        if (text) {
+        if (text && current()) {
           logger && logger.debug && logger.debug('[location] source=ip result=available');
           return { text, source: 'ip', accuracyM: 0, at: Date.now() };
         }
@@ -275,19 +280,29 @@ async function detect({ logger = null, ipFallback = true } = {}) {
 }
 
 /** 跑一次探测并写缓存（并发去重；失败保留上一次的结果） */
-function refresh({ logger = null, force = false } = {}) {
-  if (inflight) return inflight;
+function refresh({ logger = null, force = false } = {}, current = always) {
+  if (inflight) return inflight.promise;
   const now = Date.now();
   if (!force && now - lastProbeAt < MIN_PROBE_GAP_MS) return Promise.resolve(cache);
   lastProbeAt = now;
-  inflight = detect({ logger })
+  const request = { current };
+  request.promise = detect({ logger }, current)
     .then((hit) => {
-      if (hit) cache = hit;
+      if (hit && current()) cache = hit;
       return cache;
     })
     .catch(() => cache)
-    .finally(() => { inflight = null; });
-  return inflight;
+    .finally(() => { if (inflight === request) inflight = null; });
+  inflight = request;
+  return request.promise;
+}
+
+// null 表示停用，空串表示自动定位。插件的临时禁用由任务每次执行时核对，
+// 避免用户在插件暂停期间打开开关，插件解除后却一直没有定时器。
+function probeSetting(config) {
+  if (config.env?.autoDetect === false || !require('../infra/features').baseIsOn(config, 'envContext')) return null;
+  const manual = config.env?.location;
+  return typeof manual === 'string' ? manual.trim() : manual || '';
 }
 
 /**
@@ -301,27 +316,26 @@ function startAutoProbe(config, { logger = null, intervalMs = CACHE_MS } = {}) {
   } catch {
     return () => {};
   }
-  const enabled = () => features.isOn(config, 'envContext') && (!config.env || config.env.autoDetect !== false);
-  if (!enabled()) return () => {};
-  autoEnabled = true;
+  if (probeSetting(config) === null) return () => {};
+  if (activeProbe) stop();
+  const current = () => activeProbe === current && probeSetting(config) === '' && !features.isDisabled(config, 'envContext');
+  activeProbe = current;
 
   const tick = () => {
-    if (!enabled()) return;
-    // 手工填了地点就不用探了；清掉之后下一次 tick / 需要时再探
-    const manual = String((config.env && config.env.location) || '').trim();
-    if (manual) return;
-    refresh({ logger });
+    if (current()) refresh({ logger }, current);
   };
   tick();
   try {
     timer = setInterval(tick, Math.max(60000, Number(intervalMs) || CACHE_MS));
     if (timer.unref) timer.unref();
   } catch { /* 定时器起不来也不影响首次探测 */ }
-  return stop;
+  return () => { if (activeProbe === current) stop(); };
 }
 
 function stop() {
-  autoEnabled = false;
+  // 失效任务不能拦住下一轮，也不能清理调用者显式发起的刷新。
+  if (inflight?.current === activeProbe) inflight = null;
+  activeProbe = null;
   if (timer) {
     clearInterval(timer);
     timer = null;
@@ -337,9 +351,9 @@ function cached() {
 
 /** 需要时补一次探测（不阻塞调用方）：清掉手工地点后能较快恢复 */
 function ensureProbe(options = {}) {
-  if (!autoEnabled) return; // 没走 startAutoProbe（测试 / 单测）就不许起子进程
+  if (!activeProbe?.()) return; // 没走 startAutoProbe（测试 / 单测）就不许起子进程
   if (cache && Date.now() - cache.at < CACHE_MS) return;
-  refresh(options);
+  refresh(options, activeProbe);
 }
 
 // 测试用：不联网、不起子进程，直接塞一个结果进去
@@ -357,6 +371,7 @@ function _clearForTest() {
 module.exports = {
   detect,
   refresh,
+  probeSetting,
   startAutoProbe,
   stop,
   cached,

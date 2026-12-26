@@ -262,16 +262,16 @@ function reloadRuntimeConfig(runtime, raw) {
   // 人设另存在 persona.json；重载时必须与启动时一样合并，否则改称呼会把名字盖回默认。
   const personaStore = require('../persona/store');
   personaStore.apply(next, personaStore.load(next));
+  // 配置会原地合并，先保留本轮探测所用的开关与地点。离线设置进程不调度定位。
+  const locationProbe = runtime.offlineConfiguration === true ? null : require('../services/location');
+  const previousProbe = locationProbe?.probeSetting(runtime.config);
   const result = mergeConfigInPlace(runtime.config, next);
   runtime.logger?.setLevels?.(runtime.config.log);
   // 预算/关系开关是记忆裁剪的输入，热更新后必须让 Store 重算 plan。
   try { runtime.store?.replan?.(runtime.config); } catch { /* 预算重算失败不阻断配置保存 */ }
-  // envContext 从关到开时，启动时跳过的地点探测要重新启动。
   try {
-    // 离线设置进程没有启动内核，不能借保存配置自动启动定位或联网探测。
-    if (runtime.offlineConfiguration !== true) {
+    if (locationProbe && previousProbe !== locationProbe.probeSetting(runtime.config)) {
       if (runtime.stopLocationProbe) runtime.stopLocationProbe();
-      const locationProbe = require('../services/location');
       runtime.stopLocationProbe = locationProbe.startAutoProbe(runtime.config, { logger: runtime.logger });
     }
   } catch { /* 探测失败不影响对话 */ }
