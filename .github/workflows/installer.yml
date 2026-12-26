@@ -133,7 +133,13 @@ jobs:
 
       - name: 核对仓库运行库
         shell: pwsh
-        run: ./runtime/node.exe scripts/runtime-integrity.js
+        env:
+          WHALE_VERIFY_BUILT_RUNTIME: '1'
+        run: |
+          ./runtime/node.exe scripts/runtime-integrity.js
+          if ($LASTEXITCODE -ne 0) { throw '运行库完整性校验失败' }
+          ./runtime/node.exe --test tests/vendor-wechatauto.test.js
+          if ($LASTEXITCODE -ne 0) { throw '运行库内的桥接依赖与源码不一致' }
 
       - name: 环境版本
         shell: pwsh

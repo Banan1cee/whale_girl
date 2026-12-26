@@ -99,8 +99,19 @@ test('dist-info 齐全：METADATA 有 Version，licenses 非空', () => {
   assert.ok(fs.readdirSync(licenses).length > 0, 'dist-info/licenses 不该是空目录');
 });
 
-test('仓库内置 Windows runtime 与 vendor 都固定在 1.3.0.13', () => {
-  const runtime = path.join(root, 'runtime');
+test('源码与构建脚本固定同一版 wechatauto，安装流水线必须校验实际产物', () => {
+  const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+  assert.match(read('vendor/wechatauto/__init__.py'), /^__version__ = ["']1\.3\.0\.13["']$/m);
+  assert.match(read('vendor/wechatauto/dist-info/METADATA'), /^Version: 1\.3\.0\.13$/m);
+  assert.match(read('scripts/build-runtime.ps1'), /\$vendorVer -ne '1\.3\.0\.13'/);
+  const workflow = read('.github/workflows/installer.yml');
+  const stage = workflow.indexOf('scripts/build-runtime.ps1');
+  const verify = workflow.indexOf('WHALE_VERIFY_BUILT_RUNTIME');
+  const check = workflow.indexOf('tests/vendor-wechatauto.test.js');
+  assert.ok(stage > 0 && stage < verify && verify < check);
+});
+
+function verifyInstalledVersion(runtime) {
   const manifest = JSON.parse(fs.readFileSync(path.join(runtime, 'manifest.json'), 'utf8'));
   const site = path.join(runtime, 'python', 'Lib', 'site-packages');
   const installedMetadata = fs.readFileSync(path.join(site,
@@ -111,6 +122,30 @@ test('仓库内置 Windows runtime 与 vendor 都固定在 1.3.0.13', () => {
   assert.match(installedSource, /^__version__ = ["']1\.3\.0\.13["']$/m);
   assert.deepEqual(fs.readdirSync(site).filter(name => /^wechatauto_replica-.*\.dist-info$/.test(name)),
     ['wechatauto_replica-1.3.0.13.dist-info']);
+}
+
+test('构建后的 Windows runtime 与 vendor 都固定在 1.3.0.13', t => {
+  const runtime = path.join(root, 'runtime');
+  if (process.env.WHALE_VERIFY_BUILT_RUNTIME === '1' || fs.existsSync(runtime)) {
+    verifyInstalledVersion(runtime);
+  }
+  // 纯源码检出没有二进制，使用实际 vendor 文件组装最小目录，正反两种版本都要验证。
+  const staged = fs.mkdtempSync(path.join(os.tmpdir(), 'wg-vendor-version-'));
+  t.after(() => fs.rmSync(staged, { recursive: true, force: true }));
+  const site = path.join(staged, 'python', 'Lib', 'site-packages');
+  for (const [source, destination] of [
+    ['__init__.py', 'wechatauto/__init__.py'],
+    ['dist-info/METADATA', 'wechatauto_replica-1.3.0.13.dist-info/METADATA'],
+  ]) {
+    fs.mkdirSync(path.dirname(path.join(site, destination)), { recursive: true });
+    fs.copyFileSync(path.join(pkg, source), path.join(site, destination));
+  }
+  const version = value => fs.writeFileSync(path.join(staged, 'manifest.json'),
+    JSON.stringify({ packages: { 'wechatauto-replica': value } }));
+  version('1.3.0.13');
+  verifyInstalledVersion(staged);
+  version('1.3.0.10');
+  assert.throws(() => verifyInstalledVersion(staged), { code: 'ERR_ASSERTION' });
 });
 
 test('vendored wechatauto 提供桥接复用的拍一拍接口', () => {
