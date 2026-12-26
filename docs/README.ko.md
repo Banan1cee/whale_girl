@@ -4,7 +4,7 @@
   <img src="images/readme/welcome-ko.webp" alt="README에 오신 걸 환영해요!" width="430">
 </p>
 
-<h1 align="center">Whale Girl · 鲸鲸</h1>
+<h1 align="center">Whale Girl · 쿠지라짱 (鲸鲸)</h1>
 
 <p align="center">내 컴퓨터에서 실행되는 위챗 AI 친구예요. 이야기를 기억하고 어울리는 이모티콘도 보내 줘요.</p>
 
@@ -17,17 +17,17 @@
 
 <p align="center"><a href="https://github.com/Banan1cee/whale_girl/releases/latest"><strong>Windows용 다운로드</strong></a> · <a href="https://wgirl.zyyc.cc/">홈페이지</a> · <a href="接入微信.md">설정 안내</a> · <a href="https://github.com/Banan1cee/whale_girl/issues">문제 신고</a></p>
 
-## 징징이가 집에 돌아왔어요
+## 쿠지라짱이 집에 돌아왔어요
 
 <img align="right" width="166" src="images/readme/thanks.webp" alt="늘 함께해 주셔서 고마워요">
 
-저장소가 열리지 않던 때는 솔직히 마음이 불안했어요. 주소가 바뀌어도 얼마나 많은 분이 징징이를 다시 찾아 주실지, 이 작은 고래를 계속 함께 키워 주실지 알 수 없었거든요.
+저장소가 열리지 않던 때는 솔직히 마음이 불안했어요. 주소가 바뀌어도 얼마나 많은 분이 쿠지라짱을 다시 찾아 주실지, 이 작은 고래를 계속 함께 키워 주실지 알 수 없었거든요.
 
 특히 문제가 생겼을 때 그냥 떠나지 않고 다시 찾아와 알려 주신 분들께 감사드려요. 고쳤다고 생각한 문제도 패치를 설치하고 몇 번씩 시험한 뒤, 스크린샷과 로그를 들고 돌아와 “첫 메시지는 가요. 그런데 조금 지나면 또 멈춰요”라고 알려 주셨죠. 처음 온 분들을 위해 설치 파일을 찾아 주고 설정을 하나씩 도와준 분도, 임시 저장소까지 따라와 코드를 쓰고 PR을 보내 준 분도 계셨어요.
 
 다들 물고기 한 마리 키워 보고 싶어서 오셨을 텐데, 어느새 저와 함께 그 물고기를 고치고 계셨네요. 그동안 곁을 지켜 주셔서 정말 고맙습니다.
 
-드디어 징징이를 집에 데려왔어요. 이 저장소를 다시 열 수 있어서 기쁩니다. 무엇보다 여기에서 여러분을 다시 만나서 더 기뻐요.
+드디어 쿠지라짱을 집에 데려왔어요. 이 저장소를 다시 열 수 있어서 기쁩니다. 무엇보다 여기에서 여러분을 다시 만나서 더 기뻐요.
 
 — Banan1cee
 
@@ -47,14 +47,14 @@ DeepSeek, GLM, SiliconFlow, Qwen, Doubao, OpenCode와 OpenAI 호환 API를 지�
 
 > **이전 버전에서 업데이트하기**　4.6.3 이하에서는 ‘检查更新’을 누르세요. 업데이트가 보이지 않으면 `data/`와 `config.json`을 백업하고 앱을 완전히 종료한 뒤, [전체 설치 파일](https://github.com/Banan1cee/whale_girl/releases/latest)로 기존 폴더에 덮어쓰세요.
 
-## 징징이는 뭘 할 수 있나요?
+## 쿠지라짱은 뭘 할 수 있나요?
 
-<img align="right" src="images/readme/cheer.webp" width="136" alt="기뻐하는 징징이">
+<img align="right" src="images/readme/cheer.webp" width="136" alt="기뻐하는 쿠지라짱">
 
 **단체 채팅 예시**
 
-> **나**　@징징아 나 면접 붙었어!<br>
-> **징징이**　어제는 분명 안 될 거라더니? 오늘 축하 파티에 내 자리도 남겨 줘!
+> **나**　@쿠지라짱 나 면접 붙었어!<br>
+> **쿠지라짱**　어제는 분명 안 될 거라더니? 오늘 축하 파티에 내 자리도 남겨 줘!
 
 | 기능 | 설명 |
 | --- | --- |
@@ -104,7 +104,7 @@ Windows 설치 파일에는 Node.js, Python 3.12, `wechatauto`, Flutter 런타�
 
 ## 설정
 
-<img align="right" src="images/readme/settings.webp" width="120" alt="윙크하며 슬라이더를 조절하는 징징이">
+<img align="right" src="images/readme/settings.webp" width="120" alt="윙크하며 슬라이더를 조절하는 쿠지라짱">
 
 `data/settings.json`이 `config.json`보다 우선합니다. ‘设置 → 管理员魔咒’에서 관리 암호를 설정하세요. 등록된 주인이 개인 채팅에서 인증하면 관리 명령을 사용할 수 있습니다. Windows 관리자 권한은 필요하지 않습니다. [설정 예시](../config/config.example.json)<br clear="right">
 
@@ -139,7 +139,7 @@ Linux 버전은 프로세스 관리자, CLI, Flutter와 웹 제어 화면, Xvfb,
 
 ## 개발
 
-<img align="right" src="images/readme/coding.webp" width="118" alt="동그란 안경을 쓰고 코딩하는 징징이">
+<img align="right" src="images/readme/coding.webp" width="118" alt="동그란 안경을 쓰고 코딩하는 쿠지라짱">
 
 빌드와 릴리스 과정은 [기여 안내서](../CONTRIBUTING.md)에 있습니다. 코어는 CommonJS를 사용하며 런타임 npm 의존성이 없습니다. `npm test`와 `npm run ci`로 검증할 수 있습니다. [회귀 테스트 범위](回归测试覆盖对照.md)
 
@@ -173,7 +173,7 @@ whale-girl/
 
 ## 보안 및 개인정보
 
-<img align="right" src="images/readme/privacy.webp" width="132" alt="자물쇠를 안고 쉿 하는 징징이">
+<img align="right" src="images/readme/privacy.webp" width="132" alt="자물쇠를 안고 쉿 하는 쿠지라짱">
 
 - 클라우드 모델을 사용하면 답변에 필요한 대화 내용이 선택한 서비스 제공자에게 전송됩니다. [개인정보 처리방침](PRIVACY.md)
 - 독립 HTTP 코어의 기본 주소는 `127.0.0.1:8787`입니다. 외부 접속용 로그인이 없으므로 인터넷에 공개하지 마세요.
@@ -199,6 +199,6 @@ whale-girl/
 ---
 
 <p align="center">
-  <img src="images/readme/farewell.webp" width="150" alt="작은 고래와 함께 파도 위에서 손을 흔드는 징징이"><br>
+  <img src="images/readme/farewell.webp" width="150" alt="작은 고래와 함께 파도 위에서 손을 흔드는 쿠지라짱"><br>
   끝까지 읽어 줘서 고마워요. 단체 채팅방에서 또 만나요!
 </p>
