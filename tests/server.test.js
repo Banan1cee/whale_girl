@@ -575,6 +575,52 @@ test('人设调教接口：读、改、恢复默认', async () => {
     await app.close();
   }
 });
+test('桥接失败回执受数量与时效约束，过期不误计', t => {
+  const { Gateway } = require('../src/adapters/gateway');
+  const gw = new Gateway({ platform: 'wechat' });
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
+  const first = gw.issueDeliveryId();
+  for (let i = 0; i < 1024; i++) gw.issueDeliveryId();
+  assert.equal(gw.localDeliveries.size, 1024);
+  assert.equal(gw.reportRateLimited(first), false);
+  const last = gw.issueDeliveryId();
+  now += 300000;
+  assert.equal(gw.reportRateLimited(last), false);
+  gw.issueDeliveryId();
+  assert.equal(gw.localDeliveries.size, 1);
+  assert.equal(gw.stats.failed, 0);
+});
+
+test('仅本机桥接可回传限流失败，同一回执只计一次且不重发', async t => {
+  const inboundToken = 'fixture-bridge-delivery';
+  const app = await boot({ gateway: { wechat: { enabled: true, inboundToken, outboundUrl: '' } } });
+  t.after(() => app.close());
+  const gw = app.runtime.gateways.get('wechat');
+  const headers = { 'content-type': 'application/json', 'x-bot-token': inboundToken, 'x-whale-bridge': '1' };
+  const reply = await (await fetch(app.url + '/webhook/wechat', {
+    method: 'POST', headers,
+    body: JSON.stringify({ chat_id: 'synthetic', chat_type: 'private', sender_id: 'sample', text: '在吗', msg_id: 'local-test' }),
+  })).json();
+  assert.match(reply.deliveryId, /^[a-f0-9]{32}$/);
+  const { failed, received } = gw.status();
+  const report = (body, extra) => fetch(app.url + '/api/bridge/delivery-fail', {
+    method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(body),
+  });
+  const failure = { deliveryId: reply.deliveryId, reason: 'rate_limited' };
+  assert.equal((await report(failure, { 'x-bot-token': 'wrong' })).status, 403);
+  assert.equal((await report(failure, { 'x-whale-bridge': '0' })).status, 403);
+  assert.equal((await report({ ...failure, reason: 'arbitrary' })).status, 400);
+  assert.equal((await report({ ...failure, deliveryId: '0'.repeat(32) })).status, 404);
+  assert.equal(gw.status().failed, failed);
+  assert.equal((await report(failure)).status, 200);
+  assert.equal((await report(failure)).status, 404);
+  assert.equal(gw.status().failed, failed + 1);
+  assert.equal(gw.status().received, received);
+  assert.equal(gw.status().lastError, 'rate_limited');
+  assert.ok(!JSON.stringify(gw.status()).includes(reply.deliveryId));
+});
+
 test('本地桥接请求不会被误报「回复只打印在控制台」', async () => {
   const app = await boot({
     gateway: {
@@ -602,6 +648,7 @@ test('本地桥接请求不会被误报「回复只打印在控制台」', async
     });
     const data2 = await res2.json();
     assert.equal(data2.outbound.local, false, '没有标记就不该当成本地桥接');
+    assert.equal(data2.deliveryId, undefined);
   } finally {
     await app.close();
   }

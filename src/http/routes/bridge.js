@@ -1,6 +1,7 @@
 'use strict';
 
 const { json, readBody } = require('../util');
+const { isLoopbackRequest } = require('../security');
 
 module.exports = function register(router) {
   // 桥接心跳：让状态接口知道「桥接在不在、UIA 通不通」。没这个，服务端只能看到
@@ -14,6 +15,23 @@ module.exports = function register(router) {
     const result = gw.heartbeat(hb);
     if (runtime.contacts?.refreshRequestedAt) result.contactsRefresh = runtime.contacts.refreshRequestedAt;
     return json(res, 200, result);
+  });
+
+  router.post('/api/bridge/delivery-fail', async (runtime, req, res) => {
+    const gateway = runtime.gateways.get('wechat');
+    if (!isLoopbackRequest(req) || req.headers['x-whale-bridge'] !== '1' ||
+        !req.headers['x-bot-token'] || !gateway?.verifyToken(req, null)) {
+      return json(res, 403, { ok: false, error: '需要本机桥接凭据' });
+    }
+    const body = await readBody(req);
+    if (body?.reason !== 'rate_limited' || typeof body.deliveryId !== 'string' ||
+        !/^[a-f0-9]{32}$/.test(body.deliveryId)) {
+      return json(res, 400, { ok: false, error: '回执不正确' });
+    }
+    if (!gateway.reportRateLimited(body.deliveryId)) {
+      return json(res, 404, { ok: false, error: '回执已失效' });
+    }
+    return json(res, 200, { ok: true });
   });
 
   // 网关入口：POST /webhook/{platform}（当前只有 wechat）
