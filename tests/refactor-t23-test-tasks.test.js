@@ -246,7 +246,8 @@ test('the delegated Node task runs once and its failure remains a failure withou
     spawn(file, args) { calls.push({ file, args }); return { status: 23 }; } });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].file, process.execPath);
-  assert.deepEqual(Array.from(calls[0].args), ['--test', '--test-concurrency=4', 'tests/*.test.js']);
+  const concurrency = process.platform === 'win32' && process.env.WHALE_NODE_TEST_CONCURRENCY || '4';
+  assert.deepEqual(Array.from(calls[0].args), ['--test', '--test-concurrency=' + concurrency, 'tests/*.test.js']);
   assert.equal(result.exitCode, 1);
   assert.equal(result.tasks[0].status, 'error');
   assert.equal(result.tasks[0].caseExecution, 'not_observed');

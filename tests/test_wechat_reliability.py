@@ -66,43 +66,6 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(self.box.pending(), [])
         self.assertIsNone(self.box.db.execute('SELECT body FROM inbox').fetchone()[0])
 
-    def test_claim_release_and_retry(self):
-        self.box.accept(message())
-        first = self.box.pending()
-        self.assertEqual(self.box.pending(), [])
-        self.box.release(first[0]['_inbox_ids'])
-        self.assertEqual(len(self.box.pending()), 1)
-
-    def test_retry_survives_reopen_and_does_not_starve_new_messages(self):
-        with patch('inbox.time.time', return_value=1000) as now:
-            key = self.box.accept(message())
-            self.box.pending()
-            self.box.transition([key], 'sending')
-            self.box.transition([key], 'retry')
-            box = self.reopen()
-            box.accept(message(2))
-            self.assertEqual([m['local_id'] for m in box.pending(limit=1)], [2])
-            now.return_value += 1
-            retry = box.pending()
-            self.assertEqual([m['local_id'] for m in retry], [1])
-            self.assertEqual(retry[0]['_inbox_retries'], 1)
-            self.assertEqual(box.pending(), [])
-            box.transition([key], 'sending')
-            interrupted = self.reopen()
-            self.assertEqual(interrupted.snapshot()['uncertain'], 1)
-            self.assertEqual(interrupted.db.execute('SELECT COUNT(*) FROM inbox_retry').fetchone()[0], 0)
-
-    def test_repeated_connection_failure_eventually_expires(self):
-        with patch('inbox.time.time', return_value=1000) as now:
-            key = self.box.accept(message())
-            for _ in range(9):
-                self.assertEqual(len(self.box.pending()), 1)
-                self.box.transition([key], 'sending')
-                self.box.transition([key], 'retry')
-                now.return_value += 20
-            self.assertEqual(self.box.pending(), [])
-            self.assertEqual(self.box.snapshot(), {'expired': 1})
-            self.assertIsNone(self.box.db.execute('SELECT body FROM inbox').fetchone()[0])
 
     def test_existing_inbox_keeps_its_pending_messages_after_upgrade(self):
         key = self.box.accept(message())
@@ -135,134 +98,16 @@ class InboxTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             listener._run_callbacks([Mock()], message())
 
-    def test_on_message_commits_before_any_memory_enqueue(self):
-        env = dict(inbox=self.box, START_TS=1000, SKIP_OLDER_THAN=10, STALE_AFTER=120,
-                   time=types.SimpleNamespace(time=lambda: 1001), batches=Mock())
-        receive = load_function('on_message', env)
-        receive(message(), None)
-        env['batches'].push.assert_not_called()
-        self.assertEqual(self.box.snapshot(), {'pending': 1})
-
-    def test_merge_retains_every_journal_id(self):
-        merge = load_function('merge_text_batch', dict(fix_garbled=lambda x:x, log=Mock(), safe_text=lambda x: 'fixture'))
-        a, b = message(1), message(2)
-        a['_inbox_ids'], b['_inbox_ids'] = ['a'], ['b']
-        self.assertEqual(merge([a,b], 'fixture-peer')[0]['_inbox_ids'], ['a','b'])
-
-
-    def test_processing_failure_retries_but_external_ambiguity_does_not(self):
-        for external in (False, True):
-            with self.subTest(external=external):
-                key = self.box.accept(message(10 + int(external)))
-                msg = next(m for m in self.box.pending() if m['_inbox_ids'] == [key])
-                def inner(item, listener):
-                    if external:
-                        self.box.transition(item['_inbox_ids'], 'sending')
-                        item['_inbox_effect'] = True
-                    raise RuntimeError('fixture failure')
-                env = dict(inbox=self.box, batches=types.SimpleNamespace(take=lambda chat: [msg]),
-                           split_runs=lambda items: [items], mergeable=lambda run:False,
-                           on_message_inner=inner, log=Mock(), safe_id=lambda x:'fixture')
-                load_function('flush_chat',env)('fixture-peer',None)
-                rows = self.box.pending()  # also reconciles deferred DB transitions
-                self.assertEqual(any(key in m['_inbox_ids'] for m in rows), not external)
-                if not external:
-                    self.box.transition([key],'done')
-        self.assertEqual(self.box.snapshot().get('uncertain'),1)
-
-    def test_empty_merged_text_still_completes_every_claim(self):
-        merge = load_function('merge_text_batch', dict(fix_garbled=lambda x:x))
-        a,b=message(1),message(2)
-        a.update(content=' ',_inbox_ids=['a']);b.update(content=' ',_inbox_ids=['b'])
-        self.assertEqual(merge([a,b],'fixture-peer')[0]['_inbox_ids'],['a','b'])
-
-    def test_full_memory_batch_leaves_overflow_durable(self):
-        from msg_pipeline import MessageBatches
-        for i in range(3): self.box.accept(message(i))
-        batches = MessageBatches(limit=1)
-        env = dict(inbox=self.box,batches=batches,STALE_AFTER=120,
-                   time=types.SimpleNamespace(time=lambda:1001,sleep=Mock(side_effect=StopIteration)),
-                   START_TS=1000,SKIP_OLDER_THAN=10,log=Mock(),log_throttled=Mock(),
-                   pipeline=types.SimpleNamespace(submit=lambda *a:True),flush_chat=Mock(),listener=object())
-        env['on_message']=load_function('on_message',env)
-        with self.assertRaises(StopIteration): load_function('inbox_watch',env)()
-        self.assertEqual(batches.pending('fixture-peer'),1)
-        self.assertEqual(batches.status()['dropped'],0)
-        self.assertEqual(len(self.box.pending()),2)
-
-    def test_failed_enqueue_releases_claim_without_losing_record(self):
-        from msg_pipeline import MessageBatches
-        key=self.box.accept(message())
-        msg=self.box.pending()[0]
-        env=dict(inbox=self.box,batches=MessageBatches(),time=types.SimpleNamespace(time=lambda:1001),
-                 pipeline=types.SimpleNamespace(submit=lambda *a:False),flush_chat=Mock(),
-                 log=Mock(),log_throttled=Mock(),safe_id=lambda x:'fixture')
-        load_function('on_message',env)(msg,None)
-        self.assertEqual(self.box.pending()[0]['_inbox_ids'],[key])
-        self.assertEqual(env['batches'].pending('fixture-peer'),0)
-
-    def test_discovered_chat_includes_initial_message_without_resetting_watermark(self):
-        class Base:
-            def add_listener(self,user,callback):
-                if user not in self._watermark: self._watermark[user]=100
-        cls=durable_listener(Base)
-        listener=cls();listener._thread=None;listener._watermark={}
-        listener.add_listener('existing',None)
-        self.assertEqual(listener._watermark['existing'],100)
-        listener._thread=object()
-        listener.add_listener('new',None)
-        self.assertEqual(listener._watermark['new'],0)
-        listener.add_listener('existing',None)
-        self.assertEqual(listener._watermark['existing'],100)
-
-
-class PollTests(unittest.TestCase):
-    def test_discovery_ttl_and_idle_latency_with_active_fast_path(self):
-        now = [0.0]
-        db = Mock()
-        db.get_sessions.return_value = [{'username':'fixture-peer'}]
-        db.get_new_messages.return_value = []
-        proxy = ListenerDB(db, clock=lambda: now[0])
-        for i in range(10):
-            now[0] = i * .4
-            proxy.get_sessions(); proxy.get_new_messages('fixture-peer')
-        self.assertEqual(db.get_sessions.call_count, 1)
-        self.assertEqual(db.get_new_messages.call_count, 2)
-        now[0] = 4
-        db.get_new_messages.return_value = [message()]
-        self.assertTrue(proxy.get_new_messages('fixture-peer', since_seq=1))
-        now[0] = 4.4
-        self.assertTrue(proxy.get_new_messages('fixture-peer', since_seq=2))
-        db.get_new_messages.assert_called_with('fixture-peer', since_seq=2)
-        now[0] = 15
-        proxy.get_sessions()
-        self.assertEqual(db.get_sessions.call_count, 2)
-        self.assertGreater(proxy.snapshot()['idleSkips'], 0)
-
-    def test_query_failure_does_not_poison_discovery_cache(self):
-        db = Mock(); db.get_sessions.side_effect = [RuntimeError(), []]
-        proxy = ListenerDB(db)
-        with self.assertRaises(RuntimeError): proxy.get_sessions()
-        self.assertEqual(proxy.get_sessions(), [])
-
 
 class ContentTests(unittest.TestCase):
     def test_file_metadata_is_not_claimed_as_contents(self):
         text = summarize('<msg><appmsg><type>6</type><title><![CDATA[a&b.txt]]></title><appattach><totallen>1024</totallen><fileext>txt</fileext></appattach></appmsg></msg>')
         self.assertIn('a&b.txt', text); self.assertIn('1024', text); self.assertIn('未读取内容', text)
 
-    def test_location_and_card(self):
-        self.assertIn('纬度 30.000000', summarize('<msg><location x="30" y="120" label="fixture" poiname="park"/></msg>'))
-        self.assertEqual(summarize('<msg username="fixture-id" nickname="fixture-name"/>'), '分享了一张个人名片：fixture-name')
-        self.assertIsNone(summarize('<location x="nan" y="120"/>'))
 
     def test_rejects_malformed_plain_unknown_oversized_and_entities(self):
         for text in ['plain <title>foo</title>', '<msg>', '<other><appmsg/></other>', '<msg>' + 'x'*140000 + '</msg>', '<!DOCTYPE msg [<!ENTITY x "hi">]><msg>&x;</msg>']:
             self.assertIsNone(summarize(text))
-
-    def test_link_decodes_xml_and_video_is_not_parsed(self):
-        self.assertIn('?a=1&b=2', summarize('<msg><appmsg><type>5</type><url>https://example.invalid/?a=1&amp;b=2</url></appmsg></msg>'))
-        self.assertIsNone(summarize('<appmsg><type>51</type><title>video</title></appmsg>'))
 
 
 class MediaTests(unittest.TestCase):

@@ -16,7 +16,7 @@ import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/pages/plugins_page.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
-import 'launcher_regressions_test.dart' show themed;
+import 'support/themed.dart' show themed;
 
 const id = 'context-notes';
 const author = 'Xiaokun2233';

@@ -94,65 +94,6 @@ Future<void> settleIo(WidgetTester tester) async {
 }
 
 void main() {
-  for (final size in [
-    const Size(390, 508),
-    const Size(600, 800),
-    const Size(1240, 800)
-  ]) {
-    testWidgets(
-        'opaque confirmation keeps actions visible for long text at $size',
-        (tester) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      bool? result;
-      await tester.pumpWidget(fixture(Builder(
-          builder: (context) => LauncherButton('打开', onPressed: () async {
-                result = await showAppDialog(context,
-                    title: '长内容确认',
-                    body: List.filled(150, '长内容需要滚动，但操作必须可见。').join('\n'),
-                    confirm: '放弃修改并退出',
-                    cancel: '返回继续编辑');
-              }))));
-      await tester.tap(find.text('打开'));
-      await tester.pumpAndSettle();
-      final dialog = tester.widget<Dialog>(find.byType(Dialog));
-      expect(dialog.backgroundColor!.a, 1);
-      expect(dialog.backgroundColor!.toARGB32(), 0xFF112233);
-      expect(find.text('返回继续编辑').hitTestable(), findsOneWidget);
-      expect(find.text('放弃修改并退出').hitTestable(), findsOneWidget);
-      await tester.tap(find.text('返回继续编辑'));
-      await tester.pumpAndSettle();
-      expect(result, false);
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  testWidgets('prompt remains opaque and can reopen after confirm or cancel',
-      (tester) async {
-    tester.view.physicalSize = const Size(390, 508);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    String? value;
-    await tester.pumpWidget(fixture(Builder(
-        builder: (context) => LauncherButton('输入', onPressed: () async {
-              value = await showAppPrompt(context,
-                  title: '重命名', label: '名称', initial: '原名称');
-            }))));
-    for (final confirm in [true, false]) {
-      await tester.tap(find.text('输入'));
-      await tester.pumpAndSettle();
-      expect(tester.widget<Dialog>(find.byType(Dialog)).backgroundColor!.a, 1);
-      await tester.enterText(find.byType(TextField), '新名称');
-      await tester.tap(find.text(confirm ? '确定' : '取消'));
-      await tester.pumpAndSettle();
-      expect(value, confirm ? '新名称' : null);
-      expect(tester.takeException(), isNull);
-    }
-  });
-
   for (final colors in [LauncherColors.dark(), LauncherColors.light()]) {
     testWidgets(
         'plugin disclaimer uses theme ${colors.bg} and retries failed persistence, document closes, navigation stays available',

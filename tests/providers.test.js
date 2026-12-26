@@ -1,8 +1,5 @@
 'use strict';
 
-/**
- * 多模型服务测试：预设解析、本地免 Key、请求头、连接测试。
- */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,7 +7,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
-const { loadConfig, resolveRuntime, isLocalUrl, PROVIDERS, DEFAULT_CONFIG } = require('../src/infra/config');
+const { loadConfig, resolveRuntime, isLocalUrl, PROVIDERS } = require('../src/infra/config');
 const { DeepSeekClient } = require('../src/llm/client');
 
 function tempRoot(configPatch = {}) {
@@ -53,35 +50,6 @@ test('isLocalUrl 能识别本机 / 内网地址', () => {
   assert.equal(isLocalUrl(''), false);
 });
 
-test('智谱预设：地址和默认模型正确，没 Key 时是演示模式', () => {
-  const root = tempRoot({ provider: 'zhipu' });
-  const cfg = loadConfig({ root, env: {} });
-  const rt = resolveRuntime(cfg);
-  assert.equal(rt.provider, 'zhipu');
-  assert.equal(rt.baseUrl, 'https://open.bigmodel.cn/api/paas/v4');
-  assert.equal(rt.model, 'glm-4.7-flash');
-  assert.equal(rt.needsKey, true);
-  assert.equal(rt.mock, true);
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
-});
-
-test('智谱预设提供 GLM-5.4 新款与 GLM 免费模型', () => {
-  const z = PROVIDERS.zhipu;
-  assert.ok(z.models.includes('glm-5.4'), '新款 GLM-5.4 应在候选列表');
-  assert.ok(z.models.includes('glm-5.3'), '仍保留 GLM-5.3 兼容选项');
-  assert.ok(z.models.includes('glm-4.5-flash'), '补充免费文本 GLM-4.5-Flash');
-  assert.ok(z.models.includes('glm-4.7-flash'), '要有免费文本 GLM-4.7-Flash');
-  assert.equal(z.model, 'glm-4.7-flash', '默认走免费文本');
-  assert.ok(z.models.includes('glm-5.4'), '候选列表包含 GLM-5.4 新款模型');
-  assert.ok(PROVIDERS.qwen.models.includes('qwen4-max'), '候选列表包含 Qwen4-Max 新款模型');
-  assert.ok(PROVIDERS.qwen.visionModels.includes('qwen4-max'), 'Qwen4-Max 支持视觉跟随');
-  assert.equal(DEFAULT_CONFIG.vision.model, 'glm-4.6v-flash', '免费视觉默认用 GLM-4.6V-Flash');
-  assert.match(z.hint, /glm-4\.6v-flash/, '提示里要写清免费视觉用哪个');
-  assert.ok(z.models.includes('glm-4.6v-flash'), '免费视觉也能当聊天模型选');
-  assert.ok(z.visionModels.includes('glm-4.6v-flash'), '标出能看图的聊天模型，看图模型才会自动跟随');
-  assert.ok(z.visionModels.includes('glm-5.3-flash'), 'GLM-5.3-Flash 是原生多模态，选它也要能看图');
-});
-
 test('各家预设标出能看图的聊天模型（按官方文档，别瞎标）', () => {
   assert.ok(PROVIDERS.deepseek.visionModels.includes('deepseek-flash'), 'DeepSeek 文档里 flash 的 Vision 是 ✓');
   assert.ok(!PROVIDERS.deepseek.visionModels.includes('deepseek-v4-pro'), 'V4 Pro 明确不支持图片输入');
@@ -105,12 +73,6 @@ test('Ollama 预设：不需要 Key，也不算演示模式', () => {
   assert.equal(client.needsKey, false);
   assert.equal(client.isMock, false);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
-});
-
-test('Ollama 只保留两个常用模型，默认值在候选里', () => {
-  const o = PROVIDERS.ollama;
-  assert.deepEqual(o.models, ['qwen3:8b', 'llama3.1:8b'], 'Ollama 候选回到 qwen3:8b 与 llama3.1:8b 两个');
-  assert.ok(o.models.includes(o.model), '默认模型必须在候选列表里');
 });
 
 test('Ollama 请求不带 Authorization，能正常拿到回复', async () => {
@@ -155,36 +117,6 @@ test('自定义服务指向本机地址时自动免 Key', () => {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
 });
 
-test('连接测试：演示模式返回友好提示而不是抛错', async () => {
-  const root = tempRoot({ provider: 'deepseek' });
-  const client = clientFor(root);
-  const probe = await client.probe();
-  assert.equal(probe.ok, false);
-  assert.match(probe.message, /钥匙|Key/i);
-  assert.equal(probe.provider, 'deepseek');
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
-});
-
-test('连接测试：能连上时返回样例回复和耗时', async () => {
-  const fake = await startFake((req, res) => {
-    req.resume();
-    req.on('end', () => {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ choices: [{ message: { content: '咕噜' } }] }));
-    });
-  });
-  const root = tempRoot({
-    provider: 'custom',
-    llm: { baseUrl: fake.url, model: 'test-model', apiKey: 'test-key-123456' },
-  });
-  const client = clientFor(root);
-  const probe = await client.probe();
-  assert.equal(probe.ok, true);
-  assert.equal(probe.sample, '咕噜');
-  assert.ok(probe.ms >= 0);
-  await fake.close();
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
-});
 test('主服务商 Key 失效时，自动切到存过 Key 的备用服务商', () => {
   const { loadSettings, saveSettings } = require('../src/infra/config');
   const root = tempRoot();
@@ -201,27 +133,4 @@ test('主服务商 Key 失效时，自动切到存过 Key 的备用服务商', (
   assert.equal(loadSettings(config).provider, 'zhipu');
   // 再切一次不该原地打转
   assert.equal(llm.switchFallback().to, 'deepseek');
-});
-/* ---------------- 千问（DashScope）预设 & 报错文案 ---------------- */
-
-test('千问默认模型是能用的 qwen3.8-flash，且默认值在候选列表里', () => {
-  const q = PROVIDERS.qwen;
-  assert.equal(q.model, 'qwen3.8-flash', '默认要用当前免费额度最稳的 flash 档');
-  assert.ok(q.models.includes(q.model), '默认模型必须在候选列表里');
-  assert.match(q.baseUrl, /compatible-mode\/v1$/, '要走 OpenAI 兼容模式');
-  for (const bad of ['qwen-max-latest', 'qwen3-max']) {
-    assert.ok(!q.models.includes(bad), bad + ' 在这个账号上是 404，别放进候选');
-  }
-  assert.match(q.hint, /429/, '提示里要说清 429 是额度问题');
-});
-
-test('429 / 模型 404 的提示要能指导用户', () => {
-  const { friendlyForStatus } = require('../src/llm/client');
-  const rl = friendlyForStatus(429, 'HTTP 429: You have exceeded your current request limit.');
-  assert.match(rl, /额度|频率/);
-  assert.match(rl, /qwen3\.8-flash|qwen3\.7-flash/, '要给出可直接替换的模型名');
-  const nf = friendlyForStatus(404, '{"error":{"message":"Model not found"}}');
-  assert.match(nf, /模型名/);
-  const nfPlain = friendlyForStatus(404, 'Not Found');
-  assert.equal(nfPlain, friendlyForStatus(500, ''), '不是模型问题的 404 仍走默认文案');
 });

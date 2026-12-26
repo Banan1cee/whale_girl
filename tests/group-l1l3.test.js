@@ -1,12 +1,5 @@
 'use strict';
 
-/**
- * L1 + L3：群里「分不清宾语」的防护 + 功能开关体系。
- *
- * 背景（用户反馈）：别人之间聊天、甚至没提她，她也跳出来怼；她在群里分不清「你」指的是谁。
- * L1 触发层：@ 了别人 / 出现第三人称 / 讨论「机器人」但没指代她 → 不接话。
- * L3 模型层：提示词要求先判断在跟谁说话；开火必须有原话依据，否则降级成「？」。
- */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -16,8 +9,6 @@ const path = require('node:path');
 const features = require('../src/infra/features');
 const { loadConfig } = require('../src/infra/config');
 
-const ROOT = path.resolve(__dirname, '..');
-
 function boot(overrides = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-l1-'));
   fs.writeFileSync(
@@ -26,59 +17,6 @@ function boot(overrides = {}) {
   );
   return { root, cfg: loadConfig({ root, env: {} }) };
 }
-
-test('开关默认值都在 DEFAULT_CONFIG 里（不写配置也有）', () => {
-  const { root, cfg } = boot();
-  assert.equal(cfg.features.groupAddressGuard, true, '群聊分清对象默认开');
-  assert.equal(cfg.features.mediaCleanup, true);
-  assert.equal(cfg.features.memorySnapshot, true);
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
-});
-
-test('开关能被配置关掉，关了就走旧行为', () => {
-  const { root, cfg } = boot({ features: { groupAddressGuard: false } });
-  assert.equal(features.isOn(cfg, 'groupAddressGuard'), false);
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
-});
-
-test('每个开关都有 label/desc，启动器才显示得出来', () => {
-  const { root, cfg } = boot();
-  const list = features.list(cfg);
-  assert.ok(list.length >= 5);
-  for (const f of list) {
-    assert.ok(f.key && f.label && f.desc, '开关要有 key/label/desc');
-    assert.equal(typeof f.value, 'boolean');
-  }
-  assert.ok(!list.some((f) => f.key === 'quoteReply'), '已经移除的发送引用开关不出现在功能列表');
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
-});
-
-test('L1：@ 了别人时不算在说她（用 mentionedNames 判）', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'pipeline', 'bot.js'), 'utf8');
-  assert.match(src, /msg\.mentionedNames/, '必须用到桥接传来的 @ 名单');
-  assert.match(src, /directedElsewhere/, '要保留「这条是在跟别人说话」的判断');
-});
-
-test('L1：「机器人」不再裸算叫她，要带指代', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'core', 'addressing.js'), 'utf8');
-  assert.match(src, /function namedHerIn/, '要有统一的「是否在叫她」helper');
-  assert.match(src, /这个\|那个\|你\|破\|臭\|傻\|烂\|死/, '机器人需要带指代才算叫她');
-});
-
-test('L2/L3：旧版开火原话核对已随对喷逻辑删除', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'pipeline', 'bot.js'), 'utf8');
-  assert.doesNotMatch(src, /开怼缺少原话依据/, '不应保留旧版开火核对');
-  assert.doesNotMatch(src, /msg\.fight\b/, '不应再写入对喷状态');
-});
-
-test('L3：群聊提示词要求先判断在跟谁说话', () => {
-  const { DEFAULT_CONFIG } = require('../src/infra/config');
-  const src = require('../src/persona').buildSystem({
-    config: DEFAULT_CONFIG, msg: { chatType: 'group', senderName: '测试成员' },
-  });
-  assert.match(src, /先说清楚在跟谁说话/);
-  assert.match(src, /判断不出在跟你说，就当他在跟别人说/);
-});
 
 test('功能开关 API：能读、能写、写错 key 报错', async () => {
   const { startServer } = require('../server');

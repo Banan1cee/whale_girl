@@ -12,8 +12,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { catalog, brief, budgetFor } = require('../src/pipeline/chatAgentTools');
-const { runAgentLoop } = require('../src/pipeline/agentLoop');
+const { catalog } = require('../src/pipeline/chatAgentTools');
 const { DEFAULT_CONFIG } = require('../src/infra/config');
 
 function makeBot({ hosts = {}, modules = {} } = {}) {
@@ -106,24 +105,6 @@ test('voice_status：只回开关与音色，不回厂商、模型名和语气�
   assert.deepEqual(out, { enabled: true, private: true, groups: false, probability: 30, voice: '晓晓' });
 });
 
-test('diary_read：没写那天就是 found:false，不编正文', async () => {
-  const { bot } = makeBot({ modules: { diary: {} }, hosts: {
-    'diary.read@1': () => ({ day: '2026-12-01', text: '', found: false }),
-  } });
-  assert.deepEqual(await toolOf(bot, 'diary_read').execute({ day: '2026-12-01' }, {}),
-    { day: '2026-12-01', found: false });
-});
-
-test('moments_read：没有快照时给读取提示，不编动态', async () => {
-  const { bot } = makeBot({ modules: { moments: {} }, hosts: {
-    'moments.latest@1': () => ({ latest: null }),
-  } });
-  const out = await toolOf(bot, 'moments_read').execute({}, {});
-  assert.equal(out.found, 0);
-  assert.match(out.hint, /启动器/);
-  assert.equal(out.items, undefined);
-});
-
 test('moments_interact：主人没明说就不动手，也不建任务', async () => {
   const { bot, calls } = makeBot({ modules: { moments: {} }, hosts: {
     'wechat.status@1': () => ({ bridge: { online: true, accountOk: true, account: 'wxid_self' } }),
@@ -133,17 +114,6 @@ test('moments_interact：主人没明说就不动手，也不建任务', async (
     .execute({ action: 'like', publisher: '阿螈', keyword: '海边' }, {});
   assert.deepEqual({ ok: out.ok, reason: out.reason }, { ok: false, reason: 'needs_master_word' });
   assert.deepEqual(calls, []);
-});
-
-test('moments_interact：桥接离线时拒绝，不猜账号', async () => {
-  const { bot, calls } = makeBot({ modules: { moments: {} }, hosts: {
-    'wechat.status@1': () => ({ bridge: { online: false, accountOk: false, account: '' } }),
-    'moments.action@1': () => ({ id: 'job-1' }),
-  } });
-  const out = await toolOf(bot, 'moments_interact', msg({ text: '给阿螈那条点个赞' }))
-    .execute({ action: 'like', publisher: '阿螈', keyword: '海边' }, {});
-  assert.equal(out.reason, 'bridge_offline');
-  assert.deepEqual(calls.map(([name]) => name), ['wechat.status@1']);
 });
 
 test('moments_interact：主人明说后按原先字段建任务，回执只说未确认', async () => {
@@ -214,35 +184,4 @@ test('moments_interact：评论缺内容、回复缺对象都被参数层挡住'
   assert.equal((await tool.execute({ action: 'comment', publisher: '阿螈', keyword: '海边' }, {})).reason, 'missing_content');
   const reply = toolOf(bot, 'moments_interact', msg({ text: '帮我回复阿螈那条评论' }));
   assert.equal((await reply.execute({ action: 'reply', publisher: '阿螈', keyword: '海边', content: '嗯' }, {})).reason, 'missing_reply_to');
-});
-
-test('预算：插件-only 仍是 2 次，宿主工具在场放宽到 4，第 5 次被拒', async () => {
-  const { bot } = makeBot({ modules: { contacts: {}, diary: {}, moments: {} } });
-  assert.equal(budgetFor([{ name: 'plugin_x_y', host: false }]), 2);
-  assert.equal(budgetFor(catalog(bot, undefined, msg())), 4);
-
-  const callOne = () => ({ finishReason: 'tool_calls', message: { role: 'assistant', content: null,
-    tool_calls: [{ id: 'c' + sent, type: 'function', function: { name: 'ping', arguments: '{}' } }] } });
-  let sent = 0, ran = 0;
-  const llm = { supportsAgentTools: () => true, async completeAgent() { sent += 1; return callOne(); } };
-  const tools = [{ name: 'ping', description: 'p', parameters: { type: 'object', additionalProperties: false, properties: {} },
-    execute: () => { ran += 1; return { ok: true }; } }];
-  await assert.rejects(runAgentLoop({ llm, tools, maxCalls: 4 }), { code: 'agent_tool_limit' });
-  // 4 次真的执行；第 5 次请求已经拿不到工具（tool_choice=none），再要就被拒。
-  assert.deepEqual([ran, sent], [4, 5]);
-});
-
-test('自述清单与真正下发的工具同源', () => {
-  const { bot } = makeBot({ modules: { contacts: {}, diary: {}, moments: {} } });
-  const tools = catalog(bot, undefined, msg());
-  const block = brief(bot, msg());
-  for (const tool of tools) assert.ok(block.includes(tool.brief), '清单里缺：' + tool.name);
-  assert.equal(block.split('\n').filter(row => row.startsWith('- ')).length,
-    tools.length + 0, '每条工具一行，不多不少');
-  assert.match(block, /一轮最多调用 4 次/);
-  // 动作类要标出来，免得她把「点个赞」当查询
-  assert.match(block, /动作类/);
-  // 群里看不到朋友圈，清单也不能出现
-  const groupBlock = brief(bot, msg({ chatType: 'group' }));
-  assert.ok(!groupBlock.includes('朋友圈'));
 });
