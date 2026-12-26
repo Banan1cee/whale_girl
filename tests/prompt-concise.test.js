@@ -22,13 +22,38 @@ test('普通聊天不注入随机心情、生活状态或无关纠错', () => {
   const p = parts({}, { isMaster: true });
   assert.doesNotMatch(p.tail, /语气底子|此刻：|有点困|本条不是挑衅|身份纠错/);
   assert.doesNotMatch(p.system, /身份纠错/);
-  assert.match(p.system, /认真问题按需要展开/);
+  assert.match(p.system, /回答复杂问题时提供足够的信息/);
 });
 
 test('自定义人设不被宿主强加暴躁性格', () => {
   const p = parts({ customPrompt: '你是温和理性的图书管理员。' });
   assert.match(p.system, /温和理性的图书管理员/);
   assert.doesNotMatch(p.system, /核心性格：|被挑衅时|贴吧老哥/);
+});
+
+test('宿主通用提示保留自定义人设的表达、情绪和冲突风格', () => {
+  const p = parts({ customPrompt: '被挑衅时要毒舌回击，情绪可以延续到下一轮。' }, {
+    chatType: 'group', isMaster: true,
+  });
+  assert.match(p.system, /是否简短、玩梗、安慰、反驳或延续情绪，按当前人设和语境决定/);
+  assert.match(p.system, /是否回应、是否站队或打圆场按当前人设和本轮语境决定/);
+  assert.match(p.system + p.tail, /回应主人的语气和情绪按当前人设及语境决定/);
+  assert.doesNotMatch(p.system, /和一群朋友一起聊天|是否延续上一轮情绪/);
+  assert.match(p.system, /已明确请求你回应时，只有确实存在影响回答的歧义时才简短澄清/);
+  assert.match(p.system, /不替别人传话，不透露隐私/);
+  assert.match(p.system, /silence:10/);
+  assert.doesNotMatch(p.system, /最多打个圆场|主人骂你时不要回骂|不延续上一轮的火气/);
+  assert.ok(p.system.startsWith('被挑衅时要毒舌回击'));
+});
+
+test('人设风格仍受对象识别、权限和真实操作边界约束', () => {
+  const p = parts({ customPrompt: '被挑衅时要毒舌回击。' }, {
+    chatType: 'group', isMaster: true,
+  });
+  assert.match(p.system, /反击前也要确认冒犯对象和语境/);
+  assert.match(p.system + p.tail, /主人认证只说明身份/);
+  assert.match(p.system + p.tail, /管理操作由程序验证并执行/);
+  assert.match(p.system + p.tail, /不声称完成未发生的操作/);
 });
 
 test('允许顶嘴不等于当前正在挨骂', () => {
