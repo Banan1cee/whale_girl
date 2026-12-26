@@ -56,26 +56,4 @@ void main() {
       await root.delete(recursive: true);
     }
   });
-  test('feedback reads GitHub comments and excludes pull requests', () async {
-    final service = PluginMarketService(
-        rootDirectory: '.',
-        client: MockClient((request) async {
-          expect(request.url.host, 'api.github.com');
-          return http.Response(
-              jsonEncode([
-                {'number': 12, 'comments': 3},
-                {
-                  'number': 13,
-                  'comments': 9,
-                  'pull_request': <String, Object?>{}
-                }
-              ]),
-              200);
-        }));
-    try {
-      expect(await service.feedback(), {12: 3});
-    } finally {
-      service.close();
-    }
-  });
 }

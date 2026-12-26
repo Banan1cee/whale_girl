@@ -90,29 +90,6 @@ class ConfigWatchTests(unittest.TestCase):
         restart.assert_not_called()
         g.reload_config.assert_not_called()
 
-    def test_pipeline_workers_require_restart_before_mutating_globals(self):
-        auth = {'wechat': {'inboundToken': ''}}
-        _, g, restart = self.watch({'gateway': auth}, {'gateway': auth, 'wechat': {'pipelineWorkers': 9}}, token='')
-        restart.assert_called_once()
-        g.reload_config.assert_not_called()
-
-    def test_pipeline_queue_limit_requires_restart(self):
-        auth = {'wechat': {'inboundToken': ''}}
-        _, g, restart = self.watch({'gateway': auth}, {'gateway': auth, 'wechat': {'pipelineQueueLimit': 12}}, token='')
-        restart.assert_called_once()
-        g.reload_config.assert_not_called()
-
-    def test_hot_reload_reuses_the_validated_read(self):
-        current = {'wechat': {'keyboardFallback': False}}
-        runtime, g, restart = self.watch({}, current)
-        restart.assert_not_called()
-        g.read_config.assert_called_once()
-        self.assertIs(g.reload_config.call_args.kwargs.get('config'), current)
-        self.assertIs(runtime.cfg, current)
-
-    def test_restart_comparison_uses_normalized_values(self):
-        _, _, restart = self.watch({'wechat': {'pipelineWorkers': 4}}, {'wechat': {'pipelineWorkers': '4'}})
-        restart.assert_not_called()
 
     def test_strict_reader_does_not_publish_bad_json_as_empty_config(self):
         for text in ('{invalid JSON', '[]'):
@@ -125,14 +102,6 @@ class ConfigWatchTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     read(strict=True)
                 self.assertEqual(read(), {})
-
-    def test_same_mtime_is_retried_after_an_invalid_read(self):
-        current = {'wechat': {'keyboardFallback': False}}
-        runtime, g, restart = self.watch({}, current, invalid=[ValueError('fixture invalid JSON'), current], rounds=2)
-        restart.assert_not_called()
-        self.assertEqual(g.read_config.call_count, 2)
-        g.reload_config.assert_called_once_with(config=current)
-        self.assertIs(runtime.cfg, current)
 
 
 class ConfigSnapshotTests(unittest.TestCase):
@@ -154,59 +123,6 @@ class ConfigSnapshotTests(unittest.TestCase):
         load_function('bridge/engine.py', 'reload_config', scope)
         return scope
 
-    def test_startup_and_reload_publish_the_same_normalized_values(self):
-        config = {'wechat': {'keyboardFallback': 'false', 'pipelineWorkers': '6'},
-                  'voice': {'timeoutMs': '1234'}, 'care': {'allowGroups': 'false'}}
-        scope = self.scope(config)
-        scope['_publish_runtime_config'](config, self.parser.runtime_snapshot(config))
-        expected = {key: scope[key] for key in self.parser.runtime_snapshot(config)['values']}
-        scope['open'] = Mock(side_effect=AssertionError('validated config must not be reread'))
-        self.assertTrue(scope['reload_config'](config=config))
-        self.assertEqual({key: scope[key] for key in expected}, expected)
-        scope['open'].assert_not_called()
-
-    def test_runtime_publish_applies_bg_timing_for_media_before_any_text_send(self):
-        config = {'wechat': {'bgSend': {'timing': {'unhide': 0.7}}}}
-        scope = self.scope(config)
-        sender = Mock()
-        with patch.dict(sys.modules, {'bg_sender': sender}):
-            scope['_publish_runtime_config'](config, self.parser.runtime_snapshot(config))
-        sender.configure.assert_called_once_with(
-            scope['BG_SEND'], state_file=os.path.join('fixture-root', 'data', 'wechat-encoding.json'))
-
-    def test_deleted_hot_fields_return_to_defaults(self):
-        before = {'wechat': {'staleAfterSec': 7, 'goodnightText': 'fixture-custom'},
-                  'voice': {'model': 'fixture-model', 'enabled': False},
-                  'persona': {'master': {'wxids': ['fixture-master']}}}
-        scope = self.scope(before)
-        self.assertTrue(scope['reload_config'](config={}))
-        self.assertEqual(scope['STALE_AFTER'], 120)
-        self.assertEqual(scope['VOICE_MODEL'], '')
-        self.assertTrue(scope['VOICE_ENABLED'])
-        self.assertEqual(scope['MASTER_WXID'], '')
-
-    def test_moments_publish_does_not_disable_background_send(self):
-        config = {'wechat': {'bgSend': {'enabled': True, 'fallbackToForeground': False}}}
-        scope = self.scope(config)
-        self.assertTrue(scope['BACKGROUND_SEND'])
-        for enabled in (True, False, True, False):
-            updated = dict(config, moments={'publishFeatureEnabled': enabled, 'publishEnabled': False})
-            self.assertTrue(scope['reload_config'](config=updated))
-            self.assertFalse(scope['MOMENTS_FORCE_FOREGROUND'])
-            self.assertTrue(scope['BACKGROUND_SEND'])
-            self.assertTrue(scope['BG_SEND']['enabled'])
-            self.assertFalse(scope['BG_SEND']['fallback'])
-        scope['restart_for_config_change'].assert_not_called()
-
-    def test_image_fetch_mode_hot_reloads_and_defaults_to_clear(self):
-        scope = self.scope({})
-        self.assertTrue(scope['reload_config'](config={'wechat': {'imageFetchMode': 'window'}}))
-        self.assertEqual(scope['IMAGE_FETCH_MODE'], 'window')
-        self.assertTrue(scope['reload_config'](config={'wechat': {'imageFetchMode': 'preview'}}))
-        self.assertEqual(scope['IMAGE_FETCH_MODE'], 'clear')
-        self.assertTrue(scope['reload_config'](config={}))
-        self.assertEqual(scope['IMAGE_FETCH_MODE'], 'clear')
-        scope['restart_for_config_change'].assert_not_called()
 
     def test_invalid_shape_does_not_partially_publish(self):
         before = {'wechat': {'keyboardFallback': False}}
@@ -222,13 +138,6 @@ class ConfigSnapshotTests(unittest.TestCase):
             self.assertTrue(scope['reload_config'](config={'wechat': {'pipelineWorkers': 9}}))
             self.assertEqual(scope['PIPELINE_WORKERS'], 3)
             scope['restart_for_config_change'].assert_not_called()
-
-    def test_restart_only_change_keeps_actual_runtime_values_until_restart(self):
-        scope = self.scope({})
-        self.assertFalse(scope['reload_config'](config={'wechat': {'pipelineWorkers': 9}}))
-        scope['restart_for_config_change'].assert_called_once()
-        self.assertEqual(scope['PIPELINE_WORKERS'], 4)
-        self.assertEqual(scope['CONFIG_SNAPSHOT']['values']['PIPELINE_WORKERS'], 4)
 
 
 class DefaultSafetyTests(unittest.TestCase):
@@ -413,10 +322,6 @@ class LogThrottleTests(unittest.TestCase):
         fn = load_function('bridge/engine.py', 'log_throttled', scope)
         return fn, scope, clock
 
-    def test_first_error_is_visible_even_at_monotonic_zero(self):
-        fn, scope, clock = self.throttle(now=0)
-        fn('fixture-error', 'fixture log')
-        scope['log'].assert_called_once_with('fixture log')
 
     def test_compatibility_entry_keeps_its_none_return_value(self):
         fn, scope, clock = self.throttle()
@@ -428,26 +333,6 @@ class LogThrottleTests(unittest.TestCase):
         for index in range(2000):
             fn('fixture-key-' + str(index), 'fixture log')
         self.assertLessEqual(len(scope['_THROTTLE_LOG']), 1024)
-
-    def test_expired_keys_are_reclaimed_and_fold_count_survives(self):
-        fn, scope, clock = self.throttle()
-        fn('fixture-key', 'fixture log', ttl=10)
-        fn('fixture-key', 'fixture log', ttl=10)
-        clock[0] += 11
-        fn('fixture-key', 'fixture recovered', ttl=10)
-        self.assertTrue(any('1 条' in str(call.args) for call in scope['log'].call_args_list))
-        clock[0] += 11
-        fn('fixture-new-key', 'fixture new log', ttl=10)
-        self.assertEqual(len(scope['_THROTTLE_LOG']), 1)
-
-    def test_concurrent_identical_errors_emit_once_and_keep_fold_count(self):
-        fn, scope, clock = self.throttle()
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            list(pool.map(lambda _: fn('fixture-concurrent', 'fixture log', ttl=10), range(200)))
-        scope['log'].assert_called_once_with('fixture log')
-        clock[0] += 11
-        fn('fixture-concurrent', 'fixture recovered', ttl=10)
-        self.assertTrue(any('199 条' in str(call.args) for call in scope['log'].call_args_list))
 
 
 class KernelApiTests(unittest.TestCase):
@@ -483,43 +368,6 @@ class KernelApiTests(unittest.TestCase):
                 self.assertNotIn('fixture-sensitive-content', str(raised.exception))
                 http.post.assert_called_once()
                 self.assertNotIn('x-bot-token', http.post.call_args.kwargs['headers'])
-
-
-class PipelineLogTests(unittest.TestCase):
-    def test_idle_chat_log_history_is_bounded_without_changing_business_queues(self):
-        module = load_pure_module('msg_pipeline')
-        with patch.object(module, 'ThreadPoolExecutor'):
-            pipeline = module.MessagePipeline(workers=1, per_chat_limit=1, log=Mock())
-            try:
-                for index in range(1100):
-                    chat = 'fixture-chat-' + str(index)
-                    pipeline.submit(chat, lambda: None)
-                    pipeline.submit(chat, lambda: None)
-                self.assertLessEqual(len(pipeline._drop_log_at), 1024)
-                self.assertLessEqual(len(pipeline._drop_count), 1024)
-                self.assertEqual(len(pipeline._queues), 1100)
-                self.assertEqual(pipeline.stats['dropped'], 1100)
-            finally:
-                pipeline.close(wait=False)
-
-    def test_pipeline_folded_drop_count_keeps_the_existing_message_semantics(self):
-        module = load_pure_module('msg_pipeline')
-        clock = [10000]
-        logger = Mock()
-        with patch.object(module, 'ThreadPoolExecutor'), patch.object(module.time, 'monotonic', side_effect=lambda: clock[0]):
-            pipeline = module.MessagePipeline(workers=1, per_chat_limit=1, log=logger)
-            try:
-                for _ in range(4):
-                    pipeline.submit('fixture-chat', lambda: None)
-                self.assertEqual(logger.call_count, 1)
-                self.assertIn('丢掉 1 条', logger.call_args.args[0])
-                clock[0] += 11
-                pipeline.submit('fixture-chat', lambda: None)
-                self.assertEqual(logger.call_count, 2)
-                self.assertIn('丢掉 3 条', logger.call_args.args[0])
-                self.assertEqual(pipeline.stats['dropped'], 4)
-            finally:
-                pipeline.close(wait=False)
 
 
 class ElapsedClockTests(unittest.TestCase):

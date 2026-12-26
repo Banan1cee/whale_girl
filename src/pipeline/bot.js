@@ -890,20 +890,22 @@ class Bot {
     // 以前这里用 \s*（零空白也吞）："https://example.com" 被剥成 "//example.com"、
     // "Note: xxx" 也被截断，残缺文本进了提示词/搜索/记忆。wxid 前缀后面本来就有换行/空格，
     // 改成 \s+ 就够了（H8）。
-    const rawText = msg.chatType !== 'group' ? String(msg.text || '') : String(msg.text || '').replace(/^[A-Za-z0-9_\-]{4,}:\s+/, '');
+    const inputText = msg.chatType !== 'group' ? String(msg.text || '') : String(msg.text || '').replace(/^[A-Za-z0-9_\-]{4,}:\s+/, '');
     const spell = String(this.config.admin?.spell || '').trim();
     const isRawPrivateWechatText = msg.platform === 'wechat' && msg.chatType === 'private'
       && msg.contentSource === 'text' && !msg.replyToName && !msg.replyToUserId;
-    const containsAdminSpell = Boolean(spell && rawText.trim() === spell);
+    const containsAdminSpell = Boolean(spell && inputText.trim() === spell);
     const isAdminSpell = Boolean(isRawPrivateWechatText && containsAdminSpell);
+    // 脱敏覆盖所有入口，只有微信私聊原文才有资格进入后续的主人校验。
     if (containsAdminSpell) msg.text = '（已隐藏：管理员魔咒）';
+    const rawText = containsAdminSpell ? msg.text : inputText;
     const selfNames = addressing.herNames(this, msg);
     // 保留引用给上下文，点名、插话、语音请求只看本轮新写的内容。
     const quoteReplyText = typeof msg.quoteReplyText === 'string'
       ? msg.quoteReplyText
       : (typeof msg.replyBody === 'string' ? msg.replyBody : null);
     const quoted = msg.chatType === 'group' && quoteReplyText != null && !containsAdminSpell;
-    const addressingText = containsAdminSpell ? msg.text : (quoted ? quoteReplyText : rawText);
+    const addressingText = quoted ? quoteReplyText : rawText;
     const current = persona.cleanIncomingForPersona(addressingText, this.config, selfNames);
     const clean = quoted ? { ...current, text: rawText, replyText: current.text } : current;
     // 下游的群聊路由只读本轮正文；模型上下文仍使用 clean.text 中的完整引用。

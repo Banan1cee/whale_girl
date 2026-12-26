@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -589,7 +590,10 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _status = 'API 接入设置已保存。';
+        // 失焦保存期间可能又编辑了其他字段，旧请求完成不能代表当前输入已生效。
+        _status = mapEquals(savedDraft, _businessSnapshot('chat'))
+            ? 'API 接入设置已保存。'
+            : 'API 接入设置有新的修改待保存。';
         _commitBusiness('chat', savedDraft);
         if (_apiKey.text.trim() == key) _apiKey.clear();
       });

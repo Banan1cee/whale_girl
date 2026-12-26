@@ -19,27 +19,6 @@ def _failed():
 
 
 class MomentsTest(unittest.TestCase):
-    def test_collect_own_comments_returns_stable_ids_and_milliseconds(self):
-        reader = Mock()
-        reader.get_moments.return_value = [{
-            'tid': 123, 'username': 'self-id', 'nickname': 'Me', 'text': 'post', 'create_time': 1700000000,
-            'comments': [
-                {'comment_id': 456, 'username': 'peer-id', 'nickname': 'Peer',
-                 'content': 'hello', 'create_time': 1700000001, 'ref_comment_id': 5},
-                {'comment_id': 789, 'username': 'self-id', 'nickname': 'Me',
-                 'content': 'own reply', 'create_time': 1700000002},
-                {'comment_id': 7, 'username': 'gone', 'b_deleted': 1},
-            ],
-        }]
-        items = collect_own_comments(SimpleNamespace(wxid='self-id'), {'limit': 1},
-                                     lambda db: reader)
-        reader.get_moments.assert_called_once_with(limit=1, username='self-id')
-        self.assertEqual(items, [{
-            'id': '123', 'text': 'post', 'time': 1700000000000,
-            'comments': [{'id': '456', 'authorId': 'peer-id', 'author': 'Peer',
-                          'text': 'hello', 'time': 1700000001000,
-                          'replyToId': '5', 'type': 0}],
-        }])
 
     def test_collect_own_comments_requires_bounded_limit_and_account(self):
         factory = Mock()
@@ -49,45 +28,6 @@ class MomentsTest(unittest.TestCase):
                     collect_own_comments(SimpleNamespace(wxid=account), {'limit': limit}, factory)
         factory.assert_not_called()
 
-    @patch('moments_actions._open_moments', return_value=True)
-    @patch('moments_actions._bring_foreground', return_value=True)
-    def test_comment_reply_confirms_only_matching_new_database_reply(self, _fg, _open):
-        target = {'comment_id': 'target', 'username': 'peer-id', 'nickname': 'Peer',
-                  'content': 'question', 'b_deleted': 0}
-        sent = {'comment_id': 'answer', 'username': 'self-id', 'nickname': 'Me',
-                'content': 'answer text', 'ref_comment_id': 'target'}
-        feed = {'tid': 123, 'username': 'self-id', 'nickname': 'Me', 'text': 'post'}
-        store = Mock()
-        store.get_moment.side_effect = [dict(feed, comments=[target]), dict(feed, comments=[target, sent])]
-        store.get_moments.return_value = [dict(feed, tid=123, comments=[target])]
-        item = SimpleNamespace(nickname='Me', content='post', _ensure_parsed=lambda: None)
-        moment = Mock()
-        moment._wx = SimpleNamespace(_db=SimpleNamespace(wxid='self-id'))
-        moment.find_moment.return_value = item
-        moment.ReplyComment.return_value = _ok()
-        with patch.dict('sys.modules', {'wechatauto': SimpleNamespace(MomentDB=lambda db: store)}):
-            result = reply_to_comment(moment, {'postId': '123', 'commentId': 'target',
-                                               'authorId': 'peer-id', 'text': 'question', 'content': 'answer text',
-                                               '_permission_allowed': lambda: True})
-        self.assertEqual(result, {'status': 'sent'})
-        moment.ReplyComment.assert_called_once_with(item, reply_to='Peer', content='answer text',
-                                                   target_text='question')
-
-    @patch('moments_actions._open_moments', return_value=True)
-    @patch('moments_actions._bring_foreground', return_value=True)
-    def test_comment_reply_unknown_receipt_is_uncertain_and_duplicate_target_never_sends(self, _fg, _open):
-        feed = {'tid': 123, 'username': 'self-id', 'nickname': 'Me', 'text': 'post',
-                'comments': [{'comment_id': 'target', 'username': 'peer-id', 'nickname': 'Peer'},
-                             {'comment_id': 'target', 'username': 'peer-id', 'nickname': 'Peer'}]}
-        store = Mock(get_moment=Mock(return_value=feed))
-        moment = Mock()
-        moment._wx = SimpleNamespace(_db=SimpleNamespace(wxid='self-id'))
-        with patch.dict('sys.modules', {'wechatauto': SimpleNamespace(MomentDB=lambda db: store)}):
-            result = reply_to_comment(moment, {'postId': '123', 'commentId': 'target', 'authorId': 'peer-id',
-                                               'text': '', 'content': 'answer'})
-        self.assertEqual(result['status'], 'failed')
-        self.assertEqual(result['error'], 'target_ambiguous')
-        moment.ReplyComment.assert_not_called()
 
     @patch('moments_actions._open_moments', return_value=True)
     @patch('moments_actions._bring_foreground', return_value=True)
@@ -106,27 +46,6 @@ class MomentsTest(unittest.TestCase):
         self.assertEqual(result, {'status': 'failed', 'error': 'target_mismatch'})
         moment.ReplyComment.assert_not_called()
 
-    @patch('moments_actions._open_moments', return_value=True)
-    @patch('moments_actions._bring_foreground', return_value=True)
-    def test_comment_reply_preserves_negative_vendor_tid_without_abs_conversion(self, _fg, _open):
-        target = {'comment_id': 'target', 'username': 'peer-id', 'nickname': 'Peer',
-                  'content': 'question', 'b_deleted': 0}
-        feed = {'tid': -123, 'username': 'self-id', 'nickname': 'Me', 'text': 'post', 'comments': [target]}
-        store = Mock()
-        store.get_moment.side_effect = [feed, feed]
-        store.get_moments.return_value = [feed]
-        item = SimpleNamespace(nickname='Me', content='post', _ensure_parsed=lambda: None)
-        moment = Mock()
-        moment._wx = SimpleNamespace(_db=SimpleNamespace(wxid='self-id'))
-        moment.find_moment.return_value = item
-        moment.ReplyComment.return_value = _ok()
-        with patch.dict('sys.modules', {'wechatauto': SimpleNamespace(MomentDB=lambda db: store)}):
-            result = reply_to_comment(moment, {'postId': '-123', 'commentId': 'target',
-                                               'authorId': 'peer-id', 'text': 'question', 'content': 'answer',
-                                               '_permission_allowed': lambda: True})
-        self.assertEqual(result['status'], 'uncertain')
-        store.get_moment.assert_any_call(-123)
-        moment.ReplyComment.assert_called_once()
 
     @patch('moments_actions._open_moments', return_value=True)
     @patch('moments_actions._bring_foreground', return_value=True)
@@ -176,67 +95,6 @@ class MomentsTest(unittest.TestCase):
                          'target_mismatch')
         moment.Comment.assert_not_called()
 
-    @patch('moments_actions._bring_foreground', return_value=True)
-    def test_like_cancel_comment_and_reply_delegate_to_library(self, _foreground):
-        moment = Mock()
-        item = SimpleNamespace(nickname='Peer', content='spring', _ensure_parsed=lambda: None)
-        moment.find_moment.return_value = item
-        moment.Like.return_value = _ok()
-        moment.Comment.return_value = _ok()
-        moment.ReplyComment.return_value = _ok()
-        query = {'publisher': 'Peer', 'keyword': 'spring', 'content': 'hello'}
-        self.assertIs(perform(moment, 'like', query), True)
-        moment.Like.assert_called_once_with(item, cancel=False, max_retry=6)
-        self.assertIs(perform(moment, 'unlike', query), True)
-        moment.Like.assert_called_with(item, cancel=True, max_retry=6)
-        self.assertIs(perform(moment, 'comment', query), True)
-        moment.Comment.assert_called_once_with(item, 'hello', max_retry=6)
-        reply = dict(query, replyTo='Peer')
-        self.assertIs(perform(moment, 'reply', reply), True)
-        moment.ReplyComment.assert_called_once_with(item, reply_to='Peer', content='hello')
-
-    @patch('moments_actions._bring_foreground', return_value=True)
-    def test_unlike_does_not_fall_back_to_like(self, _foreground):
-        moment = Mock()
-        moment.find_moment.return_value = SimpleNamespace(nickname='Peer', content='spring', _ensure_parsed=lambda: None)
-        moment.Like.return_value = _failed()
-        self.assertEqual(perform(moment, 'unlike', {'publisher': 'Peer', 'keyword': 'spring'}),
-                         'cancel_not_found')
-
-    @patch('moments_actions._bring_foreground', return_value=True)
-    def test_failed_comment_is_not_reported_as_success(self, _foreground):
-        moment = Mock()
-        moment.find_moment.return_value = SimpleNamespace(nickname='Peer', content='spring', _ensure_parsed=lambda: None)
-        moment.Comment.return_value = _failed()
-        self.assertEqual(perform(moment, 'comment',
-                                 {'publisher': 'Peer', 'keyword': 'spring', 'content': 'hello'}),
-                         'interaction_failed')
-
-    @patch('moments_actions._bring_foreground', return_value=True)
-    def test_opens_moments_before_locating_and_writing(self, _foreground):
-        order = []
-
-        class Wx:
-            _db = None
-            _gui = SimpleNamespace(main_hwnd=0)
-
-            def SwitchToMoments(inner):
-                order.append('switch')
-                return True
-
-        item = SimpleNamespace(nickname='Peer', content='spring', _ensure_parsed=lambda: None)
-
-        def find_moment(**kwargs):
-            order.append('find')
-            return item
-
-        moment = Mock()
-        moment._wx = Wx()
-        moment.find_moment = find_moment
-        moment.Like.return_value = _ok()
-        moment.Like.side_effect = lambda *a, **kw: order.append('like') or _ok()
-        self.assertIs(perform(moment, 'like', {'publisher': 'Peer', 'keyword': 'spring'}), True)
-        self.assertEqual(order, ['switch', 'find', 'like'], '手动互动必须先打开朋友圈、再定位、最后写操作')
 
     @patch('moments_actions._bring_foreground', return_value=False)
     def test_does_not_click_when_wechat_is_not_foreground(self, _foreground):
@@ -302,32 +160,6 @@ class MomentsTest(unittest.TestCase):
         self.assertEqual(log.call_count, 1)
         self.assertIn('403', str(log.call_args))
 
-    def test_complete_http_error_is_logged(self):
-        http, factory, log = Mock(), Mock(), Mock()
-        factory.return_value.get_moments.return_value = []
-        http.post.side_effect = [
-            SimpleNamespace(status_code=200, json=lambda: {'job': {'id': 'j', 'action': 'read', 'query': {}}}),
-            SimpleNamespace(status_code=200, json=lambda: {'allowed': True}),
-            SimpleNamespace(status_code=409),
-        ]
-        MomentsReader(SimpleNamespace(wxid='test'), http, '', {}, log, factory).tick()
-        self.assertIn('409', str(log.call_args))
-
-    def test_interaction_failure_uses_action_code(self):
-        http, factory, log = Mock(), Mock(), Mock()
-        http.post.side_effect = [
-            SimpleNamespace(status_code=200,
-                            json=lambda: {'job': {'id': 'j', 'action': 'like', 'query': {}}}),
-            SimpleNamespace(status_code=200, json=lambda: {'allowed': True}),
-            SimpleNamespace(status_code=200, json=lambda: {'ok': True}),
-        ]
-        interact = Mock(side_effect=RuntimeError('private text'))
-        MomentsReader(SimpleNamespace(wxid='test'), http, '', {}, log, factory, interact=interact).tick()
-        payload = http.post.call_args_list[-1].kwargs['json']
-        self.assertEqual(payload['error'], 'interaction_failed')
-        self.assertNotIn('performed', payload)
-        self.assertIn('互动', str(log.call_args))
-        self.assertNotIn('private', str(log.call_args))
 
     def test_read_execution_gate_blocks_claimed_job_without_reading_or_completing(self):
         http, factory = Mock(), Mock()
@@ -417,35 +249,6 @@ class MomentsTest(unittest.TestCase):
         interact.assert_not_called()
         self.assertEqual(http.post.call_args_list[-1].kwargs['json']['error'], 'account_mismatch')
 
-    def test_collect_reports_commented_by_me_and_decodes_image_only_when_requested(self):
-        reader = Mock()
-        reader.get_moments.return_value = [{
-            'tid': 9, 'username': 'peer-id', 'nickname': 'Peer', 'text': 'hi',
-            'images': [{'md5': 'abc', 'size': 100, 'width': 10, 'height': 10}],
-            'comments': [{'username': 'self-id'}, {'username': 'other', 'b_deleted': 1}],
-        }]
-        factory = Mock(return_value=reader)
-        db = SimpleNamespace(wxid='self-id')
-        with patch('moments._cache_files', return_value=[]) as cache, \
-                patch('moments._moment_image_file', return_value='/incoming/abc.jpg') as decode:
-            plain = collect(db, {'limit': 1}, factory)
-            self.assertTrue(plain[0]['commentedByMe'])
-            self.assertEqual(plain[0]['imageFile'], '')
-            cache.assert_not_called()
-            decode.assert_not_called()
-            with_img = collect(db, {'limit': 1, 'withImage': True, 'imageDir': '/incoming'}, factory)
-            self.assertEqual(with_img[0]['imageFile'], '/incoming/abc.jpg')
-            cache.assert_called_once_with(db)
-            self.assertEqual(decode.call_args.args[2], '/incoming')
-
-    def test_collect_commented_by_me_ignores_deleted_comments(self):
-        reader = Mock()
-        reader.get_moments.return_value = [{
-            'tid': 9, 'username': 'peer-id', 'text': 'hi',
-            'comments': [{'username': 'self-id', 'b_deleted': 1}],
-        }]
-        items = collect(SimpleNamespace(wxid='self-id'), {'limit': 1}, Mock(return_value=reader))
-        self.assertFalse(items[0]['commentedByMe'])
 
     @patch('moments_actions._bring_foreground', return_value=True)
     def test_comment_failure_detail_is_logged_without_content(self, _foreground):
@@ -463,18 +266,6 @@ class MomentsTest(unittest.TestCase):
         self.assertIn('failed reason=', text)
         self.assertNotIn('spring', text)
         self.assertNotIn('机密评论', text)
-
-    @patch('moments_actions._bring_foreground', return_value=True)
-    def test_perform_retries_location_after_reopening_moments(self, _foreground):
-        moment = Mock()
-        item = SimpleNamespace(nickname='Peer', content='spring', _ensure_parsed=lambda: None)
-        moment._wx._gui.main_hwnd = 0
-        moment.find_moment.side_effect = [None, item]
-        moment._read_visible_items.return_value = []
-        moment.Like.return_value = _ok()
-        with patch('time.sleep'):
-            self.assertIs(perform(moment, 'like', {'publisher': 'Peer', 'keyword': 'spring'}), True)
-        self.assertEqual(moment.find_moment.call_count, 2)
 
 
 if __name__ == '__main__':

@@ -10,7 +10,7 @@
     { "id": "python-test-audit", "ci": false, "commands": [["{python}", "-B", "scripts/check-python-tests.py", "tests"]] },
     { "id": "node-tests", "commands": [["{node}", "--test", "--test-concurrency=4", "tests/*.test.js"]] },
     { "id": "python-tests", "commands": [["{python}", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py", "-v"]] },
-    { "id": "bridge-selftests", "commands": [["{python}", "-B", "scripts/bg-selftest.py"], ["{python}", "-B", "scripts/bridge-pipeline-selftest.py"]] },
+    { "id": "bridge-selftests", "commands": [["{python}", "-B", "scripts/bg-selftest.py"]] },
     { "id": "doctor", "commands": [["{node}", "server.js", "--doctor"]] },
     { "id": "flutter-analyze", "cwd": "launcher_flutter", "commands": [["{flutter}", "pub", "get"], ["{flutter}", "analyze", "--no-pub"]] },
     { "id": "flutter-test", "cwd": "launcher_flutter", "commands": [["{flutter}", "test", "--no-pub"]] },

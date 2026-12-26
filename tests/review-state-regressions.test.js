@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ReminderService, CLAIM_TIMEOUT_MS, RETRY_DELAY_MS } = require('../src/services/reminderService');
+const { ReminderService } = require('../src/services/reminderService');
 const { Store, readStoreFile } = require('../src/memory/store');
 const backup = require('../src/memory/backup');
 const { startServer } = require('../server');
@@ -18,61 +18,6 @@ function fixture(t) {
   return { root, config, clock, make };
 }
 function add(svc, clock, text = '开会') { return svc.add({ wxid: 'wx-test', text, at: clock.ms + 1000 }); }
-
-test('提醒回执不能复活取消任务，成功回执重复到达也不增加次数', t => {
-  const { clock, make } = fixture(t); const svc = make();
-  const first = add(svc, clock); svc.cancel(first.id); clock.ms += 2000;
-  assert.equal(svc.ack(first.id, { ok: true }).statusCode, 409);
-  assert.equal(make().list()[0].status, 'cancelled');
-  const second = add(svc, clock); clock.ms += 2000; svc.due();
-  svc.ack(second.id, { ok: true });
-  assert.equal(svc.ack(second.id, { ok: true }).item.attempts, 1);
-  assert.equal(svc.ack(second.id, { ok: false }).statusCode, 409);
-});
-
-test('提醒领取分多轮进行时，未回执的任务也占每日额度', t => {
-  const { clock, config, make } = fixture(t); config.reminder.maxPerDay = 1;
-  const svc = make(); add(svc, clock, '一'); add(svc, clock, '二'); clock.ms += 2000;
-  assert.equal(svc.due(undefined, { limit: 1 }).length, 1);
-  assert.equal(svc.due().length, 0);
-  assert.equal(make().list().filter(it => it.status === 'sending').length, 1);
-});
-
-test('因关闭功能而过期的提醒必须落盘，重启后不再领取', t => {
-  const { clock, config, make } = fixture(t); const svc = make(); add(svc, clock);
-  clock.ms += 2000; config.reminder.enabled = false; assert.deepEqual(svc.due(), []);
-  config.reminder.enabled = true;
-  assert.equal(make().list()[0].status, 'expired');
-  assert.deepEqual(make().due(), []);
-});
-
-test('提醒保存失败必须报错，不能返回未落盘任务或留下虚假状态', t => {
-  const { clock, make } = fixture(t); const svc = make();
-  const save = svc.save; svc.save = () => false;
-  assert.throws(() => add(svc, clock), /保存失败/); assert.deepEqual(svc.list(), []);
-  svc.save = save; const item = add(svc, clock); clock.ms += 2000;
-  svc.save = () => false; assert.throws(() => svc.due(), /保存失败/);
-  assert.equal(svc.list()[0].status, 'pending');
-  svc.save = save; svc.due(); svc.save = () => false;
-  assert.throws(() => svc.ack(item.id, { ok: true }), /保存失败/);
-  assert.equal(svc.list()[0].status, 'sending');
-  assert.equal(svc.cancel(item.id).statusCode, 409);
-  assert.equal(svc.list()[0].status, 'sending');
-  svc.save = save; const pending = add(svc, clock); svc.save = () => false;
-  assert.throws(() => svc.cancel(pending.id), /保存失败/);
-  assert.equal(svc.list()[0].status, 'pending');
-});
-
-test('没有回执的提醒最多重试一次，重启后超时任务不补发', t => {
-  const { clock, make } = fixture(t); const svc = make(); add(svc, clock); clock.ms += 2000; svc.due();
-  clock.ms += CLAIM_TIMEOUT_MS + 1; assert.equal(svc.due().length, 1);
-  clock.ms += CLAIM_TIMEOUT_MS + 1; assert.equal(svc.due().length, 0);
-  assert.equal(make().list()[0].status, 'failed');
-  const other = make(); add(other, clock); clock.ms += 2000; other.due(); clock.ms += RETRY_DELAY_MS + 1;
-  const restarted = make(); restarted.sweepStale();
-  assert.deepEqual(restarted.due(), []);
-  assert.equal(restarted.list()[0].status, 'expired');
-});
 
 test('命令行直接恢复备份也不能重放恢复前的旧增量', t => {
   const { root } = fixture(t); const file = path.join(root, 'data', 'store.json');

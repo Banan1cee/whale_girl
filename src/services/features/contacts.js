@@ -32,9 +32,11 @@ function create(runtime) {
 
   return {
     'contacts.search@1': input => {
+      const contacts = cache();
+      if (!contacts) return { ok: true, account: '', updatedAt: 0, total: 0, items: [] };
       // friend 是选择器历史别名，统一折成 all；user/group 原样交给缓存过滤。
       const type = oneOf(input.type, ['all', 'friend', 'user', 'group'], 'all');
-      const payload = runtime.contacts.payload({
+      const payload = contacts.payload({
         q: text(input.q, 80), type: type === 'friend' ? 'all' : type,
       });
       return { ...payload, items: payload.items.map(publicContact) };

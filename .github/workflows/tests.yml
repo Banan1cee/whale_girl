@@ -177,7 +177,7 @@ jobs:
         shell: pwsh
         run: node scripts/test-tasks.js --task python-dependencies --report artifacts/test-tasks/python-dependencies.json
 
-      - name: Node 单元测试（零 npm 依赖，含 Python 桥接回归）
+      - name: Node 工程检查
         id: node-tests
         if: always() && matrix.suite == 'node'
         continue-on-error: true
@@ -186,14 +186,14 @@ jobs:
         shell: pwsh
         run: node scripts/test-tasks.js --task node-tests --report artifacts/test-tasks/node-tests.json
 
-      - name: Python 单元测试
+      - name: Python 工程检查
         id: python-tests
         if: always() && matrix.suite == 'python' && (github.event_name != 'pull_request' || steps.changed.outputs.python == 'true')
         continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task python-tests --report artifacts/test-tasks/python-tests.json
 
-      - name: 桥接自检（零焦点发送 / 消息调度）
+      - name: Windows 桥接兼容性自检
         id: bridge-selftests
         if: always() && matrix.suite == 'python' && (github.event_name != 'pull_request' || steps.changed.outputs.python == 'true')
         continue-on-error: true
@@ -214,7 +214,7 @@ jobs:
         shell: pwsh
         run: node scripts/test-tasks.js --task flutter-analyze --report artifacts/test-tasks/flutter-analyze.json
 
-      - name: Flutter 单元与组件回归
+      - name: Flutter 工程检查
         id: flutter-test
         if: always() && matrix.suite == 'flutter' && (github.event_name != 'pull_request' || steps.changed.outputs.flutter == 'true')
         continue-on-error: true
@@ -266,9 +266,9 @@ jobs:
     steps:
       - name: 汇总子任务结果
         run: |
-          echo "单元与启动器回归: ${{ needs.checks.result }}"
+          echo "工程检查: ${{ needs.checks.result }}"
           if [ "${{ needs.checks.result }}" != "success" ]; then
-            echo "::error title=测试 / 分层 / 编译::单元与启动器回归未通过，见上面的 checks job"
+            echo "::error title=测试 / 分层 / 编译::工程检查未通过，见上面的 checks job"
             exit 1
           fi
 

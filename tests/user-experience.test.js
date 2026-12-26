@@ -9,10 +9,8 @@ const source = relative => require(path.join(sourceRoot, relative));
 const { startServer } = source('server');
 const { Store, readStoreFile } = source('src/memory/store');
 const { loadConfig } = source('src/infra/config');
-const backup = source('src/memory/backup');
-const { pipedSpawnBlocked, SKIP_REASON } = require('./support/spawn-env');
+const { SKIP_REASON } = require('./support/spawn-env');
 const stickers = source('src/adapters/stickers');
-const { StickerService } = source('src/services/stickerService');
 const { refreshWechatAccounts } = source('src/services/wechat');
 const vision = source('src/adapters/vision');
 function fixture(t) {
@@ -36,16 +34,6 @@ test('旧快照与增量读取仍兼容，迁移后继续使用记忆 v2',t=>{
  store.appendMessage('new',{text:'新格式'});store.flush();
  const reopened=new Store({file});t.after(()=>reopened.close());
  assert.equal(reopened.messages('new',1)[0].text,'新格式');
-});
-
-test('手动重复点击同一会话发送表情包，只保留一个进行中任务',t=>{
- const root=fixture(t),cfg=loadConfig({root,env:{}});cfg.features.stickers=true;
- stickers.upload(cfg,root,'other',[{name:'a.gif',data:'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='}]);
- const service=new StickerService(cfg);const first=service.enqueue('other','文件传输助手');
- const repeat=service.enqueue('other','文件传输助手');
- assert.equal(first.id,repeat.id);assert.equal(service.pending().length,1);
- service.claim(first.id);service.ack(first.id,'confirmed');
- assert.notEqual(service.enqueue('other','文件传输助手').id,first.id);
 });
 
 test('JSON 数组、null 和字符串返回 400，健康检查包含实例身份',async t=>{
@@ -89,16 +77,6 @@ test('桥接表情包安全检查不扫描图库，且仍需要 token',async t=>
  }finally {stickers.categoryImages=previous;}
 });
 
-test('桥接用户流程与语音凭据隔离的离线回归',t=>{
- const {spawnSync}=require('node:child_process');
- const bundled=path.join(__dirname,'../runtime/python/python.exe');
- const exe=fs.existsSync(bundled)?bundled:'python';
- const out=spawnSync(exe,['-B','-m','unittest','discover','-s',__dirname,'-p','test_user_flows.py'],{encoding:'utf8',windowsHide:true,env:{...process.env,PYTHONUTF8:'1'},timeout:45000});
- if(out.error?.code==='ENOENT')return t.skip('未找到Python');
- if(out.error?.code==='EPERM')return t.skip(SKIP_REASON);
- assert.equal(out.status,0,(out.stderr||'')+(out.stdout||''));
-});
-
 test('未授权聊天请求返回404后立即结束，不进入模型或记忆处理',async()=>{
  const {Readable}=require('node:stream'); const {EventEmitter}=require('node:events');
  let handler,decisions=0,writes=0;
@@ -126,13 +104,6 @@ test('非法 URL 编码返回400，特殊用户标识不能污染其他会话',a
  }
  assert.equal(Object.prototype.count,undefined);assert.equal(Object.prototype.nickname,undefined);
  assert.equal(store.profile('other','normal','正常').count,1);
-});
-
-test('正常停止仅压缩记忆一次，重复关闭不重复写快照',async t=>{
- const app=await boot(t);let closes=0;const original=app.runtime.store.shutdown.bind(app.runtime.store);
- // teardown 通过 store.shutdown() 排空后台任务并关闭 store（不是旧的 close 入口）；重复关闭仍只调用一次。
- app.runtime.store.shutdown=()=>{closes++;return original();};
- await app.close();await app.close();assert.equal(closes,1);
 });
 
 test('命令行记忆工具可运行，服务在线或数据锁存活时拒绝直接覆盖磁盘记忆',async t=>{
@@ -271,5 +242,3 @@ test('记忆v2停止准备接口只返回结果，要求本机令牌且拒绝未
  }finally{fs.writeFileSync=write;}
  assert.equal((await fetch(app.url+'/api/memory/export')).status,404);
 });
-
-

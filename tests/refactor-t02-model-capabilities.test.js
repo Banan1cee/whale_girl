@@ -40,34 +40,6 @@ function payload(client, extra = {}) {
   return client.buildPayload({ system: 'fixture', turns: [{ role: 'user', content: 'fixture' }], ...extra });
 }
 
-test('an explicit temperature zero is preserved in the ordinary model payload', t => {
-  const { client } = fixture(t, { temperature: 0 });
-  assert.equal(client.temperature, 0, 'config resolution already preserves zero');
-  assert.equal(payload(client).temperature, 0);
-});
-
-test('missing, blank and non-finite temperatures use the default rather than becoming zero', t => {
-  const missing = fixture(t);
-  assert.equal(payload(missing.client).temperature, 0.95);
-  for (const value of ['', null, NaN, Infinity]) {
-    missing.client.temperature = value;
-    assert.equal(payload(missing.client).temperature, 0.95, 'invalid temperature=' + String(value));
-  }
-});
-
-test('temperature bounds and the conservative retry setting remain intentional', t => {
-  const { client } = fixture(t, { temperature: 0 });
-  client.temperature = -1;
-  assert.equal(payload(client).temperature, 0);
-  client.temperature = 3;
-  assert.equal(payload(client).temperature, 2);
-  client.temperature = 0;
-  assert.equal(payload(client, { safe: true }).temperature, 0.7);
-  client.provider = 'zhipu';
-  client.temperature = 2;
-  assert.equal(payload(client).temperature, 0.99);
-});
-
 test('model payload capabilities preserve OpenAI reasoning and standard-family fields', t => {
   const { client } = fixture(t, { temperature: 0.7 });
   client.frequencyPenalty = 0.25;

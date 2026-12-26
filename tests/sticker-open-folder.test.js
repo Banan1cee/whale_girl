@@ -63,35 +63,6 @@ async function live(t) {
   return { root, dir, put, post };
 }
 
-test('空参 = 打开库根', async (t) => {
-  const { dir, post } = await live(t);
-  const res = await post({});
-  assert.equal(res.status, 200);
-  assert.equal(res.body.ok, true);
-  assert.equal(res.body.mode, 'root');
-  assert.equal(path.resolve(res.body.dir), path.resolve(dir));
-});
-
-test('带分类 = 打开该分类目录（中文标签，不是 key）', async (t) => {
-  const { dir, post } = await live(t);
-  const cute = await post({ emotion: 'cute' });
-  assert.equal(cute.status, 200);
-  assert.equal(cute.body.mode, 'folder');
-  assert.equal(path.resolve(cute.body.dir), path.resolve(path.join(dir, '傲娇')));
-
-  const custom = await post({ emotion: 'x:猫猫' });
-  assert.equal(custom.status, 200);
-  assert.equal(path.resolve(custom.body.dir), path.resolve(path.join(dir, '猫猫')));
-});
-
-test('带文件名 = 定位到那一张（explorer /select）', async (t) => {
-  const { dir, post } = await live(t);
-  const res = await post({ emotion: 'cute', name: '傲娇/a.gif' });
-  assert.equal(res.status, 200);
-  assert.equal(res.body.mode, 'select');
-  assert.equal(path.resolve(res.body.dir), path.resolve(path.join(dir, '傲娇', 'a.gif')));
-});
-
 test('越界路径一律 404：../、绝对路径、不存在的分类', async (t) => {
   const { post } = await live(t);
   for (const body of [

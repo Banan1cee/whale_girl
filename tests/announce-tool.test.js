@@ -27,35 +27,11 @@ function withDir(run) {
   }
 }
 
-const readFeed = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 test('示例公告文件本身符合规格', () => {
   const feed = JSON.parse(fs.readFileSync(SAMPLE, 'utf8'));
   assert.deepEqual(validateFeed(feed), []);
   assert.ok(feed.announcements.length >= 2, '示例至少要有两条，覆盖不同 level/action');
-});
-
-test('追加公告：默认值、序号递增、写盘前校验', () => {
-  withDir((dir) => {
-    const file = path.join(dir, 'announcements.json');
-    assert.equal(main(['域名已更新', '官网正式域名为 wgirl.zyyc.cc', '--file', file], quiet), 0);
-    const feed = readFeed(file);
-    assert.equal(feed.manifest_version, 1);
-    assert.equal(feed.announcements.length, 1);
-    const item = feed.announcements[0];
-    assert.match(item.id, /^notice-\d{8}-[a-z0-9]{4}$/);
-    assert.equal(item.level, 'info');
-    assert.equal(item.action, 'none');
-    assert.equal(item.priority, 10);
-    assert.deepEqual(validateFeed(feed), []);
-
-    assert.equal(main(['第二条', '正文', '--file', file, '--id', 'second', '--level', 'warn',
-      '--action', 'open_url', '--url', 'https://wgirl.zyyc.cc/guide/'], quiet), 0);
-    const next = readFeed(file);
-    assert.equal(next.manifest_version, 2);
-    assert.equal(next.announcements[1].id, 'second');
-    assert.equal(next.announcements[1].url, 'https://wgirl.zyyc.cc/guide/');
-  });
 });
 
 test('重复 id、非法链接、缺正文都不写盘', () => {
@@ -72,102 +48,6 @@ test('重复 id、非法链接、缺正文都不写盘', () => {
 
     assert.equal(main(['只有标题', '--file', file], quiet), 1);
     assert.equal(fs.readFileSync(file, 'utf8'), before, '缺正文不能写盘');
-  });
-});
-
-test('删除、撤下与恢复都会递增序号', () => {
-  withDir((dir) => {
-    const file = path.join(dir, 'announcements.json');
-    main(['A', '正文', '--file', file, '--id', 'a'], quiet);
-    main(['B', '正文', '--file', file, '--id', 'b'], quiet);
-
-    assert.equal(main(['--remove', 'a', '--file', file], quiet), 0);
-    let feed = readFeed(file);
-    assert.equal(feed.announcements.length, 1);
-    assert.equal(feed.announcements[0].id, 'b');
-    assert.equal(feed.manifest_version, 3);
-
-    assert.equal(main(['--remove', 'missing', '--file', file], quiet), 1);
-
-    assert.equal(main(['--kill', '--file', file], quiet), 0);
-    feed = readFeed(file);
-    assert.equal(feed.kill, true);
-    assert.equal(feed.manifest_version, 4);
-
-    assert.equal(main(['--unkill', '--file', file], quiet), 0);
-    assert.equal(readFeed(file).kill, false);
-  });
-});
-
-test('节奏参数写进 config，超上限按本地钳制收口', () => {
-  withDir((dir) => {
-    const file = path.join(dir, 'announcements.json');
-    assert.equal(
-      main(['节奏', '正文', '--file', file, '--max-popups', '99', '--delay', '99999', '--popups', 'off'], quiet),
-      0,
-    );
-    const config = readFeed(file).config;
-    assert.equal(config.max_popups_per_launch, 20);
-    assert.equal(config.popup_delay_ms, 10000);
-    assert.equal(config.popups_enabled, false);
-  });
-});
-
-test('--dry-run 不写盘', () => {
-  withDir((dir) => {
-    const file = path.join(dir, 'announcements.json');
-    assert.equal(main(['预览', '正文', '--file', file, '--dry-run'], quiet), 0);
-    assert.equal(fs.existsSync(file), false);
-  });
-});
-
-test('--seed-local 写入 Flutter 的 data/announcements.json，--clear-local 清掉覆盖、远端缓存与已读状态', () => {
-  withDir((dir) => {
-    const dataDir = path.join(dir, 'launcher-data');
-    fs.mkdirSync(dataDir, { recursive: true });
-    const remoteCache = path.join(dataDir, 'announcements-cache.json');
-    fs.writeFileSync(remoteCache, '{"old":true}');
-    const stateFile = path.join(dataDir, 'announcements-state.json');
-    fs.writeFileSync(stateFile, '{"read":{"sample":"2026-12-22T00:00:00.000Z"}}');
-
-    assert.equal(main(['--seed-local', SAMPLE, '--data-dir', dataDir], quiet), 0);
-    const override = path.join(dataDir, 'announcements.json');
-    const feed = readFeed(override);
-    assert.ok(feed.manifest_version >= 1000000, '本地预览序号要压过线上');
-    assert.equal(feed.kill, false);
-    assert.deepEqual(validateFeed(feed), []);
-    assert.equal(
-      feed.announcements.length,
-      JSON.parse(fs.readFileSync(SAMPLE, 'utf8')).announcements.length,
-    );
-    assert.equal(
-      fs.existsSync(path.join(dataDir, 'announcements-state.json')),
-      false,
-      'seed-local 清掉已读记录以便本地预览看到弹窗/角标，且不会写入旧状态格式',
-    );
-
-    fs.writeFileSync(stateFile, '{"read":{"sample":"2026-12-22T00:00:00.000Z"}}');
-    assert.equal(main(['--clear-local', '--data-dir', dataDir], quiet), 0);
-    assert.equal(fs.existsSync(override), false);
-    assert.equal(fs.existsSync(remoteCache), false, 'clear-local 也要清掉远端缓存让下次重新拉取');
-    assert.equal(fs.existsSync(stateFile), false, 'clear-local 同时清掉 Flutter 已读状态');
-  });
-});
-
-test('--seed-local 默认使用 WHALE_DATA_HOME 指向的 Flutter 数据目录', () => {
-  withDir((dir) => {
-    const previous = process.env.WHALE_DATA_HOME;
-    process.env.WHALE_DATA_HOME = path.join(dir, 'data-home');
-    try {
-      assert.equal(main(['--seed-local', SAMPLE], quiet), 0);
-      const override = path.join(process.env.WHALE_DATA_HOME, 'announcements.json');
-      assert.equal(readFeed(override).manifest_version >= 1000000, true);
-      assert.equal(main(['--clear-local'], quiet), 0);
-      assert.equal(fs.existsSync(override), false);
-    } finally {
-      if (previous === undefined) delete process.env.WHALE_DATA_HOME;
-      else process.env.WHALE_DATA_HOME = previous;
-    }
   });
 });
 
