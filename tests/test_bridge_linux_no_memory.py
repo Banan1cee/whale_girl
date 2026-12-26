@@ -52,9 +52,17 @@ class TestBridgeLinuxNoProcessMemory(unittest.TestCase):
         self.assertEqual(group["chat_type"], "group")
         self.assertEqual(group["chat_title"], "群聊")
         self.assertFalse(group["at_me"])
+        self.assertEqual(group["sender_id"], "unknown")
+        self.assertEqual(group["user_id"], "unknown")
+        self.assertEqual(group["nickname"], "")
+        self.assertEqual(group["senderName"], "")
+        self.assertNotEqual(daemon.atspi_inbound_payload("文件传输助手", "示例", "a", is_group=True)["chat_id"],
+                            "filehelper")
         private = daemon.atspi_inbound_payload("alice", "在吗", "atspi:p:1")
         self.assertEqual(private["chat_type"], "private")
         self.assertTrue(private["at_me"])
+        self.assertEqual(private["sender_id"], "unknown")
+        self.assertEqual(private["nickname"], "alice")
         self.assertEqual(private["chat_title"], "")
 
     def test_group_title_member_count_detects_group_only_in_header(self):

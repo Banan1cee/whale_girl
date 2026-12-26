@@ -140,7 +140,7 @@
             <h3>主人身份</h3>
             <label>主人的昵称（每行一个）<textarea name="masterNames" rows="2" placeholder="例如：示例昵称"></textarea></label>
             <label>主人的 wxid（每行一个，选填）<textarea name="masterWxids" rows="2" placeholder="没有可留空"></textarea></label>
-            <small>纯 AT-SPI 的私聊按这里填写的昵称认主人；wxid 名单用于带 wxid 的桥接方式，纯 AT-SPI 下留空即可。群里目前无法区分单条消息的发送者。</small>
+            <small>纯 AT-SPI 只能读取会话标题，无法核实个人身份。私聊昵称仅用于显示，群名不代表发言人。识别主人需要能验证个人身份的桥接方式。</small>
           </div>
           <label>主人称呼 <input name="ownerName" maxlength="80"></label>
           <button class="button primary" type="submit">保存人设</button>

@@ -39,6 +39,8 @@ function normalizeInbound(payload, platform) {
   const root = payload && typeof payload === 'object' ? payload : {};
   const body = root.data && typeof root.data === 'object' && !Array.isArray(root.data) ? { ...root, ...root.data } : root;
   const rawChatId = firstDefined(body, ['chat_id', 'chatId', 'room_id', 'roomId', 'conversation_id', 'group_id', 'from_chat_id', 'session_id']);
+  // 兼容旧 Linux 桥：按窗口标题生成的会话摘要不标识个人。
+  const atspi = platform === 'wechat' && /^atspi:/i.test(String(rawChatId || ''));
   const explicitType = String(firstDefined(body, ['chat_type', 'chatType', 'type']) || '').toLowerCase();
   const hasRoom = Boolean(firstDefined(body, ['room_id', 'roomId', 'group_id', 'groupName', 'group_name']));
   const isGroup = explicitType === 'group' || explicitType === '群' || toBool(firstDefined(body, ['is_group', 'isGroup', 'from_group'])) || hasRoom;
@@ -58,8 +60,8 @@ function normalizeInbound(payload, platform) {
     platform,
     chatId: String(rawChatId ?? firstDefined(body, ['sender_id', 'user_id', 'from', 'sender']) ?? 'unknown'),
     chatType: isGroup ? 'group' : 'private',
-    senderId: String(firstDefined(body, ['sender_id', 'user_id', 'userId', 'sender', 'from', 'wxid', 'author_id']) ?? 'unknown'),
-    senderName: String(firstDefined(body, ['nickname', 'sender_name', 'senderName', 'user_name', 'userName', 'name', 'display_name', 'from_name']) ?? '群友'),
+    senderId: atspi ? 'unknown' : String(firstDefined(body, ['sender_id', 'user_id', 'userId', 'sender', 'from', 'wxid', 'author_id']) ?? 'unknown'),
+    senderName: atspi && isGroup ? '' : String(firstDefined(body, ['nickname', 'sender_name', 'senderName', 'user_name', 'userName', 'name', 'display_name', 'from_name']) ?? '群友'),
     text: typeof text === 'string' ? text : JSON.stringify(text),
     atMe,
     replyToBot,

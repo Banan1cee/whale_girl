@@ -777,15 +777,17 @@ def consume_atspi_echo(entry: dict | None, text: str, *, now: float | None = Non
 def atspi_inbound_payload(title: str, text: str, msg_id: str, *, is_group: bool = False) -> dict:
     """构造无内存纯 AT-SPI 模式的入站 webhook 负载。"""
     clean_title = str(title or "").strip() or ATSPI_TEST_CHAT
-    chat_id = _atspi_chat_id(clean_title)
+    chat_id = _atspi_chat_id(clean_title, is_group)
+    # 纯 AT-SPI 看得到标题，但没有可绑定到个人的身份。群标题也不能当作成员昵称。
+    display_name = "" if is_group else clean_title
     return {
         "chat_id": chat_id,
         "chat_type": "group" if is_group else "private",
-        "user_id": chat_id,
-        "senderId": chat_id,
-        "sender_id": chat_id,
-        "senderName": clean_title,
-        "nickname": clean_title,
+        "user_id": "unknown",
+        "senderId": "unknown",
+        "sender_id": "unknown",
+        "senderName": display_name,
+        "nickname": display_name,
         "text": text,
         "msg_id": msg_id,
         # 群聊点名由内核按正文里的 @人设名/别名判定（at_me 不能一律为真，否则群里
@@ -846,7 +848,7 @@ def process_sticker_queue_atspi(
 
     if reservation is not None:
         if (not current_chat or not reservation.get("generation")
-                or reservation.get("chatUsername") != _atspi_chat_id(current_chat)):
+                or reservation.get("chatUsername") != _atspi_chat_id(current_chat, bool(is_group))):
             return False
         status = gate_status(reservation)
         if status != "reserved":
@@ -881,10 +883,10 @@ def process_sticker_queue_atspi(
         target = item.get("chatUsername") or item.get("chat")
         if target == "filehelper" or (not item.get("chatUsername") and is_filehelper_title(target)):
             target, name = "filehelper", ATSPI_TEST_CHAT
-        if not name or target != _atspi_chat_id(name):
+        if not name or target != _atspi_chat_id(name, bool(is_group)):
             continue
         active_title = _atspi_switch_to_title(atspi, current_chat, [name])
-        if not active_title or _atspi_chat_id(active_title) != target or STOP or not control.auto_allowed():
+        if not active_title or _atspi_chat_id(active_title, bool(is_group)) != target or STOP or not control.auto_allowed():
             continue
         try:
             response = _post("/api/stickers/claim", {"id": job_id}, token=token)
@@ -905,7 +907,7 @@ def process_sticker_queue_atspi(
             continue
         try:
             title, _, group = _atspi_snapshot(atspi)
-            if (not title or _atspi_chat_id(title) != target or (is_group is not None and group != is_group)
+            if (not title or _atspi_chat_id(title, group) != target or (is_group is not None and group != is_group)
                     or gate_status(item) != "sending" or STOP or not control.auto_allowed()):
                 ack(job_id, "cancelled", "delivery_stopped")
                 continue
@@ -928,8 +930,8 @@ def process_sticker_queue_atspi(
     return handled
 
 
-def _atspi_chat_id(title: str) -> str:
-    return "filehelper" if is_filehelper_title(title) else f"atspi:{_safe_label(title)}"
+def _atspi_chat_id(title: str, is_group: bool = False) -> str:
+    return "filehelper" if not is_group and is_filehelper_title(title) else f"atspi:{_safe_label(title)}"
 
 
 def _atspi_snapshot(atspi: AtspiWechat):
@@ -1008,7 +1010,7 @@ def process_due_reminders_atspi(
         name = str(item.get("name") or "").strip()
         if target_id == "filehelper":
             name = ATSPI_TEST_CHAT
-        if not name or target_id != _atspi_chat_id(name):
+        if not name or target_id != _atspi_chat_id(name, item.get("chatType") == "group"):
             acknowledge(item_id, "target_not_verified")
             continue
         bubbles = _split_text(str(item.get("text") or "").strip())
@@ -1029,7 +1031,7 @@ def process_due_reminders_atspi(
         except Exception:
             acknowledge(item_id, "target_unavailable")
             continue
-        if (not title or _atspi_chat_id(title) != target_id
+        if (not title or _atspi_chat_id(title, is_group) != target_id
                 or is_group != (item.get("chatType") == "group")):
             acknowledge(item_id, "target_not_verified")
             continue
@@ -1197,7 +1199,7 @@ def process_atspi_current_chat(
         if decision == "sticker":
             reservation = record["reply"].get("sticker")
             if (not reservation or record.get("targetId") != chat_key or record.get("targetTitle") != title
-                    or reservation.get("chatUsername") != _atspi_chat_id(title)):
+                    or reservation.get("chatUsername") != _atspi_chat_id(title, is_group)):
                 set_outbox_status(outbox, key, "uncertain")
                 write_outbox(outbox, outbox_path)
                 break
