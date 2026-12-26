@@ -902,9 +902,11 @@ def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15):
         observed = _composer_text(value)
         if observed == expected:
             return info, observed, True
-        # 连续两次读到同一个值才算稳定；空框（期望非空）继续等。
-        if attempt >= 3 and value == previous and not (observed == "" and expected):
-            return info, observed, True
+        # WM_CHAR 逐字落入，UIA 连续读到同一段前缀也可能只是队列尚未排空。
+        # 仍在原有回读次数内等齐正文；目标变化、超时和草稿保护沿用原判据。
+        if attempt >= 3 and value == previous and observed:
+            if not expected.startswith(observed) or attempt + 1 == attempts:
+                return info, observed, True
         previous = value
     return info, observed, False
 

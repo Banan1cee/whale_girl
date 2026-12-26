@@ -354,6 +354,26 @@ class LiveEncodingTests(unittest.TestCase):
         self.assertEqual(self.state['clicks'], 0)
         self.assertEqual(self.state['clears'], 0)
 
+    def test_delayed_background_prefix_waits_for_the_original_write(self):
+        self.state.update(actual='utf16', foreground=9876, uia_ok=True)
+        original = bg.read_ui
+        pending_reads = 5
+
+        def lagged_read(hwnd):
+            nonlocal pending_reads
+            info = original(hwnd)
+            if self.state['modes'] and pending_reads:
+                pending_reads -= 1
+                info['value'] = '鲸鲸'
+            return info
+
+        with patch.object(bg, 'read_ui', side_effect=lagged_read):
+            self.assertEqual(self.send(char_mode='utf16'), (True, 'sent'))
+        self.assertEqual(self.state['modes'], ['utf16'])
+        self.assertEqual(self.state['sent'], ['鲸鲸测试'])
+        self.assertEqual(self.state['clicks'], 1)
+        self.assertEqual(self.state['clears'], 0)
+
     def test_background_legacy_uses_gbk_without_typing_a_probe(self):
         self.state.update(actual='gbk', foreground=9876, uia_ok=True)
         with patch.object(bg, '_detect_char_mode_by_version', return_value='gbk'):
