@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
+import '../../data/launcher_log.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
@@ -377,14 +378,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     return rows;
   }
 
-  bool _looksLikeError(String line) {
-    final lower = line.toLowerCase();
-    return lower.contains(' error ') ||
-        lower.contains('失败') ||
-        lower.contains('异常') ||
-        lower.contains('exception') ||
-        RegExp(r'\sE\s').hasMatch(line);
-  }
+  bool _looksLikeError(String line) =>
+      isLauncherLogError(line, includeKeywords: true);
 
   @override
   Widget build(BuildContext context) {

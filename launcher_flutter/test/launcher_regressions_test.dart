@@ -388,6 +388,39 @@ void main() {
     expect(patches.last['pat.replyChance'], 0);
   });
 
+  for (final isBridge in [true, false]) {
+    testWidgets(
+        'structured log levels override stderr on ${isBridge ? "bridge" : "diagnostics"}',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1380, 3000);
+      final c = LauncherAppController(
+          platform: LauncherPlatform(Directory.systemTemp.path));
+      addTearDown(c.dispose);
+      c.logs.addAll([
+        '12:00:01  E  \x1b[32m2026-12-24 12:00:01 [wechatauto] [INFO] [guia.py:1] 无异常\x1b[0m',
+        '12:00:02  B  2026-12-24 12:00:02 [wechatauto] [CRITICAL] [test.py:2] critical fixture',
+        '12:00:03  E  Traceback (most recent call last):',
+        '12:00:04  E  2026-12-24 12:00:04 [wechatauto] [ERROR] [test.py:4] text [INFO]',
+        '12:00:05  E  2026-12-24 12:00:05 [wechatauto] [WARNING] [test.py:5] keep warning',
+      ]);
+      await tester.pumpWidget(themed(isBridge
+          ? BridgePage(controller: c)
+          : DiagnosticsPage(controller: c)));
+      await tester.pump(const Duration(milliseconds: 300));
+      if (isBridge) expect(find.textContaining('错误 3 条'), findsOneWidget);
+      final filter = find.text(isBridge ? '仅错误' : '仅异常');
+      await tester.ensureVisible(filter);
+      await tester.tap(filter);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('无异常'), findsNothing);
+      expect(find.textContaining('keep warning'), findsNothing);
+      expect(find.textContaining('critical fixture'), findsOneWidget);
+      expect(find.textContaining('Traceback'), findsOneWidget);
+      expect(find.textContaining('text [INFO]'), findsOneWidget);
+    });
+  }
+
   testWidgets('update dialog hides the full notes until expanded',
       (tester) async {
     final c = LauncherAppController(
