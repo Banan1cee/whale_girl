@@ -607,13 +607,33 @@ test('桥接失败回执受数量与时效约束，过期不误计', t => {
   const first = gw.issueDeliveryId();
   for (let i = 0; i < 1024; i++) gw.issueDeliveryId();
   assert.equal(gw.localDeliveries.size, 1024);
-  assert.equal(gw.reportRateLimited(first), false);
+  assert.equal(gw.reportDelivery(first, 'rate_limited'), false);
   const last = gw.issueDeliveryId();
   now += 300000;
-  assert.equal(gw.reportRateLimited(last), false);
+  assert.equal(gw.reportDelivery(last, 'rate_limited'), false);
   gw.issueDeliveryId();
   assert.equal(gw.localDeliveries.size, 1);
   assert.equal(gw.stats.failed, 0);
+});
+
+test('桥接回报发送前失败和提交后未确认时分别计数，无正文且不触发重投', async t => {
+  const token = 'test-text-state';
+  const app = await boot({ gateway: { wechat: { enabled: true, inboundToken: token, outboundUrl: '' } } });
+  t.after(() => app.close());
+  const gw = app.runtime.gateways.get('wechat');
+  const before = gw.status();
+  for (const reason of ['foreground_timeout', 'foreground_changed', 'text_not_sent', 'text_unconfirmed']) {
+    const body = JSON.stringify({ deliveryId: gw.issueDeliveryId(), reason });
+    const report = () => fetch(app.url + '/api/bridge/delivery-fail', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-bot-token': token, 'x-whale-bridge': '1' }, body,
+    });
+    assert.equal((await report()).status, 200);
+    assert.equal((await report()).status, 404);
+    assert.equal(gw.status().lastError, reason);
+  }
+  assert.equal(gw.status().failed, before.failed + 3);
+  assert.equal(gw.status().unconfirmed, 1);
+  assert.equal(gw.status().received, before.received);
 });
 
 test('仅本机桥接可回传限流失败，同一回执只计一次且不重发', async t => {

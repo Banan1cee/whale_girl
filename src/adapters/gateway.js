@@ -149,7 +149,7 @@ class Gateway {
     this.bot = bot;
     this.chat = chat;
     this.logger = logger;
-    this.stats = { received: 0, replied: 0, sent: 0, failed: 0, lastMessageAt: 0, lastError: '' };
+    this.stats = { received: 0, replied: 0, sent: 0, failed: 0, unconfirmed: 0, lastMessageAt: 0, lastError: '' };
     this.localDeliveries = new Map();
     // 被单轮预算取消的次数：诊断页据此判断「是不是模型太慢」，只计数不含正文。
     this.turnTimeouts = 0;
@@ -234,12 +234,21 @@ class Gateway {
     return id;
   }
 
-  reportRateLimited(id) {
+  reportDelivery(id, reason) {
+    const messages = {
+      rate_limited: '桥接限流，未发送本次回复',
+      foreground_timeout: '微信未进入前台，发送失败。请确认微信主窗口可用并保持解锁',
+      foreground_changed: '发送前窗口或账号已变化，已中止发送',
+      text_not_sent: '回复发送失败，请在桥接日志核对会话、草稿和窗口状态',
+      text_unconfirmed: '文字可能已提交，尚未确认送达。请先核对微信，不要重复发送',
+    };
+    if (!Object.hasOwn(messages, reason)) return false;
     const expires = this.localDeliveries.get(id);
     if (!this.localDeliveries.delete(id) || expires <= Date.now()) return false;
-    this.stats.failed += 1;
-    this.stats.lastError = 'rate_limited';
-    this.logger?.warn?.('[wechat] 桥接未发送回复 reason=rate_limited');
+    if (reason === 'text_unconfirmed') this.stats.unconfirmed += 1;
+    else this.stats.failed += 1;
+    this.stats.lastError = reason;
+    this.logger?.warn?.('[wechat] ' + messages[reason] + ' reason=' + reason);
     return true;
   }
 

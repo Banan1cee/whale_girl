@@ -771,10 +771,13 @@ class ReceiverMixin:
             G.log_throttled('voice-fail:' + type(e).__name__, '语音识别失败：', repr(e))
             return ''
 
-    def _report_rate_limit(self, delivery_id, headers):
-        """仅对本机内核签发的回执报告限流；回执结果不触发重新投递。"""
+    def _report_delivery(self, delivery_id, headers, reason='rate_limited'):
+        """只回传本次投递的固定原因，不带目标、正文，也不触发消息重投。"""
         from urllib.parse import urlsplit
         if not isinstance(delivery_id, str) or not re.fullmatch('[0-9a-f]{32}', delivery_id):
+            return
+        if reason not in ('rate_limited', 'foreground_timeout', 'foreground_changed',
+                          'text_not_sent', 'text_unconfirmed'):
             return
         try:
             origin = urlsplit(self.bot_url)
@@ -784,14 +787,14 @@ class ReceiverMixin:
                 return
             url = origin._replace(path='/api/bridge/delivery-fail', query='', fragment='').geturl()
             response = G.LOCAL_HTTP.post(
-                url, json={'deliveryId': delivery_id, 'reason': 'rate_limited'},
+                url, json={'deliveryId': delivery_id, 'reason': reason},
                 headers=headers, timeout=3, allow_redirects=False)
             if response.status_code == 200:
                 return
         except Exception:
             # 异常可能包含请求地址、凭据或敏感正文，诊断只保留失败类型。
             pass
-        G.log('[delivery] stage=rate_limit_ack result=failed reason=ack_unavailable')
+        G.log('[delivery] stage=delivery_ack result=failed reason=ack_unavailable')
 
     def on_message_inner(self, msg, listener):
         # 拍一拍的解析按需导入：tests/bridge_ast.py 会把函数抽出来在 mock env 里执行，
@@ -1149,7 +1152,7 @@ class ReceiverMixin:
                                     'STICKER_STOPPED_AFTER_RATE_LIMIT', caused_by=failure)
                 G.log('[delivery] stage=reply result=failed reason=rate_limited 这一分钟回太多了，先停一下')
                 if data.get('deliveryId'):
-                    self._report_rate_limit(data['deliveryId'], headers)
+                    self._report_delivery(data['deliveryId'], headers)
                 return
             if data.get('stickerOnly') is True:
                 sticker = data.get('sticker')
@@ -1182,27 +1185,47 @@ class ReceiverMixin:
             for line in bubbles:
                 if not line:
                     continue
+                from send_attempt import last_result
+                # 发送布尔值也包含「可能已提交」。只有本行新产生的结果才可决定后续气泡与表情。
+                before = last_result()
+                sent = None
                 if first and mention and is_group:
                     body = line
                     for prefix in ('@%s' % mention, '@ %s' % mention):
                         if body.startswith(prefix):
                             body = body[len(prefix):].lstrip(' ，,：:')
                             break
-                    if self.send_at(mention, body, target, username):
-                        first = False
-                        G.time.sleep(0.6)
-                        continue
-                    G.log('真 @ 失败，退回普通文本：', G.safe_name(mention))
-                    if not line.startswith('@'):
-                        line = '@%s %s' % (mention, line)
-                if not self.send_text(line, target, username):
-                    failure = flow.record('text', 'dispatch', 'failed', 'TEXT_SEND_FAILED') if flow else None
+                    sent = bool(self.send_at(mention, body, target, username))
+                    result = last_result()
+                    if not sent and (result is before or not result.terminal):
+                        G.log('真 @ 准备未完成，退回普通文本：', G.safe_name(mention))
+                        if not line.startswith('@'):
+                            line = '@%s %s' % (mention, line)
+                        sent = None
+                if sent is None:
+                    sent = self.send_text(line, target, username)
+                result = last_result()
+                fresh = result is not None and result is not before
+                uncertain = fresh and result.status == 'uncertain'
+                if not sent or uncertain:
+                    reason = 'text_unconfirmed' if uncertain else 'text_not_sent'
+                    if fresh and not uncertain:
+                        if result.reason == 'foreground_timeout':
+                            reason = 'foreground_timeout'
+                        elif result.reason in ('foreground_changed', 'foreground_identity_changed', 'uia_foreground_lost'):
+                            reason = 'foreground_changed'
+                    status = 'unconfirmed' if uncertain else 'failed'
+                    code = 'TEXT_SEND_UNCONFIRMED' if uncertain else 'TEXT_SEND_FAILED'
+                    failure = flow.record('text', 'dispatch', status, code) if flow else None
                     if isinstance(data.get('sticker'), dict):
                         cancelled = self.cancel_reply_sticker(data['sticker'], username)
                         if flow:
                             flow.record('sticker', 'dispatch', 'cancelled' if cancelled else 'unconfirmed',
                                         'STICKER_STOPPED_AFTER_TEXT_FAILURE', caused_by=failure)
-                    G.log('[delivery] stage=text result=failed reason=send_failed remainingBubbles=cancelled stickers=cancelled')
+                    G.log('[delivery] stage=text result=%s reason=%s remainingBubbles=cancelled stickers=cancelled'
+                          % (status, 'send_failed' if reason == 'text_not_sent' else reason))
+                    if data.get('deliveryId'):
+                        self._report_delivery(data['deliveryId'], headers, reason)
                     return
                 first = False
                 G.time.sleep(0.6)
