@@ -9,6 +9,9 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 189 | 修改日志等无关项也重置定位计时器，关闭后旧请求仍可能追查或写缓存 | 每次加载都重启任务，旧回调未核对当前状态 | 比较有效开关和地点，仅必要时重建，旧任务失效并在退出时清理 | 4.6.5 | tests/config-probe-reload.test.js、tests/config-reload-integration.test.js |
+| 188 | 关闭追踪或原文副本后仍写入新内容 | 记录器只在启动时读开关，旧格式布尔值与重复读盘也可能误开 | 原记录器实时读取生效值，校验分组和布尔值，重载复用已解析的内容 | 4.6.5 | tests/config-trace-reload.test.js、tests/config-reload-integration.test.js |
+| 187 | 删除或修改环境设置后，重载可能选错配置、端口、模型或人设目录 | 将旧文件合成的环境当作进程环境再次加载 | 保留环境对象引用，使用原始进程环境加载，删键与冷启动保持一致 | 4.6.5 | tests/config-env-reload.test.js |
 | 186 | 已生成回复但微信未发出，首条结果不明时还继续发送后面的内容 | 窗口异步激活后单次检查过早，已处理被误作已送达 | 等待并复核前台，明确未发与未确认回执，停止后续气泡与附件 | 4.6.4 | tests/test_text_foreground_wait.py、tests/test_user_flows.py、tests/server.test.js |
 | 185 | 旧格式没有包大小时，精简包失败后无法切换 | 切换前额外要求完整包元数据 | 缺少整组元数据时仍核验同标签的完整包校验值，部分冲突不放行 | 4.6.4 | windows_update_download_test.dart、launcher_update_test.dart |
 | 184 | 正常桥接信息标红并计入错误 | 直接按 stderr 判断所有级别 | 两页优先取结构化级别，保留真实错误 | 4.6.4 | launcher_regressions_test.dart |
