@@ -9,6 +9,12 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 185 | 旧格式没有包大小时，精简包失败后无法切换 | 切换前额外要求完整包元数据 | 缺少整组元数据时仍核验同标签的完整包校验值，部分冲突不放行 | 4.6.4 | windows_update_download_test.dart、launcher_update_test.dart |
+| 184 | 正常桥接信息标红并计入错误 | 直接按 stderr 判断所有级别 | 两页优先取结构化级别，保留真实错误 | 4.6.4 | launcher_regressions_test.dart |
+| 183 | Windows 导出日志提示资料收集失败 | 安装清单未列出收集脚本 | 补齐脚本，在临时安装布局核对默认脱敏导出 | 4.6.4 | tests/flutter-windows-package.test.js |
+| 182 | 指定事故版本仍可跳过更新并启动 | Flutter 只判断是否有更新 | 恢复精确名单、停用阈值、旧协议和跨代隔离 | 4.6.4 | launcher_update_test.dart、launcher_lifecycle_test.dart |
+| 181 | 命名管道创建失败后内核退出，用户无从重试 | 管道失败与普通退出使用同一退出码 | 专用错误提示及一次性回环端口选项，保留鉴权 | 4.6.4 | tests/server.test.js、launcher_lifecycle_test.dart |
+| 180 | 低完整性进程写入被拒难排查 | 管理员标记无法区分普通用户和低完整性进程 | 诊断只读本机进程完整性等级并提示检查安装目录 | 4.6.4 | tests/test_diagnostic_integrity.py、launcher_regressions_test.dart |
 | 179 | 后台打字激活微信、回读慢时误判残稿 | 后台优先调用控件写入，连续读到相同前缀便判为完整 | 后台按窗口投递，保留完整回读与会话检查 | 4.6.4 | tests/test_bg_live_encoding.py、tests/test_bg_text_encoding.py |
 | 178 | 微信最小化后继续使用过期坐标 | 控件可读但窗口已最小化 | 导航和提交前重新确认窗口状态 | 4.6.4 | tests/test_bg_live_encoding.py |
 | 177 | 达到桥接限流时回复没有交代 | 内核和桥接上限不同，放弃任务时只记日志 | 按配置限流并向本机发送一次性失败回执 | 4.6.4 | tests/server.test.js、tests/test_user_flows.py |
@@ -27,7 +33,7 @@
 | 164 | 聊天归档后恢复备份丢失旧偏好 | 是否备份仅依据活跃聊天和消息数量 | 依据实际存储内容创建并核验恢复前快照，按结果提示 | 4.6.4 | tests/memory-snapshot-integrity.test.js、tests/user-experience.test.js |
 | 163 | 中断写入后下一条聊天或时间线记录重启丢失 | 末尾残行与新记录粘连 | 打开追加文件时检查末尾并隔开残行 | 4.6.4 | tests/memory-jsonl-tail.test.js |
 | 162 | 流式回复偶尔重复文字，用量也重复统计 | 收到完整 JSON 就提前消费，跨块的空行到达时又消费同一事件 | 只处理空行分隔的完整事件，保留尾段等下一块 | 4.6.4 | `tests/llm.test.js` |
-| 161 | Windows 4.6.3.1 只能点铃铛查看主仓库恢复公告 | Flutter 启动流程仅检查更新，公告列表未保存已读状态 | 等更新对话框结束后显示未读公告，按公告 ID 保存已读记录，离线缓存供铃铛回看 | 4.6.3.2 | `launcher_startup_announcement_test.dart`、`launcher_announcement_popup_test.dart` |
+| 161 | Windows 4.6.3.1 只能点铃铛查看主仓库恢复公告 | 启动时未取公告，短时断网也可能只取到旧缓存 | 等更新对话框结束，首轮离线时重试一次，只标记实际展示的公告，离线缓存供铃铛回看 | 4.6.3.2 | `launcher_startup_announcement_test.dart`、`launcher_announcement_popup_test.dart`、`launcher_announcement_inbox_test.dart` |
 | 160 | 语音试发一直显示等待，重启桥接也不结束 | 已认领的请求仍然等旧桥接回写，最长等 200 秒 | 追踪接收请求的桥接进程，分阶段显示进度，支持取消，试发合成最多等 30 秒 | 4.6.2 | tests/test_voice_send_test.py、launcher_flutter/test/voice_upgrade_test.dart |
 | 159 | 语音播完还在录音，或还没开始录音就回退文字 | 启动参数不匹配，录音按键结构大小不对，窗口识别组件初始化后可能收不到播放结束通知 | 按安装位置解析任务，修正按键结构，核对播放位置和时长后才松键 | 4.6.2 | tests/test_voice_upgrade.py、tests/test_voice_media.py |
 | 158 | 升级后音色列表为空、原虚拟声卡无法选中 | 在线列表失败时缺少内置选项，旧版设备编号与新版格式不同 | 提供内置音色，按模型保留选择，精确匹配旧设备编号 | 4.6.2 | tests/test_voice_upgrade.py、launcher_flutter/test/voice_upgrade_test.dart |

@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
+import '../../data/launcher_log.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
@@ -28,6 +29,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   bool _includeRaw = false;
   int _tail = 500;
   bool _busy = false;
+  Map<String, String> _integrity = const {};
+  int _inspectedPid = -1;
+  int _integrityCheck = 0;
 
   LauncherAppController get c => widget.controller;
 
@@ -43,6 +47,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   void initState() {
     super.initState();
     c.addListener(_onControllerChanged);
+    unawaited(_checkIntegrity());
   }
 
   @override
@@ -53,13 +58,30 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   }
 
   void _onControllerChanged() {
+    unawaited(_checkIntegrity());
     if (mounted) setState(() {});
+  }
+
+  Future<void> _checkIntegrity({bool refresh = false}) async {
+    if (!c.platform.isWindows || !mounted) return;
+    final pid = c.snapshot.ownedNode ? c.snapshot.kernelPid : 0;
+    if (!refresh && pid == _inspectedPid) return;
+    _inspectedPid = pid;
+    final check = ++_integrityCheck;
+    final result = await c.platform.readProcessIntegrity(pid);
+    if (!mounted || check != _integrityCheck) return;
+    setState(() => _integrity = result);
+    if (result.isNotEmpty) {
+      c.appendUiLog(result.containsValue('low') ? 'W' : 'I',
+          '进程完整性 launcher=${result['launcher'] ?? 'unknown'} kernel=${result['kernel'] ?? 'unknown'}');
+    }
   }
 
   Future<void> _recheck() async {
     if (_busy) return;
     setState(() => _busy = true);
     await c.refreshStatus();
+    await _checkIntegrity(refresh: true);
     if (!mounted) return;
     setState(() => _busy = false);
   }
@@ -377,14 +399,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     return rows;
   }
 
-  bool _looksLikeError(String line) {
-    final lower = line.toLowerCase();
-    return lower.contains(' error ') ||
-        lower.contains('失败') ||
-        lower.contains('异常') ||
-        lower.contains('exception') ||
-        RegExp(r'\sE\s').hasMatch(line);
-  }
+  bool _looksLikeError(String line) =>
+      isLauncherLogError(line, includeKeywords: true);
 
   @override
   Widget build(BuildContext context) {
@@ -397,6 +413,20 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
             title: '诊断',
             actions: <Widget>[
               RefreshButton(onPressed: _busy ? null : _recheck),
+              if (c.canRetryLoopback)
+                LauncherButton('本机端口重试',
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            final ok = await showAppDialog(
+                              context,
+                              title: '本次改用本机端口？',
+                              body:
+                                  'Windows 未能建立专用管道。本次启动将监听 127.0.0.1 的随机端口。同机其他程序也可能访问本机接口，请只在可信的电脑上使用。下次启动仍优先使用管道。',
+                              confirm: '仅本次重试',
+                            );
+                            if (ok && mounted) await c.retryWithLoopback();
+                          }),
               LauncherButton(
                 'UIA 自检',
                 icon: Icons.accessibility_new,
@@ -418,6 +448,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               ),
             ],
           ),
+          if (_integrity.containsValue('low')) ...[
+            const SizedBox(height: 12),
+            const Small(
+                '检测到低完整性进程，可能无法保存记忆或设置。请退出鲸鲸，检查启动器文件和安装目录的完整性标签，再从可信目录正常启动。'),
+          ],
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {

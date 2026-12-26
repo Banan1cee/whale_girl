@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
+import '../../data/launcher_log.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
@@ -420,7 +421,7 @@ class _BridgePageState extends State<BridgePage> {
     final colors = LauncherTheme.of(context).colors;
     final logs = c.logs
         .where((line) =>
-            (!_onlyErrors || line.contains(' E ')) &&
+            (!_onlyErrors || isLauncherLogError(line)) &&
             (_logQuery.isEmpty ||
                 line.toLowerCase().contains(_logQuery.toLowerCase())))
         .toList();
@@ -684,7 +685,7 @@ class _BridgePageState extends State<BridgePage> {
                                       itemBuilder: (context, index) => Text(
                                         logs[index],
                                         style: TextStyle(
-                                          color: logs[index].contains(' E ')
+                                          color: isLauncherLogError(logs[index])
                                               ? colors.bad
                                               : colors.text2,
                                           fontFamily: 'Consolas',
@@ -701,7 +702,7 @@ class _BridgePageState extends State<BridgePage> {
                                 crossAxisAlignment: WrapCrossAlignment.center,
                                 children: <Widget>[
                                   Small(
-                                      '共 ${logs.length} 行 · 缓冲 1/3000 · 内核${c.snapshot.nodeUp ? '运行中' : '未启动'} · 错误 ${logs.where((l) => l.contains(' E ')).length} 条'),
+                                      '共 ${logs.length} 行 · 缓冲 1/3000 · 内核${c.snapshot.nodeUp ? '运行中' : '未启动'} · 错误 ${logs.where(isLauncherLogError).length} 条'),
                                   LauncherButton('打开日志文件',
                                       onPressed: () => c.platform
                                           .openPath(c.platform.logPath)),

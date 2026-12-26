@@ -60,6 +60,17 @@ class LauncherAnnouncementInbox extends ChangeNotifier {
     return List<LauncherAnnouncement>.unmodifiable(batch);
   }
 
+  /// 首轮请求撞上网络刚恢复时，再给线上清单一次机会。
+  /// 周期刷新不弹窗，因此本次启动不能只等下个周期。
+  Future<void> refreshOnLaunch() async {
+    final first = await refresh();
+    if (_disposed || (first != null && !first.fromCache)) return;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    // 等待期间打开铃铛可能已经拿到最新清单，撤下公告的空清单也有效。
+    if (_disposed || _feed?.fromCache == false) return;
+    await refresh();
+  }
+
   /// 拉取一次公告并更新角标。失败返回 null，保留上一份成功结果；
   /// 同一时刻已有读取时复用它，避免启动与周期检查撞在一起。
   Future<LauncherAnnouncementFeed?> refresh() {
