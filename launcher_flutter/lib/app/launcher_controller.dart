@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import 'launcher_version.dart';
 import '../data/api/launcher_api.dart';
+import '../data/api/launcher_update.dart';
 import '../data/config/launcher_ui_config.dart';
 import '../data/plugins/plugin_market_service.dart';
 import '../data/theme/launcher_executable_theme.dart';
@@ -87,6 +88,32 @@ class LauncherAppController extends ChangeNotifier {
   bool logPaused = false;
   String statusText = '启动器就绪';
   String version;
+  Future<LauncherUpdate?>? _checkingUpdate;
+  LauncherUpdate? _knownUpdate;
+
+  Future<LauncherUpdate?> checkForUpdates(
+      {Future<LauncherUpdate?> Function()? lookup}) {
+    return _checkingUpdate ??= Future.sync(lookup ??
+            () => LauncherUpdate.check(platform.rootDirectory, version))
+        .then((release) {
+      _knownUpdate = release;
+      return release;
+    }).whenComplete(() => _checkingUpdate = null);
+  }
+
+  // 离线、取清单失败不能误锁用户，也不能覆盖本次运行已经确认的强制策略。
+  Future<bool> _startBlocked() async {
+    if (!platform.isWindows) return false;
+    try {
+      await _checkingUpdate;
+    } catch (_) {}
+    final policy = _knownUpdate?.policyFor(version);
+    if (policy?.blocksStart != true) return false;
+    statusText = '当前版本已暂停启动，请在「检查更新」中升级到 ${_knownUpdate!.version}';
+    if (!_disposed) notifyListeners();
+    return true;
+  }
+
   List<String> logs = <String>[];
   LauncherProcessInfo? _kernel;
   LauncherProcessInfo? _bridge;
@@ -618,6 +645,7 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   Future<void> _launchBridge({bool manual = false}) async {
+    if (await _startBlocked()) return;
     if (!snapshot.nodeReady) {
       statusText = '内核尚未就绪，桥接未启动';
       if (!_disposed) notifyListeners();
@@ -765,6 +793,7 @@ class LauncherAppController extends ChangeNotifier {
     notifyListeners();
     try {
       await _initialStatus;
+      if (await _startBlocked()) return;
       if (_startCancelled(generation)) return;
       if (platform.usesManagedRuntime) {
         statusText = '正在启动 Linux runtime…';
@@ -964,6 +993,7 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   Future<void> restartAll() async {
+    if (await _startBlocked()) return;
     if (platform.usesManagedRuntime) {
       await platform.restartLinuxKernel();
       await refreshStatus();
@@ -981,6 +1011,7 @@ class LauncherAppController extends ChangeNotifier {
     starting = true;
     notifyListeners();
     try {
+      if (await _startBlocked()) return;
       if (!platform.bridgeSupported) throw StateError('当前平台暂无微信桥接');
       if (platform.usesManagedRuntime) {
         await platform.restartLinuxBridge();

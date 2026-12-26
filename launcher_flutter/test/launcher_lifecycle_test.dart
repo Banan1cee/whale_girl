@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:whale_launcher/app/launcher_controller.dart';
+import 'package:whale_launcher/data/api/launcher_update.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/platform/desktop_endpoint.dart';
 import 'package:whale_launcher/platform/host_control.dart';
@@ -309,6 +310,40 @@ void _expectDesktopEnvironmentAbsent(Map<String, String>? environment) {
 }
 
 void main() {
+  test('启动等待正在进行的更新检查，强制升级时拒绝启动、重启和桥接', () async {
+    final platform = _LifecyclePlatform(
+        createKernel: (_) => throw StateError('unexpected kernel'));
+    final c =
+        LauncherAppController(platform: platform, initialVersion: '4.6.1');
+    addTearDown(c.dispose);
+    final pending = Completer<LauncherUpdate?>();
+    final lookup = c.checkForUpdates(lookup: () => pending.future);
+    final starting = c.startAll();
+    await Future<void>.delayed(Duration.zero);
+    expect(platform.kernels, isEmpty);
+    pending.complete(
+        LauncherUpdate.parse('{"latest":"4.6.4","force_versions":["4.6.1"]}'));
+    await lookup;
+    await starting;
+    expect(c.statusText, contains('暂停启动'));
+    expect(c.starting, isFalse);
+    await expectLater(
+        c.checkForUpdates(
+            lookup: () async => throw const SocketException('offline')),
+        throwsA(isA<SocketException>()));
+    await c.restartAll();
+    expect(c.statusText, contains('暂停启动'));
+    await c.restartBridge();
+    expect(c.statusText, contains('暂停启动'));
+    expect(platform.kernels, isEmpty);
+    expect(platform.bridges, isEmpty);
+    await c.checkForUpdates(
+        lookup: () async =>
+            LauncherUpdate.parse('{"latest":"4.6.4","force_versions":[]}'));
+    await c.restartBridge();
+    expect(c.statusText, isNot(contains('暂停启动')));
+  });
+
   testWidgets('first start waits for real readiness before starting bridge',
       (tester) async {
     var ready = false;

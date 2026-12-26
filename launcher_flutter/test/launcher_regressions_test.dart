@@ -421,6 +421,23 @@ void main() {
     });
   }
 
+  testWidgets('强制更新清单会显示启动限制，关闭后仍可备份', (tester) async {
+    final c = LauncherAppController(
+        platform: LauncherPlatform(Directory.systemTemp.path),
+        initialVersion: '4.6.1');
+    addTearDown(c.dispose);
+    final release = LauncherUpdate.parse(jsonEncode({
+      'latest': '4.6.4',
+      'force_versions': ['4.6.1']
+    }));
+    await tester.pumpWidget(
+        themed(UpdateDialog(controller: c, request: Future.value(release))));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('需要更新后才能启动'), findsOneWidget);
+    expect(find.text('返回启动器'), findsOneWidget);
+    expect(find.text('关闭'), findsNothing);
+  });
+
   testWidgets('update dialog hides the full notes until expanded',
       (tester) async {
     final c = LauncherAppController(
