@@ -452,7 +452,13 @@ class ChatStore {
 
     fs.mkdirSync(chat.dir, { recursive: true });
     const fd = this._fd(chat);
-    fs.writeSync(fd, JSON.stringify(entry) + '\n');
+    try {
+      fs.writeFileSync(fd, JSON.stringify(entry) + '\n');
+    } catch (err) {
+      // 短写或磁盘满也可能留下残行，下次追加需要重新检查文件尾。
+      this._closeFd(chat);
+      throw err;
+    }
     // 用户消息必须先落盘再回复；assistant 也 fsync，代价很小
     if (MESSAGE_FSYNC_EVERY === 1 || entry.role === 'user') {
       try { fs.fsyncSync(fd); } catch { /* 有些文件系统不支持，忽略 */ }
@@ -584,7 +590,7 @@ class ChatStore {
   _fd(chat) {
     if (chat.fd != null) return chat.fd;
     fs.mkdirSync(chat.dir, { recursive: true });
-    chat.fd = fs.openSync(path.join(chat.dir, 'messages.jsonl'), 'a');
+    chat.fd = recordStore.openJsonlAppend(path.join(chat.dir, 'messages.jsonl'));
     return chat.fd;
   }
 

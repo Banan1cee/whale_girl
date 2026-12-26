@@ -23,6 +23,23 @@ function timelinePath(chatDir) {
   return path.join(chatDir, TIMELINE_FILE);
 }
 
+/** 崩溃后的残行不能和下一条拼在一起。仅打开句柄时读一个字节，不截断旧记录。 */
+function openJsonlAppend(file) {
+  const fd = fs.openSync(file, 'a+');
+  try {
+    const { size } = fs.fstatSync(fd);
+    if (size) {
+      const last = Buffer.alloc(1);
+      if (fs.readSync(fd, last, 0, 1, size - 1) !== 1) throw new Error('无法确认记忆文件末行边界');
+      if (last[0] !== 0x0a) fs.writeFileSync(fd, '\n');
+    }
+    return fd;
+  } catch (err) {
+    fs.closeSync(fd);
+    throw err;
+  }
+}
+
 function subjectPath(memoryDir, uid) {
   const safe = String(uid || '').trim();
   if (!safe) throw new TypeError('subject uid 不能为空');
@@ -64,9 +81,9 @@ function appendTimeline(chatDir, records) {
   if (!list.length) return 0;
   fs.mkdirSync(chatDir, { recursive: true });
   const body = list.map((item) => JSON.stringify(item)).join('\n') + '\n';
-  const fd = fs.openSync(timelinePath(chatDir), 'a');
+  const fd = openJsonlAppend(timelinePath(chatDir));
   try {
-    fs.writeSync(fd, body);
+    fs.writeFileSync(fd, body);
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
@@ -112,6 +129,7 @@ function writeTimeline(chatDir, records) {
 
 module.exports = {
   TIMELINE_FILE,
+  openJsonlAppend,
   SUBJECT_DIR,
   timelinePath,
   subjectPath,
