@@ -42,6 +42,75 @@ class AtspiInboxTests(TestCase):
         daemon.write_state(self.state, path)
         self.state = daemon.load_state(path)
 
+    def test_account_roundtrip_restores_only_its_own_unread_and_receipts(self):
+        daemon._bind_atspi_account(self.state, "synthetic-owner-a")
+        self.plan([row("甲", "旧记录", 0)])
+        self.plan(self.rows)
+        self.state["atspi_reminder_acks"] = {"fixture": "sent"}
+        daemon._bind_atspi_account(self.state, "synthetic-owner-b")
+        self.assertEqual(self.state["sidebar"], {})
+        self.assertEqual(self.state["atspi_reminder_acks"], {})
+        self.reload()
+        daemon._bind_atspi_account(self.state, "synthetic-owner-a")
+        self.assertEqual(self.plan(self.rows)[0], "甲")
+        self.assertEqual(self.state["atspi_reminder_acks"], {"fixture": "sent"})
+        self.assertNotIn("synthetic-owner", json.dumps(self.state))
+
+    def test_live_send_switch_and_account_changes_are_checked_before_delivery(self):
+        config = {"wechat": {"account": "fixture-a", "linuxSendEnabled": True}}
+        guard = daemon._AtspiDeliveryControl(self.control, config)
+        with mock.patch.dict("os.environ", {}, clear=True), mock.patch.object(
+            daemon, "load_config", side_effect=[
+                config, {"wechat": {"account": "fixture-a", "linuxSendEnabled": False}},
+                {"wechat": {"account": "fixture-b", "linuxSendEnabled": True}}, ValueError("invalid"),
+            ],
+        ):
+            self.assertTrue(guard.auto_allowed())
+            self.assertFalse(guard.auto_allowed())
+            self.assertFalse(guard.auto_allowed())
+            self.assertFalse(guard.auto_allowed())
+
+    def test_outbox_cannot_cross_accounts(self):
+        self.state["atspiAccount"] = "account-one"
+        self.process("甲", ["历史"])
+        self.control.auto_allowed.return_value = False
+        with mock.patch.object(daemon, "_post", return_value={"ok": True, "bubbles": ["合成回复"]}):
+            self.process("甲", ["历史", "原消息"])
+        self.outbox = daemon.load_outbox(self.folder / "outbox.json")
+        self.control.auto_allowed.return_value = True
+        self.state["atspiAccount"] = "account-two"
+        with mock.patch.object(daemon, "_post", return_value={"ok": True}):
+            self.process("甲", ["历史", "原消息"])
+        self.client.send_text.assert_not_called()
+
+    def test_changed_inbound_cannot_inherit_previous_pending_reply(self):
+        self.process("甲", ["历史"])
+        self.control.auto_allowed.return_value = False
+        with mock.patch.object(daemon, "_post", return_value={"ok": True, "bubbles": ["合成回复"]}):
+            self.process("甲", ["历史", "原消息"])
+        self.outbox = daemon.load_outbox(self.folder / "outbox.json")
+        self.control.auto_allowed.return_value = True
+        with mock.patch.object(daemon, "_post") as post:
+            self.process("甲", ["历史", "不同的消息"])
+            post.assert_not_called()
+        self.client.send_text.assert_not_called()
+        self.assertNotIn("原消息", (self.folder / "outbox.json").read_text("utf-8"))
+
+    def test_private_reply_cannot_be_pasted_into_same_named_group_after_webhook(self):
+        self.process("甲", ["历史"])
+        self.client.read_current_chat.side_effect = [
+            ("甲", ("历史", "原消息"), False), ("甲", ("历史", "原消息"), True),
+        ]
+        with mock.patch.object(daemon, "_post", return_value={"ok": True, "bubbles": ["合成回复"]}):
+            self.process("甲", ["历史", "原消息"])
+        self.client.send_text.assert_not_called()
+
+    def test_shutdown_does_not_start_another_webhook(self):
+        self.process("甲", ["历史"])
+        with mock.patch.object(daemon, "STOP", True), mock.patch.object(daemon, "_post") as post:
+            self.process("甲", ["历史", "新消息"])
+            post.assert_not_called()
+
     def test_failed_activation_is_retried_while_badge_is_unchanged(self):
         self.assertEqual(self.plan(self.rows)[0], "甲")
         self.reload()

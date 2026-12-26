@@ -445,6 +445,41 @@ def _safe_label(value: str) -> str:
     return hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()[:12]
 
 
+def _bind_atspi_account(state: dict, account: str) -> None:
+    """不同账号不共享待办、回声、游标或回执；无归属的旧状态保留但不回放。"""
+    owner = _safe_label(account)
+    previous = state.get("atspiAccount")
+    if previous == owner:
+        return
+    archive = state.setdefault("atspiAccounts", {})
+    keys = ("atspi", "sidebar", "atspi_reminder_acks")
+    if any(state.get(key) for key in keys):
+        archive[previous or "unbound"] = {key: state.get(key, {}) for key in keys}
+    restored = archive.pop(owner, {})
+    for key in keys:
+        state[key] = restored.get(key, {})
+    state["atspiAccount"] = owner
+
+
+class _AtspiDeliveryControl:
+    """长耗时的 webhook、合成及领取之后，再核对实时开关和启动时的账号配置。"""
+
+    def __init__(self, lease: ControlLease, config: dict):
+        self.lease = lease
+        self.started = config.get("wechat") or {}
+
+    def auto_allowed(self) -> bool:
+        if STOP or not self.lease.auto_allowed():
+            return False
+        try:
+            live = load_config()
+            current = live.get("wechat") or {}
+            return (isinstance(current, dict) and sending_enabled(live) and process_memory_disabled(live)
+                    and all(current.get(key) == self.started.get(key) for key in ("account", "dbDir")))
+        except (OSError, ValueError, TypeError):
+            return False
+
+
 def _accessibility_hashes(messages: tuple[str, ...]) -> list[str]:
     return [
         hashlib.sha256(str(message or "").strip().encode("utf-8")).hexdigest()
@@ -1121,11 +1156,24 @@ def process_atspi_current_chat(
         return updated
 
     for item in planned:
+        if STOP:
+            break
         text = str(item.get("text") or "")
         msg_id = str(item.get("msg_id") or "")
         idx = int(item.get("index") or 0)
+        owner = state.get("atspiAccount", "")
+        if owner:
+            msg_id = f"{msg_id}:{owner}"
         key = outbox_key("atspi", msg_id)
         record = outbox.setdefault("items", {}).get(key)
+        evidence = {"account": owner, "isGroup": is_group, "inputHash": _atspi_text_hash(text)}
+        if record is not None and (
+            not isinstance(record, dict) or record.get("source") != "atspi"
+            or record.get("targetId") != chat_key or record.get("targetTitle") != title
+            or record.get("baseline") != evidence
+        ):
+            # 相同标题和序号可能来自重置后的窗口或另一条入站，不能借用旧回复。
+            break
         decision = outbox_record_decision(record, sender_enabled)
         if decision == "new":
             # 图文回复可能照抄原文。已有发件箱记录的入站不能被自己的回声跳过。
@@ -1154,6 +1202,7 @@ def process_atspi_current_chat(
                 status="sticker_pending" if received.get("stickerOnly") else "pending",
                 target_id=chat_key,
                 target_title=title,
+                baseline=evidence,
             )
             record = outbox["items"][key]
             write_outbox(outbox, outbox_path)
@@ -1163,6 +1212,9 @@ def process_atspi_current_chat(
             break
         if decision == "send":
             if STOP or not control.auto_allowed():
+                break
+            fresh_title, _, fresh_group = _atspi_snapshot(atspi)
+            if fresh_title != title or fresh_group != is_group:
                 break
             reply = outbox_reply(record["reply"])
             set_outbox_status(outbox, key, "sending")
@@ -2021,7 +2073,8 @@ def run() -> int:
     permission_code = ""
     memory_disabled = process_memory_disabled(config)
     if memory_disabled:
-        # 严格禁止读取微信进程内存，直接进入纯 AT-SPI 无内存模式
+        _bind_atspi_account(state, account.account)
+        delivery_control = _AtspiDeliveryControl(control, config)
         permission_code = "process_memory_disabled"
     else:
         try:
@@ -2127,7 +2180,7 @@ def run() -> int:
         current_chat = str(atspi_state.get("currentChat") or "").strip()
         if memory_disabled and workdir is None and atspi_ready:
             # 先巡检左侧会话列表，若其他非系统会话出现新增未读且允许自动操作，则切过去响应
-            if sender_enabled and control.auto_allowed():
+            if sender_enabled and delivery_control.auto_allowed():
                 try:
                     sidebar_adapter = AtspiNavigationAdapter(atspi)
                     parsed_rows = [parse_atspi_sidebar_row(r.name) for r in sidebar_adapter._rows()]
@@ -2138,7 +2191,7 @@ def run() -> int:
                         # 激活本身就可能清除角标，先落盘再切换，重启仍能找回同一待办。
                         write_state(state, state_path)
                     if (switch_title and not chat_titles_match(current_chat, switch_title)
-                            and not STOP and control.auto_allowed() and sidebar_adapter._activate(switch_title)):
+                            and delivery_control.auto_allowed() and sidebar_adapter._activate(switch_title)):
                         current_chat = sidebar_adapter.current_title()
                 except Exception as exc:
                     code, api_path = failure_diagnostic(exc)
@@ -2152,7 +2205,7 @@ def run() -> int:
                     outbox_path=outbox_path,
                     token=token,
                     sender_enabled=sender_enabled,
-                    control=control,
+                    control=delivery_control,
                     outbox_cleanup=outbox_cleanup,
                 ):
                     changed = True
@@ -2163,13 +2216,13 @@ def run() -> int:
                     f"[bridge] atspi chat loop failed code={code}{suffix}",
                     flush=True,
                 )
-            if sender_enabled and control.auto_allowed():
+            if sender_enabled and delivery_control.auto_allowed():
                 try:
                     if process_due_reminders_atspi(
                         atspi=atspi,
                         state_path=state_path,
                         token=token,
-                        control=control,
+                        control=delivery_control,
                         state=state,
                         current_chat=current_chat,
                     ):
@@ -2182,7 +2235,7 @@ def run() -> int:
                     if process_sticker_queue_atspi(
                         atspi=atspi,
                         token=token,
-                        control=control,
+                        control=delivery_control,
                         current_chat=current_chat,
                     ):
                         changed = True
