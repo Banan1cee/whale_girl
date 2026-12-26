@@ -557,6 +557,8 @@ class ChatStore {
 
   /** 只删「已被 summary 覆盖」的原文；未覆盖的一条都不删 */
   pruneRaw(chat, now = this.now()) {
+    // 摘要写入失败时内存水位可能领先磁盘，不能据此删除唯一可恢复的原文。
+    if (chat.dirtySummary) return { dropped: 0 };
     const covered = Number(chat.summary && chat.summary.coveredThroughSeq) || 0;
     const cutoff = now - LIMITS.rawRetentionDays * DAY_MS;
     const recent = now - DAY_MS;
@@ -656,6 +658,7 @@ class ChatStore {
       writeJsonAtomic(path.join(chat.dir, 'summary.json'), chat.summary);
       chat.dirtySummary = false;
     } catch (err) {
+      chat.dirtySummary = true;
       if (this.logger) this.logger.error('写摘要失败：' + (err && err.message));
     }
   }
@@ -735,11 +738,17 @@ class ChatStore {
       // 这些几年没动静的老会话第二天就被扫进 archive/ 找不到了。
       if (chat.meta.importedAt && now - chat.meta.importedAt < 7 * DAY_MS) continue;
       if (now - chat.lastActiveAt < LIMITS.chatArchiveIdleDays * DAY_MS) continue;
-      this._closeFd(chat);
       const target = path.join(this.dir, 'archive', chat.hash);
       try {
+        // 即使目录马上会搬走，也要先提交最后一次修改并撤掉旧路径的延迟写。
+        this._flushPending(chat);
+        if (chat.dirtyMeta || chat.dirtySummary) continue;
+        if (chat.fd != null) fs.fsyncSync(chat.fd);
+        this._closeFd(chat);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.renameSync(chat.dir, target);
+        // 和删除会话一样，异步摘要等任务可能仍握着旧对象，不能写回活跃目录。
+        chat.deleted = true;
         this.chats.delete(chat.chatId);
         moved.push(chat.chatId);
       } catch (err) {
@@ -750,16 +759,19 @@ class ChatStore {
     return moved;
   }
 
+  _flushPending(chat) {
+    const timer = this._saveTimers.get(chat.chatId);
+    if (timer) { clearTimeout(timer); this._saveTimers.delete(chat.chatId); }
+    if (!chat.dirtyMeta && !chat.dirtySummary) return false;
+    this._flushMeta(chat);
+    if (chat.dirtySummary) this.saveSummary(chat);
+    return true;
+  }
+
   flush() {
     let n = 0;
     for (const chat of this.chats.values()) {
-      const timer = this._saveTimers.get(chat.chatId);
-      if (timer) { clearTimeout(timer); this._saveTimers.delete(chat.chatId); }
-      if (chat.dirtyMeta || chat.dirtySummary) {
-        this._flushMeta(chat);
-        if (chat.dirtySummary) this.saveSummary(chat);
-        n += 1;
-      }
+      if (this._flushPending(chat)) n += 1;
       if (chat.fd != null) {
         try { fs.fsyncSync(chat.fd); } catch { /* ignore */ }
       }
