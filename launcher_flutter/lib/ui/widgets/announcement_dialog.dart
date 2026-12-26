@@ -23,11 +23,11 @@ Future<void> showAnnouncementDialog(
       onCheckUpdate: onCheckUpdate == null ? null : () async => onCheckUpdate(),
     );
 
-/// 公告中心：展示已读摘要与未读圆点；内容加载后通过 [onRead] 标记全部已读。
+/// 公告中心只标记这次展示的条目，避免刷新期间把新到的公告一起清掉。
 Future<void> showAnnouncementCenter(
   BuildContext context, {
   required Future<LauncherAnnouncementFeed> Function() load,
-  Future<void> Function()? onRead,
+  Future<void> Function(Iterable<String> ids)? onRead,
   FutureOr<void> Function()? onCheckUpdate,
 }) =>
     _showAnnouncementFeedDialog(
@@ -40,7 +40,7 @@ Future<void> showAnnouncementCenter(
 Future<void> _showAnnouncementFeedDialog(
   BuildContext context, {
   required Future<LauncherAnnouncementFeed> Function() request,
-  Future<void> Function()? onRead,
+  Future<void> Function(Iterable<String> ids)? onRead,
   FutureOr<void> Function()? onCheckUpdate,
 }) async {
   var readScheduled = false;
@@ -65,7 +65,10 @@ Future<void> _showAnnouncementFeedDialog(
             if (!readScheduled && onRead != null) {
               readScheduled = true;
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                unawaited(onRead());
+                if (context.mounted &&
+                    ModalRoute.of(context)?.isCurrent == true) {
+                  unawaited(onRead(feed.unread.map((item) => item.id)));
+                }
               });
             }
             final unread = feed.unreadCount;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,143 @@ LauncherAnnouncement _notice(String id, {String action = 'none'}) =>
     LauncherAnnouncement(id: id, title: id, body: '$id 正文', action: action);
 
 void main() {
+  test('升级旧缓存后首次回环请求失败，补拉成功只显示新公告，重新启动已读', () async {
+    final data = await Directory.systemTemp.createTemp('whale-upgrade-notice-');
+    addTearDown(() => data.delete(recursive: true));
+    final cache = File('${data.path}/announcements-cache.json');
+    await cache.writeAsString('''
+      {"manifest_version":5,"announcements":[
+        {"id":"old","title":"撤下的公告","body":"历史内容"}]}
+    ''');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var requests = 0;
+    server.listen((request) async {
+      if (++requests == 1) {
+        request.response.statusCode = HttpStatus.serviceUnavailable;
+      } else {
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode({
+          'manifest_version': 6,
+          'config': {'popups_enabled': true, 'max_popups_per_launch': 1},
+          'announcements': [
+            {'id': 'restored', 'title': '主仓库恢复', 'body': '公告内容'},
+          ],
+        }));
+      }
+      await request.response.close();
+    });
+    LauncherAnnouncementInbox open() => LauncherAnnouncementInbox(
+          client: LauncherAnnouncements(data.path,
+              version: '4.6.3.2',
+              sources: ['http://127.0.0.1:${server.port}/announcements.json']),
+        );
+    final first = open();
+    addTearDown(first.dispose);
+    await first.refreshOnLaunch();
+    expect(requests, 2);
+    expect(first.startupPopupBatch.single.id, 'restored');
+    expect(jsonDecode(await cache.readAsString())['manifest_version'], 6);
+    await first.markRead(['restored']);
+    final second = open();
+    addTearDown(second.dispose);
+    await second.refreshOnLaunch();
+    expect(requests, 3);
+    expect(second.items.single.id, 'restored');
+    expect(second.startupPopupBatch, isEmpty);
+  });
+
+  for (final cached in [true, false]) {
+    test('启动首轮取公告失败后只补拉一次，缓存=$cached', () async {
+      var calls = 0;
+      final inbox = LauncherAnnouncementInbox(
+        loadFeed: () async {
+          if (++calls == 1) {
+            if (!cached) throw const HttpException('temporary failure');
+            return LauncherAnnouncementFeed(
+                items: [_notice('withdrawn')], fromCache: true);
+          }
+          return LauncherAnnouncementFeed(items: [_notice('restored')]);
+        },
+        markRead: (_) async => const <String, String>{},
+      );
+      addTearDown(inbox.dispose);
+      await inbox.refreshOnLaunch();
+      expect(calls, 2);
+      expect(inbox.items.map((item) => item.id), ['restored']);
+      expect(inbox.startupPopupBatch.single.id, 'restored');
+      await inbox.markRead(['restored']);
+      expect(inbox.startupPopupBatch, isEmpty);
+    });
+  }
+
+  test('启动持续离线时只补拉一轮，旧缓存不会弹出', () async {
+    var calls = 0;
+    final inbox = LauncherAnnouncementInbox(
+      loadFeed: () async {
+        calls++;
+        return LauncherAnnouncementFeed(
+            items: [_notice('old')], fromCache: true);
+      },
+      markRead: (_) async => const <String, String>{},
+    );
+    addTearDown(inbox.dispose);
+    await inbox.refreshOnLaunch();
+    expect(calls, 2);
+    expect(inbox.startupPopupBatch, isEmpty);
+    expect(inbox.items.single.id, 'old');
+  });
+
+  test('启动读到已撤回的空清单时不会重新拉取旧内容', () async {
+    var calls = 0;
+    final inbox = LauncherAnnouncementInbox(
+      loadFeed: () async {
+        calls++;
+        return LauncherAnnouncementFeed(items: []);
+      },
+      markRead: (_) async => const <String, String>{},
+    );
+    addTearDown(inbox.dispose);
+    await inbox.refreshOnLaunch();
+    expect(calls, 1);
+    expect(inbox.startupPopupBatch, isEmpty);
+  });
+
+  test('铃铛已刷新成功时启动任务不会再发第三次请求', () async {
+    var calls = 0;
+    final inbox = LauncherAnnouncementInbox(
+      loadFeed: () async {
+        if (++calls == 1) throw const HttpException('offline');
+        return LauncherAnnouncementFeed(items: [_notice('restored')]);
+      },
+      markRead: (_) async => const <String, String>{},
+    );
+    addTearDown(inbox.dispose);
+    final start = inbox.refreshOnLaunch();
+    await Future<void>.delayed(Duration.zero);
+    await inbox.refresh();
+    await inbox.markRead(['restored']);
+    await start;
+    expect(calls, 2);
+    expect(inbox.startupPopupBatch, isEmpty);
+  });
+
+  test('启动已取消时不继续重试', () async {
+    var calls = 0;
+    final inbox = LauncherAnnouncementInbox(
+      loadFeed: () async {
+        calls++;
+        throw const HttpException('offline');
+      },
+      markRead: (_) async => const <String, String>{},
+    );
+    final start = inbox.refreshOnLaunch();
+    await Future<void>.delayed(Duration.zero);
+    inbox.dispose();
+    await start;
+    expect(calls, 1);
+  });
+
   test('关窗时等待首帧触发的已读状态写入结束', () async {
     final disk = Completer<Map<String, String>>();
     final inbox = LauncherAnnouncementInbox(

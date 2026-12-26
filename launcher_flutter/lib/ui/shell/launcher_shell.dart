@@ -63,7 +63,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
 
   Future<void> _runStartupChecks() async {
     // 公告请求可以并行，但必须让更新检查和可能出现的更新对话框先结束。
-    final notices = _inbox.refresh();
+    final notices = _inbox.refreshOnLaunch();
     await showUpdateDialog(context, controller, automatic: true);
     await notices;
     if (!mounted || _closing || controller.shuttingDown) return;
@@ -96,7 +96,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
           if (feed == null) throw const HttpException('无法获取公告');
           return feed;
         },
-        onRead: _inbox.markAllRead,
+        onRead: _inbox.markRead,
         onCheckUpdate: () => showUpdateDialog(context, controller),
       );
 
