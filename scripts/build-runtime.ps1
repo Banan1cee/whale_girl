@@ -3,7 +3,7 @@
   一键构建 runtime\：node.exe + CPython 3.12 embeddable + 桥接依赖 + manifest.json
 
 .DESCRIPTION
-  仅在更新仓库运行库时联网准备一次，产物提交到 runtime/，安装包直接复用：
+  安装包构建时联网准备一次，产物留在 runtime/，不要提交到源码仓库：
 
     runtime\node.exe        Node 内核
     runtime\python\         CPython 3.12 embeddable（已装好桥接依赖）

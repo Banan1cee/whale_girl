@@ -6,13 +6,8 @@ wechatauto_logs/
 backup/
 wechatauto_db/
 
-# Windows 便携运行库随仓库提交；只排除构建缓存和历史运行库
-/runtime/wheelhouse/
-/runtime/dotnet/
-/runtime/vb-cable/
-/runtime/.built
-/runtime/.temp/
-/runtime/.uv-cache/
+# 运行库由构建任务准备，源码仓库不提交解释器、依赖和缓存。
+/runtime/
 
 # 依赖 / 缓存
 node_modules/
@@ -82,12 +77,3 @@ promo-video/
 # Docker Compose 本地设置
 /.env
 /installer/linux/docker/.env
-
-# CPython 标准库压缩包是运行所需文件
-!/runtime/python/python312.zip
-
-# pip 生成的命令行入口包含准备机器的绝对路径，桥接不使用它们
-/runtime/python/Scripts/
-
-# .pyd 是原生扩展，不属于应忽略的 Python 字节码
-!/runtime/**/*.pyd

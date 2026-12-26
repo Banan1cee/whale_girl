@@ -1,10 +1,10 @@
-# 兼容旧入口：运行库已经随仓库提交，直接核对并使用，避免覆盖仓库版本。
+# 兼容旧入口：验证当前安装或本地构建产生的运行库。
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $node = Join-Path $root 'runtime\node.exe'
 $python = Join-Path $root 'runtime\python\python.exe'
 if (-not (Test-Path -LiteralPath $node) -or -not (Test-Path -LiteralPath $python)) {
-  throw '仓库运行库不完整，请重新获取当前仓库的 runtime 目录。'
+  throw '源码不含运行库，请使用完整安装包，或先按构建文档运行 scripts/build-runtime.ps1。'
 }
 & $node (Join-Path $PSScriptRoot 'runtime-integrity.js')
 if ($LASTEXITCODE -ne 0) { throw '仓库运行库校验失败，请恢复 runtime 目录。' }

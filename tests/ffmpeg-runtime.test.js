@@ -86,7 +86,7 @@ test('完整包覆盖时清除旧 OpenCV 和 WinSDK，精简包保留 cv2 兼容
   assert.ok(ci.includes('Test-Path "$site\\cv2\\__init__.py"'));
 });
 
-test('安装包直接复用仓库 Node、Python 和 FFmpeg，不下载或重建运行库', () => {
+test('干净源码检出先构建并校验 Windows 运行库，补丁 PR 跳过耗时构建', () => {
   const ffmpeg = read('.github/workflows/ffmpeg.yml');
   assert.match(ffmpeg, /fetch_source\.py --output-dir/);
   assert.match(ffmpeg, /build_windows\.sh/);
@@ -96,9 +96,18 @@ test('安装包直接复用仓库 Node、Python 和 FFmpeg，不下载或重建�
   assert.match(ffmpeg, /runs-on: windows-2022/);
 
   const installer = read('.github/workflows/installer.yml');
-  assert.doesNotMatch(installer, /uses: \.\/\.github\/workflows\/ffmpeg\.yml/);
-  assert.doesNotMatch(installer, /actions\/(?:download-artifact|setup-node|setup-python)@/);
-  assert.doesNotMatch(installer, /scripts\/build-runtime\.ps1/);
+  assert.match(read('.gitignore'), /^\/runtime\/\r?$/m);
+  assert.match(installer, /uses: \.\/\.github\/workflows\/ffmpeg\.yml/);
+  assert.match(installer, /needs: \[version-gate, ffmpeg\]/);
+  assert.match(installer, /ffmpeg:\s+needs: \[version-gate\]\s+if: needs\.version-gate\.outputs\.build == 'true'/);
+  const artifact = ffmpeg.match(/FFMPEG_ARTIFACT:\s*([^\s]+)/)[1];
+  const download = installer.indexOf('actions/download-artifact@');
+  const build = installer.indexOf('scripts/build-runtime.ps1');
+  const verify = installer.indexOf('runtime/node.exe scripts/runtime-integrity.js');
+  assert.ok(download > 0 && download < build && build < verify);
+  assert.ok(installer.slice(download, build).includes('name: ' + artifact));
+  assert.match(installer.slice(build, verify), /-FFmpegExe artifacts\/ffmpeg\/ffmpeg\.exe/);
+  assert.doesNotMatch(installer, /Set-Content -LiteralPath runtime\/\.built/);
   assert.match(installer, /runtime\/node\.exe scripts\/runtime-integrity\.js/);
   assert.match(installer, /needs: \[version-gate\]/);
   assert.match(installer, /runtime[\\/]ffmpeg/);
