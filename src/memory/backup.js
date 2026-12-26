@@ -53,19 +53,23 @@ function scrubSecrets(settings) {
 }
 
 /** 只打包记忆本体；legacy/archive 是只读备份，不进 bundle（避免越备越大） */
-function collectMemoryFiles(memoryDir) {
+function collectMemoryFiles(memoryDir, strict) {
   const out = {};
-  if (!fs.existsSync(memoryDir)) return out;
   const walk = (dir, rel) => {
-    let entries = [];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (err) {
+      if (strict && (rel || err.code !== 'ENOENT')) throw err;
+      return;
+    }
     for (const entry of entries) {
       const r = rel ? `${rel}/${entry.name}` : entry.name;
       if (!rel && (entry.name === 'legacy' || entry.name === 'archive')) continue;
       if (entry.isDirectory()) {
         walk(path.join(dir, entry.name), r);
       } else if (/\.(json|jsonl|txt)$/.test(entry.name)) {
-        try { out[r] = fs.readFileSync(path.join(dir, entry.name), 'utf8'); } catch { /* 跳过读不了的文件 */ }
+        try { out[r] = fs.readFileSync(path.join(dir, entry.name), 'utf8'); } catch (err) {
+          if (strict) throw err;
+        }
       }
     }
   };
@@ -74,18 +78,23 @@ function collectMemoryFiles(memoryDir) {
 }
 
 /** 只打包一层用户文件（自建人设预设 / 删除标记），不递归子目录 */
-function collectFlatFiles(dir, pattern) {
+function collectFlatFiles(dir, pattern, strict) {
   const out = {};
-  try {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isFile() || !pattern.test(entry.name)) continue;
-      try { out[entry.name] = fs.readFileSync(path.join(dir, entry.name), 'utf8'); } catch { /* 跳过读不了的文件 */ }
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (err) {
+    if (strict && err.code !== 'ENOENT') throw err;
+    return out;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || !pattern.test(entry.name)) continue;
+    try { out[entry.name] = fs.readFileSync(path.join(dir, entry.name), 'utf8'); } catch (err) {
+      if (strict) throw err;
     }
-  } catch { /* 目录不存在 */ }
+  }
   return out;
 }
 
-function collect(root, { withSecrets = false } = {}) {
+function collect(root, { withSecrets = false, strict = false, legacy = false } = {}) {
   const dir = dataDir(root);
   const bundle = {
     kind: 'whale-girl-memory',
@@ -94,9 +103,19 @@ function collect(root, { withSecrets = false } = {}) {
     withSecrets: Boolean(withSecrets),
     files: {},
   };
-  const memory = collectMemoryFiles(path.join(dir, 'memory'));
-  if (Object.keys(memory).length) bundle.files.memory = memory;
-  const personas = collectFlatFiles(path.join(dir, 'personas'), /\.json$/i);
+  if (legacy) {
+    // v1 恢复只替换 store.json；把旁边的 v2 目录打包无法撤销这次覆盖。
+    const file = path.join(dir, 'store.json');
+    if (fs.statSync(file, { throwIfNoEntry: false })) {
+      bundle.version = 1;
+      bundle.files.store = readJson(file);
+      if (!bundle.files.store) throw new Error('旧记忆无法读取，已取消恢复');
+    }
+  } else {
+    const memory = collectMemoryFiles(path.join(dir, 'memory'), strict);
+    if (Object.keys(memory).length) bundle.files.memory = memory;
+  }
+  const personas = collectFlatFiles(path.join(dir, 'personas'), /\.json$/i, strict);
   if (Object.keys(personas).length) bundle.files.personas = personas;
   for (const item of FILES) {
     if (item.key === 'memory' || item.key === 'personas') continue;
@@ -135,12 +154,17 @@ function summarize(bundle) {
   return { sessions: chats.size, messages, notes };
 }
 
-function writeSnapshot(root, reason = 'manual') {
+// 聊天归档后仍有独立的主体档案；只看消息数或活跃偏好数都会漏备份。
+function hasMemory(files) {
+  return Boolean(files.store) || Object.keys(files.memory || {}).some((rel) => rel !== 'manifest.json');
+}
+
+function writeSnapshot(root, reason = 'manual', { legacy = false } = {}) {
   // 自动/恢复前快照不带 Key：data/backups 经常被用户拷走或上传网盘。
   // 需要显式含 Key 的备份走 exportTo(root, file, { withSecrets: true })。
-  const bundle = collect(root, { withSecrets: false });
-  const { sessions, messages } = summarize(bundle);
-  if (!sessions && !messages && reason !== 'manual') return null;
+  const bundle = collect(root, { withSecrets: false, strict: reason === 'before-restore', legacy });
+  if (!hasMemory(bundle.files)) return null;
+  validateBundle(bundle);
 
   const dir = backupDir(root);
   fs.mkdirSync(dir, { recursive: true });
@@ -149,12 +173,30 @@ function writeSnapshot(root, reason = 'manual') {
   for (let i = 1; fs.existsSync(file); i += 1) {
     file = path.join(dir, `memory-${stampStr}-${reason}-${i}.json`);
   }
-  fs.writeFileSync(file, JSON.stringify(bundle), 'utf8');
+  const body = JSON.stringify(bundle);
+  if (reason === 'before-restore') {
+    const tmp = file + '.' + process.pid + '.tmp';
+    try {
+      fs.writeFileSync(tmp, body, { flag: 'wx', flush: true });
+      if (fs.readFileSync(tmp, 'utf8') !== body) throw new Error('恢复前快照写入校验失败，已取消恢复');
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      if (err.code !== 'EEXIST') {
+        try { fs.unlinkSync(tmp); } catch { /* 只移除本次未完成的临时文件 */ }
+      }
+      throw err;
+    }
+  } else {
+    fs.writeFileSync(file, body, { flag: 'wx' });
+  }
 
+  // 时钟回拨或同毫秒写入时，轮转不能误删刚刚生成的回退点。
+  const newest = path.basename(file);
+  const byTime = (a, b) => a.n === newest ? -1 : b.n === newest ? 1 : b.t - a.t;
   const all = fs.readdirSync(dir)
     .filter((n) => n.startsWith('memory-') && n.endsWith('.json'))
     .map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs }))
-    .sort((a, b) => b.t - a.t);
+    .sort(byTime);
   for (const old of all.slice(KEEP)) {
     try { fs.unlinkSync(path.join(dir, old.n)); } catch { /* 删不掉就算了 */ }
   }
@@ -162,7 +204,7 @@ function writeSnapshot(root, reason = 'manual') {
     const files = fs.readdirSync(dir)
       .filter((n) => n.startsWith('memory-') && n.endsWith('.json'))
       .map((n) => ({ n, size: fs.statSync(path.join(dir, n)).size, t: fs.statSync(path.join(dir, n)).mtimeMs }))
-      .sort((a, b) => b.t - a.t);
+      .sort(byTime);
     let total = files.reduce((sum, x) => sum + x.size, 0);
     while (files.length > 3 && total > MAX_TOTAL_MB * 1024 * 1024) {
       const victim = files.pop();
@@ -177,7 +219,8 @@ function writeSnapshot(root, reason = 'manual') {
 
 function exportTo(root, destFile, { withSecrets = false } = {}) {
   const bundle = collect(root, { withSecrets });
-  if (!bundle.files.memory) throw new Error('还没有记忆可导出（data/memory 是空的）');
+  if (!hasMemory(bundle.files)) throw new Error('还没有记忆可导出（data/memory 是空的）');
+  validateBundle(bundle);
   bundle.reason = 'export';
   fs.mkdirSync(path.dirname(path.resolve(destFile)), { recursive: true });
   fs.writeFileSync(destFile, JSON.stringify(bundle), 'utf8');
@@ -206,7 +249,10 @@ function validateBundle(bundle) {
   for (const key of ['memory', 'personas', 'store', 'settings', 'persona', 'careState', 'shareState']) {
     if (Object.hasOwn(files, key) && !object(files[key])) throw new Error('备份里的 ' + key + ' 结构不对，已取消恢复');
   }
-  if (!files.memory && !files.store) throw new Error('备份里没有可恢复的记忆');
+  // 兼容只有设置和空 memory 标记的旧包，但不能据此清空活跃记忆。
+  if (!hasMemory(files) && !(files.memory && FILES.some(({ key }) => key !== 'memory' && files[key]))) {
+    throw new Error('备份里没有可恢复的记忆');
+  }
   if (files.store && (!object(files.store.sessions) || Object.values(files.store.sessions).some(session => !object(session)))) throw new Error('备份里的 store sessions 结构不对，已取消恢复');
   for (const body of Object.values(files.memory || {})) {
     if (typeof body !== 'string') throw new Error('备份里的记忆文件内容必须是文本，已取消恢复');
@@ -233,13 +279,14 @@ function restoreFrom(root, bundle) {
   const files = validateBundle(bundle);
   const dir = dataDir(root);
   recoverRestore(dir);
-  writeSnapshot(root, 'before-restore');
+  const snapshot = writeSnapshot(root, 'before-restore', { legacy: !files.memory && Boolean(files.store) });
   fs.mkdirSync(dir, { recursive: true });
   const restored = [];
   const preparedFiles = {};
   const preparedDirs = {};
 
-  if (files.memory) {
+  const memory = hasMemory(files) ? files.memory : null;
+  if (memory) {
     restored.push('memory/');
   } else if (files.store) {
     // v1 备份：先落回旧文件，下一次启动会走迁移
@@ -267,8 +314,8 @@ function restoreFrom(root, bundle) {
     preparedFiles[item.name] = JSON.stringify(value, null, 2);
     restored.push(item.name);
   }
-  restoreFiles(dir, files.memory, preparedFiles, preparedDirs);
-  return { restored, ...summarize(bundle) };
+  restoreFiles(dir, memory, preparedFiles, preparedDirs);
+  return { restored, snapshotCreated: Boolean(snapshot), ...summarize(bundle) };
 }
 
 function restoreFromFile(root, file) {

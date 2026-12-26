@@ -91,39 +91,53 @@ class Inbox:
     def transition(self, ids, state):
         if not ids:
             return
-        if state == 'retry':
-            return self._retry_unsubmitted(ids)
-        with self.lock, self.db:
-            for key in ids:
-                if state in ('done', 'expired', 'uncertain'):
-                    self.db.execute('DELETE FROM inbox_retry WHERE id=?', (key,))
-                    self.db.execute('UPDATE inbox SET state=?,body=NULL WHERE id=?', (state, key))
-                    self.active.discard(key)
-                else:
-                    self.db.execute('UPDATE inbox SET state=? WHERE id=?', (state, key))
+        if state in ('pending', 'retry'):
+            return self._retry_unsubmitted(ids, before_send=state == 'pending')
+        terminal = state in ('done', 'expired', 'uncertain')
+        with self.lock:
+            with self.db:
+                for key in ids:
+                    if terminal:
+                        self.db.execute('DELETE FROM inbox_retry WHERE id=?', (key,))
+                        self.db.execute('UPDATE inbox SET state=?,body=NULL WHERE id=?', (state, key))
+                    else:
+                        self.db.execute('UPDATE inbox SET state=? WHERE id=?', (state, key))
+            if terminal:
+                self.active.difference_update(ids)
 
-    def _retry_unsubmitted(self, ids):
+    def _retry_unsubmitted(self, ids, *, before_send):
         """Commit pending + backoff together before releasing a claimed batch."""
         expired = 0
+        released = []
         with self.lock:
             now = time.time()
             with self.db:
                 for key in ids:
                     row = self.db.execute(
-                        "SELECT COALESCE(r.retries,0) FROM inbox i LEFT JOIN inbox_retry r ON r.id=i.id "
-                        "WHERE i.id=? AND i.state='sending'", (key,)).fetchone()
+                        "SELECT i.state,COALESCE(r.retries,0) FROM inbox i LEFT JOIN inbox_retry r ON r.id=i.id "
+                        "WHERE i.id=? AND i.body IS NOT NULL", (key,)).fetchone()
                     if row is None:
                         continue
-                    if row[0] >= len(RETRY_DELAYS):
+                    state, retries = row
+                    # 单纯退还占位不算失败，也不能把可能已发送的消息改回 pending。
+                    if before_send and state == 'pending':
+                        released.append(key)
+                        continue
+                    if state != ('processing' if before_send else 'sending'):
+                        continue
+                    released.append(key)
+                    if retries >= len(RETRY_DELAYS):
                         expired += 1
                         self.db.execute("DELETE FROM inbox_retry WHERE id=?", (key,))
                         self.db.execute("UPDATE inbox SET state='expired',body=NULL WHERE id=?", (key,))
                     else:
+                        # 处理阶段首次失败立即重试；记住重放身份，避免被 45 秒查重误拦。
+                        delay = 0 if before_send and retries == 0 else RETRY_DELAYS[retries]
                         self.db.execute(
                             "INSERT OR REPLACE INTO inbox_retry VALUES (?,?,?)",
-                            (key, row[0] + 1, now + RETRY_DELAYS[row[0]]))
+                            (key, retries + 1, now + delay))
                         self.db.execute("UPDATE inbox SET state='pending' WHERE id=?", (key,))
-            self.active.difference_update(ids)
+            self.active.difference_update(released)
         return expired
 
     def defer(self, ids, state):

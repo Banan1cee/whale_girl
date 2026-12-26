@@ -5,7 +5,7 @@
 
 - 状态只在本模块内，engine 不再直接碰 `_recent_dup` / `_reply_stamps`；
 - 系统号名单由 engine 在启动和 config 热更新时调用 `set_system_senders()` 同步；
-- 时间窗口和上限保持原来的 45 秒 / 8 条，行为不变。
+- 收件回调用内核同一份会话上限；旧调用未传上限时继续保留 8 条保护。
 """
 
 import re
@@ -56,13 +56,13 @@ def duplicate_guard(chat_username, sender, content):
         return now - last < DUP_REPLY_WINDOW
 
 
-def rate_guard(chat_username):
-    """同一会话一分钟内已经回了 MAX_REPLIES_PER_MIN 条 → 先停下，避免越聊越乱。"""
+def rate_guard(chat_username, limit=MAX_REPLIES_PER_MIN):
+    """只对当前会话已放行的回复计数，热更新上限时沿用最近一分钟的记录。"""
     now = time.time()
     key = str(chat_username or "")
     with _guard_lock:
         stamps = [t for t in _reply_stamps.get(key, []) if now - t < 60]
-        if len(stamps) >= MAX_REPLIES_PER_MIN:
+        if len(stamps) >= limit:
             _reply_stamps[key] = stamps
             return False
         stamps.append(now)

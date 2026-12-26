@@ -39,15 +39,16 @@ test('Gateway.status() 同时返回平铺统计与嵌套 stats 快照', () => {
   gateway.stats.replied = 2;
   gateway.stats.sent = 5;
   gateway.stats.failed = 1;
+  gateway.stats.unconfirmed = 7;
   gateway.stats.lastMessageAt = 123456;
   gateway.stats.lastError = 'fixture error';
 
   const s = gateway.status();
   assert.deepEqual(s.stats, {
-    received: 3, replied: 2, sent: 5, failed: 1,
+    received: 3, replied: 2, sent: 5, failed: 1, unconfirmed: 7,
     lastMessageAt: 123456, lastError: 'fixture error',
   });
-  for (const key of ['received', 'replied', 'sent', 'failed', 'lastMessageAt', 'lastError']) {
+  for (const key of ['received', 'replied', 'sent', 'failed', 'unconfirmed', 'lastMessageAt', 'lastError']) {
     assert.equal(s[key], s.stats[key], `平铺字段 ${key} 必须与嵌套 stats 一致`);
   }
   // 必须是快照：调用后又发生收发，不应回写已经返回给调用方的对象。

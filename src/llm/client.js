@@ -244,9 +244,14 @@ function describeEmpty(json, choice = {}) {
   return '空响应（' + bits.join(' ') + '）';
 }
 
+const SSE_BOUNDARY = /\r?\n\r?\n/;
+
 function parseSseLines(bufferText) {
+  return parseSseChunks(bufferText.split(SSE_BOUNDARY));
+}
+
+function parseSseChunks(chunks) {
   const events = [];
-  const chunks = bufferText.split(/\r?\n\r?\n/);
   for (const chunk of chunks) {
     if (!chunk.trim()) continue;
     const dataLines = [];
@@ -1129,13 +1134,10 @@ class DeepSeekClient {
     let serverToolCalls = [];
     try {
       for await (const chunk of res) {
-        buffer += chunk;
-        const events = parseSseLines(buffer);
-        if (!events.length) continue;
-        // 保留最后一个不完整片段
-        const lastBreak = Math.max(buffer.lastIndexOf('\n\n'), buffer.lastIndexOf('\r\n\r\n'));
-        buffer = lastBreak >= 0 ? buffer.slice(lastBreak).replace(/^\r?\n\r?\n/, '') : buffer;
-        for (const data of events) {
+        // 尾段即使已经是合法 JSON，也要等空行到达后再消费。
+        const frames = (buffer + chunk).split(SSE_BOUNDARY);
+        buffer = frames.pop();
+        for (const data of parseSseChunks(frames)) {
           if (data === '[DONE]') {
             terminal = true;
             break;

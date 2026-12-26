@@ -1,6 +1,8 @@
 'use strict';
 
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+const path = require('node:path');
 const { loadConfig, DEFAULT_CONFIG } = require('./config');
 const { getByPath } = require('./objpath');
 const { describeError } = require('./errors');
@@ -135,11 +137,15 @@ function mergeConfigInPlace(target, src) {
   return target;
 }
 
-function reloadRuntimeConfig(runtime) {
+const appliedConfigs = new WeakMap();
+const fingerprint = raw => createHash('sha256').update(JSON.stringify(raw)).digest('hex');
+
+function reloadRuntimeConfig(runtime, raw) {
   const next = loadConfig({ root: runtime.config.root, env: runtime.config.env, readOnly: runtime.offlineConfiguration === true });
   // 人设另存在 persona.json；重载时必须与启动时一样合并，否则改称呼会把名字盖回默认。
   personaStore.apply(next, personaStore.load(next));
   const result = mergeConfigInPlace(runtime.config, next);
+  runtime.logger?.setLevels?.(runtime.config.log);
   // 预算/关系开关是记忆裁剪的输入，热更新后必须让 Store 重算 plan。
   try { runtime.store?.replan?.(runtime.config); } catch { /* 预算重算失败不阻断配置保存 */ }
   // envContext 从关到开时，启动时跳过的地点探测要重新启动。
@@ -156,6 +162,7 @@ function reloadRuntimeConfig(runtime) {
   runtime.momentAutoComment?.reconcile?.();
   runtime.stickerService?.reconcile();
   if (runtime.llm && typeof runtime.llm.reload === 'function') runtime.llm.reload();
+  if (raw && runtime.configWatcher) appliedConfigs.set(runtime, fingerprint(raw));
   return result;
 }
 
@@ -168,7 +175,7 @@ function applyConfigPatch(runtime, patch) {
   if (!changed.length) return { changed, cleared: [] };
   writeConfigPatch(file, raw, pending);
   const cleared = clearSettingsShadow(runtime, changed);
-  reloadRuntimeConfig(runtime);
+  reloadRuntimeConfig(runtime, raw);
   runtime.logger.info(`设置接口保存了配置：${changed.join('、')}${cleared.length ? `（同时清了 ${cleared.join('、')}，让改动真的生效）` : ''}`);
   return { changed, cleared };
 }
@@ -228,7 +235,7 @@ function clearSecrets(runtime, paths) {
     if (settingsChanged) replaceFileAtomicSync(settingsFile, JSON.stringify(st, null, 2), 'utf8');
   } catch { /* 没有 settings.json 或写不了：config 已经清掉，运行时会以后者为准 */ }
 
-  reloadRuntimeConfig(runtime);
+  reloadRuntimeConfig(runtime, raw);
   runtime.logger?.info?.('清除了密钥：' + list.join('、'));
   return { cleared: list };
 }
@@ -276,13 +283,19 @@ function watchConfigFile(runtime) {
   const file = runtime.config.paths.configFile;
   let timer = null;
   try {
-    const watcher = fs.watch(file, () => {
+    // 原子替换会更换文件实例。监听父目录并核对实际内容，不凭时间戳判定改动。
+    try { appliedConfigs.set(runtime, fingerprint(readRawConfig(file, false))); }
+    catch { appliedConfigs.delete(runtime); }
+    const target = path.basename(file).toLowerCase();
+    const watcher = fs.watch(path.dirname(file), (_event, name) => {
+      if (name && String(name).toLowerCase() !== target) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
         try {
-          readRawConfig(file, false); // 文件损坏或消失都不能覆盖内存里的好配置。
-          reloadRuntimeConfig(runtime);
+          const raw = readRawConfig(file, false);
+          if (fingerprint(raw) === appliedConfigs.get(runtime)) return;
+          reloadRuntimeConfig(runtime, raw);
           runtime.logger.info('config.json 已重新加载（改动已生效，不用重启）');
         } catch (err) {
           runtime.logger.warn('config.json 改了但没读成功，先按老配置跑：' + describeError(err));
@@ -298,7 +311,13 @@ function watchConfigFile(runtime) {
       runtime.configWatcher = null;
     });
     runtime.configWatcher = watcher;
-    runtime.stopConfigWatch = () => { if (timer) clearTimeout(timer); timer = null; watcher.close(); };
+    runtime.stopConfigWatch = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      watcher.close();
+      runtime.configWatcher = null;
+      appliedConfigs.delete(runtime);
+    };
   } catch (err) {
     runtime.logger.warn('监听 config.json 失败（手动改完记得重启服务）：' + describeError(err));
   }

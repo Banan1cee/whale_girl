@@ -208,6 +208,60 @@ test('API save and file watch reconcile the same effects once, preserving refere
   f.runtime.stopConfigWatch();
 });
 
+test('保存日志阈值后，已有子 logger 的控制台和文件输出同步切换', async t => {
+  const { createLogger } = require('../src/infra/logger');
+  const f = fixture(t, { log: { level: 'error', fileLevel: 'debug' } });
+  const file = path.join(f.root, 'level.log');
+  const logger = f.runtime.logger = createLogger({ ...f.config.log, file });
+  t.after(() => logger.close());
+  const child = logger.child('test');
+  const lines = [];
+  t.mock.method(console, 'log', line => lines.push(line));
+  child.debug('before-change');
+  patcher.applyConfigPatch(f.runtime, { 'log.level': 'debug', 'log.fileLevel': 'error' });
+  child.debug('after-change');
+  child.error('after-error');
+  logger.close();
+  assert.equal(child.level, 'debug');
+  assert.equal(child.fileLevel, 'error');
+  assert.ok(lines.some(line => line.includes('after-change')));
+  assert.ok(!lines.some(line => line.includes('before-change')));
+  for (let i = 0; i < 100; i++) {
+    if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('after-error')) break;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const output = fs.readFileSync(file, 'utf8');
+  assert.match(output, /before-change/);
+  assert.match(output, /after-error/);
+  assert.doesNotMatch(output, /after-change/);
+});
+
+test('文件属性变化和接口刚保存的内容不重复重载，同长度的修改仍然生效', t => {
+  const f = fixture(t, { log: { level: 'info' } });
+  let changed;
+  let debounce;
+  t.mock.method(fs, 'watch', (dir, callback) => {
+    changed = callback;
+    return { close() {} };
+  });
+  t.mock.method(global, 'setTimeout', callback => { debounce = callback; return {}; });
+  t.mock.method(global, 'clearTimeout', () => {});
+  patcher.watchConfigFile(f.runtime);
+  const trigger = () => { changed('change', 'config.json'); debounce(); };
+  trigger();
+  assert.deepEqual(f.events, []);
+  const edited = fs.readFileSync(f.file, 'utf8').replace('"info"', '"warn"');
+  fs.writeFileSync(f.file, edited);
+  trigger();
+  assert.equal(f.config.log.level, 'warn');
+  assert.equal(f.events.filter(e => e === 'llm').length, 1);
+  patcher.applyConfigPatch(f.runtime, { 'log.level': 'debug' });
+  f.events.length = 0;
+  trigger();
+  assert.deepEqual(f.events, []);
+  f.runtime.stopConfigWatch();
+});
+
 async function onlineFeature(f, body) {
   let handler;
   require('../src/http/routes/features')({ get() {}, post(_path, fn) { handler = fn; } });

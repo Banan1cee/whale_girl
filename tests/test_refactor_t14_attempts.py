@@ -170,6 +170,8 @@ class AttemptTests(SafeFixture):
         runtime.force_send_foreground.side_effect = foreground
         self.assertTrue(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
         runtime.force_send_foreground.assert_called_once()
+        self.assertTrue(runtime.force_send_foreground.call_args.kwargs['require_foreground'])
+        self.assertTrue(runtime.uia_send.call_args.kwargs['require_foreground'])
         uia.send_text.assert_called_once()
 
     def test_existing_background_terminal_reasons_never_fall_back(self):
@@ -303,6 +305,15 @@ class AttemptTests(SafeFixture):
             self.assertFalse(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
             uia.send_text.assert_not_called()
             runtime.recover_uia.assert_not_called()
+
+    def test_submit_can_take_two_readbacks_to_clear_without_a_second_send(self):
+        runtime, g, uia, methods = self.runtime()
+        uia._chat_input.side_effect = [SimpleNamespace(value=''), SimpleNamespace(value='fixture text'),
+                                       SimpleNamespace(value='fixture text'), SimpleNamespace(value='')]
+        uia.send_text.return_value = True
+        self.assertTrue(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+        uia.send_text.assert_called_once()
+        self.assertEqual(importlib.import_module('send_attempt').last_result().status, 'submitted')
 
     def test_success_with_residue_never_presses_enter_again(self):
         runtime, g, uia, methods = self.runtime()

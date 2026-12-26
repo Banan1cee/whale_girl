@@ -119,6 +119,180 @@ class BridgeUserFlows(unittest.TestCase):
                 self.assertFalse(post.call_args.kwargs['allow_redirects'])
                 self.assertEqual(sent, [])
 
+    def test_unsubmitted_error_after_duplicate_guard_replays_same_id_once(self):
+        import guards
+        import mention
+        from inbox import Inbox
+        from msg_pipeline import split_runs, mergeable
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        box = Inbox(root, 'replay-fixture')
+        self.addCleanup(box.db.close)
+        self.enterContext(patch.dict(guards._recent_dup, {}, clear=True))
+        env, _, sent, _, _ = self.env()
+        env.update(inbox=box, duplicate_guard=guards.duplicate_guard,
+                   split_runs=split_runs, mergeable=mergeable,
+                   batches=types.SimpleNamespace(take=lambda _: box.pending()),
+                   mention=types.SimpleNamespace(analyze=Mock(side_effect=[
+                       RuntimeError('before webhook'), mention.analyze('问题', [], '')])))
+        env['on_message_inner'] = function('on_message_inner', env)
+        flush = function('flush_chat', env)
+        post = env['LOCAL_HTTP'].post = Mock(return_value=Response(
+            {'ok': True, 'action': 'reply', 'reply': '回答'}))
+        box.accept(self.message())
+        flush('peer', None)
+        post.assert_not_called()
+        flush('peer', None)
+        self.assertEqual(sent, ['回答'])
+        self.assertEqual(post.call_args.kwargs['json']['msg_id'], 'peer::1')
+        box.accept(dict(self.message(), local_id=2))
+        flush('peer', None)
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(box.snapshot(), {'done': 2})
+
+    def test_preinput_failure_and_uncertain_submission_are_distinct_and_never_replayed(self):
+        import send_attempt
+        for status, reason, accepted, reported in (
+                ('cancelled', 'foreground_timeout', False, 'foreground_timeout'),
+                ('cancelled', 'foreground_changed', False, 'foreground_changed'),
+                ('not_sent', 'driver_unavailable', False, 'text_not_sent'),
+                ('uncertain', 'uia_composer_unverified_after_submit', True, 'text_unconfirmed')):
+            with self.subTest(status=status, reason=reason):
+                env, _, _, stickers, _ = self.env()
+                def send(*args):
+                    with send_attempt.logical_operation() as operation:
+                        operation.record(status, reason)
+                    return accepted
+                env['send_text'] = Mock(side_effect=send)
+                env['cancel_reply_sticker'] = Mock(return_value=True)
+                env['_report_delivery'] = Mock()
+                data = {'ok': True, 'action': 'reply', 'reply': '模拟',
+                        'bubbles': ['第一条', '第二条'], 'deliveryId': 'ca' * 16,
+                        'sticker': {'id': 'test'}}
+                env['LOCAL_HTTP'].post = Mock(return_value=Response(data))
+                function('on_message_inner', env)(self.message(), None)
+                env['send_text'].assert_called_once()
+                self.assertEqual(stickers, [])
+                env['cancel_reply_sticker'].assert_called_once()
+                env['_report_delivery'].assert_called_once_with(data['deliveryId'],
+                    {'x-whale-bridge': '1', 'x-bot-token': 'test'}, reported)
+
+    def test_unconfirmed_mention_does_not_replay_as_text_or_send_attachment(self):
+        import send_attempt
+        env, _, sent, stickers, _ = self.env()
+        def mention(*args):
+            with send_attempt.logical_operation() as operation:
+                operation.record('uncertain', 'mention')
+            return True
+        env['send_at'] = Mock(side_effect=mention)
+        env['self_mention_names'] = lambda _: ['鲸鲸']
+        env['cancel_reply_sticker'] = Mock(return_value=True)
+        env['_report_delivery'] = Mock()
+        env['LOCAL_HTTP'].post = Mock(return_value=Response({
+            'action': 'reply', 'reply': '回答', 'bubbles': ['回答', '稍后继续'], 'mention': '甲',
+            'deliveryId': 'ab' * 16, 'sticker': {'id': 'demo'}, 'ok': True}))
+        msg = self.message()
+        msg['username'] = 'synthetic@chatroom'
+        function('on_message_inner', env)(msg, None)
+        env['send_at'].assert_called_once()
+        self.assertEqual((sent, stickers), ([], []))
+        env['_report_delivery'].assert_called_once_with('ab' * 16, {'x-whale-bridge': '1', 'x-bot-token': 'test'}, 'text_unconfirmed')
+
+    def test_previous_uncertain_result_does_not_skip_current_reply(self):
+        import send_attempt
+        with send_attempt.logical_operation() as operation:
+            operation.record('uncertain', 'previous_message')
+        env, _, sent, stickers, _ = self.env()
+        env['_report_delivery'] = Mock()
+        function('on_message_inner', env)(self.message(), None)
+        self.assertEqual(sent, ['回答'])
+        self.assertEqual(len(stickers), 1)
+        env['_report_delivery'].assert_not_called()
+
+    def test_rate_limit_ack_is_local_private_and_never_resends_reply(self):
+        import guards
+        from agent_diagnostics import Flow
+        self.enterContext(patch.dict(guards._reply_stamps, {}, clear=True))
+        delivery_id = 'ab' * 16
+        reply = Response({'ok': True, 'action': 'reply', 'reply': '回答',
+                          'deliveryId': delivery_id, 'sticker': {'id': 'fixture'}})
+        env, _, sent, stickers, logs = self.env()
+        env.update(rate_guard=guards.rate_guard, GROUP_MAX_REPLIES_PER_MINUTE=15,
+                   agent_diagnostics=types.SimpleNamespace(Flow=Flow),
+                   cancel_reply_sticker=Mock(return_value=True),
+                   bot_url='http://127.0.0.1:8787/webhook/wechat?ignored=1')
+        env['_report_delivery'] = function('_report_delivery', env)
+        inner = function('on_message_inner', env)
+        post = env['LOCAL_HTTP'].post = Mock(side_effect=[reply] * 16 + [TimeoutError('private-error')])
+        for n in range(16):
+            inner(dict(self.message(), local_id=n, content='测试消息%d' % n), None)
+        self.assertEqual(len(sent), 15)
+        self.assertEqual(len(stickers), 15)
+        self.assertEqual(post.call_count, 17)
+        env['cancel_reply_sticker'].assert_called_once_with({'id': 'fixture'}, 'peer')
+        post.assert_called_with('http://127.0.0.1:8787/api/bridge/delivery-fail',
+                                json={'deliveryId': delivery_id, 'reason': 'rate_limited'},
+                                headers={'x-whale-bridge': '1', 'x-bot-token': 'test'},
+                                timeout=3, allow_redirects=False)
+        self.assertIn('rate_limited', str(logs))
+        self.assertIn('TEXT_RATE_LIMITED', str(logs))
+        self.assertNotIn('private-error', str(logs))
+        self.assertNotIn(delivery_id, str(logs))
+
+    def test_rate_limit_keeps_chat_counters_independent_after_reload(self):
+        import guards
+        self.enterContext(patch.dict(guards._reply_stamps, {}, clear=True))
+        with patch.object(guards.time, 'time', return_value=1000) as clock:
+            for _ in range(5):
+                self.assertTrue(guards.rate_guard('room@chatroom', 5))
+            self.assertFalse(guards.rate_guard('room@chatroom', 5))
+            self.assertTrue(guards.rate_guard('room@chatroom', 15))
+            self.assertTrue(guards.rate_guard('other', 5))
+            self.assertFalse(guards.rate_guard('room@chatroom', 5))
+            clock.return_value += 60
+            self.assertTrue(guards.rate_guard('room@chatroom', 5))
+
+    def test_rate_limit_accepts_receipt_without_retry_or_chat_details(self):
+        env, _, sent, _, logs = self.env()
+        env['token'] = ''
+        env['rate_guard'] = Mock(return_value=False)
+        env['_report_delivery'] = function('_report_delivery', env)
+        reply = Response({'ok': True, 'action': 'reply', 'reply': '回答', 'deliveryId': 'ab' * 16})
+        post = env['LOCAL_HTTP'].post = Mock(side_effect=[reply, Response({'ok': True})])
+        function('on_message_inner', env)(self.message(), None)
+        self.assertEqual(sent, [])
+        self.assertEqual(post.call_count, 2)
+        post.assert_called_with('http://localhost/api/bridge/delivery-fail',
+                                json={'deliveryId': 'ab' * 16, 'reason': 'rate_limited'},
+                                headers={'x-whale-bridge': '1'}, timeout=3, allow_redirects=False)
+        self.assertNotIn('ack_unavailable', str(logs))
+
+    def test_rate_limit_old_kernel_and_invalid_receipts_do_not_post(self):
+        for value in (None, '', 'A' * 32, 'a' * 31, 'b' * 33, ['ab' * 16]):
+            with self.subTest(value=value):
+                env, _, sent, _, logs = self.env()
+                env['rate_guard'] = Mock(return_value=False)
+                env['_report_delivery'] = function('_report_delivery', env)
+                reply = Response({'ok': True, 'action': 'reply', 'reply': '回答', 'deliveryId': value})
+                post = env['LOCAL_HTTP'].post = Mock(return_value=reply)
+                function('on_message_inner', env)(self.message(), None)
+                self.assertEqual(sent, [])
+                self.assertEqual(post.call_count, 1)
+                self.assertIn('rate_limited', str(logs))
+
+    def test_rate_limit_receipt_refuses_nonlocal_or_credentialed_urls(self):
+        env, _, _, _, logs = self.env()
+        post = env['LOCAL_HTTP'].post = Mock(return_value=Response({}, 403))
+        report = function('_report_delivery', env)
+        for url in ('https://example.org/webhook/wechat', 'http://name@localhost:8787/webhook/wechat',
+                    'http://127.0.0.1.example.org/webhook/wechat', 'file:///webhook/wechat'):
+            env['bot_url'] = url
+            report('ab' * 16, {'x-whale-bridge': '1'})
+        post.assert_not_called()
+        env['bot_url'] = 'http://localhost/webhook/wechat'
+        report('ab' * 16, {'x-whale-bridge': '1'})
+        self.assertEqual(post.call_count, 1)
+        self.assertIn('result=failed', str(logs))
+
     def test_ambiguous_webhook_failure_is_never_replayed(self):
         import requests
         from http.client import RemoteDisconnected

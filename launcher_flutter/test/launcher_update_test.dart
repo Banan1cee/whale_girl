@@ -6,13 +6,99 @@ import 'package:http/testing.dart';
 import 'package:whale_launcher/data/api/windows_update.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/api/launcher_update.dart';
+import 'package:whale_launcher/data/api/launcher_update_policy.dart';
 import 'package:whale_launcher/data/api/remote_feed.dart';
 
 void main() {
+  test('精确强制名单、熔断、旧清单时间和跨代策略互不串用', () {
+    LauncherUpdate parse(Map<String, dynamic> fields) => LauncherUpdate.parse(
+        jsonEncode({'latest': '4.6.4', 'epoch': 1, ...fields}))!;
+    final exact = parse({
+      'force_versions': ['4.6.1'],
+      'force': false
+    });
+    expect(exact.evaluate('4.6.1.0', 1).policy, LauncherUpdatePolicy.force);
+    expect(exact.evaluate('4.6.1.1', 1).policy, LauncherUpdatePolicy.notify);
+    expect(exact.evaluate('4.6.4', 1).policy, LauncherUpdatePolicy.none);
+    expect(exact.evaluate('4.6.5', 1).policy, LauncherUpdatePolicy.none);
+    expect(exact.evaluate('', 1).policy, LauncherUpdatePolicy.none);
+    for (final bad in [
+      null,
+      <String>[],
+      '4.6.1',
+      [123],
+      ['4.6.1', 'bad'],
+      List.filled(257, '4.6.1')
+    ]) {
+      expect(
+          parse({'force': true, 'force_versions': bad})
+              .evaluate('4.6.1', 1)
+              .policy,
+          LauncherUpdatePolicy.notify);
+    }
+    final kill = parse({'force_versions': <String>[], 'kill_below': '4.6.2'});
+    expect(kill.evaluate('4.6.1', 1).policy, LauncherUpdatePolicy.kill);
+    expect(kill.evaluate('4.6.2', 1).policy, LauncherUpdatePolicy.notify);
+    expect(parse({'kill_below': '4.17'}).evaluate('4.6.1', 1).policy,
+        LauncherUpdatePolicy.notify);
+    final old = parse({'force': true, 'force_from': '4.6.1'});
+    expect(old.evaluate('4.6.0', 1).policy, LauncherUpdatePolicy.notify);
+    expect(old.evaluate('4.6.1', 1).policy, LauncherUpdatePolicy.force);
+    final clock =
+        parse({'released_at': '2026-01-01T00:00:00Z', 'force_after_hours': 2});
+    expect(
+        clock
+            .evaluate('4.6.1', 1, now: DateTime.utc(2026, 1, 1, 1, 59, 59))
+            .policy,
+        LauncherUpdatePolicy.notify);
+    expect(clock.evaluate('4.6.1', 1, now: DateTime.utc(2026, 1, 1, 2)).policy,
+        LauncherUpdatePolicy.force);
+    expect(parse({'released_at': 'bad'}).evaluate('4.6.1', 1).policy,
+        LauncherUpdatePolicy.notify);
+    final next = parse({'epoch': 2, 'kill_below': '4.6.3', 'force': true});
+    expect(next.evaluate('4.6.1', 1).policy, LauncherUpdatePolicy.notify);
+    expect(next.evaluate('4.6.1', 3).hasUpdate, isFalse);
+  });
+
   const release = LauncherUpdate('4.4.1', 1, '摘要');
   const name = 'whale-girl-4.4.1-setup.exe';
   final bytes = utf8.encode('fake installer');
   final hash = sha256.convert(bytes).toString();
+
+  test('Windows hotfix uses the restored repository for checksum and setup',
+      () async {
+    const base = 'https://github.com/Banan1cee/whale_girl/releases';
+    const file = 'whale-girl-4.6.3.1-setup.exe';
+    const tag = 'windows-v4.6.3.1';
+    final update = LauncherUpdate.parse(jsonEncode({
+      'brand_latest': '4.6.3.1',
+      'target': '4.6.3.1',
+      'epoch': 1,
+      'manifest_version': 28,
+      'packages': {
+        'full': {'name': file, 'bytes': bytes.length, 'sha256': hash},
+      },
+    }))!;
+    expect(update.newerThan('4.6.3', 1), isTrue);
+    expect(update.newerThan('4.6.3.1', 1), isFalse);
+    expect(update.newerThan('4.6.4', 1), isFalse);
+    expect(update.releasePage, '$base/tag/$tag');
+    expect(update.downloadUrl, '$base/download/$tag/$file');
+    final requests = <String>[];
+    final client = MockClient((req) async {
+      requests.add(req.url.toString());
+      return req.url.path.endsWith('SHA256SUMS.txt')
+          ? http.Response('$hash  $file', 200)
+          : http.Response.bytes(bytes, 200);
+    });
+    final setup = await WindowsUpdate(update, client).download((_) {});
+    addTearDown(() => setup.parent.delete(recursive: true));
+    expect(requests, [
+      '$base/download/$tag/SHA256SUMS.txt',
+      '$base/download/$tag/$file',
+    ]);
+    expect(await setup.readAsBytes(), bytes);
+  });
 
   test('platform tags and file names must match the running client', () {
     for (final entry in {
@@ -205,6 +291,61 @@ void main() {
         await LauncherUpdate.fetch(sources: ['$base/down', '$base/main']);
     expect(fallback?.version, '4.5.0');
   });
+  test('a missing latest asset cannot hide a newer pinned Windows release',
+      () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final base = 'http://127.0.0.1:${server.port}';
+    var pinned = '4.6.3.1';
+    var serial = 28;
+    final requests = <String>[];
+    server.listen((request) async {
+      requests.add(request.uri.path);
+      switch (request.uri.path) {
+        case '/main':
+          request.response.write('{"latest":"4.6.3","manifest_version":27}');
+        case '/feed':
+          request.response.write(jsonEncode({
+            'platform': 'windows',
+            'latest': '4.6.3.1',
+            'tag': 'windows-v4.6.3.1',
+            'files': ['whale-girl-4.6.3.1-setup.exe'],
+          }));
+        case '/download/windows-v4.6.3.1/release-manifest.json':
+          request.response.write(jsonEncode({
+            'latest': pinned,
+            'manifest_version': serial,
+            'epoch': 1,
+          }));
+        default:
+          request.response.statusCode = 404;
+      }
+      await request.response.close();
+    });
+    Future<LauncherUpdate?> check() => LauncherUpdate.fetch(
+          sources: ['$base/missing', '$base/main'],
+          windowsFeed: '$base/feed',
+          releaseBase: base,
+        );
+    final update = await check();
+    expect(update?.version, '4.6.3.1');
+    expect(update?.manifestVersion, 28);
+    expect(
+        requests, contains('/download/windows-v4.6.3.1/release-manifest.json'));
+    pinned = '4.6.5';
+    expect((await check())?.version, '4.6.3');
+    pinned = '4.6.3.1';
+    serial = 26;
+    expect((await check())?.version, '4.6.3');
+    expect(
+        (await LauncherUpdate.fetch(
+                sources: ['$base/main'],
+                windowsFeed: '$base/down',
+                releaseBase: base))
+            ?.version,
+        '4.6.3');
+  });
+
   test('update track and selected target must match', () {
     expect(LauncherUpdate.parse('{"latest":"9.1","target":"4.2"}'), isNull);
     expect(LauncherUpdate.parse('{"latest":"4.5","channel":"dev"}'), isNull);

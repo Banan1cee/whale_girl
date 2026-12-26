@@ -29,7 +29,9 @@ if (-not $versionLine.Success) {
   throw 'launcher_flutter/pubspec.yaml has no version line.'
 }
 
-$replacement = "version: $Version"
+# Dart 只接受三段版本，热修号放到 build，Windows 资源仍使用四段数字。
+$flutterVersion = $Version -replace '^(\d+\.\d+\.\d+)\.(\d+)$', '$1+$2'
+$replacement = "version: $flutterVersion"
 $temporary = $original.Remove($versionLine.Index, $versionLine.Length).Insert($versionLine.Index, $replacement)
 $utf8 = [Text.UTF8Encoding]::new($false)
 

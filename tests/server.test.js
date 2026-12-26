@@ -65,6 +65,30 @@ test('instance.close 与 server.close(callback) 共用 teardown 完成态', asyn
   assert.equal(callbackDone, true, 'Node 风格 callback 在共享 teardown 完成后调用');
 });
 
+test('桌面临时兼容连接只可使用回环随机端口，不沿用配置端口或修改配置', async t => {
+  const busy = await boot();
+  t.after(() => busy.close());
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-local-only-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 6 }));
+  const file = path.join(root, 'config.json');
+  const original = JSON.stringify({ server: { host: '127.0.0.1', port: busy.port } });
+  fs.writeFileSync(file, original);
+  const options = { root, env: { WHALE_LOG_FILE: '' }, desktopLoopback: true };
+  const app = await startServer(options);
+  try {
+    assert.equal(app.host, '127.0.0.1');
+    assert.notEqual(app.port, busy.port);
+    assert.ok(app.port > 0);
+    const denied = await fetch(app.url + '/api/bridge/heartbeat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+  } finally { await app.close(); }
+  await assert.rejects(startServer({ ...options, port: 0 }), /不能同时/);
+  await assert.rejects(startServer({ ...options, desktopIpc: true }), /不能同时/);
+});
+
 test('桌面本机内核遇到占用时由系统另分端口，明确指定的端口仍严格执行', async t => {
   const other = await boot();
   t.after(() => other.close());
@@ -330,6 +354,22 @@ test('健康检查与 404', async () => {
   const missing = await fetch(app.url + '/api/nothing');
   assert.equal(missing.status, 404);
   await app.close();
+});
+
+test('长时间运行时每天清理记忆，停止后取消调度', async t => {
+  const app = await boot({ env: { autoDetect: false } });
+  t.after(() => app.close());
+  const { scheduler, store } = app.runtime;
+  const sweep = t.mock.method(store, 'sweep', () => ({ archived: 0, evicted: 0, purged: 0 }));
+  const job = scheduler.list().find(entry => entry.name === 'memory.sweep');
+  assert.equal(job?.intervalMs, 24 * 60 * 60 * 1000);
+  assert.equal(sweep.mock.callCount(), 0);
+  assert.equal(scheduler.trigger('memory.sweep'), true);
+  await Promise.all(scheduler.runningTasks);
+  assert.equal(sweep.mock.callCount(), 1);
+  assert.equal(sweep.mock.calls[0].this, store);
+  scheduler.stopAll();
+  assert.equal(scheduler.trigger('memory.sweep'), false);
 });
 
 test('服务运行期间轮询插件授权并更新调度表', async t => {

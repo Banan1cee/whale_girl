@@ -13,6 +13,7 @@
 const { LIMITS } = require('./constants');
 const { estimateTokens, messageBudgetTokens } = require('./tokens');
 const extractor = require('./extractor');
+const { usableMessage } = require('./text');
 const { describeError } = require('../infra/errors');
 
 const SUMMARY_SYSTEM = [
@@ -32,7 +33,7 @@ function clampPromptMessage(m) {
 
 function recentSince(chat, { currentSeq = 0 } = {}) {
   const covered = Number(chat.summary && chat.summary.coveredThroughSeq) || 0;
-  return chat.messages.filter((m) => m.seq > covered && (!currentSeq || m.seq < currentSeq));
+  return chat.messages.filter((m) => usableMessage(m) && m.seq > covered && (!currentSeq || m.seq < currentSeq));
 }
 
 function recentTokens(chat, opts = {}) {
@@ -45,7 +46,7 @@ function recentTokens(chat, opts = {}) {
  */
 function recentForPrompt(chat, { currentSeq = 0, maxTokens = LIMITS.recentMaxTokens, maxCount = LIMITS.recentMessages } = {}) {
   const covered = Number(chat.summary && chat.summary.coveredThroughSeq) || 0;
-  const all = chat.messages.filter((m) => m.seq > covered);
+  const all = chat.messages.filter((m) => usableMessage(m) && m.seq > covered);
   const window = all.slice(-Math.max(1, maxCount));
   const picked = [];
   let total = 0;
@@ -82,9 +83,11 @@ function parseSummary(raw) {
 async function llmSummary(messages, llm) {
   if (!llm || llm.isMock || typeof llm.complete !== 'function') return '';
   const transcript = messages
+    .filter(usableMessage)
     .map((m) => `${m.role === 'assistant' ? '鲸鲸' : (m.name || '对方')}：${String(m.text).slice(0, 200)}`)
     .join('\n')
     .slice(0, 8000);
+  if (!transcript) return '';
   const raw = await llm.complete({
     system: SUMMARY_SYSTEM,
     turns: [{ role: 'user', content: `聊天记录：\n${transcript}` }],
@@ -98,6 +101,7 @@ function takeChunk(messages, targetTokens) {
   const chunk = [];
   let acc = 0;
   for (const m of messages) {
+    if (!usableMessage(m)) continue;
     if (acc >= targetTokens && chunk.length) break;
     chunk.push(m);
     acc += messageBudgetTokens(m);

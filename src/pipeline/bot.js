@@ -901,18 +901,18 @@ class Bot {
     const rawText = containsAdminSpell ? msg.text : inputText;
     const selfNames = addressing.herNames(this, msg);
     // 保留引用给上下文，点名、插话、语音请求只看本轮新写的内容。
+    const isGroup = msg.chatType === 'group';
     const quoteReplyText = typeof msg.quoteReplyText === 'string'
       ? msg.quoteReplyText
       : (typeof msg.replyBody === 'string' ? msg.replyBody : null);
     const quoted = msg.chatType === 'group' && quoteReplyText != null && !containsAdminSpell;
     const addressingText = quoted ? quoteReplyText : rawText;
-    const current = persona.cleanIncomingForPersona(addressingText, this.config, selfNames);
+    const current = persona.cleanIncomingForPersona(addressingText, this.config, selfNames, { group: isGroup });
     const clean = quoted ? { ...current, text: rawText, replyText: current.text } : current;
     // 下游的群聊路由只读本轮正文；模型上下文仍使用 clean.text 中的完整引用。
     msg.spokenText = current.text;
     msg.cleanText = containsAdminSpell ? msg.text : clean.text;
     let atMe = msg.atMe || clean.atMe;
-    const isGroup = msg.chatType === 'group';
     // 群里：@ 名单 + 文本里出现的别名；私聊：只认桥接明确给的提及名单（不做别名猜测）。
     // 关系块两种会话都用同一套逻辑（当前说话人 → 提到的第三人）。
     const mentionedNames = isGroup

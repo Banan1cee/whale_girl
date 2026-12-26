@@ -69,7 +69,8 @@ async function main() {
     const latest = release('windows-v4.3.0');
     const old = release('v3.60');
     const preview = release('v4.2.0-rc.1', { prerelease: true });
-    const data = { latest, releases: [latest, release('v4.3.0', { name: '鲸鲸 4.3.0 · 旧版启动器兼容下载' }), old, preview, release('v9.0.0', { draft: true })],
+    const compat = release('v4.3.0', { name: '鲸鲸 4.3.0 · 旧版启动器兼容下载' });
+    const data = { latest, releases: [compat, latest, old, preview, release('v9.0.0', { draft: true })],
       fetchedAt: '2026-11-13T08:00:00Z', sourceCommit: 'a'.repeat(64), plugins: [{
         Id: 'text-counter', Name: '<测试插件>', Author: 'Banan1cee', Api: 5, Level: 2, Kind: 'plugin',
         Version: '1.0.0', MinAppVersion: '4.3.0', Description: '真实目录内容。', Sha256: 'b'.repeat(64),
@@ -81,6 +82,9 @@ async function main() {
     const read = file => fs.readFileSync(path.join(output, file), 'utf8');
     const home = read('index.html');
     assert.match(home, /名单暂未同步/);
+    assert.ok(home.includes('id="letter-title">鲸鲸回家了</h2>'));
+    assert.ok(home.includes('谢谢你们这段时间的不离不弃。'));
+    assert.ok(home.includes('href="https://github.com/Banan1cee/whale_girl">前往已恢复的主仓库'));
     assert.equal(fs.existsSync(path.join(output, 'supporters.json')), false);
     buildSite({ root, output, data: { ...data, supporters: { ...synced.snapshot, syncedAt: previous.syncedAt } } });
     const updatedHome = read('index.html');
@@ -101,8 +105,12 @@ async function main() {
     assert.match(home, /class="release-version">4\.3\.0/);
     assert.match(latestPage, /github\.com\/Banan1cee\/whale_girl\/releases\/download\/windows-v4\.3\.0\//);
     const archive = read('downloads/index.html');
+    assert.ok(home.includes('href="./downloads/#android"'));
     assert.ok(!archive.includes('href="./v4.3.0/"'), '同版兼容下载不重复占用历史列表');
     assert.ok(archive.includes('href="./windows-v4.3.0/"'));
+    assert.ok(archive.includes('id="android"'));
+    assert.ok(archive.includes('仍在测试阶段，尚非正式版'));
+    assert.ok(archive.includes('同时长按音量＋和音量－约 3 秒'));
     for (const suffix of ['.apk', '-arm64-v8a.apk']) {
       assert.ok(archive.includes('https://github.com/Banan1cee/whale_girl_android/releases/download/v0.8.1/WhaleGirl-0.8.1' + suffix + '"'));
     }
@@ -119,6 +127,20 @@ async function main() {
     assert.match(read('plugins/text-counter/index.html'), /&lt;测试插件&gt;/);
     assert.doesNotMatch(read('support/transparency/index.html'), /<table|filter-status/);
     assert.doesNotMatch(read('support/transparency/index.html'), /累计打赏[^<]*0/);
+    const team = read('team/index.html');
+    assert.ok(home.includes('class="repo-star" href="https://github.com/Banan1cee/whale_girl"'));
+    assert.ok(!home.includes('class="star-count"'), '没有 Star 数据时仍保留仓库入口');
+    assert.ok(home.includes('--seaside-preview:url(data:image/jpeg;base64,'));
+    for (const page of [home, team]) {
+      assert.ok(page.includes('href="https://github.com/Banan1cee"') && page.includes('@Banan1cee'));
+      assert.ok(!page.includes('images/team/Banan1cee.png'));
+      assert.equal((page.match(/srcset="data:image\/webp;base64,/g) || []).length, 3);
+    }
+    assert.match(team, /Muzi0336/);
+    assert.match(team, /记忆系统开发/);
+    const thanks = team.indexOf('致谢与贡献者');
+    assert.ok(thanks > 0 && team.indexOf('lx-1203') > thanks);
+    assert.doesNotMatch(team.slice(0, thanks), /lx-1203/);
 
     // 每个生成页的本地资源、导航和详情链接都应可用，包含多层目录。
     function checkLinks(dir) {

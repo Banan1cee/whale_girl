@@ -31,6 +31,10 @@ async function main() {
   assert.match(workflow, /name: \$\{\{ env\.PAGES_ARTIFACT_NAME \}\}/);
   assert.match(workflow, /artifact_name: \$\{\{ env\.PAGES_ARTIFACT_NAME \}\}/);
   const upload = workflow.indexOf('uses: actions/upload-pages-artifact@');
+  const bundle = workflow.indexOf('tar -czf "$RUNNER_TEMP/site.tar.gz" -C "$RUNNER_TEMP/site" .');
+  const checksum = workflow.indexOf('sha256sum site.tar.gz > site.sha256');
+  assert.ok(workflow.indexOf('node scripts/build-website.js') < bundle && bundle < checksum && checksum < upload,
+    '先生成静态站点，再从输出目录打包、校验并上传');
   const wait = workflow.indexOf('run: node scripts/wait-pages-artifact.js');
   const deploy = workflow.indexOf('uses: actions/deploy-pages@');
   assert.ok(upload < wait && wait < deploy, '上传后确认可见，再部署');

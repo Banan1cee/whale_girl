@@ -236,7 +236,48 @@ class LauncherPlatform {
         : data[path] as Map<String, dynamic>?;
   }
 
-  Future<LauncherProcessInfo> startKernel() async {
+  Future<Map<String, String>> readProcessIntegrity(int kernelPid) async {
+    if (!isWindows) return const {};
+    final script = p.join(rootDirectory, 'bridge', 'process_integrity.py');
+    if (!File(script).existsSync() || !File(bridgeRuntime).existsSync()) {
+      return const {};
+    }
+    try {
+      final child = await spawnProcess(
+          bridgeRuntime, ['-IB', script, '$kernelPid'],
+          workingDirectory: p.absolute(rootDirectory), runInShell: false);
+      final output = child.stdout.transform(utf8.decoder).join();
+      final errors = child.stderr.drain<void>();
+      final exit = await child.exitCode.timeout(const Duration(seconds: 3),
+          onTimeout: () {
+        child.kill();
+        return -1;
+      });
+      if (exit < 0) return const {};
+      await errors;
+      final encoded = await output;
+      if (exit != 0) return const {};
+      final data = jsonDecode(encoded) as Map<String, dynamic>;
+      const allowed = {'low', 'medium', 'high', 'system'};
+      return {
+        for (final k in ['launcher', 'kernel'])
+          if (allowed.contains(data[k])) k: data[k] as String
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<LauncherProcessInfo> startKernel() => _spawnKernel();
+
+  Future<LauncherProcessInfo> startLoopbackKernel() async {
+    if (!isWindows || !_shouldUseDesktopIpc || _desktopEndpoint != null) {
+      throw StateError('当前启动条件已改变，请重新检查内核状态。');
+    }
+    return _spawnKernel(loopbackOnce: true);
+  }
+
+  Future<LauncherProcessInfo> _spawnKernel({bool loopbackOnce = false}) async {
     if (usesManagedRuntime) {
       throw StateError(
           'Linux 内核由 Runtime Supervisor 管理，请使用 startLinuxRuntime。');
@@ -248,7 +289,7 @@ class LauncherPlatform {
     DesktopEndpoint? prepared;
     late final Process process;
     try {
-      if (_shouldUseDesktopIpc) {
+      if (!loopbackOnce && _shouldUseDesktopIpc) {
         prepared = await hostPlatform.createDesktopEndpoint();
       }
       process = await spawnProcess(
@@ -256,7 +297,9 @@ class LauncherPlatform {
         <String>[
           _kernelScript,
           '--no-browser',
-          if (prepared != null)
+          if (loopbackOnce)
+            '--desktop-loopback-once'
+          else if (prepared != null)
             hostPlatform.desktopIpcArgument()
           else if (hostPlatform.desktopPortFallback)
             '--desktop-port-fallback',

@@ -25,6 +25,52 @@ def activate(hwnd):
     return win32gui.GetForegroundWindow() == hwnd
 
 
+def prepare_text_window(runtime, hwnd, *, normalize, pause):
+    """等待异步恢复真正生效。只有输入前允许尝试，永远不在这里重放正文。"""
+    import win32gui as win
+    import win32process
+
+    account = runtime.ACCOUNT.copy()
+    try:
+        pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+        if not pid or int(account.get('pid') or pid) != pid:
+            return 'foreground_identity_changed'
+        previous = win.GetForegroundWindow()
+        seen = previous == hwnd
+        requested = 0
+        for tick in range(26):
+            current = runtime.ACCOUNT
+            if (not win.IsWindow(hwnd) or int(current.get('hwnd') or 0) != hwnd
+                    or int(current.get('pid') or pid) != pid
+                    or (account.get('verified') and not current.get('verified'))
+                    or win32process.GetWindowThreadProcessId(hwnd)[1] != pid):
+                return 'foreground_identity_changed'
+            fg = win.GetForegroundWindow()
+            if fg and fg != hwnd and (seen or fg != previous):
+                return 'foreground_changed'
+            shown = win.IsWindowVisible(hwnd) and not win.IsIconic(hwnd)
+            if fg == hwnd:
+                seen = True
+                if shown:
+                    if normalize:
+                        runtime.normalize_window(hwnd)
+                        normalize = False
+                        continue
+                    return ''
+            # ShowWindowAsync 的提交结果不是恢复完成通知。只在窗口已经显示且用户
+            # 没有切走时再请求一次前台，不改全局前台锁、不合并输入队列。
+            if requested == 0 or (requested == 1 and tick >= 8 and shown and not seen and fg == previous):
+                requested += 1
+                runtime.force_foreground(hwnd)
+            if tick < 24:
+                pause(0.05)
+            else:
+                break
+    except Exception:
+        return 'foreground_check_failed'
+    return 'foreground_timeout'
+
+
 def install():
     from wechatauto.guia import WeChatGUI
     from wechatauto.uia_driver import WeChatUIA

@@ -80,14 +80,10 @@ void main() {
       item('high-old', '高优先级较旧',
           priority: 10, publishedAt: '2026-11-23T00:00:00Z'),
       item('high-new', '高优先级较新',
-          priority: 10,
-          publishedAt: '2026-11-25T00:00:00Z',
-          level: 'critical'),
+          priority: 10, publishedAt: '2026-11-25T00:00:00Z', level: 'critical'),
       item('warn', '提醒', priority: 5, level: 'warn', publishedAt: 'not-a-date'),
       item('bad-url', '坏链接',
-          priority: 3,
-          action: 'open_url',
-          url: 'https://evil.example/phish'),
+          priority: 3, action: 'open_url', url: 'https://evil.example/phish'),
       item('good-url', '好链接',
           priority: 4,
           action: 'open_url',
@@ -99,8 +95,15 @@ void main() {
       item('empty-body', '标题', body: ' \n '),
     ]));
     final notices = await LauncherAnnouncements(dir.path).load();
-    expect(notices.map((n) => n.id).toList(),
-        ['high-new', 'high-old', 'warn', 'good-url', 'bad-url', 'update', 'low']);
+    expect(notices.map((n) => n.id).toList(), [
+      'high-new',
+      'high-old',
+      'warn',
+      'good-url',
+      'bad-url',
+      'update',
+      'low'
+    ]);
     expect(notices.first.level, 'critical');
     expect(notices[2].level, 'warn');
     expect(notices[3].canOpenUrl, isTrue);
@@ -164,8 +167,9 @@ void main() {
       item('bad-range', '无效区间不隐藏', minVersion: '4', maxVersion: 'x'),
     ]);
     await writeLocal(raw);
-    final filtered = await LauncherAnnouncements(dir.path,
-        version: '4.9.0', epoch: 1).load();
+    final filtered =
+        await LauncherAnnouncements(dir.path, version: '4.9.0', epoch: 1)
+            .load();
     expect(filtered.map((n) => n.id).toList(),
         ['min-ok', 'epoch-ok', 'v-prefix', 'bad-range']);
 
@@ -182,7 +186,8 @@ void main() {
     });
   });
 
-  test('reads version and updateEpoch from the launcher package.json', () async {
+  test('reads version and updateEpoch from the launcher package.json',
+      () async {
     final root = Directory('${dir.path}/root');
     await root.create();
     await Directory('${root.path}/data').create();
@@ -196,7 +201,8 @@ void main() {
       item('future', '未来版本', minVersion: '4.9.1'),
     ]));
     final notices = await LauncherAnnouncements('${root.path}/data',
-        rootDirectory: root.path).load();
+            rootDirectory: root.path)
+        .load();
     expect(notices.map((n) => n.id).toList(), ['epoch-2']);
   });
 
@@ -208,16 +214,20 @@ void main() {
   });
 
   test('URL whitelist only allows https on approved hosts and port 443', () {
-    expect(LauncherAnnouncements.isAllowedUrl(
-        'https://github.com/Banan1cee/whale_girl/releases'), isTrue);
-    expect(LauncherAnnouncements.isAllowedUrl(
-        'https://raw.githubusercontent.com/Banan1cee/whale_girl/main/x.json'),
+    expect(
+        LauncherAnnouncements.isAllowedUrl(
+            'https://github.com/Banan1cee/whale_girl/releases'),
+        isTrue);
+    expect(
+        LauncherAnnouncements.isAllowedUrl(
+            'https://raw.githubusercontent.com/Banan1cee/whale_girl/main/x.json'),
         isTrue);
     expect(LauncherAnnouncements.isAllowedUrl('https://wgirl.zyyc.cc/guide/'),
         isTrue);
     expect(LauncherAnnouncements.isAllowedUrl('https://afdian.com/a/Banan1ce'),
         isTrue);
-    expect(LauncherAnnouncements.isAllowedUrl('https://github.com:443/x'), isTrue);
+    expect(
+        LauncherAnnouncements.isAllowedUrl('https://github.com:443/x'), isTrue);
     for (final bad in <String>[
       'http://github.com/x',
       'https://github.com:8443/x',
@@ -244,12 +254,11 @@ void main() {
       return LauncherAnnouncements(data?.path ?? dir.path,
           version: version ?? '',
           epoch: epoch ?? 0,
-          sources: urls,
-          fetcher: (uri, timeout) {
-            final handler = responses[uri.toString()];
-            if (handler == null) return Future<String?>.value(null);
-            return handler();
-          });
+          sources: urls, fetcher: (uri, timeout) {
+        final handler = responses[uri.toString()];
+        if (handler == null) return Future<String?>.value(null);
+        return handler();
+      });
     }
 
     test('picks the highest manifest_version, not the first response',
@@ -286,14 +295,15 @@ void main() {
       expect(notices.single.id, 'first-source');
     });
 
-    test('newest kill feed clears announcements and overwrites cache', () async {
+    test('newest kill feed clears announcements and overwrites cache',
+        () async {
       await writeCache(feedJson([item('old', '旧公告')], manifestVersion: 2));
       const a = 'https://a.test/announcements.json';
       const b = 'https://b.test/announcements.json';
       final notices = await client({
         a: () async => feedJson([item('old', '旧公告')], manifestVersion: 2),
-        b: () async => feedJson([item('gone', '被撤下')],
-            manifestVersion: 7, kill: true),
+        b: () async =>
+            feedJson([item('gone', '被撤下')], manifestVersion: 7, kill: true),
       }).load();
       expect(notices, isEmpty);
       final cached = jsonDecode(
@@ -303,8 +313,8 @@ void main() {
     });
 
     test('keeps a newer cache when every online mirror is stale', () async {
-      final cachedRaw = feedJson([item('cached', '缓存里的较新公告')],
-          manifestVersion: 10);
+      final cachedRaw =
+          feedJson([item('cached', '缓存里的较新公告')], manifestVersion: 10);
       await writeCache(cachedRaw);
       const a = 'https://a.test/announcements.json';
       const b = 'https://b.test/announcements.json';
@@ -365,12 +375,11 @@ void main() {
       final slowResponse = Completer<String?>();
       final notices = await client({
         slow: () => slowResponse.future,
-        fast: () async =>
-            feedJson([item('fast', '快源')], manifestVersion: 2),
+        fast: () async => feedJson([item('fast', '快源')], manifestVersion: 2),
       }).load(timeout: const Duration(milliseconds: 30));
       expect(notices.single.id, 'fast');
-      slowResponse.complete(
-          feedJson([item('slow', '迟到的更高序号')], manifestVersion: 99));
+      slowResponse
+          .complete(feedJson([item('slow', '迟到的更高序号')], manifestVersion: 99));
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(await File('${dir.path}/announcements-cache.json').readAsString(),
           contains('fast'));

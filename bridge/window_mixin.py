@@ -200,19 +200,29 @@ class WindowMixin:
         except Exception as e:
             G.log_window_problem('调整微信窗口失败（继续发送）', e)
 
-    def force_send_foreground(self, fn, *, require_foreground=False, normalize=True):
+    def force_send_foreground(self, fn, *, require_foreground=True, normalize=True):
         """把微信拉到前台再发送（真正的兜底路径）。
 
-        注意：实测下来大多数时候**不需要**这条路 —— 微信最小化、被别的窗口挡住、
-        甚至前台是全屏程序时，UIA 都能正常发送（见 docs/接入微信.md 的实测数据）。
-        所以它只作为「后台发送失败后」的第二次尝试。
+        只有明确启用前台方式或尚未输入的准备阶段才会进来。
+        默认要确认目标窗口，不能把发出激活请求当成微信已经接管焦点。
         """
         hwnd = int(self.ACCOUNT.get('hwnd') or 0)
         if not hwnd:
             if require_foreground:
+                from send_attempt import operation_for_call
+                operation_for_call().record('cancelled', 'foreground_identity_changed')
                 G.log('前台发送：找不到已选微信窗口，本次未发送')
                 return False
             hwnd = self.find_weixin_hwnd()
+        if require_foreground:
+            from window_activation import prepare_text_window
+            reason = prepare_text_window(self, hwnd, normalize=normalize, pause=G.time.sleep)
+            if reason:
+                from send_attempt import operation_for_call
+                operation_for_call().record('cancelled', reason)
+                G.log('[delivery] stage=foreground result=failed reason=%s 微信未就绪或用户已切窗，未输入、不重发' % reason)
+                return False
+            return fn()
         was_topmost = False
         touched = False
         try:
@@ -245,9 +255,6 @@ class WindowMixin:
                     from window_activation import activate
                     activate(hwnd)
                     G.time.sleep(0.2)
-            if require_foreground and win32gui.GetForegroundWindow() != hwnd:
-                G.log('前台发送：微信未进入前台，本次未发送')
-                return False
             return fn()
         finally:
             try:
@@ -362,6 +369,13 @@ class WindowMixin:
             import win32con
             import win32api
             wx = snap.get('hwnd')
+            if wx:
+                current = win32gui.GetForegroundWindow()
+                # 还原只对仍由本次操作占用的窗口生效。用户已切走时不要夺回焦点。
+                if current and current != wx:
+                    return
+                if int(self.ACCOUNT.get('hwnd') or 0) not in (0, int(wx)):
+                    return
             if wx and snap.get('iconic'):
                 try:
                     win32gui.ShowWindow(wx, win32con.SW_MINIMIZE)

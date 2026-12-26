@@ -75,8 +75,7 @@ class UpdatePolicySpec {
 
 /// 纯函数判定结果，不含清单对象本身。
 class PolicyEvaluation {
-  const PolicyEvaluation(this.policy,
-      {this.warning = '', this.message = ''});
+  const PolicyEvaluation(this.policy, {this.warning = '', this.message = ''});
   final LauncherUpdatePolicy policy;
   final String warning;
   final String message;
@@ -201,18 +200,20 @@ PolicyEvaluation evaluateUpdatePolicy({
     updateWarningVersion: spec.updateWarningVersion,
   );
 
-  // 跨代时先清空旧代阈值与名单，但保留「名单字段存在」的事实：
-  // 显式名单的新协议客户端跨代只提示，不能借机恢复旧布尔强制。
-  var policyVersion = local;
-  var killBelow = spec.killBelow;
-  var forceFrom = spec.forceFrom;
-  var forceVersions = spec.forceVersions;
+  // 事故策略只属于原发布代次，迁移提示不能继承旧代的全量强制或时间闸。
   if (localEpoch > 0 && remoteEpoch > localEpoch) {
-    policyVersion = '0.0.0';
-    killBelow = '';
-    forceFrom = '';
-    if (forceVersions != null) forceVersions = const <String>[];
+    return PolicyEvaluation(
+        warning.isEmpty
+            ? LauncherUpdatePolicy.notify
+            : LauncherUpdatePolicy.warn,
+        warning: warning,
+        message: spec.message);
   }
+
+  final policyVersion = local;
+  final killBelow = spec.killBelow;
+  final forceFrom = spec.forceFrom;
+  final forceVersions = spec.forceVersions;
 
   if (compareUpdateVersions(policyVersion, target) >= 0) {
     return const PolicyEvaluation(LauncherUpdatePolicy.none);
@@ -224,7 +225,7 @@ PolicyEvaluation evaluateUpdatePolicy({
       message: spec.message);
 
   // 熔断线独立于新名单与旧布尔，永远最先判定。
-  if (killBelow.trim().isNotEmpty &&
+  if (isPolicyVersion(killBelow) &&
       compareUpdateVersions(policyVersion, killBelow) < 0) {
     return PolicyEvaluation(LauncherUpdatePolicy.kill,
         warning: warning, message: spec.message);
@@ -239,10 +240,14 @@ PolicyEvaluation evaluateUpdatePolicy({
             compareUpdateVersions(policyVersion, item) == 0);
     verdict = hit ? LauncherUpdatePolicy.force : LauncherUpdatePolicy.notify;
   } else if (spec.force == true) {
+    if (forceFrom.trim().isNotEmpty && !isPolicyVersion(forceFrom)) {
+      return optional();
+    }
     // 仅兼容旧清单：实际范围是 [force_from, latest)，不是精确的上一版本。
     final belowFrom = forceFrom.trim().isNotEmpty &&
         compareUpdateVersions(policyVersion, forceFrom) < 0;
-    verdict = belowFrom ? LauncherUpdatePolicy.notify : LauncherUpdatePolicy.force;
+    verdict =
+        belowFrom ? LauncherUpdatePolicy.notify : LauncherUpdatePolicy.force;
   } else if (spec.force == false) {
     verdict = LauncherUpdatePolicy.notify;
   } else {
@@ -257,7 +262,8 @@ PolicyEvaluation evaluateUpdatePolicy({
   return optional();
 }
 
-bool _decideByTimer(String local, String latest, UpdatePolicySpec spec, DateTime now) {
+bool _decideByTimer(
+    String local, String latest, UpdatePolicySpec spec, DateTime now) {
   final released = spec.releasedAt;
   // released_at 解析不出来或小时数不合法 → 当成「还没到点」，只提示。
   if (released == null || !spec.forceAfterHours.isFinite) return false;

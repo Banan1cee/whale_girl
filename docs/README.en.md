@@ -19,6 +19,23 @@ Linux ships a code baseline with a unified Runtime Supervisor, the `whale-linux`
 > **Just want to run it?** Download `whale-girl-<version>-setup.exe` from [Releases](https://github.com/Banan1cee/whale_girl/releases/latest).
 > The installer includes Node.js, Python 3.12 and the Flutter runtime, so no extra downloads are needed.
 
+
+## Whale Girl is home
+
+<img align="right" width="166" src="images/readme/thanks.webp" alt="Thank you for staying with us">
+
+When the repository went offline, I wasn’t sure how many of you would find us again. I wondered whether anyone would still want to help me raise this little whale after we moved.
+
+I’m especially grateful to everyone who came back to tell me when something still didn’t work. Sometimes I thought I’d fixed a bug. You installed the patch, tried it a few times, then returned with screenshots and logs. “The first message went through. Leave it a while and it gets stuck again.” Others found installers for newcomers, walked them through setup or followed us to the temporary repository to keep writing code and submitting pull requests.
+
+You came here to raise a fish. Somehow you ended up helping me fix one, too. Thank you for sticking around.
+
+It feels good to bring Whale Girl home. It feels even better to see you here.
+
+— Banan1cee
+
+> **Our main repository is back.** [4.6.3.1](https://github.com/whalegirl12/whale_girl/releases/tag/windows-v4.6.3.1) was the last release in the temporary repository. Visit [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) for updates, bug reports and pull requests.
+
 ## Docker quick start (trial)
 
 Prepare Docker with Linux containers and the Compose plugin, then download and unpack the source that contains `compose.yaml`. **The visual edition is recommended for the first run**: scan the QR code, manage and operate WeChat from one web page. Users upgrading from an older Compose setup should read [keeping your data](./linux-deployment.md#docker-upgrade) first.

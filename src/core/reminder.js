@@ -44,18 +44,8 @@ function cnToNumber(text) {
 /** 「3点半」「15:20」「晚上七点一刻」 → {hour, minute} */
 function parseClockPhrase(text) {
   const s = String(text || '');
-  // 24 小时制：15:20 / 15点20 / 15时20分
-  let m = s.match(/(\d{1,2})\s*[:：点时]\s*(\d{1,2}|\d{1,2}分)/);
-  if (!m) m = s.match(/(\d{1,2})\s*[:：点时]/);
-  if (m && /[:：点时]/.test(m[0])) {
-    const hour = Number(m[1]);
-    let minute = 0;
-    const rest = m[2] ? m[2].replace('分', '') : '';
-    if (/^\d+$/.test(rest)) minute = Number(rest);
-    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) return { hour, minute, raw: m[0] };
-  }
-  // 中文数字：三点半 / 七点一刻 / 十点
-  m = s.match(/([零一二两三四五六七八九十]{1,2})\s*[点时](半|一刻|三刻|[零一二两三四五六七八九十]{1,2}分?)?/);
+  // 阿拉伯数字和中文时间共用分钟后缀，不能在「3点半」的「点」处提前结束。
+  const m = s.match(/(?<!\d)(\d{1,2}|[零一二两三四五六七八九十]{1,3})\s*[:：点时]\s*(半|一刻|三刻|(?:\d{1,2}|[零一二两三四五六七八九十]{1,3})分?)?(?!\d)/);
   if (m) {
     const hour = cnToNumber(m[1]);
     let minute = 0;
@@ -65,7 +55,8 @@ function parseClockPhrase(text) {
     else if (rest === '三刻') minute = 45;
     else if (rest) {
       const n = cnToNumber(rest.replace('分', ''));
-      if (n !== null) minute = n;
+      if (n === null) return null;
+      minute = n;
     }
     if (hour !== null && hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
       return { hour, minute, raw: m[0] };
@@ -91,7 +82,8 @@ function applyPeriod(hour, period) {
   return hour;
 }
 
-const REL_RE = /([零一二两三四五六七八九十\d]{1,3})\s*(秒钟?|分钟|分|个?小时|钟头)\s*(?:之?后|以后)/;
+const DURATION_PART = /([零一二两三四五六七八九十\d]{1,3})\s*(秒钟?|分钟|分|个?小时|钟头)\s*/g;
+const REL_RE = new RegExp('(?<![零一二两三四五六七八九十\\d.])(?:' + DURATION_PART.source + ')+(?:之?后|以后)');
 const DAY_RE = /(大后天|后天|明天|明早|明晚|今天|今早|今晚|今儿|当天)/;
 
 function dayOffset(word) {
@@ -116,16 +108,14 @@ function parseWhen(text, now = new Date(), timeZone = '') {
   // ① 相对时间：30 分钟后 / 两个小时以后
   const rel = raw.match(REL_RE);
   if (rel) {
-    const n = cnToNumber(rel[1]);
-    if (n !== null && n > 0) {
-      const unit = rel[2];
-      const ms = /秒/.test(unit) ? n * 1000
-        : /小时|钟头/.test(unit) ? n * 3600 * 1000
-          : n * 60 * 1000;
-      if (ms >= 1000 && ms <= 30 * 24 * 3600 * 1000) {
-        return { at: new Date(now.getTime() + ms), rest: raw.replace(rel[0], ''), matched: rel[0] };
-      }
+    let ms = 0;
+    for (const [, number, unit] of rel[0].matchAll(DURATION_PART)) {
+      const n = cnToNumber(number);
+      if (n === null) return null;
+      ms += n * (/秒/.test(unit) ? 1000 : /小时|钟头/.test(unit) ? 3600000 : 60000);
     }
+    if (ms < 1000 || ms > 30 * 24 * 3600 * 1000) return null;
+    return { at: new Date(now.getTime() + ms), rest: raw.replace(rel[0], ''), matched: rel[0] };
   }
 
   // ② 绝对时间：今天/明天/后天 + 几点几分
@@ -217,7 +207,7 @@ function extractWhat(text) {
   // 提醒意图词可能在句首，也可能跟在时间后面（「十点半提醒我开会」）
   s = s.replace(/帮我|请|麻烦|那个|然后/g, '');
   s = s.replace(/(提醒一下|提醒下|提醒我|提醒|叫我|别忘记|别忘了|别忘|记得|到点|到时候)/g, '');
-  s = s.replace(/^(一下|一声|一句|下)[\s,，。.!！~～]*/, '');
+  s = s.replace(/^(一下|一声|一句|下(?=$|[\s,，。.!！~～]))[\s,，。.!！~～]*/, '');
   s = s.replace(/^[\s,，:：。.!！~～、]+/, '').replace(TAIL_RE, '').replace(/[\s,，:：。.!！~～、]+$/, '');
   return s.slice(0, 200);
 }

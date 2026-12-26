@@ -199,6 +199,29 @@ class LauncherAppController extends ChangeNotifier {
   bool logPaused = false;
   String statusText = '启动器就绪';
   String version;
+  Future<LauncherUpdateDecision>? _checkingUpdate;
+
+  Future<LauncherUpdateDecision> checkForUpdates(
+      {Future<LauncherUpdateDecision> Function()? lookup}) {
+    final active = _checkingUpdate;
+    if (active != null) return active;
+    final request = Future.sync(
+        lookup ?? () => LauncherUpdate.check(platform.rootDirectory, version));
+    _checkingUpdate = request;
+    trackUpdateCheck(request);
+    return request.whenComplete(() {
+      if (identical(_checkingUpdate, request)) _checkingUpdate = null;
+    });
+  }
+
+  Future<bool> _startBlocked() async {
+    await _resolvePendingUpdate();
+    if (!updateBlocked) return false;
+    statusText = _updateBlockedMessage;
+    if (!_disposed) notifyListeners();
+    return true;
+  }
+
   List<String> logs = <String>[];
   LauncherProcessInfo? _kernel;
   LauncherProcessInfo? _bridge;
@@ -778,11 +801,7 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   Future<void> _launchBridge({bool manual = false}) async {
-    if (updateBlocked) {
-      statusText = _updateBlockedMessage;
-      if (!_disposed) notifyListeners();
-      return;
-    }
+    if (await _startBlocked()) return;
     if (!snapshot.nodeReady) {
       statusText = '内核尚未就绪，桥接未启动';
       if (!_disposed) notifyListeners();
@@ -924,7 +943,24 @@ class LauncherAppController extends ChangeNotifier {
   bool _startCancelled(int generation) =>
       _disposed || _exiting || generation != _bridgeGeneration;
 
-  Future<void> startAll() async {
+  bool _pipeUnavailable = false;
+  bool get canRetryLoopback =>
+      _pipeUnavailable &&
+      platform.isWindows &&
+      !kernelOwned &&
+      !snapshot.nodeUp &&
+      !bridgeOwned &&
+      !isBusy &&
+      !_exiting &&
+      !_disposed;
+
+  Future<void> startAll() => _startAll();
+
+  Future<void> retryWithLoopback() async {
+    if (canRetryLoopback) await _startAll(loopbackOnce: true);
+  }
+
+  Future<void> _startAll({bool loopbackOnce = false}) async {
     if (isBusy || _disposed || _exiting) return;
     if (updateBlocked) {
       statusText = _updateBlockedMessage;
@@ -935,11 +971,13 @@ class LauncherAppController extends ChangeNotifier {
       if (!await _allowRuntimeStart()) return;
       if (isBusy || _disposed || _exiting) return;
     }
+    _pipeUnavailable = false;
     final generation = _bridgeGeneration;
     starting = true;
     notifyListeners();
     try {
       await _initialStatus;
+      if (await _startBlocked()) return;
       if (_startCancelled(generation)) return;
       if (platform.usesManagedRuntime) {
         statusText = '正在启动 Linux runtime…';
@@ -963,6 +1001,10 @@ class LauncherAppController extends ChangeNotifier {
 
       _KernelWaitOutcome? outcome;
       var spawned = false;
+      if (loopbackOnce && (kernelOwned || snapshot.nodeUp || bridgeOwned)) {
+        statusText = '内核状态已改变，没有另起本机端口。';
+        return;
+      }
       if (snapshot.nodeReady) {
         if (snapshot.externalNode) {
           statusText = '检测到外部内核，将直接连接，不接管进程';
@@ -984,7 +1026,9 @@ class LauncherAppController extends ChangeNotifier {
         }
         statusText = '正在启动内核…';
         notifyListeners();
-        final child = await platform.startKernel();
+        final child = await (loopbackOnce
+            ? platform.startLoopbackKernel()
+            : platform.startKernel());
         if (_startCancelled(generation)) {
           await _shutdownKernel(child);
           return;
@@ -1014,6 +1058,18 @@ class LauncherAppController extends ChangeNotifier {
           await _releaseDesktopIpc(exited);
         }
         final code = exited?.exitCode ?? _kernel?.exitCode;
+        if (spawned &&
+            !loopbackOnce &&
+            platform.isWindows &&
+            code == 78 &&
+            exited?.desktopEndpoint != null &&
+            !kernelOwned &&
+            !_startCancelled(generation)) {
+          _pipeUnavailable = true;
+          statusText = '本地管道初始化失败，请到「诊断」选择本机端口重试。';
+          _appendLog('W', statusText);
+          return;
+        }
         statusText = code == null ? '内核启动失败：进程提前退出' : '内核启动失败：进程已退出（退出码 $code）';
         return;
       }
@@ -1139,11 +1195,7 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   Future<void> restartAll() async {
-    if (updateBlocked) {
-      statusText = _updateBlockedMessage;
-      notifyListeners();
-      return;
-    }
+    if (await _startBlocked()) return;
     if (platform.usesManagedRuntime) {
       await platform.restartLinuxKernel();
       await refreshStatus();
@@ -1170,6 +1222,7 @@ class LauncherAppController extends ChangeNotifier {
     starting = true;
     notifyListeners();
     try {
+      if (await _startBlocked()) return;
       if (!platform.bridgeSupported) throw StateError('当前平台暂无微信桥接');
       if (platform.usesManagedRuntime) {
         await platform.restartLinuxBridge();

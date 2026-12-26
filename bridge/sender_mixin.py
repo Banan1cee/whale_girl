@@ -200,14 +200,24 @@ class SenderMixin:
                 return False
             if not is_blank(input_value(u)):
                 raise G.DraftDirtyError('UIA 输入框有草稿或不可读，本条不输入')
-            if require_foreground or getattr(G, 'MOMENTS_FORCE_FOREGROUND', False):
+            if require_foreground or not G.BACKGROUND_SEND or getattr(G, 'MOMENTS_FORCE_FOREGROUND', False):
                 window = self.snapshot_win_state()
                 if not window['hwnd'] or window['fg'] != window['hwnd']:
                     operation.record('cancelled', 'uia_foreground_lost')
                     return False
             handled = operation.opaque('uia_send_text', lambda: u.send_text(text))
-            if operation.result.status == 'submitted' and not is_blank(input_value(u)):
-                operation.record('uncertain', 'uia_composer_unverified_after_submit')
+            if operation.result.status == 'submitted':
+                # 微信清空输入框是异步的。只读等待本行原文消失，不清草稿、不补按回车。
+                remaining = input_value(u)
+                for _ in range(3):
+                    if not isinstance(remaining, str) or remaining.rstrip('\r\n') != text.rstrip('\r\n'):
+                        break
+                    G.time.sleep(0.08)
+                    if u.current_chat() not in keys:
+                        break
+                    remaining = input_value(u)
+                if not is_blank(remaining):
+                    operation.record('uncertain', 'uia_composer_unverified_after_submit')
             G.log('UIA 发送阶段=%s（不确定结果不重发）' % operation.result.status)
             return handled
         except (G.ChatIdentityError, G.DraftDirtyError) as exc:
@@ -895,8 +905,10 @@ class SenderMixin:
                 try:
                     # The previous attempts are proved pre-input failures.
                     # Preparation may now move the window, then invoke once.
-                    if self.with_window_on_top(lambda: self.force_send_foreground(
-                            lambda: prepared_adapter(operation, 'uia_foreground', lambda: self.uia_send(text, chat_display_name, chat_username)))):
+                    if self.with_window_on_top(
+                            lambda: prepared_adapter(operation, 'uia_foreground',
+                                lambda: self.uia_send(text, chat_display_name, chat_username, require_foreground=True)),
+                            require_foreground=True):
                         self.fail_streak.pop(chat_username, None)
                         G.log('安全前台准备后的发送阶段=%s' % operation.result.status)
                         return True

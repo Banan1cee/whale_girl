@@ -151,7 +151,10 @@ test('manual Windows build archives the Flutter runner Release bundle', () => {
 });
 
 test('Windows build script injects the release version and validates the bundle', () => {
-  assert.match(buildScript, /version: \$Version/);
+  assert.match(buildScript, /version: \$flutterVersion/);
+  assert.ok(buildScript.includes("'$1+$2'"));
+  assert.match(read('launcher_flutter/windows/runner/CMakeLists.txt'),
+    /string\(REPLACE "\+" "\." FLUTTER_VERSION/);
   assert.match(buildScript, /@\('build', 'windows', '--release', '--no-tree-shake-icons'\)/);
   assert.match(buildScript, /WhaleLauncher\.exe ProductVersion/);
   assert.doesNotMatch(buildScript, /voice_host/);
@@ -199,6 +202,28 @@ test('安装向导保留原目录并允许改装，静默部署沿用命令行�
   assert.ok(iss.includes('Result := InstallMode.SelectedValueIndex = 0;'));
   assert.ok(iss.includes('请选择其他文件夹'));
   assert.ok(iss.includes('不自动迁移'));
+});
+
+test('按安装清单还原诊断收集器，脱敏导出不依赖源码目录', t => {
+  const { spawnSync } = require('node:child_process');
+  const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wg-package-report-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const files = section(iss, 'Files').replaceAll('\\', '/');
+  const script = 'launcher_flutter/scripts/diagnostic-report.cjs';
+  assert.match(files, /Source: "\.\.\/src\/\*"; DestDir: "\{app\}\/src"/);
+  for (const file of ['src/infra/redact.js', script]) {
+    if (file === script && !files.includes('Source: "../' + script + '"; DestDir: "{app}/launcher_flutter/scripts"')) continue;
+    fs.mkdirSync(path.dirname(path.join(temp, file)), { recursive: true });
+    fs.copyFileSync(path.join(root, file), path.join(temp, file));
+  }
+  const out = spawnSync(process.execPath, [script], {
+    cwd: temp, encoding: 'utf8', windowsHide: true, input: JSON.stringify({ includeRaw: false, logs: 'sample' }),
+  });
+  assert.equal(out.status, 0, out.stderr);
+  const report = JSON.parse(out.stdout);
+  assert.equal(report.ok, true);
+  assert.equal(report.files['logs/launcher-session.log'], 'sample');
+  assert.ok(!Object.keys(report.files).some(name => name.startsWith('trace/raw/')));
 });
 
 test('离线图库随包安装，完成页先启动鲸鲸且额外工具默认不选', () => {

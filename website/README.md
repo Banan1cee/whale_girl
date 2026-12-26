@@ -8,6 +8,12 @@
 
 ## 修改指南
 
+正式源码和构建工作流维护在 `Banan1cee/whale_girl`。主站发布到
+`https://banan1cee.github.io/whale_girl/`，用户继续访问 `https://wgirl.zyyc.cc/`。
+主仓库只打包已生成的公开网页，发布 `site.tar.gz` 和 `site.sha256`。
+域名所在的临时仓库定时同步并核对这一份静态文件，失败时保留上次部署。
+手动更新时先运行主仓库的 Pages，完成后再运行临时仓库的 Pages。
+
 - `index.html`：首页宣传、更新报告弹窗、最近版本、团队与市场预览。
 - `pages.css`：所有信息页的桌面优先网格、平板／手机折叠与组件响应状态。
 - `polish.css`：全站暗色对比度、信息页共享品牌标识与状态动效令牌；见下方主题和动效规范。
@@ -165,3 +171,7 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 ### 隐私
 
 网站不收集访客数据；仅在浏览器 localStorage 保存主题和动态效果偏好。筛选和排序在浏览器本地进行，字体、图片与头像随官网托管。跳转 GitHub、各支持渠道等外站后适用对应网站的隐私规则；站内公开打赏数据经人工筛选和同意核对。
+
+## 安卓公开测试入口
+
+首页链接指向下载中心的 Android 区块。测试 APK 独立发布到 Banan1cee/whale_girl_android，桌面正式版本和更新源保持独立。安卓发版后先核对两个 APK 均可公开下载，再更新 scripts/build-website.js 中的 androidDownload 版本和 tests/website-hub.test.js 的链接断言。

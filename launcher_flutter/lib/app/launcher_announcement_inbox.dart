@@ -30,6 +30,7 @@ class LauncherAnnouncementInbox extends ChangeNotifier {
   final Set<String> _knownRead = <String>{};
   Set<String> _unreadIds = <String>{};
   Future<LauncherAnnouncementFeed?>? _activeRefresh;
+  final _pendingWrites = <Future<void>>{};
   Timer? _periodicTimer;
   bool _disposed = false;
 
@@ -46,7 +47,8 @@ class LauncherAnnouncementInbox extends ChangeNotifier {
   /// 仅启动时的未读批次：先按 config 决定是否弹、弹几条，再取列表顺序。
   List<LauncherAnnouncement> get startupPopupBatch {
     final current = _feed;
-    if (current == null || !current.config.popupsEnabled) {
+    // 旧版缓存可能含已撤回的公告；离线时仅供铃铛回看。
+    if (current == null || current.fromCache || !current.config.popupsEnabled) {
       return const <LauncherAnnouncement>[];
     }
     final limit = current.config.maxPopupsPerLaunch;
@@ -56,6 +58,17 @@ class LauncherAnnouncementInbox extends ChangeNotifier {
         .take(limit)
         .toList(growable: false);
     return List<LauncherAnnouncement>.unmodifiable(batch);
+  }
+
+  /// 首轮请求撞上网络刚恢复时，再给线上清单一次机会。
+  /// 周期刷新不弹窗，因此本次启动不能只等下个周期。
+  Future<void> refreshOnLaunch() async {
+    final first = await refresh();
+    if (_disposed || (first != null && !first.fromCache)) return;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    // 等待期间打开铃铛可能已经拿到最新清单，撤下公告的空清单也有效。
+    if (_disposed || _feed?.fromCache == false) return;
+    await refresh();
   }
 
   /// 拉取一次公告并更新角标。失败返回 null，保留上一份成功结果；
@@ -78,6 +91,7 @@ class LauncherAnnouncementInbox extends ChangeNotifier {
       final normalized = LauncherAnnouncementFeed(
         items: loaded.items,
         config: loaded.config,
+        fromCache: loaded.fromCache,
         readIds: _knownRead,
       );
       _feed = normalized;
@@ -90,7 +104,17 @@ class LauncherAnnouncementInbox extends ChangeNotifier {
   }
 
   /// 记已读并立即更新角标；落盘失败时本次会话仍保持已读，避免同批反复弹。
-  Future<void> markRead(Iterable<String> ids) async {
+  Future<void> markRead(Iterable<String> ids) {
+    final write = _saveRead(ids);
+    _pendingWrites.add(write);
+    return write.whenComplete(() => _pendingWrites.remove(write));
+  }
+
+  Future<void> flushReadState() async {
+    await Future.wait(_pendingWrites.toList());
+  }
+
+  Future<void> _saveRead(Iterable<String> ids) async {
     final valid = <String>{
       for (final id in ids)
         if (id.isNotEmpty) id,
@@ -120,6 +144,7 @@ class LauncherAnnouncementInbox extends ChangeNotifier {
     _feed = LauncherAnnouncementFeed(
       items: current.items,
       config: current.config,
+      fromCache: current.fromCache,
       readIds: _knownRead,
     );
     _unreadIds = _feed!.unread.map((item) => item.id).toSet();

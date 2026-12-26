@@ -21,4 +21,9 @@ function cleanIncoming(text) {
     .trim();
 }
 
-module.exports = { cleanIncoming };
+/** 失败行保留在原文里供排查，但不能占用上下文预算或作为记忆证据。 */
+function usableMessage(message) {
+  return Boolean(message && message.text && !message.error);
+}
+
+module.exports = { cleanIncoming, usableMessage };
