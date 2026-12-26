@@ -480,7 +480,8 @@ test('日记：真实存储先建立默认会话后收到微信消息，仍可�
   const store = new Store({ dir: path.join(f.dir, 'memory'), file: path.join(f.dir, 'store.json') });
   t.after(() => store.close());
   const key = 'wechat:u:wxid_master';
-  store.getState(key);
+  // 显式构造历史默认会话；读状态不应负责创建它。
+  store.ensureSession(key);
   store.ensureSession(key, { platform: 'wechat', chatType: 'private' });
   store.appendMessage(key, { role: 'user', uid: 'wxid_master', name: '主人', text: '今天聊了读书', ts: new Date(2026, 10, 6, 22, 58).getTime() });
   const service = new DiaryService(f.config, { store, llm: f.llm, logger: { warn(s) { f.logs.push(s); }, info() {} }, now: () => new Date(2026, 10, 6, 22, 59).getTime() });

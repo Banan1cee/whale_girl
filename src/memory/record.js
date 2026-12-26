@@ -169,6 +169,7 @@ function makeRecord(input = {}) {
     updatedAt: Number(input.updatedAt) || ts,
   };
   if (input.archivedAt) record.archivedAt = Number(input.archivedAt) || ts;
+  if (input.deletedAt) record.deletedAt = Number(input.deletedAt) || ts;
   return record;
 }
 
@@ -240,6 +241,15 @@ function evictionScore(record, now = Date.now()) {
   return conf * freshness * used * pin;
 }
 
+/** 置顶也占用活跃名额，但即使置顶数超过上限，也不能自动降级。 */
+function overflowRecords(active, cap, score) {
+  const limit = Math.max(0, Number(cap) || 0);
+  if (active.length <= limit) return [];
+  const candidates = active.filter((r) => !r.pinned);
+  const keep = Math.max(0, limit - (active.length - candidates.length));
+  return candidates.sort((a, b) => score(b) - score(a)).slice(keep);
+}
+
 /**
  * 把某一层压到上限。超出的不是删除，是 state='archived'（还能被检索）。
  * 返回新数组，不改入参 —— 调用方可能是内存里的共享对象。
@@ -250,13 +260,17 @@ function evictionScore(record, now = Date.now()) {
  */
 function capRecords(records, { cap, tier, now = Date.now() } = {}) {
   const list = (Array.isArray(records) ? records : []).filter(Boolean);
-  const limit = Math.max(0, Number(cap) || 0);
   const targets = list.filter((r) => r.state === 'active' && (!tier || r.tier === tier));
-  if (targets.length <= limit) return { records: list.slice(), demoted: [] };
-  const ranked = targets.slice().sort((a, b) => evictionScore(b, now) - evictionScore(a, now));
-  const overflow = new Set(ranked.slice(limit).map((r) => r.id));
-  const next = list.map((r) => (overflow.has(r.id) ? { ...r, state: 'archived', archivedAt: now } : r));
-  return { records: next, demoted: next.filter((r) => overflow.has(r.id)) };
+  const overflow = new Set(overflowRecords(targets, cap, (item) => evictionScore(item, now)));
+  if (!overflow.size) return { records: list, demoted: [] };
+  const demoted = [];
+  const next = list.map((item) => {
+    if (!overflow.has(item)) return item;
+    const cold = { ...item, state: 'archived', archivedAt: now };
+    demoted.push(cold);
+    return cold;
+  });
+  return { records: next, demoted };
 }
 
 /**
@@ -299,8 +313,10 @@ function mergeFacts(existing, facts, { uid, scope, source, now, explicit = false
     const candidates = [...result.values()].filter(item => item.scope === scope && item.subject === uid
       && item.state === 'active' && ['preference', 'fact'].includes(item.kind)
       && (item.meta?.subject || 'self') === subject);
+    // 模型提供已核对的证据列表，规则提取提供单条原始消息，不能把整段群聊都标成本人来源。
+    const evidence = fact.evidence?.length ? fact.evidence : (fact.source ? [fact.source] : null);
     const item = makeRecord({ kind: 'preference', text: fact.text, ts: now, tier: 'L', scope, subject: uid,
-      source, confidence: fact.confidence,
+      source: evidence ? { ...source, messageIds: evidence } : source, confidence: fact.confidence,
       meta: { subject, key: fact.key || '', tag: fact.kind || 'fact', explicit } });
     if (fact.kind === 'recent') continue;
     for (const old of candidates) {
@@ -335,6 +351,7 @@ module.exports = {
   visibleTo,
   shouldPromote,
   evictionScore,
+  overflowRecords,
   capRecords,
   capByKind,
   markDeleted,

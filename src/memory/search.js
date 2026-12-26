@@ -15,16 +15,12 @@
 
 const { tokens } = require('./retrieval');
 const { LIMITS } = require('./constants');
+const { usableMessage } = require('./text');
 
 const DEFAULT_SIZE = Number(LIMITS.chunkSize) || 6;
 const DEFAULT_OVERLAP = Number(LIMITS.chunkOverlap) || 1;
 const K1 = 1.5;
 const B = 0.75;
-
-/** 只收有正文的消息；机器人自己的回复也算史料（她说过什么要能想起来） */
-function usable(message) {
-  return message && message.text && !message.error;
-}
 
 /**
  * 把一段消息切成块。
@@ -33,7 +29,7 @@ function usable(message) {
  * @returns {Array<{id:string, seqFrom:number, seqTo:number, ts:number, text:string, chatId:string, messageIds:string[]}>}
  */
 function buildChunks(messages, { size = DEFAULT_SIZE, overlap = DEFAULT_OVERLAP, chatId = '' } = {}) {
-  const list = (Array.isArray(messages) ? messages : []).filter(usable);
+  const list = (Array.isArray(messages) ? messages : []).filter(usableMessage);
   const span = Math.max(1, Number(size) || DEFAULT_SIZE);
   const step = Math.max(1, span - Math.max(0, Math.min(span - 1, Number(overlap) || 0)));
   const out = [];
