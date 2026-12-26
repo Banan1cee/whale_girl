@@ -278,19 +278,21 @@ function parseManifest(entries) {
   if (!Number.isFinite(manifest.chats) || !Number.isFinite(manifest.messages)) {
     throw new ArchiveError('archive_invalid', '归档 manifest 统计缺失');
   }
-  const files = entries.filter((item) => item.name !== MANIFEST_NAME).sort((a, b) => a.name.localeCompare(b.name));
-  if (files.length !== manifest.files.length) throw new ArchiveError('archive_invalid', '归档条目数与 manifest 不一致');
-  for (let i = 0; i < files.length; i += 1) {
-    const file = files[i];
-    const record = manifest.files[i];
-    if (!record || record.name !== file.name || record.size !== file.data.length || record.sha256 !== sha256(file.data)) {
-      throw new ArchiveError('archive_invalid', '归档条目与 manifest 不一致：' + file.name);
+  // 旧包按目录深度优先写入，最后再追加旧库。按原始路径逐一核销，避免区域排序及目录前缀影响校验。
+  const files = new Map();
+  for (const item of entries) if (item.name !== MANIFEST_NAME) files.set(item.name, item);
+  if (files.size !== manifest.files.length) throw new ArchiveError('archive_invalid', '归档条目数与 manifest 不一致');
+  for (const record of manifest.files) {
+    const file = files.get(record?.name);
+    if (!file || record.size !== file.data.length || record.sha256 !== sha256(file.data)) {
+      throw new ArchiveError('archive_invalid', '归档条目与 manifest 不一致');
     }
+    files.delete(file.name);
   }
   return manifest;
 }
 
-function verifyArchive(file, { readAll = true } = {}) {
+function readVerifiedArchive(file) {
   const st = lstatSafe(file);
   if (!st) throw new ArchiveError('archive_missing', '归档不存在：' + file);
   if (st.isSymbolicLink() || !st.isFile()) throw new ArchiveError('archive_invalid', '归档不是普通文件');
@@ -299,6 +301,11 @@ function verifyArchive(file, { readAll = true } = {}) {
   const entries = readZip(buffer);
   const manifest = parseManifest(entries);
   const digest = sha256(buffer);
+  return { manifest, digest, entries };
+}
+
+function verifyArchive(file, { readAll = true } = {}) {
+  const { manifest, digest, entries } = readVerifiedArchive(file);
   return { manifest, digest, entries: readAll ? entries.map((item) => ({ name: item.name, size: item.data.length })) : null };
 }
 
@@ -433,7 +440,7 @@ function runRetention({ dataDir, now = Date.now(), maxAgeDays = 30, protect = ne
 }
 
 function extractArchive({ file, targetDir, force = false }) {
-  const verified = verifyArchive(file);
+  const verified = readVerifiedArchive(file);
   const root = path.resolve(targetDir);
   const extracted = [];
   for (const entry of verified.entries) {

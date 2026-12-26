@@ -211,7 +211,9 @@ async function main() {
     }
     console.log('已恢复：' + info.restored.join('、'));
     console.log(`现在有 ${info.sessions} 个聊天 / ${info.messages} 条消息 / ${info.notes} 条偏好`);
-    console.log('恢复前的旧记忆已另存到 data\\backups\\，后悔了可以再 restore 回去。');
+    console.log(info.snapshotCreated
+      ? '恢复前的旧记忆已另存到 data\\backups\\，可用 restore 回退。'
+      : '没有需要覆盖的旧记忆，无需创建恢复前快照。');
     console.log('如果服务正在运行，重启一下（关掉启动器再打开）才生效。');
     return 0;
   }
