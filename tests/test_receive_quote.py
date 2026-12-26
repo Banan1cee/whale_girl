@@ -138,6 +138,66 @@ class ParseQuoteContentTests(unittest.TestCase):
         # 调用方看到空串就不回话，不能把原始 XML 塞进提示词
         self.assertEqual(self.text('<msg><refermsg></refermsg></msg>'), '')
 
+    def test_quoted_emoji_xml_becomes_placeholder_without_leaking_xml(self):
+        emoji = ('<msg><emoji fromusername="reader-demo" md5="0123456789abcdef" /></msg>:0')
+        content = ('<msg><appmsg><type>57</type><title>这个表情什么意思</title>'
+                   '<refermsg><type>1</type><displayname>阿明</displayname>'
+                   '<content>%s</content></refermsg></appmsg></msg>' % html.escape(emoji))
+        self.assertEqual(self.parse(content), ('阿明', '（一个表情）', '这个表情什么意思', None))
+        self.assertEqual(self.text(content), '（引用阿明「（一个表情）」）这个表情什么意思')
+
+    def test_quoted_emoji_variants_keep_quoter_and_outer_reply(self):
+        variants = (
+            '<msg><emoji md5="0123456789abcdef"></emoji></msg>:0',
+            '<emoji fromusername="reader-demo" md5="0123456789abcdef" />',
+            '<msg><emoji md5="0123456789abcdef"/></msg>',
+            '<msg><emoji md5="0123456789abcdef"></emoji></msg>',
+        )
+        for emoji in variants:
+            with self.subTest(emoji=emoji):
+                content = ('<msg><appmsg><type>57</type><title>收到</title>'
+                           '<refermsg><displayname>阿明</displayname>'
+                           '<content><![CDATA[%s]]></content></refermsg></appmsg></msg>' % emoji)
+                self.assertEqual(self.text(content), '（引用阿明「（一个表情）」）收到')
+
+    def test_quoted_emoji_inside_nested_quote_is_also_cleaned(self):
+        emoji = '<msg><emoji md5="0123456789abcdef" /></msg>:0'
+        inner = ('<msg><appmsg><type>57</type><title>怎么回</title><refermsg>'
+                 '<displayname>小李</displayname><content>%s</content>'
+                 '</refermsg></appmsg></msg>' % html.escape(emoji))
+        content = ('<msg><appmsg><title>收到</title><refermsg>'
+                   '<displayname>阿明</displayname><content>%s</content>'
+                   '</refermsg></appmsg></msg>' % html.escape(inner))
+        self.assertEqual(self.text(content), '（引用阿明「怎么回」）收到')
+
+    def test_quoted_emoji_in_nested_quote_without_title_is_also_cleaned(self):
+        emoji = '<msg><emoji md5="0123456789abcdef" /></msg>:0'
+        inner = ('<msg><appmsg><type>57</type><refermsg>'
+                 '<displayname>小李</displayname><content>%s</content>'
+                 '</refermsg></appmsg></msg>' % html.escape(emoji))
+        content = ('<msg><appmsg><title>收到</title><refermsg>'
+                   '<displayname>阿明</displayname><content>%s</content>'
+                   '</refermsg></appmsg></msg>' % html.escape(inner))
+        self.assertEqual(self.text(content), '（引用阿明「（一个表情）」）收到')
+
+    def test_quoted_emoji_without_suffix_keeps_quoter_and_outer_reply(self):
+        emoji = '<msg><emoji md5="0123456789abcdef" /></msg>'
+        content = ('<msg><appmsg><type>57</type><title>收到</title>'
+                   '<refermsg><displayname>阿明</displayname>'
+                   '<content><![CDATA[%s]]></content></refermsg></appmsg></msg>' % emoji)
+        self.assertEqual(self.parse(content), ('阿明', '（一个表情）', '收到', None))
+        self.assertEqual(self.text(content), '（引用阿明「（一个表情）」）收到')
+
+    def test_normal_quote_and_xml_looking_text_are_unchanged(self):
+        content = ('<msg><appmsg><type>57</type><title>收到</title><refermsg>'
+                   '<displayname>阿明</displayname><content>记得带伞</content>'
+                   '</refermsg></appmsg></msg>')
+        self.assertEqual(self.text(content), '（引用阿明「记得带伞」）收到')
+        self.assertEqual(self.env['_nested_quote_text']('普通文本 <emoji />'), '普通文本 <emoji />')
+        self.assertEqual(self.env['_nested_quote_text'](
+            '<msg><appmsg><title>外面下雨</title></appmsg></msg>'),
+            '<msg><appmsg><title>外面下雨</title></appmsg></msg>')
+
 
 if __name__ == '__main__':
     unittest.main()

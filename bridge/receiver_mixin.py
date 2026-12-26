@@ -100,6 +100,26 @@ def image_dir_note(db, path):
 def _nested_quote_text(quoted):
     """多层引用取被引用消息自己的回复，缺失时最多向内回退两层。"""
     import xml.etree.ElementTree as _et
+
+    def _is_emoji_xml(candidate):
+        # 引用表情时 refermsg/content 是 <msg><emoji .../></msg>:0，原文没有可读文字；
+        # 原始 XML 不能漏进提示词，只标出类型，不猜画面。
+        for text in (candidate, html.unescape(candidate)):
+            emoji_xml = re.match(r'^\s*(<msg>\s*<emoji\b.*?</msg>|<emoji\b.*?(?:/>|</emoji>))\s*(?::\d+)?\s*$', text, re.S)
+            if not emoji_xml:
+                continue
+            try:
+                root = _et.fromstring(emoji_xml.group(1))
+            except _et.ParseError:
+                break
+            node = root[0] if root.tag == 'msg' and len(root) == 1 else root
+            if node.tag == 'emoji' and len(root) <= 1 and not (root.text or '').strip() and not (node.tail or '').strip():
+                return True
+            break
+        return False
+
+    if _is_emoji_xml(quoted):
+        return '（一个表情）'
     for _ in range(2):
         if not quoted.startswith('<') or '<refermsg' not in quoted:
             break
@@ -119,6 +139,9 @@ def _nested_quote_text(quoted):
         if reply:
             return reply
         quoted = references[0].findtext('content', '').strip()
+        # 内层引用没有 <title> 时会回退到它的 refermsg/content，可能正是表情 XML。
+        if _is_emoji_xml(quoted):
+            return '（一个表情）'
     return quoted
 
 
