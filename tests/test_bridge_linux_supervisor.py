@@ -66,7 +66,9 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
         spawned = mock.Mock(return_value=FakeProcess(4567))
         runtime.popen = spawned
         stat = '123 (wechat with spaces) S ' + str(os.getpid()) + ' 0 0'
-        with mock.patch('bridge_linux.session.wechat_pids', return_value=[123]), \
+        # 仅在显式允许内存读取时验证托管桥接继承只读句柄；默认路径严禁打开 /proc/<pid>/mem
+        with mock.patch.dict(os.environ, {'WHALE_ALLOW_WECHAT_MEMORY_READ': '1'}), \
+             mock.patch('bridge_linux.session.wechat_pids', return_value=[123]), \
              mock.patch.object(module.Path, 'read_text', return_value=stat), \
              mock.patch.object(module.os, 'open', return_value=42) as opened, \
              mock.patch.object(module.os, 'close') as closed:
@@ -91,6 +93,31 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
         opened.assert_not_called()
         self.assertNotIn('pass_fds', spawned.call_args.kwargs)
         self.assertNotIn('WHALE_WECHAT_MEMORY_FD', spawned.call_args.kwargs['env'])
+
+    def test_invalid_pairing_override_preserves_previous_key_and_file(self):
+        runtime, _, now = self.make_runtime()
+        original = runtime._pairing_create()
+        self.assertEqual(len(original['pairingKey']), 48)
+        self.assertGreater(original['expiresAt'], now[0])
+        saved = runtime._load_pairing()
+        for invalid in ('short', 'x' * 65, 'no+space', 'bad key!', ' validkey', '非英文字符测试用例'):
+            with self.subTest(invalid=invalid):
+                runtime.environ['WHALE_PAIRING_TOKEN'] = invalid
+                with self.assertRaises(SupervisorError) as rejected:
+                    runtime._pairing_create()
+                self.assertEqual(rejected.exception.code, 'pairing_token_invalid')
+                self.assertNotIn(invalid, str(rejected.exception))
+                self.assertEqual(runtime._pairing, saved)
+                self.assertEqual(runtime._load_pairing(), saved)
+
+    def test_console_compatible_pairing_key_boundaries_survive_restart(self):
+        runtime, _, _ = self.make_runtime()
+        for valid in ('aB12_x-Z', 'x' * 64):
+            with self.subTest(length=len(valid)):
+                runtime.environ['WHALE_PAIRING_TOKEN'] = valid
+                result = runtime._pairing_create()
+                self.assertEqual(result['pairingKey'], valid)
+                self.assertEqual(runtime._load_pairing(), {'token': valid, 'expiresAt': 0})
 
     def test_recovery_rejects_control_changes_during_probe(self):
         runtime, _, _ = self.make_runtime()

@@ -5,15 +5,18 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import signal
 import sys
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
-from .atspi import AtspiBridgeError, AtspiWechat, is_filehelper_title
+from .atspi import AtspiBridgeError, AtspiWechat, chat_titles_match, is_filehelper_title
 from .catalog import CatalogError, ChatCatalog, contacts_from_workdir
 from .contracts import control_paths
 from .kernel_ipc import KernelEndpoint
@@ -31,11 +34,13 @@ from .db import (
 from .navigator import AtspiNavigationAdapter, Navigator
 from .messages import friendly_message_text, parse_group_content
 from .mentions import format_group_reply
-from .media import ImageClipboardSender, MediaError
+from . import voice_send
+from .media import ImageClipboardSender, MediaError, VoicePressSender
 from .paths import (
     bridge_outbox_file,
     bridge_ready_file,
     bridge_state_file,
+    data_home,
     kernel_base_url,
     secure_dir,
 )
@@ -46,7 +51,7 @@ from .readback import (
     confirm_send,
 )
 from .runtime_control import ControlLease
-from .settings import inbound_token, load_config, sending_enabled
+from .settings import inbound_token, load_config, process_memory_disabled, sending_enabled
 from .ui_jobs import UiJobError, UiJobStore
 from .version_gate import check_client_version
 
@@ -86,7 +91,7 @@ def _load_json(path: Path, fallback):
 
 
 def _state_default() -> dict:
-    return {"version": STATE_VERSION, "db": {}, "atspi": {}}
+    return {"version": STATE_VERSION, "db": {}, "atspi": {}, "sidebar": {}}
 
 
 def load_state(path: Path | None = None) -> dict:
@@ -95,7 +100,12 @@ def load_state(path: Path | None = None) -> dict:
         return _state_default()
     state.setdefault("db", {})
     state.setdefault("atspi", {})
-    if not isinstance(state["db"], dict) or not isinstance(state["atspi"], dict):
+    state.setdefault("sidebar", {})
+    if (
+        not isinstance(state["db"], dict)
+        or not isinstance(state["atspi"], dict)
+        or not isinstance(state["sidebar"], dict)
+    ):
         return _state_default()
     return state
 
@@ -185,6 +195,12 @@ def outbox_reply(result: dict) -> dict:
         isinstance(sticker.get(field), str) and sticker[field].strip() for field in fields
     ):
         reply["sticker"] = {field: sticker[field] for field in fields}
+    voice = result.get("voice")
+    if isinstance(voice, dict) and voice.get("delivery") in ("voice", "text"):
+        reply["voice"] = {
+            "delivery": voice["delivery"],
+            "instructions": str(voice.get("instructions") or "")[:8000],
+        }
     return reply
 
 
@@ -318,9 +334,8 @@ def _heartbeat(
         "platform": "wechat",
         "uia": atspi_ready,
         "rest": db_ready,
-        # Current accessibility snapshots lack sender/direction metadata and
-        # never reach the inbound webhook; only the database is a listener.
-        "listener": db_ready,
+        # 只有实际运行入站轮询的 AT-SPI 模式才计入监听，诊断快照不计入。
+        "listener": db_ready or (atspi_ready and state_code == "atspi_only_ready"),
         "ffmpeg": False,
         "account": account.account if account else "",
         "account_wxid": account.account.rsplit("_", 1)[0] if account else "",
@@ -430,6 +445,41 @@ def _safe_label(value: str) -> str:
     return hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()[:12]
 
 
+def _bind_atspi_account(state: dict, account: str) -> None:
+    """不同账号不共享待办、回声、游标或回执；无归属的旧状态保留但不回放。"""
+    owner = _safe_label(account)
+    previous = state.get("atspiAccount")
+    if previous == owner:
+        return
+    archive = state.setdefault("atspiAccounts", {})
+    keys = ("atspi", "sidebar", "atspi_reminder_acks")
+    if any(state.get(key) for key in keys):
+        archive[previous or "unbound"] = {key: state.get(key, {}) for key in keys}
+    restored = archive.pop(owner, {})
+    for key in keys:
+        state[key] = restored.get(key, {})
+    state["atspiAccount"] = owner
+
+
+class _AtspiDeliveryControl:
+    """长耗时的 webhook、合成及领取之后，再核对实时开关和启动时的账号配置。"""
+
+    def __init__(self, lease: ControlLease, config: dict):
+        self.lease = lease
+        self.started = config.get("wechat") or {}
+
+    def auto_allowed(self) -> bool:
+        if STOP or not self.lease.auto_allowed():
+            return False
+        try:
+            live = load_config()
+            current = live.get("wechat") or {}
+            return (isinstance(current, dict) and sending_enabled(live) and process_memory_disabled(live)
+                    and all(current.get(key) == self.started.get(key) for key in ("account", "dbDir")))
+        except (OSError, ValueError, TypeError):
+            return False
+
+
 def _accessibility_hashes(messages: tuple[str, ...]) -> list[str]:
     return [
         hashlib.sha256(str(message or "").strip().encode("utf-8")).hexdigest()
@@ -454,10 +504,15 @@ def plan_accessibility_messages(
 
     previous = [str(value) for value in entry.get("tail", []) if value]
     overlap = 0
-    for size in range(min(len(previous), len(hashes)), 0, -1):
-        if previous[-size:] == hashes[:size]:
-            overlap = size
-            break
+    # 可见列表可能比保存的 80 条尾部更长，先定位完整尾部，避免每轮都重建基线。
+    if len(previous) == 80 and len(hashes) > len(previous):
+        overlap = next((end for end in range(len(hashes), len(previous), -1)
+                        if hashes[end - len(previous):end] == previous), 0)
+    if not overlap:
+        for size in range(min(len(previous), len(hashes)), 0, -1):
+            if previous[-size:] == hashes[:size]:
+                overlap = size
+                break
     if previous and hashes and overlap == 0:
         return [], {
             **entry,
@@ -574,24 +629,787 @@ def db_chat_owned_by_atspi(username: str, atspi_owns_filehelper: bool) -> bool:
     return bool(atspi_owns_filehelper and str(username or "") == "filehelper")
 
 
-def _inbound_payload(title: str, text: str, msg_id: str) -> dict:
+def _inbound_payload(title: str, text: str, msg_id: str, *, is_group: bool = False) -> dict:
+    return atspi_inbound_payload(title, text, msg_id, is_group=is_group)
+
+
+# 纯 AT-SPI 无内存模式下的时间分隔线与系统提示过滤规则（避免误回复系统提示或产生回环）
+_ATSPI_TIME_RE = re.compile(
+    r"^(?:"
+    r"\d{1,2}:\d{2}"
+    r"|(?:昨天|前天|星期[一二三四五六日天]|周[一二三四五六日天])\s*\d{1,2}:\d{2}"
+    r"|\d{4}年\d{1,2}月\d{1,2}日(?:\s*\d{1,2}:\d{2})?"
+    r"|\d{1,2}月\d{1,2}日(?:\s*\d{1,2}:\d{2})?"
+    r")$"
+)
+_ATSPI_SYSTEM_RE = re.compile(
+    r"^(?:"
+    r"以上是打招呼的消息"
+    r"|我通过了你的朋友验证请求.*"
+    r"|你已添加了.*"
+    r"|以下为新消息"
+    r"|.*撤回了一条消息"
+    r"|\[?(?:图片|动画表情|表情|语音|视频|文件)\]?"
+    r")$"
+)
+_ATSPI_ECHO_TTL_SECONDS = 600.0
+_ATSPI_VOICE_RE = re.compile(r'^语音\s*\d+(?:\.\d+)?\s*["″”]?\s*秒$')
+_ATSPI_UNREAD_RE = re.compile(r"^\[(\d+)\+?条\]$")
+# 侧边栏系统号/通知类会话不主动切换自动回复
+_ATSPI_IGNORED_SIDEBAR_CHATS = frozenset({
+    "腾讯新闻", "微信团队", "微信支付", "服务通知", "订阅号消息",
+    "公众号", "微信运动", "折叠的群聊", "QQ邮箱提醒", "朋友推荐消息",
+    "WeChat Team", "WeChat Pay", "Service Notifications",
+})
+
+
+def parse_atspi_sidebar_row(raw_name: str) -> dict:
+    """解析 Linux 微信 AT-SPI 左侧会话列表项文本，提取标题、未读数与预览。"""
+    lines = [line.strip() for line in str(raw_name or "").splitlines() if line.strip()]
+    if not lines:
+        return {"title": "", "unread": 0, "preview": "", "time": ""}
+    title = lines[0]
+    unread = 0
+    rest = lines[1:]
+    if rest:
+        m = _ATSPI_UNREAD_RE.match(rest[0])
+        if m:
+            unread = int(m.group(1))
+            rest = rest[1:]
+    ts = ""
+    if rest and _ATSPI_TIME_RE.match(rest[-1]):
+        ts = rest[-1]
+        rest = rest[:-1]
+    preview = " ".join(rest).strip()
+    return {"title": title, "unread": unread, "preview": preview, "time": ts}
+
+
+def plan_atspi_sidebar_switch(
+    state: dict,
+    rows: list[dict],
+    current_chat: str,
+) -> tuple[str | None, str, bool]:
+    """快照只存摘要；激活或首条处理未成功时，清除未读角标也不撤销待办。"""
+    sidebar = state.setdefault("sidebar", {})
+    initialized = bool(sidebar.get("_initialized"))
+    items = sidebar.setdefault("items", {})
+    changed = not initialized
+    candidates = []
+    titles = [str(row.get("title") or "").strip() for row in rows]
+    counts = Counter(title.casefold() for title in titles)
+    ambiguous = sorted({_safe_label(title) for title in titles if counts[title.casefold()] > 1})
+    if sidebar.get("ambiguous", []) != ambiguous:
+        sidebar["ambiguous"] = ambiguous
+        changed = True
+
+    for row, title in zip(rows, titles):
+        key = _safe_label(title)
+        if not title or title in _ATSPI_IGNORED_SIDEBAR_CHATS or key in ambiguous:
+            continue
+        unread = int(row.get("unread") or 0)
+        preview = normalize_atspi_text(row.get("preview") or "")
+        digest = _atspi_text_hash(preview) if preview else ""
+        prev = items.get(key) or {}
+        snapshot = {"unread": unread, "previewHash": digest}
+        previous_digest = prev.get("previewHash")
+        if previous_digest is None and prev.get("preview"):
+            previous_digest = _atspi_text_hash(prev["preview"])
+        active = bool(current_chat and chat_titles_match(current_chat, title))
+        if "pending" in prev:
+            snapshot["pending"] = prev["pending"] or (digest if unread else "")
+        elif (initialized and not active and unread > 0
+              and (unread > int(prev.get("unread") or 0) or (digest and digest != previous_digest))):
+            snapshot["pending"] = digest
+        if "pending" in snapshot:
+            candidates.append((key, title, preview))
+        if snapshot != prev:
+            items[key] = snapshot
+            changed = True
+
+    sidebar["_initialized"] = True
+    if not candidates:
+        return None, "", changed
+    # 失败的首行不能独占所有轮询，其他新增未读也需要尝试。
+    previous = sidebar.get("lastAttempt")
+    start = next((i + 1 for i, row in enumerate(candidates) if row[0] == previous), 0)
+    key, title, preview = candidates[start % len(candidates)]
+    sidebar["lastAttempt"] = key
+    return title, preview, changed or previous != key
+
+
+def normalize_atspi_text(text: str) -> str:
+    """归一化 AT-SPI 文本空白，用于自发消息回声匹配。"""
+    return " ".join(str(text or "").split())
+
+
+def _atspi_text_hash(text: str) -> str:
+    return hashlib.sha256(normalize_atspi_text(text).encode("utf-8")).hexdigest()[:24]
+
+
+def is_ignorable_atspi_message(text: str) -> bool:
+    """判断 AT-SPI 列表项是否为时间线、系统提示或非文本占位，不应触发自动回复。"""
+    cleaned = normalize_atspi_text(text)
+    if not cleaned:
+        return True
+    return bool(
+        _ATSPI_TIME_RE.match(cleaned)
+        or _ATSPI_SYSTEM_RE.match(cleaned)
+        or _ATSPI_VOICE_RE.match(cleaned)
+    )
+
+
+def _prune_atspi_echoes(echoes: list, now: float) -> list[dict]:
+    kept = []
+    for item in echoes:
+        if not isinstance(item, dict):
+            continue
+        digest = str(item.get("hash") or "")
+        at = float(item.get("at") or 0.0)
+        if digest and (now - at) <= _ATSPI_ECHO_TTL_SECONDS:
+            kept.append({"hash": digest, "at": at})
+    return kept[-80:]
+
+
+def record_atspi_echoes(entry: dict | None, texts: list[str] | tuple[str, ...], *, now: float | None = None) -> dict:
+    """在纯 AT-SPI 模式发送消息前预先登记自发回声指纹，防止下一拍轮询自己回复自己。"""
+    ts = time.time() if now is None else float(now)
+    next_entry = dict(entry) if isinstance(entry, dict) else {}
+    echoes = _prune_atspi_echoes(list(next_entry.get("sent_echoes") or []), ts)
+    for raw in texts:
+        normalized = normalize_atspi_text(raw)
+        if normalized:
+            echoes.append({"hash": _atspi_text_hash(normalized), "at": ts})
+    next_entry["sent_echoes"] = echoes[-80:]
+    return next_entry
+
+
+def consume_atspi_echo(entry: dict | None, text: str, *, now: float | None = None) -> bool:
+    """若文本命中此前桥接自发的回声记录，消费该记录并返回 True。"""
+    if not isinstance(entry, dict):
+        return False
+    ts = time.time() if now is None else float(now)
+    echoes = _prune_atspi_echoes(list(entry.get("sent_echoes") or []), ts)
+    normalized = normalize_atspi_text(text)
+    if not normalized:
+        entry["sent_echoes"] = echoes
+        return False
+    # 兼容微信列表项可能带上的「昵称: 正文」或「昵称\n正文」前缀
+    candidates = {_atspi_text_hash(normalized)}
+    for sep in ("\n", ": ", "："):
+        if sep in str(text or ""):
+            tail = normalize_atspi_text(str(text).split(sep, 1)[1])
+            if tail:
+                candidates.add(_atspi_text_hash(tail))
+    for idx, item in enumerate(echoes):
+        if item["hash"] in candidates:
+            del echoes[idx]
+            entry["sent_echoes"] = echoes
+            return True
+    entry["sent_echoes"] = echoes
+    return False
+
+
+def atspi_inbound_payload(title: str, text: str, msg_id: str, *, is_group: bool = False) -> dict:
+    """构造无内存纯 AT-SPI 模式的入站 webhook 负载。"""
+    clean_title = str(title or "").strip() or ATSPI_TEST_CHAT
+    chat_id = _atspi_chat_id(clean_title, is_group)
+    # 纯 AT-SPI 看得到标题，但没有可绑定到个人的身份。群标题也不能当作成员昵称。
+    display_name = "" if is_group else clean_title
     return {
-        "chat_id": "filehelper",
-        "chat_type": "private",
-        "user_id": "filehelper",
-        "senderId": "filehelper",
-        "sender_id": "filehelper",
-        "senderName": title,
-        "nickname": title,
+        "chat_id": chat_id,
+        "chat_type": "group" if is_group else "private",
+        "user_id": "unknown",
+        "senderId": "unknown",
+        "sender_id": "unknown",
+        "senderName": display_name,
+        "nickname": display_name,
         "text": text,
         "msg_id": msg_id,
-        "at_me": True,
-        "chat_title": "",
+        # 群聊点名由内核按正文里的 @人设名/别名判定（at_me 不能一律为真，否则群里
+        # 每一句都会被她当成在跟自己说话）；私聊本来就是对她说的。
+        "at_me": not is_group,
+        "chat_title": clean_title if is_group else "",
         "local": True,
     }
 
 
-def _send_reply(sender: AtspiWechat, title: str, result: dict) -> str:
+def _atspi_switch_to_title(atspi: AtspiWechat, current_chat: str, target_candidates: list[str]) -> str:
+    """尝试在不读进程内存的前提下确认当前会话或通过 AT-SPI 侧边栏切换到目标会话。"""
+    wanted = [str(c or "").strip() for c in target_candidates if str(c or "").strip()]
+    if not wanted:
+        return ""
+    for candidate in wanted:
+        if current_chat and chat_titles_match(current_chat, candidate):
+            return current_chat
+    adapter = AtspiNavigationAdapter(atspi)
+    for candidate in wanted:
+        try:
+            if adapter._activate(candidate):
+                fresh = adapter.current_title()
+                if fresh and chat_titles_match(fresh, candidate):
+                    return fresh
+        except Exception:
+            continue
+    return ""
+
+
+def process_sticker_queue_atspi(
+    *,
+    atspi: AtspiWechat,
+    token: str,
+    control: ControlLease,
+    current_chat: str = "",
+    reservation: dict | None = None,
+    is_group: bool | None = None,
+) -> bool:
+    """返回任务是否已结束处理；未领取且可恢复时必须保留发件箱。"""
+    if STOP or not control.auto_allowed():
+        return False
+
+    def gate_status(item: dict) -> str:
+        try:
+            gate = _get("/api/stickers/gate", token=token)
+        except KernelHttpError as exc:
+            if exc.status == 404:
+                return "cancelled"
+            raise
+        if gate.get("ok") is False or not isinstance(gate.get("jobs"), list):
+            return "unknown"
+        if gate.get("enabled") is False or gate.get("generation", item["generation"]) != item["generation"]:
+            return "cancelled"
+        return next((job.get("status") for job in gate["jobs"] if isinstance(job, dict)
+                     and job.get("id") == item["id"] and job.get("generation") == item["generation"]),
+                    "cancelled")
+
+    if reservation is not None:
+        if (not current_chat or not reservation.get("generation")
+                or reservation.get("chatUsername") != _atspi_chat_id(current_chat, bool(is_group))):
+            return False
+        status = gate_status(reservation)
+        if status != "reserved":
+            # 已领取的任务可能已提交，不能重新领取。内核重启或预留过期也不再发送。
+            return status in {"cancelled", "sending", "confirmed", "unconfirmed", "failed"}
+        items = [reservation]
+    else:
+        try:
+            response = _get("/api/stickers/pending", token=token)
+        except KernelHttpError as exc:
+            if int(exc.status) in {403, 404}:
+                return False
+            raise
+        items = response.get("items")
+        if not isinstance(items, list) or response.get("ok") is False:
+            return False
+
+    def ack(job_id: str, status: str, error: str = "") -> None:
+        try:
+            _post("/api/stickers/ack", {"id": job_id, "status": status, "error": error}, token=token)
+        except Exception as exc:
+            print(f"[bridge] sticker ack failed code={failure_diagnostic(exc)[0]}", flush=True)
+
+    handled = False
+    for item in items:
+        if STOP or not control.auto_allowed():
+            break
+        if not isinstance(item, dict) or not item.get("id") or not item.get("generation"):
+            continue
+        job_id = item["id"]
+        name = current_chat if reservation else str(item.get("chatName") or item.get("chat") or "").strip()
+        target = item.get("chatUsername") or item.get("chat")
+        if target == "filehelper" or (not item.get("chatUsername") and is_filehelper_title(target)):
+            target, name = "filehelper", ATSPI_TEST_CHAT
+        if not name or target != _atspi_chat_id(name, bool(is_group)):
+            continue
+        active_title = _atspi_switch_to_title(atspi, current_chat, [name])
+        if not active_title or _atspi_chat_id(active_title, bool(is_group)) != target or STOP or not control.auto_allowed():
+            continue
+        try:
+            response = _post("/api/stickers/claim", {"id": job_id}, token=token)
+        except Exception:
+            # 领取请求断线时不能伪造失败回执，下次先查 gate 再决定是否仍可领取。
+            continue
+        claimed = response.get("item")
+        if response.get("ok") is False or not isinstance(claimed, dict) or claimed.get("id") != job_id:
+            continue
+        if claimed.get("status") != "sending":
+            handled |= claimed.get("status") in {"confirmed", "unconfirmed", "failed", "cancelled"}
+            continue
+        handled = True
+        if (claimed.get("generation") != item["generation"]
+                or claimed.get("chatUsername") != item.get("chatUsername")
+                or (reservation is None and claimed.get("chat") != item.get("chat"))):
+            ack(job_id, "cancelled", "claim_target_changed")
+            continue
+        try:
+            title, _, group = _atspi_snapshot(atspi)
+            if (not title or _atspi_chat_id(title, group) != target or (is_group is not None and group != is_group)
+                    or gate_status(item) != "sending" or STOP or not control.auto_allowed()):
+                ack(job_id, "cancelled", "delivery_stopped")
+                continue
+            current_chat = title
+        except Exception:
+            ack(job_id, "cancelled", "target_not_verified")
+            continue
+        try:
+            result = ImageClipboardSender(atspi).send(Path(str(claimed.get("path") or "")), title)
+        except MediaError as exc:
+            ack(job_id, "failed", exc.code)
+        except Exception:
+            ack(job_id, "unconfirmed", "media_submit_uncertain")
+        else:
+            # 点击仅表示已提交。纯 AT-SPI 不具备数据库中的本人图片回读证据。
+            if result.get("status") == "not_sent":
+                ack(job_id, "failed", "media_not_submitted")
+            else:
+                ack(job_id, "unconfirmed", "atspi_no_media_readback")
+    return handled
+
+
+def _atspi_chat_id(title: str, is_group: bool = False) -> str:
+    return "filehelper" if not is_group and is_filehelper_title(title) else f"atspi:{_safe_label(title)}"
+
+
+def _atspi_snapshot(atspi: AtspiWechat):
+    reader = getattr(atspi, "read_current_chat", None)
+    if callable(reader):
+        return reader()
+    title, messages = atspi.read_current_messages()
+    return title, messages, False
+
+
+def _reminder_allowed(item: dict, token: str) -> bool:
+    # 与内核的在途授权一致，也覆盖由插件创建、但 kind 仍是普通提醒的任务。
+    if item.get("kind") != "plugin" and not any(item.get(key) for key in (
+        "pluginId", "pluginHash", "pluginEpoch", "pluginAuthRevision", "pluginCall", "pluginCalls",
+    )):
+        return True
+    try:
+        return _post("/api/reminders/permission", {"id": item["id"]}, token=token, timeout=3).get("ok") is True
+    except Exception:
+        return False
+
+
+def process_due_reminders_atspi(
+    *,
+    atspi: AtspiWechat,
+    token: str,
+    control: ControlLease,
+    state: dict,
+    current_chat: str = "",
+    state_path: Path | None = None,
+) -> bool:
+    """提交与回执各自处理，断线后只重试已保存的回执。"""
+    pending = state.setdefault("atspi_reminder_acks", {})
+    seen = set(pending)
+
+    def acknowledge(item_id: str, status: str) -> None:
+        payload = {"id": item_id, "ok": status == "sent", "error": "" if status == "sent" else status}
+        if status == "uncertain":
+            payload.update(uncertain=True, error="atspi_uncertain")
+        try:
+            result = _post("/api/reminders/ack", payload, token=token, timeout=8)
+        except Exception as exc:
+            # 内核对 done/已确认和 unconfirmed/未确认的同值回执幂等。
+            print(f"[bridge] reminder ack failed code={failure_diagnostic(exc)[0]}", flush=True)
+            return
+        if isinstance(result, dict) and result.get("ok") is True:
+            pending.pop(item_id, None)
+
+    for item_id in seen:
+        acknowledge(item_id, pending[item_id])
+    if STOP or not control.auto_allowed():
+        return bool(seen)
+    try:
+        response = _get("/api/reminders/due", token=token)
+    except KernelHttpError as exc:
+        if int(exc.status) in {403, 404}:
+            return bool(seen)
+        raise
+    items = response.get("items")
+    if not isinstance(items, list) or response.get("ok") is False:
+        return bool(seen)
+
+    for item in items:
+        if STOP or not control.auto_allowed():
+            break
+        if not isinstance(item, dict) or item.get("status", "sending") != "sending":
+            continue
+        item_id = str(item.get("id") or "").strip()
+        if not item_id or item_id in seen:
+            continue
+        seen.add(item_id)
+        if str(item.get("delivery") or "text") != "text":
+            acknowledge(item_id, "linux_delivery_requires_native_adapter")
+            continue
+        target_id = str(item.get("wxid") or "").strip()
+        name = str(item.get("name") or "").strip()
+        if target_id == "filehelper":
+            name = ATSPI_TEST_CHAT
+        if not name or target_id != _atspi_chat_id(name, item.get("chatType") == "group"):
+            acknowledge(item_id, "target_not_verified")
+            continue
+        bubbles = _split_text(str(item.get("text") or "").strip())
+        if not bubbles:
+            acknowledge(item_id, "empty_text")
+            continue
+        if not _reminder_allowed(item, token):
+            acknowledge(item_id, "plugin_permission_denied")
+            continue
+        if STOP or not control.auto_allowed():
+            break
+        active_title = _atspi_switch_to_title(atspi, current_chat, [name])
+        if not active_title:
+            acknowledge(item_id, "target_not_verified")
+            continue
+        try:
+            title, messages, is_group = _atspi_snapshot(atspi)
+        except Exception:
+            acknowledge(item_id, "target_unavailable")
+            continue
+        if (not title or _atspi_chat_id(title, is_group) != target_id
+                or is_group != (item.get("chatType") == "group")):
+            acknowledge(item_id, "target_not_verified")
+            continue
+        current_chat = title
+        chat_key = _safe_label(title)
+        if chat_key not in state["atspi"]:
+            _, state["atspi"][chat_key], _ = plan_accessibility_messages(None, title, messages)
+
+        # 点击前持久化不确定状态。即使点击时崩溃、内核超时重领，也不能再次提交。
+        pending[item_id] = "uncertain"
+        if state_path is not None:
+            write_state(state, state_path)
+        try:
+            status = _send_reply(
+                atspi, title, {"bubbles": bubbles}, control=control,
+                permitted=lambda: _reminder_allowed(item, token),
+            )
+        except Exception:
+            status = "uncertain"
+        if status == "not_sent":
+            pending.pop(item_id)
+        else:
+            status = "sent" if status == "sent" else "uncertain"
+            pending[item_id] = status
+            state["atspi"][chat_key] = record_atspi_echoes(state["atspi"][chat_key], bubbles)
+        if state_path is not None:
+            write_state(state, state_path)
+        acknowledge(item_id, status)
+    return bool(seen)
+
+
+def process_atspi_current_chat(
+    *,
+    atspi: AtspiWechat,
+    state: dict,
+    outbox: dict,
+    outbox_path: Path,
+    token: str,
+    sender_enabled: bool,
+    control: ControlLease,
+    outbox_cleanup: list[str] | None = None,
+    bootstrap_unread_preview: str = "",
+    voice_dir: Path | None = None,
+) -> bool:
+    """纯 AT-SPI 无内存模式：读取当前打开会话的新消息、过滤自发回声并自动回复。"""
+    # 群聊识别与消息读取必须来自同一份 AT-SPI 快照；旧版读消息方法不返回群标记时按私聊处理。
+    title, messages, is_group = _atspi_snapshot(atspi)
+    if not str(title or "").strip():
+        return False
+    chat_key = _safe_label(title)
+    sidebar = state.get("sidebar", {})
+    if chat_key in sidebar.get("ambiguous", []):
+        return False
+    row = sidebar.get("items", {}).get(chat_key, {})
+    pending = row.get("pending")
+    if pending is None and bootstrap_unread_preview:
+        pending = _atspi_text_hash(bootstrap_unread_preview)
+    entry = state["atspi"].get(chat_key)
+    planned, next_entry, reset = plan_accessibility_messages(entry, title, messages)
+    if reset:
+        if pending is None:
+            state["atspi"][chat_key] = next_entry
+            return True
+        # 激活后首帧可能仍是旧内容。没有对应证据时绝不把最后一条历史当作新增。
+        target_idx = next((idx for idx in reversed(range(len(messages)))
+                           if _atspi_text_hash(messages[idx]) == pending), None)
+        if target_idx is None:
+            return False
+        next_entry["tail"] = _accessibility_hashes(messages[:target_idx])[-80:]
+        next_entry["next_seq"] = max(1, int(next_entry.get("next_seq") or 1))
+        planned = [{
+            "text": messages[target_idx],
+            "msg_id": f"atspi:{chat_key}:{next_entry['next_seq']}",
+            "index": target_idx,
+        }]
+    if not planned:
+        return False
+
+    changed = False
+    working_entry = dict(next_entry)
+
+    def advance(index: int) -> dict:
+        if not pending or _atspi_text_hash(messages[index]) == pending:
+            row.pop("pending", None)
+        updated = commit_accessibility_message(working_entry, title, messages, index)
+        state["atspi"][chat_key] = updated
+        return updated
+
+    for item in planned:
+        if STOP:
+            break
+        text = str(item.get("text") or "")
+        msg_id = str(item.get("msg_id") or "")
+        idx = int(item.get("index") or 0)
+        owner = state.get("atspiAccount", "")
+        if owner:
+            msg_id = f"{msg_id}:{owner}"
+        key = outbox_key("atspi", msg_id)
+        record = outbox.setdefault("items", {}).get(key)
+        evidence = {"account": owner, "isGroup": is_group, "inputHash": _atspi_text_hash(text)}
+        if record is not None and (
+            not isinstance(record, dict) or record.get("source") != "atspi"
+            or record.get("targetId") != chat_key or record.get("targetTitle") != title
+            or record.get("baseline") != evidence
+        ):
+            # 相同标题和序号可能来自重置后的窗口或另一条入站，不能借用旧回复。
+            break
+        decision = outbox_record_decision(record, sender_enabled)
+        if decision == "new":
+            # 图文回复可能照抄原文。已有发件箱记录的入站不能被自己的回声跳过。
+            if consume_atspi_echo(working_entry, text) or is_ignorable_atspi_message(text):
+                working_entry = advance(idx)
+                changed = True
+                continue
+            response = _post(
+                "/webhook/wechat",
+                atspi_inbound_payload(title, text, msg_id, is_group=is_group),
+                token=token,
+            )
+            if response.get("ok") is not True:
+                break
+            received = outbox_reply(response)
+            if not received.get("bubbles") and not received.get("sticker"):
+                working_entry = advance(idx)
+                changed = True
+                continue
+            key = put_outbox(
+                outbox,
+                source="atspi",
+                msg_id=msg_id,
+                target=title,
+                result=response,
+                status="sticker_pending" if received.get("stickerOnly") else "pending",
+                target_id=chat_key,
+                target_title=title,
+                baseline=evidence,
+            )
+            record = outbox["items"][key]
+            write_outbox(outbox, outbox_path)
+            decision = outbox_record_decision(record, sender_enabled)
+
+        if decision in {"defer", "blocked"}:
+            break
+        if decision == "send":
+            if STOP or not control.auto_allowed():
+                break
+            fresh_title, _, fresh_group = _atspi_snapshot(atspi)
+            if fresh_title != title or fresh_group != is_group:
+                break
+            reply = outbox_reply(record["reply"])
+            set_outbox_status(outbox, key, "sending")
+            write_outbox(outbox, outbox_path)
+            status = _send_voice_reply(
+                atspi=atspi,
+                control=control,
+                title=title,
+                reply=reply,
+                incoming=text,
+                is_group=is_group,
+                data_dir=Path(voice_dir) if voice_dir is not None else data_home(),
+            )
+            if status in {"not_selected", "failed"}:
+                # 只有从未提交的语音才可改发文字，且合成期间可能已被接管。
+                status = _send_reply(atspi, title, reply, control=control)
+                if status in {"sent", "uncertain"}:
+                    working_entry = record_atspi_echoes(working_entry, reply["bubbles"])
+                    state["atspi"][chat_key] = working_entry
+            if status == "sent":
+                has_image = bool(record["reply"].get("sticker"))
+                set_outbox_status(outbox, key, "sticker_pending" if has_image else "confirmed")
+                write_outbox(outbox, outbox_path)
+                decision = outbox_record_decision(record, sender_enabled)
+            elif status == "uncertain":
+                set_outbox_status(outbox, key, "uncertain")
+                write_outbox(outbox, outbox_path)
+                break
+            else:
+                set_outbox_status(outbox, key, "pending")
+                write_outbox(outbox, outbox_path)
+                break
+
+        if decision == "sticker":
+            reservation = record["reply"].get("sticker")
+            if (not reservation or record.get("targetId") != chat_key or record.get("targetTitle") != title
+                    or reservation.get("chatUsername") != _atspi_chat_id(title, is_group)):
+                set_outbox_status(outbox, key, "uncertain")
+                write_outbox(outbox, outbox_path)
+                break
+            if STOP or not control.auto_allowed() or not process_sticker_queue_atspi(
+                atspi=atspi, token=token, control=control, current_chat=title,
+                reservation=reservation, is_group=is_group,
+            ):
+                break
+            set_outbox_status(outbox, key, "sticker_finished")
+            write_outbox(outbox, outbox_path)
+
+        working_entry = advance(idx)
+        if outbox_cleanup is not None:
+            outbox_cleanup.append(key)
+        changed = True
+    return changed
+
+
+_VOICE_HEALTH = {"failures": 0, "cooldown_until": 0.0}
+_VOICE_CONFIRM_TIMEOUT_SECONDS = 5.0
+
+
+def _atspi_voice_bubble_count(atspi: AtspiWechat, title: str) -> int | None:
+    """读取当前会话里可见的语音气泡数量；旧测试替身不支持时返回 None。"""
+    reader = getattr(atspi, "read_current_chat", None)
+    if not callable(reader):
+        return None
+    try:
+        snapshot = reader()
+        if not isinstance(snapshot, (tuple, list)) or len(snapshot) < 2:
+            return None
+        current_title, messages = snapshot[0], snapshot[1]
+        if normalize_atspi_text(str(current_title or "")) != normalize_atspi_text(str(title or "")):
+            return None
+        return sum(
+            1
+            for message in messages
+            if _ATSPI_VOICE_RE.match(normalize_atspi_text(str(message or "")))
+        )
+    except Exception:
+        return None
+
+
+def _wait_atspi_voice_bubble(
+    atspi: AtspiWechat,
+    title: str,
+    before_count: int | None,
+    timeout: float | None = None,
+) -> bool | None:
+    """发送点击后从会话列表确认真的多出一条语音气泡；读不到列表时返回 None。"""
+    if before_count is None:
+        return None
+    if timeout is None:
+        timeout = _VOICE_CONFIRM_TIMEOUT_SECONDS
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        current_count = _atspi_voice_bubble_count(atspi, title)
+        if current_count is None:
+            return None
+        if current_count > before_count:
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def _voice_failed(code: str, *, cooldown: bool = True) -> None:
+    now = time.monotonic()
+    if cooldown:
+        _VOICE_HEALTH["failures"] += 1
+        if _VOICE_HEALTH["failures"] >= 2:
+            _VOICE_HEALTH["cooldown_until"] = now + 300.0
+    print(f"[voice] fallback_to_text code={code}", flush=True)
+
+
+def _send_voice_reply(
+    *,
+    atspi: AtspiWechat,
+    title: str,
+    reply: dict,
+    incoming: str,
+    is_group: bool,
+    data_dir: Path,
+    control: ControlLease,
+) -> str:
+    """明确未提交才回退文字；提交后无法确认时阻止重发。"""
+    if time.monotonic() < _VOICE_HEALTH["cooldown_until"]:
+        return "not_selected"
+    config = voice_send.read_settings(data_dir)
+    turn = reply.get("voice") if isinstance(reply.get("voice"), dict) else None
+    try:
+        selected, reason = voice_send.choose(config, incoming, is_group, turn=turn)
+    except Exception as exc:
+        _voice_failed(type(exc).__name__)
+        return "failed"
+    if not selected:
+        return "not_selected"
+    print(f"[voice] selected reason={reason} group={bool(is_group)}", flush=True)
+    spoken = "\n".join(reply.get("bubbles") or []).strip()
+    if not spoken:
+        _voice_failed("voice_empty_text")
+        return "failed"
+    path: Path | None = None
+    submitting = False
+    try:
+        job_dir = data_dir / "voice-send-jobs"
+        job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path = job_dir / f"linux-{int(time.time() * 1000)}-{secrets.token_hex(4)}.wav"
+        synthesized = voice_send.synthesize(
+            config,
+            voice_send.read_key(data_dir),
+            spoken,
+            path,
+            instructions=str((turn or {}).get("instructions") or config.get("Instructions") or ""),
+        )
+        print(
+            f"[voice] synth ok bytes={synthesized.get('bytes')} "
+            f"seconds={synthesized.get('durationSeconds')} ms={synthesized.get('requestMs')}",
+            flush=True,
+        )
+        voice_bubbles_before = _atspi_voice_bubble_count(atspi, title)
+        if STOP or not control.auto_allowed():
+            return "defer"
+        recorder = VoicePressSender(atspi)
+        submitting = True
+        try:
+            result = recorder.send(path, title)
+        except MediaError as exc:
+            # 录音器的显式拒绝发生在提交之前，其他异常可能来自点击后的清理。
+            _voice_failed(exc.code)
+            return "failed"
+        if isinstance(result, dict) and result.get("status") == "not_sent":
+            _voice_failed("voice_submit_rejected")
+            return "failed"
+        if not isinstance(result, dict) or result.get("status") != "submitted":
+            return "uncertain"
+        if _wait_atspi_voice_bubble(atspi, title, voice_bubbles_before) is not True:
+            print("[voice] submission unconfirmed", flush=True)
+            return "uncertain"
+        _VOICE_HEALTH.update(failures=0, cooldown_until=0.0)
+        return "sent"
+    except Exception as exc:
+        if submitting:
+            print(f"[voice] submission uncertain type={type(exc).__name__}", flush=True)
+            return "uncertain"
+        _voice_failed(str(getattr(exc, "code", "") or type(exc).__name__))
+        return "failed"
+    finally:
+        if path is not None:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
+def _send_reply(
+    sender: AtspiWechat, title: str, result: dict, *,
+    control: ControlLease | None = None, permitted: Callable[[], bool] | None = None,
+) -> str:
     bubbles = result.get("bubbles")
     if not isinstance(bubbles, list):
         bubbles = [result.get("reply")] if result.get("reply") else []
@@ -599,6 +1417,10 @@ def _send_reply(sender: AtspiWechat, title: str, result: dict) -> str:
     for bubble in bubbles:
         if not isinstance(bubble, str) or not bubble.strip():
             continue
+        # 授权请求期间可能发生关停或人工接管，最后一次检查紧挨实际发送。
+        allowed = permitted is None or (not STOP and permitted())
+        if not allowed or STOP or (control is not None and not control.auto_allowed()):
+            return "uncertain" if sent_any else "not_sent"
         outcome = sender.send_text(
             bubble,
             title,
@@ -1249,14 +2071,20 @@ def run() -> int:
     catalog: ChatCatalog | None = None
     navigator: Navigator | None = None
     permission_code = ""
-    try:
-        keys = bridge_snapshot_keys(scan_process_memory(pid, account, marker_only=True))
-        if keys:
-            if 'session/session.db' not in keys or not message_database_paths(keys):
-                raise RuntimeError('database_required_keys_missing')
-            workdir = decrypt_account(account, keys)
-    except RuntimeError as exc:
-        permission_code = "memory_permission_denied" if "Permission" in str(exc) or "权限" in str(exc) else "database_key_unavailable"
+    memory_disabled = process_memory_disabled(config)
+    if memory_disabled:
+        _bind_atspi_account(state, account.account)
+        delivery_control = _AtspiDeliveryControl(control, config)
+        permission_code = "process_memory_disabled"
+    else:
+        try:
+            keys = bridge_snapshot_keys(scan_process_memory(pid, account, marker_only=True))
+            if keys:
+                if 'session/session.db' not in keys or not message_database_paths(keys):
+                    raise RuntimeError('database_required_keys_missing')
+                workdir = decrypt_account(account, keys)
+        except RuntimeError as exc:
+            permission_code = "memory_permission_denied" if "Permission" in str(exc) or "权限" in str(exc) else "database_key_unavailable"
     if workdir is not None:
         try:
             catalog = ChatCatalog.from_workdir(workdir, account=account.account)
@@ -1274,7 +2102,8 @@ def run() -> int:
             )
     print(
         f"[bridge] started pid={pid} account={_safe_label(account.account)} "
-        f"db={'ready' if workdir else permission_code or 'unavailable'} send={'enabled' if sender_enabled else 'disabled'}",
+        f"db={'ready' if workdir else permission_code or 'unavailable'} "
+        f"mode={'atspi_only' if memory_disabled else 'db'} send={'enabled' if sender_enabled else 'disabled'}",
         flush=True,
     )
     outbox_cleanup: list[str] = []
@@ -1294,6 +2123,8 @@ def run() -> int:
         state_code = permission_code or "database_key_unavailable"
         if workdir:
             state_code = "database_ready"
+        elif memory_disabled and atspi_ready:
+            state_code = "atspi_only_ready"
         elif not atspi_ready:
             state_code = str(atspi_state.get("reason") or "atspi_unavailable")
         heartbeat_result = {}
@@ -1346,8 +2177,76 @@ def run() -> int:
                 print(f"[bridge] contacts sync failed code={code}{suffix}", flush=True)
 
         changed = False
+        current_chat = str(atspi_state.get("currentChat") or "").strip()
+        if memory_disabled and workdir is None and atspi_ready:
+            # 先巡检左侧会话列表，若其他非系统会话出现新增未读且允许自动操作，则切过去响应
+            if sender_enabled and delivery_control.auto_allowed():
+                try:
+                    sidebar_adapter = AtspiNavigationAdapter(atspi)
+                    parsed_rows = [parse_atspi_sidebar_row(r.name) for r in sidebar_adapter._rows()]
+                    switch_title, _, sb_changed = plan_atspi_sidebar_switch(
+                        state, parsed_rows, current_chat
+                    )
+                    if sb_changed:
+                        # 激活本身就可能清除角标，先落盘再切换，重启仍能找回同一待办。
+                        write_state(state, state_path)
+                    if (switch_title and not chat_titles_match(current_chat, switch_title)
+                            and delivery_control.auto_allowed() and sidebar_adapter._activate(switch_title)):
+                        current_chat = sidebar_adapter.current_title()
+                except Exception as exc:
+                    code, api_path = failure_diagnostic(exc)
+                    suffix = f" path={api_path}" if api_path else ""
+                    print(f"[bridge] atspi sidebar poll failed code={code}{suffix}", flush=True)
+            try:
+                if process_atspi_current_chat(
+                    atspi=atspi,
+                    state=state,
+                    outbox=outbox,
+                    outbox_path=outbox_path,
+                    token=token,
+                    sender_enabled=sender_enabled,
+                    control=delivery_control,
+                    outbox_cleanup=outbox_cleanup,
+                ):
+                    changed = True
+            except Exception as exc:
+                code, api_path = failure_diagnostic(exc)
+                suffix = f" path={api_path}" if api_path else ""
+                print(
+                    f"[bridge] atspi chat loop failed code={code}{suffix}",
+                    flush=True,
+                )
+            if sender_enabled and delivery_control.auto_allowed():
+                try:
+                    if process_due_reminders_atspi(
+                        atspi=atspi,
+                        state_path=state_path,
+                        token=token,
+                        control=delivery_control,
+                        state=state,
+                        current_chat=current_chat,
+                    ):
+                        changed = True
+                except Exception as exc:
+                    code, api_path = failure_diagnostic(exc)
+                    suffix = f" path={api_path}" if api_path else ""
+                    print(f"[bridge] atspi reminder poll failed code={code}{suffix}", flush=True)
+                try:
+                    if process_sticker_queue_atspi(
+                        atspi=atspi,
+                        token=token,
+                        control=delivery_control,
+                        current_chat=current_chat,
+                    ):
+                        changed = True
+                except Exception as exc:
+                    code, api_path = failure_diagnostic(exc)
+                    suffix = f" path={api_path}" if api_path else ""
+                    print(f"[bridge] atspi sticker poll failed code={code}{suffix}", flush=True)
+
         atspi_owns_filehelper = (
-            workdir is None
+            not memory_disabled
+            and workdir is None
             and atspi_ready
             and is_filehelper_title(atspi_state.get("currentChat", ""))
         )
@@ -1418,6 +2317,64 @@ def run() -> int:
                         key = outbox_key("db", msg_id)
                         record = outbox.setdefault("items", {}).get(key)
                         record_decision = outbox_record_decision(record, sender_enabled)
+                        # 发送后 6 秒内微信可能还没把已发消息落进可读的数据库快照，
+                        # 之前会把这种记录标成 uncertain 并永远卡住游标：后面的新消息
+                        # 全部不再处理。这里只做只读的迟到确认，不重发任何 UI 操作。
+                        if (
+                            record_decision == "blocked"
+                            and isinstance(record, dict)
+                            and str(record.get("status") or "") == "uncertain"
+                        ):
+                            late_job = None
+                            try:
+                                late_job = jobs.create(
+                                    target_id=str(record.get("targetId") or target.stable_id),
+                                    target_title=str(record.get("targetTitle") or target.title),
+                                    bubbles=outbox_reply(record["reply"])["bubbles"],
+                                    baseline=record.get("baseline") or {},
+                                    idempotency_key=msg_id,
+                                )
+                                late_status = str(late_job.get("status") or "")
+                                if late_status == "uncertain":
+                                    late_job = jobs.reconcile_send(
+                                        str(late_job["id"]),
+                                        target_id=str(record.get("targetId") or target.stable_id),
+                                        target_username=username,
+                                        own_username=account.account.rsplit("_", 1)[0],
+                                        messages=messages,
+                                    )
+                                    late_status = str(late_job.get("status") or "")
+                                if late_status == "confirmed":
+                                    has_image = bool(record["reply"].get("sticker"))
+                                    set_outbox_status(
+                                        outbox, key, "sticker_pending" if has_image else "confirmed"
+                                    )
+                                    write_outbox(outbox, outbox_path)
+                                    record_decision = "sticker" if has_image else "confirmed"
+                                    print(
+                                        f"[bridge] send late-confirmed msg_id={msg_id}",
+                                        flush=True,
+                                    )
+                                elif (
+                                    late_status == "uncertain"
+                                    and time.time() - float(late_job.get("updatedAt") or 0) >= 20.0
+                                ):
+                                    # 一直无法确认的记录不重发；放行后面的新消息，避免一个
+                                    # 不确定样本把整个账号的私聊轮询永久卡死。
+                                    _commit_db_entry(state, username, message)
+                                    entry = _db_entry(state, username)
+                                    changed = True
+                                    print(
+                                        f"[bridge] send uncertain-skipped msg_id={msg_id}",
+                                        flush=True,
+                                    )
+                                    continue
+                            except Exception as exc:
+                                print(
+                                    "[bridge] uncertain reconcile failed "
+                                    f"code={getattr(exc, 'code', type(exc).__name__)}",
+                                    flush=True,
+                                )
                         if record_decision == "blocked":
                             break
                         if record_decision == "confirmed":

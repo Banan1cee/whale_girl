@@ -30,6 +30,13 @@ def sending_enabled(config: dict) -> bool:
     return _section(config, 'wechat').get('linuxSendEnabled') is True
 
 
+def process_memory_disabled(config: dict | None = None) -> bool:
+    """父子进程只认相同的进程级开关，磁盘配置不能单独让桥接离开 AT-SPI。"""
+    if os.environ.get('WHALE_NO_PROCESS_MEMORY') == '1':
+        return True
+    return os.environ.get('WHALE_ALLOW_WECHAT_MEMORY_READ') != '1'
+
+
 def _section(config: dict, name: str) -> dict:
     value = config.get(name)
     if value is None:
