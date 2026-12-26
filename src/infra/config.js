@@ -464,7 +464,7 @@ function migrateSampling(cfg, log) {
   return true;
 }
 
-function loadConfig({ root = projectRoot(), env = process.env, readOnly = false } = {}) {
+function loadConfig({ root = projectRoot(), env = process.env, readOnly = false, fileSnapshot } = {}) {
   const { registerSecrets } = require('./redact');
   registerSecrets(env);
   const runtimePaths = resolveRuntimePaths(root, env);
@@ -476,9 +476,10 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false 
   // 「配置全没了」，日志里却一个字都没有（真实事故：手填路径写了单反斜杠，
   // config.json 被判非法后一路静默走默认值）。这里退回默认值继续跑 —— 服务
   // 还得起来 —— 但把错误带出去，交给启动日志和自检大声报出来。
-  let fromFile = {};
+  // 热重载用本次已校验的配置，避免再次读盘时碰到另一轮编辑的半成品。
+  let fromFile = fileSnapshot ?? {};
   let configError = '';
-  if (configExists) {
+  if (fileSnapshot == null && configExists) {
     try {
       // 去 BOM：按码点判断，免得源码里埋一个看不见的 U+FEFF
       const raw = fs.readFileSync(configPath, 'utf8');
@@ -508,9 +509,20 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false 
       cfg.sticker[key] = parseBoolean(cfg.sticker[key]) ?? cfg.sticker[key];
     }
   }
+  // 缺省沿用原默认值。显式填错的隐私开关不能被 deepMerge 当成缺省而开启。
+  for (const [section, keys] of [['log', ['trace', 'traceRaw']], ['env', ['autoDetect']]]) {
+    if (!Object.hasOwn(fromFile, section)) continue;
+    const values = fromFile[section];
+    const validSection = isPlainObject(values);
+    if (!validSection) cfg[section] = { ...DEFAULT_CONFIG[section] };
+    for (const key of keys) {
+      if (!validSection) cfg[section][key] = false;
+      else if (Object.hasOwn(values, key)) cfg[section][key] = parseBoolean(values[key]) ?? false;
+    }
+  }
   // 老配置迁移（在 env 覆盖之前做，避免把用户的 env 设置改掉）
   const migrated = migrateSampling(cfg);
-  if (migrated && configExists && !readOnly) {
+  if (migrated && configExists && !readOnly && fileSnapshot == null) {
     // 顺手写回文件，免得用户打开 config.json 看到的还是旧参数
     try {
       const raw = readJson(configPath, null);

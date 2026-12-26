@@ -256,7 +256,9 @@ const fingerprint = raw => createHash('sha256').update(JSON.stringify(raw)).dige
 function reloadRuntimeConfig(runtime, raw) {
   // loadConfig 把进程环境放在原型上。旧文件的自有键不能参与下一次选目录、端口或模型。
   const env = runtime.config.env ? Object.getPrototypeOf(runtime.config.env) || {} : undefined;
-  const next = loadConfig({ root: runtime.config.root, env, readOnly: runtime.offlineConfiguration === true });
+  const next = loadConfig({
+    root: runtime.config.root, env, readOnly: runtime.offlineConfiguration === true, fileSnapshot: raw,
+  });
   // 人设另存在 persona.json；重载时必须与启动时一样合并，否则改称呼会把名字盖回默认。
   const personaStore = require('../persona/store');
   personaStore.apply(next, personaStore.load(next));
@@ -296,8 +298,12 @@ function flattenPatch(patch, prefix = '', out = {}) {
   for (const [key, value] of Object.entries(patch)) {
     const dotted = prefix ? `${prefix}.${key}` : key;
     if (!dotted.trim()) continue;
-    pathParts(dotted);
+    const parts = pathParts(dotted.trim());
     const expandable = !specOf(dotted) && fields.some(field => field.startsWith(dotted + '.'));
+    // 这两组只能逐字段提交，避免整段字符串或 null 绕过隐私开关的校验。
+    if (parts.length === 1 && ['env', 'log'].includes(parts[0]) && !(expandable && isPlainObject(value))) {
+      throw new Error(parts[0] + '：请按字段提交设置');
+    }
     if (isPlainObject(value) && expandable) flattenPatch(value, dotted, out);
     else out[dotted] = value;
   }
@@ -496,7 +502,7 @@ function watchConfigFile(runtime) {
           const raw = readRawConfig(file, false);
           if (fingerprint(raw) === appliedConfigs.get(runtime)) return;
           reloadRuntimeConfig(runtime, raw);
-          runtime.logger.info('config.json 已重新加载（改动已生效，不用重启）');
+          runtime.logger.info('config.json 已重新加载');
         } catch (err) {
           runtime.logger.warn('config.json 改了但没读成功，先按老配置跑：' + describeError(err));
         }

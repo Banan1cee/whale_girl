@@ -167,6 +167,7 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
     // listen 失败时服务从未对外可用；先关掉 runtime/store，再释放所有权。
     try { await runtime.plugins.stop(); } catch { /* 失败也要继续清理 */ }
     try { runtime.stopConfigWatch?.(); } catch { /* 失败也要继续清理 */ }
+    try { runtime.stopLocationProbe?.(); } catch { /* 失败也要继续清理 */ }
     try { runtime.loopProbe?.stop(); } catch { /* 失败也要继续清理 */ }
     try { runtime.store.close(); } catch { /* 失败也要继续清理 */ }
     try { logger.close(); } catch { /* 失败也要继续清理 */ }
@@ -253,6 +254,7 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
     runtime.stickerService?.stop();
     runtime.diary?.stop();
     runtime.stopConfigWatch?.();
+    runtime.stopLocationProbe?.();
     runtime.store.close();
     // 所有权不在 'close' 事件里释放：事件回调里的 plugins.stop() 还是异步的，
     // 真正的 close() 在 await 完 plugins/store/HTTP teardown 后才释放。

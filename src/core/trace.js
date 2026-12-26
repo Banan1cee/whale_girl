@@ -87,6 +87,7 @@ function createTrace({ dataDir, enabled = true, raw = false, now = () => Date.no
       };
       let kept = [];
       for (const name of raws) {
+        if (!/^[a-f0-9]{8}\.json$/.test(name)) continue;
         const st = stat(name);
         if (!st) continue;
         if (st.mtime < cutoff) { try { fs.unlinkSync(path.join(rawDir, name)); } catch { /* 删不掉下次再来 */ } continue; }
@@ -115,8 +116,13 @@ function createTrace({ dataDir, enabled = true, raw = false, now = () => Date.no
    * @returns {{fp:string, chat:string}|null}
    */
   function record({ msg, decision, state } = {}) {
-    if (!isEnabled() || !msg || !decision) return null;
+    if (!msg || !decision) return null;
     const nowMs = now();
+    if (!isEnabled()) {
+      // 停止新写入后，在后续消息到达时仍按原有保留期清理过期副本。
+      prune(nowMs);
+      return null;
+    }
     const text = String(msg.text || '');
     const fp = hash8(msg.platform, msg.chatId, msg.msgId || '', text.slice(0, 200));
     const chat = chatTag(msg);
