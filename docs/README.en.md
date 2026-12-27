@@ -1,16 +1,23 @@
-# Whale Girl
+<p align="center"><a href="../README.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <strong>English</strong> · <a href="README.ko.md">한국어</a></p>
 
-[![GitHub release](https://img.shields.io/github/v/release/Banan1cee/whale_girl)](https://github.com/Banan1cee/whale_girl/releases/latest)
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](../LICENSE)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D22-339933)](https://nodejs.org/)
-[![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
-[![Wechatauto](https://img.shields.io/badge/wechatauto-1.3.0.13-4B8BBE)](https://pypi.org/project/wechatauto-replica/)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
+<p align="center">
+  <img src="images/readme/welcome-en.webp" alt="Welcome to our README!" width="430">
+</p>
 
-![GitHub Stars](https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&label=Stars)<br>
-![GitHub Commits](https://img.shields.io/github/commit-activity/total/Banan1cee/whale_girl?style=flat-square&label=Commits)
+<h1 align="center">Whale Girl · 鲸鲸</h1>
 
-[中文主文档](../README.md)
+<p align="center">An AI companion for WeChat that runs on your computer, remembers your stories and replies with stickers.</p>
+
+<p align="center">
+  <a href="https://github.com/Banan1cee/whale_girl/releases/latest"><img src="https://img.shields.io/github/v/release/Banan1cee/whale_girl" alt="GitHub Release"></a>
+  <a href="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/Banan1cee/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-blue.svg" alt="AGPL-3.0-only"></a>
+</p>
+
+<p align="center"><a href="https://github.com/Banan1cee/whale_girl/releases/latest"><strong>Download for Windows</strong></a> · <a href="https://wgirl.zyyc.cc/">Website</a> · <a href="接入微信.md">Setup guide</a> · <a href="https://github.com/Banan1cee/whale_girl/issues">Report an issue</a></p>
+
+> **Version note:** This document also covers development features on the main branch (such as the built-in knowledge base and Linux / Docker). The current official installer is still 4.6.4; see [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) for the features available in a published version.
 
 A local-first AI companion for WeChat. She replies in group chats, remembers what people tell her, sends stickers, voice messages and daily diary entries, learns facts you teach her, and can wear a theme you like. Launching, settings, personas, the knowledge base, plugins and diagnostics all live in one Flutter launcher.
 
@@ -18,7 +25,6 @@ Linux ships a code baseline with a unified Runtime Supervisor, the `whale-linux`
 
 > **Just want to run it?** Download `whale-girl-<version>-setup.exe` from [Releases](https://github.com/Banan1cee/whale_girl/releases/latest).
 > The installer includes Node.js, Python 3.12 and the Flutter runtime, so no extra downloads are needed.
-
 
 ## Whale Girl is home
 
@@ -35,27 +41,6 @@ It feels good to bring Whale Girl home. It feels even better to see you here.
 — Banan1cee
 
 > **Our main repository is back.** [4.6.3.1](https://github.com/whalegirl12/whale_girl/releases/tag/windows-v4.6.3.1) was the last release in the temporary repository. Visit [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) for updates, bug reports and pull requests.
-
-## Docker quick start (trial)
-
-Prepare Docker with Linux containers and the Compose plugin, then download and unpack the source that contains `compose.yaml`. **The visual edition is recommended for the first run**: scan the QR code, manage and operate WeChat from one web page. Users upgrading from an older Compose setup should read [keeping your data](./linux-deployment.md#docker-upgrade) first.
-
-- On Windows start Docker Desktop and double-click `docker-start.cmd` in the repository root.
-- On Linux run `sh docker-start.sh` in the repository root.
-
-When the console is ready, press `Y` to generate a pairing key, open the address shown in the terminal (default `http://127.0.0.1:8788/`) and paste the `pairingKey` value. The first build downloads dependencies and WeChat online; no installer URL or checksum has to be entered. Only `linux/amd64` is supported. See [Docker installation](./linux-deployment.md#5-docker) for remote connection, the lightweight edition and common errors.
-
-## What it does
-
-- **Group chats and proactive messages** — answers @-mentions and her name, keeps a conversation going while it is alive, may join in occasionally by probability, and can start a new topic after the group goes quiet with configured time windows, silence periods and daily limits. Proactive private-chat care, quiet-group topic starters and reminders are configured on the **Proactive & reminders** page.
-- **Three-layer memory** — short-term raw messages, mid-term summaries and events, and long-term facts. Memory is isolated per chat: every turn reads only the current chat and the current speaker, with no automatic cross-chat sharing; she stays quiet when an image or sticker can't be read. The UI only shows counts, never memory text. Set the private / group history limits or clear one conversation's memory under **Persona → Context & memory** (WeChat history, the persona and other chats are untouched).
-- **Knowledge base** — a user database separate from automatic memory. Manage entries under **Persona → Context & memory → Knowledge**: add, edit, delete, or import UTF-8 TXT / Markdown documents. You can also teach her in chat with `记住：`, `全局记住：` or `本群记住：`. It supports global, personal and group scopes, and the management API is local-only.
-- **Natural delivery** — splits a reply into short bubbles and reduces repetition and templated phrasing.
-- **Rich media** — stickers, Moments reading and manual interaction, Markdown diary, voice recognition and voice replies. Stickers use **Smart pick** by default, choosing images by meaning from the built-in library, your own images and enabled sticker packs (ZIP or Marketplace).
-- **Web search** — model-native search, DeepSeek / Zhihu search APIs, local Bing / 360 fallback, hot lists and link content extraction.
-- **Appearance and themes** — under **Appearance & themes** you pick either the built-in Whale Girl appearance (custom background, colours, blur, opacity and more) or one standalone theme package. Theme packages use Schema 1 and can be colour-only, partial HTML pages or a full HTML interface, with a theme SDK and the npm-free `scripts/theme-dev.js` tool for creating, previewing, validating and packing. A failed theme falls back to native pages, and after updating the same theme ID you can restore the previous version from the installed details.
-- **Plugins and extensions** — install feature plugins, persona packs, sticker packs and launcher themes from the Marketplace or a local ZIP. Feature plugins use levels 1–4: for levels 1–3 the capabilities declared in the manifest are confirmed when enabled; level 4 runs with the current Windows user's permissions and is not a sandbox. Manifests declare a minimum client with `minAppVersion` (omitting `maxAppVersion` means "follow the latest version") and can narrow compatibility with `maxAppVersion` or `appCompatibility`; plugins outside the supported range are not loaded or run. Some sensitive capabilities are scoped to the plugin's own tasks within the current grant generation.
-- **One control panel and remote control** — Status, Persona, Stickers, Voice, Moments, Proactive & reminders, WeChat bridge, Diagnostics, Plugin Marketplace, Appearance & themes and Settings all live in the launcher. Account cards on **WeChat bridge** switch between multiple logged-in WeChat accounts. The optional phone console, on the same Tailscale network, can start or stop the kernel, restart the bridge and WeChat, view diagnostics and change common settings from a phone browser.
 
 ## Requirements
 
@@ -80,6 +65,20 @@ The installer bundles the Node.js runtime, Python 3.12, `wechatauto`, and the Fl
 For an upgrade, run the installer again. It offers the previous installation directory and lets you choose another location. Back up `data/` and `config.json` first; if you change directories, move your configuration and data yourself. Keep the launcher EXE, its DLLs, and `launcher_runtime/` together.
 
 The phone remote console is an optional install component; keep **Install phone remote control** selected in the installer. In the launcher, tick **Allow phone to start the kernel** on the **Host & remote control** card of the Status page, then pair it following the [phone console guide](../tools/remote-console/README.md). The phone and PC must join the same Tailscale network; when controlling from a phone, run WeChat and Whale Girl with ordinary Windows permissions. The Windows desktop launcher talks to its own kernel over a local named pipe by default ([architecture overview](./架构总览.md)); the phone console also only proxies the kernel on the same computer.
+
+## What can Whale Girl do?
+
+<img align="right" src="images/readme/cheer.webp" width="136" alt="Whale Girl cheering you on">
+
+- **Group chats and proactive messages** — answers @-mentions and her name, keeps a conversation going while it is alive, may join in occasionally by probability, and can start a new topic after the group goes quiet with configured time windows, silence periods and daily limits. Proactive private-chat care, quiet-group topic starters and reminders are configured on the **Proactive & reminders** page.
+- **Three-layer memory** — short-term raw messages, mid-term summaries and events, and long-term facts. Memory is isolated per chat: every turn reads only the current chat and the current speaker, with no automatic cross-chat sharing; she stays quiet when an image or sticker can't be read. The UI only shows counts, never memory text. Set the private / group history limits or clear one conversation's memory under **Persona → Context & memory** (WeChat history, the persona and other chats are untouched).
+- **Knowledge base** — a user database separate from automatic memory. Manage entries under **Persona → Context & memory → Knowledge**: add, edit, delete, or import UTF-8 TXT / Markdown documents. You can also teach her in chat with `记住：`, `全局记住：` or `本群记住：`. It supports global, personal and group scopes, and the management API is local-only.
+- **Natural delivery** — splits a reply into short bubbles and reduces repetition and templated phrasing.
+- **Rich media** — stickers, Moments reading and manual interaction, Markdown diary, voice recognition and voice replies. Stickers use **Smart pick** by default, choosing images by meaning from the built-in library, your own images and enabled sticker packs (ZIP or Marketplace).
+- **Web search** — model-native search, DeepSeek / Zhihu search APIs, local Bing / 360 fallback, hot lists and link content extraction.
+- **Appearance and themes** — under **Appearance & themes** you pick either the built-in Whale Girl appearance (custom background, colours, blur, opacity and more) or one standalone theme package. Theme packages use Schema 1 and can be colour-only, partial HTML pages or a full HTML interface, with a theme SDK and the npm-free `scripts/theme-dev.js` tool for creating, previewing, validating and packing. A failed theme falls back to native pages, and after updating the same theme ID you can restore the previous version from the installed details.
+- **Plugins and extensions** — install feature plugins, persona packs, sticker packs and launcher themes from the Marketplace or a local ZIP. Feature plugins use levels 1–4: for levels 1–3 the capabilities declared in the manifest are confirmed when enabled; level 4 runs with the current Windows user's permissions and is not a sandbox. Manifests declare a minimum client with `minAppVersion` (omitting `maxAppVersion` means "follow the latest version") and can narrow compatibility with `maxAppVersion` or `appCompatibility`; plugins outside the supported range are not loaded or run. Some sensitive capabilities are scoped to the plugin's own tasks within the current grant generation.
+- **One control panel and remote control** — Status, Persona, Stickers, Voice, Moments, Proactive & reminders, WeChat bridge, Diagnostics, Plugin Marketplace, Appearance & themes and Settings all live in the launcher. Account cards on **WeChat bridge** switch between multiple logged-in WeChat accounts. The optional phone console, on the same Tailscale network, can start or stop the kernel, restart the bridge and WeChat, view diagnostics and change common settings from a phone browser.
 
 ## Main features
 
@@ -119,6 +118,8 @@ See [Sticker making and sharing](./表情包制作与分享.md) (Chinese) for an
 
 ## Configuration
 
+<img align="right" src="images/readme/settings.webp" width="120" alt="Whale Girl winks as she adjusts a slider">
+
 Launcher settings in `data/settings.json` take precedence over `config.json`. Save the admin spell under **Settings → Admin spell**; the owner bound to a WeChat ID must then verify it in a private chat. It does not require Windows administrator privileges.
 
 Most settings live in the launcher's **Settings** page. Advanced users can edit `config.json` directly. The template is [`config/config.example.json`](../config/config.example.json); `config.json` is git-ignored.
@@ -145,6 +146,15 @@ Themes do not use the feature-plugin levels 1–4. Install them from **Plugin Ma
 Check the source, permissions and plugin description before installing or enabling anything; see the [plugin disclaimer](./插件免责声明.md) for third-party risk and liability boundaries.
 
 Use the official [whale-plugin-author skill](https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author) with a coding AI to make plugins, themes or sticker packs. The [plugin author guide](./插件作者入门.md) contains a copyable prompt.
+
+## Docker quick start (trial)
+
+Prepare Docker with Linux containers and the Compose plugin, then download and unpack the source that contains `compose.yaml`. **The visual edition is recommended for the first run**: scan the QR code, manage and operate WeChat from one web page. Users upgrading from an older Compose setup should read [keeping your data](./linux-deployment.md#docker-upgrade) first.
+
+- On Windows start Docker Desktop and double-click `docker-start.cmd` in the repository root.
+- On Linux run `sh docker-start.sh` in the repository root.
+
+When the console is ready, press `Y` to generate a pairing key, open the address shown in the terminal (default `http://127.0.0.1:8788/`) and paste the `pairingKey` value. The first build downloads dependencies and WeChat online; no installer URL or checksum has to be entered. Only `linux/amd64` is supported. See [Docker installation](./linux-deployment.md#5-docker) for remote connection, the lightweight edition and common errors.
 
 ## Documentation
 
@@ -247,6 +257,8 @@ Not committed; generated at runtime: `data/` (keys, memory and logs), `runtime/`
 
 ## Development
 
+<img align="right" src="images/readme/coding.webp" width="118" alt="Whale Girl in round glasses, typing away">
+
 Development, tests, packaging and release steps are in [CONTRIBUTING.md](../CONTRIBUTING.md). The kernel uses CommonJS with zero npm runtime dependencies; Node.js 22 or newer is required (releases use 24.24.0), the WeChat bridge also needs Python 3.12, and the Flutter launcher needs the Flutter SDK.
 
 ```powershell
@@ -271,6 +283,8 @@ node scripts/theme-dev.js serve ../my-theme 4173 # local preview
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the commit message format and release flow, and [BUGS](./BUGS.md) for historical issues and regressions.
 
 ## Security and privacy
+
+<img align="right" src="images/readme/privacy.webp" width="132" alt="Whale Girl holds a padlock and gestures for quiet">
 
 When you use a cloud model, the conversation context needed for replies is sent to the provider you configure.
 
@@ -307,3 +321,10 @@ Current release builds are **not signed yet**, so Windows may show "Unknown publ
 ## License
 
 **AGPL-3.0-only** — see [LICENSE](../LICENSE). Commercial use is allowed, but modified versions distributed or offered over a network must provide the complete corresponding source code and keep the attribution in [`docs/NOTICE.md`](./NOTICE.md).
+
+---
+
+<p align="center">
+  <img src="images/readme/farewell.webp" width="150" alt="Whale Girl waves goodbye with a little whale in the surf"><br>
+  Thanks for reading. See you in the group chat!
+</p>
