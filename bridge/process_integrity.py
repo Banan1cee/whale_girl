@@ -1,4 +1,4 @@
-"""只读启动器及其自管内核的 Windows 令牌完整性等级，输出不含账户或路径。"""
+"""只读 Windows 进程令牌完整性等级，输出不含账户或路径。"""
 import json
 import os
 import sys
@@ -54,6 +54,28 @@ def integrity(pid):
         if token.value:
             kernel.CloseHandle(token)
         kernel.CloseHandle(process)
+
+
+def bridge_integrity(wechat_pid=0):
+    """只比较当前 Python 与已核验的微信进程，不能用启动器权限推断桥接权限。"""
+    levels = ('low', 'medium', 'high', 'system')
+
+    def read(pid):
+        if type(pid) is not int or not 0 < pid < 2**32:
+            return 'unknown'
+        try:
+            return integrity(pid)
+        except (OSError, ValueError, AttributeError):
+            return 'unknown'
+
+    bridge = read(os.getpid())
+    wechat = read(wechat_pid)
+    return {
+        'bridge_integrity': bridge,
+        'wechat_integrity': wechat,
+        'permission_mismatch': (bridge in levels and wechat in levels
+                                and levels.index(bridge) < levels.index(wechat)),
+    }
 
 
 if __name__ == '__main__':
