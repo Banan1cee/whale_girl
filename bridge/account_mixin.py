@@ -68,7 +68,7 @@ class AccountMixin:
         me = str(getattr(self, 'me', '') or getattr(self, 'self_wxid', '') or '').strip()
         return bool(me) and same_account(username, me)
 
-    def _contact_identity(self, identifier):
+    def _contact_identity(self, identifier, *, verify_titles=False):
         """把昵称 / 自定义微信号（alias）/ wxid 任意一种写法解析成同一个联系人。
 
         返回 {'username','alias','remark','nick'}（字段可能为空串）；读不到，
@@ -102,6 +102,9 @@ class AccountMixin:
                 rows = rows_of(sel + " WHERE username=? LIMIT 1", (ident,))
                 if rows is None:
                     return {}
+            # 微信内部 ID 缺失时不能降级成同名联系人，哪怕备注只命中一人。
+            if not rows and is_raw_chat_id(ident):
+                return {}
             if not rows and full:
                 # 自定义微信号，大小写不敏感。
                 rows = rows_of(sel + " WHERE alias=? COLLATE NOCASE LIMIT 1", (ident,)) or []
@@ -114,7 +117,7 @@ class AccountMixin:
                 return {}
             row = rows[0]
 
-            def value(index, key):
+            def value(index, key, row=row):
                 try:
                     return str(row[index] or '').strip()
                 except Exception:
@@ -123,12 +126,27 @@ class AccountMixin:
                     except Exception:
                         return ''
 
-            return {
+            identity = {
                 'username': value(0, 'username'),
                 'alias': value(1, 'alias') if full else '',
                 'remark': value(2 if full else 1, 'remark'),
                 'nick': value(3 if full else 2, 'nick_name'),
             }
+            if verify_titles:
+                # 新增的昵称、微信号也会用作当前窗口的身份证据。只接受唯一的候选，
+                # 在同一查询连接里复核，不能因为备注唯一就信任同名窗口。
+                unsafe = set()
+                query = sel + " WHERE username=? OR trim(remark)=? OR trim(nick_name)=?"
+                if full:
+                    query += " OR alias=? COLLATE NOCASE"
+                for name in set(identity.values()):
+                    if not name or is_raw_chat_id(name):
+                        continue
+                    hits = rows_of(query + " LIMIT 2", (name,) * (4 if full else 3))
+                    if hits is None or any(value(0, 'username', hit) != identity['username'] for hit in hits):
+                        unsafe.add(name)
+                identity['unsafe'] = unsafe
+            return identity
         finally:
             try:
                 conn.close()
@@ -303,7 +321,7 @@ class AccountMixin:
             # 搜索词优先用自定义微信号（微信搜索最稳），没有再用传入的显示名/库内标题；
             # 核对时接受该联系人的全部已知界面名——窗口标题显示备注或昵称都算对。
             try:
-                identity = self._contact_identity(uname) or {}
+                identity = self._contact_identity(uname, verify_titles=True) or {}
             except Exception:
                 identity = {}
             alias = str(identity.get('alias') or '').strip()
@@ -323,6 +341,8 @@ class AccountMixin:
                     nm = ''
                 if nm and nm not in (uname, str(identity.get('username') or '').strip()) and not is_raw_chat_id(nm):
                     out.append(nm)
+            unsafe = identity.get('unsafe', ())
+            out = [name for name in out if name not in unsafe]
         else:
             if shown and shown != uname and (not shown.endswith('@chatroom')):
                 out.append(shown)

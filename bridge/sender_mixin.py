@@ -57,7 +57,11 @@ class SenderMixin:
         except Exception:
             pass
         if chat_username:
-            keys = self.aliases_for(chat_username, chat_display_name) or [chat_display_name]
+            keys = self.aliases_for(chat_username, chat_display_name)
+            if not keys:
+                # 目标核验已剔除重名标题，不能在后台通道把同一标题加回去。
+                operation.record('identity_mismatch', 'no_authorized_title')
+                return False
         else:
             keys = [chat_display_name]
         t0 = clock()

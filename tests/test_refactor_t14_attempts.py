@@ -90,6 +90,14 @@ class SafeFixture(unittest.TestCase):
 
 
 class AttemptTests(SafeFixture):
+    def test_background_cannot_reinstate_an_ambiguous_title_rejected_by_aliases_for(self):
+        runtime, _, uia, methods = self.runtime(background=True)
+        runtime.aliases_for.return_value = []
+        self.bg.send.return_value = (True, 'sent')
+        self.assertFalse(methods['send_text'](runtime, 'test', 'Peer', 'wxid_peer'))
+        self.bg.send.assert_not_called()
+        uia.send_text.assert_not_called()
+
     def test_search_timeout_does_not_navigate_again_or_recover(self):
         runtime, g, uia, methods = self.runtime()
         uia.current_chat.return_value = 'fixture-other'

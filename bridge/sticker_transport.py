@@ -181,7 +181,7 @@ def _contacts(db, key):
     return [row for row in rows if isinstance(row, dict)]
 
 
-def _lookup_contacts(db, key):
+def _lookup_contacts(db, key, *, check_title=False):
     """按 wxid / 自定义微信号(alias) / 昵称 / 备注查联系人，返回含 alias 的行。
 
     WeChatDB.search_contact 的结果不含 alias，只看它会漏掉自定义微信号这一种写法；
@@ -197,13 +197,20 @@ def _lookup_contacts(db, key):
     if conn is None:
         return _contacts(db, key)
     try:
+        where = "username=:key OR alias=:key COLLATE NOCASE OR nick_name=:key OR remark=:key"
+        if check_title:
+            # UIA 会去掉首尾空格与语音提示。先找可能碰撞的标题，再按同一规则核对；
+            # 普通前缀相同的联系人不能占用 50 条上限。
+            where = ("username=:key OR alias=:key COLLATE NOCASE "
+                     "OR trim(nick_name)=:key OR trim(remark)=:key "
+                     "OR (instr(nick_name, :key) AND instr(nick_name, '语音输入')) "
+                     "OR (instr(remark, :key) AND instr(remark, '语音输入'))")
         rows = conn.execute(
-            "SELECT username, alias, nick_name, remark FROM contact "
-            "WHERE username=? OR alias=? COLLATE NOCASE OR nick_name=? OR remark=? LIMIT 50",
-            (key, key, key, key),
+            "SELECT username, alias, nick_name, remark FROM contact WHERE " + where + " LIMIT 50",
+            {'key': key},
         ).fetchall()
-    except Exception:
-        rows = []
+    except Exception as exc:
+        raise ValueError('contact search is unavailable') from exc
     finally:
         try:
             conn.close()
@@ -266,6 +273,8 @@ def resolve_target(db, shown, username=''):
         if len(ids) != 1:
             raise ValueError('target cannot be resolved uniquely')
         canonical = next(iter(ids))
+        if canonical != key and (folded.startswith('wxid_') or folded.endswith('@chatroom')):
+            raise ValueError('internal target id does not match')
         row = next(row for row in exact if row.get('username') == canonical)
         forms = {canonical, str(row.get('alias') or '').strip(), str(row.get('nick_name') or '').strip(),
                  str(row.get('remark') or '').strip()}
@@ -278,7 +287,7 @@ def resolve_target(db, shown, username=''):
         aliases.discard('')
     safe = set()
     for alias in aliases:
-        others = _lookup_contacts(db, alias)
+        others = _lookup_contacts(db, alias, check_title=True)
         folded_alias = alias.lower()
         matched = set()
         for row in others:
