@@ -153,8 +153,9 @@ class SenderMixin:
             return False
         # 窗口可能已经重建。驱动判定不可用时，不能拿上一轮的缓存绕过这个结果。
         with self.gui_lock:
+            owner = self.gui
             try:
-                u = self.gui._get_uia() if self.gui is not None else None
+                u = owner._get_uia() if owner is not None else None
             except Exception:
                 u = None
             self.UIA_CACHE['u'] = u
@@ -163,29 +164,40 @@ class SenderMixin:
             return False
 
         def window_binding():
-            account = self.ACCOUNT
-            if account.get('verified'):
-                return (account.get('hwnd'), account.get('pid'))
-            return None
+            account = self.ACCOUNT.copy()
+            db = getattr(self, 'db', None)
+            return (account.get('hwnd'), account.get('pid'), account.get('verified'),
+                    getattr(db, 'account', ''), getattr(db, 'wxid', ''))
 
         binding = window_binding()
 
         def same_window():
-            if binding != window_binding():
+            if self.gui is not owner or binding != window_binding():
                 return False
-            if binding is None:
+            hwnd, pid, verified = binding[:3]
+            if not verified:
                 return True
             try:
-                hwnd = binding[0]
+                # 微信重开后可能复用原句柄。不能拿缓存中的同一 HWND 当作同一进程。
+                if not pid or getattr(u, '_bound_pid', pid) != pid or self.verified_wechat_pid() != pid:
+                    return False
                 root = getattr(u, '_win', None)
                 return bool(hwnd and getattr(u, 'hwnd', None) == hwnd
                             and (root is None or root.NativeWindowHandle == hwnd))
             except Exception:
                 return False
 
-        if not same_window():
+        def reject_window():
+            with self.gui_lock:
+                if self.gui is owner and self.UIA_CACHE.get('u') is u:
+                    self.UIA_CACHE['u'] = None
+                    self.gui = None
             operation.record('identity_mismatch', 'uia_window_changed')
+            G.log_warn('UIA 绑定的账号窗口已变化，本条停止，下次重新建立驱动')
             return False
+
+        if not same_window():
+            return reject_window()
         from uia_navigation import busy
         if busy(getattr(u, 'hwnd', 0)):
             operation.record('cancelled', 'uia_search_busy')
@@ -232,9 +244,19 @@ class SenderMixin:
                 if not window['hwnd'] or window['fg'] != window['hwnd']:
                     operation.record('cancelled', 'uia_foreground_lost')
                     return False
+            # 前台检查、控件回读期间也可能换会话。发送前只核对，不再导航。
             if not same_window():
-                operation.record('identity_mismatch', 'uia_window_changed')
+                return reject_window()
+            try:
+                same_chat = bool(verified_chat) and u.current_chat() == verified_chat
+            except Exception:
+                same_chat = False
+            if not same_chat:
+                operation.record('identity_mismatch', 'uia_chat_changed')
+                G.log_warn('UIA 输入前会话已变化或不可读，本条停止')
                 return False
+            if not same_window():
+                return reject_window()
             handled = operation.opaque('uia_send_text', lambda: u.send_text(text))
             if operation.result.status == 'submitted':
                 # 只认同一会话的空输入框。切窗、异常和残留都不能放行下一段或附件。
@@ -243,11 +265,12 @@ class SenderMixin:
                     for attempt in range(4):
                         if attempt:
                             G.time.sleep(0.08)
-                        if not same_window() or u.current_chat() != verified_chat:
+                        if operation.expired() or not same_window() or u.current_chat() != verified_chat:
                             break
                         remaining = input_value(u)
                         if is_blank(remaining):
-                            cleared = same_window() and u.current_chat() == verified_chat
+                            cleared = (not operation.expired() and same_window()
+                                       and u.current_chat() == verified_chat and not operation.expired())
                             break
                         if not isinstance(remaining, str) or remaining.rstrip('\r\n') != text.rstrip('\r\n'):
                             break

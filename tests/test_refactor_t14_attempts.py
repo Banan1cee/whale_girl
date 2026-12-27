@@ -338,12 +338,76 @@ class AttemptTests(SafeFixture):
     def test_driver_for_another_window_cannot_be_used_even_if_title_matches(self):
         runtime, _, uia, methods = self.runtime()
         runtime.ACCOUNT.update(verified=True, hwnd=123, pid=456)
+        runtime.verified_wechat_pid = Mock(return_value=456)
         uia.hwnd = 987
         uia.send_text.return_value = True
         self.assertFalse(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
         uia.current_chat.assert_not_called()
         uia.send_text.assert_not_called()
         runtime.recover_uia.assert_not_called()
+        self.assertIsNone(runtime.UIA_CACHE['u'])
+        self.assertIsNone(runtime.gui)
+
+    def test_changes_while_checking_empty_composer_cannot_send_to_another_chat(self):
+        for change in ('chat', 'unreadable', 'pid', 'driver', 'account', 'window'):
+            with self.subTest(change=change):
+                runtime, _, uia, methods = self.runtime()
+                runtime.db = SimpleNamespace(account='account-a', wxid='id-a')
+                runtime.ACCOUNT.update(verified=True, hwnd=123, pid=456)
+                runtime.verified_wechat_pid = Mock(return_value=456)
+                uia.hwnd, uia._bound_pid = 123, 456
+                if change == 'driver':
+                    uia._bound_pid = 789
+
+                def read_composer():
+                    if change == 'chat':
+                        uia.current_chat.return_value = 'unrelated'
+                    elif change == 'unreadable':
+                        uia.current_chat.side_effect = RuntimeError('title unavailable')
+                    elif change == 'pid':
+                        runtime.verified_wechat_pid.return_value = 789
+                    elif change == 'account':
+                        runtime.db.account = 'account-b'
+                    elif change == 'window':
+                        runtime.ACCOUNT['hwnd'] = 321
+                    return SimpleNamespace(value='')
+
+                uia._chat_input.side_effect = read_composer
+                uia.send_text.return_value = True
+                self.assertFalse(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+                uia.send_text.assert_not_called()
+                runtime.recover_uia.assert_not_called()
+
+    def test_verify_process_account_and_elapsed_budget_after_submit(self):
+        from send_attempt import last_result
+        for change in ('pid', 'account', 'expired_submit', 'expired_read', 'none'):
+            with self.subTest(change=change):
+                runtime, _, uia, methods = self.runtime()
+                runtime.db = SimpleNamespace(account='account-a', wxid='id-a')
+                runtime.ACCOUNT.update(verified=True, hwnd=123, pid=456)
+                runtime.verified_wechat_pid = Mock(return_value=456)
+                uia.hwnd, uia._bound_pid = 123, 456
+
+                def delayed_read():
+                    self.mono[0] += 41
+                    return SimpleNamespace(value='')
+
+                def submit(_):
+                    if change == 'pid':
+                        runtime.verified_wechat_pid.return_value = None
+                    elif change == 'account':
+                        runtime.db.wxid = 'id-b'
+                    elif change == 'expired_submit':
+                        self.mono[0] += 41
+                    elif change == 'expired_read':
+                        uia._chat_input.side_effect = delayed_read
+                    return True
+
+                uia.send_text.side_effect = submit
+                self.assertTrue(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+                self.assertEqual(last_result().status, 'submitted' if change == 'none' else 'uncertain')
+                uia.send_text.assert_called_once()
+                runtime.recover_uia.assert_not_called()
 
     def test_ambiguous_post_submit_readback_never_advances_the_reply(self):
         from send_attempt import last_result
