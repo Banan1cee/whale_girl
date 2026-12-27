@@ -57,6 +57,54 @@ void main() {
     expect(await result.readAsBytes(), data);
   }
 
+  for (final scenario in [
+    'legacy',
+    'valid',
+    'missing file',
+    'changed file',
+    'missing hash',
+    'invalid metadata',
+    'wrong path',
+  ]) {
+    test('runtime reuse checks FFmpeg before choosing a download: $scenario',
+        () async {
+      final dir = await runtime();
+      const fixedPath = 'runtime/ffmpeg/bin/ffmpeg.exe';
+      if (scenario != 'legacy') {
+        final manifest = File('${dir.path}/runtime/manifest.json');
+        final metadata = jsonDecode(await manifest.readAsString()) as Map;
+        final binary = utf8.encode('mock FFmpeg');
+        metadata['ffmpeg'] = scenario == 'invalid metadata'
+            ? null
+            : {
+                'path':
+                    scenario == 'wrong path' ? 'runtime/node.exe' : fixedPath,
+                if (scenario != 'missing hash')
+                  'sha256': sha256.convert(binary).toString(),
+              };
+        await manifest.writeAsString(jsonEncode(metadata));
+        if (scenario != 'missing file') {
+          final exe =
+              await File('${dir.path}/$fixedPath').create(recursive: true);
+          await exe.writeAsBytes(scenario == 'changed file' ? small : binary);
+        }
+      }
+      final reuse = scenario == 'legacy' || scenario == 'valid';
+      final requested = <String>[];
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('.txt')) return http.Response(sums, 200);
+        final filename = request.url.pathSegments.last;
+        requested.add(filename);
+        return http.Response.bytes(filename == slim ? small : data, 200);
+      });
+      final file =
+          await WindowsUpdate(update, client).download((_) {}, root: dir.path);
+      addTearDown(() => file.parent.delete(recursive: true));
+      expect(requested, [reuse ? slim : full]);
+      expect(await file.readAsBytes(), reuse ? small : data);
+    });
+  }
+
   test(
       'legacy metadata without package sizes can switch using the official digest',
       () async {

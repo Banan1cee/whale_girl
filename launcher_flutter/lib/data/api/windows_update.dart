@@ -30,7 +30,8 @@ class WindowsUpdate {
   }
 
   static Future<bool> canReuseRuntime(String root, String id) async {
-    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(id)) return false;
+    final sha256Pattern = RegExp(r'^[a-f0-9]{64}$');
+    if (!sha256Pattern.hasMatch(id)) return false;
     final runtime = p.join(root, 'runtime');
     try {
       if (await File(p.join(runtime, 'runtime-id.txt')).readAsString() != id) {
@@ -38,13 +39,28 @@ class WindowsUpdate {
       }
       final metadata = jsonDecode(
           await File(p.join(runtime, 'manifest.json')).readAsString());
-      for (final entry in {
+      if (metadata is! Map<String, dynamic>) return false;
+      final binaries = {
         'node': 'node.exe',
-        'python': p.join('python', 'python.exe')
-      }.entries) {
+        'python': p.join('python', 'python.exe'),
+      };
+      // 老运行库没有独立 FFmpeg。新清单须与精简安装器的固定路径一致，不按清单拼接任意路径。
+      if (metadata.containsKey('ffmpeg')) {
+        final ffmpeg = metadata['ffmpeg'];
+        if (ffmpeg is! Map ||
+            ffmpeg['path'] != 'runtime/ffmpeg/bin/ffmpeg.exe') {
+          return false;
+        }
+        binaries['ffmpeg'] = p.join('ffmpeg', 'bin', 'ffmpeg.exe');
+      }
+      for (final entry in binaries.entries) {
+        final expected = metadata[entry.key]['sha256'];
+        if (expected is! String || !sha256Pattern.hasMatch(expected)) {
+          return false;
+        }
         final file = File(p.join(runtime, entry.value));
         final digest = await sha256.bind(file.openRead()).first;
-        if (digest.toString() != metadata[entry.key]['sha256']) return false;
+        if (digest.toString() != expected) return false;
       }
       return await File(p.join(runtime, 'python', 'python312.zip')).exists() &&
           await File(p.join(runtime, 'python', 'Lib', 'site-packages',
