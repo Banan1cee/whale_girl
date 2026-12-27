@@ -9,6 +9,9 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 206 | 微信能收消息但 UIA 一直待命，自检偶尔误报正常 | 以缓存代替会话树、失败后永久暂停、自检未绑定进程 | 只读复核账号和控件、超时隔离、定期复查，区分监听和权限 | 4.9.3 | tests/test_heartbeat_uia_pause.py、tests/test_uia_passive_check.py、tests/bridge-status-display.test.js、launcher_flutter/test/bridge_status_display_test.dart |
+| 205 | 多开时账号列表超时、登录窗口迟迟无法确认 | 辅助窗口消耗时限，昵称读取阻塞，用户目录模块可能干扰运行库 | 先筛选主窗，再按进程分配时限，隔离便携 Python 的用户依赖 | 4.9.3 | tests/test_account_open_files.py、tests/test_account_list_budget.py、tests/test_portable_python.py |
+| 204 | 切换聊天或微信重开后仍使用旧驱动，回读失败后继续下一段 | 检查输入框后没有复核目标，提交后读取异常被当作已提交 | 输入前后核对绑定、进程与会话，异步清空只等待，不再次输入 | 4.9.3 | tests/test_refactor_t14_attempts.py、tests/test_user_flows.py |
 | 203 | 官网同步前检查更新会漏掉 GitHub 的新版本 | Windows 检查入口先返回官网指向的旧版 | 并行读取主仓库和官网，按已核对的清单序号选择 | 4.9.3 | launcher_flutter/test/windows_update_discovery_test.dart |
 | 202 | 新运行库缺少或损坏 FFmpeg 时仍选择精简升级，安装时被拒绝 | 启动器和安装器复用判据不同 | 对声明独立 FFmpeg 的运行库验证固定路径和文件摘要 | 4.9.3 | launcher_flutter/test/windows_update_download_test.dart |
 | 201 | 离线读取后配置被移走，保存时可能误建文件或改到另一份配置 | 读写由不同进程完成，遗失原配置来源 | 跨离线操作核对配置来源，文件恢复后再保存 | 4.9.3 | tests/launcher-offline-config.test.js、launcher_flutter/test/launcher_local_config_test.dart |
