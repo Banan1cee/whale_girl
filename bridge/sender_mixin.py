@@ -140,17 +140,40 @@ class SenderMixin:
             with self.gui_lock:
                 self.UIA_CACHE['u'] = None
             return False
-        u = self.UIA_CACHE['u']
-        try:
-            with self.gui_lock:
-                fresh = self.gui._get_uia() if self.gui is not None else None
-            if fresh is not None:
-                u = fresh
+        # 窗口可能已经重建。驱动判定不可用时，不能拿上一轮的缓存绕过这个结果。
+        with self.gui_lock:
+            try:
+                u = self.gui._get_uia() if self.gui is not None else None
+            except Exception:
+                u = None
             self.UIA_CACHE['u'] = u
-        except Exception:
-            u = self.UIA_CACHE['u']
         if u is None:
             operation.record('not_sent', 'uia_unavailable')
+            return False
+
+        def window_binding():
+            account = self.ACCOUNT
+            if account.get('verified'):
+                return (account.get('hwnd'), account.get('pid'))
+            return None
+
+        binding = window_binding()
+
+        def same_window():
+            if binding != window_binding():
+                return False
+            if binding is None:
+                return True
+            try:
+                hwnd = binding[0]
+                root = getattr(u, '_win', None)
+                return bool(hwnd and getattr(u, 'hwnd', None) == hwnd
+                            and (root is None or root.NativeWindowHandle == hwnd))
+            except Exception:
+                return False
+
+        if not same_window():
+            operation.record('identity_mismatch', 'uia_window_changed')
             return False
         if G.BACKGROUND_SEND:
             self.install_quiet_uia(u)
@@ -178,7 +201,7 @@ class SenderMixin:
                         G.log('UIA 已切到会话：', G.safe_name(self.open_cache[username]))
                     except Exception:
                         pass
-            self._require_chat_identity(u, who, keys, 'UIA')
+            verified_chat = self._require_chat_identity(u, who, keys, 'UIA')
             if not bind_runtime_identity(operation, self, username):
                 raise G.ChatIdentityError('UIA 准备期间账号或目标改变')
             if (not self.account_send_allowed('UIA 复核') or not self.send_policy_allows(username, who)
@@ -192,18 +215,28 @@ class SenderMixin:
                 if not window['hwnd'] or window['fg'] != window['hwnd']:
                     operation.record('cancelled', 'uia_foreground_lost')
                     return False
+            if not same_window():
+                operation.record('identity_mismatch', 'uia_window_changed')
+                return False
             handled = operation.opaque('uia_send_text', lambda: u.send_text(text))
             if operation.result.status == 'submitted':
-                # 微信清空输入框是异步的。只读等待本行原文消失，不清草稿、不补按回车。
-                remaining = input_value(u)
-                for _ in range(3):
-                    if not isinstance(remaining, str) or remaining.rstrip('\r\n') != text.rstrip('\r\n'):
-                        break
-                    G.time.sleep(0.08)
-                    if u.current_chat() not in keys:
-                        break
-                    remaining = input_value(u)
-                if not is_blank(remaining):
+                # 只认同一会话的空输入框。切窗、异常和残留都不能放行下一段或附件。
+                cleared = False
+                try:
+                    for attempt in range(4):
+                        if attempt:
+                            G.time.sleep(0.08)
+                        if not same_window() or u.current_chat() != verified_chat:
+                            break
+                        remaining = input_value(u)
+                        if is_blank(remaining):
+                            cleared = same_window() and u.current_chat() == verified_chat
+                            break
+                        if not isinstance(remaining, str) or remaining.rstrip('\r\n') != text.rstrip('\r\n'):
+                            break
+                except Exception:
+                    pass
+                if not cleared:
                     operation.record('uncertain', 'uia_composer_unverified_after_submit')
             G.log('UIA 发送阶段=%s（不确定结果不重发）' % operation.result.status)
             return handled

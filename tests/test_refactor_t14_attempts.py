@@ -298,6 +298,52 @@ class AttemptTests(SafeFixture):
         uia.send_text.assert_called_once()
         self.assertEqual(importlib.import_module('send_attempt').last_result().status, 'submitted')
 
+    def test_cached_driver_cannot_replace_missing_or_failed_current_driver(self):
+        for failure in (None, RuntimeError('driver unavailable')):
+            with self.subTest(failure=type(failure).__name__):
+                runtime, _, stale, methods = self.runtime()
+                runtime.gui._get_uia.return_value = None
+                runtime.gui._get_uia.side_effect = failure
+                stale.send_text.return_value = True
+                self.assertFalse(methods['uia_send'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+                stale.current_chat.assert_not_called()
+                stale.send_text.assert_not_called()
+                self.assertIsNone(runtime.UIA_CACHE['u'])
+
+    def test_driver_for_another_window_cannot_be_used_even_if_title_matches(self):
+        runtime, _, uia, methods = self.runtime()
+        runtime.ACCOUNT.update(verified=True, hwnd=123, pid=456)
+        uia.hwnd = 987
+        uia.send_text.return_value = True
+        self.assertFalse(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+        uia.current_chat.assert_not_called()
+        uia.send_text.assert_not_called()
+        runtime.recover_uia.assert_not_called()
+
+    def test_ambiguous_post_submit_readback_never_advances_the_reply(self):
+        from send_attempt import last_result
+        for remaining, after in (('fixture text', RuntimeError('lost UIA')),
+                                 ('', 'another chat'), ('', None), ('', RuntimeError('lost UIA'))):
+            with self.subTest(remaining=remaining, after=after):
+                runtime, _, uia, methods = self.runtime()
+
+                def submitted(_):
+                    uia._chat_input.return_value.value = remaining
+                    if remaining:
+                        uia.current_chat.side_effect = ['fixture-room', after]
+                    elif isinstance(after, Exception):
+                        uia.current_chat.side_effect = after
+                    else:
+                        uia.current_chat.return_value = after
+                    return True
+
+                uia.send_text.side_effect = submitted
+                self.assertTrue(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+                self.assertEqual(last_result().status, 'uncertain')
+                self.assertTrue(last_result().may_have_sent)
+                uia.send_text.assert_called_once()
+                runtime.recover_uia.assert_not_called()
+
     def test_success_with_residue_never_presses_enter_again(self):
         runtime, g, uia, methods = self.runtime()
         control = uia._chat_input.return_value
