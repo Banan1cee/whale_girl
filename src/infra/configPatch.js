@@ -367,7 +367,15 @@ function prepareConfigPatch(config, patch) {
 }
 
 function writeConfigPatch(file, raw, pending) {
-  for (const [p, next] of pending) setByPath(raw, p, next);
+  for (const [p, next] of pending) {
+    // 损坏的整段在加载时按关闭处理。修复其中一项时，不让其他开关回到默认开启。
+    const [section] = pathParts(p);
+    if (Object.hasOwn(raw, section) && !isPlainObject(raw[section])) {
+      if (section === 'log') raw.log = { trace: false, traceRaw: false };
+      if (section === 'env') raw.env = { autoDetect: false };
+    }
+    setByPath(raw, p, next);
+  }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   replaceFileAtomicSync(file, JSON.stringify(raw, null, 2) + '\n', 'utf8');
 }

@@ -94,6 +94,22 @@ test('错误的整段设置不会绕过开关校验或把已关闭的记录和�
   }
 });
 
+test('修复损坏的设置组时，只打开用户明确选择的开关', t => {
+  const { root, file } = fixture(t, {});
+  const read = () => loadConfig({ root, env: {} });
+  for (const malformed of [null, [], false, 'bad']) {
+    fs.writeFileSync(file, JSON.stringify({ log: malformed, env: malformed }));
+    const runtime = { config: read(), offlineConfiguration: true, logger: { info() {} } };
+    applyConfigPatch(runtime, { 'log.level': 'warn', 'env.timezone': 'UTC' });
+    for (const cfg of [runtime.config, read()]) {
+      assert.deepEqual([cfg.log.trace, cfg.log.traceRaw, cfg.env.autoDetect], [false, false, false]);
+    }
+    applyConfigPatch(runtime, { 'log.trace': true });
+    assert.equal(read().log.trace, true);
+    assert.equal(read().log.traceRaw, false);
+  }
+});
+
 test('关闭服务也停止本次定位任务', async t => {
   const { root } = fixture(t, { features: { envContext: true }, env: { autoDetect: true } });
   let stopped = 0;
