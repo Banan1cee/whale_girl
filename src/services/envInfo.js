@@ -124,9 +124,9 @@ function systemBlock(config, version, { locationProbe = defaultLocationProbe } =
 }
 
 /**
- * 桥接状态拼一行：能不能发出去是「这一轮」的事实，不属于静态环境。
+ * 只描述本轮桥接报告的能力，UIA 暂未就绪并不能判定消息是否送达。
  * 没有 bridgeStatus（接口通道、测试）就返回空串，一个字都不加。
- * @param {object} msg 统一消息对象（gateway 会挂 msg.bridgeStatus = {online, uia, ffmpeg}）
+ * @param {object} msg 统一消息对象（gateway 附带只读桥接状态）
  */
 function bridgeLine(msg) {
   const b = msg && msg.bridgeStatus;
@@ -134,8 +134,18 @@ function bridgeLine(msg) {
   const online = b.online === true;
   const parts = [online ? '桥接在线' : '桥接离线'];
   if (online) {
-    if (b.uia === true) parts.push('UIA 可用');
-    else if (b.uia === false) parts.push('UIA 不可用，暂时发不出去');
+    switch (b.uiaState) {
+      case 'account_pending': parts.push('账号窗口待确认'); break;
+      case 'window_unavailable': parts.push('微信主窗口不可用'); break;
+      case 'checking': parts.push('UIA 检查中'); break;
+      case 'timeout': parts.push('UIA 检查超时'); break;
+      case 'permission_mismatch': parts.push('微信与桥接权限不匹配'); break;
+      case 'probe_error': parts.push('UIA 检查异常'); break;
+      default:
+        if (b.uia === true) parts.push('UIA 可用');
+        else if (b.uia === false) parts.push('UIA 未就绪');
+    }
+    if (b.listener === false) parts.push('消息监听已停止');
     // 明确 true / false 才说；null 表示桥接自己还没报，不猜
     if (b.ffmpeg === true) parts.push('ffmpeg 已找到');
     else if (b.ffmpeg === false) parts.push('ffmpeg 没找到，微信 wxgf 图片会受影响');
