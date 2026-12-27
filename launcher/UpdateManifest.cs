@@ -220,7 +220,7 @@ namespace WhaleLauncher
                 result.Manifest = best;
                 result.FromCache = ReferenceEquals(best, cached);
                 if (result.FromCache) result.Error = "没有更新的在线策略，用的是上次缓存的策略";
-                else SaveCache(best);
+                else if (cached == null || best.ManifestVersion > cached.ManifestVersion) SaveCache(best);
             }
             else
             {
@@ -332,7 +332,15 @@ namespace WhaleLauncher
         {
             var best = cached;
             foreach (var candidate in candidates)
-                if (candidate != null && (best == null || candidate.ManifestVersion > best.ManifestVersion)) best = candidate;
+            {
+                if (candidate == null) continue;
+                // 同序号且内容一致说明在线检查成功。比较解析后的字段，排除缓存写入时间；
+                // 同号内容冲突时仍保留缓存，不能用镜像里的不同名单替换强制策略。
+                if (best == null || candidate.ManifestVersion > best.ManifestVersion
+                    || (ReferenceEquals(best, cached) && candidate.ManifestVersion == cached.ManifestVersion
+                        && JsonSerializer.Serialize(candidate) == JsonSerializer.Serialize(cached)))
+                    best = candidate;
+            }
             return best;
         }
 

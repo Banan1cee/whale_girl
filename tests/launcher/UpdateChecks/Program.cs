@@ -95,6 +95,15 @@ var choose = typeof(UpdateManifestService).GetMethod("SelectNewest", BindingFlag
 var cachedPolicy = ReadManifest("{\"latest\":\"4.1.8\",\"manifest_version\":20,\"force_versions\":[]}");
 var stalePolicy = ReadManifest("{\"latest\":\"4.1.8\",\"manifest_version\":19,\"force\":true}");
 Check(ReferenceEquals(choose.Invoke(null, new object[] { new[] { stalePolicy }, cachedPolicy }), cachedPolicy), "旧在线清单不能覆盖新名单缓存而重新强制正常版本");
+var confirmed = Cached(cachedPolicy);
+Check(ReferenceEquals(UpdateManifestService.SelectNewest(new[] { stalePolicy, null, confirmed }, cachedPolicy), confirmed),
+    "在线清单与缓存一致时应视为在线检查成功");
+Check(ReferenceEquals(UpdateManifestService.SelectNewest(new UpdateManifest[] { null }, cachedPolicy), cachedPolicy),
+    "所有在线源都不可用时仍应标明使用缓存");
+var conflicting = cachedPolicy.Copy();
+conflicting.ForceVersions = new[] { "4.1.7" };
+Check(ReferenceEquals(UpdateManifestService.SelectNewest(new[] { conflicting }, cachedPolicy), cachedPolicy),
+    "同序号但强制名单不同的在线策略不能覆盖缓存");
 stalePolicy.ManifestVersion = 21;
 Check(ReferenceEquals(choose.Invoke(null, new object[] { new[] { stalePolicy }, cachedPolicy }), stalePolicy), "更高序号在线策略仍可更新缓存");
 var versionDir = Path.Combine(Path.GetTempPath(), "whale-t22-version-" + Guid.NewGuid().ToString("N"));
