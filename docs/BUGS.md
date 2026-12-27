@@ -9,6 +9,10 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 199 | 配置文件损坏或临时缺失时，默认值可能重新开启记录或定位 | 读取失败和首次安装走了同一套缺省行为 | 读取失败时关闭相关开关，已有文件暂时缺失时拒绝重建 | 4.9.3 | tests/config-broken.test.js、tests/config-trace-reload.test.js |
+| 198 | 修改日志等无关项也重置定位计时器，关闭后旧请求仍可能追查或写缓存 | 每次加载都重启任务，旧回调未核对当前状态 | 比较有效开关和地点，仅必要时重建，旧任务失效并在退出时清理 | 4.9.3 | tests/config-probe-reload.test.js、tests/config-reload-integration.test.js |
+| 197 | 关闭追踪或原文副本后仍写入新内容 | 记录器只在启动时读开关，旧格式布尔值与重复读盘也可能误开 | 原记录器实时读取生效值，校验分组和布尔值，重载复用已解析的内容 | 4.9.3 | tests/config-trace-reload.test.js、tests/config-reload-integration.test.js |
+| 196 | 删除或修改环境设置后，重载可能选错配置、端口、模型或人设目录 | 将旧文件合成的环境当作进程环境再次加载 | 保留环境对象引用，使用原始进程环境加载，删键与冷启动保持一致 | 4.9.3 | tests/config-env-reload.test.js |
 | 195 | 跨代迁移继承旧代强制更新，错误停用阈值也可能阻止启动 | 两条开发线使用不同的更新决策接口，旧策略没有完整隔离发布代次和无效阈值 | 统一决策入口，跨代只提示迁移，无效阈值不参与熔断；保留离线时已经确认的阻断结果 | 4.9.3 | `launcher_flutter/test/launcher_update_test.dart`、`launcher_flutter/test/launcher_lifecycle_test.dart`、`launcher_flutter/test/launcher_update_policy_test.dart` |
 | 194 | UIA 搜索超时后继续重试、迟到线程仍点击窗口；微信闪到前台后在其他程序输入也会取消发送 | 搜索线程复用其他线程的控件且未初始化 COM，超时不取消；接管判断把不同时间的前台状态与全局输入合并 | 搜索线程独立初始化和构造控件，保留窗口进程归属，共享发送剩余预算，取消后阻断后续动作并隔离仍在运行的窗口；按同次采样关联前台与输入 | 4.9.3 | `tests/test_uia_navigation.py`、`tests/test_refactor_t14_attempts.py`；微信 4.2.2.13 文件传输助手实测（搜索、中文、多行、emoji、后台发送） |
 | 193 | 开启语音时，模型故障提示也可能被合成为语音 | Bot 生成了 `error` 标记，Gateway 重组回复时遗漏，桥接异常保护无法识别 | 网关保留异常标记，并用真实 Node 回复执行 Python 语音判断和文字发送循环 | 4.9.3 | `tests/bridge-module-contracts.test.js`、`tests/test_bridge_module_contracts.py` |

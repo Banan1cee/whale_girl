@@ -163,8 +163,12 @@ function flattenPatch(patch, prefix = '', out = {}) {
   for (const [key, value] of Object.entries(patch)) {
     const dotted = prefix ? `${prefix}.${key}` : key;
     if (!dotted.trim()) continue;
-    pathParts(dotted);
+    const parts = pathParts(dotted.trim());
     const expandable = !specOf(dotted) && fields.some(field => field.startsWith(dotted + '.'));
+    // 这两组只能逐字段提交，避免整段字符串或 null 绕过隐私开关的校验。
+    if (parts.length === 1 && ['env', 'log'].includes(parts[0]) && !(expandable && isPlainObject(value))) {
+      throw new Error(parts[0] + '：请按字段提交设置');
+    }
     if (isPlainObject(value) && expandable) flattenPatch(value, dotted, out);
     else out[dotted] = value;
   }
@@ -228,7 +232,15 @@ function prepareConfigPatch(config, patch) {
 }
 
 function writeConfigPatch(file, raw, pending) {
-  for (const [p, next] of pending) setByPath(raw, p, next);
+  for (const [p, next] of pending) {
+    // 损坏的整段在加载时按关闭处理。修复其中一项时，不让其他开关回到默认开启。
+    const [section] = pathParts(p);
+    if (Object.hasOwn(raw, section) && !isPlainObject(raw[section])) {
+      if (section === 'log') raw.log = { trace: false, traceRaw: false };
+      if (section === 'env') raw.env = { autoDetect: false };
+    }
+    setByPath(raw, p, next);
+  }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   replaceFileAtomicSync(file, JSON.stringify(raw, null, 2) + '\n', 'utf8');
 }
@@ -244,9 +256,10 @@ function saveConfigPatch(config, patch) {
   if (!file) throw new Error('找不到 config.json 路径');
   const pending = prepareConfigPatch(config, patch || {});
   if (!pending.length) return [];
-  const raw = readRawConfig(file);
+  const raw = readRawConfig(file, !config.configExists);
   // 先落盘成功，再改进程内存；磁盘失败时不能留下“内存新值、磁盘旧值”。
   writeConfigPatch(file, raw, pending);
+  config.configExists = true;
   for (const [dotted, next] of pending) setByPath(config, dotted, next);
   return pending.map(([dotted]) => dotted);
 }

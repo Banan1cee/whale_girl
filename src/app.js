@@ -36,7 +36,7 @@ const { MomentAutoComment } = require('./services/momentAutoComment');
 const { ReminderService } = require('./services/reminderService');
 const { DiaryService } = require('./services/diary');
 const { DigestService } = require('./services/digest');
-const { createLocationService } = require('./services/location');
+const location = require('./services/location');
 const { PluginHost } = require('./services/pluginHost');
 const { PluginRelayManager } = require('./services/pluginRelayManager');
 const { createFeatureCapabilities } = require('./services/features');
@@ -193,11 +193,12 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   // 导出日志包时默认不带（要带得在启动器里手动勾选）。
   const trace = createTrace({
     dataDir: config.paths.dataDir,
-    enabled: !(config.log && config.log.trace === false),
-    raw: Boolean(config.log && config.log.traceRaw !== false),
+    // Bot 持有同一个记录器。每次写入前读取已生效的配置，配置异常时不留副本。
+    enabled: () => config.log?.trace === true,
+    raw: () => config.log?.traceRaw === true,
   });
   runtime.trace = trace;
-  runtime.locationProbe = createLocationService();
+  runtime.locationProbe = location.createLocationService();
   runtime.bot = new Bot({ config, store, llm: runtime.llm, logger: child('pipeline'), trace, locationProbe: runtime.locationProbe, version: VERSION });
   // 主人问起日记时，聊天模型通过 [[diary:日期]] 标记读取；不给它直接塞全文。
   runtime.bot.diary = runtime.diary;

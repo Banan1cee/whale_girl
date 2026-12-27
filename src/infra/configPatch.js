@@ -141,19 +141,25 @@ const appliedConfigs = new WeakMap();
 const fingerprint = raw => createHash('sha256').update(JSON.stringify(raw)).digest('hex');
 
 function reloadRuntimeConfig(runtime, raw) {
-  const next = loadConfig({ root: runtime.config.root, env: runtime.config.env, readOnly: runtime.offlineConfiguration === true });
+  // loadConfig 把进程环境放在原型上。旧文件的自有键不能参与下一次选目录、端口或模型。
+  const env = runtime.config.env ? Object.getPrototypeOf(runtime.config.env) || {} : undefined;
+  const next = loadConfig({
+    root: runtime.config.root, env, readOnly: runtime.offlineConfiguration === true, fileSnapshot: raw,
+  });
   // 人设另存在 persona.json；重载时必须与启动时一样合并，否则改称呼会把名字盖回默认。
   personaStore.apply(next, personaStore.load(next));
+  // 配置会原地合并，先保留本轮探测所用的开关与地点。离线设置进程不调度定位。
+  const locationProbe = runtime.offlineConfiguration === true ? null : runtime.locationProbe;
+  const previousProbe = locationProbe?.probeSetting?.(runtime.config);
   const result = mergeConfigInPlace(runtime.config, next);
+  if (next.configExists) runtime.config.configExists = true;
   runtime.logger?.setLevels?.(runtime.config.log);
   // 预算/关系开关是记忆裁剪的输入，热更新后必须让 Store 重算 plan。
   try { runtime.store?.replan?.(runtime.config); } catch { /* 预算重算失败不阻断配置保存 */ }
-  // envContext 从关到开时，启动时跳过的地点探测要重新启动。
   try {
-    // 离线设置进程没有启动内核，不能借保存配置自动启动定位或联网探测。
-    if (runtime.offlineConfiguration !== true) {
-      if (runtime.stopLocationProbe) runtime.stopLocationProbe();
-      runtime.stopLocationProbe = runtime.locationProbe.startAutoProbe(runtime.config, { logger: runtime.logger });
+    if (locationProbe && previousProbe !== locationProbe.probeSetting?.(runtime.config)) {
+      runtime.stopLocationProbe?.({ reload: true });
+      runtime.stopLocationProbe = locationProbe.startAutoProbe(runtime.config, { logger: runtime.logger });
     }
   } catch { /* 探测失败不影响对话 */ }
   runtime.momentsPublisher?.reconcile();
@@ -169,7 +175,8 @@ function reloadRuntimeConfig(runtime, raw) {
 /** 把接口提交的 { "persona.name": "新名字" } 写进 config.json 并立刻生效 */
 function applyConfigPatch(runtime, patch) {
   const file = runtime.config.paths.configFile;
-  const raw = readRawConfig(file);
+  // 只有从未读到配置的首次保存才允许新建。编辑器替换文件时不能从空对象覆盖原设置。
+  const raw = readRawConfig(file, !runtime.config.configExists);
   const pending = prepareConfigPatch(runtime.config, patch);
   const changed = pending.map(([p]) => p);
   if (!changed.length) return { changed, cleared: [] };
@@ -198,7 +205,7 @@ function clearSecrets(runtime, paths) {
   }
 
   const file = runtime.config.paths.configFile;
-  const raw = readRawConfig(file);
+  const raw = readRawConfig(file, !runtime.config.configExists);
   let changed = false;
   for (const p of list) {
     if (deleteByPath(raw, p)) {
@@ -296,7 +303,7 @@ function watchConfigFile(runtime) {
           const raw = readRawConfig(file, false);
           if (fingerprint(raw) === appliedConfigs.get(runtime)) return;
           reloadRuntimeConfig(runtime, raw);
-          runtime.logger.info('config.json 已重新加载（改动已生效，不用重启）');
+          runtime.logger.info('config.json 已重新加载');
         } catch (err) {
           runtime.logger.warn('config.json 改了但没读成功，先按老配置跑：' + describeError(err));
         }
