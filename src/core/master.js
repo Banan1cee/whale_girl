@@ -63,7 +63,10 @@ function matchMaster(config, msg = {}) {
   const senderName = String((msg && msg.senderName) || '').trim();
   const platform = String((msg && msg.platform) || '').trim().toLowerCase();
 
-  const idHit = Boolean(senderId) && !/^(unknown|filehelper)$|@chatroom$/i.test(senderId)
+  // 微信匿名占位符和 AT-SPI 会话摘要都不是个人身份，不能借昵称或误填的绑定获取权限。
+  const anonymous = platform === 'wechat' && (/^(?:unknown|filehelper)$|^atspi:/i.test(senderId)
+    || /^atspi:/i.test(String(msg?.chatId || '').trim()));
+  const idHit = !anonymous && Boolean(senderId) && !/^(unknown|filehelper)$|@chatroom$/i.test(senderId)
     && wxids.some((w) => sameWxid(w, senderId));
   const nameHit = Boolean(senderName) && names.some((n) => n.toLowerCase() === senderName.toLowerCase());
   const hardIds = wxids.filter(looksLikeWxid);
@@ -71,7 +74,7 @@ function matchMaster(config, msg = {}) {
   const bindings = config?.persona?.master?.ownerContacts?.entries;
   const hasSelectedOwner = !hardIds.length && Array.isArray(bindings) && bindings.some((entry) =>
     wxids.some((wxid) => entry?.wxid && sameWxid(wxid, entry.wxid)));
-  const nameFallback = platform !== 'wechat' || (!hardIds.length && !hasSelectedOwner);
+  const nameFallback = platform !== 'wechat' || (!anonymous && !hardIds.length && !hasSelectedOwner);
   const isMaster = idHit || (nameFallback && nameHit);
 
   let reason = '';
