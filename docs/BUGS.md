@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 203 | 官网同步前检查更新会漏掉 GitHub 的新版本 | Windows 检查入口先返回官网指向的旧版 | 并行读取主仓库和官网，按已核对的清单序号选择 | 4.9.3 | launcher_flutter/test/windows_update_discovery_test.dart |
 | 202 | 新运行库缺少或损坏 FFmpeg 时仍选择精简升级，安装时被拒绝 | 启动器和安装器复用判据不同 | 对声明独立 FFmpeg 的运行库验证固定路径和文件摘要 | 4.9.3 | launcher_flutter/test/windows_update_download_test.dart |
 | 201 | 离线读取后配置被移走，保存时可能误建文件或改到另一份配置 | 读写由不同进程完成，遗失原配置来源 | 跨离线操作核对配置来源，文件恢复后再保存 | 4.9.3 | tests/launcher-offline-config.test.js、launcher_flutter/test/launcher_local_config_test.dart |
 | 200 | 已失效的微信 ID 或重名标题可能指向其他会话 | 内部 ID 回退为昵称，候选未排除标题冲突 | 复核标识与别名唯一性，后台不再补回已剔除的标题 | 4.9.3 | tests/test_bridge_recipient_identity.py、tests/test_refactor_t14_attempts.py |

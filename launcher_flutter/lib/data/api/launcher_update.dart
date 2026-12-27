@@ -274,35 +274,30 @@ class LauncherUpdate {
 
   static Future<LauncherUpdate?> _platformRelease() async {
     final platform = currentPlatform;
-    final raw = await firstValidFeed([
-      'https://wgirl.zyyc.cc/updates/${platform == 'linux' ? 'linux-desktop' : platform}.json'
-    ], (raw) => raw, const Duration(seconds: 4));
+    const base = 'https://wgirl.zyyc.cc/updates';
+    if (platform == 'windows') {
+      // 官网可能晚于发布页同步。用主仓库的清单序号比较，不能让旧目录抢先决定结果。
+      return await fetch(windowsFeed: '$base/windows.json') ??
+          (throw const FormatException('无法读取当前平台更新清单'));
+    }
+    final raw = await firstValidFeed(
+        ['$base/${platform == 'linux' ? 'linux-desktop' : platform}.json'],
+        (raw) => raw,
+        const Duration(seconds: 4));
     if (raw != null) {
       try {
         final data = jsonDecode(raw);
         if (data is Map &&
-            platform != 'windows' &&
             data['platform'] == platform &&
             data.containsKey('latest') &&
             data['latest'] == null) {
           return null;
         }
         final release = fromFeed(raw, platform);
-        if (release != null) {
-          if (platform != 'windows') return release;
-          // 官网只用于发现标签，Windows 安装策略与运行库要求仍从 GitHub 固定标签读取。
-          final pinned = await firstValidFeed([
-            '$releases/download/windows-v${release.version}/release-manifest.json'
-          ], parse, const Duration(seconds: 5));
-          if (pinned?.version == release.version) return pinned;
-        }
+        if (release != null) return release;
       } on FormatException {
-        // 部署期间可能收到 HTML 错误页，Windows 继续尝试旧清单。
+        // 部署期间可能收到 HTML，按清单不可用处理。
       }
-    }
-    if (platform == 'windows') {
-      final legacy = await fetch();
-      if (legacy != null) return legacy;
     }
     throw const FormatException('无法读取当前平台更新清单');
   }
