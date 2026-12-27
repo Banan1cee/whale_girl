@@ -10,10 +10,21 @@ import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
+import '../../data/api/launcher_api.dart' show LauncherRuntimeSnapshot;
 import '../../data/launcher_log.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 import '../bridge_status.dart';
+
+// 离线只检查唯一主窗。在线必须由桥接确认进程，不能把过期 PID 当作绑定。
+({int pid, String account})? uiaCheckTarget(LauncherRuntimeSnapshot status) {
+  if (!status.bridgeOnline) return (pid: 0, account: '');
+  final pid = status.bridgeWechatPid;
+  if (status.bridgeAccountOk != true || pid <= 0 || pid >= 0x100000000) {
+    return null;
+  }
+  return (pid: pid, account: status.verifiedWechatAccount);
+}
 
 class DiagnosticsPage extends StatefulWidget {
   const DiagnosticsPage({super.key, required this.controller});
@@ -219,11 +230,27 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       );
       return;
     }
+    final target = uiaCheckTarget(c.snapshot);
+    if (target == null) {
+      await showAppDialog(
+        context,
+        title: '等待确认微信窗口',
+        body: '请打开所选账号的微信聊天列表，在「微信桥接」确认账号后重试。自检不会改查其他窗口。',
+        confirm: '知道了',
+      );
+      return;
+    }
     await _runAndShow(
       title: 'UIA 自检',
       executable: python,
-      args: <String>[script],
-      timeout: const Duration(seconds: 60),
+      args: <String>[
+        '-s',
+        '-B',
+        script,
+        if (target.pid > 0) ...['--wechat-pid', '${target.pid}'],
+      ],
+      timeout: const Duration(seconds: 20),
+      stillCurrent: () => uiaCheckTarget(c.snapshot) == target,
     );
   }
 
@@ -232,6 +259,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     required String executable,
     required List<String> args,
     Duration timeout = const Duration(minutes: 5),
+    bool Function()? stillCurrent,
   }) async {
     if (_busy) return false;
     setState(() => _busy = true);
@@ -247,9 +275,19 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           'PYTHONIOENCODING': 'utf-8',
           'PYTHONUTF8': '1',
           'PYTHONUNBUFFERED': '1',
+          if (executable == c.platform.bridgeRuntime) 'PYTHONNOUSERSITE': '1',
         },
       ).timeout(timeout);
       final output = '${result.stdout}${result.stderr}'.trim();
+      if (mounted && stillCurrent != null && !stillCurrent()) {
+        await showAppDialog(
+          context,
+          title: '微信连接已变化',
+          body: '本次检查结果已失效。请确认当前账号后重新自检。',
+          confirm: '知道了',
+        );
+        return false;
+      }
       if (!mounted) return false;
       await showAppDialog(
         context,
