@@ -197,7 +197,9 @@ test('升级 vendored 包时移除旧版本 dist-info，构建版本与源码一
   if (probe.error?.code === 'ENOENT') return t.skip('需要 PowerShell 验证实际构建复制逻辑');
   assert.equal(probe.status, 0, probe.stderr);
 
-  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-vendor-upgrade-'));
+  // 构建会在 TEMP 下面再加 GUID 备份目录和完整 dist-info 名。
+  // 给 Windows PowerShell 5.1 留出路径空间，仍将所有备份隔离在本次测试内。
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'wv'));
   t.after(() => fs.rmSync(stage, { recursive: true, force: true }));
   fs.cpSync(vendor, path.join(stage, 'vendor'), { recursive: true });
   const sitePackages = path.join(stage, 'site-packages');

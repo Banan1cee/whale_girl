@@ -13,8 +13,8 @@ const scripts = path.join(root, 'scripts');
 const isWindows = process.platform === 'win32';
 const psNames = ['deploy.ps1', 'factory-reset.ps1', 'stop-all.ps1', 'smoke.ps1'];
 
-function makeFixture(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-win-endpoint-'));
+function makeFixture(t, prefix = 'whale-win-endpoint-') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   return dir;
 }
@@ -32,7 +32,9 @@ function copyScript(name, fixture) {
 }
 
 function shortPathFor(dir) {
-  const command = `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${dir.replace(/'/g, "''")}').ShortPath`;
+  // 8.3 别名也可能含中文，Windows PowerShell 默认的控制台编码与 Node 的 UTF-8 不同。
+  const command = `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${dir.replace(/'/g, "''")}').ShortPath`;
   const out = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { encoding: 'utf8', windowsHide: true });
   return out.status === 0 && out.stdout.trim() ? out.stdout.trim() : dir;
 }
@@ -377,10 +379,19 @@ Write-Output ("stale=" + ((Find-Targets).Pid -join ','))
   assert.match(result.stdout, /stale=911,912,918\r?\n/);
 });
 
+test('Windows 短路径保留中文和空格目录的实际归属', t => {
+  if (!isWindows) return t.skip('Windows PowerShell');
+  const dir = path.join(makeFixture(t, 'we'), '鲸鲸 测试目录');
+  fs.mkdirSync(dir);
+  assert.equal(fs.realpathSync.native(shortPathFor(dir)), fs.realpathSync.native(dir));
+});
+
 test('stop-all 桌面管道只接受原启动器的保存停止确认，不强杀或回退旧端口', { timeout: 45000 }, async t => {
   if (!isWindows) return t.skip('Windows PowerShell');
-  // 模拟 CI 的混合路径：用户目录已缩短，安装目录仍为长名，脚本再由全短路径调用。
-  const fixture = path.join(shortPathFor(makeFixture(t)), 'whale-desktop-long-folder');
+  // 控制文件带 64 位目录标识，放在用户目录下，避免再叠加安装目录的长度。
+  const localAppData = makeFixture(t, 'we');
+  // 保留 CI 的混合路径：用户目录已缩短，安装目录仍为长名，脚本再由全短路径调用。
+  const fixture = path.join(shortPathFor(localAppData), 'whale-desktop-long-folder');
   fs.mkdirSync(fixture);
   const stopAll = copyScript('stop-all.ps1', fixture);
   // 模拟 Windows 的短机器名与 Node 写入锁的完整 DNS 名不同。
@@ -391,7 +402,7 @@ test('stop-all 桌面管道只接受原启动器的保存停止确认，不强�
   // 启动器可能从短路径启动，而 PowerShell 的 GetFullPath 会展开它。
   const alias = shortPathFor(fixture);
   const id = crypto.createHash('sha256').update(alias.toUpperCase()).digest('hex').toUpperCase();
-  const env = { ...process.env, LOCALAPPDATA: fixture };
+  const env = { ...process.env, LOCALAPPDATA: localAppData };
   const file = path.join(fixture, 'server.js');
   writeFile(file, "console.log('READY fixture');process.stdin.once('data', () => process.exit(0));");
   // 不把模拟服务的 cwd 放在待删除目录，避免 Windows 在失败用例清理时锁目录。
@@ -418,7 +429,7 @@ test('stop-all 桌面管道只接受原启动器的保存停止确认，不强�
   });
   await new Promise(resolve => control.listen(0, '127.0.0.1', resolve));
   t.after(() => control.close());
-  writeFile(path.join(fixture, 'WhaleGirlRemoteConsole', 'launcher-' + id + '.json'),
+  writeFile(path.join(localAppData, 'WhaleGirlRemoteConsole', 'launcher-' + id + '.json'),
     JSON.stringify({ key, port: control.address().port }));
   const paused = path.join(fixture, 'data', 'PAUSED');
   const stop = () => runPowerShell(stopAll, ['-AppRoot', alias], { env, timeout: 16000 });
@@ -444,7 +455,7 @@ test('stop-all 桌面管道只接受原启动器的保存停止确认，不强�
   assert.deepEqual(requests, [{ action: 'stop-owned-kernel', payload: { pid: child.pid } }], failed.stdout);
   const fullId = crypto.createHash('sha256').update(fs.realpathSync.native(fixture).toUpperCase()).digest('hex').toUpperCase();
   if (fullId !== id) {
-    const other = path.join(fixture, 'WhaleGirlRemoteConsole', 'launcher-' + fullId + '.json');
+    const other = path.join(localAppData, 'WhaleGirlRemoteConsole', 'launcher-' + fullId + '.json');
     writeFile(other, JSON.stringify({ key, port: control.address().port }));
     assert.notEqual((await stop()).status, 0);
     assert.equal(requests.length, 1, '启动器身份不唯一，不向任意一个发出停止请求');
