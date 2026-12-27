@@ -9,6 +9,9 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 202 | 新运行库缺少或损坏 FFmpeg 时仍选择精简升级，安装时被拒绝 | 启动器和安装器复用判据不同 | 对声明独立 FFmpeg 的运行库验证固定路径和文件摘要 | 4.9.3 | launcher_flutter/test/windows_update_download_test.dart |
+| 201 | 离线读取后配置被移走，保存时可能误建文件或改到另一份配置 | 读写由不同进程完成，遗失原配置来源 | 跨离线操作核对配置来源，文件恢复后再保存 | 4.9.3 | tests/launcher-offline-config.test.js、launcher_flutter/test/launcher_local_config_test.dart |
+| 200 | 已失效的微信 ID 或重名标题可能指向其他会话 | 内部 ID 回退为昵称，候选未排除标题冲突 | 复核标识与别名唯一性，后台不再补回已剔除的标题 | 4.9.3 | tests/test_bridge_recipient_identity.py、tests/test_refactor_t14_attempts.py |
 | 199 | 配置文件损坏或临时缺失时，默认值可能重新开启记录或定位 | 读取失败和首次安装走了同一套缺省行为 | 读取失败时关闭相关开关，已有文件暂时缺失时拒绝重建 | 4.9.3 | tests/config-broken.test.js、tests/config-trace-reload.test.js |
 | 198 | 修改日志等无关项也重置定位计时器，关闭后旧请求仍可能追查或写缓存 | 每次加载都重启任务，旧回调未核对当前状态 | 比较有效开关和地点，仅必要时重建，旧任务失效并在退出时清理 | 4.9.3 | tests/config-probe-reload.test.js、tests/config-reload-integration.test.js |
 | 197 | 关闭追踪或原文副本后仍写入新内容 | 记录器只在启动时读开关，旧格式布尔值与重复读盘也可能误开 | 原记录器实时读取生效值，校验分组和布尔值，重载复用已解析的内容 | 4.9.3 | tests/config-trace-reload.test.js、tests/config-reload-integration.test.js |
