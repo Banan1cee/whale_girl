@@ -148,7 +148,8 @@ class ChatSelectionTests(unittest.TestCase):
     def test_empty_group_read_and_temporary_absence_do_not_blacklist(self):
         chat = 'fixture@chatroom'
         db = SimpleNamespace(get_group_members=Mock())
-        bot = SimpleNamespace(db=db, self_wxid='self', dead_chats=set(), chat_paused=lambda _: False)
+        bot = SimpleNamespace(db=db, self_wxid='self', dead_chats=set(), chat_paused=lambda _: False,
+                              _bg_hwnd=lambda: 4242)
         alive = functions('bridge/account_mixin.py', ['group_is_alive'], {})['group_is_alive']
         bot.group_is_alive = lambda name: alive(bot, name)
         send = functions('bridge/sender_mixin.py', ['send_text'],
@@ -236,6 +237,14 @@ class QuoteDiscriminationTests(unittest.TestCase):
         self.assertFalse(any(call.args and call.args[0] == '提交消息处理失败：'
                              for call in log.call_args_list), log.call_args_list)
         return post
+
+    def test_quoted_mention_stays_in_context_only(self):
+        quote = self.VALID.replace('fixture original', '@鲸鲸 开麦')
+        payload = self.receive(quote, mtype='文件', chat='fixture@chatroom').call_args.kwargs['json']
+        self.assertEqual(payload['reply_body'], 'fixture reply')
+        self.assertIn('@鲸鲸 开麦', payload['text'])
+        self.assertFalse(payload['at_me'])
+        self.assertEqual(payload['mentioned_names'], [])
 
     def test_group_pat_is_not_a_quote(self):
         post = self.receive('"小张" 拍了拍 "鲸鲸"', mtype='系统消息', chat='fixture@chatroom')

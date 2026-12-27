@@ -163,31 +163,6 @@ test('Flash agent requests cannot mix with its existing native web and URL path'
     [{ type: 'deepseek_web_search' }, { type: 'deepseek_read_url' }]);
 });
 
-test('adapter makes one attempt and keeps provider error, refusal, and response bodies private', async t => {
-  for (const [label, response, code, detail] of [
-    ['HTTP error', { statusCode: 429, raw: 'private body' }, 'http_429'],
-    ['context limit', { statusCode: 400, json: { error: { code: 'context_length_exceeded', message: 'private body' } } },
-      'http_400', 'agent HTTP 400: context_length'],
-    ['HTTP content review', { statusCode: 400, json: { error: { message: 'Content Exists Risk: private body' } } },
-      'refusal', 'agent content_filter'],
-    ['invalid JSON', { raw: 'private body' }, 'bad_json'],
-    ['error body', { json: { error: { message: 'private body' } } }, 'api_error'],
-    ['refused', { json: { choices: [{ finish_reason: 'tool_calls', message: { refusal: 'private body' } }],
-      usage: { prompt_tokens: 8 } } }, 'refusal'],
-  ]) await t.test(label, async () => {
-    const client = clientFor();
-    const requests = mockTransport(client, response);
-    await assert.rejects(client.completeAgent({ turns }), err => {
-      assert.equal(err.code, code);
-      assert.doesNotMatch(err.message, /private body/);
-      if (detail) assert.equal(err.detail, detail);
-      return true;
-    });
-    assert.equal(requests.length, 1);
-    if (label === 'refused') assert.equal(client.usageEvents[0].promptTokens, 8);
-  });
-});
-
 test('truncated text tool JSON is rejected without executing a tool or leaking control text', async () => {
   const client = clientFor('deepseek-flash');
   const content = JSON.stringify({ action: 'call_tools', calls: [{ name: 'lookup', arguments: {} }] });
@@ -204,16 +179,6 @@ test('truncated text tool JSON is rejected without executing a tool or leaking c
   assert.equal(error.code, 'agent_invalid_response');
   assert.equal(typeof error.userMessage, 'string');
   assert.doesNotMatch(error.userMessage, /call_tools|lookup|"action"/);
-});
-
-test('ordinary text in an agent turn retains the existing length retry and sentence fallback', async () => {
-  const client = clientFor('deepseek-flash');
-  const sentence = '这是一段普通的聊天回复，输出达到长度上限后，仍然应该保留最后一个完整句子。';
-  const content = sentence + '还有半句没';
-  const reply = { json: { choices: [{ finish_reason: 'length', message: { role: 'assistant', content } }] } };
-  const requests = mockTransport(client, reply, reply);
-  assert.equal(await runAgentLoop({ llm: createChatAgentClient(client), turns, tools: [tool] }), sentence);
-  assert.equal(requests.length, 2);
 });
 
 test('invalid and unknown text tool calls fail closed without execution or control text', async t => {

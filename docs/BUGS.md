@@ -9,6 +9,23 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 203 | 官网同步前检查更新会漏掉 GitHub 的新版本 | Windows 检查入口先返回官网指向的旧版 | 并行读取主仓库和官网，按已核对的清单序号选择 | 4.9.3 | launcher_flutter/test/windows_update_discovery_test.dart |
+| 202 | 新运行库缺少或损坏 FFmpeg 时仍选择精简升级，安装时被拒绝 | 启动器和安装器复用判据不同 | 对声明独立 FFmpeg 的运行库验证固定路径和文件摘要 | 4.9.3 | launcher_flutter/test/windows_update_download_test.dart |
+| 201 | 离线读取后配置被移走，保存时可能误建文件或改到另一份配置 | 读写由不同进程完成，遗失原配置来源 | 跨离线操作核对配置来源，文件恢复后再保存 | 4.9.3 | tests/launcher-offline-config.test.js、launcher_flutter/test/launcher_local_config_test.dart |
+| 200 | 已失效的微信 ID 或重名标题可能指向其他会话 | 内部 ID 回退为昵称，候选未排除标题冲突 | 复核标识与别名唯一性，后台不再补回已剔除的标题 | 4.9.3 | tests/test_bridge_recipient_identity.py、tests/test_refactor_t14_attempts.py |
+| 199 | 配置文件损坏或临时缺失时，默认值可能重新开启记录或定位 | 读取失败和首次安装走了同一套缺省行为 | 读取失败时关闭相关开关，已有文件暂时缺失时拒绝重建 | 4.9.3 | tests/config-broken.test.js、tests/config-trace-reload.test.js |
+| 198 | 修改日志等无关项也重置定位计时器，关闭后旧请求仍可能追查或写缓存 | 每次加载都重启任务，旧回调未核对当前状态 | 比较有效开关和地点，仅必要时重建，旧任务失效并在退出时清理 | 4.9.3 | tests/config-probe-reload.test.js、tests/config-reload-integration.test.js |
+| 197 | 关闭追踪或原文副本后仍写入新内容 | 记录器只在启动时读开关，旧格式布尔值与重复读盘也可能误开 | 原记录器实时读取生效值，校验分组和布尔值，重载复用已解析的内容 | 4.9.3 | tests/config-trace-reload.test.js、tests/config-reload-integration.test.js |
+| 196 | 删除或修改环境设置后，重载可能选错配置、端口、模型或人设目录 | 将旧文件合成的环境当作进程环境再次加载 | 保留环境对象引用，使用原始进程环境加载，删键与冷启动保持一致 | 4.9.3 | tests/config-env-reload.test.js |
+| 195 | 跨代迁移继承旧代强制更新，错误停用阈值也可能阻止启动 | 两条开发线使用不同的更新决策接口，旧策略没有完整隔离发布代次和无效阈值 | 统一决策入口，跨代只提示迁移，无效阈值不参与熔断；保留离线时已经确认的阻断结果 | 4.9.3 | `launcher_flutter/test/launcher_update_test.dart`、`launcher_flutter/test/launcher_lifecycle_test.dart`、`launcher_flutter/test/launcher_update_policy_test.dart` |
+| 194 | UIA 搜索超时后继续重试、迟到线程仍点击窗口；微信闪到前台后在其他程序输入也会取消发送 | 搜索线程复用其他线程的控件且未初始化 COM，超时不取消；接管判断把不同时间的前台状态与全局输入合并 | 搜索线程独立初始化和构造控件，保留窗口进程归属，共享发送剩余预算，取消后阻断后续动作并隔离仍在运行的窗口；按同次采样关联前台与输入 | 4.9.3 | `tests/test_uia_navigation.py`、`tests/test_refactor_t14_attempts.py`；微信 4.2.2.13 文件传输助手实测（搜索、中文、多行、emoji、后台发送） |
+| 193 | 开启语音时，模型故障提示也可能被合成为语音 | Bot 生成了 `error` 标记，Gateway 重组回复时遗漏，桥接异常保护无法识别 | 网关保留异常标记，并用真实 Node 回复执行 Python 语音判断和文字发送循环 | 4.9.3 | `tests/bridge-module-contracts.test.js`、`tests/test_bridge_module_contracts.py` |
+| 192 | 自定义数据目录后，插件图片和表情入队成功但桥接发送失败 | 内核将 `data/stickers` 解析到运行数据目录，桥接仍拼接程序根目录 | 图片发送和发送前复核共用与内核一致的目录解析，保留越界和文件安全校验 | 4.9.3 | `tests/bridge-module-contracts.test.js`、`tests/test_bridge_module_contracts.py` |
+| 191 | 非主人输入管理员魔咒后，口令虽被遮蔽，仍残留在消息字段并可能进入提示词或会话记忆 | 仅替换 `msg.text`，`spokenText` 与 `cleanText` 仍从原始正文生成 | 魔咒命中时统一用遮蔽文本构造下游消息；未授权输入仍按普通对话处理，口令不进入上下文、提示词或记忆 | 4.9.3 | `tests/bot.test.js`（非主人魔咒不进入结构化消息、回合、提示词和会话历史） |
+| 190 | Bing 返回首页或区域不符的结果，360 同址循环跳转或超时 | Bing 搜索入口缺少明确区域与语言，HTTP 跳转丢失服务端会话 Cookie | 使用明确区域的国际入口，识别首页响应并停止重复补搜；同源请求链携带临时 Cookie，补齐榜单错题过滤 | 4.7.3 | `tests/search-network.test.js`、`tests/search-adaptation.test.js`，真实联网查询 |
+| 189 | Flutter 启动器迁移后状态、主人/群聊选择、提醒与日记反馈、记忆恢复、诊断包和插件授权细节缺失或不一致 | Flutter 页面未完整承接旧版展示、联系人选择、恢复选择及权限确认行为，部分写入与命令结果处理也不完整 | 补齐状态字段与服务端时间戳、联系人选择及旧配置兼容、待保存设置刷新、提醒目标和日记状态、自动快照与失败处理、脱敏诊断资料和逐项权限选择 | 4.7.2 | `launcher_flutter/test/launcher_api_test.dart`、`persona_page_test.dart`、`reminders_page_test.dart`、`plugin_market_service_test.dart`、`launcher_regressions_test.dart`、`scripts/test-local-configuration.cjs` |
+| 188 | Markdown 的四至六级标题、引用及分隔线未完整适配启动器主题，长文和宽表格阅读不便 | 文档样式只覆盖部分元素，两个展示入口分别维护 Markdown 参数 | 统一为 LauncherMarkdown，补齐主题样式与阅读层级、限制正文宽度并让表格横向滚动 | 4.6.1 | `launcher_flutter/test/launcher_markdown_test.dart`（全部文字类型、5 份实际文档、深浅主题与窄宽窗口、表格滚动） |
+| 187 | 插件市场免责声明在深色模式下文字过暗，难以阅读 | Markdown 读取 Flutter 原生 Material 主题，无法继承 material_ui 启动器配色 | 文档页与插件图文介绍共用显式 Markdown 样式，标题、正文和链接使用启动器主题颜色 | 4.6.1 | `launcher_flutter/test/dialog_regressions_test.dart`（深色、浅色实际文字颜色及确认重试） |
 | 186 | 已生成回复但微信未发出，首条结果不明时还继续发送后面的内容 | 窗口异步激活后单次检查过早，已处理被误作已送达 | 等待并复核前台，明确未发与未确认回执，停止后续气泡与附件 | 4.6.4 | tests/test_text_foreground_wait.py、tests/test_user_flows.py、tests/server.test.js |
 | 185 | 旧格式没有包大小时，精简包失败后无法切换 | 切换前额外要求完整包元数据 | 缺少整组元数据时仍核验同标签的完整包校验值，部分冲突不放行 | 4.6.4 | windows_update_download_test.dart、launcher_update_test.dart |
 | 184 | 正常桥接信息标红并计入错误 | 直接按 stderr 判断所有级别 | 两页优先取结构化级别，保留真实错误 | 4.6.4 | launcher_regressions_test.dart |

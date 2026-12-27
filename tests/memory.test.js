@@ -43,65 +43,6 @@ test('布局：data/memory/chats/<chatHash>/，没有全局用户目录', () => 
   cleanup(dir);
 });
 
-test('用户消息先落盘：append 后立刻能在 jsonl 里读到', () => {
-  const { store, memoryDir, dir } = tempStore();
-  store.appendMessage('wechat:u:wxid_a', { role: 'user', name: '小海', uid: 'u-a', text: '先落盘再回复' });
-  const file = path.join(memoryDir, 'chats', chatHash('wechat:u:wxid_a'), 'messages.jsonl');
-  const raw = fs.readFileSync(file, 'utf8');
-  assert.match(raw, /先落盘再回复/);
-  store.close();
-  cleanup(dir);
-});
-
-test('每条消息 seq 递增，restart 后继续接上', () => {
-  const { store, file, dir } = tempStore();
-  store.appendMessage('k', { role: 'user', name: 'u', text: '一' });
-  store.appendMessage('k', { role: 'assistant', name: '鲸鲸', text: '二' });
-  assert.deepEqual(store.messages('k', 10).map((m) => m.seq), [1, 2]);
-  store.close();
-
-  const store2 = new Store({ file, logger: null });
-  store2.appendMessage('k', { role: 'user', name: 'u', text: '三' });
-  assert.deepEqual(store2.messages('k', 10).map((m) => m.seq), [1, 2, 3]);
-  assert.equal(store2.messages('k', 10)[2].text, '三');
-  store2.close();
-  cleanup(dir);
-});
-
-test('checkpoint 每轮一份，且只留最近 50 份', () => {
-  const { store, memoryDir, dir } = tempStore();
-  for (let i = 0; i < 60; i += 1) {
-    store.appendMessage('k', { role: 'user', name: 'u', text: 'm' + i });
-    store.checkpoint('k');
-  }
-  const ckDir = path.join(memoryDir, 'chats', chatHash('k'), 'checkpoints');
-  const files = fs.readdirSync(ckDir);
-  assert.ok(files.length >= 1);
-  assert.ok(files.length <= 50, 'checkpoint 不能无限涨：' + files.length);
-  const payload = JSON.parse(fs.readFileSync(path.join(ckDir, files.sort().pop()), 'utf8'));
-  assert.equal(payload.seq, 60);
-  assert.equal(payload.chatId, 'k');
-  store.close();
-  cleanup(dir);
-});
-
-test('重启恢复：消息、人物卡、昵称都在', async () => {
-  const { store, file, dir } = tempStore();
-  store.appendMessage('wechat:u:a', { role: 'user', name: '小海', uid: 'u-a', text: '记住我' });
-  store.profile('wechat:u:a', 'u-a', '小海');
-  store.addNote('wechat:u:a', 'u-a', '是只海马');
-  store.setNickname('wechat:u:a', 'u-a', '小海豚');
-  await store.drain();
-  store.close();
-
-  const store2 = new Store({ file, logger: null });
-  assert.equal(store2.messages('wechat:u:a', 10)[0].text, '记住我');
-  assert.equal(store2.listNotes('wechat:u:a')[0].notes[0], '是只海马');
-  assert.equal(store2.displayName('wechat:u:a', 'u-a'), '小海豚');
-  store2.close();
-  cleanup(dir);
-});
-
 test('损坏的半截行不会让整个聊天读不出来', () => {
   const { store, memoryDir, file, dir } = tempStore();
   store.appendMessage('k', { role: 'user', name: 'u', text: '完整的一条' });

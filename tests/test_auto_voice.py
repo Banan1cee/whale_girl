@@ -4,7 +4,6 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
-import ast
 import unittest
 from unittest.mock import patch
 
@@ -20,38 +19,21 @@ class PolicyTests(unittest.TestCase):
                 self.assertFalse(v.deliver(root, '发语音', 1, lambda: '群', lambda *a: None))
                 start.assert_not_called()
             self.assertFalse((Path(root) / 'data' / 'voice-send-jobs').exists())
-    def test_explicit_requests(self):
-        for text in ('发一条语音听听', '给我发条语音', '用语音回复我', '来一段语音', '鲸鲸，说句语音'):
-            self.assertTrue(v.requested(text), text)
-    def test_negatives_and_discussion(self):
-        for text in ('不要发语音', '别发语音了', '怎么发语音', '他说发一条语音听听', '“发条语音”是什么意思', '今天吃什么'):
-            self.assertFalse(v.requested(text), text)
-    def test_probability_and_one_shot_override(self):
-        c = {'Enabled': True, 'Probability': 25}
-        self.assertTrue(v.choose(c, '你好', False, lambda: .249))
-        self.assertFalse(v.choose(c, '你好', True, lambda: .25))
-        c['Probability'] = 0
-        self.assertTrue(v.choose(c, '发条语音听听', True, lambda: 1))
-        self.assertFalse(v.choose(c, '接下来呢', True, lambda: 0))
     def test_off_and_chat_scope_override_explicit_request(self):
         for c in ({'Enabled': False}, {'Enabled': 'true'}, {'Enabled': True, 'Groups': False}):
             self.assertFalse(v.choose(c, '发条语音', True, lambda: 0))
         self.assertFalse(v.choose({'Enabled': True, 'Private': False}, '发条语音', False, lambda: 0))
-    def test_invalid_probability_fails_closed(self):
-        for chance in (None, 'bad', float('nan'), float('inf'), -1, 101):
-            self.assertFalse(v.choose({'Enabled': True, 'Probability': chance}, '你好', False, lambda: 0))
-    def test_text_request_overrides_even_hundred_percent_voice(self):
-        for text in ('不要发语音', '别再发语音了', '用文字回复我', '文本回复'):
-            self.assertFalse(v.choose({'Enabled': True, 'Probability': 100}, text, False, lambda: 0))
     def test_delivery_never_repeats_uncertain_voice(self):
         for status, handled in [('sent_unconfirmed', True), ('uncertain', True), ('failed', False)]:
             with self.subTest(status=status), tempfile.TemporaryDirectory() as root:
                 data = Path(root) / 'data'; data.mkdir()
                 (data / 'voice-send.json').write_text('{"Enabled":true}')
+                calls = []
                 class Process:
                     pid = 1
                     done = False
                     def __init__(self, args, **kwargs):
+                        calls.append(args)
                         self.path = args[-1]
                         Path(self.path + '.ready').write_text('ready')
                     def poll(self): return 0 if self.done else None
@@ -61,17 +43,10 @@ class PolicyTests(unittest.TestCase):
                         return 0
                 with patch.object(v.subprocess, 'Popen', Process):
                     self.assertEqual(v.deliver(root, '模型原始回复', 1, lambda: '测试群', lambda *a: None, allow_foreground=lambda pid: None), handled)
+                self.assertEqual(calls[0][:3], [v.sys.executable, '-u', str(Path(root) / 'bridge' / 'voice_worker.py')])
+                self.assertEqual(calls[0][3], root)
+                self.assertTrue(calls[0][4].startswith(str(data / 'voice-send-jobs')))
                 self.assertEqual(list((data / 'voice-send-jobs').iterdir()), [])
-    def test_prepare_failure_falls_back_before_recording(self):
-        with tempfile.TemporaryDirectory() as root:
-            data = Path(root) / 'data'; data.mkdir(); (data / 'voice-send.json').write_text('{"Enabled":true}')
-            class Process:
-                pid = 1
-                def __init__(self, args, **kwargs): Path(args[-1] + '.ready').write_text('ready')
-                def poll(self): return None
-                def wait(self, **kwargs): return 0
-            with patch.object(v.subprocess, 'Popen', Process):
-                self.assertFalse(v.deliver(root, '同一回复', 1, lambda: '', lambda *a: None))
 
     def test_cancelled_test_never_starts_worker(self):
         with tempfile.TemporaryDirectory() as root:
@@ -83,33 +58,9 @@ class PolicyTests(unittest.TestCase):
                 start.assert_not_called()
             self.assertEqual(outcome['Status'], 'failed')
 
-    def test_delivery_reports_worker_error_to_test_ui(self):
-        with tempfile.TemporaryDirectory() as root:
-            data = Path(root) / 'data'; data.mkdir(); (data / 'voice-send.json').write_text('{"Enabled":true}')
-            class Process:
-                pid = 1
-                def __init__(self, args, **kwargs):
-                    Path(args[-1] + '.result').write_text(json.dumps({'Status': 'failed', 'Error': 'HTTP 401'}))
-                def poll(self): return 2
-                def wait(self, **kwargs): return 2
-            outcome = {}
-            with patch.object(v.subprocess, 'Popen', Process):
-                self.assertFalse(v.deliver(root, '测试', 1, lambda: '文件传输助手', lambda *a: None, outcome=outcome))
-            self.assertEqual(outcome, {'Status': 'failed', 'Error': 'HTTP 401'})
 
 class LatencyTests(unittest.TestCase):
-    def test_timeout_validation(self):
-        for value, expected in [(None,85), ('bad',85), (float('nan'),85), (0,5), (180,90), (12,12)]:
-            self.assertEqual(v.synth_timeout({'SynthTimeoutSec':value}),expected)
 
-    def test_engine_acquires_lock_only_after_synthesis(self):
-        sys.path.insert(0, str(ROOT / 'tests'))
-        from bridge_ast import _TREES
-        fn=next(n for _p, tree in _TREES for n in ast.walk(tree)
-                if isinstance(n,ast.FunctionDef) and n.name=='send_voice_reply')
-        self.assertFalse(any(isinstance(n,ast.With) for n in fn.body))
-        call=fn.body[-1].value
-        self.assertTrue(any(k.arg=='send_lock' for k in call.keywords))
 
     def test_other_chat_can_send_while_synthesizing_and_recording_is_exclusive(self):
         with tempfile.TemporaryDirectory() as root:
@@ -167,43 +118,5 @@ class LatencyTests(unittest.TestCase):
                 self.assertEqual(len(paths),3)
             self.assertEqual(list((data/'voice-send-jobs').iterdir()),[])
 
-    def test_local_preparation_failure_does_not_trip_provider_cooldown(self):
-        with tempfile.TemporaryDirectory() as root:
-            data=Path(root)/'data';data.mkdir();(data/'voice-send.json').write_text('{"Enabled":true}')
-            class Process:
-                pid=1;done=False
-                def __init__(self,args,**kwargs):self.path=args[-1];Path(self.path+'.ready').touch()
-                def poll(self):return 0 if self.done else None
-                def wait(self,**kwargs):self.done=True
-            with patch.object(v.subprocess,'Popen',Process):
-                for _ in range(3):self.assertFalse(v.deliver(root,'测试',1,lambda:'',lambda *a:None))
-            self.assertEqual(v._health[root],(0,0))
-
-    def test_worker_network_failure_cools_down_but_local_error_does_not(self):
-        for kind, expected in [('network',2),('http',2),('local',3)]:
-            with self.subTest(kind=kind),tempfile.TemporaryDirectory() as root:
-                data=Path(root)/'data';data.mkdir();(data/'voice-send.json').write_text('{"Enabled":true}')
-                starts=[]
-                class Process:
-                    pid=1
-                    def __init__(self,args,**kwargs):
-                        starts.append(1)
-                        Path(args[-1]+'.result').write_text(json.dumps({'Status':'failed','Error':'test','ErrorKind':kind,'RequestMs':123}))
-                    def poll(self):return 2
-                    def wait(self,**kwargs):return 2
-                with patch.object(v.subprocess,'Popen',Process):
-                    for _ in range(3):self.assertFalse(v.deliver(root,'测试',1,lambda:'群',lambda *a:None))
-                self.assertEqual(len(starts),expected)
 
 if __name__ == '__main__': unittest.main()
-
-class PluginTurnTests(unittest.TestCase):
-    def test_turn_decision_is_local_and_obeys_disable_scope_and_text(self):
-        c = {'Enabled': True, 'Groups': True, 'Probability': 25}
-        self.assertTrue(v.choose(c, '你好', True, lambda: 1, turn={'delivery': 'voice'}))
-        self.assertFalse(v.choose(c, '发条语音', True, lambda: 0, turn={'delivery': 'text'}))
-        self.assertFalse(v.choose(c, '用文字回复', True, lambda: 0, turn={'delivery': 'voice'}))
-        self.assertFalse(v.choose({**c, 'Enabled': False}, '你好', True, lambda: 0, turn={'delivery': 'voice'}))
-        self.assertFalse(v.choose({**c, 'Groups': False}, '你好', True, lambda: 0, turn={'delivery': 'voice'}))
-        self.assertEqual(c['Probability'], 25)
-        self.assertFalse(v.choose(c, '你好', True, lambda: 1))

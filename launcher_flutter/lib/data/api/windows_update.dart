@@ -30,7 +30,8 @@ class WindowsUpdate {
   }
 
   static Future<bool> canReuseRuntime(String root, String id) async {
-    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(id)) return false;
+    final sha256Pattern = RegExp(r'^[a-f0-9]{64}$');
+    if (!sha256Pattern.hasMatch(id)) return false;
     final runtime = p.join(root, 'runtime');
     try {
       if (await File(p.join(runtime, 'runtime-id.txt')).readAsString() != id) {
@@ -38,13 +39,28 @@ class WindowsUpdate {
       }
       final metadata = jsonDecode(
           await File(p.join(runtime, 'manifest.json')).readAsString());
-      for (final entry in {
+      if (metadata is! Map<String, dynamic>) return false;
+      final binaries = {
         'node': 'node.exe',
-        'python': p.join('python', 'python.exe')
-      }.entries) {
+        'python': p.join('python', 'python.exe'),
+      };
+      // 老运行库没有独立 FFmpeg。新清单须与精简安装器的固定路径一致，不按清单拼接任意路径。
+      if (metadata.containsKey('ffmpeg')) {
+        final ffmpeg = metadata['ffmpeg'];
+        if (ffmpeg is! Map ||
+            ffmpeg['path'] != 'runtime/ffmpeg/bin/ffmpeg.exe') {
+          return false;
+        }
+        binaries['ffmpeg'] = p.join('ffmpeg', 'bin', 'ffmpeg.exe');
+      }
+      for (final entry in binaries.entries) {
+        final expected = metadata[entry.key]['sha256'];
+        if (expected is! String || !sha256Pattern.hasMatch(expected)) {
+          return false;
+        }
         final file = File(p.join(runtime, entry.value));
         final digest = await sha256.bind(file.openRead()).first;
-        if (digest.toString() != metadata[entry.key]['sha256']) return false;
+        if (digest.toString() != expected) return false;
       }
       return await File(p.join(runtime, 'python', 'python312.zip')).exists() &&
           await File(p.join(runtime, 'python', 'Lib', 'site-packages',
@@ -241,11 +257,20 @@ class WindowsUpdate {
               ? '下载'
               : '重试';
       progress('正在$action$label（$source）…');
+      progress(prefix.isEmpty ? '正在连接官方下载源…' : '正在切换备用下载源…');
       String reason;
       try {
         final response = await _open('$prefix$base/$filename', offset: offset);
         reason = await _receive(response, file, offset, expected?.bytes, hash,
-            (percent) => progress('$label · $source · $percent%'));
+            (received, total) {
+          final downloaded = (received / 1048576).toStringAsFixed(1);
+          if (total != null && total > 0) {
+            progress('正在下载 ${(received * 100 ~/ total).clamp(0, 100)}%'
+                '（$downloaded / ${(total / 1048576).toStringAsFixed(1)} MB） · $label · $source');
+          } else {
+            progress('正在下载 $downloaded MB（总大小未知） · $label · $source');
+          }
+        });
         _checkActive();
         if (reason.isEmpty) return file;
         // 服务器忽略范围时已从头写入。范围错误或校验失败时丢弃本次内容。
@@ -278,7 +303,7 @@ class WindowsUpdate {
   }
 
   Future<String> _receive(http.StreamedResponse response, File file, int offset,
-      int? expected, String hash, void Function(int) progress) async {
+      int? expected, String hash, void Function(int, int?) progress) async {
     final append = response.statusCode == 206;
     final length = response.contentLength;
     final start = append ? offset : 0;
@@ -307,9 +332,11 @@ class WindowsUpdate {
         received += chunk.length;
         if (received > (total ?? limit)) return '安装包大小不匹配';
         await output.writeFrom(chunk);
-        if (total != null && total > 0 && received * 100 ~/ total != percent) {
-          percent = received * 100 ~/ total;
-          progress(percent);
+        final nextPercent =
+            total != null && total > 0 ? received * 100 ~/ total : null;
+        if (nextPercent == null || nextPercent != percent) {
+          percent = nextPercent ?? -1;
+          progress(received, total);
         }
       }
     } finally {

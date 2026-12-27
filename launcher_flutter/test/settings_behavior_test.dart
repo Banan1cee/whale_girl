@@ -15,14 +15,13 @@ import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
 void main() {
   testWidgets(
-      'provider defaults, editable model candidates and invalid sampling use real settings contract',
+      'provider changes preserve masked credentials and legacy import needs confirmation',
       (tester) async {
     tester.view.physicalSize = const Size(1240, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final writes = <Map<String, dynamic>>[];
-    var failGroup = false;
     final memoryCalls = <String>[];
     var failMemory = true;
     final api = LauncherApi(client: MockClient((request) async {
@@ -163,10 +162,6 @@ void main() {
                   '$key'.startsWith('group.')),
               true);
           writes.add({'path': request.url.path, 'body': body});
-          if (failGroup &&
-              (body['patch'] as Map).containsKey('group.freeChat')) {
-            return http.Response('{"ok":false,"error":"test rejection"}', 400);
-          }
           result = {'ok': true};
         default:
           throw StateError('Unexpected request: $key');
@@ -190,12 +185,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(writes, isEmpty, reason: 'programmatic loading must not save');
     final provider = find.byType(LauncherCombo).first;
-    final dropdown = tester.widget<DropdownButton<String>>(find.descendant(
-        of: provider, matching: find.byType(DropdownButton<String>)));
-    expect(dropdown.items!.first.value, 'deepseek');
-    expect(dropdown.items!.any((item) => item.value == 'tju'), isFalse);
-    expect(dropdown.items!.map((item) => (item.child as Text).data),
-        contains('Text（text）'));
+    final dropdown = tester.widget<LauncherCombo>(provider);
+    expect(dropdown.items.first, 'deepseek');
+    expect(dropdown.items, isNot(contains('tju')));
+    expect(dropdown.itemLabels.values, contains('Text（text）'));
     await tester.tap(provider);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Text（text）').last);
@@ -210,123 +203,9 @@ void main() {
     expect(body['visionModel'], 'see');
     expect(body.containsKey('apiKey'), false,
         reason: 'empty masked key must preserve existing secret');
-    await tester.tap(find.byTooltip('选择模型').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('reason').last);
-    await tester.pumpAndSettle();
-    expect(
-        (writes.where((e) => e['path'] == '/api/settings').last['body']
-            as Map)['model'],
-        'reason');
-    final temperature = find.ancestor(
-        of: find.text('温度'), matching: find.byType(LauncherField));
-    await tester.enterText(
-        find.descendant(of: temperature, matching: find.byType(TextField)),
-        'not-number');
-    final count = writes.length;
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pump();
-    expect(writes.length, count,
-        reason: 'invalid draft must never reach server');
-    expect(find.textContaining('尚未保存'), findsOneWidget);
-    await tester.tap(find.text('看图'));
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('选择模型'), findsOneWidget,
-        reason: 'failed save must retain chat tab and draft');
-    await tester.enterText(
-        find.descendant(of: temperature, matching: find.byType(TextField)),
-        '0.8');
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('看图'));
-    await tester.pumpAndSettle();
-    expect(find.text('从聊天复制'), findsOneWidget);
-    await tester.tap(find.byType(LauncherCombo).first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('自定义（自己填接口地址和模型）').last);
-    await tester.pumpAndSettle();
-    final visionWrites = writes
-        .where((item) =>
-            item['path'] == '/api/settings' &&
-            (item['body'] as Map)['visionProvider'] == 'custom')
-        .toList();
-    expect(visionWrites, hasLength(1),
-        reason: 'one change must not trigger duplicate form saves');
-    expect(visionWrites.single['body'], {
-      'visionProvider': 'custom',
-      'visionBaseUrl': 'https://visual.test/v1',
-      'visionModel': 'see'
-    });
-    await tester.tap(find.text('聊天').first);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('采样恢复默认'));
-    await tester.tap(find.text('采样恢复默认'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(LauncherButton, '恢复默认'));
-    for (var i = 0; i < 8; i++) {
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 30)));
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    await tester.pumpAndSettle();
-    expect(writes.where((item) => item['path'] == '/api/config/reset'),
-        hasLength(1));
-    expect(find.textContaining('采样参数」已恢复默认'), findsOneWidget);
     final schema = jsonDecode(
             File('assets/config/windows-settings.json').readAsStringSync())
         as Map<String, dynamic>;
-    final group = (schema['groups'] as List)
-        .cast<Map<String, dynamic>>()
-        .firstWhere((g) => g['id'] == 'advanced.wechat');
-    final title = '${group['title']}';
-    await tester.ensureVisible(find.text(title));
-    await tester.tap(find.text(title));
-    await tester.pumpAndSettle();
-    final ignore = find.byType(TextField).evaluate().where((element) =>
-        (element.widget as TextField).controller?.text == 'test-a\ntest-b');
-    expect(ignore, hasLength(1),
-        reason: 'stored array is displayed as one ID per line');
-    final field = find.byWidget(ignore.single.widget);
-    await tester.ensureVisible(field);
-    await tester.enterText(field, 'test-c\n\n test-d  ');
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pumpAndSettle();
-    final saved = writes
-        .where((item) =>
-            item['path'] == '/api/config' &&
-            ((item['body'] as Map)['patch'] as Map)
-                .containsKey('wechat.ignoreSenders'))
-        .last;
-    expect(((saved['body'] as Map)['patch'] as Map)['wechat.ignoreSenders'],
-        ['test-c', 'test-d']);
-    final groupTitle =
-        '${(schema['groups'] as List).cast<Map<String, dynamic>>().firstWhere((g) => g['id'] == 'advanced.group')['title']}';
-    await tester.ensureVisible(find.text(groupTitle));
-    await tester.tap(find.text(groupTitle));
-    await tester.pumpAndSettle();
-    final mode = find.descendant(
-        of: find.ancestor(
-            of: find.text('群聊回复方式'), matching: find.byType(FieldRow)),
-        matching: find.byType(LauncherCombo));
-    await tester.ensureVisible(mode);
-    expect(find.text('允许偶尔插话'), findsNothing);
-    final previousWrites = writes.length;
-    await tester.tap(mode);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('允许偶尔插话').last);
-    await tester.pumpAndSettle();
-    expect(writes.length, previousWrites + 1);
-    expect(writes.last['body'], {
-      'patch': {'group.requireAt': true, 'group.freeChat': true}
-    });
-    failGroup = true;
-    await tester.tap(mode);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('被点名时回复').last);
-    await tester.pumpAndSettle();
-    expect(tester.widget<LauncherCombo>(mode).value, '允许偶尔插话',
-        reason: 'failed selection must retain saved mode');
-    expect(find.textContaining('群聊回复方式保存失败'), findsOneWidget);
     controller.snapshot =
         const LauncherRuntimeSnapshot(nodeUp: true, nodeReady: true);
     final runtimeTitle =

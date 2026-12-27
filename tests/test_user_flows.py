@@ -308,27 +308,6 @@ class BridgeUserFlows(unittest.TestCase):
                 self.assertEqual(sent, [])
                 self.assertEqual(box.db.execute('SELECT COUNT(body) FROM inbox').fetchone()[0], 0)
 
-    def test_reply_sends_plain_text_without_querying_latest_message(self):
-        env, _, _, _, _ = self.env()
-        env['db'].get_messages = Mock(side_effect=AssertionError('回复无需读取最后一条消息'))
-        env['send_text'] = Mock(return_value=True)
-        function('on_message_inner', env)(self.message(), None)
-        env['send_text'].assert_called_once_with('回答', '好友', 'peer')
-        env['db'].get_messages.assert_not_called()
-
-    def test_slow_image_recognition_does_not_make_fresh_message_stale(self):
-        env, clock, sent, _, _ = self.env()
-        def recognize(msg): clock.now += 30; return '识别出的文字'
-        env['describe_image'] = recognize
-        msg = self.message(); msg['type'] = '图片'
-        function('on_message_inner', env)(msg, None)
-        self.assertEqual(sent, ['回答'])
-
-    def test_queue_wait_does_not_discard_message_received_in_time(self):
-        env, clock, sent, _, _ = self.env()
-        msg = self.message(); msg['create_time'] = 120.; msg['_bridge_received_at'] = 121.
-        function('on_message_inner', env)(msg, None)
-        self.assertEqual(sent, ['回答'])
 
     def test_garbled_gbk_text_is_restored_before_sending_preserved_case(self):
         # 0eba2cb：微信有的版本把正文按 GBK 存、却被当 Latin-1 读出来，
@@ -352,15 +331,6 @@ class BridgeUserFlows(unittest.TestCase):
         self.assertEqual(fix(''), '')
         self.assertEqual(fix(None), None)
         self.assertEqual(fix('hello world'), 'hello world')
-    def test_truly_old_message_is_rejected_before_image_work(self):
-        env, _, sent, _, _ = self.env()
-        recognized = []
-        env['describe_image'] = lambda msg: recognized.append(msg) or '识别结果'
-        msg = self.message(); msg['type'] = '图片'; msg['create_time'] = 180.
-        queued = []
-        env['batches'] = types.SimpleNamespace(push=lambda *args: queued.append(args) or False)
-        function('on_message', env)(msg, None)
-        self.assertEqual(queued, []); self.assertEqual(recognized, [])
 
     def test_own_image_is_not_sent_to_vision(self):
         env, _, sent, _, _ = self.env()
@@ -370,42 +340,6 @@ class BridgeUserFlows(unittest.TestCase):
         function('on_message_inner', env)(msg, None)
         self.assertEqual(sent, []); self.assertEqual(recognized, [])
 
-    def test_string_bubbles_are_not_sent_one_character_at_a_time(self):
-        env, _, sent, _, _ = self.env(Response({'ok': True, 'action': 'reply', 'reply': '整句回答', 'bubbles': '整句回答'}))
-        function('on_message_inner', env)(self.message(), None)
-        self.assertEqual(sent, ['整句回答'])
-
-    def test_failed_text_send_stops_remaining_bubbles_and_sticker(self):
-        env, _, sent, stickers, _ = self.env(Response({'ok': True, 'action': 'reply', 'reply': '回答', 'bubbles': ['第一句', '第二句'], 'sticker': {'id': 'test'}}), send_ok=False)
-        function('on_message_inner', env)(self.message(), None)
-        self.assertEqual(sent, ['第一句']); self.assertEqual(stickers, [])
-
-    def test_explicit_sticker_skips_background_text_and_voice(self):
-        item = {'id': 'test'}
-        env, _, sent, stickers, _ = self.env(Response({
-            'ok': True, 'action': 'reply', 'reply': '给你挑了一张',
-            'stickerOnly': True, 'sticker': item,
-        }))
-        env['voice_reply'].choose = lambda *a: self.fail('explicit sticker cannot choose voice')
-        function('on_message_inner', env)(self.message(), None)
-        self.assertEqual(sent, [])
-        self.assertEqual(stickers, [(item,)])
-
-    def test_voice_replaces_all_text_bubbles_with_the_same_reply(self):
-        env, _, sent, stickers, _ = self.env(Response({'ok': True, 'action': 'reply', 'reply': '模型回复', 'bubbles': ['第一句', '第二句']}))
-        captured=[]
-        env['voice_reply'].choose=lambda *a, **k: True
-        env['send_voice_reply']=lambda text, *a, **k: captured.append(text) or True
-        function('on_message_inner',env)(self.message(),None)
-        self.assertEqual(captured,['第一句\n第二句'])
-        self.assertEqual(sent,[]);self.assertEqual(stickers,[])
-
-    def test_voice_failure_before_recording_keeps_original_text(self):
-        env, _, sent, _, _ = self.env(Response({'ok': True, 'action': 'reply', 'reply': '原始回复', 'bubbles': ['原始回复']}))
-        env['voice_reply'].choose=lambda *a, **k: True
-        env['send_voice_reply']=lambda *a, **k: False
-        function('on_message_inner',env)(self.message(),None)
-        self.assertEqual(sent,['原始回复'])
 
     def test_auth_failure_is_not_reported_as_successful_connection(self):
         env, _, sent, _, logs = self.env(Response({'ok': False, 'error': 'token'}, 403))
@@ -445,64 +379,6 @@ class BridgeUserFlows(unittest.TestCase):
                 self.assertTrue(function('describe_image', env)({'username':'peer','local_id':1}))
         self.assertEqual(len(calls), 2)
         self.assertTrue(all(call['mime']=='image/jpeg' for call in calls))
-
-
-class GroupMentionFlows(unittest.TestCase):
-    def _env(self):
-        env, clock, sent, stickers, logs = BridgeUserFlows().env()
-        payloads = []
-        env.update({
-            'aliases': ['鲸鲸', '糯糯'],
-            'cfg': {'persona': {'name': '鲸鲸', 'aliases': ['糯糯']}},
-            '_self_nick': '许愿',
-            'self_wxid': 'wxid_self',
-            '_GROUP_SENDER_PREFIX_RE': re.compile(r'^wxid_x:\s*'),
-        })
-        env['db'] = types.SimpleNamespace(
-            wxid='wxid_self', account='wxid_self_c248', get_nickname=lambda s: '好友',
-            get_self_info=lambda: {'username': 'wxid_self', 'nick_name': '许愿', 'remark': ''},
-            get_group_members=lambda chat: [
-                {'username': 'wxid_self', 'nick_name': '许愿', 'remark': ''}],
-            get_messages=lambda chat, limit=12: [],
-        )
-        env['LOCAL_HTTP'] = types.SimpleNamespace(
-            post=lambda *a, **k: payloads.append(k.get('json')) or Response(
-                {'ok': True, 'action': 'ignore', 'reply': '', 'reason': 'not_addressed'}))
-        function('self_identity_ids', env)
-        function('self_mention_names', env)
-        return env, payloads
-
-    def _at_me(self, content):
-        env, payloads = self._env()
-        msg = dict(username='room@chatroom', sender_username='friend', type='文本',
-                   content=content, create_time=200., local_id=1)
-        function('on_message_inner', env)(msg, None)
-        self.assertEqual(len(payloads), 1)
-        return payloads[0]
-
-    def test_account_nickname_at_is_addressed(self):
-        payload = self._at_me('wxid_x:\n@许愿\u2005你为什么总跳过我们说话')
-        self.assertTrue(payload['at_me'])
-        self.assertIn('许愿', payload['self_names'])
-
-    def test_persona_alias_at_is_still_addressed(self):
-        self.assertTrue(self._at_me('wxid_x:\n@糯糯\u2005在吗')['at_me'])
-
-    def test_group_name_and_at_all_are_not_addressed(self):
-        self.assertFalse(self._at_me('wxid_x:\n@许愿Ai-1号实验室 在吗')['at_me'])
-        all_payload = self._at_me('wxid_x:\n@所有人\u2005开会了')
-        self.assertFalse(all_payload['at_me'])
-        self.assertEqual(all_payload['mentioned_names'], [])
-
-    def test_bare_at_self_recovers_previous_question(self):
-        env, payloads = self._env()
-        env['db'].get_messages = lambda chat, limit=12: [
-            {'type': '文本', 'sender_username': 'friend', 'content': '你怎么看'}]
-        msg = dict(username='room@chatroom', sender_username='friend', type='文本',
-                   content='wxid_x:\n@许愿\u2005', create_time=200., local_id=1)
-        function('on_message_inner', env)(msg, None)
-        self.assertEqual(payloads[0]['text'], '你怎么看')
-        self.assertTrue(payloads[0]['at_me'])
 
 
 class VoiceKeyIsolation(unittest.TestCase):

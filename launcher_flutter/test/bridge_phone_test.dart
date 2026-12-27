@@ -9,7 +9,7 @@ import 'package:whale_launcher/platform/host_control.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/ui/pages/diagnostics_page.dart';
 import 'package:whale_launcher/app/launcher_controller.dart';
-import 'launcher_regressions_test.dart' show themed;
+import 'support/themed.dart' show themed;
 import 'dart:ui' show Size;
 import 'package:whale_launcher/platform/voice_host.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';

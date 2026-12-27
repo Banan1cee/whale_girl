@@ -239,15 +239,37 @@ for (const [name, options] of [
   });
 }
 
-test('the delegated Node task runs once and its failure remains a failure without claiming C# cases', () => {
+test('the delegated Node task honors CI concurrency and preserves failure status without claiming C# cases', () => {
   const { plan, api } = nestedFixture();
   const calls = [];
-  const result = api.runTasks(plan, { ids: ['node-tests'], root: ROOT,
-    spawn(file, args) { calls.push({ file, args }); return { status: 23 }; } });
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].file, process.execPath);
-  assert.deepEqual(Array.from(calls[0].args), ['--test', '--test-concurrency=4', 'tests/*.test.js']);
-  assert.equal(result.exitCode, 1);
-  assert.equal(result.tasks[0].status, 'error');
-  assert.equal(result.tasks[0].caseExecution, 'not_observed');
+  for (const [env, concurrency] of [[{}, '4'], [{ WHALE_NODE_TEST_CONCURRENCY: '1' }, '1']]) {
+    calls.length = 0;
+    const result = api.runTasks(plan, { ids: ['node-tests'], root: ROOT, env,
+      spawn(file, args) { calls.push({ file, args }); return { status: 23 }; } });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].file, process.execPath);
+    assert.deepEqual(Array.from(calls[0].args), ['--test', `--test-concurrency=${concurrency}`, 'tests/*.test.js']);
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.tasks[0].status, 'error');
+    assert.equal(result.tasks[0].caseExecution, 'not_observed');
+  }
+});
+
+test('Windows CI can serialize Node tests without changing local defaults or suppressing failures', () => {
+  const { plan, api } = nestedFixture();
+  for (const [platform, env, expected] of [
+    ['win32', { WHALE_NODE_TEST_CONCURRENCY: '1' }, 1],
+    ['win32', {}, 4],
+    ['linux', { WHALE_NODE_TEST_CONCURRENCY: '1' }, 4],
+  ]) {
+    const calls = [];
+    const result = api.runTasks(plan, {
+      ids: ['node-tests'], root: ROOT, platform, env,
+      spawn(file, args) { calls.push([file, ...args]); return { status: 23 }; },
+    });
+    assert.deepEqual(calls, [[process.execPath, '--test', '--test-concurrency=' + expected, 'tests/*.test.js']]);
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.tasks[0].commands[0].exitCode, 23);
+    assert.equal(result.tasks[0].status, 'error');
+  }
 });

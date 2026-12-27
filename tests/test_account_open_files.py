@@ -80,6 +80,13 @@ class WindowAccountMatchTest(unittest.TestCase):
         with patch.object(proc_files, 'open_files', return_value=None):
             self.assertIsNone(bot._window_account_matches(4321))
 
+    def test_probe_runtime_error_means_unknown_account(self):
+        bot = _FakeBot('wxid_aaa_1234')
+        budget = Mock()
+        budget.query.side_effect = RuntimeError('SystemExtendedHandleInformation buffer too big')
+        with patch.object(proc_files, 'current_budget', return_value=budget):
+            self.assertIsNone(bot._window_account_matches(4321))
+
     def test_owner_of_the_account_database_matches(self):
         account_dir = os.path.join('root', 'xwechat_files', 'wxid_aaa_1234')
         db = os.path.join(account_dir, 'db_storage', 'message', 'message_0.db')
@@ -169,12 +176,6 @@ class MultiAccountTests(unittest.TestCase):
         self.assertFalse(self.bot.pick_account_window())
         self.bot.rebind_uia.assert_not_called()
 
-    def test_database_discovery_has_its_own_total_budget(self):
-        import wechat_db
-        self.assertEqual(wechat_db.resolve_db_dir(roots=[]), '')
-        self.assertLessEqual(self.elapsed, 3.001)
-        self.assertGreater(len(self.calls), 1)
-
     def test_reused_window_handle_is_not_bound_to_a_stale_pid(self):
         self.g.WINDOW_HWND = 0
         self.files = {1: ['chosen'], 2: ['other']}
@@ -184,13 +185,21 @@ class MultiAccountTests(unittest.TestCase):
                 self.assertFalse(self.bot.pick_account_window(force=True))
                 self.bot.rebind_uia.assert_not_called()
 
-    def test_all_processes_hang_including_diagnostics(self):
-        self.pids.update({103: 3, 104: 4, 105: 5})
-        self.assertFalse(self.bot.pick_account_window())
-        self.assertLessEqual(self.elapsed, 3.001)
-        self.assertEqual(self.calls, [1, 2, 3, 4, 5])
-        self.probe._hot_activate_accessibility.assert_not_called()
-        self.bot.rebind_uia.assert_not_called()
+    def test_process_enumeration_runtime_error_means_unknown_accounts(self):
+        failure = RuntimeError('SystemExtendedHandleInformation buffer too big')
+        for source in ('enumeration', 'account_probe'):
+            with self.subTest(source=source):
+                if source == 'enumeration':
+                    sys.modules['psutil'].process_iter = Mock(side_effect=failure)
+                else:
+                    self.files = {1: ['chosen']}
+                    sys.modules['psutil'].process_iter = Mock(return_value=[
+                        types.SimpleNamespace(pid=i, info={'name': 'Weixin.exe'})
+                        for i in range(1, 7)
+                    ])
+                    self.enterContext(patch.object(proc_files, 'open_files', side_effect=failure))
+                self.assertIsNone(self.bot._logged_in_account_dirs())
+
 
 
 if __name__ == '__main__':

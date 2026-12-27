@@ -27,6 +27,8 @@ function fixture(t, initial = {}) {
   t.mock.method(location, 'startAutoProbe', () => { events.push('location'); return () => { events.push('stopLocation'); }; });
   const runtime = {
     config, logger: { info() {}, warn() {}, error() {} },
+    // 和 src/app.js 的装配一致：reloadRuntimeConfig 经 runtime.locationProbe 重启地点探测。
+    locationProbe: location,
     store: { replan() { events.push('store'); } },
     stopLocationProbe() { events.push('stopLocation'); },
     momentsPublisher: { reconcile() { events.push('publisher'); } },
@@ -175,7 +177,7 @@ test('API save and file watch reconcile the same effects once, preserving refere
   const envRef = f.config.env;
   const envProto = Object.getPrototypeOf(envRef);
   const groupRef = f.config.group;
-  const expected = ['store', 'stopLocation', 'location', 'publisher', 'moments', 'sticker', 'llm'];
+  const expected = ['store', 'publisher', 'moments', 'sticker', 'llm'];
   patcher.applyConfigPatch(f.runtime, { 'env.timezone': 'Asia/Shanghai', 'group.cooldownSec': 0 });
   assert.deepEqual(f.events, expected);
   let changed;
@@ -197,6 +199,16 @@ test('API save and file watch reconcile the same effects once, preserving refere
   assert.equal(f.config.env.T03_ENV_FIXTURE, 'inherited');
   assert.equal(f.config.group, groupRef);
   assert.equal(f.config.group.cooldownSec, 4);
+  const restarted = ['store', 'stopLocation', 'location', 'publisher', 'moments', 'sticker', 'llm'];
+  f.events.length = 0;
+  patcher.applyConfigPatch(f.runtime, { 'features.envContext': true, 'env.autoDetect': true });
+  assert.deepEqual(f.events, restarted);
+  f.events.length = 0;
+  changed(); debounce();
+  assert.deepEqual(f.events, []);
+  fs.writeFileSync(f.file, JSON.stringify({ ...f.raw(), env: { autoDetect: false } }));
+  changed(); debounce();
+  assert.deepEqual(f.events, restarted);
   for (const broken of ['{', '[]']) {
     fs.writeFileSync(f.file, broken); f.events.length = 0;
     changed(); debounce();

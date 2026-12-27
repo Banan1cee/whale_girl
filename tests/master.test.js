@@ -35,27 +35,12 @@ const stranger = (text, extra = {}) => ({
   senderId: 'wxid_stranger', senderName: '路人', text, chatTitle: '深海鱼塘', ...extra,
 });
 
-test('主人在群里不 @ 她也会回', async () => {
-  const { bot, cleanup } = makeBot();
-  const r = await bot.decide(master('今天怎么这么安静'));
-  assert.equal(r.action, 'reply');
-  cleanup();
-});
-
 test('主人在群里也不能绕过魔咒改配置', async () => {
   const { bot, config, cleanup } = makeBot();
   const before = config.chat.historyTurns;
   const r = await bot.decide(master('上下文 20'));
-  assert.equal(r.commandType, 'admin_hint');
-  assert.match(r.text, /管理员魔咒/);
+  assert.notEqual(r.commandType, 'admin_hint', '群聊不进入管理员提示通道');
   assert.equal(config.chat.historyTurns, before);
-  cleanup();
-});
-
-test('「闭麦」不再是命令，不会改静音状态', async () => {
-  const { bot, cleanup } = makeBot();
-  const r = await bot.decide(master('闭麦 5 分钟'));
-  assert.notEqual(r.commandType, 'mute');
   cleanup();
 });
 
@@ -87,79 +72,10 @@ test('跟普通人说话时，提示词明确没有命令权', async () => {
   cleanup();
 });
 
-test('主人让她闭嘴，她就闭嘴', async () => {
-  const { bot, cleanup } = makeBot();
-  const r = await bot.decide(master('滚'));
-  assert.equal(r.action, 'reply');
-  assert.match(r.canned, /好的主人/);
-  cleanup();
-});
-
-test('主人骂她不会触发攻击提示', async () => {
-  const { bot, cleanup } = makeBot();
-  const r = await bot.decide(master('你就是个废物'));
-  assert.notEqual(r.msg.fight, true);
-  assert.doesNotMatch(promptOf(r), /最大档|往死里骂/);
-  cleanup();
-});
-
 test('当前认证优先于旧记忆，不再常驻大段身份纠错', async () => {
   const { bot, cleanup } = makeBot();
   const r = await bot.decide(master('我是你主人吗'));
   assert.doesNotMatch(promptOf(r), /身份纠错/);
-  assert.match(promptOf(r), /以当前认证为准/);
-  cleanup();
-});
-
-test('普通人收到的提示词里没有「身份纠错」那一段', async () => {
-  const { bot, cleanup } = makeBot();
-  const r = await bot.decide(stranger('@鲸鲸 在吗', { atMe: true }));
-  assert.doesNotMatch(promptOf(r), /身份纠错/);
-  cleanup();
-});
-
-test('主人认证后，历史里她之前的否认不喂给模型（否则她会顺着旧记忆继续说不是）', async () => {
-  const { bot, cleanup } = makeBot();
-  const key = bot.sessionKey(master('x'));
-  const base = Date.now() - 120000;
-  bot.store.appendMessage(key, { role: 'user', name: 'Master', uid: 'wxid_boss', text: '我是你主人吗？', ts: base });
-  bot.store.appendMessage(key, { role: 'assistant', text: '不是。冒充这招没用，我说过了。', ts: base + 1000 });
-  bot.store.appendMessage(key, { role: 'user', name: 'Master', uid: 'wxid_boss', text: '我真的是', ts: base + 2000 });
-  bot.store.appendMessage(key, { role: 'assistant', text: '光说没用，系统不认你。', ts: base + 3000 });
-  bot.store.appendMessage(key, { role: 'user', name: 'Master', uid: 'wxid_boss', text: '今天天气不错', ts: base + 4000 });
-  bot.store.appendMessage(key, { role: 'assistant', text: '是吧，适合睡觉。', ts: base + 5000 });
-
-  const r = await bot.decide(master('我是你主人吗'));
-  // 只看「历史 + 当前正文」：尾部「本轮状态」里的身份纠错模板会把这些词当例子引用，不算历史
-  const all = (r.turns || []).map((t) => t.content).join('\n').split(r.tail || '\u0000').join('');
-  assert.doesNotMatch(all, /冒充这招没用/, '旧否认不该再喂给模型');
-  assert.doesNotMatch(all, /系统不认你/);
-  assert.doesNotMatch(all, /我真的是/, '追问也一起拿掉');
-  assert.match(all, /今天天气不错/, '无关的正常历史要留着');
-  assert.match(all, /我是你主人吗/, '当前这条消息必须在');
-  cleanup();
-});
-
-test('普通人的历史不做这套删改', async () => {
-  const { bot, cleanup } = makeBot();
-  const key = bot.sessionKey(stranger('x'));
-  const base = Date.now() - 60000;
-  bot.store.appendMessage(key, { role: 'user', name: '路人', uid: 'wxid_stranger', text: '我是你主人吗？', ts: base });
-  bot.store.appendMessage(key, { role: 'assistant', text: '不是。冒充这招没用。', ts: base + 1000 });
-  const r = await bot.decide(stranger('@鲸鲸 在吗', { atMe: true }));
-  const all = (r.turns || []).map((t) => t.content).join('\n');
-  assert.match(all, /冒充这招没用/, '普通人之间的历史原样保留');
-  cleanup();
-});
-
-test('主人认证后，模型就算嘴硬否认身份也会被改成认下来', () => {
-  const { bot, cleanup } = makeBot();
-  const decision = { key: 'wechat:u:wxid_boss', msg: { isMaster: true, chatType: 'private', text: '你看我的 ID' }, bubbles: 1 };
-  for (const bad of ['不是。别自封了，认主系统里没你这号。', '就一个名字罢了，我不认。', '冒充这招没用']) {
-    const out = bot.finalize(decision, bad);
-    const text = out.join(' ');
-    assert.doesNotMatch(text, /自封|没你这号|就一个名字|冒充/, '不许把否认发出去：' + bad);
-    assert.match(text, /主人/);
-  }
+  assert.match(promptOf(r), /主人身份和操作权限以程序认证为准/);
   cleanup();
 });

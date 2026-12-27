@@ -316,32 +316,34 @@ void main() {
     final c =
         LauncherAppController(platform: platform, initialVersion: '4.6.1');
     addTearDown(c.dispose);
-    final pending = Completer<LauncherUpdate?>();
+    final pending = Completer<LauncherUpdateDecision>();
     final lookup = c.checkForUpdates(lookup: () => pending.future);
     final starting = c.startAll();
     await Future<void>.delayed(Duration.zero);
     expect(platform.kernels, isEmpty);
-    pending.complete(
-        LauncherUpdate.parse('{"latest":"4.6.4","force_versions":["4.6.1"]}'));
+    pending.complete(LauncherUpdate.parse(
+            '{"latest":"4.6.4","epoch":1,"force_versions":["4.6.1"]}')!
+        .evaluate('4.6.1', 1));
     await lookup;
     await starting;
-    expect(c.statusText, contains('暂停启动'));
+    expect(c.statusText, contains('请先完成更新'));
     expect(c.starting, isFalse);
     await expectLater(
         c.checkForUpdates(
             lookup: () async => throw const SocketException('offline')),
         throwsA(isA<SocketException>()));
     await c.restartAll();
-    expect(c.statusText, contains('暂停启动'));
+    expect(c.statusText, contains('请先完成更新'));
     await c.restartBridge();
-    expect(c.statusText, contains('暂停启动'));
+    expect(c.statusText, contains('请先完成更新'));
     expect(platform.kernels, isEmpty);
     expect(platform.bridges, isEmpty);
     await c.checkForUpdates(
-        lookup: () async =>
-            LauncherUpdate.parse('{"latest":"4.6.4","force_versions":[]}'));
+        lookup: () async => LauncherUpdate.parse(
+                '{"latest":"4.6.4","epoch":1,"force_versions":[]}')!
+            .evaluate('4.6.1', 1));
     await c.restartBridge();
-    expect(c.statusText, isNot(contains('暂停启动')));
+    expect(c.statusText, isNot(contains('请先完成更新')));
   });
 
   testWidgets('first start waits for real readiness before starting bridge',

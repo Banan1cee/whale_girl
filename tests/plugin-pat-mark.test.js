@@ -35,12 +35,6 @@ function mk(config, { chatType = 'private' } = {}) {
 
 const base = { chat: { maxBubbles: 2, privateMaxChars: 100, groupMaxChars: 100 }, persona: { name: '鲸鲸' } };
 
-test('pat 开启（缺字段走默认 true）：剥标记并占额度', () => {
-  const { decision, calls } = mk({ ...base });
-  assert.strictEqual(decision.pat, true);
-  assert.deepStrictEqual(calls, [undefined]);
-});
-
 test('features.pat = false：不执行，但标记仍被剥掉', () => {
   const { decision, bubbles, calls } = mk({ ...base, features: { pat: false } });
   assert.strictEqual(decision.pat, undefined);

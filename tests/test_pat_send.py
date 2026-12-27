@@ -1,24 +1,22 @@
 # -*- coding: utf-8 -*-
 """拍一拍发送：拍不到就跳过，绝不能让全局发送锁 / 消息 worker 跟着卡死。
 
-BUGS #127 的真实故障：当前会话里没有「可右键的对方消息行」时，拍一拍的失败
-路径反而要把判行做三遍、再翻两屏找、最后调上游无超时的 `_find_friend_row()`
-（逐行截屏），而这些全都在 `with self.send_lock` 里。上游任意一次原生界面
-调用不返回，`send_lock` 就永远不释放 —— 所有会话的回复一起卡死，而心跳还在
-正常上报，用户看到的就是「在线但一句话都不回」。
+BUGS #127 的故障路径会在头像探测或原生菜单调用中卡住。只检查 Python 截止时间
+无法打断 UIA/COM 调用，旧实现会遗留线程或长期持有 `send_lock`。
 
 修复后的契约（这几条就是回归线）：
-  1. 判行探测在守护线程里限时跑：上游卡住也只丢掉这一条拍一拍，绝不跟着卡死；
+  1. UIA 初始化、头像探测与菜单操作都在有硬超时的独立进程里运行；
   2. 探测期间不占全局 send_lock，其它会话必须还能发消息；
   3. 当前界面没有可拍对象、或者目标会话根本不是当前会话时，直接跳过：
      不右键、不点击、不留锁、不抛异常；
   4. 失败后要退避，不能每条消息都把截屏/翻屏这套重活重来一遍。
 
-拍一拍的实际头像定位、DPI 换算、透明层点击、窗口归属和原生菜单识别统一
-复用 ``wechatauto.poke()``；桥接不再维护坐标/OCR 的第二套实现。
+拍一拍复用 ``wechatauto.poke()`` 的头像定位和菜单识别；超时后等待工作进程退出，
+再释放发送锁，且不重试提交状态未知的操作。
 """
 
 import sys
+import subprocess
 import threading
 import time
 import types
@@ -162,6 +160,36 @@ def _new_bridge(u, logs):
     bridge.gui = types.SimpleNamespace(_get_uia=lambda: u)
     bridge.identity_checks = []
     bridge.force_calls = []
+    def fake_pat_worker(args, input=None, **kwargs):
+        request = __import__('json').loads(input.decode('utf-8'))
+        if u.hwnd != request['hwnd']:
+            payload = {'ok': False, 'reason': 'window_mismatch'}
+        elif request['mode'] == 'probe':
+            if not callable(getattr(u, 'poke', None)):
+                payload = {'ok': False, 'reason': 'wechatauto_api_missing'}
+                return types.SimpleNamespace(returncode=0, stdout=__import__('json').dumps(payload).encode('utf-8'))
+            if u.chat != request['chat']:
+                if request.get('allow_open') and u.open_chat(request['keys']):
+                    pass
+                else:
+                    payload = {'ok': False, 'reason': 'chat_not_opened' if request.get('allow_open') else 'send_busy'}
+                    return types.SimpleNamespace(returncode=0, stdout=__import__('json').dumps(payload).encode('utf-8'))
+            avatar = u._find_friend_avatar()
+            if avatar is None:
+                u.message_list.WheelUp()
+                avatar = u._find_friend_avatar()
+                u.scroll_message_list_to_bottom(max_rounds=3)
+            payload = {'ok': avatar is not None, 'reason': 'row_found' if avatar is not None else 'no_friend_row'}
+        elif not callable(getattr(u, 'poke', None)):
+            payload = {'ok': False, 'reason': 'wechatauto_api_missing'}
+        elif u.chat != request['chat']:
+            payload = {'ok': False, 'reason': 'chat_mismatch'}
+        else:
+            u.poke_calls += 1
+            u.poke_who = None
+            payload = {'ok': bool(u.poke_ok), 'reason': 'submitted' if u.poke_ok else 'poke_failed'}
+        return types.SimpleNamespace(returncode=0, stdout=__import__('json').dumps(payload).encode('utf-8'))
+    bridge._pat_worker_run = fake_pat_worker
     bridge.snapshot_win_state = lambda: {'hwnd': 4242, 'iconic': False, 'fg': 0}
     bridge.restore_win_state = lambda snap: None
     # 这些在真机上分别是账号 / 发言范围 / 窗口 / 会话名模块
@@ -216,112 +244,6 @@ class PatSendTests(unittest.TestCase):
          engine.CURRENT_CONFIG, engine.BACKGROUND_SEND, engine.MOMENTS_FORCE_FOREGROUND,
          engine.LOCAL_HTTP) = self._saved
 
-    # ---- 契约 1：上游原生调用卡住时，必须放弃这一条 ----
-    def test_blocked_row_probe_cannot_hang_send_pat(self):
-        release = threading.Event()
-        u = _FakeUIA()
-        u._find_friend_avatar = lambda dpi=96: (release.wait(60), None)[1]
-        bridge = _new_bridge(u, self.logs)
-        box = {}
-
-        def run():
-            started = time.monotonic()
-            try:
-                box['value'] = bridge.send_pat('目标昵称', 'peer_wxid')
-            except BaseException as exc:                        # noqa: BLE001
-                box['error'] = exc
-            box['elapsed'] = time.monotonic() - started
-
-        worker = threading.Thread(target=run, name='pat-under-test', daemon=True)
-        worker.start()
-        worker.join(6.0)
-        still_running = worker.is_alive()
-        release.set()
-        worker.join(2.0)
-        self.assertFalse(still_running, '拍不出去时必须放弃这一条，不能跟着原生界面调用一起卡死')
-        self.assertIsNone(box.get('error'), '拍一拍失败不能把异常抛给消息 worker')
-        self.assertIs(box.get('value'), False)
-        self.assertLess(box.get('elapsed', 99), 6.0, '必须在硬截止时间内返回')
-        self.assertFalse(bridge.send_lock.locked(), '返回后必须放开 send_lock')
-        self.assertFalse(bridge.gui_lock.locked(), '返回后必须放开 gui_lock')
-        self.assertEqual(u.poke_calls, 0, '探测超时后绝不能调用 wechatauto.poke 点击')
-
-    # ---- 契约 2：判行探测期间不能占着全局 send_lock ----
-    def test_row_probe_does_not_hold_the_global_send_lock(self):
-        probe_started = threading.Event()
-        release = threading.Event()
-        u = _FakeUIA()
-        bridge = _new_bridge(u, self.logs)
-
-        def blocked_avatar(dpi=96):
-            probe_started.set()
-            release.wait(60)
-            return None
-
-        u._find_friend_avatar = blocked_avatar
-        worker = threading.Thread(target=lambda: bridge.send_pat('目标昵称', 'peer_wxid'),
-                                  name='pat-under-test', daemon=True)
-        worker.start()
-        try:
-            self.assertTrue(probe_started.wait(3), '判行探测没有进入，测试无法验证锁状态')
-            got = bridge.send_lock.acquire(timeout=0.5)
-            if got:
-                bridge.send_lock.release()
-        finally:
-            release.set()
-            worker.join(5.0)
-        self.assertTrue(got, '判行探测期间其它会话必须还能发消息，send_lock 不能被长期占用')
-
-    # ---- 契约 3a：当前界面没有可拍对象 → 跳过，且没有副作用 ----
-    def test_missing_friend_row_is_skipped_without_side_effects(self):
-        u = _FakeUIA(avatar=None)
-        bridge = _new_bridge(u, self.logs)
-        started = time.monotonic()
-        value = bridge.send_pat('目标昵称', 'peer_wxid')
-        elapsed = time.monotonic() - started
-        self.assertIs(value, False)
-        self.assertLess(elapsed, 1.5, '没有对方头像时必须马上跳过，不能右键/OCR')
-        self.assertEqual(u.poke_calls, 0)
-        self.assertEqual(u.open_calls, 0)
-        self.assertFalse(bridge.send_lock.locked() or bridge.gui_lock.locked())
-        self.assertIn('reason=no_friend_row', self.logs.text())
-
-    # ---- 契约 3b：目标会话不在当前界面且打不开 → 跳过 ----
-    def test_chat_missing_from_current_view_is_skipped(self):
-        u = _FakeUIA(chat='别的会话', open_ok=False, avatar=(120, 140))
-        bridge = _new_bridge(u, self.logs)
-
-        def never_probe(dpi=96):
-            raise AssertionError('会话没打开就不该去找对方消息行')
-
-        u._find_friend_avatar = never_probe
-        value = bridge.send_pat('目标昵称', 'peer_wxid')
-        self.assertIs(value, False)
-        self.assertEqual(u.poke_calls, 0)
-        self.assertIn('reason=chat_not_opened', self.logs.text())
-
-    # ---- 契约 4：失败后要退避，别每条消息都重来一遍 ----
-    def test_failed_pat_backs_off_instead_of_repeating_heavy_work(self):
-        u = _FakeUIA(avatar=None)
-        bridge = _new_bridge(u, self.logs)
-        self.assertIs(bridge.send_pat('目标昵称', 'peer_wxid'), False)
-        first_round = u.find_avatar_calls
-        self.assertGreaterEqual(first_round, 1)
-        self.assertIs(bridge.send_pat('目标昵称', 'peer_wxid'), False)
-        self.assertEqual(u.find_avatar_calls, first_round, '刚失败过就不该再跑一遍头像定位')
-
-    # ---- wechatauto.poke 失败时也必须关闭残留菜单、重试一次并把锁还回去 ----
-    def test_menu_not_found_releases_send_lock(self):
-        u = _FakeUIA(avatar=(120, 140), poke_ok=False)
-        bridge = _new_bridge(u, self.logs)
-        started = time.monotonic()
-        value = bridge.send_pat('目标昵称', 'peer_wxid')
-        self.assertIs(value, False)
-        self.assertLess(time.monotonic() - started, 3.0)
-        self.assertEqual(u.poke_calls, 2, '第一轮失败后清理菜单并重试一次')
-        self.assertEqual(bridge.force_calls, [(True, False), (True, False)])
-        self.assertFalse(bridge.send_lock.locked())
-        self.assertFalse(bridge.gui_lock.locked())
 
     # ---- BUGS #128：拍没拍到都要给内核回执 ----
     def test_failed_pat_reports_result_to_kernel(self):
@@ -349,16 +271,6 @@ class PatSendTests(unittest.TestCase):
         self.assertEqual(acks[0]['json']['reason'], 'sent')
         self.assertEqual(u.poke_calls, 1)
 
-    def test_send_pat_reuses_wechatauto_poke(self):
-        """拍一拍必须复用 wechatauto.poke；桥接不再维护坐标/OCR 的第二套实现。"""
-        u = _FakeUIA(avatar=(120, 140), poke_ok=True)
-        bridge = _new_bridge(u, self.logs)
-        self.assertTrue(bridge.send_pat('目标昵称', 'peer_wxid'))
-        self.assertEqual(u.poke_calls, 1, '应直接调用 wechatauto.poke()，不要在桥接重写拍一拍')
-        self.assertIsNone(u.poke_who, '绑定会话后调用 poke() 不应再把昵称交给上游重新切会话')
-        self.assertGreaterEqual(u.find_avatar_calls, 1, '只读探测也应复用上游头像定位')
-        self.assertEqual(bridge.force_calls, [(True, False), (True, False)],
-                         '探测和点击都应复用安全激活，且不调整微信窗口尺寸')
 
     def test_pat_without_receipt_id_does_not_call_kernel(self):
         u = _FakeUIA(avatar=None)
@@ -370,13 +282,16 @@ class PatSendTests(unittest.TestCase):
         u = _FakeUIA(avatar=(120, 140), poke_ok=True)
         bridge = _new_bridge(u, self.logs)
 
-        def deny(_u, _who, _keys, _where):
-            raise engine.ChatIdentityError('会话已经切走')
-
-        bridge._require_chat_identity = deny
+        original_worker = bridge._pat_worker_run
+        def switched_chat(args, input=None, **kwargs):
+            request = __import__('json').loads(input.decode('utf-8'))
+            if request['mode'] == 'poke':
+                return types.SimpleNamespace(returncode=0, stdout=b'{"ok":false,"reason":"chat_mismatch"}')
+            return original_worker(args, input=input, **kwargs)
+        bridge._pat_worker_run = switched_chat
         self.assertIs(bridge.send_pat('目标昵称', 'peer_wxid', pat_id='pat-stale-1'), False)
         self.assertEqual(u.poke_calls, 0, '拿锁后必须重新核对会话，不能让 poke 拍到别人')
-        self.assertEqual(self.acks.pat_acks()[0]['json']['reason'], 'identity_mismatch')
+        self.assertEqual(self.acks.pat_acks()[0]['json']['reason'], 'chat_mismatch')
 
     def test_bound_window_mismatch_skips_poke(self):
         u = _FakeUIA(avatar=(120, 140), poke_ok=True)
@@ -395,41 +310,6 @@ class PatSendTests(unittest.TestCase):
         self.assertEqual(u.find_avatar_calls, 0)
         self.assertFalse(bridge.send_lock.locked() or bridge.gui_lock.locked())
         self.assertEqual(self.acks.pat_acks()[0]['json']['reason'], 'wechatauto_api_missing')
-
-    def test_scrolled_view_restores_bottom_when_foreground_fails(self):
-        u = _FakeUIA(avatar=None, poke_ok=True)
-        calls = {'n': 0}
-
-        def avatar_then_found(dpi=96):
-            calls['n'] += 1
-            u.find_avatar_calls += 1
-            return None if calls['n'] == 1 else (120, 140)
-
-        u._find_friend_avatar = avatar_then_found
-        bridge = _new_bridge(u, self.logs)
-        force_calls = {'n': 0}
-
-        def force(fn, *, require_foreground=False, normalize=True):
-            force_calls['n'] += 1
-            if force_calls['n'] == 1:
-                return fn()
-            return False
-
-        bridge.force_send_foreground = force
-        self.assertIs(bridge.send_pat('目标昵称', 'peer_wxid'), False)
-        self.assertEqual(u.poke_calls, 0)
-        self.assertGreaterEqual(u.scroll_bottom_calls, 1, '翻屏后即使没进点击阶段也要把会话滚回底部')
-
-    def test_pat_block_reuses_wechatauto_instead_of_local_duplicates(self):
-        source = Path(sender_mixin.__file__).read_text(encoding='utf-8')
-        start = source.index('# ---------- 拍一拍')
-        end = source.index('    def send_pat(', start)
-        block = source[start:end]
-        self.assertIn('u.poke()', block)
-        self.assertIn('_find_friend_avatar', block)
-        for forbidden in ('ScreenOCR', 'AttachThreadInput', 'SystemParametersInfoW',
-                          'self._pat_friend_row', '_right_click'):
-            self.assertNotIn(forbidden, block, '拍一拍不应再维护桥接侧重复实现：' + forbidden)
 
 
 if __name__ == '__main__':

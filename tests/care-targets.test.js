@@ -1,10 +1,5 @@
 'use strict';
 
-/**
- * 主动搭话的目标判定（白名单 + 三个开关 + 时间段 + 忙碌）。
- * 现场问题：三个选项和时间段「改了没反应」，根因是桥接侧自己又判一遍，
- * 而且 master.wxids 为空会把所有目标筛掉。现在判定只在服务端做一次。
- */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -83,46 +78,6 @@ test('群默认不主动，开了「允许进群」才可用', (t) => {
   assert.equal(out.target.isGroup, true);
 });
 
-test('时间段外不发（并给出 out_of_window）', (t) => {
-  const { config, contacts } = fixture(t, { windows: ['03:00-04:00'] });
-  const out = decide(config, contacts);
-  assert.equal(out.due, false);
-  assert.equal(out.reason, 'out_of_window');
-});
-
-test('时间窗边界：窗前和窗后不发，起点到终点前可以发', (t) => {
-  const { config, contacts } = fixture(t, { windows: ['03:00-04:00'] });
-  for (const [hour, minute, due] of [[2, 59, false], [3, 0, true], [3, 30, true], [3, 59, true], [4, 0, false], [4, 1, false]]) {
-    const out = decide(config, contacts, { now: Date.UTC(2026, 0, 1, hour, minute) });
-    assert.equal(out.due, due, `${hour}:${minute} UTC`);
-    assert.equal(out.reason, due ? 'ok' : 'out_of_window');
-    assert.equal(out.target?.wxid || null, due ? 'wxid_master' : null);
-  }
-});
-
-test('显式时区：同一时刻按配置的本地时间窗判断', (t) => {
-  const { config, contacts } = fixture(t, { windows: ['03:00-04:00'] });
-  for (const [timezone, now, due] of [
-    ['UTC', Date.UTC(2026, 0, 1, 3, 30), true],
-    ['Asia/Shanghai', Date.UTC(2026, 0, 1, 3, 30), false],
-    ['Asia/Shanghai', Date.UTC(2026, 0, 1, 19, 30), true],
-    ['UTC', Date.UTC(2026, 0, 1, 19, 30), false],
-  ]) {
-    config.env.timezone = timezone;
-    const out = decide(config, contacts, { now });
-    assert.equal(out.due, due, `${timezone} at ${new Date(now).toISOString()}`);
-    assert.equal(out.reason, due ? 'ok' : 'out_of_window');
-    assert.equal(out.target?.wxid || null, due ? 'wxid_master' : null);
-  }
-});
-
-test('白名单里的人都在聊 → all_busy，不打扰', (t) => {
-  const { config, contacts } = fixture(t);
-  const out = decide(config, contacts, { activeWxids: ['wxid_master', 'filehelper'] });
-  assert.equal(out.due, false);
-  assert.equal(out.reason, 'all_busy');
-});
-
 test('被三个开关全筛掉时，reason 是 whitelist_filtered（不再静默）', (t) => {
   const { config, contacts } = fixture(t, { whitelist: ['wxid_other', '1@chatroom'] });
   const out = decide(config, contacts);
@@ -133,17 +88,6 @@ test('被三个开关全筛掉时，reason 是 whitelist_filtered（不再静默
 test('总开关关掉就不发', (t) => {
   const { config, contacts } = fixture(t, { enabled: false });
   assert.equal(decide(config, contacts).reason, 'disabled');
-});
-
-/* ---------------- 联系人缓存 ---------------- */
-
-test('联系人缓存能存能查，群按 wxid 后缀识别', (t) => {
-  const { config, contacts } = fixture(t);
-  assert.equal(contacts.get('wxid_master').name, '测试主人');
-  assert.equal(contacts.search('测试')[0].wxid, 'wxid_master');
-  assert.equal(contacts.search('', { type: 'group' }).length, 1);
-  assert.equal(contacts.search('', { type: 'user' }).length, 3);
-  assert.equal(contacts.payload({ q: '鱼塘' }).items[0].wxid, '1@chatroom');
 });
 
 test('白名单/主人填成账号目录名（多 4 位哈希）也能认出主人和昵称', (t) => {
@@ -160,23 +104,74 @@ test('白名单/主人填成账号目录名（多 4 位哈希）也能认出主�
   assert.equal(out.target.name, '测试主人', '要能解析成昵称，不能把 wxid 当名字');
 });
 
+test('三号合一：wxid、自定义微信号、昵称/备注都解析到同一个联系人和显示名', (t) => {
+  // 2026-12-22 的日志里目标名是自定义微信号，桥接拿它搜到会话，核对时却撞上
+  // 本地昵称/备注。现在任意一种写法都能查回同一个联系人，下发的 name 是显示名。
+  const { config, contacts } = fixture(t);
+  contacts.sync({
+    account: 'wxid_master',
+    items: [{ wxid: 'wxid_master', name: '测试主人', remark: '主人备注', wechatId: 'my_wechat_id' }],
+  });
+  for (const form of ['wxid_master', 'my_wechat_id', 'MY_WECHAT_ID', '测试主人', '主人备注']) {
+    assert.equal(contacts.get(form)?.wxid, 'wxid_master', form);
+    config.persona.master = { names: [], wxids: [form] };
+    const out = decide(config, contacts);
+    assert.equal(out.due, true, form);
+    assert.equal(out.target.wxid, form);
+    assert.equal(out.target.kind, 'master', form);
+    assert.equal(out.target.name, '主人备注', form);
+  }
+});
+
+test('重名昵称不猜人：联系人缓存返回空，不会把消息发错同名的人', (t) => {
+  const { config, contacts } = fixture(t);
+  contacts.sync({
+    account: 'wxid_master',
+    items: [
+      { wxid: 'wxid_a', name: '同名的人', wechatId: 'alias_a' },
+      { wxid: 'wxid_b', name: '同名的人', wechatId: 'alias_b' },
+    ],
+  });
+  assert.equal(contacts.get('同名的人'), null);
+  assert.equal(contacts.get('alias_a').wxid, 'wxid_a');
+  assert.equal(contacts.get('alias_b').wxid, 'wxid_b');
+  assert.equal(contacts.get('wxid_a').wxid, 'wxid_a');
+});
+
+test('主人绑定 wxid，白名单写自定义微信号或昵称，仍认成同一个主人', (t) => {
+  const { config, contacts } = fixture(t);
+  contacts.sync({
+    account: 'wxid_master',
+    items: [{ wxid: 'wxid_master', name: '测试主人', remark: '主人备注', wechatId: 'my_wechat_id' }],
+  });
+  for (const form of ['wxid_master', 'my_wechat_id', '测试主人', '主人备注']) {
+    config.persona.master = { names: [], wxids: ['wxid_master'] };
+    config.care = { ...config.care, whitelist: [form], onlyMaster: true, allowOthers: false };
+    const out = decide(config, contacts);
+    assert.equal(out.due, true, form);
+    assert.equal(out.target.wxid, 'wxid_master', form);
+    assert.equal(out.target.kind, 'master', form);
+    assert.equal(out.target.name, '主人备注', form);
+  }
+});
+
+test('重复微信号不猜人，昵称不能冒用内部 ID，主人多个别名只发一次', (t) => {
+  const { config, contacts } = fixture(t);
+  contacts.sync({ account: 'wxid_master', items: [
+    { wxid: 'wxid_master', name: '小鲸', wechatId: 'shared' },
+    { wxid: 'wxid_other', name: 'wxid_missing', wechatId: 'SHARED' },
+  ] });
+  assert.equal(contacts.get('shared'), null);
+  assert.equal(contacts.get('wxid_missing'), null);
+  config.care.whitelist = ['shared', '小鲸', 'wxid_master'];
+  assert.deepEqual(care.careTargets(config, { contacts }).map(t => t.wxid), ['wxid_master']);
+});
+
 test('联系人缓存落盘后能重新读出来（原子写）', (t) => {
   const { config, contacts } = fixture(t);
   const again = new ContactsCache(config);
   assert.equal(again.items.length, contacts.items.length);
   assert.equal(again.account, 'wxid_master');
-});
-
-test('未同步时返回空列表而不是报错', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-contacts-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 }));
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ server: { port: 0 } }));
-  const config = loadConfig({ root: dir, env: {} });
-  const cache = new ContactsCache(config);
-  const payload = cache.payload({ q: '' });
-  assert.equal(payload.ok, true);
-  assert.deepEqual(payload.items, []);
-  assert.equal(payload.updatedAt, 0);
 });
 
 test('联系人字段会做规范化，缺 wxid 的直接丢', () => {

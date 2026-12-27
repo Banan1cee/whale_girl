@@ -90,6 +90,31 @@ class SafeFixture(unittest.TestCase):
 
 
 class AttemptTests(SafeFixture):
+    def test_background_cannot_reinstate_an_ambiguous_title_rejected_by_aliases_for(self):
+        runtime, _, uia, methods = self.runtime(background=True)
+        runtime.aliases_for.return_value = []
+        self.bg.send.return_value = (True, 'sent')
+        self.assertFalse(methods['send_text'](runtime, 'test', 'Peer', 'wxid_peer'))
+        self.bg.send.assert_not_called()
+        uia.send_text.assert_not_called()
+
+    def test_search_timeout_does_not_navigate_again_or_recover(self):
+        runtime, g, uia, methods = self.runtime()
+        uia.current_chat.return_value = 'fixture-other'
+
+        def timeout(*args):
+            from send_attempt import operation_for_call
+            operation_for_call().record('cancelled', 'uia_search_timeout')
+            return False
+
+        uia.open_chat.side_effect = timeout
+        self.assertFalse(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+        uia.open_chat.assert_called_once()
+        uia.back_to_chat_tab.assert_not_called()
+        uia.send_text.assert_not_called()
+        runtime.recover_uia.assert_not_called()
+        runtime.force_send_foreground.assert_not_called()
+
     def test_opaque_false_is_handled_uncertain_once_not_twelve_sends(self):
         runtime, g, uia, methods = self.runtime()
         self.assertTrue(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
@@ -574,7 +599,10 @@ class BackgroundBoundaryTests(SafeFixture):
         module._clear_composer = Mock(side_effect=clear)
         module._input_snapshot = lambda: (123, 1)
         load('bridge/bg_sender.py', '_draft_may_have_changed', module.__dict__)
-        sender.type_text = Mock(side_effect=lambda *_a, **_k: value.update(value='鲸'))
+        def type_probe(*_a, **_k):
+            value['value'] = '鲸'
+            return True, []
+        sender.type_text = Mock(side_effect=type_probe)
         self.assertEqual(module._calibrate_char_mode(sender, 'fixture-room', ('utf16',), Mock()), ('utf16', True))
         self.assertEqual(lag[0], 0)
         module._clear_composer.assert_called_once()

@@ -68,6 +68,8 @@ function stateSummary(state, nowMs) {
 function createTrace({ dataDir, enabled = true, raw = false, now = () => Date.now() } = {}) {
   const dir = path.join(dataDir, 'trace');
   const rawDir = path.join(dir, 'raw');
+  const isEnabled = typeof enabled === 'function' ? enabled : () => enabled;
+  const keepRaw = typeof raw === 'function' ? raw : () => raw;
   let lastPrune = 0;
 
   function ensure() {
@@ -85,6 +87,7 @@ function createTrace({ dataDir, enabled = true, raw = false, now = () => Date.no
       };
       let kept = [];
       for (const name of raws) {
+        if (!/^[a-f0-9]{8}\.json$/.test(name)) continue;
         const st = stat(name);
         if (!st) continue;
         if (st.mtime < cutoff) { try { fs.unlinkSync(path.join(rawDir, name)); } catch { /* 删不掉下次再来 */ } continue; }
@@ -113,8 +116,13 @@ function createTrace({ dataDir, enabled = true, raw = false, now = () => Date.no
    * @returns {{fp:string, chat:string}|null}
    */
   function record({ msg, decision, state } = {}) {
-    if (!enabled || !msg || !decision) return null;
+    if (!msg || !decision) return null;
     const nowMs = now();
+    if (!isEnabled()) {
+      // 停止新写入后，在后续消息到达时仍按原有保留期清理过期副本。
+      prune(nowMs);
+      return null;
+    }
     const text = String(msg.text || '');
     const fp = hash8(msg.platform, msg.chatId, msg.msgId || '', text.slice(0, 200));
     const chat = chatTag(msg);
@@ -139,7 +147,7 @@ function createTrace({ dataDir, enabled = true, raw = false, now = () => Date.no
       fs.appendFileSync(path.join(dir, 'trace-' + entry.at.slice(0, 10).replace(/-/g, '') + '.jsonl'),
         JSON.stringify(entry) + '\n', 'utf8');
     } catch { /* 写不了就算了，绝不影响回消息 */ }
-    if (raw && text) {
+    if (keepRaw() && text) {
       try {
         fs.mkdirSync(rawDir, { recursive: true });
         fs.writeFileSync(path.join(rawDir, fp + '.json'), JSON.stringify({
@@ -155,7 +163,11 @@ function createTrace({ dataDir, enabled = true, raw = false, now = () => Date.no
     return { fp, chat };
   }
 
-  return { record, enabled, raw, dir, rawDir, chatTag, stateSummary, hash8 };
+  return {
+    record, dir, rawDir, chatTag, stateSummary, hash8,
+    get enabled() { return isEnabled(); },
+    get raw() { return keepRaw(); },
+  };
 }
 
 module.exports = { createTrace, hash8, chatTag, stateSummary };

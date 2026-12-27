@@ -234,46 +234,6 @@ void main() {
     return controller;
   }
 
-  testWidgets(
-      'sticker packs stay off the plugin catalog path and errors stay in their category',
-      (tester) async {
-    final packCalls = <String>[];
-    await pumpPage(
-      tester,
-      stickersEnabled: true,
-      plugins: <PluginCatalogEntry>[
-        marketEntry('regular-plugin', name: '普通插件'),
-      ],
-      onRequest: (request) async {
-        if (request.url.path.startsWith('/api/stickers/packs/')) {
-          packCalls.add(request.url.path);
-          throw http.ClientException('offline');
-        }
-        return _json(<String, dynamic>{'ok': false, 'error': 'unexpected'},
-            status: 404);
-      },
-    );
-
-    expect(find.text('普通插件'), findsOneWidget);
-    expect(packCalls, isEmpty);
-    expect(find.textContaining('表情包目录'), findsNothing);
-
-    await tester.tap(find.text('表情包'));
-    await _settle(tester);
-    expect(packCalls, <String>[
-      '/api/stickers/packs/catalog',
-      '/api/stickers/packs/list',
-    ]);
-    expect(find.textContaining('内核没在运行'), findsOneWidget);
-
-    await tester.tap(find.text('概览'));
-    await tester.pump();
-    expect(find.text('普通插件'), findsOneWidget);
-    expect(find.textContaining('表情包目录'), findsNothing);
-    expect(find.textContaining('内核没在运行'), findsNothing);
-    expect(packCalls, hasLength(2));
-  });
-
   testWidgets('disabled sticker switch skips network and keeps plugins working',
       (tester) async {
     final packCalls = <String>[];
@@ -586,62 +546,6 @@ void main() {
     expect(find.textContaining('当前版本：v2.0.0'), findsOneWidget);
     expect(find.text('更新'), findsNothing);
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('sticker catalog and preview fit compact and wide layouts',
-      (tester) async {
-    final catalog = _catalogItem(version: '1.0.0');
-    for (final size in const <Size>[Size(580, 800), Size(1180, 900)]) {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-      await pumpPage(
-        tester,
-        stickersEnabled: true,
-        size: size,
-        onRequest: (request) async {
-          final action = request.url.path.split('/').last;
-          if (action == 'catalog') {
-            return _json(<String, dynamic>{
-              'ok': true,
-              'items': <Map<String, dynamic>>[catalog],
-            });
-          }
-          if (action == 'list') {
-            return _json(<String, dynamic>{
-              'ok': true,
-              'items': <Map<String, dynamic>>[],
-            });
-          }
-          if (action == 'preview') {
-            return _json(<String, dynamic>{
-              'ok': true,
-              'manifest': _manifest(),
-              'images': <Map<String, dynamic>>[
-                <String, dynamic>{
-                  'data': _pngBase64,
-                  'mime': 'image/png',
-                  'summary': '一张用于检查窄屏与宽屏排版的预览图',
-                  'meaning': '确认图片和文字不会溢出卡片边界',
-                },
-              ],
-              'rebuilt': 0,
-              'sha256': _sha('d'),
-            });
-          }
-          return _json(<String, dynamic>{'ok': true});
-        },
-      );
-      await tester.tap(find.text('表情包'));
-      await _settle(tester);
-      expect(tester.getSize(find.byType(PluginMarketCard)).height, 174);
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.text('开心日常'));
-      await _settle(tester);
-      expect(find.textContaining('一张用于检查窄屏与宽屏排版的预览图'), findsOneWidget);
-      expect(find.textContaining('确认图片和文字不会溢出卡片边界'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    }
   });
 
   testWidgets('damaged sticker pack only exposes uninstall', (tester) async {

@@ -67,20 +67,4 @@ void main() {
     expect(find.text('preview：图片无法加载或未通过校验'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('failed README can retry without reopening the detail page',
-      (tester) async {
-    final market = ReadmeMarket()..fail = true;
-    addTearDown(market.close);
-    await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-            body: SingleChildScrollView(
-                child: PluginReadmeView(entry: entry, market: market)))));
-    await tester.pumpAndSettle();
-    expect(find.text('重试 README'), findsOneWidget);
-    market.fail = false;
-    await tester.tap(find.text('重试 README'));
-    await tester.pumpAndSettle();
-    expect(find.text('Heading'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
 }

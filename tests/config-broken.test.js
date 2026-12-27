@@ -22,7 +22,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { loadConfig } = require('../src/infra/config');
-const { applyConfigPatch, saveConfigPatch, publicConfig } = require('../src/infra/configPatch');
+const { applyConfigPatch, saveConfigPatch, publicConfig, clearSecrets } = require('../src/infra/configPatch');
 
 // JSON 里 \W 不是合法转义 —— 这就是那份日志里的 `Invalid \escape: line 101 column 17`
 const BROKEN_TEXT = '{\n  "wechat": {\n    "dbDir": "E:\\WeChat Files\\xwechat_files",\n    "quoteReply": true\n  },\n  "gateway": { "wechat": { "inboundToken": "keep-me" } }\n}\n';
@@ -95,6 +95,29 @@ test('文件不存在（首次运行）仍然能从 {} 起步写入', () => {
   assert.deepEqual(res.changed, ['chat.historyTurns']);
   assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf8')).chat.historyTurns, 42);
   cleanup(root);
+});
+
+test('已有文件暂时消失时拒绝重建，避免局部保存重新开启追踪和定位', t => {
+  const off = { log: { trace: false, traceRaw: false }, env: { autoDetect: false } };
+  for (const initial of [JSON.stringify(off), null]) {
+    const root = makeRoot(initial);
+    t.after(() => cleanup(root));
+    const runtime = makeRuntime(root);
+    runtime.offlineConfiguration = true;
+    const { config } = runtime;
+    const file = config.paths.configFile;
+    if (initial === null) applyConfigPatch(runtime, off);
+    fs.renameSync(file, file + '.editing');
+    assert.throws(() => applyConfigPatch(runtime, { 'log.level': 'warn' }), { statusCode: 500 });
+    assert.throws(() => saveConfigPatch(config, { 'env.timezone': 'UTC' }), { statusCode: 500 });
+    assert.throws(() => clearSecrets(runtime, ['voice.apiKey']), { statusCode: 500 });
+    assert.equal(fs.existsSync(file), false);
+    assert.deepEqual([config.log.trace, config.log.traceRaw, config.env.autoDetect], [false, false, false]);
+    fs.renameSync(file + '.editing', file);
+    applyConfigPatch(runtime, { 'log.level': 'warn' });
+    assert.equal(config.log.level, 'warn');
+    assert.equal(config.log.traceRaw, false);
+  }
 });
 
 test('自检和启动日志要报出 config.json 解析失败（源码级）', () => {

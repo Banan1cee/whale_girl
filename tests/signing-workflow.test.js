@@ -21,7 +21,8 @@ const wf = fs.readFileSync(path.join(root, '.github/workflows/installer.yml'), '
 const idx = (s) => wf.indexOf(s);
 
 test('签名方式由仓库变量 SIGNING_MODE 切换，不配就走 PFX 老路', () => {
-  assert.match(wf, /SIGNING_MODE: \$\{\{ vars\.SIGNING_MODE \}\}/, 'workflow 没读 vars.SIGNING_MODE');
+  assert.match(wf, /SIGNING_MODE: \$\{\{ !startsWith\(github\.ref, 'refs\/heads\/test\/'\) && vars\.SIGNING_MODE \|\| '' \}\}/,
+    '正式构建必须读 vars.SIGNING_MODE，测试分支不使用正式签名');
   assert.match(wf, /if: github\.event_name != 'pull_request' && env\.SIGNING_MODE == 'signpath'/,
     'SignPath 分支必须存在，并且 PR 不向 SignPath 取件');
   assert.ok(idx("if: env.SIGNING_MODE != 'signpath'") > 0, 'PFX 分支没做互斥');
@@ -63,7 +64,7 @@ test('配了 SIGNING_MODE 却签不上时，摘要那步直接失败', () => {
 test('两轮签名都要读本次运行的 artifact（不允许本地签名顶上）', () => {
   assert.match(wf, /github-artifact-id: \$\{\{ steps\.upload-unsigned-launcher\.outputs\.artifact-id \}\}/);
   assert.match(wf, /github-artifact-id: \$\{\{ steps\.upload-unsigned-setup\.outputs\.artifact-id \}\}/);
-  assert.match(wf, /permissions:\n  contents: write\n  # SignPath 那步要读本次运行的 artifact 和 job 信息\n  actions: read/,
+  assert.match(wf, /permissions:\n  contents: read\n  # SignPath 那步要读本次运行的 artifact 和 job 信息\n  actions: read/,
     '缺 actions: read 权限，SignPath 那步读不到 artifact');
 });
 

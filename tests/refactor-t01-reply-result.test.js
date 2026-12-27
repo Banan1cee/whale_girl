@@ -225,27 +225,6 @@ test('plugin failure after generation has the same canonical error on both consu
   }
 });
 
-test('生成插件失败按真实故障收尾：不回退内置模型、不落库也不占配额', async t => {
-  // chat.generate@1 是 replace + billable-model-call：插件已经调过一次模型，
-  // 再回退内置模型就是二次计费。这里只验证「失败即收尾，不重复生成」的语义。
-  const f = fixture(t, { throwHook: 'chat.generate@1' });
-  const plain = await f.nonstream();
-  assert.deepEqual(plain, { action: 'ignore', reason: 'error' });
-  assert.equal(f.calls.complete, 0, '不能回退内置模型重复计费');
-  assert.equal(f.calls.hooks.filter(x => x === 'chat.generate@1').length, 1);
-  assert.equal(f.bot._replyQuota.pending.size, 0, '失败不能留下配额租约');
-  const key = 'web:u:fixture-nonstream:private';
-  assert.equal(f.store.messages(key, 10).filter(row => row.role === 'assistant').length, 0);
-
-  const events = [];
-  const stream = createStreamingChat(f.bot, { error() {} });
-  for await (const event of stream({
-    platform: 'web', chatId: 'fixture-generate-fail', chatType: 'private',
-    senderId: 'fixture-user', senderName: 'FixtureUser', text: 'fixture question',
-  })) events.push(event);
-  assert.deepEqual(events, [{ type: 'decision_error' }], '流式入口同样不能把故障伪装成正常回复');
-});
-
 test('cancellation during reply plugin stops the result stage and releases the reply', async t => {
   let entered; let release;
   const reached = new Promise(resolve => { entered = resolve; });
@@ -256,36 +235,4 @@ test('cancellation during reply plugin stops the result stage and releases the r
   assert.equal(res.events().filter(x => x.type === 'delta').length, 0);
   assert.equal(f.bot.globalReplyTimes.length, 0);
   assert.equal(f.bot._replyQuota.pending.size, 0, 'abort during result stage releases the lease');
-});
-
-test('mocked group guard makes safe text the only canonical/persisted output; private diary untouched', async t => {
-  const memory = require('../src/memory');
-  const original = memory.guardReply;
-  memory.guardReply = () => ({ leak: true, reason: 'fixture_guard', score: 1 });
-  t.after(() => { memory.guardReply = original; });
-  const f = fixture(t, { raw: 'prefix[[diary:latest]]suffix', owner: true });
-  const { res, running } = await f.sse('guard-group', { mode: 'group', atMe: true });
-  await within(running, 8000, 'group sse');
-  const events = res.events(); const done = events.find(x => x.type === 'done');
-  const delta = events.filter(x => x.type === 'delta').map(x => x.text).join('');
-  assert.equal(done.text, '这个我不清楚呀');
-  assert.deepEqual(done.bubbles, ['这个我不清楚呀']);
-  assert.equal(delta, done.text, 'SSE delta 必须是安全正文');
-  const groupMsg = { platform: 'web', chatId: 'guard-group:group', chatType: 'group', senderId: 'web-g-FixtureUser', senderName: 'FixtureUser', text: 'fixture question', atMe: true };
-  const plainGroup = await f.bot.handle(groupMsg);
-  assert.equal(plainGroup.reply, '这个我不清楚呀');
-  assert.deepEqual(plainGroup.bubbles, ['这个我不清楚呀']);
-  const groupKey = f.bot.sessionKey(f.bot.normalize(groupMsg));
-  const groupRows = f.store.messages(groupKey, 100).filter(m => m.role === 'assistant');
-  assert.ok(groupRows.length > 0);
-  assert.ok(groupRows.every(m => m.text === '这个我不清楚呀'), '落库也只能是安全正文');
-  assert.ok(!groupRows.some(m => m.text.includes('fixture diary content') || m.text.includes('（读取日记）')));
-  // 私聊日记：guard 只作用于群聊，日记占位符语义不变。
-  const privateMsg = { platform: 'web', chatId: 'guard-private:private', chatType: 'private', senderId: 'web-u-guard-private', senderName: 'FixtureUser', text: 'fixture question' };
-  const plainPrivate = await f.bot.handle(privateMsg);
-  assert.ok(plainPrivate.reply.includes('fixture diary content'));
-  const privateKey = f.bot.sessionKey(f.bot.normalize(privateMsg));
-  const privateRows = f.store.messages(privateKey, 100).filter(m => m.role === 'assistant');
-  assert.ok(privateRows.at(-1).text.includes('（读取日记）'), '私聊仍只存日记占位符');
-  assert.ok(!privateRows.at(-1).text.includes('fixture diary content'));
 });

@@ -196,6 +196,7 @@ const DEFAULT_CONFIG = {
     timeoutMs: 8000,
     // API 搜索：一个总开关；开启后才使用 providers 里勾选的搜索 API。
     api: { enabled: true, followChat: true, providers: [] },
+    tavily: { apiKey: '' },
     deepseek: { apiKey: '' },
     qwen: { apiKey: '' },
     // 知乎开放平台：免费额度有限，默认 4999 次/天，超了只走本地搜索。
@@ -222,6 +223,10 @@ const DEFAULT_CONFIG = {
   // 不主动定时读取，只在主人问起或启动器手动读取时读。
   moments: {
     autoLike: true, autoLikeMaxPerDay: 3, autoReadEveryHours: 0,
+    // 主动评论默认关：会以鲸鲸的口吻在别人动态下留言，必须由主人明确打开。
+    autoComment: false, autoCommentMaxPerDay: 3, autoCommentMinGapMinutes: 120,
+    autoCommentMaxChars: 20, autoCommentTargets: '', autoCommentWindow: '09:00-23:00',
+    autoCommentUseImage: true,
     publishFeatureEnabled: false, publishEnabled: false, publishIntervalHours: 6, publishMaxPerDay: 1,
     publishAccount: '', publishWithImage: false,
   },
@@ -320,13 +325,15 @@ const DEFAULT_CONFIG = {
     cooldownSec: 0,
     masterAlwaysReply: true,
     engagedMinutes: 6,
+    addressModel: true,
+    addressTimeoutMs: 12000,
     silentMinutes: 10,
     maxRepliesPerMinute: 15,
   },
   // 记忆参数以 src/memory/constants.js 为准（写死的那些不改）；
   // 唯一可调的是「对话预算」：config.json 的 memory.dialogueBudget，默认 5,500。
-  // 启动器「高级模式 → 高级」里能改；memory.maxMessages 会作为原文保留条数上限，
-  // memory.maxSessions 等旧字段仍然被忽略。
+  // 启动器「高级模式 → 高级」里能改；memory.maxMessages 会作为原文保留条数上限。
+  // maxSessions / maxNotesPerUser 只为读取旧配置时保留格式校验，不参与运行时。
   memory: {
     // 对话预算（不含 system prompt）= memory 900 + summary 900 + recent 3,200 + reserve 500
     dialogueBudget: 5500,
@@ -464,7 +471,7 @@ function migrateSampling(cfg, log) {
   return true;
 }
 
-function loadConfig({ root = projectRoot(), env = process.env, readOnly = false } = {}) {
+function loadConfig({ root = projectRoot(), env = process.env, readOnly = false, fileSnapshot } = {}) {
   const { registerSecrets } = require('./redact');
   registerSecrets(env);
   const runtimePaths = resolveRuntimePaths(root, env);
@@ -476,14 +483,16 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false 
   // 「配置全没了」，日志里却一个字都没有（真实事故：手填路径写了单反斜杠，
   // config.json 被判非法后一路静默走默认值）。这里退回默认值继续跑 —— 服务
   // 还得起来 —— 但把错误带出去，交给启动日志和自检大声报出来。
-  let fromFile = {};
+  // 热重载用本次已校验的配置，避免再次读盘时碰到另一轮编辑的半成品。
+  let fromFile = fileSnapshot ?? {};
   let configError = '';
-  if (configExists) {
+  if (fileSnapshot == null && configExists) {
     try {
       // 去 BOM：按码点判断，免得源码里埋一个看不见的 U+FEFF
       const raw = fs.readFileSync(configPath, 'utf8');
       const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
-      const parsed = text.trim() ? JSON.parse(text) : {};
+      if (!text.trim()) throw new Error('配置文件为空');
+      const parsed = JSON.parse(text);
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('顶层不是 JSON 对象');
       }
@@ -508,9 +517,20 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false 
       cfg.sticker[key] = parseBoolean(cfg.sticker[key]) ?? cfg.sticker[key];
     }
   }
+  // 缺省沿用原默认值。已存在的配置读坏了，或开关值非法时，不默认开启记录和定位。
+  for (const [section, keys] of [['log', ['trace', 'traceRaw']], ['env', ['autoDetect']]]) {
+    if (!configError && !Object.hasOwn(fromFile, section)) continue;
+    const values = fromFile[section];
+    const validSection = isPlainObject(values);
+    if (!validSection) cfg[section] = { ...DEFAULT_CONFIG[section] };
+    for (const key of keys) {
+      if (!validSection) cfg[section][key] = false;
+      else if (Object.hasOwn(values, key)) cfg[section][key] = parseBoolean(values[key]) ?? false;
+    }
+  }
   // 老配置迁移（在 env 覆盖之前做，避免把用户的 env 设置改掉）
   const migrated = migrateSampling(cfg);
-  if (migrated && configExists && !readOnly) {
+  if (migrated && configExists && !readOnly && fileSnapshot == null) {
     // 顺手写回文件，免得用户打开 config.json 看到的还是旧参数
     try {
       const raw = readJson(configPath, null);

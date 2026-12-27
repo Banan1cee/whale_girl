@@ -27,8 +27,6 @@ for (const [name, read] of Object.entries({
   events: (s) => s.events(key),
   recentCareMessages: (s) => s.recentCareMessages(key),
   searchArchive: (s) => s.searchArchive(key, '测试'),
-  audienceOf: (s) => [...s.audienceOf(key, { uid, isGroup: true }).roster],
-  sharedFor: (s) => s.sharedFor(key, { uid, mentionedNames: ['测试'] }).records,
   profile: (s) => s.profile(key, uid, '临时').notes,
   listNotes: (s) => s.listNotes(key),
   buildContext: (s) => s.buildContext({ key, uid, name: '临时' }).recent,
@@ -45,10 +43,9 @@ for (const [name, read] of Object.entries({
   });
 }
 
-test('不存在的会话更新、删除或晋升没有目标时不留下空目录', async (t) => {
+test('不存在的会话更新或删除没有目标时不留下空目录', async (t) => {
   const store = fixture(t);
   assert.equal(store.displayName(key, uid, '临时'), '临时');
-  assert.deepEqual(store.promoteFact(key, uid, { text: '测试' }), { ok: false, reason: 'no_card' });
   assert.deepEqual(store.removeNote(key, uid, '测试'), { removed: 0, notes: [] });
   assert.deepEqual(store.touchNotes(key, uid, ['测试']), []);
   assert.equal(store.redactLastMessage(key), false);
@@ -58,6 +55,14 @@ test('不存在的会话更新、删除或晋升没有目标时不留下空目�
   assert.equal(store.summary().sessions, 0);
   assert.deepEqual(fs.readdirSync(store.chatStore.chatRoot), []);
   assert.equal(fs.existsSync(path.join(store.memoryDir, 'subjects')), false);
+});
+
+test('合并只读保护后仍不恢复已移除的跨会话共享接口', (t) => {
+  const store = fixture(t);
+  for (const method of ['audienceOf', 'sharedFor', 'promoteFact', 'revokeShared']) {
+    assert.equal(typeof store[method], 'undefined', method);
+  }
+  assert.deepEqual(fs.readdirSync(store.chatStore.chatRoot), []);
 });
 
 test('已归档的聊天只读召回不复活，后续真正的微信写入仍可建档', (t) => {

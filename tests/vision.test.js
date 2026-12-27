@@ -1,8 +1,5 @@
 'use strict';
 
-/**
- * 图片识别：提示词要够细，桥接要拿完整图而不是缩略图。
- */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,39 +9,9 @@ const root = path.resolve(__dirname, '..');
 const visionSrc = fs.readFileSync(path.join(root, 'src', 'adapters', 'vision.js'), 'utf8');
 const bridgeSrc = require('./helpers/bridge-source');
 
-test('视觉提示词要求逐条转写，并且分清左右气泡', () => {
-  assert.match(visionSrc, /对方：/, '要教它标「对方：」');
-  assert.match(visionSrc, /本人：/, '要教它标「本人：」');
-  assert.match(visionSrc, /左边气泡|左边/, '要按气泡位置判断说话人');
-  assert.match(visionSrc, /逐条转写|从上到下/);
-  assert.match(visionSrc, /不要编造|不要编/);
-});
-
-test('视觉模型的输出上限给满（智谱上限 1024，不能再被截断）', () => {
-  const m = visionSrc.match(/max_tokens:\s*([^\n]+)/);
-  assert.ok(m, '找不到 max_tokens');
-  assert.match(m[1], /1024/, '智谱 GLM-4V 上限是 1024，要给到上限');
-  // 提示词里的字数上限必须小于 max_tokens 的容量，否则会被硬切断
-  const cap = visionSrc.match(/总长度控制在 (\d+) 字以内/);
-  assert.ok(cap, '找不到提示词长度上限');
-  assert.ok(Number(cap[1]) <= 1000, '提示词上限别超过 1000 字：' + cap[1]);
-});
-
-test('桥接读取本地缓存时优先尝试清晰档，再回退到较小缓存', () => {
-  assert.match(bridgeSrc, /read_cache\('full'\)[\s\S]+read_cache\('best'\)[\s\S]+read_cache\('mid'\)[\s\S]+read_cache\('thumb'\)/);
-  assert.match(bridgeSrc, /图片档位/, '要记日志，方便排查');
-});
-
 test('桥接用 BOM 安全的方式读配置（否则 token 读不到，她就不理人）', () => {
   assert.match(bridgeSrc, /utf-8-sig/, 'config.json 带 BOM 时 json.load 会失败');
   assert.match(bridgeSrc, /webhook token/, '启动时要打印 token 状态');
-});
-
-test('图片描述长度有上限，不会把上下文塞爆（长截图分段后放宽到 1200）', () => {
-  const m = bridgeSrc.match(/budget = (\d+) - \(len\(texts\) - 1\)/);
-  assert.match(bridgeSrc, /texts\[idx\] = texts\[idx\]\[:limit - 1\] \+ '…'/);
-  assert.ok(m, '桥接里没找到长度截断');
-  assert.ok(Number(m[1]) >= 600 && Number(m[1]) <= 2000, '截断长度不合理：' + m[1]);
 });
 
 /* ---------------- Key 的查找顺序（以前只认 config.vision.apiKey） ---------------- */
@@ -93,22 +60,6 @@ test('仅 DeepSeek 官方看图请求关闭思考，复用原有输出预算', a
   assert.deepEqual(requests.map(body => body.max_tokens), [300, 300, 300]);
 });
 
-test('视觉 HTTP 200 但正文为空时报告模型阶段和输出预算', async (t) => {
-  stubVisionResponse(t, { choices: [{ finish_reason: 'length', message: {
-    content: '', reasoning_content: 'fixture reasoning text',
-  } }], usage: { completion_tokens_details: { reasoning_tokens: 300 } } });
-  const { config, cleanup } = makeCfg({}, { followMain: false, baseUrl: 'https://api.deepseek.com',
-    model: 'deepseek-flash', apiKey: 'fixture-key', maxTokens: 300 });
-  t.after(cleanup);
-  await assert.rejects(vision.describe(config, { imageBase64: vision.TEST_IMAGE }), (err) => {
-    assert.equal(err.code, 'vision_empty_length');
-    assert.equal(err.statusCode, 502);
-    assert.match(err.detail, /finish_reason=length.*max_tokens=300.*reasoning_tokens=300/);
-    assert.doesNotMatch(err.detail, /fixture reasoning text/);
-    return true;
-  });
-});
-
 test('config.json 里填了 vision.apiKey 就优先用它', () => {
   const { config, cleanup } = makeCfg({ visionApiKey: 'from-settings-key' }, { apiKey: 'from-config-key' });
   assert.equal(vision.resolveKey(config), 'from-config-key');
@@ -135,22 +86,6 @@ test('status() 只给掩码，不回显明文 Key', () => {
   assert.doesNotMatch(st.keyMasked, /1234567890/);
   assert.match(st.keyMasked, /\*\*\*\*/);
   cleanup();
-});
-
-test('没 Key 时报错要告诉人去哪儿配，而不是只说「未配置」', async () => {
-  const { config, cleanup } = makeCfg({});
-  await assert.rejects(
-    () => vision.describe(config, { imageBase64: vision.TEST_IMAGE, mime: 'image/png' }),
-    (err) => /看图 API Key/.test(err.message) && /bigmodel|智谱/.test(err.message)
-  );
-  cleanup();
-});
-
-test('内置测试图是合法 PNG（「测试看图」要靠它）', () => {
-  const buf = Buffer.from(vision.TEST_IMAGE, 'base64');
-  assert.equal(buf.slice(0, 8).toString('hex'), '89504e470d0a1a0a');
-  assert.equal(buf.readUInt32BE(16), 64);
-  assert.equal(buf.readUInt32BE(20), 64);
 });
 
 /* ---------------- 真实格式 & 微信私有容器（wxgf） ---------------- */

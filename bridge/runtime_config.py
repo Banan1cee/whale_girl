@@ -48,7 +48,6 @@ def runtime_snapshot(config, environ=None):
     master = _section(persona, 'master')
     features = _section(config, 'features')
     sticker = _section(config, 'sticker')
-    moments_foreground = _section(config, 'moments').get('publishFeatureEnabled') is True
     level = str(_section(config, 'log').get('level') or 'info').strip().lower()
     workers = max(1, min(16, as_int(w.get('pipelineWorkers', 4) or 4, 4)))
     if env.get('WHALE_PIPELINE_WORKERS'):
@@ -89,9 +88,9 @@ def runtime_snapshot(config, environ=None):
         'MESSAGE_SETTLE_MS': message_settle_ms, 'GROUP_MAX_BATCH_WAIT_MS': group_max_wait_ms,
         'GROUP_MAX_REPLIES_PER_MINUTE': max(5, min(30, as_int(group.get('maxRepliesPerMinute'), 15))),
         'KEYBOARD_FALLBACK': as_bool(w.get('keyboardFallback', True), True),
-        'BACKGROUND_SEND': not moments_foreground and as_bool(w.get('backgroundSend', True), True),
+        'BACKGROUND_SEND': as_bool(w.get('backgroundSend', True), True),
         'IMAGE_FETCH_MODE': 'window' if w.get('imageFetchMode') == 'window' else 'clear',
-        'MOMENTS_FORCE_FOREGROUND': moments_foreground,
+        'MOMENTS_FORCE_FOREGROUND': False,
         'BG_SEND': parse_bg_send(w), 'PIPELINE_WORKERS': workers,
         'PIPELINE_QUEUE_LIMIT': max(1, min(32, as_int(w.get('pipelineQueueLimit', 8) or 8, 8))),
         'ACCOUNT_GUARD': as_bool(w.get('accountGuard', True), True),
