@@ -1,6 +1,7 @@
 'use strict';
 
 // 离线配置复用内核的验证和保存规则，不启动聊天服务。
+const { join } = require('node:path');
 const { loadConfig } = require('../infra/config');
 const { publicConfig, applyConfigPatch, resetConfig, clearSecrets } = require('../infra/configPatch');
 const { DeepSeekClient } = require('../llm/client');
@@ -31,8 +32,23 @@ async function saveOffline(root, request, env = process.env) {
   }
 }
 
-async function saveLocalConfiguration(root, { path, body }, env = process.env) {
+// 离线读写分别启动短进程，只传来源类别，不接受客户端指定的文件路径。
+function configSource(config) {
+  if (!config.configExists) return null;
+  return config.paths.configFile === join(config.root, 'config.json') ? 'legacy' : 'primary';
+}
+
+async function saveLocalConfiguration(root, { path, body, expectedConfigSource }, env = process.env) {
   const config = loadConfig({ root, env, readOnly: true });
+  if (expectedConfigSource != null && configSource(config) !== expectedConfigSource) {
+    return { ok: false, error: '原配置文件暂时不可用，未保存。请等文件恢复后重试，若已迁移配置请重新打开鲸鲸。' };
+  }
+  const result = await applyLocalRequest(config, path, body);
+  // 首次保存可能刚创建配置，后续请求也应保护它。旧调用方保持原返回格式。
+  return expectedConfigSource === undefined ? result : { ...result, configSource: configSource(config) };
+}
+
+async function applyLocalRequest(config, path, body) {
   persona.apply(config, persona.load(config));
   const llm = new DeepSeekClient({ config });
   // 离线保存只在本机估算人设长度，不调用模型服务。
@@ -114,7 +130,7 @@ async function saveLocalConfiguration(root, { path, body }, env = process.env) {
   }
 }
 
-function readSnapshot(root, env = process.env) {
+function readSnapshot(root, env = process.env, trackConfig = false) {
   const config = loadConfig({ root, env, readOnly: true });
   Object.defineProperty(config, 'readOnly', { value: true });
   persona.apply(config, persona.load(config));
@@ -124,6 +140,7 @@ function readSnapshot(root, env = process.env) {
   const rules = reminders.rules();
   const publisher = new MomentsPublisher({ config });
   return {
+    ...(trackConfig ? { configSource: configSource(config) } : {}),
     '/api/diary': { ok: true, ...new DiaryService(config, {}).status(), message: '启动内核后可生成日记' },
     '/api/moments/settings': momentsSettings(config),
     '/api/moments/publish-settings': { ok: true, ...publisher.settings(), ...publisher.status() },
@@ -154,7 +171,7 @@ if (require.main === module) {
       const patch = presets.toPatch(presets.load(config, process.argv[3]));
       return patch ? { ok: true, patch } : { ok: false, error: '没有可预览的人设预设' };
     }
-    if (process.argv[2] !== '--save') return readSnapshot(process.cwd());
+    if (process.argv[2] !== '--save') return readSnapshot(process.cwd(), process.env, process.argv[2] === '--track-config');
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
     try { return await saveOffline(process.cwd(), JSON.parse(Buffer.concat(chunks).toString('utf8'))); }

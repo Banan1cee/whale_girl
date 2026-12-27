@@ -131,6 +131,8 @@ class LauncherPlatform {
 
   Future<void> _localTail = Future<void>.value();
   Map<String, dynamic>? _localSnapshot;
+  // 缓存过期和保存成功后仍要记住本次会话读过的配置来源。
+  String? _localConfigSource;
   DateTime _localSnapshotAt = DateTime.fromMillisecondsSinceEpoch(0);
   Future<Map<String, dynamic>?> localConfiguration(String path,
       [Object? body]) {
@@ -206,12 +208,17 @@ class LauncherPlatform {
           script,
           if (path == '/api/wechat/accounts') '--accounts',
           if (body != null) '--save',
+          if (body == null && !standalone) '--track-config',
         ],
         workingDirectory: rootDirectory);
     final output = process.stdout.transform(utf8.decoder).join();
     final errors = process.stderr.transform(utf8.decoder).join();
     if (body != null) {
-      process.stdin.write(jsonEncode({'path': path, 'body': body}));
+      process.stdin.write(jsonEncode({
+        'path': path,
+        'body': body,
+        'expectedConfigSource': _localConfigSource,
+      }));
     }
     await process.stdin.close();
     final code = await process.exitCode.timeout(const Duration(seconds: 10),
@@ -225,6 +232,14 @@ class LauncherPlatform {
     }
     await errors;
     final data = jsonDecode(await output) as Map<String, dynamic>;
+    if (!standalone && data.containsKey('configSource')) {
+      final source = data.remove('configSource') as String?;
+      if (_localConfigSource != null && _localConfigSource != source) {
+        _localSnapshot = null;
+        throw StateError('原配置文件暂时不可用，请等文件恢复后重试。若已迁移配置，请重新打开鲸鲸。');
+      }
+      _localConfigSource ??= source;
+    }
     if (body != null && data['ok'] == true) {
       _localSnapshot = null;
     } else if (body == null && !standalone) {

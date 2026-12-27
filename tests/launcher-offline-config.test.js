@@ -15,6 +15,63 @@ function fixture(t) {
   return root;
 }
 
+test('离线保存不能误建已移走的配置，也不能转写另一份旧配置', async t => {
+  const root = fixture(t);
+  const primary = path.join(root, 'data', 'config.json');
+  const legacy = path.join(root, 'config.json');
+  const text = JSON.stringify({ log: { trace: false, traceRaw: false }, env: { autoDetect: false } });
+  const request = { path: '/api/config', body: { patch: { 'log.level': 'warn' } } };
+  const save = source => saveLocalConfiguration(root, { ...request, expectedConfigSource: source }, {});
+  for (const source of ['primary', 'legacy']) {
+    const file = source === 'primary' ? primary : legacy;
+    const other = source === 'primary' ? legacy : primary;
+    fs.writeFileSync(file, text);
+    fs.renameSync(file, file + '.editing');
+    assert.equal((await save(source)).ok, false);
+    assert.equal(fs.existsSync(primary), false);
+    assert.equal(fs.existsSync(legacy), false);
+    fs.writeFileSync(other, '{}');
+    const rejected = await save(source);
+    assert.equal(rejected.ok, false);
+    assert.match(rejected.error, /配置文件/);
+    assert.equal(fs.readFileSync(other, 'utf8'), '{}');
+    fs.unlinkSync(other);
+    fs.renameSync(file + '.editing', file);
+    const result = await save(source);
+    assert.equal(result.ok, true);
+    assert.equal(result.configSource, source);
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(stored.log.level, 'warn');
+    assert.equal(stored.log.traceRaw, false);
+    assert.equal(stored.env.autoDetect, false);
+    fs.unlinkSync(file);
+  }
+});
+
+test('离线子进程首次保存后报告配置来源，旧调用方不携带来源仍可使用', t => {
+  const root = fixture(t);
+  const configDir = path.join(root, 'custom-config');
+  const script = require.resolve('../src/services/launcherSnapshot');
+  const run = (args, body) => JSON.parse(execFileSync(process.execPath, [script, ...args], {
+    cwd: root, encoding: 'utf8', timeout: 15000, input: body && JSON.stringify(body),
+    env: { ...process.env, WHALE_DATA_HOME: path.join(root, 'data'), WHALE_CONFIG_HOME: configDir },
+  }));
+  const request = { path: '/api/config', body: { patch: { 'log.traceRaw': false } } };
+  assert.equal(run(['--track-config']).configSource, null);
+  const saved = run(['--save'], { ...request, expectedConfigSource: null });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.configSource, 'primary');
+  assert.equal(run(['--track-config']).configSource, 'primary');
+  assert.equal(run([]).configSource, undefined);
+  assert.equal(run(['--save'], request).configSource, undefined);
+  const file = path.join(configDir, 'config.json');
+  fs.renameSync(file, file + '.editing');
+  const failed = run(['--save'], { ...request, expectedConfigSource: saved.configSource });
+  assert.equal(failed.ok, false);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(fs.existsSync(path.join(root, 'data', '.data.lock')), false);
+});
+
 test('启动器判断离线后内核抢先取得锁，不得重复写入配置', t => {
   const root = fixture(t);
   const dataDir = path.join(root, 'data');
