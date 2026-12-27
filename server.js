@@ -107,7 +107,7 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
   // 同时设置接口会拒绝保存（见 configPatch），体感就是「怎么改都存不进去」。
   if (config.configError) {
     logger.error(
-      `config.json 读不出来（${config.configError}），本次按内置默认值运行，设置也保存不进去。` +
+      `config.json 读不出来（${config.configError}），已关闭判定链、原文记录和自动定位，其余设置暂用默认值，无法保存。` +
       `先修好这个文件：${config.paths.configFile}`
     );
   }

@@ -8,9 +8,9 @@ const path = require('node:path');
 const { createRuntime } = require('../src/app');
 const { applyConfigPatch, watchConfigFile } = require('../src/infra/configPatch');
 
-function fixture(t, log = {}) {
+function fixture(t, log = {}, contents) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-trace-reload-'));
-  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'config.json'), contents ?? JSON.stringify({
     log, watchConfig: false, env: { autoDetect: false }, features: { memorySnapshot: false },
   }));
   const runtime = createRuntime({ root, env: { WHALE_LOG_FILE: '' }, loggerLevel: 'error' });
@@ -37,6 +37,23 @@ function input(id) {
     decision: { action: 'ignore', reason: 'silent' },
   };
 }
+
+test('已有配置为空或损坏时，启动后不留新原文、不启动自动定位，不改写坏文件', async t => {
+  const location = require('../src/services/location');
+  t.mock.method(location, 'startAutoProbe', () => () => {});
+  const cases = ['{', '{"log":{"traceRaw":false', '[]', 'null', '', '  \n'];
+  for (const [index, contents] of cases.entries()) {
+    await t.test('损坏配置 ' + (index + 1), child => {
+      const { config, bot, trace } = fixture(child, {}, contents);
+      assert.equal(bot.trace.record(input('after-boot')), null);
+      assert.equal(fs.existsSync(trace.rawDir), false);
+      assert.equal(trace.raw, false);
+      assert.equal(config.env.autoDetect, false);
+      assert.ok(config.configError);
+      assert.equal(fs.readFileSync(config.paths.configFile, 'utf8'), contents);
+    });
+  }
+});
 
 function traceText(trace) {
   return fs.readdirSync(trace.dir).filter(name => name.endsWith('.jsonl'))

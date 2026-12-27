@@ -266,6 +266,7 @@ function reloadRuntimeConfig(runtime, raw) {
   const locationProbe = runtime.offlineConfiguration === true ? null : require('../services/location');
   const previousProbe = locationProbe?.probeSetting(runtime.config);
   const result = mergeConfigInPlace(runtime.config, next);
+  if (next.configExists) runtime.config.configExists = true;
   runtime.logger?.setLevels?.(runtime.config.log);
   // 预算/关系开关是记忆裁剪的输入，热更新后必须让 Store 重算 plan。
   try { runtime.store?.replan?.(runtime.config); } catch { /* 预算重算失败不阻断配置保存 */ }
@@ -383,7 +384,8 @@ function writeConfigPatch(file, raw, pending) {
 /** 把接口提交的 { "persona.name": "新名字" } 写进 config.json 并立刻生效 */
 function applyConfigPatch(runtime, patch) {
   const file = runtime.config.paths.configFile;
-  const raw = readRawConfig(file);
+  // 只有从未读到配置的首次保存才允许新建。编辑器替换文件时不能从空对象覆盖原设置。
+  const raw = readRawConfig(file, !runtime.config.configExists);
   const pending = prepareConfigPatch(runtime.config, patch);
   const changed = pending.map(([p]) => p);
   if (!changed.length) return { changed, cleared: [] };
@@ -412,7 +414,7 @@ function clearSecrets(runtime, paths) {
   }
 
   const file = runtime.config.paths.configFile;
-  const raw = readRawConfig(file);
+  const raw = readRawConfig(file, !runtime.config.configExists);
   let changed = false;
   for (const p of list) {
     if (deleteByPath(raw, p)) {
@@ -548,9 +550,10 @@ function saveConfigPatch(config, patch) {
   if (!file) throw new Error('找不到 config.json 路径');
   const pending = prepareConfigPatch(config, patch || {});
   if (!pending.length) return [];
-  const raw = readRawConfig(file);
+  const raw = readRawConfig(file, !config.configExists);
   // 先落盘成功，再改进程内存；磁盘失败时不能留下“内存新值、磁盘旧值”。
   writeConfigPatch(file, raw, pending);
+  config.configExists = true;
   for (const [dotted, next] of pending) setByPath(config, dotted, next);
   return pending.map(([dotted]) => dotted);
 }

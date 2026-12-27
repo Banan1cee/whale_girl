@@ -484,7 +484,8 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false,
       // 去 BOM：按码点判断，免得源码里埋一个看不见的 U+FEFF
       const raw = fs.readFileSync(configPath, 'utf8');
       const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
-      const parsed = text.trim() ? JSON.parse(text) : {};
+      if (!text.trim()) throw new Error('配置文件为空');
+      const parsed = JSON.parse(text);
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('顶层不是 JSON 对象');
       }
@@ -509,9 +510,9 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false,
       cfg.sticker[key] = parseBoolean(cfg.sticker[key]) ?? cfg.sticker[key];
     }
   }
-  // 缺省沿用原默认值。显式填错的隐私开关不能被 deepMerge 当成缺省而开启。
+  // 缺省沿用原默认值。已存在的配置读坏了，或开关值非法时，不默认开启记录和定位。
   for (const [section, keys] of [['log', ['trace', 'traceRaw']], ['env', ['autoDetect']]]) {
-    if (!Object.hasOwn(fromFile, section)) continue;
+    if (!configError && !Object.hasOwn(fromFile, section)) continue;
     const values = fromFile[section];
     const validSection = isPlainObject(values);
     if (!validSection) cfg[section] = { ...DEFAULT_CONFIG[section] };
