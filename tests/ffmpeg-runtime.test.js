@@ -99,6 +99,9 @@ test('安装包直接复用仓库 Node、Python 和 FFmpeg，不下载或重建�
   assert.doesNotMatch(installer, /uses: \.\/\.github\/workflows\/ffmpeg\.yml/);
   assert.doesNotMatch(installer, /actions\/(?:download-artifact|setup-node|setup-python)@/);
   assert.doesNotMatch(installer, /scripts\/build-runtime\.ps1/);
+  const runnerCheck = installer.indexOf('& $runnerNode scripts/runtime-integrity.js');
+  assert.ok(runnerCheck >= 0 && runnerCheck < installer.indexOf('"$PWD/runtime" >> $env:GITHUB_PATH'));
+  assert.ok(runnerCheck < installer.indexOf('./runtime/node.exe'));
   assert.match(installer, /runtime\/node\.exe scripts\/runtime-integrity\.js/);
   assert.match(installer, /needs: \[version-gate\]/);
   assert.match(installer, /runtime[\\/]ffmpeg/);

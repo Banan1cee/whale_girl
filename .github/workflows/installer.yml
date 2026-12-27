@@ -105,6 +105,16 @@ jobs:
       - name: 检出
         uses: actions/checkout@v4
 
+      - name: 启用内置运行库前用构建机 Node 核对清单
+        shell: pwsh
+        run: |
+          $runnerNode = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+          if ($runnerNode.StartsWith("$PWD\", [StringComparison]::OrdinalIgnoreCase)) {
+            throw '首次校验不能使用待验证的仓库副本'
+          }
+          & $runnerNode scripts/runtime-integrity.js
+          if ($LASTEXITCODE -ne 0) { throw '运行库与文件清单不一致' }
+
       - name: 使用仓库内置 Node 和 Python
         shell: pwsh
         run: |
