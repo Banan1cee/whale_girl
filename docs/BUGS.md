@@ -9,6 +9,9 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 189 | 微信能收消息但 UIA 一直待命，自检偶尔误报正常 | 以缓存代替会话树、失败后永久暂停、自检未绑定进程 | 只读复核账号和控件、超时隔离、定期复查，区分监听和权限 | 4.6.4.1 | tests/test_heartbeat_uia_pause.py、tests/test_uia_passive_check.py、tests/bridge-status-display.test.js、launcher_flutter/test/bridge_status_display_test.dart |
+| 188 | 多开时账号列表超时、登录窗口迟迟无法确认 | 辅助窗口消耗时限，昵称读取阻塞，用户目录模块可能干扰运行库 | 先筛选主窗，再按进程分配时限，隔离便携 Python 的用户依赖 | 4.6.4.1 | tests/test_account_open_files.py、tests/test_account_list_budget.py、tests/test_portable_python.py |
+| 187 | 切换聊天或微信重开后仍使用旧驱动，回读失败后继续下一段 | 检查输入框后没有复核目标，提交后读取异常被当作已提交 | 输入前后核对绑定、进程与会话，异步清空只等待，不再次输入 | 4.6.4.1 | tests/test_refactor_t14_attempts.py、tests/test_user_flows.py |
 | 186 | 已生成回复但微信未发出，首条结果不明时还继续发送后面的内容 | 窗口异步激活后单次检查过早，已处理被误作已送达 | 等待并复核前台，明确未发与未确认回执，停止后续气泡与附件 | 4.6.4 | tests/test_text_foreground_wait.py、tests/test_user_flows.py、tests/server.test.js |
 | 185 | 旧格式没有包大小时，精简包失败后无法切换 | 切换前额外要求完整包元数据 | 缺少整组元数据时仍核验同标签的完整包校验值，部分冲突不放行 | 4.6.4 | windows_update_download_test.dart、launcher_update_test.dart |
 | 184 | 正常桥接信息标红并计入错误 | 直接按 stderr 判断所有级别 | 两页优先取结构化级别，保留真实错误 | 4.6.4 | launcher_regressions_test.dart |
