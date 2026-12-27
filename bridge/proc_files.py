@@ -78,7 +78,8 @@ def open_files(pid, timeout=DEFAULT_TIMEOUT):
     """返回进程打开的文件路径列表；超时、进程不存在或查询失败都返回 None。"""
     try:
         proc = subprocess.run(
-            [sys.executable, '-c', _PROBE, str(int(pid))],
+            [sys.executable, *(['-s'] if sys.platform == 'win32' and sys.flags.isolated else []),
+             '-c', _PROBE, str(int(pid))],
             capture_output=True, text=True, timeout=timeout,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (subprocess.TimeoutExpired, OSError, ValueError):
