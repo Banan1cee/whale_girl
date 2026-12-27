@@ -154,7 +154,7 @@ class LoopMixin:
         注意：指定了账号但窗口还没确认时**不能直接返回**。以前这里返回
         「等待确认」，而确认窗口又依赖 UIA 会话树，最后两边互相等，控件树
         永远是空壳。现在先让 UIA 物化，窗口归属仍由 pick_account_window 决定，
-        没确认前绝不把挑中的窗口写进 ACCOUNT。`wake=False` 供心跳安静待命。
+        没确认前绝不把挑中的窗口写进 ACCOUNT。心跳另走只读的会话树检查。
         """
         if G.uia_boot is None:
             return self._UIA_READY
@@ -334,107 +334,95 @@ class LoopMixin:
     def bridge_heartbeat(self):
         """每 20 秒告诉服务端「桥接还活着、UIA/ffmpeg 状态如何」。
 
-        没有心跳时，服务端只知道「它收到了消息」，不知道回复到底有没有能力发出去；
-        启动器上也就没法提示「桥接离线」或「UIA 不可用」。
+        UIA 状态只说明当前账号的会话树能否读取；发送与回执另行核验。
         """
+        from uia_status import PassiveUiaProbe, UiaStatus
         base = self.bot_url.rsplit('/webhook', 1)[0]
-        misses = 0
-        gate_logged = False
         hb_misses = 0
-        background_uia_paused = False
+        resting = False
         try:
             import ctypes
             bridge_elevated = bool(ctypes.windll.shell32.IsUserAnAdmin())
         except (AttributeError, OSError):
             bridge_elevated = None
-        while True:
-            try:
-                resting = False
-                uia_now = None
-                if self.foreground_is_moments():
-                    uia_now = self.UIA_CACHE.get('u') is not None
-                elif not resting and G.SEND_STATE.get('active'):
-                    G.log('心跳跳过预热（正在发送中）')
-                    uia_now = self.UIA_CACHE.get('u') is not None
-                elif background_uia_paused:
-                    # 只停止心跳线程的自动探测；实际发送仍执行原有账号校验及恢复。
-                    uia_now = self.UIA_CACHE.get('u') is not None
-                elif not resting:
+        probe = PassiveUiaProbe(self, G)
+        try:
+            while True:
+                try:
                     try:
-                        if not self.selected_window_ready() or not self.wechat_window_alive():
-                            with self.gui_lock:
-                                self.gui = None
-                                self.UIA_CACHE['u'] = None
-                            misses += 1
-                            uia_now = False
-                            if not gate_logged:
-                                G.log_warn('[!] 等待微信主窗可用，请打开已选账号的主窗口')
-                                gate_logged = True
-                        else:
-                            with self.gui_lock:
-                                # 心跳只读缓存，_get_uia 可能热激活微信内存并重建控件树。
-                                _u = getattr(self.gui, '_uia', None) if self.gui is not None else None
-                            if _u is None:
-                                # 心跳只检查能力，不替用户把微信窗口弹出来。
-                                _ready = self.ensure_uia_ready(force=True, wake=False)
-                                if _ready.get('ok') and self.gui is not None:
-                                    with self.gui_lock:
-                                        _u = getattr(self.gui, '_uia', None)
-                                    if _u is not None:
-                                        misses = 0
-                                        gate_logged = False
-                                if _u is None:
-                                    misses += 1
-                                # 无实际发送任务时不强制重建驱动，避免巡检把最小化微信卡死。
-                            else:
-                                misses = 0
-                                gate_logged = False
-                            self.UIA_CACHE['u'] = _u
-                            uia_now = _u is not None
-                    except Exception:
-                        misses += 1
-                        uia_now = self.UIA_CACHE.get('u') is not None
-                    if background_uia_paused or misses >= 3:
-                        background_uia_paused = True
-                        G.log_warn('[!] UIA 后台检查连续失败，已暂停后台预热和重建，避免反复触碰微信；实际发送仍按原流程检查，重连桥接后恢复后台检查')
-                payload = {'platform': 'wechat', 'uia': uia_now, 'rest': resting, 'listener': self.listener_alive(), 'ffmpeg': self.ffmpeg_available(), 'account': self.db.account, 'account_wxid': self.db.wxid, 'account_nick': self._self_nick, 'account_ok': bool(self.ACCOUNT.get('verified')), 'account_why': str(self.ACCOUNT.get('why') or ''), 'account_guard': bool(G.ACCOUNT_GUARD), 'window': self.wechat_window_state()}
-                payload['wechat_pid'] = self.verified_wechat_pid()
-                payload['bridge_elevated'] = bridge_elevated
-                if getattr(self, 'listener_db', None):
-                    payload['listener_metrics'] = self.listener_db.snapshot()
-                if getattr(self, 'inbox', None):
-                    payload['inbox_metrics'] = self.inbox.snapshot()
-                headers = {'x-whale-bridge': '1'}
-                if self.token:
-                    headers['x-bot-token'] = self.token
-                response = G.LOCAL_HTTP.post(base + '/api/bridge/heartbeat', json=payload, headers=headers, timeout=8)
-                response.raise_for_status()
-                command = response.json().get('contactsRefresh')
-                if command:
-                    self._contacts_refresh_request = command
-                    event = getattr(self, '_contacts_refresh_event', None)
-                    if event is not None:
-                        event.set()
-                if hb_misses:
-                    G.log_warn('心跳恢复（之前连续失败 %d 次，服务端已回来）' % hb_misses)
-                    hb_misses = 0
-            except Exception as e:
-                hb_misses += 1
-                status = getattr(e, 'response', None)
-                status = getattr(status, 'status_code', None)
-                if status in (401, 403):
-                    hint = '桥接 token 与内核不一致，请核对 gateway.wechat.inboundToken'
-                elif '10061' in repr(e) or 'refused' in repr(e).lower():
-                    hint = '连不上内核（127.0.0.1 没有程序监听），请先在启动器点「启动」'
-                else:
-                    hint = '内核可能未启动、超时或返回异常'
-                if hb_misses in (1, 3, 10) or hb_misses % 60 == 0:
-                    G.log_warn(
-                        '心跳上报失败（连续 %d 次，HTTP %s）：%s | type=%s detail=%s'
-                        % (hb_misses, status if status is not None else '-', hint,
-                           type(e).__name__, repr(e)[:160])
-                    )
-            G.time.sleep(20)
+                        status = probe.sample()
+                    except Exception as exc:
+                        status = UiaStatus('probe_error')
+                        G.log_warn('UIA 被动检查异常：type=%s' % type(exc).__name__)
+                    account = self.ACCOUNT.copy()
+                    pid = self.verified_wechat_pid()
+                    stale_pid = account.get('pid') and account['pid'] != pid
+                    if stale_pid or not account.get('hwnd') or not self.wechat_window_alive():
+                        # 失效的原生指针不能留给下一次发送。心跳不等待发送线程持有的锁。
+                        if (status.state != 'checking' and not G.SEND_STATE.get('active')
+                                and self.gui_lock.acquire(blocking=False)):
+                            try:
+                                if self.ACCOUNT == account and not G.SEND_STATE.get('active'):
+                                    self.gui = None
+                                    self.UIA_CACHE['u'] = None
+                            finally:
+                                self.gui_lock.release()
+                        pid = None
+                        if status.state != 'timeout':
+                            status = UiaStatus('window_unavailable' if account.get('verified') else 'account_pending')
+                    elif not account.get('verified') or not account.get('pid') or status.state == 'account_pending':
+                        # 本轮核验未通过时，不能用上次留下的有效句柄确认当前账号。
+                        pid = None
+                        if status.state != 'timeout':
+                            status = UiaStatus('account_pending')
+                    elif status.state not in ('checking', 'timeout', 'probe_error') and not probe.current():
+                        status = UiaStatus('checking')
+                    payload = {
+                        'platform': 'wechat', 'uia': status.available, 'uia_state': status.state,
+                        'bridge_integrity': status.bridge_integrity, 'wechat_integrity': status.wechat_integrity,
+                        'rest': resting, 'listener': self.listener_alive(), 'ffmpeg': self.ffmpeg_available(),
+                        'account': self.db.account, 'account_wxid': self.db.wxid, 'account_nick': self._self_nick,
+                        'account_ok': bool(pid), 'account_why': str(account.get('why') or ''),
+                        'account_guard': bool(G.ACCOUNT_GUARD), 'window': self.wechat_window_state(),
+                        'wechat_pid': pid, 'bridge_elevated': bridge_elevated,
+                    }
+                    if getattr(self, 'listener_db', None):
+                        payload['listener_metrics'] = self.listener_db.snapshot()
+                    if getattr(self, 'inbox', None):
+                        payload['inbox_metrics'] = self.inbox.snapshot()
+                    headers = {'x-whale-bridge': '1'}
+                    if self.token:
+                        headers['x-bot-token'] = self.token
+                    response = G.LOCAL_HTTP.post(base + '/api/bridge/heartbeat', json=payload, headers=headers, timeout=8)
+                    response.raise_for_status()
+                    command = response.json().get('contactsRefresh')
+                    if command:
+                        self._contacts_refresh_request = command
+                        event = getattr(self, '_contacts_refresh_event', None)
+                        if event is not None:
+                            event.set()
+                    if hb_misses:
+                        G.log_warn('心跳恢复（之前连续失败 %d 次，服务端已回来）' % hb_misses)
+                        hb_misses = 0
+                except Exception as e:
+                    hb_misses += 1
+                    status = getattr(e, 'response', None)
+                    status = getattr(status, 'status_code', None)
+                    if status in (401, 403):
+                        hint = '桥接 token 与内核不一致，请核对 gateway.wechat.inboundToken'
+                    elif '10061' in repr(e) or 'refused' in repr(e).lower():
+                        hint = '连不上内核（127.0.0.1 没有程序监听），请先在启动器点「启动」'
+                    else:
+                        hint = '内核可能未启动、超时或返回异常'
+                    if hb_misses in (1, 3, 10) or hb_misses % 60 == 0:
+                        G.log_warn(
+                            '心跳上报失败（连续 %d 次，HTTP %s）：%s | type=%s detail=%s'
+                            % (hb_misses, status if status is not None else '-', hint,
+                               type(e).__name__, repr(e)[:160])
+                        )
+                G.time.sleep(20)
+        finally:
+            probe.close()
 
     def config_watch(self):
         """盯 config.json 的修改时间：启动器一保存就热更新，不用重启桥接。
