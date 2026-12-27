@@ -408,10 +408,12 @@ class LauncherPlatform {
     final endpoint = _desktopEndpoint;
     final process = await spawnProcess(
       bridgeRuntime,
-      <String>['-u', bridgeEntry],
+      <String>[if (isWindows) '-s', '-u', bridgeEntry],
       environment: <String, String>{
         ..._managedProcessEnvironment(),
         if (endpoint != null) ...endpoint.clientEnvironment,
+        // 内置 Python 的 _pth 仍会处理用户 site。子进程不会自动继承 -s。
+        if (isWindows) 'PYTHONNOUSERSITE': '1',
         'PYTHONIOENCODING': 'utf-8',
         'PYTHONUTF8': '1',
       },

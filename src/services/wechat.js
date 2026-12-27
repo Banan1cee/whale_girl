@@ -277,16 +277,21 @@ function refreshWechatAccounts(runtime, timeoutMs = 30000, options = {}) {
   }
   const bundled = path.join(config.root, 'runtime', 'python', 'python.exe');
   const exe = fs.existsSync(bundled) ? bundled : 'python';
+  const portable = platform === 'win32' && exe === bundled;
   const script = path.join(config.root, 'bridge', '__main__.py');
   if (!fs.existsSync(script)) return Promise.resolve({ ok: false, error: '找不到 bridge/__main__.py' });
   return new Promise((resolve) => {
     let settled = false;
     const env = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
+    // -I 会忽略 UTF-8 环境设置，非 ASCII 昵称可能让扫描输出失败。
+    if (portable) env.PYTHONNOUSERSITE = '1';
     // 和启动脚本一样：清掉残留代理，否则取数据库密钥那一步会连不上（不影响本机读库，但省得踩坑）
     for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) delete env[k];
     let child;
     try {
-      child = spawn(exe, ['-u', script, '--list-accounts'], { cwd: config.root, windowsHide: true, env });
+      const args = ['-u', script, '--list-accounts'];
+      if (portable) args.unshift('-s');
+      child = spawn(exe, args, { cwd: config.root, windowsHide: true, env });
     } catch (err) {
       return resolve({ ok: false, error: err.message });
     }

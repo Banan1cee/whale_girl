@@ -585,7 +585,8 @@ class SenderMixin:
         try:
             run_worker = getattr(self, '_pat_worker_run', subprocess.run)
             result = run_worker(
-                [sys.executable, '-X', 'utf8', '-B', worker], input=payload,
+                [sys.executable, '-X', 'utf8', '-B',
+                 *(['-s'] if sys.platform == 'win32' and sys.flags.isolated else []), worker], input=payload,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 timeout=remaining, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except subprocess.TimeoutExpired:
@@ -630,7 +631,8 @@ class SenderMixin:
         try:
             run_worker = getattr(self, '_pat_worker_run', subprocess.run)
             result = run_worker(
-                [sys.executable, '-X', 'utf8', '-B', worker], input=payload,
+                [sys.executable, '-X', 'utf8', '-B',
+                 *(['-s'] if sys.platform == 'win32' and sys.flags.isolated else []), worker], input=payload,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 timeout=remaining, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except subprocess.TimeoutExpired:

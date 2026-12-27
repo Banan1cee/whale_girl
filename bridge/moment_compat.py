@@ -167,7 +167,8 @@ def _install_comment_send_patch():
         helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'moments_ocr_cli.py')
         try:
             done = subprocess.run(
-                [sys.executable, helper, str(box[0]), str(box[1]), str(box[2]), str(box[3])],
+                [sys.executable, *(['-s'] if sys.platform == 'win32' and sys.flags.isolated else []),
+                 helper, str(box[0]), str(box[1]), str(box[2]), str(box[3])],
                 capture_output=True, text=True, encoding='utf-8', timeout=45)
         except Exception as exc:
             _note('朋友圈互动：OCR 子进程失败 type=%s' % type(exc).__name__)

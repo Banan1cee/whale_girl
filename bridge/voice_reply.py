@@ -148,7 +148,8 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
             json.dump(job, f, ensure_ascii=False)
         worker = os.path.join(root, "bridge", "voice_worker.py")
         # voice_worker validates both the installed data root and the private job path.
-        process = subprocess.Popen([sys.executable, "-u", worker, root, path],
+        process = subprocess.Popen([sys.executable, "-u", *(["-s"] if sys.platform == "win32" and sys.flags.isolated else []),
+                                    worker, root, path],
                                    cwd=root, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         deadline = time.monotonic() + limit
         while process.poll() is None and not os.path.exists(path + ".ready"):
