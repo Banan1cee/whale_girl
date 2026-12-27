@@ -323,6 +323,25 @@ class AttemptTests(SafeFixture):
         uia.send_text.assert_called_once()
         self.assertEqual(importlib.import_module('send_attempt').last_result().status, 'submitted')
 
+    def test_async_line_breaks_and_inline_emoji_only_allow_waiting_for_clear(self):
+        from send_attempt import last_result
+        for reply, observed, clears, status in (
+                ('hello\nworld', 'hello\r\nworld', True, 'submitted'),
+                ('hello[微笑]', 'hello\ufffc', True, 'submitted'),
+                ('hello[微笑]', 'hello\ufffc', False, 'uncertain'),
+                ('hello[微笑]', 'different\ufffc', True, 'uncertain'),
+                ('hello[微笑]', 'hello[抱拳]', True, 'uncertain')):
+            with self.subTest(reply=reply, observed=observed, clears=clears):
+                runtime, _, uia, methods = self.runtime()
+                uia.send_text.return_value = True
+                uia._chat_input.side_effect = [
+                    SimpleNamespace(value=value) for value in
+                    ('', observed, *(['' if clears else observed] * 3))]
+                self.assertTrue(methods['send_text'](runtime, reply, 'fixture-room', 'fixture-peer'))
+                self.assertEqual(last_result().status, status)
+                uia.send_text.assert_called_once()
+                runtime.recover_uia.assert_not_called()
+
     def test_cached_driver_cannot_replace_missing_or_failed_current_driver(self):
         for failure in (None, RuntimeError('driver unavailable')):
             with self.subTest(failure=type(failure).__name__):

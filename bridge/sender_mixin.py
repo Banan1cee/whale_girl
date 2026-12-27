@@ -140,7 +140,7 @@ class SenderMixin:
     def uia_send(self, text, who, username='', *, require_foreground=False):
         """UIA 单次不透明调用；True 表示已处理，不等于确认送达。"""
         from send_attempt import operation_for_call, bind_runtime_identity
-        from send_input import is_blank, input_value
+        from send_input import is_blank, input_value, pending_reply
         operation = operation_for_call(len(text))
         if not operation.reserve('uia'):
             return operation.result.handled
@@ -272,7 +272,7 @@ class SenderMixin:
                             cleared = (not operation.expired() and same_window()
                                        and u.current_chat() == verified_chat and not operation.expired())
                             break
-                        if not isinstance(remaining, str) or remaining.rstrip('\r\n') != text.rstrip('\r\n'):
+                        if not pending_reply(remaining, text):
                             break
                 except Exception:
                     pass
