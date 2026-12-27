@@ -1,23 +1,29 @@
-# 鲸鲸 Whale Girl
+<p align="center"><strong>简体中文</strong> · <a href="docs/README.zh-TW.md">繁體中文</a> · <a href="docs/README.ja.md">日本語</a> · <a href="docs/README.en.md">English</a> · <a href="docs/README.ko.md">한국어</a></p>
 
-[![GitHub release](https://img.shields.io/github/v/release/Banan1cee/whale_girl)](https://github.com/Banan1cee/whale_girl/releases/latest)
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D22-339933)](https://nodejs.org/)
-[![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
-[![Wechatauto](https://img.shields.io/badge/wechatauto-1.3.0.13-4B8BBE)](https://pypi.org/project/wechatauto-replica/)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
+<p align="center">
+  <img src="docs/images/readme/welcome.webp" alt="欢迎来看 README！" width="430">
+</p>
 
-![GitHub Stars](https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&label=Stars)<br>
-![GitHub Commits](https://img.shields.io/github/commit-activity/total/Banan1cee/whale_girl?style=flat-square&label=Commits)
+<h1 align="center">鲸鲸 Whale Girl</h1>
 
-[English](docs/README.en.md)
+<p align="center">住在你电脑里的 AI 微信伙伴，会接梗、记事，还会发表情包。</p>
+
+<p align="center">
+  <a href="https://github.com/Banan1cee/whale_girl/releases/latest"><img src="https://img.shields.io/github/v/release/Banan1cee/whale_girl" alt="GitHub Release"></a>
+  <a href="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/Banan1cee/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-blue.svg" alt="AGPL-3.0-only"></a>
+</p>
+
+<p align="center"><a href="https://github.com/Banan1cee/whale_girl/releases/latest"><strong>下载 Windows 安装包</strong></a> · <a href="https://wgirl.zyyc.cc/">官网</a> · <a href="docs/接入微信.md">使用指南</a> · <a href="https://github.com/Banan1cee/whale_girl/issues">反馈问题</a></p>
+
+> **版本说明：** 本文也介绍主分支正在开发的能力（如内置知识库和 Linux / Docker）。当前正式安装包仍为 4.6.4，具体可用功能请以 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 的版本说明为准。
 
 鲸鲸是一个运行在本机的 AI 微信伙伴。她能在群聊里接话，记住聊过的事情，也能发送表情包、语音和每日日记；还可以学习你教给她的知识，换上喜欢的主题。启动、设置、人设、知识库、插件和诊断都集中在 Flutter 启动器中。
 
 Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 会话、systemd 与 headless / browser Docker 的代码基线，其中 Docker 已做过部分链路验证。正式 Linux 支持仍以 Ubuntu 24.04 实机认证为准：真实账号登录与收发、原生 systemd 开机启动和长期稳定性尚待实测，详见 [Linux 部署与验收](docs/linux-deployment.md)。
 
 > 想直接使用，请到 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
-
 
 ## 鲸鲸回家了
 
@@ -34,27 +40,6 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 —— Banan1cee
 
 > **主仓库已恢复。** [4.6.3.1](https://github.com/whalegirl12/whale_girl/releases/tag/windows-v4.6.3.1) 是临时仓库的最后一个版本。今后请到 [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) 下载更新、反馈问题或提交代码。
-
-## Docker 快速启动（试用）
-
-准备好支持 Linux 容器的 Docker 和 Compose 插件，下载并解压包含 `compose.yaml` 的源码。**首次建议使用可视化版**，可在同一网页里扫码、管理和操作微信。已使用旧版 Compose 的用户请先看[保留原数据的步骤](docs/linux-deployment.md#docker-upgrade)。
-
-- Windows 打开 Docker Desktop，双击根目录的 `docker-start.cmd`。
-- Linux 在源码根目录运行 `sh docker-start.sh`。
-
-等控制台就绪后，按 `Y` 生成配对密钥，打开终端显示的地址（默认 `http://127.0.0.1:8788/`），粘贴 `pairingKey` 的值。首次构建会联网下载依赖和微信，无需手填安装包地址或校验值。仅支持 `linux/amd64`，远程连接、切换轻量版和常见报错见 [Docker 安装说明](docs/linux-deployment.md#5-docker)。
-
-## 主要能力
-
-- **微信群聊与主动搭话**：在群里响应 @ 和名字，能顺着话题继续交流，也能按概率偶尔插话；开启后还可按时间窗、安静时长和每日上限，在冷场时主动开话题。私聊主动关心、群聊冷场开话题与定时提醒都在「主动与提醒」页配置。
-- **三层记忆**：短期原文、中期摘要与事件、长期事实。记忆按聊天隔离，每轮只读取当前聊天中当前说话人的内容，不存在跨会话自动共享；图片或表情包无法识别时保持安静。界面只显示记忆数量、不展示正文，可在「人设」页的「上下文与记忆」中调整私聊 / 群聊历史条数，或清空指定对话的记忆（不影响微信聊天记录、人设和其他会话）。
-- **知识库**：独立于自动记忆的用户数据库。在「人设」页的「上下文与记忆 → 知识库」中新增、编辑、删除条目，或导入 UTF-8 TXT / Markdown 文档；聊天中也可以用「记住：」「全局记住：」「本群记住：」教学。支持全局、个人、群聊三种作用域，管理接口仅限本机访问。
-- **自然表达**：把回复拆成多条短消息，减少重复和模板化表达。
-- **多媒体互动**：表情包、朋友圈读取与手动互动、Markdown 日记、语音识别与语音回复。表情包默认按聊天含义「智能选图」，支持内置图库、自己添加的图片，以及从 ZIP 或插件市场安装的表情资源包。
-- **联网能力**：支持模型原生搜索、DeepSeek / 知乎搜索接口、本地 Bing / 360 回退、热榜和链接正文读取。
-- **外观与主题**：在侧栏「外观与主题」中二选一：鲸鲸内置外观（可自定义背景、配色、模糊与透明度等），或一个独立主题包。主题包使用 Schema 1，支持纯配色、局部 HTML 页面和完整 HTML 界面，可用主题 SDK 与无需 npm 的 `scripts/theme-dev.js` 开发、预览、校验和打包；加载失败会自动回到原生页面，同一主题更新后可在已安装详情里「恢复上一版」。
-- **插件与扩展**：从插件市场安装功能插件、人设包、表情资源包和启动器主题，也可以从本地导入 ZIP。功能插件分 1–4 级权限：1–3 级启用时按清单声明确认能力；4 级以当前 Windows 用户权限运行，不是沙箱。清单可用 `minAppVersion` 声明最低版本（不写 `maxAppVersion` 就表示跟随最新版），也可用 `maxAppVersion`、`appCompatibility` 明确兼容范围；超出支持范围的插件不会被加载或运行。部分敏感能力只能操作本插件自己创建、当前授权代次内的任务。
-- **统一控制台与远程控制**：状态、人设、表情包、语音发送、朋友圈、主动与提醒、微信桥接、诊断、插件市场、外观与主题、设置都在启动器中；「微信桥接」的账号卡可在多开的微信账号间切换。可选安装的手机远程控制台通过 Tailscale 在同一网络内用手机浏览器启动或停止内核、重启桥接和微信、查看诊断并调整常用设置。
 
 ## 运行环境
 
@@ -79,6 +64,20 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 升级时可以直接再次运行安装包。向导会沿用原安装目录，也允许更换位置。升级或迁移前请备份 `data/` 和 `config.json`；更换安装目录后，需要自行迁移配置与数据。`WhaleLauncher.exe`、同级 DLL 和 `launcher_runtime/` 必须一起保留。
 
 手机远程控制台是可选安装组件，安装鲸鲸时保留「安装手机远程控制」即可。在「状态」页的「主机与远程控制」卡片勾选「允许手机启动内核」，再按 [手机远程控制说明](tools/remote-console/README.md) 配对。手机和电脑需加入同一个 Tailscale 网络；使用手机控制时，以普通 Windows 权限打开微信和鲸鲸。Windows 桌面自管内核默认使用[命名管道](docs/架构总览.md#本地连接)，手机控制台也只代理同一台电脑上的本机内核。
+
+## 鲸鲸会做什么？
+
+<img align="right" src="docs/images/readme/cheer.webp" width="136" alt="鲸鲸欢呼「太棒了！」">
+
+- **微信群聊与主动搭话**：在群里响应 @ 和名字，能顺着话题继续交流，也能按概率偶尔插话；开启后还可按时间窗、安静时长和每日上限，在冷场时主动开话题。私聊主动关心、群聊冷场开话题与定时提醒都在「主动与提醒」页配置。
+- **三层记忆**：短期原文、中期摘要与事件、长期事实。记忆按聊天隔离，每轮只读取当前聊天中当前说话人的内容，不存在跨会话自动共享；图片或表情包无法识别时保持安静。界面只显示记忆数量、不展示正文，可在「人设」页的「上下文与记忆」中调整私聊 / 群聊历史条数，或清空指定对话的记忆（不影响微信聊天记录、人设和其他会话）。
+- **知识库**：独立于自动记忆的用户数据库。在「人设」页的「上下文与记忆 → 知识库」中新增、编辑、删除条目，或导入 UTF-8 TXT / Markdown 文档；聊天中也可以用「记住：」「全局记住：」「本群记住：」教学。支持全局、个人、群聊三种作用域，管理接口仅限本机访问。
+- **自然表达**：把回复拆成多条短消息，减少重复和模板化表达。
+- **多媒体互动**：表情包、朋友圈读取与手动互动、Markdown 日记、语音识别与语音回复。表情包默认按聊天含义「智能选图」，支持内置图库、自己添加的图片，以及从 ZIP 或插件市场安装的表情资源包。
+- **联网能力**：支持模型原生搜索、DeepSeek / 知乎搜索接口、本地 Bing / 360 回退、热榜和链接正文读取。
+- **外观与主题**：在侧栏「外观与主题」中二选一：鲸鲸内置外观（可自定义背景、配色、模糊与透明度等），或一个独立主题包。主题包使用 Schema 1，支持纯配色、局部 HTML 页面和完整 HTML 界面，可用主题 SDK 与无需 npm 的 `scripts/theme-dev.js` 开发、预览、校验和打包；加载失败会自动回到原生页面，同一主题更新后可在已安装详情里「恢复上一版」。
+- **插件与扩展**：从插件市场安装功能插件、人设包、表情资源包和启动器主题，也可以从本地导入 ZIP。功能插件分 1–4 级权限：1–3 级启用时按清单声明确认能力；4 级以当前 Windows 用户权限运行，不是沙箱。清单可用 `minAppVersion` 声明最低版本（不写 `maxAppVersion` 就表示跟随最新版），也可用 `maxAppVersion`、`appCompatibility` 明确兼容范围；超出支持范围的插件不会被加载或运行。部分敏感能力只能操作本插件自己创建、当前授权代次内的任务。
+- **统一控制台与远程控制**：状态、人设、表情包、语音发送、朋友圈、主动与提醒、微信桥接、诊断、插件市场、外观与主题、设置都在启动器中；「微信桥接」的账号卡可在多开的微信账号间切换。可选安装的手机远程控制台通过 Tailscale 在同一网络内用手机浏览器启动或停止内核、重启桥接和微信、查看诊断并调整常用设置。
 
 ## 功能说明
 
@@ -118,6 +117,8 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 
 ## 配置
 
+<img align="right" src="docs/images/readme/settings.webp" width="120" alt="鲸鲸眨着眼调节滑块">
+
 启动器写入 `data/settings.json` 的值优先于 `config.json`。微信管理命令需要先在「设置」页的「管理员魔咒」保存口令，再由绑定微信 ID 的主人在私聊验证；不需要 Windows 管理员权限。
 
 大部分配置可在启动器「设置」页完成。高级用户也可以直接编辑 `config.json`；配置模板见 [config/config.example.json](config/config.example.json)，本地 `config.json` 已被 `.gitignore` 忽略。
@@ -144,6 +145,15 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 安装或启用前请确认来源、权限和插件说明；第三方插件的风险与责任边界见[插件免责声明](docs/插件免责声明.md)。
 
 使用编码 AI 制作插件、主题或表情资源包时，可以安装官方 [whale-plugin-author skill](https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author)。具体安装命令和提示词见 [插件作者入门](docs/插件作者入门.md)。
+
+## Docker 快速启动（试用）
+
+准备好支持 Linux 容器的 Docker 和 Compose 插件，下载并解压包含 `compose.yaml` 的源码。**首次建议使用可视化版**，可在同一网页里扫码、管理和操作微信。已使用旧版 Compose 的用户请先看[保留原数据的步骤](docs/linux-deployment.md#docker-upgrade)。
+
+- Windows 打开 Docker Desktop，双击根目录的 `docker-start.cmd`。
+- Linux 在源码根目录运行 `sh docker-start.sh`。
+
+等控制台就绪后，按 `Y` 生成配对密钥，打开终端显示的地址（默认 `http://127.0.0.1:8788/`），粘贴 `pairingKey` 的值。首次构建会联网下载依赖和微信，无需手填安装包地址或校验值。仅支持 `linux/amd64`，远程连接、切换轻量版和常见报错见 [Docker 安装说明](docs/linux-deployment.md#5-docker)。
 
 ## 文档
 
@@ -236,6 +246,8 @@ whale-girl/
 
 ## 开发
 
+<img align="right" src="docs/images/readme/coding.webp" width="118" alt="鲸鲸戴着圆眼镜敲代码">
+
 开发、测试、打包和发版步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。内核使用 CommonJS，运行时没有 npm 依赖；Node.js 需要 22 或更新版本（发布使用 24.24.0），接微信另需 Python 3.12，Flutter 启动器需要 Flutter SDK。
 
 ```powershell
@@ -260,6 +272,8 @@ node scripts/theme-dev.js serve ../my-theme 4173 # 本机预览
 更多提交信息格式与发版流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，历史问题与回归记录见 [BUGS](docs/BUGS.md)。
 
 ## 安全与隐私
+
+<img align="right" src="docs/images/readme/privacy.webp" width="132" alt="鲸鲸抱着小锁，示意保密">
 
 使用云模型时，生成回复所需的对话上下文会发送给你配置的模型服务商。
 
@@ -287,3 +301,10 @@ node scripts/theme-dev.js serve ../my-theme 4173 # 本机预览
 ## 许可证
 
 本项目使用 **AGPL-3.0-only**，见 [LICENSE](LICENSE)。允许商业使用；分发修改版或通过网络提供服务时，必须按 AGPL-3.0 提供完整对应源代码，并保留 [NOTICE.md](docs/NOTICE.md) 中的署名。
+
+---
+
+<p align="center">
+  <img src="docs/images/readme/farewell.webp" width="150" alt="鲸鲸和小鲸鱼在浪花里挥手告别"><br>
+  读到这里，辛苦啦。下次群里见！
+</p>
