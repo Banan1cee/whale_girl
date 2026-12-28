@@ -911,24 +911,22 @@ class _TopBar extends StatelessWidget {
     final base = bar.background ?? colors.bgTop;
     final logo = skin['logo'];
     final status = skin['status'];
-    Widget caption(String slot, String text, double width, bool brand) {
+    Widget caption(String slot, String text, bool brand) {
       final paint = skin[slot];
+      final background = paint.background ?? (brand ? base : colors.surface3);
+      final ink = _readableInk(
+          paint.color ?? bar.color ?? (brand ? colors.text : colors.muted),
+          background);
       return Container(
-        width: width,
-        height: 28,
-        alignment: Alignment.centerLeft,
         decoration: BoxDecoration(
             color: paint.background ?? (brand ? null : colors.surface3),
             borderRadius: BorderRadius.circular(paint.radius ?? 6)),
-        padding: EdgeInsets.symmetric(horizontal: brand ? 0 : 7),
-        child: Text(text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-                color: _readableInk(paint.color ?? bar.color ?? colors.text2,
-                    paint.background ?? (brand ? base : colors.surface3)),
-                fontSize: brand ? 17 : 12,
-                fontWeight: brand ? FontWeight.w700 : FontWeight.w500)),
+        padding: brand
+            ? EdgeInsets.zero
+            : const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        child: brand
+            ? H2(text, role: 'brand', color: ink)
+            : Small(text, color: ink),
       );
     }
 
@@ -944,36 +942,34 @@ class _TopBar extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               child: SizedBox(
                   width:
-                      constraints.maxWidth < 610 ? 610 : constraints.maxWidth,
+                      constraints.maxWidth < 480 ? 480 : constraints.maxWidth,
                   child: Row(
                     children: <Widget>[
                       Container(
                         width: 34,
                         height: 34,
                         decoration: BoxDecoration(
-                          borderRadius:
-                              BorderRadius.circular(logo.radius ?? 11),
+                          borderRadius: BorderRadius.circular(
+                              logo.radius ?? chrome.radius(11)),
                           color: logo.background ?? colors.accent,
                         ),
                         child: Icon(_brandIcon(chrome.topBarBrandIcon),
                             color: _readableInk(logo.color ?? colors.bg,
                                 logo.background ?? colors.accent),
-                            size: 22),
+                            size: chrome.font('icon', 22, 'size')),
                       ),
                       const SizedBox(width: 11),
-                      caption(
-                          'brand',
-                          skin['brand'].label ?? chrome.topBarBrandTitle,
-                          dense ? 80 : 132,
-                          true),
-                      const SizedBox(width: 9),
-                      caption(
-                          'version',
-                          controller.version.isEmpty
-                              ? '版本未知'
-                              : 'v${controller.version}',
-                          84,
-                          false),
+                      caption('brand',
+                          skin['brand'].label ?? chrome.topBarBrandTitle, true),
+                      if (!dense) ...<Widget>[
+                        const SizedBox(width: 9),
+                        caption(
+                            'version',
+                            controller.version.isEmpty
+                                ? '版本未知'
+                                : 'v${controller.version}',
+                            false),
+                      ],
                       const SizedBox(width: 16),
                       Container(width: 1, height: 20, color: colors.line),
                       const SizedBox(width: 16),
@@ -1047,7 +1043,6 @@ class _TopBar extends StatelessWidget {
                               value: 'diag', child: Small('打开诊断')),
                         ],
                         child: Container(
-                          width: dense ? 112 : 148,
                           height: 32,
                           padding: const EdgeInsets.symmetric(horizontal: 11),
                           decoration: BoxDecoration(
@@ -1071,23 +1066,22 @@ class _TopBar extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              Expanded(
-                                  child: Text(
-                                      dense
-                                          ? (running ? '运行中' : '未启动')
-                                          : (running ? '内核运行中' : '内核未启动'),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                          color: _readableInk(
-                                              status.color ??
-                                                  bar.color ??
-                                                  colors.text2,
-                                              status.background ??
-                                                  Color.alphaBlend(
-                                                      colors.ghostBg, base)),
-                                          fontSize: LauncherTokens.body,
-                                          fontWeight: FontWeight.w600))),
+                              Text(
+                                  dense
+                                      ? (running ? '运行中' : '未启动')
+                                      : (running ? '内核运行中' : '内核未启动'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      color: _readableInk(
+                                          status.color ??
+                                              bar.color ??
+                                              colors.text2,
+                                          status.background ??
+                                              Color.alphaBlend(
+                                                  colors.ghostBg, base)),
+                                      fontSize: LauncherTokens.body,
+                                      fontWeight: FontWeight.w600)),
                               const SizedBox(width: 8),
                               Icon(Icons.keyboard_arrow_down,
                                   size: 14, color: colors.muted),
@@ -1139,6 +1133,17 @@ class _TopBar extends StatelessWidget {
           tooltip: '设置',
           onTap: () =>
               (openNative ?? controller.selectPage)(LauncherPage.settings),
+        );
+      case 'theme':
+        return _TopIcon(
+          paint: paint,
+          base: base,
+          foreground: skin['bar'].color,
+          icon: controller.config.isDark
+              ? Icons.dark_mode_outlined
+              : Icons.light_mode_outlined,
+          tooltip: controller.config.isDark ? '切换浅色' : '切换深色',
+          onTap: controller.toggleTheme,
         );
       case 'restart':
         return _TopIcon(
@@ -1254,91 +1259,104 @@ class _TopIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = LauncherTheme.of(context).colors;
-    final bg =
-        paint.background ?? (primary ? colors.accent : Colors.transparent);
+    final theme = LauncherTheme.of(context);
+    final colors = theme.colors;
+    final tokens = theme.tokens;
+    final bg = paint.background ?? Colors.transparent;
     final fg = _readableInk(
-        paint.color ?? foreground ?? (primary ? colors.bg : colors.text2),
-        Color.alphaBlend(bg, base));
+        paint.color ?? foreground ?? colors.text2, Color.alphaBlend(bg, base));
     final radius = BorderRadius.circular(paint.radius ?? 8);
-    return Tooltip(
+    final iconSize = tokens.font('icon', 19, 'size');
+    if (primary) {
+      return Tooltip(
         message: tooltip,
-        child: SizedBox(
-            width: label == null ? 38 : 88,
-            height: 34,
+        child: LauncherButton(
+          label ?? tooltip,
+          icon: icon,
+          kind: LauncherButtonKind.primary,
+          showLabel: label != null,
+          backgroundColor: paint.background,
+          foregroundColor: _readableInk(
+              paint.color ?? foreground ?? colors.primaryFg,
+              Color.alphaBlend(paint.background ?? colors.primaryBg, base)),
+          borderRadius: paint.radius,
+          onPressed: onTap,
+        ),
+      );
+    }
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: bg,
+        borderRadius: radius,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: radius,
+          child: Opacity(
+            opacity: onTap == null ? .55 : 1,
             child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Material(
-                    color: bg,
-                    borderRadius: radius,
-                    child: InkWell(
-                        onTap: onTap,
-                        borderRadius: radius,
-                        child: Opacity(
-                            opacity: onTap == null ? 0.55 : 1,
-                            child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  SizedBox(
-                                    width: 22,
-                                    height: 24,
-                                    child: Stack(
-                                      clipBehavior: Clip.none,
-                                      alignment: Alignment.center,
-                                      children: [
-                                        Icon(icon, size: 19, color: fg),
-                                        if (badge > 0)
-                                          Positioned(
-                                            key: const ValueKey(
-                                                'announcement-badge'),
-                                            right: -3,
-                                            top: -1,
-                                            child: Container(
-                                              constraints: const BoxConstraints(
-                                                  minWidth: 16),
-                                              height: 16,
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 3),
-                                              alignment: Alignment.center,
-                                              decoration: BoxDecoration(
-                                                color: colors.bad,
-                                                borderRadius:
-                                                    BorderRadius.circular(8),
-                                                border: Border.all(
-                                                    color: Color.alphaBlend(
-                                                        bg, base),
-                                                    width: 1),
-                                              ),
-                                              child: Text(
-                                                badge > 9 ? '9+' : '$badge',
-                                                maxLines: 1,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 9,
-                                                  fontWeight: FontWeight.w700,
-                                                  height: 1,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (label != null) ...[
-                                    const SizedBox(width: 5),
-                                    SizedBox(
-                                        width: 48,
-                                        child: Text(label!,
-                                            textAlign: TextAlign.center,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                                color: fg,
-                                                fontSize: LauncherTokens.body,
-                                                fontWeight: FontWeight.w600))),
-                                  ]
-                                ])))))));
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: iconSize,
+                    height: iconSize,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      alignment: Alignment.center,
+                      children: [
+                        Icon(icon, size: iconSize, color: fg),
+                        if (badge > 0)
+                          Positioned(
+                            key: const ValueKey('announcement-badge'),
+                            right: -3,
+                            top: -3,
+                            child: Container(
+                              constraints: const BoxConstraints(minWidth: 16),
+                              height: 16,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 3),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: colors.bad,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                    color: Color.alphaBlend(bg, base),
+                                    width: 1),
+                              ),
+                              child: Text(
+                                badge > 9 ? '9+' : '$badge',
+                                maxLines: 1,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (label != null) ...[
+                    const SizedBox(width: 5),
+                    Text(label!,
+                        maxLines: 1,
+                        style: TextStyle(
+                            color: fg,
+                            fontSize: tokens.font(
+                                'control', LauncherTokens.body, 'size'),
+                            fontWeight: tokens.fontWeight('control', 500))),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
