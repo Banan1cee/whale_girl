@@ -336,7 +336,7 @@ class LoopMixin:
 
         UIA 状态只说明当前账号的会话树能否读取；发送与回执另行核验。
         """
-        from uia_status import PassiveUiaProbe, UiaStatus
+        from uia_status import PassiveUiaProbe, UiaStatus, own_integrity
         base = self.bot_url.rsplit('/webhook', 1)[0]
         hb_misses = 0
         resting = False
@@ -345,6 +345,7 @@ class LoopMixin:
             bridge_elevated = bool(ctypes.windll.shell32.IsUserAnAdmin())
         except (AttributeError, OSError):
             bridge_elevated = None
+        local_level = own_integrity()
         probe = PassiveUiaProbe(self, G)
         try:
             while True:
@@ -379,7 +380,8 @@ class LoopMixin:
                         status = UiaStatus('checking')
                     payload = {
                         'platform': 'wechat', 'uia': status.available, 'uia_state': status.state,
-                        'bridge_integrity': status.bridge_integrity, 'wechat_integrity': status.wechat_integrity,
+                        'bridge_integrity': status.bridge_integrity if status.bridge_integrity != 'unknown' else local_level,
+                        'wechat_integrity': status.wechat_integrity,
                         'rest': resting, 'listener': self.listener_alive(), 'ffmpeg': self.ffmpeg_available(),
                         'account': self.db.account, 'account_wxid': self.db.wxid, 'account_nick': self._self_nick,
                         'account_ok': bool(pid), 'account_why': str(account.get('why') or ''),

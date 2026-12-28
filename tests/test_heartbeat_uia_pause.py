@@ -1,5 +1,6 @@
 """Execute the real heartbeat loop with inert boundaries; never import GUI/engine."""
 import ast
+import os
 from pathlib import Path
 import sys
 import threading
@@ -17,7 +18,7 @@ class StopLoop(Exception):
 
 def heartbeat(rounds=8, cached=None, ready=None, hook=None,
               account_verified=True, moments=False, sending=False, *, read=None,
-              integrity=None, configure=None):
+              integrity=None, own_integrity=None, configure=None):
     """驱动真实 bridge_heartbeat。
 
     控件树、窗口归属、权限和心跳接收端均为假对象，不导入引擎或操作客户端。
@@ -55,7 +56,8 @@ def heartbeat(rounds=8, cached=None, ready=None, hook=None,
     node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'bridge_heartbeat')
     scope = {'G': g}
     exec(compile(ast.Module(body=[node], type_ignores=[]), 'isolated-heartbeat', 'exec'), scope)
-    permissions = SimpleNamespace(bridge_integrity=integrity or Mock(return_value={}))
+    permissions = SimpleNamespace(bridge_integrity=integrity or Mock(return_value={}),
+                                  integrity=own_integrity or Mock(return_value='unknown'))
     with patch.dict(sys.modules, {'process_integrity': permissions, 'ctypes': SimpleNamespace()}), \
             patch.object(sys, 'path', [str(ROOT / 'bridge'), *sys.path]):
         try:
@@ -108,15 +110,62 @@ class HeartbeatPauseTests(unittest.TestCase):
                 return True
             r.try_confirm_account_window_passive.side_effect = confirm
 
-        runtime, g = heartbeat(rounds=9, read=Mock(return_value='ok'), account_verified=False,
+        runtime, g = heartbeat(rounds=6, read=Mock(return_value='ok'), account_verified=False,
                                configure=configure)
         rows = [c.kwargs['json'] for c in g.LOCAL_HTTP.post.call_args_list]
-        self.assertTrue(all(row['uia_state'] == 'account_pending' for row in rows[:8]))
+        self.assertTrue(all(row['uia_state'] == 'account_pending' for row in rows[:5]))
         self.assertEqual(rows[-1]['uia_state'], 'ready')
         self.assertEqual(rows[-1]['wechat_pid'], 9876)
         self.assertTrue(all(c.args == (456,) for c in g.uia_boot.tree_state.call_args_list))
         runtime.new_window_driver.assert_not_called()
         runtime.selected_window_ready.assert_not_called()
+
+    def test_failed_confirmation_survives_busy_or_timeout_until_new_evidence(self):
+        for skipped in ('sending', 'moments', 'timeout'):
+            with self.subTest(skipped=skipped):
+                def configure(r, g):
+                    r.test_engine = g
+                    now = [0.0]
+                    g.time.monotonic = lambda: now[0]
+
+                    def confirm():
+                        n = r.try_confirm_account_window_passive.call_count
+                        if n == 3 and skipped == 'timeout':
+                            now[0] += 0.8
+                        return n != 2
+                    r.try_confirm_account_window_passive.side_effect = confirm
+
+                def next_round(r, n):
+                    r.test_engine.SEND_STATE['active'] = skipped == 'sending' and n == 2
+                    r.foreground_is_moments.return_value = skipped == 'moments' and n == 2
+
+                _, g = heartbeat(rounds=4, configure=configure, hook=next_round, read=Mock(return_value='ok'))
+                rows = [c.kwargs['json'] for c in g.LOCAL_HTTP.post.call_args_list]
+                self.assertEqual([r['account_ok'] for r in rows], [True, False, False, True])
+                self.assertEqual([r['wechat_pid'] for r in rows], [1234, None, None, 1234])
+                self.assertEqual([r['uia_state'] for r in rows], ['ready', 'account_pending', 'account_pending', 'ready'])
+                self.assertEqual(g.uia_boot.tree_state.call_count, 2)
+
+    def test_low_bridge_integrity_without_verified_wechat_is_self_only(self):
+        own = Mock(return_value='low')
+        pair = Mock()
+        _, g = heartbeat(rounds=4, account_verified=False, own_integrity=own, integrity=pair)
+        rows = [c.kwargs['json'] for c in g.LOCAL_HTTP.post.call_args_list]
+        self.assertTrue(all(row['bridge_integrity'] == 'low' for row in rows))
+        self.assertTrue(all(row['wechat_integrity'] == 'unknown' and row['wechat_pid'] is None for row in rows))
+        own.assert_called_once_with(os.getpid())
+        pair.assert_not_called()
+        g.uia_boot.tree_state.assert_not_called()
+
+    def test_fresh_account_evidence_is_independent_of_tree_access(self):
+        for failure in ('unreachable', OSError('synthetic')):
+            with self.subTest(failure=failure):
+                read = Mock(side_effect=[failure])
+                _, g = heartbeat(rounds=2, ready=Mock(side_effect=[False, True]), read=read)
+                rows = [c.kwargs['json'] for c in g.LOCAL_HTTP.post.call_args_list]
+                self.assertEqual([r['account_ok'] for r in rows], [False, True])
+                self.assertEqual([r['uia_state'] for r in rows], ['account_pending', 'probe_error'])
+                self.assertIsNone(rows[1]['uia'])
 
     def test_confirmation_timeout_cannot_start_tree_read_or_reuse_stale_capabilities(self):
         def configure(r, g):
@@ -231,6 +280,25 @@ class HeartbeatPauseTests(unittest.TestCase):
         self.assertEqual(rows, ['permission_mismatch'] * 3 + ['ready'])
         g.uia_boot.tree_state.assert_called_once_with(456, timeout=0.6, account_window=True)
 
+    def test_replaced_process_does_not_wait_for_old_tree_backoff(self):
+        def replace(r, n):
+            if n != 3:
+                return
+            # 微信重启后 ACCOUNT 仍保留旧值，直到被动复核重新确认了新进程。
+            r.verified_wechat_pid.return_value = None
+
+            def confirm():
+                r.ACCOUNT.update(hwnd=456, pid=9876)
+                r.verified_wechat_pid.return_value = 9876
+                return True
+            r.try_confirm_account_window_passive.side_effect = confirm
+
+        read = Mock(side_effect=['shell'] * 3 + ['ok'])
+        _, g = heartbeat(rounds=4, read=read, hook=replace)
+        row = g.LOCAL_HTTP.post.call_args.kwargs['json']
+        self.assertEqual((row['uia_state'], row['wechat_pid']), ('ready', 9876))
+        self.assertEqual([call.args[0] for call in read.call_args_list], [123, 123, 123, 456])
+
     def test_hung_native_call_does_not_block_heartbeats_or_spawn_more_probes(self):
         blocked = threading.Event()
         finished = threading.Event()
@@ -306,7 +374,7 @@ class HeartbeatPauseTests(unittest.TestCase):
 
     def test_repeated_account_probe_failure_also_stops_background_probing(self):
         ready = Mock(return_value=False)
-        runtime, g = heartbeat(ready=ready, account_verified=False)
+        runtime, g = heartbeat(rounds=5, ready=ready, account_verified=False)
         self.assertEqual(ready.call_count, 3)
         runtime.ensure_uia_ready.assert_not_called()
         runtime.new_window_driver.assert_not_called()

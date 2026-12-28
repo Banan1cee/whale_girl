@@ -1,9 +1,11 @@
 """心跳只读已核验窗口的会话树。发送驱动及其缓存不提供可用性证据。"""
+import os
 import threading
 from typing import NamedTuple
 
 
 PROBE_SECONDS = 0.6
+ACCOUNT_RETRY_SECONDS = 60
 RETRY_SECONDS = 120
 
 
@@ -39,6 +41,15 @@ def _permissions(pid):
         return {}
 
 
+def own_integrity():
+    """微信进程还未确认时，仅报告本进程的权限。"""
+    try:
+        from process_integrity import integrity
+        return integrity(os.getpid())
+    except (ImportError, OSError, ValueError, AttributeError):
+        return 'unknown'
+
+
 class PassiveUiaProbe:
     """每个心跳循环复用一个 COM 线程。原生调用卡住时不排队、不补开线程。"""
 
@@ -52,6 +63,7 @@ class PassiveUiaProbe:
         self._thread = None
         self._last_target = None
         self._last_failure = UiaStatus('unknown')
+        self._account_pending = False
         self._had_driver = False
         self._retry_at = 0
         self._failures = 0
@@ -84,12 +96,12 @@ class PassiveUiaProbe:
         # 预热未就绪时本轮可能刚确认了窗口。只接受随后实际读取的这个目标。
         if target[:3] != self._requested[:3]:
             return UiaStatus('checking')
-        self._read_target = target
         pid = r.verified_wechat_pid()
         if pid != target.pid or not r.wechat_window_alive():
             return UiaStatus('window_unavailable')
         if self._closed or self.engine.time.monotonic() >= self._deadline:
             return UiaStatus('timeout')
+        self._read_target = target
         info = _permissions(pid)
         levels = info.get('bridge_integrity', 'unknown'), info.get('wechat_integrity', 'unknown')
         if target != self._target() or pid != r.verified_wechat_pid() or self._busy():
@@ -122,6 +134,15 @@ class PassiveUiaProbe:
                 self._done.set()
 
     def sample(self):
+        status = self._sample()
+        # 忙碌或超时没有产生新的账号证据，不能重新认可曾被拒绝的绑定。
+        if status.state in ('account_pending', 'window_unavailable'):
+            self._account_pending = True
+        elif self._account_pending:
+            return UiaStatus('account_pending')
+        return status
+
+    def _sample(self):
         if self._busy():
             return UiaStatus('checking')
         target = self._target()
@@ -134,14 +155,20 @@ class PassiveUiaProbe:
         if not self._done.is_set():
             return UiaStatus('timeout')
         if now < self._retry_at:
-            return self._last_failure
+            # 微信重启时 ACCOUNT 可能仍指向旧进程，旧窗口的读树退避不能挡住重新认窗。
+            replaced = (not self._account_pending and target.verified and target.pid
+                        and self.runtime.verified_wechat_pid() != target.pid)
+            if not replaced:
+                return self._last_failure
+            self._retry_at = self._failures = 0
         if self._thread is None:
             worker = threading.Thread(target=self._worker, daemon=True, name='uia-heartbeat')
             worker.start()
             self._thread = worker
         # 上一轮超时即作废。即使迟到的结果是 ok，也只能由本轮重新证明。
         self._deadline = now + PROBE_SECONDS
-        self._requested = self._read_target = target
+        self._requested = target
+        self._read_target = None
         self._done.clear()
         self._request.set()
         remaining = max(0, self._deadline - self.engine.time.monotonic())
@@ -149,17 +176,22 @@ class PassiveUiaProbe:
             status = UiaStatus('timeout')
         else:
             status = self._result
-            target = self._read_target
+            target = self._read_target or target
         if self._target() != target:
             return UiaStatus('checking')
         self._last_target = target
+        # 进程归属复核通过后，即使控件树读不出来，账号也已重新确认。
+        if status.state not in ('checking', 'timeout') and self._read_target is not None:
+            self._account_pending = False
         if status.state == 'ready':
             self._failures = self._retry_at = 0
         elif status.state != 'checking':
             self._failures += 1
             if self._failures >= 3:
                 self._last_failure = status
-                self._retry_at = now + RETRY_SECONDS
+                # 账号确认不需要读取控件树，缩短重试周期并给心跳请求耗时留出余量。
+                waiting = status.state in ('account_pending', 'window_unavailable', 'timeout')
+                self._retry_at = now + (ACCOUNT_RETRY_SECONDS if waiting else RETRY_SECONDS)
                 if self._failures == 3:
-                    self.engine.log_warn('[!] UIA 连续三次未就绪，暂停后台检查两分钟后自动重试。实际发送仍单独核验。')
+                    self.engine.log_warn('[!] UIA 连续三次未就绪，暂停后台检查后将自动重试。实际发送仍单独核验。')
         return status
