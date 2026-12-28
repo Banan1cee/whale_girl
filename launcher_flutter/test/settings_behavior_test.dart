@@ -37,7 +37,7 @@ void main() {
           };
         case 'POST /api/memory/import':
           memoryCalls.add(key);
-          expect(jsonDecode(request.body), <String, dynamic>{});
+          expectSync(jsonDecode(request.body), <String, dynamic>{});
           if (failMemory) {
             return http.Response('{"ok":false,"error":"conversion busy"}', 409);
           }
@@ -50,7 +50,7 @@ void main() {
           };
         case 'POST /api/memory/import/ack':
           memoryCalls.add(key);
-          expect(jsonDecode(request.body), <String, dynamic>{});
+          expectSync(jsonDecode(request.body), <String, dynamic>{});
           result = {'ok': true};
         case 'GET /api/config':
           result = {
@@ -124,7 +124,7 @@ void main() {
           };
         case 'POST /api/settings':
           final body = jsonDecode(request.body) as Map<String, dynamic>;
-          expect(
+          expectSync(
               body.keys.toSet().difference({
                 'provider',
                 'baseUrl',
@@ -133,14 +133,15 @@ void main() {
                 'mock',
                 'visionProvider',
                 'visionModel',
-                'visionBaseUrl'
+                'visionBaseUrl',
+                'apiKey'
               }),
               isEmpty);
           writes.add({'path': request.url.path, 'body': body});
           result = {'ok': true};
         case 'POST /api/config/reset':
           final body = jsonDecode(request.body) as Map<String, dynamic>;
-          expect(body, {
+          expectSync(body, {
             'paths': [
               'deepseek.temperature',
               'deepseek.maxTokens',
@@ -153,8 +154,8 @@ void main() {
           result = {'ok': true, 'unknown': <String>[]};
         case 'POST /api/config':
           final body = jsonDecode(request.body) as Map<String, dynamic>;
-          expect(body.keys, ['patch']);
-          expect(
+          expectSync(body.keys, ['patch']);
+          expectSync(
               (body['patch'] as Map).keys.every((key) =>
                   '$key'.startsWith('deepseek.') ||
                   key == 'vision.timeoutMs' ||
@@ -203,6 +204,30 @@ void main() {
     expect(body['visionModel'], 'see');
     expect(body.containsKey('apiKey'), false,
         reason: 'empty masked key must preserve existing secret');
+    final keyField = find
+        .byWidgetPredicate(
+            (widget) => widget is TextField && widget.obscureText)
+        .first;
+    await tester.ensureVisible(keyField);
+    await tester.enterText(keyField, 'synthetic-');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(
+        writes.where((item) => item['path'] == '/api/settings'), hasLength(1));
+    expect(tester.widget<TextField>(keyField).controller!.text, 'synthetic-');
+    await tester.enterText(keyField, 'synthetic-complete');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(
+        writes.where((item) => item['path'] == '/api/settings'), hasLength(1));
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+    expect(
+        writes.where((item) => item['path'] == '/api/settings'), hasLength(2));
+    final savedKey =
+        writes.lastWhere((item) => item['path'] == '/api/settings');
+    expect((savedKey['body'] as Map)['apiKey'], 'synthetic-complete');
+    expect(tester.widget<TextField>(keyField).controller!.text, isEmpty);
     final schema = jsonDecode(
             File('assets/config/windows-settings.json').readAsStringSync())
         as Map<String, dynamic>;
