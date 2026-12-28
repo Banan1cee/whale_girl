@@ -21,7 +21,8 @@ const bridge = require('./helpers/bridge-source');
 
 test('每次发送都会问一次 UIA 引擎，让它有机会自愈', () => {
   const fn = bridge.slice(bridge.indexOf('def uia_send'), bridge.indexOf('def recover_uia'));
-  assert.match(fn, /gui\._get_uia\(\)/, 'uia_send 里要重新获取引擎，而不是只用缓存');
+  assert.match(fn, /owner = gui[\s\S]*?u = owner\._get_uia\(\)/, '必须从本轮持有的窗口驱动获取引擎');
+  assert.doesNotMatch(fn, /\bu = UIA_CACHE\b/, '驱动失效后不能复用上次的缓存');
   assert.match(fn, /UIA_CACHE\[['"]u['"]\] = u/);
 });
 
@@ -201,23 +202,19 @@ test('全屏判定不能把「最大化窗口」误判成全屏', () => {
  * 桥接启动时微信恰好在托盘里（主窗隐藏）→ gui 一直定位不到主窗，
  * 之后把微信拉出来也不会自愈，心跳永远 uia:false（3.3.2 实测：预热报
  * 「未找到微信主窗口」，60 秒后心跳仍是 false）。
- * 4.1.8 起后台巡检只读 UIA 缓存：连续 3 次拿不到就暂停自动探测，等实际发送
- * 或重连桥接再恢复；巡检本身不再重建窗口驱动，避免把最小化的微信拉起来卡死。
+ * 只读观察实际的会话控件。连续失败时拉长复查间隔，不能重建驱动或永久停查。
  */
-test('心跳只读 UIA 缓存，连续失败只暂停后台探测而不重建驱动', () => {
+test('心跳只读已核验账号的会话树，连续失败后可以自行恢复', () => {
   const hb = bridge.slice(bridge.indexOf('def bridge_heartbeat'));
   const body = hb.slice(0, hb.indexOf('\n    def ', 10));
-  assert.match(body, /getattr\(gui, '_uia', None\)/, '心跳要读窗口驱动上的 UIA 缓存');
-  assert.doesNotMatch(body, /_get_uia\(\)/, '不能调用 _get_uia()，它会热激活微信并重建控件树');
-  assert.doesNotMatch(body, /new_window_driver\(\)/, '后台巡检不再强制重建窗口驱动');
-  assert.match(body, /misses/, '要有连续失败计数');
-  assert.match(body, /暂停后台预热和重建/, '要给出日志，别静默');
-  // 心跳只检查能力，不替用户把微信弹出来：wake=False 安静待命。
-  // 真发送时 _ensure_tree 才会按 Ctrl+Alt+W 唤醒；叫不醒再走「连续 3 次」兜底。
-  assert.match(body, /ensure_uia_ready\(force=True, wake=False\)/, '心跳不能弹微信窗口');
-  assert.ok(body.indexOf('ensure_uia_ready(force=True, wake=False)') < body.indexOf('misses >= 3'),
-    '先检查，再攒失败次数兜底');
-  assert.match(body, /misses >= 3/, '暂停后台探测的兜底不能丢');
+  const probe = fs.readFileSync(path.join(root, 'bridge', 'uia_status.py'), 'utf8');
+  assert.match(body, /probe\.sample\(\)/);
+  assert.doesNotMatch(body + probe, /_get_uia\(|new_window_driver\(|ensure_uia_ready\(|ensure_window\(/,
+    '后台巡检不能激活窗口、抢焦点或重建驱动');
+  assert.match(probe, /try_confirm_account_window_passive\(\)[\s\S]+?tree_state\(target\.hwnd, .*account_window=True\)/);
+  assert.match(probe, /_failures >= 3/);
+  assert.match(probe, /_retry_at = now \+/);
+  assert.match(probe, /暂停后台检查后将自动重试/);
 });
 /**
  * 键盘兜底是「Ctrl+F 搜索 → 回车 → 粘贴正文 → 回车」，中间不确认打开的是谁。
