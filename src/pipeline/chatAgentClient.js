@@ -1,32 +1,7 @@
 'use strict';
 
 const { LlmError, FRIENDLY } = require('../llm/client');
-const { parseDsmlToolRequest } = require('./dsmlToolRequest');
-
-function parseTextToolRequest(text, finishReason) {
-  const dsml = parseDsmlToolRequest(text, finishReason);
-  if (dsml) return dsml;
-  if (!text.startsWith('{') && !text.startsWith('```')) return null;
-  const json = text.replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1').trim();
-  let value;
-  try { value = JSON.parse(json); } catch {
-    // 识别未闭合的代码围栏，但不补全或执行其中的请求。
-    if (/^(?:```(?:json)?\s*)?\{\s*"action"\s*:\s*"call_tools"/i.test(json)) {
-      throw new LlmError(FRIENDLY.default, { code: 'agent_invalid_response', detail: 'invalid text tool request JSON' });
-    }
-    return null;
-  }
-  if (value?.action !== 'call_tools') return null;
-  if (finishReason === 'length' || !Array.isArray(value.calls) || !value.calls.length
-    || Object.keys(value).some(key => !['action', 'calls'].includes(key))) {
-    throw new LlmError(FRIENDLY.default, { code: 'agent_invalid_response', detail: 'incomplete or malformed text tool request' });
-  }
-  if (value.calls.some(call => !call || typeof call !== 'object' || Array.isArray(call)
-    || Object.keys(call).some(key => !['name', 'arguments'].includes(key)))) {
-    throw new LlmError(FRIENDLY.default, { code: 'agent_invalid_call', detail: 'malformed text tool call' });
-  }
-  return value.calls;
-}
+const { parseTextToolRequest } = require('./textToolRequest');
 
 /** 同一聊天模型完成「选工具 → 读结果 → 回答」，不另起一个 need 分类请求。 */
 function createChatAgentClient(llm, options = {}, onUse) {
