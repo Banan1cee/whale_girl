@@ -296,7 +296,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _status = '设置已读取。停止输入 0.3 秒或离开输入框后自动保存。';
+        _status = '设置已读取。离开当前表单输入框后自动保存。';
       });
       if (migrateTju) {
         _reportSave(_saveChat);

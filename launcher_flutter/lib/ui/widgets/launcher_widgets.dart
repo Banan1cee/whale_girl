@@ -46,6 +46,7 @@ class AutoSaveFormState extends State<AutoSaveForm> {
   void initState() {
     super.initState();
     AutoSaveForm._forms.add(this);
+    FocusManager.instance.addListener(_focusChanged);
   }
 
   Timer? _timer;
@@ -53,29 +54,49 @@ class AutoSaveFormState extends State<AutoSaveForm> {
   int _savedRevision = 0;
   Future<void>? _pending;
   Object? error;
+  bool get _editing {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    return focused?.findAncestorStateOfType<AutoSaveFormState>() == this &&
+        focused?.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
   bool get hasPendingChanges => _revision != _savedRevision;
+
+  void _focusChanged() {
+    _timer?.cancel();
+    if (!_editing && hasPendingChanges) {
+      // 两个输入框交接焦点时会短暂失焦，等交接完成后再判断。
+      _timer = Timer(
+          const Duration(milliseconds: 120), () => flush(automatic: true));
+    }
+  }
 
   void changed({bool immediate = false}) {
     _revision++;
     _timer?.cancel();
+    if (_editing) return;
     _timer = Timer(
-        immediate ? Duration.zero : const Duration(milliseconds: 300), flush);
+        immediate ? Duration.zero : const Duration(milliseconds: 300),
+        () => flush(automatic: true));
   }
 
-  Future<void> flush() {
+  Future<void> flush({bool automatic = false}) async {
     _timer?.cancel();
-    if (_pending != null) return _pending!;
-    if (!hasPendingChanges) return Future<void>.value();
+    final target = _revision;
+    while (_pending != null) {
+      await _pending;
+      if (automatic || error != null) return;
+    }
+    if (_savedRevision >= target || (automatic && _editing)) return;
+    final revision = _revision;
     final complete = Completer<void>();
     _pending = complete.future;
     () async {
       try {
-        while (hasPendingChanges) {
-          final revision = _revision;
-          await widget.save();
-          _savedRevision = revision;
-          error = null;
-        }
+        // 保存只完成触发时的修改，迟到的回包不能顺带提交正在输入的新内容。
+        await widget.save();
+        _savedRevision = revision;
+        error = null;
       } catch (failure) {
         // Keep the revision dirty: an explicit retry or the next edit retries it.
         error = failure;
@@ -83,6 +104,9 @@ class AutoSaveFormState extends State<AutoSaveForm> {
         _pending = null;
         if (mounted) setState(() {});
         complete.complete();
+        if (mounted && error == null && hasPendingChanges && !_editing) {
+          _focusChanged();
+        }
       }
     }();
     return complete.future;
@@ -91,6 +115,7 @@ class AutoSaveFormState extends State<AutoSaveForm> {
   @override
   void dispose() {
     _timer?.cancel();
+    FocusManager.instance.removeListener(_focusChanged);
     // 页面切换会销毁表单；把最后一次编辑同步提交，避免 debounce 尚未触发就丢失。
     if (hasPendingChanges) unawaited(flush());
     AutoSaveForm._forms.remove(this);
@@ -610,12 +635,7 @@ class LauncherField extends StatelessWidget {
           Label(label!),
           const SizedBox(height: 7),
         ],
-        Focus(
-          onFocusChange: (focused) {
-            if (!focused) AutoSaveForm.of(context)?.flush();
-          },
-          child: isSingleLine ? LauncherInputHeight(child: field) : field,
-        ),
+        isSingleLine ? LauncherInputHeight(child: field) : field,
       ],
     );
   }

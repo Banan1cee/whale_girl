@@ -141,7 +141,7 @@ class _VoicePageState extends State<VoicePage> {
         _draftReady = true;
         _restoringDraft = false;
         _loading = false;
-        _status = '配置已读取。停止输入 0.3 秒或离开输入框后自动保存。';
+        _status = '配置已读取。离开当前表单输入框后自动保存。';
       });
     } catch (error) {
       if (mounted) {
