@@ -78,12 +78,22 @@ class LauncherRuntimeSnapshot {
     this.hasKey = false,
     this.mock = false,
     this.bridgeLastSeenSeconds = -1,
-    this.bridgeUia = false,
-    this.bridgeListener = false,
+    bool? bridgeUia,
+    String? bridgeUiaState,
+    bool? bridgeListener,
+    this.bridgeAccountOk,
+    this.bridgeIntegrity = 'unknown',
+    this.wechatIntegrity = 'unknown',
     this.bridgeWechatPid = 0,
     this.error = '',
     this.lastUsage,
-  });
+  })  : bridgeListenerState = bridgeListener,
+        bridgeUiaState = bridgeUiaState ??
+            (bridgeUia == true
+                ? 'ready'
+                : bridgeUia == false
+                    ? 'not_ready'
+                    : 'unknown');
 
   final bool nodeUp;
   final bool nodeReady;
@@ -103,8 +113,14 @@ class LauncherRuntimeSnapshot {
   final bool hasKey;
   final bool mock;
   final int bridgeLastSeenSeconds;
-  final bool bridgeUia;
-  final bool bridgeListener;
+  // 保留原有布尔接口。桌面诊断需要区分未上报和明确失败。
+  final String bridgeUiaState;
+  final bool? bridgeListenerState;
+  final bool? bridgeAccountOk;
+  final String bridgeIntegrity;
+  final String wechatIntegrity;
+  bool get bridgeUia => bridgeUiaState == 'ready';
+  bool get bridgeListener => bridgeListenerState == true;
   final int bridgeWechatPid;
   final String error;
   final Map<String, dynamic>? lastUsage;
@@ -152,8 +168,43 @@ class LauncherRuntimeSnapshot {
     final bridge = obj(gateway['bridge'] ?? json['bridge']);
     final nodeOk = boolOf(json['ok']);
     final bridgeOnline = boolOf(bridge['online'] ?? json['bridgeOnline']);
-    // 下线后内核仍保留上次账号。仅在线且通过窗口校验的心跳能确认当前账号。
-    final verified = bridgeOnline && boolOf(bridge['accountOk']);
+    // 旧内核离线后仍可能回传上次的窗口和进程。只有已核验的本次心跳可用于自检。
+    final fresh = bridgeOnline && bridge['accountStale'] != true;
+    final accountOk = bridge['accountOk'];
+    final verified = fresh && boolOf(accountOk);
+    final pid = bridge['wechatPid'];
+    final verifiedPid = fresh &&
+            accountOk == true &&
+            pid is int &&
+            pid > 0 &&
+            pid <= 0x7fffffff
+        ? pid
+        : 0;
+    String integrity(Object? level) => switch (level) {
+          'low' || 'medium' || 'high' || 'system' => level as String,
+          _ => 'unknown',
+        };
+    final listener = bridge['listener'];
+    final uia = bridge['uia'];
+    final uiaState = !fresh
+        ? 'unknown'
+        : switch (bridge['uiaState']) {
+            null => boolOf(uia)
+                ? 'ready'
+                : uia == false
+                    ? 'not_ready'
+                    : 'unknown',
+            'ready' when uia == true => 'ready',
+            'account_pending' ||
+            'window_unavailable' ||
+            'not_ready' ||
+            'checking' ||
+            'timeout' ||
+            'permission_mismatch' ||
+            'probe_error' =>
+              bridge['uiaState'] as String,
+            _ => 'unknown',
+          };
     final legacyOnline = boolOf(json['wechatOnline']) ||
         boolOf(wechat['online']) ||
         boolOf(gateway['online']);
@@ -171,7 +222,7 @@ class LauncherRuntimeSnapshot {
       bridgeOnline: bridgeOnline,
       bridgeOwned: boolOf(json['bridgeOwned']),
       wechatOnline: bridge.containsKey('accountOk') ? verified : legacyOnline,
-      wechatAccountIssue: bridgeOnline && bridge['accountOk'] == false
+      wechatAccountIssue: fresh && accountOk == false
           ? '${bridge['accountWhy'] ?? ''}'.trim()
           : '',
       verifiedWechatAccount:
@@ -185,9 +236,13 @@ class LauncherRuntimeSnapshot {
       hasKey: boolOf(json['hasKey']) || boolOf(probe['hasKey']),
       mock: boolOf(json['mock']) || boolOf(probe['mock']),
       bridgeLastSeenSeconds: bridgeSeen is num ? bridgeSeen.toInt() : -1,
-      bridgeUia: boolOf(bridge['uia']),
-      bridgeListener: boolOf(bridge['listener']),
-      bridgeWechatPid: intOf(bridge['wechatPid']),
+      bridgeUiaState: uiaState,
+      bridgeListener: fresh && listener is bool ? listener : null,
+      bridgeAccountOk: fresh && accountOk is bool ? accountOk : null,
+      bridgeIntegrity: fresh ? integrity(bridge['bridgeIntegrity']) : 'unknown',
+      wechatIntegrity:
+          verifiedPid > 0 ? integrity(bridge['wechatIntegrity']) : 'unknown',
+      bridgeWechatPid: verifiedPid,
       error: '${json['error'] ?? probe['message'] ?? ''}',
     );
   }
