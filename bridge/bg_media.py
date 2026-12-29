@@ -1,6 +1,5 @@
 """Windows 微信后台媒体操作。只对已绑定的窗口发消息。"""
 from contextlib import contextmanager
-import ctypes
 import re
 import time
 
@@ -171,9 +170,7 @@ def record_buttons(nodes):
 
 
 def exact_chat(info):
-    # 不能把联系人名称末尾的数字括号当成未读数去掉。
-    raw = str(getattr(info.get('edit'), 'Name', '') or '').strip()
-    return re.sub(r'(?:(?:长按|按住)鼠标\s*)?语音输入(?:文字)?$', '', raw).strip()
+    return bg.composer_title(getattr(info.get('edit'), 'Name', ''))
 
 
 def record_state(sender, chat, cleanup=False):
@@ -216,19 +213,31 @@ def check_window(sender):
     if (sender.watch.changed or not u.IsWindowVisible(sender.hwnd) or u.IsIconic(sender.hwnd)
             or u.GetForegroundWindow() == sender.hwnd):
         raise ValueError('后台窗口状态发生变化')
+    if getattr(sender, 'pid', None):
+        from win32process import GetWindowThreadProcessId as owner
+        fg = u.GetForegroundWindow()
+        if (not fg or owner(sender.hwnd)[1] != sender.pid or owner(fg)[1] == sender.pid):
+            raise ValueError('微信窗口归属或前台发生变化')
 
 
 @contextmanager
-def session(hwnd, unhide=True):
+def session(hwnd, unhide=True, *, pid=None, allow_tray=True):
     with bg._WriteGuard(), bg._restore_minimized(hwnd) as watch:
         u = bg.user32
         sender = bg.WeChatSender(hwnd)
+        sender.pid = pid
+        sender.edit_focused = False
         sender.original_fg = u.GetForegroundWindow()
+        if pid:
+            from win32process import GetWindowThreadProcessId as owner
+            if owner(hwnd)[1] != pid or not sender.original_fg or owner(sender.original_fg)[1] == pid:
+                raise ValueError('微信窗口归属或前台发生变化')
         if sender.original_fg == hwnd:
             raise ValueError('需要后台窗口')
-        if not u.IsWindowVisible(hwnd) and not (unhide and restore_tray(hwnd)):
+        if not u.IsWindowVisible(hwnd) and not (unhide and allow_tray and restore_tray(hwnd)):
             raise ValueError('无法从托盘恢复')
-        if u.IsIconic(hwnd):
+        if pid is None and u.IsIconic(hwnd):
+            # 录音工作进程还要继续使用窗口。
             watch.minimize_on_exit = False
         sender.watch = watch
         watch.start()
@@ -236,10 +245,17 @@ def session(hwnd, unhide=True):
             u.ShowWindow(hwnd, bg.SW_SHOWNOACTIVATE)
             time.sleep(bg.TIMING['unhide'])
         check_window(sender)
-        yield sender
+        try:
+            yield sender
+        finally:
+            if pid and sender.edit_focused and not watch.changed and u.IsWindow(hwnd) and owner(hwnd)[1] == pid:
+                sender.end_input()
 
 
 def navigate(sender, aliases):
+    from uia_navigation import busy
+    if busy(sender.hwnd):
+        raise ValueError('已有导航操作')
     check_window(sender)
     info = bg.read_ui(sender.hwnd)
     if info['edit'] and not bg._is_blank(info['value']):
@@ -252,73 +268,107 @@ def navigate(sender, aliases):
         raise ValueError('目标或草稿校验失败')
     return info
 
-def choose_image(sender, path, verify):
+
+def bound_composer(hwnd, pid, aliases):
+    info = bg.read_ui(hwnd)
+    root = info.get('ctrl')
+    if (not pid or not root or int(root.NativeWindowHandle) != hwnd or int(root.ProcessId) != pid
+            or not info['edit'] or exact_chat(info) not in aliases):
+        raise ValueError('后台输入框归属或会话发生变化')
+    return info
+
+
+def _owned_menu(sender):
     import win32gui as gui
     from win32process import GetWindowThreadProcessId as owner
-    hwnd = sender.hwnd
-    pid = owner(hwnd)[1]
+    hits = []
 
-    def dialogs():
-        hits = []
+    def collect(h, _):
+        if (gui.IsWindowVisible(h) and gui.GetWindow(h, 4) == sender.hwnd
+                and gui.GetClassName(h).endswith('QWindowToolSaveBits') and owner(h)[1] == sender.pid):
+            root = bg._uia().ControlFromHandle(h)
+            if (root.ClassName == 'mmui::XMenu' and root.NativeWindowHandle == h
+                    and root.ProcessId == sender.pid):
+                hits.append((h, root))
+        return True
 
-        def collect(h, _):
-            if (gui.IsWindowVisible(h) and gui.GetClassName(h) == '#32770'
-                    and gui.GetWindow(h, 4) == hwnd and owner(h)[1] == pid
-                    and gui.GetWindowText(h) == '选择文件'):
-                hits.append(h)
+    gui.EnumWindows(collect, None)
+    if len(hits) > 1:
+        raise ValueError('后台菜单不唯一')
+    return hits[0] if hits else (None, None)
 
-        gui.EnumWindows(collect, None)
-        return hits
 
-    if dialogs():
-        raise ValueError('已有文件选择窗口')
+def choose_image(sender, path, verify, *, on_paste):
+    """文件对话框会激活微信。只操作本次在已核验输入框上打开的粘贴菜单。"""
+    import win32gui as gui
+    if __package__:
+        from .bg_clipboard import temporary_file
+    else:
+        from bg_clipboard import temporary_file
+
     info = verify()
+    chat = exact_chat(info)
     check_window(sender)
-    sender.click_screen(*button(info, '发送文件'))
-    for _ in range(30):
-        time.sleep(.05)
-        hits = dialogs()
-        if hits:
-            break
-    dialog, = hits
-    submitted = False
-    try:
-        edits = []
-
-        def collect(h, _):
-            if gui.GetClassName(h) == 'Edit' and gui.IsWindowVisible(h):
-                edits.append(h)
-
-        gui.EnumChildWindows(dialog, collect, None)
-        edit, = edits
-        # 跨进程 GetWindowText 无法读取 Edit 的内容。
-        from ctypes import wintypes
-        send = bg.user32.SendMessageTimeoutW
-        def message(msg, count, data):
-            result = ctypes.c_size_t()
-            if not send(wintypes.HWND(edit), msg, count, data, 2, 500, ctypes.byref(result)):
-                raise TimeoutError('文件选择窗口未响应')
-            return result.value
-
-        # Windows 的缓冲区长度按 UTF-16 码元计，留一位识别路径被截断。
-        buf = ctypes.create_unicode_buffer(len(path.encode('utf-16-le')) // 2 + 2)
-        if message(13, len(buf), buf) or not message(12, 0, ctypes.c_wchar_p(path)):
-            raise ValueError('文件名输入框不为空或不可写')
-        verify()
+    if not chat or _owned_menu(sender)[0]:
+        raise ValueError('输入区已有菜单或无法确认目标')
+    sender.begin_input()
+    sender.edit_focused = True
+    with temporary_file(path) as check:
         check_window(sender)
-        if (dialogs() != [dialog] or not gui.IsChild(dialog, edit)
-                or not message(13, len(buf), buf) or buf.value != path):
-            raise ValueError('附件路径回读不符')
-        gui.PostMessage(dialog, 273, 1, gui.GetDlgItem(dialog, 1))
-        submitted = True
-    finally:
-        if not submitted and dialogs() == [dialog]:
-            gui.PostMessage(dialog, 16, 0, 0)
+        sender.click_screen(*center(info['edit']), right=True)
+        for _ in range(20):
+            menu, root = _owned_menu(sender)
+            if menu:
+                break
+            time.sleep(.04)
+        else:
+            raise TimeoutError('未找到输入区菜单')
+        driver = bg.WeChatSender(menu)
+        try:
+            check_window(sender)
+            # HWND_BOTTOM，保留原大小、坐标、前台和主窗口层级，只下移本次弹出的菜单。
+            gui.SetWindowPos(menu, 1, 0, 0, 0, 0, 1 | 2 | 16 | 512)
+            time.sleep(max(.1, float(bg.TIMING['clickGap'])))
+            if exact_chat(verify()) != chat:
+                raise ValueError('粘贴目标发生变化')
+            current, root = _owned_menu(sender)
+            if current != menu or gui.GetWindowLong(menu, -20) & 8:  # WS_EX_TOPMOST
+                raise ValueError('输入区菜单发生变化或仍在置顶')
+            paste, = [n for n in bg._descendants(root) if n.ClassName == 'mmui::XMenuView'
+                      and n.ControlTypeName == 'MenuItemControl' and n.Name == '粘贴'
+                      and n.IsEnabled and not n.IsOffscreen]
+            xy = center(paste)
+            check()
+            check_window(sender)
+            on_paste()
+            driver.click_screen(*xy)
+            # 必须在还原剪贴板之前看到本次粘贴结果，避免迟到的点击读取原文件。
+            for _ in range(20):
+                check_window(sender)
+                current = bound_composer(sender.hwnd, sender.pid, [chat])
+                check()
+                if str(current['value']).strip() == '\ufffc':
+                    if not _owned_menu(sender)[0]:
+                        return
+                elif not bg._is_blank(current['value']):
+                    raise ValueError('粘贴后输入框内容不符')
+                time.sleep(.05)
+            raise TimeoutError('未确认粘贴结果')
+        finally:
+            if _owned_menu(sender)[0] == menu:
+                check_window(sender)
+                driver._post(0x100, 27, 1)
+                driver._post(0x101, 27, 0xc0000001)
+
+
+def send_ready(info):
+    return bool(info.get('send_xy') and info.get('send_button') and info['send_button'].IsEnabled)
 
 
 def submit_image(sender, chat):
-    info = bg.read_ui(sender.hwnd)
-    if exact_chat(info) != chat or str(info['value']).strip() != '\ufffc' or not info['send_xy']:
+    check_window(sender)
+    info = bound_composer(sender.hwnd, sender.pid, [chat])
+    if str(info['value']).strip() != '\ufffc' or not send_ready(info):
         raise ValueError('附件或目标已变化')
     check_window(sender)
     sender.click_screen(*info['send_xy'])

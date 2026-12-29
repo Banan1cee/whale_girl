@@ -3,7 +3,7 @@
 There is deliberately no navigation, visibility/foreground manipulation, OCR,
 retry, or dependency on WeChatGUI.send_image. The operator must already have
 opened the unique target in the pinned main window. Background mode uses
-the owned file picker; only foreground mode may focus the empty input.
+the verified composer's own menu. Only foreground mode may move keyboard focus.
 """
 import hashlib
 import json
@@ -517,7 +517,7 @@ def quarantined_input_value(gui, hwnd, aliases):
 def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                  account_valid, activity_allowed, desktop=None, image_check=None,
                  sleep=time.sleep, confirm_timeout=5.0, sender=None):
-    """One paste and at most one Enter; the caller owns send_lock + gui_lock.
+    """One paste and at most one submission. The caller owns send_lock + gui_lock.
 
     gate must reread disk and backend generation. Returns structured evidence,
     never a truthy response object pretending that a failed operation succeeded.
@@ -537,8 +537,10 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
         identity = db_identity(db)
         baseline = watermark(db, username)
         approved, fingerprint = validate_path(path, root, image_check)
+        background_info = None
 
         def guard(*, require_focus=True):
+            nonlocal background_info
             # Potentially blocking HTTP/DB work precedes immediate window/title/focus reads.
             if not gate() or not activity_allowed() or not account_valid() or db_identity(db) != identity:
                 return None
@@ -547,12 +549,15 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                 bg_media.check_window(sender)
                 if sender.hwnd != hwnd:
                     return None
-            if ((not sender and not desktop.foreground(hwnd)) or int(getattr(gui, 'main_hwnd', 0)) != hwnd
+                background_info = bg_media.bound_composer(hwnd, sender.pid, aliases)
+                control = background_info['edit']
+            elif (not desktop.foreground(hwnd) or int(getattr(gui, 'main_hwnd', 0)) != hwnd
                     or not _uia_bound_to(uia, hwnd)
                     or uia._win is None or int(uia._win.NativeWindowHandle) != hwnd
                     or not _alias_match(uia.current_chat(), aliases)):
                 return None
-            control = uia._chat_input()
+            else:
+                control = uia._chat_input()
             if (control is None or getattr(control, 'ControlTypeName', '') != 'EditControl'
                     or not _alias_match(_input_title(getattr(control, 'Name', '')), aliases)):
                 return None
@@ -572,6 +577,8 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                     return 'account evidence changed'
                 if db_identity(db) != identity:
                     return 'database account changed'
+                if sender:
+                    return 'background account, window or composer changed'
                 if not desktop.foreground(hwnd):
                     return 'WeChat is not the foreground window'
                 if int(getattr(gui, 'main_hwnd', 0)) != hwnd:
@@ -624,18 +631,28 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
             return result('cancelled', 'before paste: ' + (guard_problem() or 'send gates changed'))
         if sender:
             import bg_media
-            chat = bg_media.exact_chat(bg_media.bg.read_ui(hwnd))
+            chat = _input_title(control.Name)
 
             def verify():
                 if (validate_path(approved, root, image_check)[1] != fingerprint or not guard()):
                     raise ValueError('attachment gate changed')
-                info = bg_media.bg.read_ui(hwnd)
-                if not _alias_match(chat, aliases) or bg_media.exact_chat(info) != chat or not _is_blank(info['value']):
+                info = bg_media.bound_composer(hwnd, sender.pid, [chat])
+                if not _alias_match(chat, aliases) or not _is_blank(info['value']):
                     raise ValueError('attachment target changed')
                 return info
 
-            touched = True
-            bg_media.choose_image(sender, str(approved), verify)
+            def on_paste():
+                nonlocal touched
+                touched = True
+
+            from bg_clipboard import ClipboardUnavailable
+            try:
+                bg_media.choose_image(sender, str(approved), verify, on_paste=on_paste)
+            except ClipboardUnavailable:
+                if touched:
+                    raise
+                return result('failed', 'clipboard busy or cannot be safely preserved; no paste attempted')
+            draft_observed = True
         elif not desktop.focused(control, hwnd):
             if not _is_blank(desktop.value(control)):
                 return result('cancelled', 'target or draft changed before focusing the chat input')
@@ -667,15 +684,18 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
             if control is None:
                 break
             value = desktop.value(control)
+            if sender and _is_attachment(value) and not bg_media.send_ready(background_info):
+                # 缩略图先出现时只等待原按钮，不能为了等它亮起来再粘贴一次。
+                continue
             if isinstance(value, str) and not _is_blank(value):
                 break
-        draft_observed = isinstance(value, str) and not _is_blank(value)
+        draft_observed = draft_observed or (isinstance(value, str) and not _is_blank(value))
         if not _is_attachment(value):
             return result('unconfirmed', 'no exact attachment draft evidence; Enter not pressed; clear draft manually; do not retry',
                           draft_may_remain=True, draft_observed=draft_observed)
         # Recheck immediately at the irreversible action boundary, including backend generation.
         control = guard()
-        if control is None:
+        if control is None or (sender and not bg_media.send_ready(background_info)):
             return result('unconfirmed', 'send gates changed after paste (focus/target lost); Enter not pressed; clear draft manually; do not retry',
                           draft_may_remain=True, draft_observed=draft_observed)
         _post = desktop.value(control)

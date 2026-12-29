@@ -21,6 +21,8 @@ from test_refactor_t14_attempts import SafeFixture
 
 with patch.object(ctypes, 'WinDLL', create=True) if sys.platform != 'win32' else nullcontext():
     from bridge import bg_sender
+    from test_bg_live_encoding import BackgroundWindowFixture
+    import bg_media
 
 
 def load_function(name, environment):
@@ -256,62 +258,43 @@ class RecoveryTests(unittest.TestCase):
             root.ClassName = 'mmui::LoginWindow'
             self.assertEqual(boot.tree_state(222, account_window=True), 'login')
 
-    def test_equal_size_windows_use_chat_evidence_and_fail_closed_when_tied(self):
+    def test_resolve_main_window_requires_process_and_chat_evidence(self):
         windows = [(111, 333), (222, 333)]
-        gui = Obj(IsIconic=lambda _h: False, IsWindowVisible=lambda _h: True,
-                              GetClassName=lambda _h: 'Qt51514QWindowIcon',
-                              GetWindowRect=lambda _h: (0, 0, 900, 531), GetAncestor=lambda h, _kind: h)
-        process = Obj(GetWindowThreadProcessId=lambda _h: (1, 333))
-        with patch.dict(sys.modules, {'win32gui': gui, 'win32process': process}), \
-                patch.object(boot, 'tree_state', side_effect=['shell', 'ok', 'ok', 'ok']) as read:
-            picked, evidence = boot.resolve_account_windows(windows)
-            self.assertEqual(picked, (222, 333))
-            self.assertEqual([row['size'] for row in evidence], [(900, 531)] * 2)
-            self.assertIsNone(boot.resolve_account_windows(windows)[0])
+        gui = Obj(IsIconic=lambda _: False, IsWindowVisible=lambda _: True,
+                  GetClassName=lambda _: 'Qt51514QWindowIcon', GetAncestor=lambda h, _: h,
+                  GetWindowRect=lambda _: (0, 0, 900, 531))
+        process = Obj(GetWindowThreadProcessId=lambda _: (1, 333))
+        self.enterContext(patch.dict(sys.modules, win32gui=gui, win32process=process))
+        read = self.enterContext(patch.object(boot, 'tree_state', side_effect=['shell', 'ok', 'ok', 'ok']))
+        picked, evidence = boot.resolve_account_windows(windows)
+        self.assertEqual(picked, (222, 333))
+        self.assertEqual([row['size'] for row in evidence], [(900, 531)] * 2)
+        self.assertIsNone(boot.resolve_account_windows(windows)[0])
         self.assertTrue(all(call.kwargs['account_window'] for call in read.call_args_list))
 
-    def test_unique_native_main_can_warm_up_with_hidden_qt_helper(self):
-        windows = [(111, 333), (222, 333)]
-        gui = Obj(IsIconic=lambda _h: False, IsWindowVisible=lambda h: h == 222,
-                              GetClassName=lambda h: 'mmui::MainWindow' if h == 222 else 'Qt51514QWindowIcon',
-                              GetWindowRect=lambda _h: (0, 0, 900, 531), GetAncestor=lambda h, _kind: h)
-        process = Obj(GetWindowThreadProcessId=lambda _h: (1, 333))
-        with patch.dict(sys.modules, {'win32gui': gui, 'win32process': process}), \
-                patch.object(boot, 'tree_state', return_value='shell'):
-            self.assertEqual(boot.resolve_account_windows(windows)[0], (222, 333))
-            gui.IsWindowVisible = lambda _h: True
-            self.assertIsNone(boot.resolve_account_windows(windows)[0])
-            gui.IsWindowVisible = lambda h: h == 222
-            process.GetWindowThreadProcessId = lambda h: (1, 444 if h == 111 else 333)
-            self.assertIsNone(boot.resolve_account_windows(windows)[0])
+        # 同进程的隐藏辅助窗口可以排除。可见同尺寸窗口或跨进程窗口不能合并。
+        read.side_effect, read.return_value = None, 'shell'
+        gui.GetClassName = lambda h: 'mmui::MainWindow' if h == 222 else 'Qt51514QWindowIcon'
+        self.assertIsNone(boot.resolve_account_windows(windows)[0])
+        gui.IsWindowVisible = lambda h: h == 222
+        for small in (False, True):
+            with self.subTest(small=small):
+                if small:
+                    gui.GetClassName = lambda _: 'Qt51514QWindowIcon'
+                    gui.GetWindowRect = lambda h: (0, 0, 262, 296) if h == 111 else (0, 0, 1120, 689)
+                process.GetWindowThreadProcessId = lambda _: (1, 333)
+                picked, evidence = boot.resolve_account_windows(windows)
+                self.assertEqual(picked, (222, 333))
+                if small:
+                    self.assertEqual([row['picked'] for row in evidence if 'picked' in row], ['largest_in_single_pid'])
+                process.GetWindowThreadProcessId = lambda h: (1, 444 if h == 111 else 333)
+                self.assertIsNone(boot.resolve_account_windows(windows)[0])
 
     def test_prefer_main_windows_drops_small_same_pid_helper_only(self):
         sizes = {1: (1120, 689), 2: (262, 296), 3: (262, 296)}
-        gui = Obj(IsIconic=lambda _h: False,
-                              GetWindowRect=lambda h: (0, 0) + sizes[h])
-        with patch.dict(sys.modules, {'win32gui': gui}):
-            self.assertEqual(boot.prefer_main_windows([(1, 9), (2, 9), (3, 8)]),
-                             [(1, 9), (3, 8)])
-
-    def test_single_pid_large_and_small_window_picks_largest_with_evidence(self):
-        windows = [(460366, 777), (328942, 777)]
-        sizes = {460366: (1120, 689), 328942: (262, 296)}
-        gui = Obj(
-            IsIconic=lambda _h: False,
-            IsWindowVisible=lambda h: h == 460366,
-            GetClassName=lambda _h: 'Qt51514QWindowIcon',
-            GetWindowRect=lambda h: (0, 0) + sizes[h],
-            GetAncestor=lambda h, _kind: h,
-        )
-        process = Obj(GetWindowThreadProcessId=lambda _h: (1, 777))
-        with patch.dict(sys.modules, {'win32gui': gui, 'win32process': process}), \
-                patch.object(boot, 'tree_state', return_value='shell'):
-            picked, evidence = boot.resolve_account_windows(windows)
-            self.assertEqual(picked, (460366, 777))
-            self.assertEqual(evidence[0]['picked'], 'largest_in_single_pid')
-            # 跨进程同尺寸绝不合并：两个账号必须继续按会话树判断。
-            process.GetWindowThreadProcessId = lambda h: (1, 777 if h == 460366 else 888)
-            self.assertIsNone(boot.resolve_account_windows(windows)[0])
+        gui = Obj(IsIconic=lambda _: False, GetWindowRect=lambda h: (0, 0) + sizes[h])
+        with patch.dict(sys.modules, win32gui=gui):
+            self.assertEqual(boot.prefer_main_windows([(1, 9), (2, 9), (3, 8)]), [(1, 9), (3, 8)])
 
     def test_wake_by_hotkey_presses_twice_until_tree_recovers(self):
         with patch.object(boot, '_send_hotkey', return_value=True) as hotkey, \
@@ -503,31 +486,29 @@ class HeartbeatPauseTests(unittest.TestCase):
         self.assertEqual(payload['wechat_pid'], 1234)
         self.assertIn('bridge_elevated', payload)
 
-    def test_repeated_empty_cache_pauses_background_probe_without_rebuilding(self):
-        runtime, g = heartbeat(cached=None)
-        self.assertEqual(runtime.selected_window_ready.call_count, 3)
-        self.assertEqual(runtime.ensure_uia_ready.call_count, 3)
-        runtime.new_window_driver.assert_not_called()
-        runtime.gui._get_uia.assert_not_called()
-        self.assertEqual(g.LOCAL_HTTP.post.call_count, 8)
-        self.assertEqual(len(paused_warnings(g)), 1)
-
-    def test_probe_exceptions_are_bounded_and_heartbeats_continue(self):
-        ensure = Mock(side_effect=ValueError('fixture invalid PID'))
-        runtime, g = heartbeat(cached=None, ensure=ensure)
-        self.assertEqual(ensure.call_count, 3)
-        runtime.new_window_driver.assert_not_called()
-        self.assertEqual(g.LOCAL_HTTP.post.call_count, 8)
-        self.assertTrue(runtime.ACCOUNT['verified'])
-
-    def test_repeated_account_probe_failure_also_stops_background_probing(self):
-        ready = Mock(return_value=False)
-        runtime, g = heartbeat(ready=ready, account_verified=False)
-        self.assertEqual(ready.call_count, 3)
-        runtime.ensure_uia_ready.assert_not_called()
-        runtime.new_window_driver.assert_not_called()
-        self.assertFalse(runtime.ACCOUNT['verified'])
-        self.assertTrue(all(not call.kwargs['json']['account_ok'] for call in g.LOCAL_HTTP.post.call_args_list))
+    def test_heartbeat_continues_after_three_failed_probes_without_rebuilding(self):
+        for scenario, probes in [('empty', 3), ('error', 3), ('account', 0), ('recovering', 1)]:
+            with self.subTest(scenario=scenario):
+                verified = scenario != 'account'
+                ready = Mock(return_value=verified)
+                if scenario == 'recovering':
+                    ready.side_effect = [False, False] + [True] * 6
+                ensure = Mock(return_value={'ok': False}, side_effect=ValueError() if scenario == 'error' else None)
+                runtime, g = heartbeat(ensure=ensure, ready=ready, account_verified=verified)
+                self.assertEqual((ready.call_count, ensure.call_count), (3, probes))
+                runtime.new_window_driver.assert_not_called()
+                runtime.new_window_driver.return_value._get_uia.assert_not_called()
+                self.assertEqual(runtime.ACCOUNT['verified'], verified)
+                self.assertEqual((g.LOCAL_HTTP.post.call_count, len(paused_warnings(g))), (8, 1))
+                for call in g.LOCAL_HTTP.post.call_args_list:
+                    self.assertTrue(call.kwargs['json']['account_guard'])
+                    self.assertEqual(call.kwargs['headers']['x-bot-token'], 'fixture-token')
+                    if not verified:
+                        self.assertFalse(call.kwargs['json']['account_ok'])
+        # 暂停状态不跨桥接重启。
+        recovered, g = heartbeat(rounds=1, cached=object())
+        recovered.selected_window_ready.assert_called_once()
+        self.assertTrue(g.LOCAL_HTTP.post.call_args.kwargs['json']['uia'])
 
     def test_cached_driver_recovery_resets_misses_without_rebuilding(self):
         uia = object()
@@ -546,15 +527,6 @@ class HeartbeatPauseTests(unittest.TestCase):
         self.assertTrue(g.LOCAL_HTTP.post.call_args.kwargs['json']['uia'])
         self.assertEqual(paused_warnings(g), [])
 
-    def test_window_recovery_without_send_never_rebuilds_driver(self):
-        # 窗口恢复后心跳不会替用户重建驱动；真正的恢复留给实际发送流程。
-        ready = Mock(side_effect=[False, False] + [True] * 6)
-        runtime, g = heartbeat(cached=None, ready=ready)
-        self.assertEqual(ready.call_count, 3)
-        self.assertEqual(runtime.ensure_uia_ready.call_count, 1)
-        runtime.new_window_driver.assert_not_called()
-        self.assertEqual(len(paused_warnings(g)), 1)
-
     def test_success_between_failures_resets_the_counter(self):
         uia = object()
         values = iter([None, uia, None, uia, None, uia, None, uia])
@@ -563,17 +535,6 @@ class HeartbeatPauseTests(unittest.TestCase):
         runtime.new_window_driver.assert_not_called()
         self.assertIs(runtime.UIA_CACHE['u'], uia)
         self.assertEqual(paused_warnings(g), [])
-
-    def test_pause_message_is_logged_once_and_account_guard_is_preserved(self):
-        runtime, g = heartbeat()
-        self.assertEqual(len(paused_warnings(g)), 1)
-        for call in g.LOCAL_HTTP.post.call_args_list:
-            self.assertTrue(call.kwargs['json']['account_guard'])
-            self.assertEqual(call.kwargs['headers']['x-bot-token'], 'fixture-token')
-        # 新桥接的心跳线程从正常巡检重新开始，不把暂停状态落到用户配置中。
-        recovered, new_g = heartbeat(rounds=1, cached=object())
-        recovered.selected_window_ready.assert_called_once()
-        self.assertTrue(new_g.LOCAL_HTTP.post.call_args.kwargs['json']['uia'])
 
     def test_healthy_connection_and_busy_sends_are_unaffected(self):
         for moments, sending in [(False, False), (True, False), (False, True)]:
@@ -690,6 +651,14 @@ class WeChat42213Tests(unittest.TestCase):
             self.assertTrue(boot.is_wechat_main_title(title))
         for title in ('登录微信', '微信 (2) 设置', '群聊 - 微信', '微信(1）'):
             self.assertFalse(boot.is_wechat_main_title(title))
+
+    def test_composer_title_never_discards_part_of_a_recipient_name(self):
+        for name in ('样例甲 (2)', '样例甲（3）', '样例甲按回车测试'):
+            self.edit.Name = name + '长按鼠标 语音输入'
+            info = bg_sender.read_ui(53)
+            self.assertEqual(info['chat'], name)
+            self.assertFalse(bg_sender._target_composer(info, ['样例甲']))
+            self.assertTrue(bg_sender.open_chat(Obj(hwnd=53), [name]))
 
     def test_send_button_belongs_to_the_same_composer_even_while_a_dialog_is_open(self):
         other = Control('mmui::XOutlineButton', '', '发送', 'ButtonControl')
@@ -939,20 +908,78 @@ class SearchThreadTests(unittest.TestCase):
             create.assert_not_called()
 
 
-class ComposerTests(unittest.TestCase):
+class ComposerTests(BackgroundWindowFixture):
     def setUp(self):
-        from test_bg_live_encoding import LiveEncodingTests
-        LiveEncodingTests.setUp(self)
+        super().setUp()
         self.enterContext(patch.object(bg_sender, '_running_wechat_version', return_value=(4, 2, 2, 13)))
         self.focus = self.enterContext(patch.object(bg_sender.WeChatSender, 'begin_input', create=True))
+        self.read = bg_sender.read_ui
 
-    def background_editor(self, write=None, value=''):
+    def send(self, body='正文', **options):
+        return bg_sender.send(body, chat='测试群', hwnd=4242, **options)
+
+    def background_editor(self, write=None, value=None):
         self.state.update(actual='utf16', foreground=9876, send_button=Obj(IsEnabled=True))
-        legacy = Obj(Value=value, SetValue=Mock(side_effect=write or (lambda body: self.state.update(text=body))))
-        edit = Obj(GetLegacyIAccessiblePattern=lambda: legacy)
-        read = bg_sender.read_ui
-        self.enterContext(patch.object(bg_sender, 'read_ui', lambda h: dict(read(h), edit=edit)))
-        return legacy.SetValue
+        self.runtime_id = (1, 42)
+        setter = Mock(side_effect=write or (lambda body: self.state.update(text=body)))
+        def pattern():
+            return Obj(Value=self.state['text'] if value is None else value, SetValue=setter)
+        edit = Obj(Name='测试群', GetRuntimeId=lambda: self.runtime_id, GetLegacyIAccessiblePattern=pattern)
+        root = Obj(NativeWindowHandle=4242, ProcessId=12)
+        self.enterContext(patch.object(bg_sender, 'read_ui', lambda h: dict(self.read(h), ctrl=root, edit=edit)))
+        return setter
+
+    def test_disabled_button_rolls_back_only_our_exact_text_and_next_send_still_works(self):
+        write = self.background_editor()
+        self.state['send_button'].IsEnabled = False
+        self.assertEqual(self.send('这次取消🐋'), (False, 'draft_cleared'))
+        self.assertEqual((self.state['text'], self.state['clicks']), ('', 0))
+        self.state['send_button'].IsEnabled = True
+        self.assertEqual(self.send('下一条'), (True, 'sent'))
+        self.assertEqual([c.args[0] for c in write.call_args_list], ['这次取消🐋', '', '下一条'])
+        self.assertEqual(self.state['sent'], ['下一条'])
+
+    def test_cancellation_clears_only_untouched_original_in_same_window(self):
+        for change in ('account', 'control', 'chat', 'whitespace', 'edit', 'takeover', 'policy', 'cancel'):
+            with self.subTest(change=change):
+                self.state.update(chat='测试群', text='')
+                original = {'whitespace': '正文 ', 'edit': '被修改'}.get(change, '正文')
+                def write(body):
+                    self.state['text'] = original if body else ''
+                    if change == 'control':
+                        self.runtime_id = (1, 43)
+                    elif change == 'chat':
+                        self.state['chat'] = '其他群'
+                    elif change == 'takeover':
+                        self.state.update(foreground=4242, input_tick=self.state['input_tick'] + 1)
+                self.background_editor(write)
+                ok, reason = self.send(background_guard=lambda: not self.state['text'],
+                    draft_guard=None if change == 'policy' else lambda: change != 'account')
+                self.assertFalse(ok)
+                self.assertEqual((self.state['clicks'], self.state['clears']), (0, 0))
+                self.assertEqual(self.state['text'], '' if change == 'cancel' else original)
+                self.assertEqual(reason == 'draft_cleared', change == 'cancel')
+
+    def test_lost_click_clears_exact_residue_without_retry_or_claiming_delivery(self):
+        self.background_editor()
+        self.state['click_lost'] = True
+        self.assertEqual(self.send('正文🐋'), (True, 'sent_unverified'))
+        self.assertEqual((self.state['text'], self.state['clicks'], self.state['sent']), ('', 1, []))
+
+    def test_failed_clear_is_never_reported_clean(self):
+        setter = self.background_editor(lambda body: self.state.update(text=body) if body else None)
+        self.state['send_button'].IsEnabled = False
+        self.assertEqual(self.send(), (False, 'input_dirty'))
+        self.assertEqual((self.state['text'], self.state['clicks'], setter.call_count), ('正文', 0, 2))
+
+    def test_strict_background_never_wakes_hidden_wechat(self):
+        self.state['foreground'] = 9876
+        bg_sender.user32.IsWindowVisible.return_value = False
+        with patch('bg_media.restore_tray') as restore:
+            self.assertEqual(self.send(allow_tray=False),
+                             (False, 'tree_not_ready'))
+        restore.assert_not_called()
+        self.focus.assert_not_called()
 
     def test_background_unicode_multiline_and_plain_text_use_one_write_per_message(self):
         write = self.background_editor()
@@ -960,7 +987,7 @@ class ComposerTests(unittest.TestCase):
         bodies = ['普通中文', '首行🐋\n次行𠮷', '长消息' * 90 + '👩‍💻']
         with patch.object(bg_sender, '_uia_write') as foreground:
             for body in bodies:
-                self.assertEqual(bg_sender.send(body, chat='测试群', hwnd=4242), (True, 'sent'))
+                self.assertEqual(self.send(body), (True, 'sent'))
             foreground.assert_not_called()
         self.assertEqual([c.args[0] for c in write.call_args_list], bodies)
         self.assertEqual(self.state['sent'], bodies)
@@ -974,45 +1001,24 @@ class ComposerTests(unittest.TestCase):
             self.state['text'] = '部分草稿'
             raise OSError()
         write = self.background_editor(partial)
-        self.assertEqual(bg_sender.send('内容🐋', chat='测试群', hwnd=4242), (False, 'input_dirty'))
+        self.assertEqual(self.send('内容🐋'), (False, 'input_dirty'))
         write.assert_called_once()
         self.assertEqual((self.state['text'], self.state['clicks'], self.state['clears']), ('部分草稿', 0, 0))
 
-    def test_background_requires_both_readers_to_agree_on_empty_input(self):
-        write = self.background_editor(value='已有草稿')
-        self.assertEqual(bg_sender.send('正文', chat='测试群', hwnd=4242), (False, 'input_not_empty'))
-        write.assert_not_called()
+    def test_guard_or_nonempty_reader_blocks_write(self):
+        for prior, reason in [('已有草稿', 'input_not_empty'), ('', 'gate_changed')]:
+            write = self.background_editor(value=prior)
+            self.assertEqual(self.send(background_guard=lambda: bool(prior)), (False, reason))
+            write.assert_not_called()
         self.focus.assert_not_called()
         self.assertEqual(self.state['clicks'], 0)
-
-    def test_permission_lost_before_input_cancels_without_changing_channels(self):
-        write = self.background_editor()
-        self.assertEqual(bg_sender.send('正文', chat='测试群', hwnd=4242, background_guard=lambda: False),
-                         (False, 'gate_changed'))
-        write.assert_not_called()
-        self.focus.assert_not_called()
-
-    def test_background_submission_rechecks_policy_and_window(self):
-        for scenario in ('policy', 'takeover', 'wrong_text'):
-            with self.subTest(scenario=scenario):
-                self.state.update(text='', foreground=9876)
-                def write(body):
-                    self.state['text'] = '被修改' if scenario == 'wrong_text' else body
-                    if scenario == 'takeover':
-                        self.state['foreground'] = 4242
-                        self.state['input_tick'] += 1
-                self.background_editor(write)
-                self.assertFalse(bg_sender.send('🐋', chat='测试群', hwnd=4242,
-                    background_guard=lambda: scenario != 'policy' or not self.state['text'])[0])
-                self.assertTrue(self.state['text'])
-                self.assertEqual((self.state['clicks'], self.state['clears']), (0, 0))
 
     def test_missing_legacy_pattern_never_sends_a_partial_message(self):
         self.state.update(actual='utf16', foreground=9876)
         with patch.object(bg_sender, '_uia_write') as write:
             for allow_legacy in (True, False):
                 for text in ('前缀' * 30 + '🐋', '扩展字𠮷', '首行\n次行'):
-                    self.assertEqual(bg_sender.send(text, chat='测试群', hwnd=4242, allow_legacy_invoke=allow_legacy),
+                    self.assertEqual(self.send(text, allow_legacy_invoke=allow_legacy),
                                      (False, 'foreground_required'))
             write.assert_not_called()
         self.assertEqual((self.state['modes'], self.state['text'], self.state['clicks']), ([], '', 0))
@@ -1020,7 +1026,7 @@ class ComposerTests(unittest.TestCase):
     def test_42213_plain_chinese_still_uses_background_window(self):
         self.state.update(actual='utf16', foreground=9876)
         with patch.object(bg_sender, '_uia_write') as write:
-            self.assertEqual(bg_sender.send('鲸鲸测试', chat='测试群', hwnd=4242), (True, 'sent'))
+            self.assertEqual(self.send('鲸鲸测试'), (True, 'sent'))
             write.assert_not_called()
         self.assertEqual(self.state['modes'], ['utf16'])
 
@@ -1030,7 +1036,7 @@ class ComposerTests(unittest.TestCase):
         bg_sender._DETECTED_MODES[4242] = 'gbk'
         with patch.object(bg_sender, '_uia_write', wraps=bg_sender._uia_write) as write, \
                 patch.object(bg_sender, 'open_chat') as navigate:
-            self.assertEqual(bg_sender.send(body, chat='测试群', hwnd=4242, foreground_guard=lambda: True),
+            self.assertEqual(self.send(body, foreground_guard=lambda: True),
                              (True, 'sent'))
             navigate.assert_not_called()
             write.assert_called_once()
@@ -1040,7 +1046,7 @@ class ComposerTests(unittest.TestCase):
 
     def test_42213_failed_value_pattern_never_degrades_to_lossy_wm_char(self):
         self.state.update(actual='utf16', uia_ok=False)
-        self.assertFalse(bg_sender.send('中文🐋', chat='测试群', hwnd=4242)[0])
+        self.assertFalse(self.send('中文🐋')[0])
         self.assertEqual((self.state['modes'], self.state['text'], self.state['clicks']), ([], '', 0))
 
     def test_42213_guard_cannot_authorize_a_stale_composer_snapshot(self):
@@ -1052,7 +1058,7 @@ class ComposerTests(unittest.TestCase):
                     if when == 'before_input' or self.state['text']:
                         self.state['text'] = '用户接管'
                     return True
-                self.assertFalse(bg_sender.send('原文🐋', chat='测试群', hwnd=4242, foreground_guard=guard)[0])
+                self.assertFalse(self.send('原文🐋', foreground_guard=guard)[0])
                 self.assertEqual(self.state['text'], '用户接管')
                 self.assertEqual(self.state['clicks'], 0)
 
@@ -1066,7 +1072,7 @@ class ComposerTests(unittest.TestCase):
                         self.state['foreground'] = 9876
                     return True
                 with patch.object(bg_sender, '_uia_write', side_effect=write):
-                    result = bg_sender.send('原文🐋', chat='测试群', hwnd=4242,
+                    result = self.send('原文🐋',
                                             foreground_guard=lambda: change != 'policy' or not self.state['text'])
                 self.assertEqual(result, (False, 'input_dirty'))
                 self.assertEqual(self.state['text'], '其他草稿' if change == 'body' else '原文🐋')
@@ -1129,14 +1135,204 @@ class UiaFallbackTests(SafeFixture):
         self.assertEqual(self.bg.send.call_count, 2)
         runtime.recover_uia.assert_not_called()
 
-    def test_strict_background_wont_foreground_when_unicode_needs_value(self):
-        runtime, g, uia, methods = self.runtime(background=True)
-        g.BG_SEND['fallback'] = False
-        self.bg.send.return_value = (False, 'foreground_required')
-        self.assertFalse(methods['send_text'](runtime, '文字🐋', 'fixture-room', 'fixture-peer'))
-        self.bg.send.assert_called_once()
-        runtime.force_send_foreground.assert_not_called()
-        uia.send_text.assert_not_called()
+    def test_strict_mode_or_rolled_back_input_blocks_foreground_retry(self):
+        for fallback, reason in [(False, 'foreground_required'), (True, 'draft_cleared')]:
+            with self.subTest(reason=reason):
+                runtime, g, uia, methods = self.prepare()
+                g.BG_SEND['fallback'] = fallback
+                self.bg.send.reset_mock()
+                self.bg.send.return_value = (False, reason)
+                self.assertFalse(methods['send_text'](runtime, '文字🐋', 'fixture-room', 'fixture-peer'))
+                self.bg.send.assert_called_once()
+                self.assertEqual(self.bg.send.call_args.kwargs['allow_tray'], fallback)
+                runtime.force_send_foreground.assert_not_called()
+                uia.send_text.assert_not_called()
+
+
+class BackgroundStickerTests(unittest.TestCase):
+    def setUp(self):
+        from test_sticker_transport import BridgeContractTest
+        fixture = BridgeContractTest()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.env = env = fixture.send_environment()
+        env.update(BACKGROUND_SEND=True, BG_SEND={'enabled': True, 'fallback': False},
+                   verified_wechat_pid=lambda: 42)
+        env['ACCOUNT']['pid'] = 42
+        env['WindowsDesktop']().in_foreground = False
+        self.sender = Obj(hwnd=100, pid=42)
+        self.media = Mock()
+        self.media.bg._running_wechat_version.return_value = (4, 2, 2, 13)
+        self.media.session.return_value = nullcontext(self.sender)
+        self.enterContext(patch.dict(sys.modules, bg_media=self.media))
+
+    def send(self):
+        res = self.env['send_sticker']('test.png', 'Peer', 'peer', 'g1', 'one-shot')
+        self.env['force_foreground'].assert_not_called()
+        return res
+
+    def test_verified_background_route_works_without_foreground_driver(self):
+        self.env['gui'] = None
+        self.env['resolve_sticker_target'].return_value = ('peer', {'Approved'})
+        self.assertEqual(self.send()['status'], 'confirmed')
+        self.assertFalse(self.media.session.call_args.kwargs['allow_tray'])
+        self.media.navigate.assert_called_once_with(self.sender, ['Approved'])
+        opts = self.env['guarded_sticker_send'].call_args.kwargs
+        self.assertIs(opts['sender'], self.sender)
+        self.assertTrue(opts['account_valid']())
+        self.env['ACCOUNT']['pid'] = 99
+        self.assertFalse(opts['account_valid']())
+
+    def test_no_fallback_on_wrong_version_or_navigation_failure(self):
+        self.media.bg._running_wechat_version.return_value = ()
+        self.assertEqual(self.send()['status'], 'failed')
+        self.media.session.assert_not_called()
+        self.media.bg._running_wechat_version.return_value = (4, 2, 2, 13)
+        self.media.navigate.side_effect = ValueError()
+        self.env['BG_SEND']['fallback'] = True
+        self.assertEqual(self.send()['status'], 'failed')
+        self.media.navigate.assert_called_once()
+        self.env['guarded_sticker_send'].assert_not_called()
+
+
+class PasteMenuTests(unittest.TestCase):
+    def setUp(self):
+        self.media = media = bg_media
+        self.sender = Mock(hwnd=53, pid=72)
+        self.menu = Control('mmui::XMenu')
+        self.menu.NativeWindowHandle = 65
+        self.paste = Control('mmui::XMenuView', '', '粘贴', 'MenuItemControl')
+        self.paste.IsEnabled = True
+        self.nodes = [self.paste]
+        self.gui = gui = Mock()
+        self.visible = False
+        gui.EnumWindows.side_effect = lambda visit, _: visit(65, None) if self.visible else None
+        gui.GetWindow.return_value = 53
+        gui.GetWindowLong.return_value = 0
+        gui.IsWindowVisible.side_effect = lambda _: self.visible
+        gui.GetClassName.return_value = 'Qt51514QWindowToolSaveBits'
+        self.sender.click_screen.side_effect = lambda *a, **k: setattr(self, 'visible', True)
+        self.enterContext(patch.dict(sys.modules, win32gui=gui,
+            win32process=Obj(GetWindowThreadProcessId=lambda _: (2, 72))))
+        self.enterContext(patch.object(media.bg, '_uia', return_value=Obj(ControlFromHandle=lambda _: self.menu)))
+        self.enterContext(patch.object(media.bg, '_descendants', return_value=self.nodes))
+        self.enterContext(patch.object(media.time, 'sleep'))
+        self.enterContext(patch.object(media, 'check_window'))
+        self.menu_sender = self.enterContext(patch.object(media.bg, 'WeChatSender')).return_value
+        self.menu_sender.click_screen.side_effect = lambda *a: setattr(self, 'visible', False)
+        self.enterContext(patch.object(media.bg, 'read_ui', return_value=dict(ctrl=main_window(),
+            edit=Control('mmui::ChatInputField', 'chat_input_field', 'Peer', 'EditControl'), value='\ufffc')))
+        self.check = Mock()
+        self.enterContext(patch('bg_clipboard.temporary_file', return_value=nullcontext(self.check)))
+        self.verify = Mock(return_value={'edit': Control('mmui::ChatInputField', 'chat_input_field', 'Peer', 'EditControl')})
+        self.touched = Mock()
+
+    def paste_once(self):
+        self.media.choose_image(self.sender, 'test.png', self.verify, on_paste=self.touched)
+
+    def test_unique_owned_paste_rechecks_target_and_clipboard(self):
+        self.paste_once()
+        self.sender.click_screen.assert_called_once_with(110, 30, right=True)
+        self.gui.SetWindowPos.assert_called_once_with(65, 1, 0, 0, 0, 0, 1 | 2 | 16 | 512)
+        self.menu_sender.click_screen.assert_called_once_with(110, 30)
+        self.assertEqual(self.verify.call_count, 2)
+        self.assertGreaterEqual(self.check.call_count, 2)
+        self.touched.assert_called_once()
+
+    def test_ambiguous_menu_or_other_owner_never_pastes(self):
+        for owner, count in [(90, 1), (53, 2)]:
+            self.visible = False
+            self.gui.GetWindow.return_value = owner
+            self.nodes[:] = [self.paste] * count
+            with self.assertRaises((TimeoutError, ValueError)):
+                self.paste_once()
+        self.touched.assert_not_called()
+        self.menu_sender.click_screen.assert_not_called()
+
+    def test_topmost_popup_or_new_copy_never_pastes(self):
+        for topmost in (True, False):
+            self.visible = False
+            self.gui.GetWindowLong.return_value = 8 if topmost else 0
+            self.check.side_effect = None if topmost else ValueError('new copy')
+            with self.assertRaises(ValueError):
+                self.paste_once()
+        self.touched.assert_not_called()
+        self.menu_sender.click_screen.assert_not_called()
+
+
+class ImageClipboardTests(unittest.TestCase):
+    def setUp(self):
+        import bg_clipboard
+        self.clip = bg_clipboard
+        self.cb = cb = Mock()
+        cb.error = OSError
+        self.data = {13: b'old', 0xc001: b'format'}
+        self.sequence = 1
+        cb.GetClipboardSequenceNumber.side_effect = lambda: self.sequence
+        cb.GetClipboardOwner.return_value = 77
+        cb.EnumClipboardFormats.side_effect = lambda prev: next((f for f in sorted(self.data) if f > prev), 0)
+        cb.GetClipboardDataHandle.side_effect = lambda f: (f, self.data[f])
+        self.free = Mock()
+        self.enterContext(patch.object(bg_clipboard, '_memory_api',
+            return_value=(lambda src: len(src[1]), lambda src, fmt, flags: src[1], self.free)))
+        cb.EmptyClipboard.side_effect = self.data.clear
+        cb.GetClipboardFormatName.return_value = 'HTML Format'
+        cb.RegisterClipboardFormat.return_value = 0xc002
+        cb.SetClipboardData.side_effect = self.data.__setitem__
+        self.path = r'C:\fixtures\鲸🐋.png'
+        cb.GetClipboardData.side_effect = lambda f: (self.data[f][20:].decode('utf-16-le').rstrip('\0'),)
+        self.enterContext(patch.dict(sys.modules, win32clipboard=cb, win32gui=Mock(CreateWindow=lambda *a: 77),
+                                     win32api=Mock()))
+
+    def test_path_round_trip_and_exact_restore_on_exception(self):
+        original = self.data.copy()
+        with self.assertRaisesRegex(ValueError, 'stopped'), self.clip.temporary_file(self.path) as check:
+            check()
+            self.assertEqual(self.cb.GetClipboardData(15), (self.path,))
+            raise ValueError('stopped')
+        self.assertEqual(self.data, original)
+        self.free.assert_not_called()
+
+    def test_concurrent_copy_is_preserved_and_blocks_submission(self):
+        with self.assertRaises(ValueError), self.clip.temporary_file(self.path) as check:
+            self.data.clear()
+            self.data[13] = b'new'
+            self.sequence += 1
+            check()
+        self.assertEqual(self.data, {13: b'new'})
+        self.assertEqual(self.free.call_count, 2)
+
+    def test_unsupported_clipboard_is_never_emptied(self):
+        for fmt, name in [(0x80, ''), (0xc003, 'Ole Private Data')]:
+            self.data[fmt] = b'unavailable'
+            self.cb.GetClipboardFormatName.return_value = name
+            with self.assertRaises(ValueError), self.clip.temporary_file(self.path):
+                self.fail('unsupported clipboard cannot be replaced')
+            del self.data[fmt]
+        self.cb.EmptyClipboard.assert_not_called()
+
+    def test_transient_clipboard_lock_or_single_format_failure_recovers(self):
+        original = self.data.copy()
+        with patch.object(self.clip.time, 'sleep'), self.clip.temporary_file(self.path):
+            self.cb.OpenClipboard.side_effect = [OSError(), None]
+            def restore(fmt, handle):
+                if fmt == 13 and not self.data:
+                    raise OSError()
+                self.data[fmt] = handle
+            self.cb.SetClipboardData.side_effect = restore
+        self.assertEqual(self.data, original)
+        self.free.assert_not_called()
+
+    def test_failed_file_offer_restores_original_clipboard(self):
+        original = self.data.copy()
+        def offer(fmt, handle):
+            if fmt == 15:
+                raise OSError()
+            self.data[fmt] = handle
+        self.cb.SetClipboardData.side_effect = offer
+        with self.assertRaises(OSError), self.clip.temporary_file(self.path):
+            self.fail('a failed file offer cannot start pasting')
+        self.assertEqual(self.data, original)
 
 
 if __name__ == '__main__':
