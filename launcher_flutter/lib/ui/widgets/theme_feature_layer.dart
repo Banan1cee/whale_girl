@@ -21,7 +21,28 @@ class ThemeFeatureLayer extends StatefulWidget {
   State<ThemeFeatureLayer> createState() => ThemeFeatureLayerState();
 }
 
-class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
+class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _entrance;
+  late final Animation<Offset> _slide;
+  bool _reduceMotion = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _entrance = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 205), value: 1);
+    _slide = _entrance
+        .drive(CurveTween(curve: const Cubic(.2, .75, .28, 1)))
+        .drive(Tween(begin: const Offset(0, .012), end: Offset.zero));
+  }
+
+  @override
+  void dispose() {
+    _entrance.dispose();
+    super.dispose();
+  }
+
   ThemeFeatureViewport? _view;
   ThemeFeatureViewport? _lastVisible;
   final _visited = <LauncherPage, ThemeFeature>{};
@@ -68,6 +89,16 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
           }
         }
       });
+      // 只移动新编辑区。旧表单已退到后台，不能在交叠过渡中继续接收输入。
+      if (next == null ||
+          !next.visible ||
+          !next.flat ||
+          next.still ||
+          _reduceMotion) {
+        if (!_entrance.isCompleted) _entrance.value = 1;
+      } else if (changed) {
+        _entrance.forward(from: 0);
+      }
       // An immediate invoke() must see the new group's enabled callbacks.
       if (changed) await WidgetsBinding.instance.endOfFrame;
       return mounted && active() ? null : 'THEME_INACTIVE';
@@ -174,6 +205,8 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_reduceMotion && !_entrance.isCompleted) _entrance.value = 1;
     _rendered = null;
   }
 
@@ -272,11 +305,19 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
           child: RepaintBoundary(
               child: ClipRRect(
             borderRadius: BorderRadius.circular(view?.flat == true ? 18 : 0),
-            child: Stack(fit: StackFit.expand, children: [
-              for (final entry in _editors.entries)
-                _panel(entry.key, entry.value,
-                    fits && visible && entry.key.name == view!.feature.page),
-            ]),
+            child: SlideTransition(
+                position: _slide,
+                child: RepaintBoundary(
+                  child: Stack(fit: StackFit.expand, children: [
+                    for (final entry in _editors.entries)
+                      _panel(
+                          entry.key,
+                          entry.value,
+                          fits &&
+                              visible &&
+                              entry.key.name == view!.feature.page),
+                  ]),
+                )),
           )),
         ),
         if (!fits && visible)

@@ -113,4 +113,75 @@ void main() {
     await show('settings.api.chat');
     expect(find.text('draft'), findsOneWidget);
   });
+
+  testWidgets(
+      'Flat editors animate once, never move for slot updates, and respect reduced motion',
+      (tester) async {
+    final key = GlobalKey<ThemeFeatureLayerState>();
+    var calls = 0;
+    Widget harness({bool reduce = false}) => MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(disableAnimations: reduce),
+            child: LauncherTheme(
+              colors: LauncherColors.light(),
+              config: const LauncherUiConfig(),
+              child: ThemeFeatureLayer(
+                  key: key,
+                  onSearch: () {},
+                  panel: (page) => TextButton(
+                        onPressed: () => calls++,
+                        child: Text(page.name),
+                      )),
+            ),
+          ),
+        );
+    await tester.pumpWidget(harness());
+    Future<void> show(String id, {double left = 0, bool still = false}) async {
+      final viewport = ThemeFeatureViewport.parse({
+        'id': id,
+        'visible': true,
+        'x': left,
+        'y': 0.0,
+        'width': .8,
+        'height': .7,
+        'flat': true,
+        'still': still,
+        'dark': false,
+      });
+      expect(viewport, isNotNull);
+      final future = key.currentState!.present(viewport, () => true);
+      // 跨页先等表单保存，再等新编辑区的第一帧。这里保持模拟时钟不动。
+      await tester.idle();
+      await tester.pump();
+      await tester.pump();
+      expect(await future, isNull);
+    }
+
+    final box = find.byType(ThemeFeatureLayer);
+    Offset position() => tester.getTopLeft(
+        find.descendant(of: box, matching: find.byType(TextButton)));
+    await show('settings.api.chat');
+    final initial = position();
+    await tester.pump(const Duration(milliseconds: 55));
+    final moving = position();
+    await tester.tap(find.text('settings'));
+    expect(calls, 1);
+    await tester.pumpAndSettle();
+    final resting = position();
+    expect(initial.dy, greaterThan(moving.dy));
+    expect(moving.dy, greaterThan(resting.dy));
+    expect(initial.dy - resting.dy, lessThan(12));
+    await show('settings.api.chat', left: .1);
+    expect(position().dy, resting.dy);
+    expect(position().dx, greaterThan(resting.dx));
+    await show('status.overview', still: true);
+    expect(position(), resting);
+    await show('settings.api.chat');
+    expect(position().dy, greaterThan(resting.dy));
+    await tester.pumpWidget(harness(reduce: true));
+    expect(position(), resting);
+    await show('status.overview');
+    expect(position(), resting);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
