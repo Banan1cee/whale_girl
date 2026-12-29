@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 206 | 兼容补丁后绑定窗口换 PID/根句柄仍粘贴回车，失焦键盘通道仍发全局按键，输入框部分回读/不可读仍回车，群 @ 未提交或回车后未清空却继续气泡与表情 | `uia_compat` 重写 `_find_main`/`send_text` 丢掉上游 PID 与根句柄校验；回读把读不到当通过且阈值 0.6 放行半段文本；`at_member` 忽略 `open_chat`/`click_send` 结果，`send_at` 核验后再次导航 | 兼容层补回绑定校验并在粘贴前、粘贴后、回车前核对 PID/根句柄/会话/前台；驱动与桥接统一控件取值并严格全文比对；键盘正文两次复核焦点；群 @ 按阶段结果区分未提交、未确认和已提交且不再重复导航 | 4.9.3 | `tests/test_issue_335_uia_guards.py` |
 | 205 | 启动器各类输入框在输入停顿、切换字段或慢请求返回时提前保存，密钥还会被清空 | 字段自行失焦保存与表单定时保存并存，都未尊重整个编辑过程 | 共用表单统一管理编辑焦点与保存触发，输入期间保留草稿，自动保存只完成触发时的修改；显式提交可保存当前输入 | 4.9.3 | `launcher_flutter/test/auto_save_form_test.dart`、`launcher_flutter/test/settings_behavior_test.dart` |
 | 203 | 官网同步前检查更新会漏掉 GitHub 的新版本 | Windows 检查入口先返回官网指向的旧版 | 并行读取主仓库和官网，按已核对的清单序号选择 | 4.9.3 | launcher_flutter/test/windows_update_discovery_test.dart |
 | 202 | 新运行库缺少或损坏 FFmpeg 时仍选择精简升级，安装时被拒绝 | 启动器和安装器复用判据不同 | 对声明独立 FFmpeg 的运行库验证固定路径和文件摘要 | 4.9.3 | launcher_flutter/test/windows_update_download_test.dart |

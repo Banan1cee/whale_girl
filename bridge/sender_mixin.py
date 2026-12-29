@@ -140,7 +140,7 @@ class SenderMixin:
     def uia_send(self, text, who, username='', *, require_foreground=False):
         """UIA 单次不透明调用；True 表示已处理，不等于确认送达。"""
         from send_attempt import operation_for_call, bind_runtime_identity
-        from send_input import is_blank, input_value
+        from send_input import is_blank, input_value, pending_reply
         operation = operation_for_call(len(text))
         if not operation.reserve('uia'):
             return operation.result.handled
@@ -209,18 +209,42 @@ class SenderMixin:
                 if not window['hwnd'] or window['fg'] != window['hwnd']:
                     operation.record('cancelled', 'uia_foreground_lost')
                     return False
-            handled = operation.opaque('uia_send_text', lambda: u.send_text(text))
+            # 驱动显式回传“回车前已停止”时，不得由 opaque 统一记成 uncertain/submitted；
+            # 未分类的旧 False 仍按不确定处理，防止拿旧驱动重发。
+            if not operation.begin_effect('uia_send_text'):
+                return operation.result.handled
+            try:
+                sent = bool(u.send_text(text))
+            except Exception as exc:
+                operation.record('uncertain', 'uia_send_text:' + type(exc).__name__)
+                return operation.result.handled
+            phase = getattr(u, '_whale_last_send_outcome', None)
+            if (not sent and isinstance(phase, tuple) and phase and phase[0] in ('cancelled', 'not_sent')
+                    and getattr(u, '_send_attempted', None) is False):
+                # 回车确定未投递：去掉 begin_effect 的效果标记，保留 may_have_sent=False，
+                # 并用终止态 cancelled 阻止外层 recovery / OCR 重试。
+                operation.effect_started = False
+                operation.record('cancelled', str(phase[1] if len(phase) > 1 else 'uia_pre_submit_refused'))
+                return False
+            handled = operation.record('submitted' if sent else 'uncertain', 'uia_send_text').handled
             if operation.result.status == 'submitted':
-                # 微信清空输入框是异步的。只读等待本行原文消失，不清草稿、不补按回车。
-                remaining = input_value(u)
-                for _ in range(3):
-                    if not isinstance(remaining, str) or remaining.rstrip('\r\n') != text.rstrip('\r\n'):
-                        break
-                    G.time.sleep(0.08)
-                    if u.current_chat() not in keys:
-                        break
-                    remaining = input_value(u)
-                if not is_blank(remaining):
+                # 微信清空输入框是异步的；换行与行内表情按原样比对，切会话/读不到即停止等待。
+                cleared = False
+                try:
+                    for attempt in range(4):
+                        if attempt:
+                            G.time.sleep(0.08)
+                        if u.current_chat() not in keys:
+                            break
+                        remaining = input_value(u)
+                        if is_blank(remaining):
+                            cleared = u.current_chat() in keys
+                            break
+                        if not pending_reply(remaining, text):
+                            break
+                except Exception:
+                    cleared = False
+                if not cleared:
                     operation.record('uncertain', 'uia_composer_unverified_after_submit')
             G.log('UIA 发送阶段=%s（不确定结果不重发）' % operation.result.status)
             return handled
@@ -418,10 +442,41 @@ class SenderMixin:
                     or not self.sticker_quarantine_allows(chat_username, chat_display_name)):
                 operation.record('cancelled', 'keyboard_gate_changed')
                 return False
+            def focus_and_chat_ok():
+                """写正文剪贴板后和 Ctrl+V 后共用：前台与目标会话必须仍可核对。"""
+                if fg() != hwnd:
+                    return False
+                try:
+                    u = self.gui._get_uia() if self.gui is not None else None
+                    cur = u.current_chat() if u is not None else None
+                except Exception:
+                    cur = None
+                if not cur:
+                    return False
+                cands = {chat_display_name}
+                if chat_username:
+                    cands.update(self.aliases_for(chat_username, chat_display_name) or [])
+                    if self.open_cache.get(chat_username):
+                        cands.add(self.open_cache[chat_username])
+                if G._chat_identity_level(cur, cands) is None:
+                    return False
+                return bind_runtime_identity(operation, self, chat_username)
+
             def paste_and_confirm():
                 set_clip(text)
+                if not focus_and_chat_ok():
+                    # 尚未 Ctrl+V：属于确定未提交，不回退 OCR 重发。
+                    operation.record('cancelled', 'keyboard_focus_before_paste')
+                    return False
+                if not operation.begin_effect('keyboard_paste'):
+                    return operation.result.handled
                 tap(ord('V'), (win32con.VK_CONTROL,))
                 G.time.sleep(0.4)
+                if not focus_and_chat_ok():
+                    # 已发出全局 Ctrl+V，草稿可能落入别的窗口；绝不能补全局回车。
+                    operation.record('uncertain', 'keyboard_focus_after_paste')
+                    G.log_error('键盘通道：粘贴后前台或会话变化，已停止回车且禁止重发')
+                    return True
                 tap(win32con.VK_RETURN)
                 want = str(text).strip()
                 for _ in range(8):
@@ -439,10 +494,12 @@ class SenderMixin:
                         if (database_identity is not None and db_identity(self.db) == database_identity
                                 and _outgoing(self.db, m, database_identity[1])
                                 and str(m.get('content') or '').strip() == want):
+                            operation.record('confirmed', 'keyboard_db_confirmed')
                             return True
+                operation.record('uncertain', 'keyboard_db_unconfirmed')
                 G.log_error('键盘通道：按键发了，但数据库里没确认到，结果不确定且禁止重发')
-                return False
-            return operation.opaque('keyboard_paste', paste_and_confirm, true_status='confirmed')
+                return True
+            return paste_and_confirm()
         except (G.ChatIdentityError, G.DraftDirtyError) as exc:
             operation.record('identity_mismatch' if isinstance(exc, G.ChatIdentityError) else 'draft_dirty', type(exc).__name__)
             raise
@@ -1076,11 +1133,34 @@ class SenderMixin:
                         or not self.sticker_quarantine_allows(chat_username, chat_display_name)):
                     operation.record('cancelled', 'mention_gate_changed')
                     return False
-                ok = bool(self.with_window_on_top(lambda: operation.opaque('mention', lambda: self.gui.at_member(member, text, who=chat_display_name, verify=False))))
-                if ok:
+                # 上方已核对当前群会话；传 who=None 防止 at_member 核验后再次 open_chat。
+                if not operation.begin_effect('mention'):
+                    return operation.result.handled
+                resp = self.with_window_on_top(
+                    lambda: self.gui.at_member(member, text, who=None, verify=False))
+                # 测试或窗口代理只转发方法时，状态仍在原绑定实例上。
+                at_owner = getattr(getattr(self.gui, 'at_member', None), '__self__', self.gui)
+                phase = getattr(at_owner, '_whale_at_status', None)
+                if phase in ('submitted', 'confirmed') and bool(resp):
+                    operation.record(phase, getattr(self.gui, '_whale_at_reason', 'mention_submitted'))
                     G.log('@ 已处理，阶段=%s → %s' % (operation.result.status, G.safe_name(chat_display_name)))
                     return True
-                G.log('@ 成员失败（%s），改用普通发送' % G.safe_name(member))
+                if phase == 'uncertain':
+                    operation.record('uncertain', getattr(self.gui, '_whale_at_reason', 'mention_unconfirmed'))
+                    G.log('@ 已尝试但未确认，禁止普通文本补发：%s' % G.safe_name(chat_display_name))
+                    return True
+                if phase in ('not_sent', 'cancelled'):
+                    # 回车前停止：未提交，且用终止态阻止 receiver 退回普通文本或后续气泡/表情。
+                    operation.effect_started = False
+                    operation.record('cancelled', getattr(self.gui, '_whale_at_reason', 'mention_pre_submit_refused'))
+                    G.log('@ 成员未提交，已停止后续兜底（原因=%s）' % operation.result.reason)
+                    return False
+                # 未接入阶段回传的外部替身：True 仅能算已提交，False 仍按已尝试不确定防重发。
+                if bool(resp):
+                    operation.record('submitted', 'mention_legacy_submitted')
+                    return True
+                operation.record('uncertain', 'mention')
+                return True
             except (G.ChatIdentityError, G.DraftDirtyError) as e:
                 operation.record('identity_mismatch' if isinstance(e, G.ChatIdentityError) else 'draft_dirty', type(e).__name__)
                 return False

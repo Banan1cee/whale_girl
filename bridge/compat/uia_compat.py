@@ -101,6 +101,15 @@ _AUX_WINDOW_PREFIXES = (
 def _is_aux_window(cls: str) -> bool:
     return (cls or "").lower().startswith(_AUX_WINDOW_PREFIXES)
 
+
+def _input_helpers():
+    """运行期从 bridge 目录取统一回读函数；单测直装时也能找到。"""
+    try:
+        from send_input import read_control_value, same_composer_text
+    except ImportError:
+        from bridge.send_input import read_control_value, same_composer_text
+    return read_control_value, same_composer_text
+
 # 兜底探测的规模上限：最多看 50 个大窗口、最多拍 8 个进程快照，避免每次枚举都几十秒。
 _MAX_PROBE_WINDOWS = 50
 _MAX_DLL_PROBES = 8
@@ -342,8 +351,24 @@ def apply(verbose: bool = True) -> bool:
                 # 大号窗口比小号大 → 会挑中大号，然后拿小号的库去大号里发消息。
                 # 返回 None，让上层明确失败，由桥接 pick_account_window(force=True) 重认。
                 return None
+            # 上游 _candidate_hwnds 的显式绑定校验：窗口句柄还在不代表进程没换。
+            # 多账号切换/重启复用 HWND 时，_bound_pid 不一致就必须放弃而不是继续锚定。
+            if bound:
+                bound_pid = getattr(self, '_bound_pid', None)
+                try:
+                    if not bound_pid or self._pid_from_hwnd(pin) != bound_pid:
+                        return None
+                except Exception:                    # noqa: BLE001
+                    return None
             c = self._anchor(pin)
             if c is None:
+                return None
+            try:
+                # 上游 _find_main 还要求 UIA 根控件句柄等于绑定 HWND；兼容层的
+                # mmui 放宽只能放宽类名，不能放宽根句柄归属。
+                if int(c.NativeWindowHandle) != int(pin):
+                    return None
+            except Exception:                        # noqa: BLE001
                 return None
             try:
                 cls = c.ClassName or ""
@@ -793,6 +818,225 @@ def apply(verbose: bool = True) -> bool:
     cls._session_rows_of = _session_rows_of
     cls._chat_page_visible = _chat_page_visible
     cls.ensure_chat_page = ensure_chat_page
+
+    # ⑥ 发送前/回车前门禁与严格回读 ------------------------------------------
+    # 上游 send_text 在 ensure_window 后不核对会话与焦点，_paste_landed 读不到值
+    # 反而放行；兼容层既然覆盖了 _find_main/_activate，就必须在这里把门禁补齐。
+    def _strict_read_edit_value(ctrl):
+        read_value, _ = _input_helpers()
+        return read_value(ctrl)
+
+    @classmethod
+    def _strict_paste_landed(c, ctrl, text):
+        read_value, same_text = _input_helpers()
+        got = read_value(ctrl)
+        if got is None:
+            # 读不到值是“未知”，不是“空”也不是“相似”，绝不能按比例放行回车。
+            log.debug("uia_compat: 输入框正文不可读，跳过回车")
+            return False, "", 0.0
+        ok = same_text(got, text)
+        return ok, got, 1.0 if ok else 0.0
+
+    def _send_text(self, text):
+        self._send_attempted = False
+        self._whale_last_send_outcome = None
+
+        def stop(reason):
+            self._whale_last_send_outcome = ('cancelled', reason)
+            # 只记录内部原因和窗口句柄，不记录读回的输入框正文。
+            log.warning("uia_compat: send_text 停止 reason=%s hwnd=%s", reason,
+                        getattr(self, 'hwnd', 0) or getattr(getattr(self, '_win', None), 'NativeWindowHandle', 0))
+            return False
+
+        def unreadable_chat():
+            try:
+                value = self.current_chat()
+            except Exception:                    # noqa: BLE001
+                return True
+            return not isinstance(value, str) or not value.strip()
+
+        try:
+            initial_chat = self.current_chat()
+        except Exception:                        # noqa: BLE001
+            initial_chat = None
+        if not isinstance(initial_chat, str) or not initial_chat.strip():
+            return stop('uia_chat_unreadable_before_prepare')
+        bound_hwnd = int(getattr(self, 'hwnd', 0) or 0)
+        root0 = getattr(self, '_win', None)
+        expected_hwnd = bound_hwnd or int(getattr(root0, 'NativeWindowHandle', 0) or 0) or pinned_window()
+        expected_pid = getattr(self, '_bound_pid', None)
+
+        def context_ok():
+            try:
+                import win32gui
+                if not expected_hwnd or not win32gui.IsWindow(expected_hwnd):
+                    return False
+                if bound_hwnd and int(getattr(self, 'hwnd', 0) or 0) != bound_hwnd:
+                    return False
+                root = getattr(self, '_win', None)
+                if root is None or int(getattr(root, 'NativeWindowHandle', 0) or 0) != expected_hwnd:
+                    return False
+                if expected_pid and self._pid_from_hwnd(expected_hwnd) != expected_pid:
+                    return False
+                if int(win32gui.GetForegroundWindow() or 0) != expected_hwnd:
+                    return False
+                cur = self.current_chat()
+                return isinstance(cur, str) and bool(cur.strip()) and cur == initial_chat
+            except Exception:                    # noqa: BLE001
+                return False
+
+        if not self.ensure_window():
+            return stop('uia_window_not_ready')
+        if not context_ok():
+            return stop('uia_context_changed_before_paste')
+        e = self._chat_input()
+        if e is None:
+            return stop('uia_input_not_found')
+        try:
+            self._paste_into(e, text, clear=True)
+            rhythm = getattr(ud, 'rhythm', None)
+            if rhythm is not None:
+                rhythm.gate('send')
+                rhythm.nap(0.2)
+        except Exception as exc:                 # noqa: BLE001
+            return stop('uia_paste_exception:' + type(exc).__name__)
+        # 粘贴后焦点或会话已切走时，宁可留下草稿也不能把 Ctrl+A/Delete/Enter 发给别的窗口。
+        if not context_ok():
+            return stop('uia_context_changed_after_paste')
+        try:
+            ok = self._paste_landed(e, text)[0]
+        except Exception:                        # noqa: BLE001
+            ok = False
+        if not ok:
+            return stop('uia_composer_mismatch')
+        if not context_ok():
+            return stop('uia_context_changed_before_enter')
+        try:
+            self._send_attempted = True
+            e.SendKeys("{Enter}", waitTime=0.05)
+        except Exception as exc:                 # noqa: BLE001
+            self._whale_last_send_outcome = ('uncertain', 'uia_enter_exception:' + type(exc).__name__)
+            return False
+        self._whale_last_send_outcome = ('submitted', 'uia_enter_sent')
+        return True
+
+    cls._read_edit_value = staticmethod(_strict_read_edit_value)
+    cls._paste_landed = _strict_paste_landed
+    cls.send_text = _send_text
+
+    # guia 的 OCR @ 与坐标回车仍在 vendor 内；通过运行期补丁收紧，绝不改 vendor 文件。
+    try:
+        from wechatauto import guia as gmod
+        gcls = getattr(gmod, 'WeChatGUI', None)
+    except Exception:                            # noqa: BLE001
+        gcls = None
+    if gcls is not None and getattr(gcls, 'at_member', None) is not None:
+        def _pending_text_ok(self, text):
+            if not text:
+                return True
+            try:
+                uia = self._get_uia()
+                ctrl = uia._chat_input() if uia is not None else None
+                if ctrl is None:
+                    return False
+                ok = bool(uia._paste_landed(ctrl, text)[0])
+            except Exception as exc:             # noqa: BLE001
+                log.debug("uia_compat: guia 回读异常 type=%s", type(exc).__name__)
+                return False
+            if not ok:
+                log.warning("uia_compat: guia 回车前正文回读未通过，不回车")
+            return ok
+
+        def _at_member(self, member, text, who=None, verify=False):
+            self._whale_at_status = 'not_sent'
+            self._whale_at_reason = 'mention_not_started'
+            self._send_attempted = False
+
+            def finish(kind, reason, message, success=False, data=None):
+                self._whale_at_status = kind
+                self._whale_at_reason = reason
+                payload = dict(data or {})
+                payload['sendStatus'] = kind
+                cls_resp = getattr(gmod, 'WxResponse', None)
+                if cls_resp is not None:
+                    return (cls_resp.success(message, data=payload) if success
+                            else cls_resp.failure(message, data=payload))
+                return {'status': '成功' if success else '失败', 'message': message, 'data': payload}
+
+            def foreground_ok():
+                try:
+                    import win32gui
+                    hwnd = int(getattr(self, 'main_hwnd', 0) or 0)
+                    return bool(hwnd) and int(win32gui.GetForegroundWindow() or 0) == hwnd
+                except Exception:                # noqa: BLE001
+                    return False
+
+            def current_ok(target):
+                try:
+                    uia = self._get_uia()
+                    cur = uia.current_chat() if uia is not None else None
+                    return isinstance(cur, str) and bool(cur.strip()) and (target is None or cur == target)
+                except Exception:                # noqa: BLE001
+                    return False
+
+            mark = self._send_watermark(who) if verify else None
+            if not self.ensure_visible() or not foreground_ok():
+                return finish('cancelled', 'mention_window_unavailable', '微信窗口不可用，未输入 @')
+            if who:
+                # 调用方显式传入会话名时才导航；桥接核验后传入 who=None，避免再次切窗。
+                if not self.open_chat(who):
+                    return finish('cancelled', 'mention_open_chat_failed', '打开目标群会话失败，未输入 @')
+                if not current_ok(who):
+                    return finish('cancelled', 'mention_chat_mismatch', '目标会话未确认打开，未输入 @')
+            if not current_ok(None):
+                return finish('cancelled', 'mention_chat_unreadable', '当前会话不可读，未输入 @')
+            target_chat = self._get_uia().current_chat()
+            if not self.focus_input() or not current_ok(target_chat):
+                return finish('cancelled', 'mention_input_not_focused', '输入框或会话焦点不可用，未继续')
+
+            gtime = getattr(gmod, 'time', None)
+            sleep = getattr(gtime, 'sleep', time.sleep)
+            self._input.type_unicode('@')
+            sleep(0.9)
+            box = self.get_input_box()
+            popup = (self.right_pane_left, max(80, (box[1] if box else int(self.render_h * 0.49)) - 500),
+                     self.render_w, (box[1] if box else int(self.render_h * 0.77)))
+            items = self.ocr(popup)
+            target = None
+            for label, x, yy, w, h in items:
+                if member in label or label.startswith(member):
+                    grhythm = getattr(gmod, 'rhythm', None)
+                    point = getattr(grhythm, 'point', None)
+                    target = point((x, yy, x + w, yy + h)) if point is not None else (w // 2, h // 2)
+                    break
+            if not target:
+                return finish('cancelled', 'mention_member_not_found', '未在成员列表中找到目标成员')
+            if not current_ok(target_chat) or not foreground_ok():
+                return finish('cancelled', 'mention_focus_lost_before_click', '会话或焦点已变化，未点击成员')
+            self.wx_click(self.origin_x + target[0], self.origin_y + target[1])
+            sleep(0.6)
+            if text and (not current_ok(target_chat) or not self.input_text(text)):
+                return finish('cancelled', 'mention_body_input_failed', '@ 正文输入未完成，未回车')
+            if not current_ok(target_chat) or not foreground_ok():
+                return finish('cancelled', 'mention_focus_lost_before_send', '回车前会话或焦点失配，未提交')
+            sent = bool(self.click_send())
+            attempted = bool(getattr(self, '_send_attempted', False))
+            if not sent:
+                if attempted:
+                    return finish('uncertain', 'mention_composer_unverified',
+                                  '@消息已尝试提交但输入框未确认清空')
+                return finish('not_sent', 'mention_pre_submit_refused',
+                              '@消息未通过发送前检查，未回车提交')
+            if verify:
+                if self._verify_sent(text, who, mode='contains', after=mark):
+                    return finish('confirmed', 'mention_db_confirmed', '@成员消息已确认发送', success=True,
+                                  data={'member': member})
+                return finish('uncertain', 'mention_db_unconfirmed', '@消息已提交但数据库未确认')
+            return finish('submitted', 'mention_submitted', '@成员消息已提交', success=True,
+                          data={'member': member})
+
+        gcls._pending_text_ok = _pending_text_ok
+        gcls.at_member = _at_member
     # 方便单独测「这句话该点哪一行」，不碰任何窗口
     cls._row_score = staticmethod(_row_score)
     cls._name_tokens = staticmethod(_name_tokens)
