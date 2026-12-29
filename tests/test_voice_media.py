@@ -178,6 +178,19 @@ class VoiceMediaTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             media.parse_shortcut("Ctrl+A+B")
 
+    def test_42213_record_button_keeps_right_alt_distinct_from_any_alt(self):
+        label = "发语音 ( 按住右 Alt )"
+        for option in ("右 Alt", "右Alt", "RAlt", "Right Alt"):
+            with self.subTest(option=option):
+                self.assertEqual(media.parse_shortcut(option), ([0xA5], ["右 Alt"]))
+                self.assertTrue(media.shortcut_matches_button(label, option))
+        self.assertFalse(media.shortcut_matches_button(label, "Alt"))
+        self.assertFalse(media.shortcut_matches_button(label, "Ctrl+Alt"))
+        self.assertFalse(media.shortcut_matches_button("发语音 ( 按住Alt )", "右 Alt"))
+        with self.assertRaises(ValueError):
+            media.parse_shortcut("Alt+右 Alt")
+        self.assertEqual(media.normalize_settings({})["RecordingHotkey"], "Ctrl+Alt")
+
     def test_settings_keep_user_keys_and_profiles(self):
         with tempfile.TemporaryDirectory() as root:
             settings = {

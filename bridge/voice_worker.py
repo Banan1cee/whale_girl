@@ -67,6 +67,9 @@ def _valid_path(root: str, path: str) -> bool:
 
 def _key(vk: int, up: bool) -> None:
     flags = 0x0002 if up else 0
+    # 右 Alt 的按下和松开都要带扩展键标记，否则微信可能识别成左 Alt。
+    if vk == voice_media.RIGHT_ALT:
+        flags |= 0x0001  # KEYEVENTF_EXTENDEDKEY
     event = INPUT(type=1, u=INPUT_UNION(ki=KEYBDINPUT(vk, 0, flags, 0, 0)))
     if user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)) != 1:
         raise RuntimeError("录音按键操作失败，请检查程序权限")
