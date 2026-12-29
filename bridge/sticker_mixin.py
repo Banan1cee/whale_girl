@@ -63,7 +63,8 @@ class StickerMixin:
         except Exception:
             return False
 
-    def send_sticker(self, path, chat_display_name, chat_username='', generation='', job_id=''):
+    def send_sticker(self, path, chat_display_name, chat_username='', generation='', job_id='',
+                     *, expected_digest='', expected_account='', retry=False):
         """切到已核验的微信窗口，再向已聚焦的目标会话发送一次附件。"""
         from sticker_navigation import open_verified, rejected
 
@@ -72,6 +73,8 @@ class StickerMixin:
 
         if not job_id or not self.sticker_gate(generation, job_id):
             return G.sticker_result('cancelled', 'stickers are disabled or generation expired')
+        if retry and not (expected_digest and expected_account and chat_username):
+            return failed('prepare', 'image_invalid', 'retry identity or original image is unavailable')
         with self.send_lock, G._SendStateScope(len(str(path or ''))):
             if not self.sticker_gate(generation, job_id):
                 return G.sticker_result('cancelled', 'stickers are disabled or generation expired')
@@ -107,6 +110,8 @@ class StickerMixin:
                             canonical, aliases = G.resolve_sticker_target(self.db, chat_display_name, chat_username)
                         except Exception as exc:
                             return failed('resolve', 'target_unresolved', 'target cannot be resolved uniquely', exc=exc)
+                        if retry and canonical != chat_username:
+                            return failed('resolve', 'target_unresolved', 'original recipient no longer matches')
                         if not self.send_policy_allows(canonical, chat_display_name):
                             return G.sticker_result('cancelled', 'chat is blocked by the send policy')
                         if not self.sticker_quarantine_allows(canonical, chat_display_name, gui_locked=True):
@@ -136,6 +141,8 @@ class StickerMixin:
 
                         def pinned_account_valid():
                             try:
+                                if expected_account and expected_account != getattr(self.db, 'wxid', ''):
+                                    return False
                                 if window and not window.valid():
                                     return False
                                 compat = self._compat_mod()
@@ -156,7 +163,11 @@ class StickerMixin:
                             return G.os.path.normcase(G.os.path.abspath(latest_dir)) == G.os.path.normcase(G.os.path.abspath(directory)) and wanted_hwnd in (0, hwnd)
                         G.SEND_STATE['start'] = G.time.time()
                         try:
-                            outcome = G.guarded_sticker_send(current_gui, uia, hwnd, aliases, path, directory, self.db, canonical, gate=transaction_gate, account_valid=pinned_account_valid, activity_allowed=lambda: self.sticker_activity_allowed(canonical), desktop=desktop)
+                            outcome = G.guarded_sticker_send(
+                                current_gui, uia, hwnd, aliases, path, directory, self.db, canonical,
+                                gate=transaction_gate, account_valid=pinned_account_valid,
+                                activity_allowed=lambda: self.sticker_activity_allowed(canonical),
+                                desktop=desktop, expected_digest=expected_digest)
                             if not isinstance(outcome, dict) or outcome.get('status') not in {'confirmed', 'unconfirmed', 'failed', 'cancelled'}:
                                 raise ValueError('unknown attachment result')
                         except Exception:
@@ -201,7 +212,10 @@ class StickerMixin:
         elif claimed.get('id') != job_id or claimed.get('generation') != item.get('generation') or claimed.get('status') != 'sending' or (expected_chat and (not expected_username) and (claimed.get('chat') != expected_chat)) or (expected_username and claimed.get('chatUsername') != expected_username):
             outcome = G.sticker_result('failed', 'claimed job identity did not match the request')
         else:
-            outcome = self.send_sticker(claimed.get('path'), claimed.get('chat') or '', claimed.get('chatUsername') or '', claimed.get('generation'), job_id)
+            outcome = self.send_sticker(
+                claimed.get('path'), claimed.get('chat') or '', claimed.get('chatUsername') or '',
+                claimed.get('generation'), job_id, expected_digest=claimed.get('contentHash') or '',
+                expected_account=claimed.get('account') or '', retry=bool(claimed.get('retryOf')))
         if self.sticker_gate(item.get('generation')):
             from sticker_navigation import job_tag
             payload = {'id': job_id, 'status': outcome['status'], 'error': outcome['error']}

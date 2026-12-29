@@ -182,11 +182,17 @@ def validate_path(path, root, image_check=None):
     return real_file, (after.st_size, after.st_mtime_ns, after.st_ino, digest)
 
 
+class _TruncatedContacts(ValueError):
+    """搜索被截断时，只排除这个别名；独立验证过的备注仍然可用。"""
+
+
 def _contacts(db, key):
     rows = db.search_contact(key)
     # Runtime search_contact has LIMIT 50. A truncated result cannot prove uniqueness.
-    if not isinstance(rows, list) or len(rows) >= 50:
-        raise ValueError('contact search is unavailable or truncated')
+    if not isinstance(rows, list):
+        raise ValueError('contact search is unavailable')
+    if len(rows) >= 50:
+        raise _TruncatedContacts('contact search is unavailable or truncated')
     return [row for row in rows if isinstance(row, dict)
             and relationship(row, str(row.get('username') or '')) not in ('deleted', 'non_friend')]
 
@@ -229,7 +235,7 @@ def _lookup_contacts(db, key, *, check_title=False):
         except Exception:
             pass
     if len(rows) >= 50:
-        raise ValueError('contact search is unavailable or truncated')
+        raise _TruncatedContacts('contact search is unavailable or truncated')
     out = []
     for row in rows:
         def field(index, name):
@@ -319,7 +325,10 @@ def resolve_target(db, shown, username=''):
         aliases.discard('')
     safe = set()
     for alias in aliases:
-        others = _lookup_contacts(db, alias, check_title=True)
+        try:
+            others = _lookup_contacts(db, alias, check_title=True)
+        except _TruncatedContacts:
+            continue
         folded_alias = alias.lower()
         matched = set()
         for row in others:
@@ -548,7 +557,7 @@ def quarantined_input_value(gui, hwnd, aliases):
 
 def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                  account_valid, activity_allowed, desktop=None, image_check=None,
-                 sleep=time.sleep, confirm_timeout=5.0, sender=None):
+                 sleep=time.sleep, confirm_timeout=5.0, sender=None, expected_digest=''):
     """One paste and at most one Enter; the caller owns send_lock + gui_lock.
 
     gate must reread disk and backend generation. Returns structured evidence,
@@ -577,6 +586,8 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
         identity = db_identity(db)
         baseline = watermark(db, username)
         approved, fingerprint = validate_path(path, root, image_check)
+        if expected_digest and fingerprint[-1] != expected_digest:
+            return finish('failed', 'sticker content changed after claim', reason='image_invalid')
 
         def guard(*, require_focus=True):
             # Potentially blocking HTTP/DB work precedes immediate window/title/focus reads.
@@ -689,6 +700,8 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                 return finish('cancelled', 'input acquired a draft before paste')
             if not gui.copy_files_to_clipboard([approved]):
                 return finish('failed', 'unable to prepare attachment clipboard', reason='clipboard_unavailable')
+            if validate_path(approved, root, image_check)[1] != fingerprint:
+                return finish('failed', 'sticker file changed before paste', reason='image_invalid')
             control = guard()
             if control is None or not _is_blank(desktop.value(control)) or not desktop.clipboard_matches(approved):
                 return finish('cancelled', 'target/focus/switch/draft/clipboard changed before paste')
@@ -712,6 +725,10 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
         if not _is_attachment(value):
             return finish('unconfirmed', 'no exact attachment draft evidence; Enter not pressed; clear draft manually; do not retry',
                           draft_may_remain=True, draft_observed=draft_observed)
+        # 文件核验可能耗时，必须在最后一次窗口、焦点和草稿检查之前完成。
+        if validate_path(approved, root, image_check)[1] != fingerprint:
+            return finish('unconfirmed', 'attachment changed after paste; Enter not pressed',
+                          draft_may_remain=True, draft_observed=draft_observed)
         # Recheck immediately at the irreversible action boundary, including backend generation.
         control = guard()
         if control is None:
@@ -726,8 +743,6 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                           draft_may_remain=True, draft_observed=draft_observed)
         attempted_enter = True
         if sender:
-            if validate_path(approved, root, image_check)[1] != fingerprint:
-                raise ValueError('attachment changed')
             bg_media.submit_image(sender, chat)
         else:
             gui._input.key(0x0D)

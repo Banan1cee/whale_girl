@@ -9,6 +9,8 @@ const { installPresets } = require('../adapters/stickerPresets');
 const { describeError, errorMessage } = require('../infra/errors');
 const { tagId, tagName } = require('../infra/privacy');
 const probe = require('../infra/probe');
+const { StickerDeliveryHistory } = require('./stickerDeliveryHistory');
+const { recentDeliveries, retryImage, retryStillAllowed } = require('./stickerRetry');
 const ACTIVE = new Set(['queued', 'reserved', 'sending']);
 const TERMINAL = new Set(['confirmed', 'unconfirmed', 'failed', 'cancelled']);
 // status 结果缓存：启动器 2s 拉一次，1.5s 内直接复用上一次扫描结果
@@ -17,8 +19,10 @@ function fail(message, statusCode = 400) { return Object.assign(new Error(messag
 
 /** Ephemeral, one-shot delivery jobs. Never replay a persisted queue after restart. */
 class StickerService {
-  constructor(config, { now = Date.now, rng = Math.random, store = null, logger = null, account = () => '' } = {}) {
+  constructor(config, { now = Date.now, rng = Math.random, store = null, logger = null, account = () => '', contacts = null } = {}) {
     this.account = account;
+    this.contacts = contacts;
+    this.history = new StickerDeliveryHistory(config, now, logger);
     this.config = config;
     this.now = now;
     this.rng = rng;
@@ -64,6 +68,7 @@ class StickerService {
     this._maintenanceTimer = null;
     const errors = [];
     try { this.reconcile(); } catch (err) { errors.push(err); }
+    this.history.stop();
     this._stopPromise = Promise.allSettled([this._maintenancePromise]).then(() => {
       errors.push(...this._maintenanceErrors);
       if (errors.length) throw new AggregateError(errors, 'Sticker maintenance shutdown failed');
@@ -90,6 +95,8 @@ class StickerService {
     this._maintenanceTimer = setImmediate(() => {
       this._maintenanceTimer = null;
       if (this.closed || !stickers.isOn(this.config)) return;
+      try { this.history.load(); }
+      catch (err) { this.logger?.warn?.('[sticker] ' + describeError({ code:err.code, detail:'补发记录不可用' })); }
       this._beginMaintenance().catch((err) => {
         if (this.maintenance !== state) return;
         state.errors.push(errorMessage(err));
@@ -223,6 +230,12 @@ class StickerService {
       if (enabled) this.startMaintenance();
     }
     for (const job of this.jobs.values()) {
+      if (job.retryOf && ACTIVE.has(job.status) && !retryStillAllowed(this, job)) {
+        job.status = job.status === 'sending' ? 'unconfirmed' : 'cancelled';
+        job.error = '补发记录已过期或核验条件已改变';
+        job.finishedAt = this.now();
+        this._note(job, job.status);
+      }
       if (job.pluginId && ACTIVE.has(job.status) && !this.pluginAllowed?.(job)) {
         job.status = job.status === 'sending' ? 'unconfirmed' : 'cancelled';
         job.error = '插件授权已撤回，未自动重试';
@@ -288,6 +301,7 @@ class StickerService {
       job.pluginCall = attribution.pluginCall;
       job.pluginCalls = Array.isArray(attribution.pluginCalls) ? attribution.pluginCalls.slice(0, 64) : [];
     }
+    job.contentHash = hit.imageHash || meanings.imageHash(job.path, stickers.stickerDir(this.config, this.config.root));
     this.jobs.set(job.id, job);
     return { ...job };
   }
@@ -310,6 +324,7 @@ class StickerService {
 
   /** 记一条动作账：模型看不见「发出去了」这件事，只能靠这里回读 */
   _note(job, status) {
+    if (TERMINAL.has(status)) this.history.finish(job, stickers.stickerDir(this.config, this.config.root));
     if (job?.emotion?.startsWith('pack:') && TERMINAL.has(status)) {
       this._cleanPackImage(job);
     }
@@ -373,7 +388,7 @@ class StickerService {
     if (note && (note.metadata.enabled === false || (!exact &&
         meanings.imageHash(hit.path, stickers.stickerDir(this.config, this.config.root)) !== note.hash))) return null;
     const added = this.add(hit, chatName, msg.chatId, key, 'reserved');
-    this.logger?.info('[sticker] stage=plan result=reserved job=' + added.id);
+    this.logger?.info('[sticker] stage=plan result=reserved job=' + tagId(added.id));
     const job = this.jobs.get(added.id);
     // 会话 key 和聊天记录一致（wechat:u:/wechat:g:），ack 回来才写得到同一段上下文
     if (job && note) {
@@ -441,9 +456,15 @@ class StickerService {
     if (existing) return { ...existing, deduplicated: true };
     return this.add({ emotion: stickers.extraKey('plugin-image'), path: target }, display, canonical, '', 'queued', attribution);
   }
+  recentDeliveries() { return recentDeliveries(this); }
+  retryImage(id, attemptId) { return retryImage(this, id, attemptId); }
+  _accountJobs() {
+    const account = this.account();
+    return [...this.jobs.values()].filter(job => !job.account || job.account === account);
+  }
   pending() {
     this.requireEnabled();
-    return [...this.jobs.values()].filter((j) => j.status === 'queued').map((j) => ({ ...j }));
+    return this._accountJobs().filter((j) => j.status === 'queued').map((j) => ({ ...j }));
   }
   claim(id) {
     this.requireEnabled();
@@ -466,15 +487,18 @@ class StickerService {
     const current = packed && meanings.forConfig(this.config).items().find(row =>
       row.id === job.imageId && row.hash === job.imageHash && row.emotion === job.emotion);
     if ((packed && (!current || current.metadata.enabled === false))
-      || !stickers.regularFile(job.path, dir)
-      || (job.imageHash && (meanings.imageHash(job.path, dir) !== job.imageHash
+      || !job.contentHash || meanings.imageHash(job.path, dir) !== job.contentHash
+      || (job.imageHash && (job.contentHash !== job.imageHash
         || (!packed && meanings.lookup(this.config, job.path)?.metadata.enabled === false)))) {
       job.status = 'failed'; job.error = '表情包文件已删除或不安全';
+      job.delivery = { phase:'prepare', reason:'image_invalid', attachmentStarted:false,
+        submitAttempted:false, draftMayRemain:false };
       job.finishedAt = this.now();
       this._note(job, 'failed'); throw fail(job.error);
     }
+    job.claimed = true;
     job.status = 'sending';
-    this.logger?.info('[sticker] stage=claim result=sending job=' + job.id);
+    this.logger?.info('[sticker] stage=claim result=sending job=' + tagId(job.id));
     return { ...job };
   }
   cancelReserved(id, generation, chatUsername) {
@@ -490,7 +514,7 @@ class StickerService {
     job.error = 'reply_delivery_stopped';
     job.finishedAt = this.now();
     this._note(job, 'cancelled');
-    this.logger?.info('[sticker] stage=cancel result=cancelled job=' + job.id + ' reason=reply_delivery_stopped');
+    this.logger?.info('[sticker] stage=cancel result=cancelled job=' + tagId(job.id) + ' reason=reply_delivery_stopped');
     return { ...job };
   }
   ack(id, status, error = '', delivery) {
@@ -518,14 +542,14 @@ class StickerService {
                 : /disabled|cancel|关闭|取消/i.test(job.error) ? 'disabled_or_cancelled'
                   : /image|file|图片|文件/i.test(job.error) ? 'media_invalid'
                     : /confirm|确认/i.test(job.error) ? 'delivery_unconfirmed' : 'bridge_reported_error';
-    this.logger?.info('[sticker] stage=ack result=' + status + ' job=' + job.id
+    this.logger?.info('[sticker] stage=ack result=' + status + ' job=' + tagId(job.id)
       + ' phase=' + (delivery?.phase || 'unknown') + ' reason=' + (delivery?.reason || reason));
     return { ...job };
   }
   gate(id = '') {
     this.requireEnabled();
     return { ok: true, enabled: true, generation: this.generation,
-      jobs: [...this.jobs.values()].filter(j => ACTIVE.has(j.status) && (!id || j.id === id))
+      jobs: this._accountJobs().filter(j => ACTIVE.has(j.status) && (!id || j.id === id))
         .map(({ id, status, generation }) => ({ id, status, generation })) };
   }
   status(queueOnly = false) {
@@ -652,11 +676,12 @@ class StickerService {
     } catch { return []; }
   }
   queueStatus() {
-    return { pending: [...this.jobs.values()].filter((j) => ACTIVE.has(j.status)).length,
+    const jobs = this._accountJobs();
+    const active = jobs.filter(j => ACTIVE.has(j.status));
+    return { pending: active.length,
       // 轻量轮询也能看到「正在整理旧图 N/M」，启动器不用为此拉一次全量 status
       maintenance: { ...this.maintenance, errors: this.maintenance.errors.slice(0, 5) },
-      jobs: [...this.jobs.values()].filter((j) => ACTIVE.has(j.status))
-        .concat([...this.jobs.values()].filter((j) => !ACTIVE.has(j.status)).slice(-20).reverse())
+      jobs: active.concat(jobs.filter((j) => !ACTIVE.has(j.status)).slice(-20).reverse())
         .map(({ id, status, error, chat, emotion, path: file }) =>
         ({ id, status, error, chat, emotion, filename: path.basename(file) })) };
   }

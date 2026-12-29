@@ -1,6 +1,5 @@
 """附件只在精确匹配的会话中交给发送器，日志不保留标题原文。"""
 from contextvars import ContextVar
-import re
 
 from bridge_log import safe_id
 from sticker_transport import alias_match, result
@@ -10,8 +9,8 @@ current_job = ContextVar('sticker_navigation_job', default='-')
 
 
 def job_tag(job):
-    text = str(job or '')
-    return text if re.fullmatch(r'[0-9a-fA-F-]{36}', text) else safe_id(text)
+    # 内核会把完整 UUID 当作敏感值抹去。两端都用相同的短哈希串起一次投递。
+    return safe_id(job)
 
 
 def rejected(log, job_id, phase, reason, error, *, draft=False, exc=None):

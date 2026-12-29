@@ -667,6 +667,13 @@
       "requiresConsent": false,
       "enabled": true
     },
+    "stickers.retry@1": {
+      "inputSchema": "stickers.retry.input@1",
+      "outputSchema": "stickers.retry.output@1",
+      "sideEffect": "external-message",
+      "requiresConsent": true,
+      "enabled": true
+    },
     "stickers.ack@1": {
       "inputSchema": "stickers.ack.input@1",
       "outputSchema": "json",
@@ -4401,6 +4408,54 @@
       },
       "required": [
         "id"
+      ],
+      "additionalProperties": false
+    },
+    "stickers.retry.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "attemptId": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
+      },
+      "required": [
+        "id",
+        "attemptId"
+      ],
+      "additionalProperties": false
+    },
+    "stickers.retry.output@1": {
+      "type": "object",
+      "properties": {
+        "item": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 36,
+              "maxLength": 36
+            },
+            "status": {
+              "type": "string",
+              "const": "queued"
+            }
+          },
+          "required": [
+            "id",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "item"
       ],
       "additionalProperties": false
     },

@@ -218,11 +218,12 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     return wechat?.bridgeStatus().online && wechat.bridge.accountOk === true
       ? wechat.bridge.accountWxid || '' : '';
   };
-  runtime.stickerService = new StickerService(config, { store, logger: child('sticker'), account: stickerAccount });
+  runtime.contacts = new ContactsCache(config, { logger: child('contacts') });
+  runtime.stickerService = new StickerService(config, {
+    store, logger: child('sticker'), account: stickerAccount, contacts: runtime.contacts,
+  });
   registerResource('stickerService', () => runtime.stickerService.stop?.());
   runtime.bot.stickerService = runtime.stickerService;
-  // 联系人缓存：桥接推上来的 wxid 清单，给启动器选择器和 care 白名单用
-  runtime.contacts = new ContactsCache(config, { logger: child('contacts') });
   runtime.moments = new MomentsService({
     dir: path.join(config.paths.dataDir, 'moments'),
     logger: child('moments'),

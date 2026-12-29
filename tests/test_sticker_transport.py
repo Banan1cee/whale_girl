@@ -217,6 +217,17 @@ class TransportTest(unittest.TestCase):
             'submitAttempted': True, 'draftMayRemain': False}})
         self.assertEqual(self.keys, [0x56, 0x0D])
 
+    def test_original_digest_is_rechecked_in_bridge_after_claim(self):
+        import hashlib
+        expected = hashlib.sha256(Path(self.path).read_bytes()).hexdigest()
+        Path(self.path).write_bytes(b'different-image-after-claim')
+        outcome = self.send(expected_digest=expected)
+        self.assertEqual(outcome['status'], 'failed')
+        self.assertEqual(outcome['delivery']['reason'], 'image_invalid')
+        self.assertFalse(outcome['delivery']['attachmentStarted'])
+        self.gui.copy_files_to_clipboard.assert_not_called()
+        self.assertEqual(self.keys, [])
+
     def test_receipt_tracks_attachment_and_submission_boundaries(self):
         self.gui.copy_files_to_clipboard.return_value = False
         failure = self.send()
@@ -726,6 +737,28 @@ class TransportTest(unittest.TestCase):
         self.assertNotIn('Peer', aliases)
         self.assertNotIn('Pee', aliases)
 
+    def test_truncated_nickname_does_not_disqualify_unique_remark(self):
+        self.db.contacts[0]['remark'] = 'Unique title'
+        self.db.contacts.extend({'username': 'other-' + str(i), 'nick_name': 'Peer', 'remark': ''}
+                                for i in range(50))
+        _, aliases = transport.resolve_target(self.db, 'Peer', 'peer')
+        self.assertEqual(aliases.search_keys, ('Unique title',))
+        self.assertNotIn('Peer', aliases)
+
+    def test_focus_change_during_last_file_check_prevents_paste(self):
+        def check(*_):
+            if self.gui.copy_files_to_clipboard.called:
+                self.desktop.has_focus = False
+        self.send(image_check=check)
+        self.assertEqual(self.keys, [])
+
+    def test_image_changed_after_paste_cannot_be_submitted(self):
+        self.on_paste = lambda: Path(self.path).write_bytes(b'different image')
+        result = self.send()
+        self.assertEqual(self.keys, [0x56])
+        self.assertEqual(result['status'], 'unconfirmed')
+        self.assertFalse(result['delivery']['submitAttempted'])
+
     def test_truncated_contact_search_fails_closed(self):
         self.db.search_contact = lambda key: [self.db.contacts[0]] * 50
         with self.assertRaises(ValueError):
@@ -1177,6 +1210,17 @@ class BridgeContractTest(unittest.TestCase):
                 env['guarded_sticker_send'].assert_not_called()
                 self.assertNotIn('Sensitive', str(self.log.call_args_list))
                 self.assertIn('stage=' + phase, str(self.log.call_args_list))
+
+    def test_retry_binds_claimed_digest_and_cannot_redirect_a_renamed_target(self):
+        env = self.send_environment()
+        self.item.update(account=env['db'].wxid, retryOf='original', contentHash='a' * 64)
+        env['resolve_sticker_target'].return_value = ('different-id', {'Peer'})
+        result = env['claim_and_send_sticker'](self.item)
+        self.assertEqual(result['status'], 'failed')
+        env['guarded_sticker_send'].assert_not_called()
+        env['resolve_sticker_target'].return_value = ('peer', {'Peer'})
+        env['claim_and_send_sticker'](self.item)
+        self.assertEqual(env['guarded_sticker_send'].call_args.kwargs['expected_digest'], 'a' * 64)
 
     def test_no_send_from_different_claim_account(self):
         env = self.send_environment()
