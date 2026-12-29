@@ -36,7 +36,7 @@ import window_mixin  # noqa: E402
 def _stub_third_party():
     """假掉 wechatauto / uiautomation 这类要真微信环境才能用的模块。
 
-    和 tests/test_uia_recovery.py 的做法一致：只伪造 OS / 第三方边界，
+    和 tests/test_uia.py 的做法一致：只伪造 OS / 第三方边界，
     被测的 sender_mixin 用的是仓库里的真实代码。
     """
     rhythm = types.ModuleType('wechatauto.rhythm')
