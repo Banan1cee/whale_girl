@@ -74,7 +74,9 @@ module.exports = function register(router) {
   // 微信的 wxid 只有桥接读得到，桥接定期把清单推上来；这里只做缓存和查询。
   router.get('/api/wechat/contacts', async (runtime, req, res, info) => {
     if (isLoopbackRequest(req) && info.url.searchParams.get('refreshStatus') === '1') {
-      return json(res, 200, { ok: true, refreshRequestedAt: runtime.contacts?.refreshRequestedAt || 0 });
+      const cache = runtime.contacts;
+      return json(res, 200, { ok: true, ...cache?.summary(), refreshRequestedAt: cache?.refreshRequestedAt || 0,
+        refreshCompletedRequest: cache?.refreshCompletedRequest || 0 });
     }
     const q = info.url.searchParams.get('q') || '';
     const type = String(info.url.searchParams.get('type') || 'all');
@@ -96,7 +98,11 @@ module.exports = function register(router) {
   router.post('/api/wechat/contacts/refresh', async (runtime, req, res) => {
     if (!isLoopbackRequest(req)) return json(res, 403, { ok: false, error: '仅本机可刷新联系人' });
     if (!runtime.contacts) return json(res, 503, { ok: false, error: '联系人缓存未启用' });
-    const requestedAt = Math.max(Date.now(), (runtime.contacts.refreshRequestedAt || 0) + 1);
+    const requestedAt = Math.max(Date.now(), runtime.contacts.refreshRequestedAt + 1,
+      runtime.contacts.refreshCompletedRequest + 1);
+    const gateway = runtime.gateways?.get('wechat');
+    runtime.contacts.refreshAccount = gateway?.bridge?.accountOk && gateway.bridgeStatus?.().online
+      ? gateway.bridge.accountWxid || '' : runtime.contacts.account;
     runtime.contacts.refreshRequestedAt = requestedAt;
     return json(res, 202, { ok: true, requestedAt });
   });
@@ -109,13 +115,18 @@ module.exports = function register(router) {
     }
     if (!runtime.contacts) return json(res, 503, { ok: false, error: '联系人缓存未启用' });
     const body = await readBody(req);
+    if (gw.bridge?.accountOk && gw.bridgeStatus?.().online && gw.bridge.accountWxid
+        && body?.account !== gw.bridge.accountWxid) {
+      return json(res, 409, { ok: false, error: '同步账号与当前微信不一致' });
+    }
     const out = await hostCall(runtime, 'contacts.sync@1', {
       account: (body && body.account) || '',
       items: (body && body.items) || [],
       at: (body && body.at) || Date.now(),
-      complete: body?.complete !== false,
+      complete: body?.complete !== false && Array.isArray(body?.items),
+      source: body?.source, excluded: body?.excluded,
+      refreshRequest: body?.complete === true ? body.refreshRequest : 0,
     });
-    if (body?.complete === true && body.refreshRequest === runtime.contacts.refreshRequestedAt) runtime.contacts.refreshRequestedAt = 0;
     runtime.logger.info(`联系人缓存已同步：${out.count} 条${out.account ? `（账号 ${tagId(out.account)}）` : ''}`);
     return json(res, 200, { ok: true, ...out });
   });

@@ -13,6 +13,11 @@ import stat
 import sys
 import time
 
+try:
+    from .contacts_sync import contact_columns, relationship
+except ImportError:
+    from contacts_sync import contact_columns, relationship
+
 MAX_BYTES = 64 * 1024 * 1024
 IMAGE_TYPES = {'.gif': 'GIF', '.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.webp': 'WEBP'}
 MEDIA_TYPES = {'图片', '表情', '动画表情'}
@@ -178,7 +183,8 @@ def _contacts(db, key):
     # Runtime search_contact has LIMIT 50. A truncated result cannot prove uniqueness.
     if not isinstance(rows, list) or len(rows) >= 50:
         raise ValueError('contact search is unavailable or truncated')
-    return [row for row in rows if isinstance(row, dict)]
+    return [row for row in rows if isinstance(row, dict)
+            and relationship(row, str(row.get('username') or '')) not in ('deleted', 'non_friend')]
 
 
 def _lookup_contacts(db, key, *, check_title=False):
@@ -197,16 +203,18 @@ def _lookup_contacts(db, key, *, check_title=False):
     if conn is None:
         return _contacts(db, key)
     try:
-        where = "username=:key OR alias=:key COLLATE NOCASE OR nick_name=:key OR remark=:key"
+        projection, alias_column = contact_columns(conn)
+        identity = "username=:key OR " + alias_column + "=:key COLLATE NOCASE "
+        where = identity + "OR nick_name=:key OR remark=:key"
         if check_title:
             # UIA 会去掉首尾空格与语音提示。先找可能碰撞的标题，再按同一规则核对；
             # 普通前缀相同的联系人不能占用 50 条上限。
-            where = ("username=:key OR alias=:key COLLATE NOCASE "
+            where = (identity +
                      "OR trim(nick_name)=:key OR trim(remark)=:key "
                      "OR (instr(nick_name, :key) AND instr(nick_name, '语音输入')) "
                      "OR (instr(remark, :key) AND instr(remark, '语音输入'))")
         rows = conn.execute(
-            "SELECT username, alias, nick_name, remark FROM contact WHERE " + where + " LIMIT 50",
+            "SELECT " + projection + " FROM contact WHERE " + where + " LIMIT 50",
             {'key': key},
         ).fetchall()
     except Exception as exc:
@@ -225,11 +233,14 @@ def _lookup_contacts(db, key, *, check_title=False):
                 return row[index] if not isinstance(row, dict) else row.get(name)
             except Exception:
                 return row.get(name) if isinstance(row, dict) else ''
+        username = str(field(0, 'username') or '').strip()
+        if relationship(row, username) in ('deleted', 'non_friend'):
+            continue
         out.append({
-            'username': str(field(0, 'username') or '').strip(),
-            'alias': str(field(1, 'alias') or '').strip(),
-            'nick_name': str(field(2, 'nick_name') or '').strip(),
-            'remark': str(field(3, 'remark') or '').strip(),
+            'username': username,
+            'alias': str(field(3, 'alias') or '').strip(),
+            'nick_name': str(field(1, 'nick_name') or '').strip(),
+            'remark': str(field(2, 'remark') or '').strip(),
         })
     return out
 

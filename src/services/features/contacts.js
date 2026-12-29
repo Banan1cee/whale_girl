@@ -51,7 +51,8 @@ function create(runtime) {
         account: text(body.account, 120) || '',
         items: Array.isArray(body.items) ? body.items : [],
         at: Number(body.at) || Date.now(),
-        complete: body?.complete !== false,
+        complete: body?.complete !== false && Array.isArray(body.items),
+        source: body.source, excluded: body.excluded, refreshRequest: body.refreshRequest,
       });
       return { ok: true, ...out };
     },
@@ -75,7 +76,7 @@ function create(runtime) {
       const offset = Math.min(2000, page(body.offset));
       const items = (limit ? payload.items.slice(offset, offset + limit) : payload.items.slice(offset))
         .map(publicContact);
-      return { ok: true, account: payload.account, updatedAt: payload.updatedAt, total: payload.total, items };
+      return { ...payload, items };
     },
   };
 }
