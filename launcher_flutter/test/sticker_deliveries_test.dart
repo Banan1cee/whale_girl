@@ -172,9 +172,29 @@ void main() {
     h.contacts.addAll({'refreshRequestedAt': 0, 'refreshCompletedRequest': 19});
     await tap(tester, '刷新列表');
     expect(find.text('小林（常用）'), findsOneWidget);
+    expect(find.text('上次失败 · 目标解析 · 收件人同名'), findsOneWidget);
+    expect(find.textContaining('当前已唯一匹配'), findsOneWidget);
+    final list = find.descendant(
+        of: find.byType(LauncherDialog), matching: find.byType(ListView));
+    expect(tester.getSize(list).height, lessThan(350));
     expect(find.text('补发原图'), findsOneWidget);
     expect(h.retries, isEmpty);
     await tap(tester, '关闭');
+  });
+
+  testWidgets('刷新未收到完整回包时提示重试，关闭窗口后不再自动请求', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    await tap(tester, '刷新联系人');
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('尚未收到完整同步结果'), findsOneWidget);
+    await tap(tester, '刷新联系人');
+    expect(h.refreshes, 2);
+    await tap(tester, '关闭');
+    await tester.pump(const Duration(minutes: 2));
+    expect(h.refreshes, 2);
+    expect(h.retries, isEmpty);
   });
 
   testWidgets('只提交原图与尝试编号，双击、排队和确认均不能再发', (tester) async {

@@ -199,9 +199,10 @@ class _StickerDeliveriesDialogState extends State<_StickerDeliveriesDialog> {
                 active && (_request == 0 || _timedOut) ? () => _act() : null),
         LauncherButton('关闭', onPressed: () => Navigator.pop(context)),
       ],
-      child: SizedBox(
-        height: 440,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 480),
         child: ListView.builder(
+          shrinkWrap: true,
           itemCount: visible.length + 1,
           itemBuilder: (_, i) {
             if (i == 0) return _header(colors, visible.isEmpty);
@@ -326,11 +327,14 @@ class _DeliveryCard extends StatelessWidget {
   };
 
   String get _hint {
+    if (row.blocked == 'history_unavailable') {
+      return '补发记录未能保存，请检查存储空间并核对微信会话和草稿。';
+    }
     if (row.status == 'unconfirmed') return '请核对微信会话和草稿，避免重复发送。';
     if (row.pending) return '正在等待桥接处理及微信回执。';
     if (row.status == 'confirmed') return '';
     if (row.status == 'cancelled') return '图片任务已取消。';
-    if (row.canRetry) return '已匹配当前收件人，请核对上方名称后补发。';
+    if (row.canRetry) return showRetry ? '当前已唯一匹配，请核对上方收件人后补发。' : '正在核对当前投递状态。';
     return switch (row.blocked) {
       'refresh_required' ||
       'ambiguous_title' =>
@@ -344,7 +348,6 @@ class _DeliveryCard extends StatelessWidget {
       'policy_blocked' => '当前发送范围不允许向此会话发图。',
       'image_unavailable' => '找不到可用的原图，请检查图库或图包。',
       'in_flight' => '此会话还有图片正在发送，请稍后刷新列表。',
-      'history_unavailable' => '无法保存补发记录，请检查本机存储并核对微信。',
       _ => '无法确认投递情况，请核对微信会话和草稿。',
     };
   }
@@ -396,6 +399,7 @@ class _DeliveryCard extends StatelessWidget {
           if (phase != null || reason != null)
             Small(
                 [
+                  if (row.status == 'failed') '上次失败',
                   if (phase != null) phase,
                   if (reason != null && !hint.startsWith(reason)) reason
                 ].join(' · '),
