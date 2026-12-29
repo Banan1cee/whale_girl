@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -61,6 +62,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
         if (next != null) {
           final page = LauncherPage.values.byName(next.feature.page);
           if (_visited[page] != next.feature) {
+            _rendered = null;
             _visited[page] = next.feature;
             _bindings[page] = ThemeFeatureBindings();
           }
@@ -164,16 +166,43 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
     }
   }
 
+  // Offstage 继续保留表单与滚动状态。各页持有自己的主题上下文，
+  // 这样当前页的位置或配色改变时，不会让所有已访问页面一起重建。
+  final _editors = <LauncherPage, Widget>{};
+  ThemeFeatureViewport? _rendered;
+
   @override
-  Widget build(BuildContext context) {
-    final view = _view;
-    if (_visited.isEmpty) return const SizedBox.shrink();
-    final visible = view?.visible == true;
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _rendered = null;
+  }
+
+  @override
+  void didUpdateWidget(covariant ThemeFeatureLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 宿主的控制器和业务状态可能已变，显示时使用最新的 panel 回调。
+    _rendered = null;
+  }
+
+  bool _sameEditor(ThemeFeatureViewport view) {
+    final old = _rendered;
+    return old != null &&
+        old.feature == view.feature &&
+        old.flat == view.flat &&
+        old.field == view.field &&
+        old.dark == view.dark &&
+        old.accent == view.accent &&
+        old.still == view.still &&
+        setEquals(old.headerActions, view.headerActions);
+  }
+
+  Widget _editor(
+      BuildContext context, LauncherPage page, ThemeFeatureViewport view) {
     final parent = LauncherTheme.of(context);
-    final dark = view?.dark ?? Theme.of(context).brightness == Brightness.dark;
+    final dark = view.dark;
     final base = dark ? LauncherColors.dark() : LauncherColors.light();
     final accent =
-        view?.accent == null ? parent.colors.accent : Color(view!.accent!);
+        view.accent == null ? parent.colors.accent : Color(view.accent!);
     final colors = base.copyWith(
       accent: accent,
       accentDim: accent.withValues(alpha: .09),
@@ -185,6 +214,50 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
       fieldBg: base.fieldBg.withValues(alpha: .85),
     );
     final theme = buildLauncherTheme(colors, tokens: parent.tokens);
+    return LauncherTheme(
+      colors: colors,
+      config: parent.config,
+      tokens: parent.tokens,
+      child: Theme(
+        data: theme,
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+              disableAnimations:
+                  view.still || MediaQuery.disableAnimationsOf(context)),
+          child: ThemeFeatureScope(
+            feature: view.feature,
+            bindings: _bindings[page]!,
+            flat: view.flat,
+            headerActions: view.headerActions,
+            field: view.field,
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+                    widget.onSearch,
+              },
+              child: Material(
+                  type: MaterialType.transparency, child: widget.panel(page)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final view = _view;
+    if (view != null && view.visible) {
+      if (!_sameEditor(view)) {
+        final page = LauncherPage.values.byName(view.feature.page);
+        _editors[page] = _editor(context, page, view);
+        _rendered = view;
+      }
+    } else {
+      _rendered = null;
+    }
+    if (_editors.isEmpty) return const SizedBox.shrink();
+    final visible = view?.visible == true;
     return LayoutBuilder(builder: (context, constraints) {
       final size = constraints.biggest;
       final width = size.width * (_lastVisible?.width ?? 1);
@@ -196,27 +269,15 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
           top: visible ? view!.y * size.height : 0,
           width: fits ? width : size.width,
           height: fits ? height : size.height,
-          child: ClipRRect(
+          child: RepaintBoundary(
+              child: ClipRRect(
             borderRadius: BorderRadius.circular(view?.flat == true ? 18 : 0),
-            child: LauncherTheme(
-              colors: colors,
-              config: parent.config,
-              tokens: parent.tokens,
-              child: Theme(
-                data: theme,
-                child: MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                      disableAnimations: view?.still == true ||
-                          MediaQuery.disableAnimationsOf(context)),
-                  child: Stack(fit: StackFit.expand, children: [
-                    for (final item in _visited.entries)
-                      _panel(item.key, item.value,
-                          fits && visible && item.value == view!.feature),
-                  ]),
-                ),
-              ),
-            ),
-          ),
+            child: Stack(fit: StackFit.expand, children: [
+              for (final entry in _editors.entries)
+                _panel(entry.key, entry.value,
+                    fits && visible && entry.key.name == view!.feature.page),
+            ]),
+          )),
         ),
         if (!fits && visible)
           Positioned(
@@ -231,31 +292,13 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
     });
   }
 
-  Widget _panel(LauncherPage page, ThemeFeature feature, bool show) {
+  Widget _panel(LauncherPage page, Widget editor, bool show) {
     return Offstage(
       key: ValueKey(page),
       offstage: !show,
       child: ExcludeFocus(
         excluding: !show,
-        child: TickerMode(
-          enabled: show,
-          child: ThemeFeatureScope(
-            feature: feature,
-            bindings: _bindings[page]!,
-            flat: _view?.feature == feature && _view!.flat,
-            headerActions:
-                _view?.feature == feature ? _view!.headerActions : const {},
-            field: _view?.feature == feature ? _view?.field : null,
-            child: CallbackShortcuts(
-              bindings: {
-                const SingleActivator(LogicalKeyboardKey.keyK, control: true):
-                    widget.onSearch,
-              },
-              child: Material(
-                  type: MaterialType.transparency, child: widget.panel(page)),
-            ),
-          ),
-        ),
+        child: TickerMode(enabled: show, child: editor),
       ),
     );
   }

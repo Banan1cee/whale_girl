@@ -312,7 +312,10 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
             ? source.replaceFirstMapped(head, (m) => '${m[0]}$sdk')
             : '$sdk$source';
       }
-      _html = secureLauncherThemeHtml(source);
+      _html = secureLauncherThemeHtml(
+        source,
+        localWorkers: Platform.isWindows && widget.theme.allowsLocalWorkers,
+      );
     } catch (error) {
       _error = '$error';
       _html = '';
