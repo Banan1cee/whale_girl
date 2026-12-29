@@ -1,5 +1,7 @@
 """Windows 微信后台媒体操作。只对已绑定的窗口发消息。"""
 from contextlib import contextmanager
+import ctypes
+import re
 import time
 
 try:
@@ -31,7 +33,6 @@ def taskbar_button(nodes):
     if len(hits) > 1:
         raise ValueError('任务栏存在多个微信窗口组')
     if hits:
-        import re
         match = re.search(r'[-—]\s*(\d+)\s*(?:个)?窗口', str(hits[0].Name))
         if match and int(match.group(1)) != 1:
             raise ValueError('微信任务栏组包含多个窗口')
@@ -145,8 +146,10 @@ def center(node):
 
 
 def button(info, label):
+    # 同一版微信里同时有“发送表情(Alt+E)”与“发语音 ( 按住右 Alt )”。
+    pattern = re.compile(re.escape(label) + r'(?:\s*(?:\([^()]+\)|（[^（）]+）))?')
     control, = [n for n in info['nodes'] if n.ClassName == 'mmui::XButton'
-                and (n.Name == label or n.Name.startswith(label+' (')) and not n.IsOffscreen]
+                and pattern.fullmatch((n.Name or '').strip()) and not n.IsOffscreen]
     return center(control)
 
 
@@ -169,7 +172,6 @@ def record_buttons(nodes):
 
 def exact_chat(info):
     # 不能把联系人名称末尾的数字括号当成未读数去掉。
-    import re
     raw = str(getattr(info.get('edit'), 'Name', '') or '').strip()
     return re.sub(r'(?:(?:长按|按住)鼠标\s*)?语音输入(?:文字)?$', '', raw).strip()
 
@@ -298,7 +300,8 @@ def choose_image(sender, path, verify):
                 raise TimeoutError('文件选择窗口未响应')
             return result.value
 
-        buf = ctypes.create_unicode_buffer(len(path)+2)
+        # Windows 的缓冲区长度按 UTF-16 码元计，留一位识别路径被截断。
+        buf = ctypes.create_unicode_buffer(len(path.encode('utf-16-le')) // 2 + 2)
         if message(13, len(buf), buf) or not message(12, 0, ctypes.c_wchar_p(path)):
             raise ValueError('文件名输入框不为空或不可写')
         verify()

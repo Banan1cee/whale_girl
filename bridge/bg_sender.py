@@ -30,6 +30,11 @@ import re
 import threading
 import time
 from ctypes import wintypes
+
+if __package__:
+    from . import uia_tree
+else:
+    import uia_tree
 try:
     from bridge_log import safe_name, safe_text
 except ImportError:  # 测试里按 `bridge.bg_sender` 导入时走包内相对路径
@@ -124,7 +129,6 @@ ERROR_ACCESS_DENIED = 5
 #: 文档 §4.2 控件标识
 CHAT_INPUT_AID = "chat_input_field"
 SEND_BUTTON_NAME = "发送"
-SESSION_LIST_AIDS = ("session_list",)
 #: 左侧导航栏：微信/通讯录/收藏/发现，顺序固定；点第一栏回聊天页。
 MAIN_TAB_BAR_CLS = "mmui::MainTabBar"
 TAB_ITEM_CLS = "mmui::XTabBarItem"
@@ -1095,35 +1099,8 @@ def _descendants(control):
             return out
     except Exception:
         pass
-    # 兜底：FindAll 用不了时递归 GetChildren（节点会少，但聊胜于无）
-    out, level = [], [control]
-    for _ in range(6):
-        nxt = []
-        for node in level:
-            try:
-                kids = node.GetChildren() or []
-            except Exception:
-                kids = []
-            for k in kids:
-                out.append(k)
-                nxt.append(k)
-        if not nxt:
-            break
-        level = nxt
-    return out
-
-
-def _aid_hit(aid, candidates):
-    """AutomationId 容错匹配：旧版短名 / 新版点分路径都算命中。"""
-    a = (aid or "").strip().lower()
-    if not a:
-        return False
-    segs = a.split(".")
-    for c in candidates:
-        cl = (c or "").strip().lower()
-        if cl and (a == cl or a.endswith("." + cl) or cl in segs):
-            return True
-    return False
+    # 新版聊天页的输入框和发送工具栏都在十几层之后，六层只能看到导航栏。
+    return [node for _, node in uia_tree.descendants(control, deadline=time.monotonic() + 2.0)]
 
 
 def norm_chat_name(text):
@@ -1159,28 +1136,20 @@ def read_ui(hwnd):
     nodes = _descendants(info["ctrl"])
     info["nodes"] = nodes
 
-    # 左侧导航栏：微信/通讯录/收藏/发现。页面窗口里会话列表可能整片不在，
-    # 但导航栏一直都在；用它判断并回到聊天页。
     for c in nodes:
         try:
-            if (getattr(c, "ClassName", "") or "") == MAIN_TAB_BAR_CLS:
+            if c.ClassName == MAIN_TAB_BAR_CLS:
                 info["tabs"] = [
-                    (norm_chat_name(getattr(k, "Name", "") or ""), k)
-                    for k in c.GetChildren()
-                    if (getattr(k, "ClassName", "") or "") == TAB_ITEM_CLS
+                    (norm_chat_name(k.Name or ""), k)
+                    for _, k in uia_tree.descendants(c, deadline=time.monotonic() + 0.5,
+                                                     max_depth=1, max_nodes=32)
+                    if k.ClassName == TAB_ITEM_CLS
                 ]
                 break
         except Exception:
             continue
 
-    for c in nodes:
-        try:
-            if _aid_hit(getattr(c, "AutomationId", ""), (CHAT_INPUT_AID,)):
-                info["edit"] = c
-                break
-        except Exception:
-            continue
-
+    info["edit"], button = uia_tree.composer(nodes, norm_chat_name, SEND_BUTTON_NAME)
     if info["edit"] is not None:
         try:
             info["chat"] = norm_chat_name(info["edit"].Name)
@@ -1193,47 +1162,19 @@ def read_ui(hwnd):
         except Exception:
             info["value"] = None
 
-    for c in nodes:                            # 文档 §5.2：发送按钮中心点（屏幕坐标）
+    if button is not None:
         try:
-            if (c.Name or "").strip() == SEND_BUTTON_NAME and "Button" in c.ControlTypeName:
-                r = c.BoundingRectangle
-                if r.right <= r.left or r.bottom <= r.top:
-                    continue
+            r = button.BoundingRectangle
+            if r.right > r.left and r.bottom > r.top:
                 info["send_xy"] = (r.left + (r.right - r.left) // 2,
                                    r.top + (r.bottom - r.top) // 2)
-                info["send_button"] = c
-                break
+                info["send_button"] = button
         except Exception:
-            continue
+            pass
 
-    lst = None
-    for c in nodes:
-        try:
-            if _aid_hit(getattr(c, "AutomationId", ""), SESSION_LIST_AIDS):
-                lst = c
-                break
-        except Exception:
-            continue
+    lst = uia_tree.session_list(nodes)
     if lst is not None:
-        level = [lst]
-        for _ in range(4):                     # 行常常隔一层容器，按层找带名字的节点
-            nxt, named = [], []
-            for node in level:
-                try:
-                    kids = node.GetChildren()
-                except Exception:
-                    kids = []
-                for k in kids:
-                    nxt.append(k)
-                    nm = norm_chat_name(getattr(k, "Name", "") or "")
-                    if nm:
-                        named.append((nm, k))
-            if named:
-                info["rows"] = named[:40]
-                break
-            level = nxt
-            if not level:
-                break
+        info["rows"] = uia_tree.session_rows(lst, norm_chat_name)
     return info
 
 

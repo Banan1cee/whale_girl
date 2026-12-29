@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import subprocess
 import threading
 import time
@@ -60,7 +61,9 @@ LARGEST_PICK_MIN_AREA = 500000
 # ── 挑窗口 ─────────────────────────────────────────────────────────
 def is_wechat_main_title(title: str) -> bool:
     """只匹配客户端的主窗标题，避免把设置、登录提示和独立聊天窗算进去。"""
-    return (title or "").strip().casefold() in ("微信", "weixin", "wechat")
+    # 未读计数属于主窗标题；不能用「包含微信」误收设置、登录页和独立聊天窗。
+    return bool(re.fullmatch(r"(?:微信|weixin|wechat)(?:\s*(?:\([0-9]+\+?\)|（[0-9]+\+?）))?",
+                             (title or "").strip().casefold()))
 
 
 def _account_window_size(win32gui, hwnd, minimized):
@@ -300,6 +303,10 @@ def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *, accoun
 
     账号择窗只接受指定句柄自己的会话列表，通用表格不能证明这是聊天主窗。
     """
+    if __package__:
+        from .uia_tree import descendants, control_id_matches
+    else:
+        from uia_tree import descendants, control_id_matches
     try:
         import uiautomation as auto
     except Exception:
@@ -329,28 +336,15 @@ def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *, accoun
             return "unreachable"
         markers = SESSION_MARKERS
 
-    seen = 0
-    stack = [(root, 0)]
-    while stack and seen < max_nodes:
-        node, depth = stack.pop()
+    for _, node in descendants(root, deadline=deadline, max_nodes=max_nodes):
         try:
-            kids = node.GetChildren()
+            cn = node.ClassName or ""
         except Exception:
-            kids = []
-        if account_window:
-            kids = kids[:max_nodes - seen]
-        seen += len(kids)
-        for k in kids:
-            if account_window and time.monotonic() >= deadline:
-                return "unreachable"
-            try:
-                cn = getattr(k, "ClassName", "") or ""
-            except Exception:
-                cn = ""
-            if cn in markers:
-                return "ok"
-            if depth < 12:
-                stack.append((k, depth + 1))
+            cn = ""
+        if cn in markers or control_id_matches(node, 'session_list'):
+            return "ok" if time.monotonic() < deadline else "unreachable"
+    if time.monotonic() >= deadline:
+        return "unreachable"
     return "shell"
 
 

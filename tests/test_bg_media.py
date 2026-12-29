@@ -1,3 +1,4 @@
+import ctypes
 import sys
 import types
 import unittest
@@ -10,6 +11,51 @@ import bg_media as media
 
 
 class BackgroundMedia(unittest.TestCase):
+    def test_media_button_accepts_shortcut_with_or_without_space_only(self):
+        def control(name):
+            return Node(Name=name, ClassName='mmui::XButton', IsOffscreen=False,
+                        BoundingRectangle=Node(left=3, top=5, right=13, bottom=15))
+        for name in ('发送表情(Alt+E)', '发送表情 （Alt+E）', '发送表情 (Alt+E)', '发送表情'):
+            with self.subTest(name=name):
+                info = dict(nodes=[control('发送表情包'), control('发送表情(Alt+E)预览'), control(name)])
+                self.assertEqual(media.button(info, '发送表情'), (8, 10))
+        with self.assertRaises(ValueError):
+            media.button(dict(nodes=[control('发送文件'), control('发送文件 (F)')]), '发送文件')
+
+    def test_choose_image_checks_owned_dialog_and_round_trips_path(self):
+        gui, api, sender = Mock(), Mock(), Mock(hwnd=42)
+        path = r'C:\test\小鲸🐋.png'
+        gui.EnumWindows.side_effect = lambda callback, _: callback(55, None) if sender.click_screen.called else None
+        gui.GetWindow.return_value = 42
+        gui.GetClassName.side_effect = lambda h: '#32770' if h == 55 else 'Edit'
+        gui.GetWindowText.return_value = '选择文件'
+        gui.EnumChildWindows.side_effect = lambda dlg, callback, _: callback(88, None)
+        gui.GetDlgItem.return_value = 91
+        field = ['']
+
+        def message(hwnd, msg, count, data, flags, timeout, result):
+            self.assertEqual((hwnd.value, flags, timeout), (88, 2, 500))
+            if msg == 13:
+                data.value = field[0]
+                n = len(field[0])
+            else:
+                self.assertEqual(msg, 12)
+                field[0], n = data.value, 1
+            ctypes.cast(result, ctypes.POINTER(ctypes.c_size_t))[0] = n
+            return 1
+
+        api.SendMessageTimeoutW.side_effect = message
+        process = Node(GetWindowThreadProcessId=lambda _: (7, 71))
+        verify = Mock()
+        with patch.dict(sys.modules, {'win32gui': gui, 'win32process': process}), \
+                patch.object(media, 'check_window'), patch.object(media, 'button', return_value=(10, 20)), \
+                patch.object(media.bg, 'user32', api), patch.object(media.time, 'sleep'):
+            media.choose_image(sender, path, verify)
+        self.assertEqual(verify.call_count, 2)
+        self.assertEqual(field[0], path)
+        self.assertEqual(api.SendMessageTimeoutW.call_count, 3)
+        gui.PostMessage.assert_called_once_with(55, 273, 1, 91)
+
     def test_timing_overrides_apply_and_removed_values_return_to_defaults(self):
         defaults = dict(media.bg.TIMING)
         try:
