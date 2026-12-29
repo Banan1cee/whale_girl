@@ -187,3 +187,47 @@ test('HTTP：可以删掉单张表情包；越界和未知情绪删不掉；能�
   assert.equal(folder.status, 200);
   assert.ok(folder.body.dir.endsWith('stickers'));
 });
+
+test('普通配图按账号和会话 ID 预留，同名时回执各自独立', t => {
+  const { root, cfg } = fixture(t);
+  upload(cfg, root);
+  let account = 'sender-a';
+  const service = new StickerService(cfg, { account: () => account, rng: () => 0 });
+  const plan = (chatId, chatTitle = '同名') => service.plan({ platform: 'wechat', chatId, chatTitle }, '开心');
+  const a = plan('peer-a'), b = plan('peer-b');
+  assert.ok(a && b);
+  assert.notEqual(a.id, b.id);
+  assert.equal(plan('peer-a', '新备注'), null);
+  service.claim(b.id);
+  service.ack(b.id, 'confirmed');
+  assert.equal(service.jobs.get(a.id).status, 'reserved');
+  account = 'sender-b';
+  assert.notEqual(plan('peer-a').id, a.id);
+  assert.throws(() => service.claim(a.id), { statusCode: 409 });
+});
+
+test('插件本地和 URL 图按收件人 ID 隔离，改备注后保留在途防重', t => {
+  const { root, cfg } = fixture(t);
+  const dir = path.join(stickers.stickerDir(cfg, root), '梗Wiki');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'fixture.gif');
+  fs.writeFileSync(file, GIF);
+  for (const kind of ['url', 'file']) {
+    let account = 'sender-a';
+    const service = new StickerService(cfg, { account: () => account });
+    service.pluginAllowed = () => true;
+    const send = (id, display = '同名', owner = 'demo') => kind === 'url'
+      ? service.enqueueImage(file, display, { pluginId: owner }, id)
+      : service.enqueueFile(file, id, display, { pluginId: owner });
+    const a = send('peer-a'), b = send('peer-b');
+    assert.notEqual(a.id, b.id, kind);
+    assert.deepEqual([a.chat, a.chatUsername, b.chat, b.chatUsername], ['同名', 'peer-a', '同名', 'peer-b']);
+    assert.equal(send('peer-a', '改名').id, a.id);
+    assert.notEqual(send('peer-a', '同名', 'other').id, a.id);
+    service.claim(b.id);
+    service.ack(b.id, 'failed');
+    assert.equal(service.jobs.get(a.id).status, 'queued');
+    account = 'sender-b';
+    assert.notEqual(send('peer-a').id, a.id);
+  }
+});

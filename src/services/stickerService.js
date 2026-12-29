@@ -17,7 +17,8 @@ function fail(message, statusCode = 400) { return Object.assign(new Error(messag
 
 /** Ephemeral, one-shot delivery jobs. Never replay a persisted queue after restart. */
 class StickerService {
-  constructor(config, { now = Date.now, rng = Math.random, store = null, logger = null } = {}) {
+  constructor(config, { now = Date.now, rng = Math.random, store = null, logger = null, account = () => '' } = {}) {
+    this.account = account;
     this.config = config;
     this.now = now;
     this.rng = rng;
@@ -263,9 +264,21 @@ class StickerService {
     return enabled;
   }
   requireEnabled() { if (!this.reconcile()) throw fail('表情包功能未开启', 404); }
+  _activeTarget(chat, username, owner = null, file = '') {
+    const account = this.account();
+    return [...this.jobs.values()].find(job => {
+      if (!ACTIVE.has(job.status) || (job.account || '') !== account) return false;
+      if (owner !== null && (job.pluginId || '') !== owner) return false;
+      if (file && job.path !== file) return false;
+      // 备注会变，同名也未必是同一个人。只有两边都有确定身份时才能跨名称判重。
+      if (username && job.chatUsername) return username === job.chatUsername;
+      if (username || job.chatUsername) return (username || job.chatUsername) === (username ? job.chat : chat);
+      return chat === job.chat;
+    });
+  }
   add(hit, chat, chatUsername = '', key = '', status = 'queued', attribution = null) {
     if ([...this.jobs.values()].filter((j) => ACTIVE.has(j.status)).length >= 20) throw fail('表情包任务已满，请先等待现有任务结束', 429);
-    const job = { id: crypto.randomUUID(), ...hit, chat, chatUsername, key, status, generation: this.generation, at: this.now(), error: '' };
+    const job = { id: crypto.randomUUID(), ...hit, account: this.account(), chat, chatUsername, key, status, generation: this.generation, at: this.now(), error: '' };
     // 插件排的队要记归属：授权撤回后由 reconcile 直接作废，不能让已撤回的插件借队列继续发。
     if (attribution && attribution.pluginId) {
       job.pluginId = attribution.pluginId;
@@ -335,10 +348,7 @@ class StickerService {
     const chatName = msg.chatTitle || msg.chatId;
     // No cooldown after a completed send. An in-flight job remains exclusive until
     // ACK or the 90s expiry; the old 45s bypass could queue two sends for one chat.
-    // 同一会话只允许一条在飞任务：既比会话 key，也比会话名。
-    // 手动排队的测试任务 key 为空，只比 key 挡不住它。
-    if ([...this.jobs.values()].some(
-      (j) => ACTIVE.has(j.status) && (j.key === key || j.chat === chatName))) {
+    if (this._activeTarget(chatName, msg.chatId)) {
       this.logger?.info('[sticker] stage=plan result=skip reason=job_in_flight');
       return null;
     }
@@ -387,8 +397,7 @@ class StickerService {
     if (!chat || chat.length > 160 || /[\r\n\x00-\x1f]/.test(chat)) throw fail('请输入明确的目标会话名称');
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
     // 去重只在同一归属内生效：不同插件针对同一会话排队不应该互相吞掉。
-    const existing = [...this.jobs.values()].find(j => ACTIVE.has(j.status) && (j.pluginId || '') === owner
-      && (j.chat === chat || j.chatUsername === chat));
+    const existing = this._activeTarget(chat, '', owner);
     if (existing) return { ...existing, deduplicated: true };
     const file = stickers.choose(stickers.imagesFor(stickers.stickerDir(this.config, this.config.root), emotion), this.rng);
     return this.add({ emotion, path: file }, chat, '', '', 'queued', attribution);
@@ -403,9 +412,7 @@ class StickerService {
     const root = stickers.stickerDir(this.config, this.config.root);
     if (!stickers.regularFile(file, root)) throw fail('图片文件已删除或不安全');
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
-    const targets = new Set([chat, canonical].filter(Boolean));
-    const existing = [...this.jobs.values()].find(j => ACTIVE.has(j.status) && (j.pluginId || '') === owner
-      && (targets.has(j.chat) || targets.has(j.chatUsername)));
+    const existing = this._activeTarget(chat, canonical, owner);
     if (existing) return { ...existing, deduplicated: true };
     return this.add({ emotion: stickers.extraKey('梗Wiki'), path: file }, chat, canonical, '', 'queued', attribution);
   }
@@ -430,9 +437,7 @@ class StickerService {
     // job.chat 给桥接当显示名、job.chatUsername 当定位用户名，不能写反。
     const canonical = String(chat || '').trim();
     const display = String(chatName || '').trim() || canonical;
-    const identity = canonical || display;
-    const existing = [...this.jobs.values()].find(job => ACTIVE.has(job.status)
-      && (job.pluginId || '') === owner && job.path === target && (job.chatUsername || job.chat) === identity);
+    const existing = this._activeTarget(display, canonical, owner, target);
     if (existing) return { ...existing, deduplicated: true };
     return this.add({ emotion: stickers.extraKey('plugin-image'), path: target }, display, canonical, '', 'queued', attribution);
   }
@@ -445,6 +450,9 @@ class StickerService {
     const job = this.jobs.get(String(id || ''));
     if (!job) throw fail('找不到这个任务', 404);
     if (!['queued', 'reserved'].includes(job.status) || job.generation !== this.generation) throw fail('任务已领取、取消或过期，不能重复发送', 409);
+    const account = this.account();
+    if (job.account && job.account !== account) throw fail('原发送账号未核验或已切换', 409);
+    if (!job.account && account) job.account = account;
     if (job.pluginId && this.pluginAllowed?.(job, job.pluginCall) !== true) {
       job.status = 'cancelled';
       job.error = '插件授权已撤回，任务已取消';
