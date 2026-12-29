@@ -57,7 +57,432 @@ const themeSdkScript = r'''
       })()]);
     } finally { clearTimeout(timer); }
   }
+  // <feature-sdk>
+  // One live editor per surface. The host owns focus, validation and saves.
+  const slots = {panel:null, toolbar:null};
+  let queue = Promise.resolve();
+  const serialize = task => {
+    const reply = queue.then(task);
+    queue = reply.catch(() => {});
+    return reply;
+  };
+  const invalid = code => Object.assign(new Error(code), {code});
+  function measure(slot, closingDialog) {
+    const {element, id, style} = slot;
+    const box = element.getBoundingClientRect();
+    const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
+    const clip = (x, max) => Math.min(max, Math.max(0, x)) / max;
+    const x = clip(box.left, w), y = clip(box.top, h);
+    const width = clip(box.right, w) - x, height = clip(box.bottom, h) - y;
+    const overlay = document.querySelector('dialog[open]');
+    const visible = style.visible !== false && element.isConnected &&
+      !document.hidden && !element.closest('[hidden], [inert]') &&
+      (!overlay || overlay === closingDialog || overlay.contains(element)) &&
+      getComputedStyle(element).visibility === 'visible' &&
+      width > 0 && height > 0;
+    const area = visible ? {x, y, width, height} :
+      {x:0, y:0, width:1, height:1};
+    return {id, ...area, visible, dark: !!style.dark,
+      still: !!style.still || !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+      ...(slot.type==='panel' && style.flat ? {flat:true} : {}),
+      ...(slot.type==='panel' && style.headerActions?.length ? {headerActions:style.headerActions} : {}),
+      ...(slot.type==='panel' && style.field ? {field:style.field} : {}),
+      ...(style.accent ? {accent:style.accent} : {})};
+  }
+  async function sync(slot, closingDialog) {
+    const params = measure(slot, closingDialog);
+    const key = JSON.stringify(params);
+    if (key === slot.last) return;
+    await call(slot.type === 'toolbar' ? 'features.toolbar' : 'features.present', params, 60000);
+    slot.last = key;
+  }
+  function observe(slot) {
+    let frame;
+    function change() {
+      if (frame || slots[slot.type] !== slot) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        serialize(async () => {
+          if (slots[slot.type] !== slot) return;
+          if (!slot.element.isConnected) {
+            await release(slot);
+          } else await sync(slot);
+        }).catch(error => slot.element.dispatchEvent(
+          new CustomEvent('whale:featureerror', {detail:{code:error.code}})));
+      });
+    }
+    const resize = new ResizeObserver(change);
+    resize.observe(slot.element);
+    const mutations = new MutationObserver(change);
+    mutations.observe(document.documentElement, {childList:true, subtree:true,
+      attributes:true, attributeFilter:['hidden','inert','open','class','style']});
+    const events = ['resize','scroll','visibilitychange','transitionend','animationend'];
+    for (const name of events) window.addEventListener(name, change, true);
+    slot.stop = () => {
+      resize.disconnect();
+      mutations.disconnect();
+      cancelAnimationFrame(frame);
+      for (const name of events) window.removeEventListener(name, change, true);
+    };
+    change();
+  }
+  async function release(slot) {
+    if (!slot || slots[slot.type] !== slot) return;
+    await call(slot.type === 'toolbar' ? 'features.resetToolbar' : 'features.dismiss', {}, 60000);
+    if (slot.type === 'panel' && commandMenu?.open) commandMenu.close();
+    slot.stop();
+    slots[slot.type] = null;
+  }
+  function mount(element, id, options = {}, type='panel') {
+    return serialize(async () => {
+      if (typeof element === 'string') element = document.querySelector(element);
+      if (!(element instanceof HTMLElement) || !element.isConnected ||
+          typeof id !== 'string') throw invalid('INVALID_PARAMS');
+      if (popup && type === 'panel' && !popup.contains(element)) throw invalid('FEATURE_BUSY');
+      const slot = {element, id, type, style:{...options}};
+      await sync(slot);
+      if (type === 'panel' && commandMenu?.open) commandMenu.close();
+      slots[type]?.stop();
+      slots[type] = slot;
+      observe(slot);
+      return Object.freeze({
+        id,
+        update: (style = {}) => serialize(async () => {
+          if (slots[type] !== slot) throw invalid('FEATURE_INACTIVE');
+          const old = slot.style;
+          slot.style = {...old, ...style};
+          try { await sync(slot); } catch (error) { slot.style = old; throw error; }
+        }),
+        menu: () => showCommands(slot),
+        actions: () => slots.panel === slot ? call('features.actions', {id}) :
+          Promise.reject(invalid('FEATURE_INACTIVE')),
+        invoke: action => slots.panel === slot ? call('features.invoke', {id, action}, 120000) :
+          Promise.reject(invalid('FEATURE_INACTIVE')),
+        dispose: () => serialize(() => release(slot))
+      });
+    });
+  }
+  // A standalone editor uses the same measured slot as a custom layout. It
+  // hands the original handle back to its owner after the user finishes.
+  let popup = null;
+  async function openFeature(id, options = {}) {
+    if (popup || document.querySelector('dialog[open]')) throw invalid('FEATURE_BUSY');
+    const dialog = document.createElement('dialog');
+    popup = dialog;
+    const previousFocus = document.activeElement;
+    let previous, handle, closing, resolveClosed;
+    const closed = new Promise(done => {resolveClosed = done;});
+    const dismiss = document.createElement('button');
+    const title = document.createElement('strong');
+    const header = document.createElement('div');
+    const body = document.createElement('div');
+    dialog.setAttribute('data-whale-feature', 'editor');
+    const dark = options.dark ?? slots.panel?.style.dark ??
+      !!window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+    const style = {...slots.panel?.style, field:undefined, headerActions:undefined, ...options, dark, visible:true};
+    Object.assign(dialog.style, {display:'flex', flexDirection:'column', margin:'auto',
+      boxSizing:'border-box', width:'min(96vw, 1160px)', height:'min(92vh, 960px)',
+      maxWidth:'98vw', maxHeight:'96vh', padding:'14px', border:'1px solid #8e98ad66',
+      borderRadius:'22px', color:dark?'#f5f7ff':'#172238', background:dark?'#171d2a':'#f5f7fc',
+      boxShadow:'0 20px 100px #06142a44', overflow:'hidden', font:'15px system-ui, sans-serif'});
+    Object.assign(header.style, {display:'flex', alignItems:'center', justifyContent:'space-between',
+      gap:'16px', padding:'0 4px 10px 10px', flex:'none'});
+    Object.assign(body.style, {flex:'1', minHeight:'0', position:'relative'});
+    Object.assign(dismiss.style, {background:'#8494af29', color:'inherit', padding:'8px 18px',
+      font:'inherit', cursor:'pointer', border:'none', borderRadius:'20px'});
+    dismiss.type = 'button';
+    dismiss.textContent = '完成';
+    header.append(title,dismiss);
+    dialog.append(header,body);
+    try {
+      const entry = (await call('features.list')).find(item => item.id === id);
+      if (!entry) throw invalid('INVALID_PARAMS');
+      if (document.querySelector('dialog[open]')) throw invalid('FEATURE_BUSY');
+      previous = slots.panel;
+      title.textContent = entry.label;
+      dialog.setAttribute('aria-label',entry.label);
+      document.body.append(dialog);
+      dialog.showModal();
+      handle = await mount(body,id,style);
+
+    } catch (error) {
+      dialog.remove();
+      popup = null;
+      throw error;
+    }
+    const finish = () => {
+      popup = null;
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      if (previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
+      resolveClosed();
+    };
+    const close = () => {
+      if (closing) return closing;
+      closing = serialize(async () => {
+        dismiss.disabled = true;
+        try {
+          const current = slots.panel;
+          if (current?.element === body) {
+            if (previous?.element.isConnected) {
+              // Revealing the previous editor is one transaction. A save
+              // failure keeps the user in the dialog so changes can be fixed.
+              previous.last = null;
+              await sync(previous, dialog);
+              current.stop();
+              slots.panel = previous;
+              observe(previous);
+            } else {
+              await release(current);
+            }
+          }
+          finish();
+        } catch (error) {
+          closing = null;
+          dismiss.disabled = false;
+          throw error;
+        }
+      });
+      return closing;
+    };
+    const requestClose = event => {
+      event.preventDefault();
+      close().catch(error => {
+        title.textContent = error.code === 'SAVE_PENDING' ? '修改尚未保存，请检查后重试' : '请完成当前操作后重试';
+        dialog.dispatchEvent(new CustomEvent('whale:featureerror',{detail:{code:error.code}}));
+      });
+    };
+    dismiss.addEventListener('click',requestClose);
+    dialog.addEventListener('cancel',requestClose);
+    dialog.addEventListener('close',requestClose);
+    dialog.restorePanel = close;
+    return Object.freeze({...handle, close, dispose: close, closed});
+  }
+  async function runFeature(id, action, options) {
+    const opened = await openFeature(id, options);
+    try {
+      const result = await opened.invoke(action);
+      return Object.freeze({...opened, result});
+    } catch (error) {
+      await opened.close();
+      throw error;
+    }
+  }
+  async function openField(path, options) {
+    const field = (await call('settings.fields')).find(item => item.path === path);
+    if (!field) throw invalid('INVALID_PARAMS');
+    return openFeature(field.feature, {...options, field:path});
+  }
+  // The list contains trusted, localized labels and availability only. A
+  // selection must still pass the host's active, visibility and consent checks.
+  let commandMenu;
+  async function showCommands(slot) {
+    if (!slot || slot !== slots.panel) throw invalid('FEATURE_INACTIVE');
+    if (commandMenu || document.querySelector('dialog[open]')) throw invalid('FEATURE_BUSY');
+    const commands = await call('features.actions',{id:slot.id});
+    if (slots.panel !== slot) throw invalid('FEATURE_INACTIVE');
+    if (commandMenu || document.querySelector('dialog[open]')) throw invalid('FEATURE_BUSY');
+    const prev = document.activeElement;
+    const dialog = document.createElement('dialog');
+    const title = document.createElement('strong');
+    const cancel = document.createElement('button');
+    const head = document.createElement('div');
+    const list = document.createElement('div');
+    dialog.setAttribute('data-whale-commands',slot.id);
+    dialog.setAttribute('aria-label','当前功能区操作');
+    const dark = slot.style.dark;
+    Object.assign(dialog.style,{margin:'auto',padding:'22px',boxSizing:'border-box',
+      width:'min(92vw, 520px)',maxHeight:'84vh',border:'1px solid #9ba5c444',
+      borderRadius:'24px',font:'15px system-ui, sans-serif',overflow:'auto',
+      color:dark?'#f3f6ff':'#132343',background:dark?'#171d2a':'#fafcff',
+      boxShadow:'0 18px 64px #06142a42'});
+    Object.assign(head.style,{display:'flex',gap:'12px',justifyContent:'space-between',
+      marginBottom:'16px',alignItems:'center'});
+    Object.assign(list.style,{display:'grid',gap:'8px',
+      gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,188px),1fr))'});
+    const buttonStyle = {padding:'11px 14px',border:'none',font:'inherit',color:'inherit',
+      borderRadius:'14px',textAlign:'start',background:'#758dc222',cursor:'pointer'};
+    title.textContent = '当前功能区操作';
+    cancel.type = 'button';
+    cancel.textContent = '取消';
+    Object.assign(cancel.style,buttonStyle,{padding:'7px 14px'});
+    head.append(title,cancel);
+    dialog.append(head,list);
+    let selected;
+    for (const item of commands) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = item.label;
+      button.dataset.whaleCommand = item.action;
+      button.disabled = !item.enabled;
+      Object.assign(button.style,buttonStyle);
+      if (!item.enabled) Object.assign(button.style,{opacity:'.52',cursor:'not-allowed'});
+      button.addEventListener('click',() => {
+        if (!item.enabled || !dialog.open) return;
+        selected = item.action;
+        dialog.close();
+      });
+      list.append(button);
+    }
+    if (!commands.length) list.textContent = '当前没有可用操作';
+    cancel.addEventListener('click',() => dialog.close());
+    commandMenu = dialog;
+    try {
+      document.body.append(dialog);
+      const done = new Promise(resolve => dialog.addEventListener('close', resolve, {once:true}));
+      dialog.showModal();
+      await done;
+    } finally {
+      commandMenu = null;
+      dialog.remove();
+      if (prev?.isConnected) prev.focus({preventScroll:true});
+    }
+    if (!selected) return null;
+    // The editor may have been hidden while the menu was displayed.
+    await serialize(async () => {
+      if (slots.panel !== slot) throw invalid('FEATURE_INACTIVE');
+      await sync(slot);
+    });
+    await call('features.invoke',{id:slot.id,action:selected},120000);
+    return selected;
+  }
+  // A directory is optional. The buttons it creates use the same public
+  // attributes as hand-written navigation and take the theme's own styles.
+  async function directoryFor(root, getId) {
+    const list = root.querySelector('[data-whale-directory]');
+    if (!list) return () => {};
+    const input = root.querySelector('[data-whale-search]');
+    const [features,fields] = await Promise.all([
+      call('features.list'), input ? call('settings.fields') : []
+    ]);
+    const render = () => {
+      const term = input?.value.trim().toLowerCase() || '';
+      const buttons = [];
+      for (const f of features) {
+        if (![f.label,f.id,f.keywords].join(' ').toLowerCase().includes(term)) continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = f.label;
+        button.dataset.whaleShow = f.id;
+        button.setAttribute('aria-pressed',String(getId() === f.id));
+        buttons.push(button);
+      }
+      if (term) for (const f of fields) {
+        if (!(f.label+' '+f.path).toLowerCase().includes(term)) continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = f.label;
+        button.dataset.whaleField = f.path;
+        buttons.push(button);
+      }
+      list.replaceChildren(...buttons);
+      if (!buttons.length) list.textContent = '没有匹配项';
+    };
+    const focus = () => {
+      if (input && !document.querySelector('dialog[open]')) input.focus();
+    };
+    const keyboard = event => {
+      if (input && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' &&
+          !document.querySelector('dialog[open]')) {
+        event.preventDefault();
+        focus();
+      } else if (event.key === 'Enter' && event.target === input && !event.isComposing) {
+        event.preventDefault();
+        list.querySelector('button')?.click();
+      }
+    };
+    render();
+    input?.addEventListener('input',render);
+    root.addEventListener('keydown',keyboard);
+    window.addEventListener('whale:features.search',focus);
+    return () => {
+      input?.removeEventListener('input',render);
+      root.removeEventListener('keydown',keyboard);
+      window.removeEventListener('whale:features.search',focus);
+      list.replaceChildren();
+    };
+  }
+  // Optional delegation lets a theme use plain HTML buttons with no router.
+  async function bindFeatures(root = document, options = {}) {
+    const region = root.querySelector('[data-whale-slot]');
+    const bar = root.querySelector('[data-whale-toolbar]');
+    let panel, toolbar, active = true, removeDirectory;
+    const report = (target, error) => {
+      target.dispatchEvent(new CustomEvent('whale:featureerror', {
+        bubbles:true, detail:{code:error.code || 'HOST_ERROR'}
+      }));
+    };
+    const show = async (id, style = {}) => {
+      if (!active || !region) throw invalid('FEATURE_INACTIVE');
+      panel = await mount(region, id, {...options, ...style});
+      if (!active) { await panel.dispose(); throw invalid('FEATURE_INACTIVE'); }
+      for (const tab of root.querySelectorAll('[data-whale-show]')) {
+        tab.setAttribute('aria-pressed', String(tab.dataset.whaleShow === id));
+      }
+      region.dispatchEvent(new CustomEvent('whale:presented', {bubbles:true,detail:{id}}));
+      return panel;
+    };
+    const click = async event => {
+      const button = event.target.closest?.(
+        '[data-whale-show],[data-whale-open],[data-whale-field],[data-whale-run],[data-whale-invoke],[data-whale-menu]');
+      if (!button || !root.contains(button) || button.matches(':disabled,[aria-disabled=true]')) return;
+      event.preventDefault();
+      const d = button.dataset;
+      try {
+        if (d.whaleShow) await show(d.whaleShow);
+        else if (d.whaleField) await openField(d.whaleField,options);
+        else if (d.whaleOpen) await openFeature(d.whaleOpen,options);
+        else if (d.whaleMenu !== undefined) {
+          if (!panel) throw invalid('FEATURE_INACTIVE');
+          await panel.menu();
+        } else if (d.whaleRun) {
+          const [id,command] = d.whaleRun.split('#');
+          if (!id || !command) throw invalid('INVALID_PARAMS');
+          await runFeature(id,command,options);
+        } else if (d.whaleInvoke) {
+          if (!panel) throw invalid('FEATURE_INACTIVE');
+          await panel.invoke(d.whaleInvoke);
+        }
+      } catch (error) { report(button,error); }
+    };
+    const dispose = async () => {
+      if (panel) await panel.dispose();
+      if (toolbar) await toolbar.dispose();
+      removeDirectory?.();
+      root.removeEventListener('click', click);
+      active = false;
+    };
+    try {
+      removeDirectory = await directoryFor(root, () => panel?.id);
+      if (bar) toolbar = await mount(bar,'system.toolbar',options,'toolbar');
+      if (region?.dataset.whaleSlot) await show(region.dataset.whaleSlot);
+      root.addEventListener('click', click);
+      return Object.freeze({
+        show,
+        get panel() { return panel; },
+        get toolbar() { return toolbar; },
+        dispose
+      });
+    } catch (error) {
+      await dispose();
+      throw error;
+    }
+  }
+  const featureApi = Object.freeze({
+    bind: bindFeatures,
+    open: openFeature, run: runFeature,
+    menu: () => showCommands(slots.panel),
+    list: () => call('features.list'),
+    actions: (id = slots.panel?.id) => id ? call('features.actions', {id}) :
+      Promise.reject(invalid('FEATURE_INACTIVE')),
+    mount: (element, id, options) => mount(element, id, options),
+    toolbar: (element, options) => mount(element, 'system.toolbar', options, 'toolbar'),
+    unmount: () => popup?.restorePanel ? popup.restorePanel() : serialize(() => release(slots.panel)),
+    invoke: (id, action) => call('features.invoke', {id, action}, 120000)
+  });
+  // </feature-sdk>
   Object.defineProperty(window, 'whale', {value: Object.freeze({
+    features: featureApi,
     ready: () => call('app.getInfo'),
     theme: Object.freeze({ready: () => call('theme.ready')}),
     app: Object.freeze({getInfo: () => call('app.getInfo')}),
@@ -68,6 +493,10 @@ const themeSdkScript = r'''
       set: (key, value) => call('storage.set', {key, value}),
       remove: key => call('storage.remove', {key}), clear: () => call('storage.clear')}),
     settings: Object.freeze({get: () => call('settings.get'),
+      fields: () => call('settings.fields'),
+      openField,
+      readFields: paths => call('settings.readFields', {paths}, 20000),
+      updateFields: patch => call('settings.updateFields', {patch}, 120000),
       update: patch => call('settings.update', {patch}, 60000)}),
     persona: Object.freeze({presets: Object.freeze({list: () => call('persona.presets.list'), create: (name, expectedSourcePreset) => call('persona.presets.create', {name, expectedSourcePreset}, 60000), rename: (id, name) => call('persona.presets.rename', {id, name}, 60000), delete: id => call('persona.presets.delete', {id}, 60000)}), get: () => call('persona.get'),
       update: (patch, expectedSourcePreset) => call('persona.update', {patch, expectedSourcePreset}, 60000),

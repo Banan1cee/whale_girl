@@ -456,6 +456,71 @@ extension _StickerPackDialogs on _StickersPageState {
     }
   }
 
+  bool _canInstallPack(Map<String, dynamic> item) {
+    final installed = _installedPack('${item['id'] ?? ''}'.trim());
+    return _packCanWrite &&
+        (installed == null ||
+            (installed['damaged'] != true &&
+                _comparePackVersions('${item['version'] ?? ''}'.trim(),
+                        '${installed['version'] ?? ''}') >
+                    0));
+  }
+
+  Iterable<ThemeActionChoice> _packTargets(String action) sync* {
+    for (final item
+        in action == 'previewPack' ? _packCatalog : _installedPacks) {
+      if (action == 'previewPack' && !_canInstallPack(item)) continue;
+      if (action != 'uninstallPack' && item['damaged'] == true) continue;
+      final status = item['damaged'] == true
+          ? '已损坏'
+          : item['enabled'] == false
+              ? '已停用'
+              : '已启用';
+      final name =
+          '${item['name'] ?? item['id']} · ${item['id']} · v${item['version']}';
+      yield ThemeActionChoice(
+          (item['id'], item['version'], status),
+          action == 'previewPack' ? name : '$name · $status',
+          () => switch (action) {
+                'uninstallPack' => _uninstallPack(item),
+                'togglePack' => _togglePack(item),
+                'rebuildPack' => _rebuildPack(item),
+                _ => _previewMarketPack(item),
+              });
+    }
+  }
+
+  Map<String, ThemeFeatureAction> _packCommands() => {
+        'importLocal': ThemeFeatureAction(
+            '导入本地表情包 ZIP', _packCanWrite ? _importLocalPack : null),
+        'market': ThemeFeatureAction(
+            '浏览表情包市场', _online && _enabled ? _showPackMarket : null),
+        'refreshPacks': ThemeFeatureAction(
+            '刷新已安装表情包',
+            _enabled && _online && !_packsLoading
+                ? _refreshInstalledPacks
+                : null),
+        'refreshMarket': ThemeFeatureAction(
+            '刷新表情包市场',
+            _online && _enabled && !_catalogLoading && _packMarketVisible
+                ? () => _refreshPackCatalog(force: true)
+                : null),
+        for (final entry in const {
+          'togglePack': '切换表情包启用状态',
+          'rebuildPack': '重建表情包向量',
+          'uninstallPack': '卸载表情包',
+          'previewPack': '预览安装市场表情包'
+        }.entries)
+          entry.key: ThemeFeatureAction.choose(
+              entry.value,
+              _packCanWrite &&
+                      (entry.key == 'previewPack'
+                          ? _packMarketVisible && !_catalogLoading
+                          : !_packsLoading)
+                  ? () => _packTargets(entry.key)
+                  : null),
+      };
+
   Widget _packManagerCard(LauncherColors colors) {
     final group = _currentGroup;
     final scope = group != null ? _entries(group) : _selectedEntries();
@@ -766,7 +831,7 @@ extension _StickerPackDialogs on _StickersPageState {
                 : installed != null
                     ? '预览升级'
                     : '预览安装';
-    final canInstall = _packCanWrite && !damaged && !sameVersion && !older;
+    final canInstall = _canInstallPack(item);
     final meta = <String>[
       if (version.isNotEmpty) 'v$version',
       if (author.isNotEmpty) author,

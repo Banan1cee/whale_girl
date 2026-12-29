@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "html-workspace-theme",
+  "name": "鲸鲸功能区示例",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "type": "full",
+  "compatibility": {
+    "sdk": "^1.1.0",
+    "platforms": [
+      "windows"
+    ]
+  },
+  "permissions": [
+    "runtime.read",
+    "navigation",
+    "features.embed",
+    "features.invoke"
+  ],
+  "colors": {
+    "accent": "#184FDF",
+    "background": "#F3F6FB",
+    "surface": "#FFFFFF",
+    "field": "#F5F7FC",
+    "text": "#132342",
+    "muted": "#43536E",
+    "border": "#D0D8E5"
+  },
+  "ui": {
+    "layout": "full",
+    "engine": "html",
+    "entry": "ui/index.html",
+    "script": "ui/app.js",
+    "fallback": "native",
+    "assets": [
+      "ui/style.css"
+    ]
+  }
+}

@@ -5,7 +5,7 @@
     .map(name => [name, new Set()]));
   let status = {running: false, ready: false, bridgeConnected: false,
     wechatConnected: false, uptimeSeconds: 0, busy: false};
-  const info = {version: '4.9.0-preview', sdkVersion: '1.0.0', platform: 'windows'};
+  const info = {version: '4.10.0-preview', sdkVersion: '1.1.0', platform: 'windows'};
   const storage = new Map();
   const reminders = [];
   let reminderSequence = 0;
@@ -70,7 +70,107 @@
       try { listener(Object.freeze({...detail})); } catch (_) { /* Isolate listeners. */ }
     }
   };
+  const schema = window.whalePreviewCatalog;
+  const allowed = permission => !!schema && (window.whalePreviewPermissions||[]).includes(permission);
+  const embed = allowed('features.embed');
+  const fieldValues = new Map();
+  const areas = new Map();
+  let current = null;
+  function renderArea(p, isBar) {
+    areas.get(isBar)?.remove();
+    if (!isBar) current=p?.visible?p.id:null;
+    if (!p?.visible) return;
+    const item = schema.features.find(feature=>feature.id===p.id);
+    if (!isBar && !item) invalidBusiness();
+    const area=document.createElement('section');
+    area.dataset.whalePreview=isBar?'toolbar':p.id;
+    areas.set(isBar, area);
+    Object.assign(area.style,{
+      position:'fixed', zIndex:'1000', boxSizing:'border-box', overflow:'auto',
+      top:p.y*100+'vh', left:p.x*100+'vw', width:p.width*100+'vw', height:p.height*100+'vh',
+      border:'1px dashed #7892ab88', borderRadius:'14px', color:p.dark?'#eaf1ff':'#15345a',
+      background:p.dark?'#172239ea':'#f4f8ffeb', font:'14px/1.6 system-ui,sans-serif',
+      padding:isBar?'0 8px':'20px', textAlign:isBar?'center':'left'
+    });
+    if (isBar) {
+      area.style.display='grid';
+      area.style.placeContent='center';
+      area.textContent='预览 · 启动器工具栏';
+    } else {
+      const title=document.createElement('strong');
+      title.style.fontSize='20px';
+      title.textContent=item.label+' · 浏览器预览';
+      area.append(title);
+      const intro=document.createElement('p');
+      intro.textContent='此区域在配套启动器中显示真实控件。预览不会读取或更改鲸鲸数据。';
+      area.append(intro);
+      const details=document.createElement('code');
+      details.textContent=item.id+'  '+item.actions.join(' · ');
+      area.append(details);
+      for (const field of schema.fields.filter(f=>f.feature===p.id)) {
+        const row=document.createElement('div');
+        Object.assign(row.style,{padding:'12px',margin:'6px 0',borderBottom:'1px solid #7698b944'});
+        if(field.path===p.field)row.style.outline='2px solid '+(p.accent||'#2469ea');
+        row.textContent=field.label+'     '+field.path;
+        area.append(row);
+      }
+    }
+    const overlay=document.querySelector('dialog[open]');
+    (overlay||document.body).append(area);
+    overlay?.addEventListener('close',()=>{
+      if(areas.get(isBar)===area && !area.isConnected)document.body.append(area);
+    },{once:true});
+    area.querySelector('[style*="outline"]')?.scrollIntoView({block:'nearest'});
+  }
+  async function callFeature(method,params={}) {
+    if (!embed) fail('PERMISSION_DENIED');
+    if (method==='features.list') return copy(schema.features);
+    if (method==='settings.fields') return copy(schema.fields);
+    if (method==='features.dismiss'||method==='features.resetToolbar') {
+      renderArea(null,method==='features.resetToolbar'); return null;
+    }
+    if (method==='features.present'||method==='features.toolbar') {
+      renderArea(params,method==='features.toolbar'); return null;
+    }
+    if (!current||params.id!==current) fail('FEATURE_INACTIVE');
+    const list=schema.features.find(f=>f.id===current).actions;
+    if (method==='features.actions') return list.map(action=>({action,label:action,enabled:true}));
+    if (method==='features.invoke') {
+      if (!allowed('features.invoke')) fail('PERMISSION_DENIED');
+      if (!list.includes(params.action)) invalidBusiness();
+      request(method,params);return null;
+    }
+    fail('METHOD_NOT_ALLOWED');
+  }
+  const shared=window.whaleFeatureFactory?.(callFeature);
+  function editableField(key) {
+    const field=schema.fields.find(item=>item.path===key && item.direct);
+    if (!field) invalidBusiness();
+    return field;
+  }
+  const extraSettings=shared && {
+    fields:()=>callFeature('settings.fields'),
+    openField: shared.openField,
+    readFields:async paths=>{
+      if(!allowed('settings.fields.read'))fail('PERMISSION_DENIED');
+      if(!Array.isArray(paths)||!paths.length||paths.length>64)invalidBusiness();
+      return Object.fromEntries(paths.map(path=>[editableField(path).path,fieldValues.get(path)??null]));
+    },
+    updateFields:async patch=>{
+      if(!allowed('settings.fields.write'))fail('PERMISSION_DENIED');
+      if (!patch || !Object.keys(patch).length) invalidBusiness();
+      for(const [key,v] of Object.entries(patch)) {
+        const f=editableField(key);
+        if(f.kind==='bool' ? typeof v!=='boolean' : !Number.isFinite(v)||
+           (f.integer&&!Number.isInteger(v))||v<f.min||v>f.max)invalidBusiness();
+      }
+      request('settings.updateFields',{patch});
+      for(const [key,v] of Object.entries(patch))fieldValues.set(key,v);
+      return null;
+    }
+  };
   Object.defineProperty(window, 'whale', {value: Object.freeze({
+    features:shared?.featureApi,
     ready: async () => ({...info}),
     app: Object.freeze({getInfo: async () => ({...info})}),
     runtime: Object.freeze({getStatus: async () => snapshot(),
@@ -80,6 +180,8 @@
     theme: Object.freeze({ready: async () => null}),
     capabilities: Object.freeze({get: async () => ({runtimeRead: true, runtimeEvents: true,
       nativeNavigation: true, runtimeControl: true, storage: true,
+      featuresEmbed:embed, featuresToolbar:embed, featuresInvoke:embed&&allowed('features.invoke'),
+      settingsFields:embed,settingsFieldsRead:allowed('settings.fields.read'),settingsFieldsWrite:allowed('settings.fields.write'),
       themeNavigation: true, navigationEvents: true,
       window: true, personaRead: true, personaWrite: true, settingsRead: true, settingsWrite: true,
       personaPresetsRead:true,personaPresetsWrite:true,momentsContentRead:true,bridgeControl:true,voiceRead: true, voiceWrite: true, momentsRead: true, momentsWrite: true, personaContentRead: true, personaContentWrite: true, bridgeRead: true, reminderSettingsRead: true, reminderSettingsWrite: true,
@@ -92,7 +194,7 @@
         emit('storage.changed', {revision: Date.now(), operation: 'remove', key}); return null; },
       clear: async () => { storage.clear();
         emit('storage.changed', {revision: Date.now(), operation: 'clear'}); return null; }}),
-    settings: Object.freeze({get: async () => ({...settings}),
+    settings: Object.freeze({...extraSettings,get: async () => ({...settings}),
       update: async patch => {
         request('settings.update', {patch});
         settings = {...settings, ...patch};

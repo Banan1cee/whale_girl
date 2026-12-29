@@ -1,3 +1,6 @@
+import '../../data/theme/theme_features.dart';
+import '../launcher_settings_service.dart';
+import 'theme_settings_fields.dart';
 import '../../data/theme/theme_persona_presets_service.dart';
 import '../../data/theme/theme_bridge_control_service.dart';
 import '../../data/theme/theme_voice_service.dart';
@@ -5,7 +8,6 @@ import '../../data/theme/theme_moments_service.dart';
 import '../../data/theme/theme_persona_editor_service.dart';
 import '../../data/theme/theme_reminder_rules_service.dart';
 import '../../data/theme/theme_bridge_status_service.dart';
-import '../../platform/voice_host.dart';
 import '../launcher_controller.dart';
 import 'theme_appearance_settings.dart';
 import '../../data/theme/launcher_theme_package.dart';
@@ -20,6 +22,12 @@ class ThemeBridge {
       {required this.isActive,
       required this.openNative,
       this.navigate,
+      this.presentFeature,
+      this.presentToolbar,
+      this.confirmFieldPatch,
+      this.onFeatureChanged,
+      this.invokeFeature,
+      this.featureActions,
       this.confirmRuntimeControl,
       this.confirmSettingsUpdate,
       this.windowOperation,
@@ -35,6 +43,12 @@ class ThemeBridge {
   final bool Function() isActive;
   final void Function(LauncherPage page) openNative;
   final void Function(LauncherPage page)? navigate;
+  final ThemeFeaturePresenter? presentFeature;
+  final ThemeFeaturePresenter? presentToolbar;
+  final Future<bool> Function(Map<String, String>)? confirmFieldPatch;
+  final Future<void> Function(LauncherPage page)? onFeatureChanged;
+  final ThemeFeatureInvoker? invokeFeature;
+  final List<Map<String, Object?>>? Function(ThemeFeature)? featureActions;
   final Future<bool> Function(String method)? confirmRuntimeControl;
   final Future<bool> Function(Map<String, Object?> patch)?
       confirmSettingsUpdate;
@@ -57,6 +71,44 @@ class ThemeBridge {
       (_package!.metadata['permissions'] as List).contains(permission);
 
   Future<Map<String, Object?>> callAsync(Object? request) async {
+    final result = await _dispatch(request);
+    if (result['ok'] == true &&
+        _isCurrent &&
+        request is Map &&
+        request['method'] is String &&
+        onFeatureChanged != null) {
+      final method = request['method'] as String;
+      final page = switch (method) {
+        'settings.updateFields' => LauncherPage.settings,
+        'settings.update' => LauncherPage.themes,
+        'voice.update' => LauncherPage.voice,
+        'moments.update' => LauncherPage.moments,
+        'stickers.rescan' => LauncherPage.stickers,
+        'reminders.create' ||
+        'reminders.cancel' ||
+        'reminders.updateSettings' =>
+          LauncherPage.reminders,
+        'persona.update' ||
+        'persona.select' ||
+        'persona.presets.create' ||
+        'persona.presets.rename' ||
+        'persona.presets.delete' =>
+          LauncherPage.persona,
+        _ => null,
+      };
+      if (page != null) {
+        // Refresh failures must never make a completed write look retryable.
+        try {
+          await onFeatureChanged!(page);
+        } catch (_) {
+          // Editors present their own load error and keep the manual refresh action.
+        }
+      }
+    }
+    return result;
+  }
+
+  Future<Map<String, Object?>> _dispatch(Object? request) async {
     Map<String, Object?> failure(String code) => {
           'ok': false,
           'error': {'code': code}
@@ -82,6 +134,134 @@ class ThemeBridge {
         }.contains(method)) {
       return failure('METHOD_NOT_ALLOWED');
     }
+    if (const {
+      'settings.fields',
+      'settings.readFields',
+      'settings.updateFields'
+    }.contains(method)) {
+      final metadata = method == 'settings.fields';
+      final write = method == 'settings.updateFields';
+      final permission = metadata
+          ? 'features.embed'
+          : write
+              ? 'settings.fields.write'
+              : 'settings.fields.read';
+      if (!_declared(permission) || (write && confirmFieldPatch == null)) {
+        return failure('PERMISSION_DENIED');
+      }
+      if (metadata ? params.isNotEmpty : params.length != 1) {
+        return failure('INVALID_PARAMS');
+      }
+      try {
+        final fields = await ThemeSettingsFields.load();
+        if (!_isCurrent) return failure('THEME_INACTIVE');
+        if (metadata) return {'ok': true, 'result': fields.describe()};
+        if (!write) {
+          final keys = params['paths'];
+          if (keys is! List ||
+              keys.isEmpty ||
+              keys.length > 64 ||
+              !keys.every(fields.accepts)) {
+            return failure('INVALID_PARAMS');
+          }
+          final paths = List<String>.from(keys);
+          final config = await controller.api.config();
+          if (!_isCurrent) return failure('THEME_INACTIVE');
+          return {'ok': true, 'result': fields.extract(paths, config)};
+        }
+        final patch = fields.patch(params['patch']);
+        if (patch == null) return failure('INVALID_PARAMS');
+        if (!controller.acquireThemeRuntimeOperation()) return failure('BUSY');
+        try {
+          final consent = await confirmFieldPatch!(fields.describePatch(patch));
+          if (!_isCurrent) return failure('THEME_INACTIVE');
+          if (!consent) return failure('PERMISSION_DENIED');
+          await LauncherSettingsService(controller.api)
+              .saveGroup(configPatch: patch);
+          if (!_isCurrent) return failure('THEME_INACTIVE');
+          return {'ok': true, 'result': null};
+        } finally {
+          controller.releaseThemeRuntimeOperation();
+        }
+      } catch (_) {
+        return failure('SETTINGS_OPERATION_FAILED');
+      }
+    }
+    if (method.startsWith('features.')) {
+      if (!_declared('features.embed')) return failure('PERMISSION_DENIED');
+      if (presentFeature == null) return failure('METHOD_NOT_ALLOWED');
+      try {
+        String? error;
+        switch (method) {
+          case 'features.list':
+            if (params.isNotEmpty) return failure('INVALID_PARAMS');
+            return {
+              'ok': true,
+              'result': [
+                for (final entry in ThemeFeature.catalog) entry.describe()
+              ]
+            };
+          case 'features.toolbar':
+          case 'features.resetToolbar':
+            if (presentToolbar == null) return failure('METHOD_NOT_ALLOWED');
+            final toolbar = method == 'features.toolbar';
+            final view = toolbar
+                ? ThemeFeatureViewport.parse(params, toolbar: true)
+                : null;
+            if (toolbar ? view == null : params.isNotEmpty) {
+              return failure('INVALID_PARAMS');
+            }
+            error = await presentToolbar!(view, () => _isCurrent);
+          case 'features.present':
+            final view = ThemeFeatureViewport.parse(params);
+            if (view == null) return failure('INVALID_PARAMS');
+            if (view.headerActions.isNotEmpty &&
+                (!_declared('features.invoke') || invokeFeature == null)) {
+              return failure('PERMISSION_DENIED');
+            }
+            if (view.field != null) {
+              final fields = await ThemeSettingsFields.load();
+              if (!_isCurrent) return failure('THEME_INACTIVE');
+              if (fields.targets[view.field] != view.feature.id) {
+                return failure('INVALID_PARAMS');
+              }
+            }
+            error = await presentFeature!(view, () => _isCurrent);
+          case 'features.dismiss':
+            if (params.isNotEmpty) return failure('INVALID_PARAMS');
+            error = await presentFeature!(null, () => _isCurrent);
+          case 'features.actions':
+            if (featureActions == null) return failure('METHOD_NOT_ALLOWED');
+            final feature = ThemeFeature.byId[params['id']];
+            if (params.length != 1 || feature == null) {
+              return failure('INVALID_PARAMS');
+            }
+            final items = featureActions!(feature);
+            if (items == null) return failure('FEATURE_INACTIVE');
+            return {'ok': true, 'result': items};
+          case 'features.invoke':
+            if (!_declared('features.invoke')) {
+              return failure('PERMISSION_DENIED');
+            }
+            if (invokeFeature == null) return failure('METHOD_NOT_ALLOWED');
+            final feature = ThemeFeature.byId[params['id']];
+            final action = params['action'];
+            if (params.length != 2 ||
+                feature == null ||
+                action is! String ||
+                !feature.actions.contains(action)) {
+              return failure('INVALID_PARAMS');
+            }
+            error = await invokeFeature!(feature, action, () => _isCurrent);
+          default:
+            return failure('METHOD_NOT_ALLOWED');
+        }
+        if (!_isCurrent) return failure('THEME_INACTIVE');
+        return error == null ? {'ok': true, 'result': null} : failure(error);
+      } catch (_) {
+        return failure('HOST_ERROR');
+      }
+    }
     if ({'voice.providers', 'voice.models', 'voice.voices', 'moments.list'}
         .contains(method)) {
       try {
@@ -103,7 +283,7 @@ class ThemeBridge {
               .list(limit: (params['limit'] as num?)?.toInt() ?? 20);
         } else {
           final voice = ThemeVoiceService(
-              host: VoiceHost(controller.platform.rootDirectory),
+              host: controller.platform.voiceHost,
               hasPermission: _declared,
               isActive: () => _isCurrent);
           final keys = switch (method) {
@@ -235,7 +415,7 @@ class ThemeBridge {
     };
     if (reads.contains(method) || writes.contains(method)) {
       final voice = ThemeVoiceService(
-          host: VoiceHost(controller.platform.rootDirectory),
+          host: controller.platform.voiceHost,
           hasPermission: _declared,
           isActive: () => _isCurrent);
       final moments = ThemeMomentsService(
@@ -778,7 +958,8 @@ class ThemeBridge {
         if (params.isNotEmpty) return failure('INVALID_PARAMS');
         result = {
           'version': controller.version,
-          'sdkVersion': '1.0.0',
+          'sdkVersion':
+              _package?.negotiatedSdk ?? LauncherThemePackage.currentSdk,
           'platform': controller.platform.isWindows
               ? 'windows'
               : controller.platform.isMacOS
@@ -806,10 +987,27 @@ class ThemeBridge {
           'runtimeRead': true,
           'runtimeEvents': true,
           'nativeNavigation': true,
+          'featuresEmbed': _declared('features.embed') &&
+              presentFeature != null &&
+              !initializationOnly,
+          'featuresToolbar': _declared('features.embed') &&
+              presentToolbar != null &&
+              !initializationOnly,
+          'featuresInvoke': _declared('features.embed') &&
+              _declared('features.invoke') &&
+              presentFeature != null &&
+              invokeFeature != null &&
+              !initializationOnly,
           'themeNavigation': true,
           'navigationEvents': true,
           'runtimeControl':
               _declared('runtime.control') && confirmRuntimeControl != null,
+          'settingsFields': _declared('features.embed') && !initializationOnly,
+          'settingsFieldsRead':
+              _declared('settings.fields.read') && !initializationOnly,
+          'settingsFieldsWrite': _declared('settings.fields.write') &&
+              confirmFieldPatch != null &&
+              !initializationOnly,
           'settingsRead': _declared('settings.read'),
           'settingsWrite':
               _declared('settings.write') && confirmSettingsUpdate != null,
@@ -821,7 +1019,7 @@ class ThemeBridge {
           'voiceRead': _declared('voice.read'),
           'voiceWrite': _declared('voice.write') &&
               confirmBusinessUpdate != null &&
-              VoiceHost(controller.platform.rootDirectory).supported,
+              controller.platform.voiceHost.supported,
           'momentsRead': _declared('moments.read'),
           'momentsWrite':
               _declared('moments.write') && confirmBusinessUpdate != null,

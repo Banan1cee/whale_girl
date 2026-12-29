@@ -4,10 +4,39 @@ const path = require('node:path');
 const http = require('node:http');
 const {TextDecoder} = require('node:util');
 
+// The same file runs in the host, the author skill and a standalone project.
+const bundledKit = path.resolve(__dirname, '../assets/theme-dev');
+const fromSkill = fs.existsSync(path.join(bundledKit, 'catalog.json'));
+const examples = fromSkill ? path.join(bundledKit, 'templates') :
+  path.resolve(__dirname, '../launcher_flutter/examples');
+
+function validatePermissions(theme) {
+  const grants = theme.permissions === undefined ? [] : theme.permissions;
+  const {permissions} = developerCatalog();
+  if (!Array.isArray(grants) || grants.some(key => !permissions.includes(key)) ||
+      grants.length !== new Set(grants).size) throw new Error('Expected unique, supported theme permissions');
+  const embedded = grants.includes('features.embed');
+  if (!embedded && grants.some(key => ['features.invoke', 'settings.fields.read', 'settings.fields.write'].includes(key))) {
+    throw new Error('Feature commands and setting fields require features.embed');
+  }
+  if (!embedded) return;
+  if (theme.ui?.layout !== 'full' || theme.ui.engine !== 'html') {
+    throw new Error('features.embed requires full HTML layout');
+  }
+  const {sdk, platforms} = theme.compatibility || {};
+  if (sdk !== undefined && (typeof sdk !== 'string' ||
+      !/^(?:\^1\.0\.\d+|\^?1\.1\.0)$/.test(sdk))) {
+    throw new Error('features.embed requires a range compatible with SDK 1.1.0');
+  }
+  if (platforms !== undefined && (!Array.isArray(platforms) || !platforms.includes('windows'))) {
+    throw new Error('features.embed requires Windows');
+  }
+}
+
 function validate(directory) {
   const root = fs.realpathSync(directory);
   const files = new Map();
-  function read(name) {
+  function read(name, limit = 2 * 1024 * 1024) {
     if (typeof name !== 'string' || !name || name.includes('\\') || name.includes(':') ||
         name.split('/').some(part => !part || part === '.' || part === '..') || path.isAbsolute(name)) {
       throw new Error(`Invalid resource path: ${name}`);
@@ -18,7 +47,7 @@ function validate(directory) {
       if (fs.lstatSync(current).isSymbolicLink()) throw new Error(`Links are not allowed: ${name}`);
     }
     const data = fs.readFileSync(current);
-    if (!data.length || data.length > 2 * 1024 * 1024) throw new Error(`Resource size invalid: ${name}`);
+    if (!data.length || data.length > limit) throw new Error(`Resource size invalid: ${name}`);
     if (/\.(json|html|css|js|svg)$/i.test(name)) new TextDecoder('utf-8', {fatal: true}).decode(data);
     if (files.has(name)) throw new Error(`Duplicate resource: ${name}`);
     files.set(name, data);
@@ -36,6 +65,17 @@ function validate(directory) {
   }
   if (ui !== undefined && (ui === null || typeof ui !== 'object' || Array.isArray(ui))) throw new Error('ui must be an object');
   const layout = ui?.layout;
+  validatePermissions(theme);
+  const bg = theme.background;
+  if (bg) {
+    if (bg.image && bg.html) throw new Error('Choose an image or an HTML background');
+    if (bg.image) read(bg.image, 5 * 1024 * 1024);
+    if (bg.html) read(bg.html);
+    if (bg.script) {
+      if (!bg.html || !/\.js$/i.test(bg.script)) throw new Error('A background script requires background.html');
+      read(bg.script);
+    }
+  }
   if (layout && layout !== 'full') throw new Error('ui.layout only supports full; partial themes omit it');
   if (ui && Object.keys(ui).some(key => !['layout', 'engine', 'entry', 'script', 'fallback', 'assets', 'surfaces', 'chrome'].includes(key))) {
     throw new Error('Unknown ui field');
@@ -124,8 +164,42 @@ function zip(files) {
   return result;
 }
 
+function developerCatalog() {
+  const local = path.join(__dirname, 'catalog.json');
+  const file = fs.existsSync(local) ? local : fromSkill ? path.join(bundledKit,'catalog.json') :
+    path.join(examples,'theme-dev/catalog.json');
+  return JSON.parse(fs.readFileSync(file,'utf8'));
+}
+
+// Reuse the native SDK's geometry, popup lifecycle and attribute bindings.
+// The preview replaces only the privileged side of the channel.
+function previewSdk() {
+  const local = path.join(__dirname, 'mock-sdk.js');
+  if (fs.existsSync(local)) return fs.readFileSync(local,'utf8');
+  const sdk = fs.readFileSync(fromSkill ? path.join(bundledKit, 'feature-sdk.txt') :
+    path.join(__dirname,'../launcher_flutter/lib/data/theme/theme_sdk.dart'),'utf8');
+  const shared = sdk.match(/\/\/ <feature-sdk>([\s\S]+?)\/\/ <\/feature-sdk>/);
+  if (!shared) throw new Error('Missing shared feature SDK');
+  const mock = fs.readFileSync(fromSkill ? path.join(bundledKit,'mock-sdk.js') :
+    path.join(examples,'theme-dev/mock-sdk.js'),'utf8');
+  return 'window.whaleFeatureFactory = function(call){\n' + shared[1] +
+    '\nreturn {featureApi,openField};};\nwindow.whalePreviewCatalog='+
+    JSON.stringify(developerCatalog())+';\n'+mock;
+}
+
+function installTools(directory) {
+  const tools = path.join(directory, '.whale-dev');
+  fs.mkdirSync(tools);
+  fs.copyFileSync(__filename, path.join(tools, 'theme-dev.js'), fs.constants.COPYFILE_EXCL);
+  fs.writeFileSync(path.join(tools,'mock-sdk.js'),previewSdk(),{flag:'wx'});
+  fs.writeFileSync(path.join(tools,'catalog.json'),JSON.stringify(developerCatalog(),null,2)+'\n',{flag:'wx'});
+  const types = fromSkill ? path.join(bundledKit, 'whale.d.ts') :
+    path.join(__dirname, '../launcher_flutter/docs/whale.d.ts');
+  fs.copyFileSync(types, path.join(tools, 'whale.d.ts'), fs.constants.COPYFILE_EXCL);
+}
+
 function initialize(directory, variant = 'full') {
-  if (!['full', 'light', 'minimal', 'color', 'partial'].includes(variant)) throw new Error('Template must be full, light, minimal, color or partial');
+  if (!['full', 'light', 'minimal', 'color', 'partial', 'workspace'].includes(variant)) throw new Error('Template must be full, light, minimal, color, partial or workspace');
   const destination = path.resolve(directory);
   const id = path.basename(destination);
   if (!/^[a-z][a-z0-9-]{0,47}$/.test(id) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(id)) throw new Error('Directory basename must be a valid theme ID');
@@ -133,7 +207,7 @@ function initialize(directory, variant = 'full') {
   const sourceNames = variant === 'color'
     ? ['html-color-theme', 'color-theme']
     : [`html-${variant}-theme`];
-  const source = sourceNames.map(name => path.join(__dirname, `../launcher_flutter/examples/${name}`)).find(fs.existsSync);
+  const source = sourceNames.map(name => path.join(examples, name)).find(fs.existsSync);
   if (!source) throw new Error(`Template not found: ${variant}`);
   const project = validate(source);
   fs.mkdirSync(destination);
@@ -149,11 +223,7 @@ function initialize(directory, variant = 'full') {
       value.id = id; value.name = id;
       fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
     }
-    const tools = path.join(destination, '.whale-dev');
-    fs.mkdirSync(tools);
-    fs.copyFileSync(__filename, path.join(tools, 'theme-dev.js'), fs.constants.COPYFILE_EXCL);
-    fs.copyFileSync(path.join(__dirname, '../launcher_flutter/examples/theme-dev/mock-sdk.js'), path.join(tools, 'mock-sdk.js'), fs.constants.COPYFILE_EXCL);
-    fs.copyFileSync(path.join(__dirname, '../launcher_flutter/docs/whale.d.ts'), path.join(tools, 'whale.d.ts'), fs.constants.COPYFILE_EXCL);
+    installTools(destination);
   } catch (error) {
     fs.rmSync(destination, {recursive: true, force: true});
     throw error;
@@ -162,8 +232,7 @@ function initialize(directory, variant = 'full') {
 }
 
 function previewServer(directory) {
-  const localMock = path.join(__dirname, 'mock-sdk.js');
-  const mock = fs.readFileSync(fs.existsSync(localMock) ? localMock : path.join(__dirname, '../launcher_flutter/examples/theme-dev/mock-sdk.js'));
+  const mock = previewSdk();
   return http.createServer((request, response) => {
     try {
       const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
@@ -177,10 +246,12 @@ function previewServer(directory) {
       }
       if (pathname === '/__whale/mock.js') {
         response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-        response.end(mock);
+        response.end('window.whalePreviewPermissions='+JSON.stringify(result.theme.permissions || [])+';\n'+mock);
         return;
       }
-      const rootEntry = result.theme.ui?.entry || result.theme.ui?.surfaces?.find(surface => surface.entry)?.entry;
+      const background = result.theme.background;
+      const rootEntry = result.theme.ui?.entry || result.theme.ui?.surfaces?.find(surface => surface.entry)?.entry ||
+        background?.html || background?.image;
       if (pathname === '/' && !rootEntry) {
         const colors = result.theme.colors || {};
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -198,16 +269,18 @@ function previewServer(directory) {
       let data = result.files.get(name);
       if (!data) {response.writeHead(404); response.end('Undeclared resource'); return;}
       const types = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
-        '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json'};
+        '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+        '.gif':'image/gif', '.webp':'image/webp', '.json': 'application/json'};
       response.setHeader('Content-Type', `${types[path.extname(name)] || 'application/octet-stream'}; charset=utf-8`);
       const surface = result.theme.ui?.surfaces?.find(item => item.entry === name);
-      if (name === rootEntry || surface) {
+      if ((name === rootEntry && name !== background?.image) || surface) {
         const base = `/${encodeURI(path.posix.dirname(name)).replaceAll('"', '%22')}/`;
-        const scriptName = surface?.script || (name === rootEntry ? result.theme.ui.script : undefined);
+        const wallpaper = name === background?.html;
+        const scriptName = wallpaper ? background.script : surface?.script || result.theme.ui?.script;
         const script = scriptName ? `<script src="/${encodeURI(scriptName).replaceAll('"', '%22')}"></script>` : '';
         const reload = `<script>const previewVersion=${JSON.stringify(version)};setInterval(async()=>{try{const next=await(await fetch('/__whale/version')).json();if(next!==previewVersion)location.reload();}catch(_){}},1000);</script>`;
         data = Buffer.from(data.toString('utf8').replace(/<head\b[^>]*>/i,
-          match => `${match}<base href="${base}"><script src="/__whale/mock.js"></script>`)
+          match => `${match}<base href="${base}">` + (wallpaper ? '' : '<script src="/__whale/mock.js"></script>'))
           .replace(/<\/body>/i, `${script}${reload}</body>`));
       }
       response.end(data);
@@ -215,28 +288,38 @@ function previewServer(directory) {
   });
 }
 
-if (require.main === module) {
-  try {
-    const [command, directory, output] = process.argv.slice(2);
-    if (command === 'init') {
-      if (!directory) throw new Error('init <new-directory> [full|light|minimal|color|partial]');
-      console.log(initialize(directory, output));
-      process.exit(0);
-    }
-    if (!['validate', 'pack', 'serve'].includes(command) || !directory || (command === 'pack' && !output)) {
-      throw new Error('Usage: node scripts/theme-dev.js validate <directory> | pack <directory> <output.zip> | serve <directory> [port]');
-    }
-    const result = validate(directory);
-    if (command === 'serve') {
-      const port = output === undefined ? 4173 : Number(output);
-      if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
-      const server = previewServer(directory);
-      server.on('error', error => {console.error(error.message); process.exitCode = 1;});
-      server.listen(port, '127.0.0.1', () => console.log(`Theme preview http://127.0.0.1:${server.address().port}/`));
-    }
-    if (command === 'pack') fs.writeFileSync(output, zip(result.files), {flag: 'wx'});
-    console.log(`${result.manifest.id}: ${result.files.size} declared files validated${command === 'pack' ? `; wrote ${output}` : ''}`);
-    console.log('Host installation remains the authoritative compatibility check.');
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+function run([command, directory, output]) {
+  if (command === 'list') {
+    const {features,fields}=developerCatalog();
+    const term=(directory||'').toLowerCase();
+    const rows=features.map(f=>[f.id,f.label,f.keywords,f.actions.join(' ')])
+      .concat(fields.map(f=>[f.path,f.label,f.feature,f.direct?'read/write':'editor']));
+    console.log(rows.filter(row=>row.join(' ').toLowerCase().includes(term)).map(row=>row.join('\t')).join('\n'));
+    return;
+  }
+  if (command === 'init') {
+    if (!directory) throw new Error('init <new-directory> [full|light|minimal|color|partial|workspace]');
+    console.log(initialize(directory, output));
+    return;
+  }
+  if (!['validate', 'pack', 'serve'].includes(command) || !directory || (command === 'pack' && !output)) {
+    throw new Error('Usage: node scripts/theme-dev.js list [keyword] | init <new-directory> [workspace] | validate <directory> | pack <directory> <output.zip> | serve <directory> [port]');
+  }
+  const result = validate(directory);
+  if (command === 'serve') {
+    const port = output === undefined ? 4173 : Number(output);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
+    const server = previewServer(directory);
+    server.on('error', error => {console.error(error.message); process.exitCode = 1;});
+    server.listen(port, '127.0.0.1', () => console.log(`Theme preview http://127.0.0.1:${server.address().port}/`));
+  }
+  if (command === 'pack') fs.writeFileSync(output, zip(result.files), {flag: 'wx'});
+  console.log(`${result.manifest.id}: ${result.files.size} declared files validated${command === 'pack' ? `; wrote ${output}` : ''}`);
+  console.log('Host installation remains the authoritative compatibility check.');
 }
-module.exports = {validate, zip, previewServer, initialize};
+
+if (require.main === module) {
+  try { run(process.argv.slice(2)); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
+}
+module.exports = {validate, validatePermissions, developerCatalog, zip, previewServer, initialize, installTools, run};

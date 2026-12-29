@@ -3,6 +3,12 @@ import 'package:url_launcher/url_launcher.dart';
 import 'launcher_markdown.dart';
 import 'launcher_widgets.dart';
 
+Future<void> openLauncherTutorial(BuildContext context) =>
+    openLauncherLink(context, 'https://wgirl.zyyc.cc/');
+
+Future<void> openLauncherSponsor(BuildContext context) =>
+    openLauncherLink(context, 'https://afdian.com/a/Banan1ce');
+
 Future<void> openLauncherLink(BuildContext context, String url) async {
   try {
     if (await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)) {

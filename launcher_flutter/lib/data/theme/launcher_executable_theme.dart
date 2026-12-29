@@ -104,7 +104,8 @@ class LauncherExecutableTheme {
     _rejectUnknown(
         ui,
         full
-            ? const <String>{
+            ? <String>{
+                if (package.embedsFeatures) 'chrome',
                 'layout',
                 'engine',
                 'entry',

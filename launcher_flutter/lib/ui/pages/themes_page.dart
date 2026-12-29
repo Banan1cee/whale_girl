@@ -148,75 +148,113 @@ class _ThemesPageState extends State<ThemesPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scope = ThemeFeatureScope.of(context);
+    final section = scope?.section;
+    scope?.bind({
+      'apply': ThemeFeatureAction.choose(
+          '应用已安装主题',
+          _busyId != null || _loading
+              ? null
+              : () sync* {
+                  for (final item in _themes) {
+                    if (item.id == c.activeThemePluginId) continue;
+                    yield ThemeActionChoice((
+                      item.id,
+                      item.bundle.packageSha256
+                    ), '${item.manifest.name} · ${item.id} · v${item.manifest.version}',
+                        () => _apply(item));
+                  }
+                }),
+      'restore': ThemeFeatureAction(
+          '恢复内置外观',
+          _busyId == null && c.activeThemePluginId.isNotEmpty
+              ? _restoreBuiltIn
+              : null),
+      'refresh': ThemeFeatureAction('刷新主题', _loading ? null : _load),
+    });
     final colors = LauncherTheme.of(context).colors;
     return ListenableBuilder(
       listenable: c,
       builder: (context, _) {
         final selectedId = c.activeThemePluginId;
         return ListView(
-          padding: const EdgeInsets.all(24),
+          padding: EdgeInsets.all(section == null ? 24 : 8),
           children: [
-            Row(children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('外观与主题',
-                        style: TextStyle(
-                            color: colors.text,
-                            fontSize: 24,
-                            fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 6),
-                    Text('一次使用一套外观。恢复内置后会保留原来的背景和配色。',
-                        style: TextStyle(color: colors.text2)),
-                  ],
+            if (section == 'installed')
+              Align(
+                alignment: Alignment.centerLeft,
+                child: RefreshButton(onPressed: _loading ? null : _load),
+              ),
+            if (section == null) ...<Widget>[
+              Row(children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('外观与主题',
+                          style: TextStyle(
+                              color: colors.text,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 6),
+                      Text('一次使用一套外观。恢复内置后会保留原来的背景和配色。',
+                          style: TextStyle(color: colors.text2)),
+                    ],
+                  ),
                 ),
-              ),
-              IconButton(
-                  tooltip: '刷新已安装主题',
-                  onPressed: _loading ? null : _load,
-                  icon: const Icon(Icons.refresh_rounded)),
-            ]),
-            const SizedBox(height: 18),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.palette_outlined),
-                title: const Text('鲸鲸内置外观'),
-                subtitle: Text(selectedId.isEmpty ? '当前使用中' : '恢复之前的背景和配色'),
-                trailing: selectedId.isEmpty
-                    ? const Chip(label: Text('正在使用'))
-                    : OutlinedButton(
-                        onPressed: _busyId == null ? _restoreBuiltIn : null,
-                        child: const Text('恢复内置')),
-              ),
-            ),
-            if (selectedId.isEmpty)
-              ExpansionTile(
-                title: const Text('自定义内置外观'),
-                children: [BuiltInAppearanceEditor(controller: c)],
-              ),
-            const SizedBox(height: 10),
-            if (_loading && _themes.isNotEmpty) const LinearProgressIndicator(),
-            if (_loading && _themes.isEmpty)
-              const Center(child: CircularProgressIndicator())
-            else if (_error != null)
+                IconButton(
+                    tooltip: '刷新已安装主题',
+                    onPressed: _loading ? null : _load,
+                    icon: const Icon(Icons.refresh_rounded)),
+              ]),
+              const SizedBox(height: 18),
+            ],
+            if (section == null || section == 'builtin') ...<Widget>[
               Card(
                 child: ListTile(
-                  leading: const Icon(Icons.error_outline),
-                  title: Text(_error!),
-                  trailing:
-                      TextButton(onPressed: _load, child: const Text('重试')),
+                  leading: const Icon(Icons.palette_outlined),
+                  title: const Text('鲸鲸内置外观'),
+                  subtitle: Text(selectedId.isEmpty ? '当前使用中' : '恢复之前的背景和配色'),
+                  trailing: selectedId.isEmpty
+                      ? const Chip(label: Text('正在使用'))
+                      : OutlinedButton(
+                          onPressed: _busyId == null ? _restoreBuiltIn : null,
+                          child: const Text('恢复内置')),
                 ),
-              )
-            else if (_themes.isEmpty)
-              const Card(
-                child: Padding(
-                  padding: EdgeInsets.all(20),
-                  child: Text('还没有安装主题。可以在「插件市场 → 启动器主题」中浏览和安装。'),
+              ),
+              if (section == 'builtin')
+                BuiltInAppearanceEditor(controller: c)
+              else if (selectedId.isEmpty)
+                ExpansionTile(
+                  title: const Text('自定义内置外观'),
+                  children: [BuiltInAppearanceEditor(controller: c)],
                 ),
-              )
-            else
-              for (final item in _themes) _themeCard(item, selectedId),
+            ],
+            if (section == null || section == 'installed') ...<Widget>[
+              const SizedBox(height: 10),
+              if (_loading && _themes.isNotEmpty)
+                const LinearProgressIndicator(),
+              if (_loading && _themes.isEmpty)
+                const Center(child: CircularProgressIndicator())
+              else if (_error != null)
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.error_outline),
+                    title: Text(_error!),
+                    trailing:
+                        TextButton(onPressed: _load, child: const Text('重试')),
+                  ),
+                )
+              else if (_themes.isEmpty)
+                const Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Text('还没有安装主题。可以在「插件市场 → 启动器主题」中浏览和安装。'),
+                  ),
+                )
+              else
+                for (final item in _themes) _themeCard(item, selectedId),
+            ],
           ],
         );
       },

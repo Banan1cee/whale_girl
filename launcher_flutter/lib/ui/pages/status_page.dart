@@ -132,10 +132,28 @@ class _StatusPageState extends State<StatusPage> {
     }
   }
 
+  bool get _hostSupported =>
+      c.platform.hostControl.supported &&
+      _host.isNotEmpty &&
+      _hostError == null;
+  bool get _mayTurnOff =>
+      _hostSupported &&
+      '${_host['displayOffBlockedReason'] ?? ''}'.isEmpty &&
+      _host['displayControl'] == true &&
+      _host['keepAwake'] != 'display';
+  Future<void> _turnOff() async {
+    try {
+      await c.platform.hostControl.displayOff();
+    } catch (error) {
+      if (mounted) setState(() => _hostError = '$error');
+    }
+  }
+
+  void _phoneGuide() =>
+      openLauncherLink(context, 'https://wgirl.zyyc.cc/guide/#phone-control');
+
   Widget _hostControls() {
-    final supported = c.platform.hostControl.supported &&
-        _host.isNotEmpty &&
-        _hostError == null;
+    final supported = _hostSupported;
     final block = '${_host['displayOffBlockedReason'] ?? ''}';
     const modes = {'off': '关', 'system': '防睡眠', 'display': '防关屏'};
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -157,19 +175,7 @@ class _StatusPageState extends State<StatusPage> {
                 enabled: supported,
                 onChanged: (value) => _hostUpdate('keepAwake',
                     modes.entries.firstWhere((e) => e.value == value).key)),
-            LauncherButton('关闭屏幕',
-                onPressed: supported &&
-                        block.isEmpty &&
-                        _host['displayControl'] == true &&
-                        _host['keepAwake'] != 'display'
-                    ? () async {
-                        try {
-                          await c.platform.hostControl.displayOff();
-                        } catch (error) {
-                          if (mounted) setState(() => _hostError = '$error');
-                        }
-                      }
-                    : null),
+            LauncherButton('关闭屏幕', onPressed: _mayTurnOff ? _turnOff : null),
             LauncherCheckbox(
                 value: _host['remoteProcessLaunch'] == true,
                 label: '允许手机启动内核',
@@ -188,9 +194,7 @@ class _StatusPageState extends State<StatusPage> {
                 label: '允许远程开关屏幕',
                 enabled: supported && c.phoneControlReady && block.isEmpty,
                 onChanged: (value) => _hostUpdate('displayControl', value)),
-            LauncherButton('?',
-                onPressed: () => openLauncherLink(
-                    context, 'https://wgirl.zyyc.cc/guide/#phone-control')),
+            LauncherButton('?', onPressed: _phoneGuide),
           ]),
       const SizedBox(height: 6),
       if (!c.phoneControlReady) const Small('手机控制通道未就绪，远程选项暂不可修改。'),
@@ -218,6 +222,16 @@ class _StatusPageState extends State<StatusPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scope = ThemeFeatureScope.of(context);
+    final section = scope?.section;
+    scope?.bind({
+      'refreshHost': ThemeFeatureAction('刷新主机状态', _refreshHost),
+      'displayOff': ThemeFeatureAction('关闭当前屏幕', _mayTurnOff ? _turnOff : null),
+      'guide': ThemeFeatureAction('打开手机控制说明', _phoneGuide),
+      'refresh': ThemeFeatureAction('刷新运行状态', () async {
+        await Future.wait([c.refreshStatus(), _refreshRecent()]);
+      }),
+    });
     final colors = LauncherTheme.of(context).colors;
     final snap = c.snapshot;
     return PageScroll(
@@ -240,168 +254,177 @@ class _StatusPageState extends State<StatusPage> {
             ],
           ),
           const SizedBox(height: 14),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final width = (constraints.maxWidth - 20) / 3;
-              final cards = <Widget>[
-                StatusCard(
-                  label: '内核',
-                  value: snap.nodeLabel,
-                  state: snap.nodeReady
-                      ? 'ok'
-                      : snap.nodeUp
-                          ? 'warn'
-                          : 'idle',
-                  meta: snap.nodeUp
-                      ? '${snap.externalNode ? '后台启动 · ' : ''}端口 ${snap.port} · ${snap.provider.isEmpty ? '模型未知' : snap.provider}${snap.model.isEmpty ? '' : '/${snap.model}'} · ${snap.needsKey && !snap.hasKey ? '缺少 Key' : snap.hasKey ? 'Key 已配置' : '无需 Key'}'
-                      : '点顶栏启动',
-                ),
-                StatusCard(
-                  label: '桥接',
-                  value: snap.bridgeLabel,
-                  state: snap.bridgeOnline
-                      ? 'ok'
-                      : snap.nodeUp
-                          ? 'warn'
-                          : 'idle',
-                  meta: snap.bridgeOnline
-                      ? '心跳 ${snap.bridgeLastSeenSeconds < 0 ? '—' : '${snap.bridgeLastSeenSeconds} 秒前'} · UIA ${snap.bridgeUia ? '正常' : '不可用'} · 收消息 ${snap.bridgeListener ? '正常' : '已停止'}'
-                      : '启动内核后尝试连接',
-                ),
-                StatusCard(
-                  label: '微信',
-                  value: snap.wechatLabel,
-                  state: snap.wechatOnline ? 'ok' : 'idle',
-                  meta: snap.wechatOnline
-                      ? '账号 ${snap.verifiedWechatAccountDisplay.isEmpty ? '已确认' : snap.verifiedWechatAccountDisplay} · 窗口 ${snap.wechatWindow.isEmpty ? '未知' : snap.wechatWindow} · 双开守卫 ${snap.wechatAccountGuard ? '已开' : '已关'}'
-                      : snap.wechatAccountIssue.isNotEmpty
-                          ? '账号未确认：${snap.wechatAccountIssue}'
-                          : '等待桥接识别',
-                ),
-              ];
-              if (MediaQuery.sizeOf(context).width <= 600) {
-                return Column(
+          if (section == null || section == 'overview') ...<Widget>[
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final width = (constraints.maxWidth - 20) / 3;
+                final cards = <Widget>[
+                  StatusCard(
+                    label: '内核',
+                    value: snap.nodeLabel,
+                    state: snap.nodeReady
+                        ? 'ok'
+                        : snap.nodeUp
+                            ? 'warn'
+                            : 'idle',
+                    meta: snap.nodeUp
+                        ? '${snap.externalNode ? '后台启动 · ' : ''}端口 ${snap.port} · ${snap.provider.isEmpty ? '模型未知' : snap.provider}${snap.model.isEmpty ? '' : '/${snap.model}'} · ${snap.needsKey && !snap.hasKey ? '缺少 Key' : snap.hasKey ? 'Key 已配置' : '无需 Key'}'
+                        : '点顶栏启动',
+                  ),
+                  StatusCard(
+                    label: '桥接',
+                    value: snap.bridgeLabel,
+                    state: snap.bridgeOnline
+                        ? 'ok'
+                        : snap.nodeUp
+                            ? 'warn'
+                            : 'idle',
+                    meta: snap.bridgeOnline
+                        ? '心跳 ${snap.bridgeLastSeenSeconds < 0 ? '—' : '${snap.bridgeLastSeenSeconds} 秒前'} · UIA ${snap.bridgeUia ? '正常' : '不可用'} · 收消息 ${snap.bridgeListener ? '正常' : '已停止'}'
+                        : '启动内核后尝试连接',
+                  ),
+                  StatusCard(
+                    label: '微信',
+                    value: snap.wechatLabel,
+                    state: snap.wechatOnline ? 'ok' : 'idle',
+                    meta: snap.wechatOnline
+                        ? '账号 ${snap.verifiedWechatAccountDisplay.isEmpty ? '已确认' : snap.verifiedWechatAccountDisplay} · 窗口 ${snap.wechatWindow.isEmpty ? '未知' : snap.wechatWindow} · 双开守卫 ${snap.wechatAccountGuard ? '已开' : '已关'}'
+                        : snap.wechatAccountIssue.isNotEmpty
+                            ? '账号未确认：${snap.wechatAccountIssue}'
+                            : '等待桥接识别',
+                  ),
+                ];
+                if (MediaQuery.sizeOf(context).width <= 600) {
+                  return Column(
+                    children: <Widget>[
+                      for (var i = 0; i < cards.length; i++) ...<Widget>[
+                        cards[i],
+                        if (i != cards.length - 1) const SizedBox(height: 10),
+                      ],
+                    ],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     for (var i = 0; i < cards.length; i++) ...<Widget>[
-                      cards[i],
-                      if (i != cards.length - 1) const SizedBox(height: 10),
+                      SizedBox(width: width, child: cards[i]),
+                      if (i != cards.length - 1) const SizedBox(width: 10),
                     ],
                   ],
                 );
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  for (var i = 0; i < cards.length; i++) ...<Widget>[
-                    SizedBox(width: width, child: cards[i]),
-                    if (i != cards.length - 1) const SizedBox(width: 10),
-                  ],
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 10),
-          LauncherCard(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    const H2('最近动态'),
-                    const Spacer(),
-                    if (_loading)
-                      SizedBox(
-                          width: 12,
-                          height: 12,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 1.5, color: colors.accent)),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (_error != null)
-                  _StateMessage(
-                    icon: Icons.wifi_off_rounded,
-                    title: '内核离线',
-                    body: _error!,
-                    action: LauncherButton('重试', onPressed: _refreshRecent),
-                  )
-                else if (_recent.isEmpty)
-                  _StateMessage(
-                    icon: snap.nodeUp
-                        ? Icons.inbox_outlined
-                        : Icons.hourglass_empty_rounded,
-                    title: snap.nodeUp ? '暂无最近动态。' : '内核没起，看不到消息。',
-                    body: snap.nodeUp
-                        ? '有新聊天或处理结果后会显示最近 10 条动态。'
-                        : '启动后会在这里显示最近 10 条动态。',
-                  )
-                else
-                  for (final item in _recent.take(10))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 9),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          SizedBox(
-                              width: 58,
-                              child:
-                                  Small(formatRecentMessageTime(item['ts']))),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Small('${item['who'] ?? item['name'] ?? ''}',
-                                    color: colors.text2, maxLines: 1),
-                                const SizedBox(height: 2),
-                                Text('${item['text'] ?? item['message'] ?? ''}',
-                                    style: TextStyle(
-                                        color: colors.text,
-                                        fontSize: LauncherTokens.body)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-              ],
+              },
             ),
-          ),
-          const SizedBox(height: 8),
-          LauncherCard(
-            padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
-            child: LauncherExpander(
-              title: '用量与主动搭话',
-              initiallyExpanded: true,
+          ],
+          if (section == null) const SizedBox(height: 10),
+          if (section == null || section == 'activity') ...<Widget>[
+            LauncherCard(
+              padding: const EdgeInsets.all(14),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  ValueText(
-                      '本次运行  ${snap.nodeUp ? _shortUptime(snap.uptimeSeconds) : '—'}'),
-                  const SizedBox(height: 7),
-                  Small(_usageText()),
-                  const SizedBox(height: 6),
-                  Small(_careText),
-                  const SizedBox(height: 6),
-                  Small(
-                      '本次收发  收到 ${snap.gatewayStats['received'] ?? 0} · 回复 ${snap.gatewayStats['replied'] ?? 0} · 发送 ${snap.gatewayStats['sent'] ?? 0} · 失败 ${snap.gatewayStats['failed'] ?? 0}',
-                      color: (snap.gatewayStats['failed'] ?? 0) > 0
-                          ? colors.bad
-                          : colors.text2),
+                  Row(
+                    children: <Widget>[
+                      const H2('最近动态'),
+                      const Spacer(),
+                      if (_loading)
+                        SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 1.5, color: colors.accent)),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (_error != null)
+                    _StateMessage(
+                      icon: Icons.wifi_off_rounded,
+                      title: '内核离线',
+                      body: _error!,
+                      action: LauncherButton('重试', onPressed: _refreshRecent),
+                    )
+                  else if (_recent.isEmpty)
+                    _StateMessage(
+                      icon: snap.nodeUp
+                          ? Icons.inbox_outlined
+                          : Icons.hourglass_empty_rounded,
+                      title: snap.nodeUp ? '暂无最近动态。' : '内核没起，看不到消息。',
+                      body: snap.nodeUp
+                          ? '有新聊天或处理结果后会显示最近 10 条动态。'
+                          : '启动后会在这里显示最近 10 条动态。',
+                    )
+                  else
+                    for (final item in _recent.take(10))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 9),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            SizedBox(
+                                width: 58,
+                                child:
+                                    Small(formatRecentMessageTime(item['ts']))),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Small('${item['who'] ?? item['name'] ?? ''}',
+                                      color: colors.text2, maxLines: 1),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                      '${item['text'] ?? item['message'] ?? ''}',
+                                      style: TextStyle(
+                                          color: colors.text,
+                                          fontSize: LauncherTokens.body)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          LauncherCard(
-            padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
-            child: LauncherExpander(
-              title: '主机与远程控制',
-              initiallyExpanded: true,
-              child: _hostControls(),
+          ],
+          if (section == null) const SizedBox(height: 8),
+          if (section == null || section == 'usage') ...<Widget>[
+            LauncherCard(
+              padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+              child: LauncherExpander(
+                title: '用量与主动搭话',
+                initiallyExpanded: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    ValueText(
+                        '本次运行  ${snap.nodeUp ? _shortUptime(snap.uptimeSeconds) : '—'}'),
+                    const SizedBox(height: 7),
+                    Small(_usageText()),
+                    const SizedBox(height: 6),
+                    Small(_careText),
+                    const SizedBox(height: 6),
+                    Small(
+                        '本次收发  收到 ${snap.gatewayStats['received'] ?? 0} · 回复 ${snap.gatewayStats['replied'] ?? 0} · 发送 ${snap.gatewayStats['sent'] ?? 0} · 失败 ${snap.gatewayStats['failed'] ?? 0}',
+                        color: (snap.gatewayStats['failed'] ?? 0) > 0
+                            ? colors.bad
+                            : colors.text2),
+                  ],
+                ),
+              ),
             ),
-          ),
+          ],
+          if (section == null) const SizedBox(height: 8),
+          if (section == null || section == 'host') ...<Widget>[
+            LauncherCard(
+              padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+              child: LauncherExpander(
+                title: '主机与远程控制',
+                initiallyExpanded: true,
+                child: _hostControls(),
+              ),
+            ),
+          ],
         ],
       ),
     );
