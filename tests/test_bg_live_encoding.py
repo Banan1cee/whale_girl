@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bridge import bg_sender as bg
 
 
-class LiveEncodingTests(unittest.TestCase):
+class BackgroundWindowFixture(unittest.TestCase):
     def setUp(self):
         self.state = dict(text='', actual='gbk', chat='测试群', sent=[], modes=[], clears=0,
                           unreadable=False, never_matches=False, clear_ok=True, switch_on_clear=False,
@@ -129,6 +129,8 @@ class LiveEncodingTests(unittest.TestCase):
         self.addCleanup(bg._DETECTED_MODES.clear)
         self.addCleanup(bg._CONFIGURED_MODES.clear)
 
+
+class LiveEncodingTests(BackgroundWindowFixture):
     def send(self, **kwargs):
         return bg.send('鲸鲸测试', chat='测试群', hwnd=4242, **kwargs)
 

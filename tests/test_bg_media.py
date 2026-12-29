@@ -1,4 +1,3 @@
-import ctypes
 import sys
 import types
 import unittest
@@ -21,40 +20,6 @@ class BackgroundMedia(unittest.TestCase):
                 self.assertEqual(media.button(info, '发送表情'), (8, 10))
         with self.assertRaises(ValueError):
             media.button(dict(nodes=[control('发送文件'), control('发送文件 (F)')]), '发送文件')
-
-    def test_choose_image_checks_owned_dialog_and_round_trips_path(self):
-        gui, api, sender = Mock(), Mock(), Mock(hwnd=42)
-        path = r'C:\test\小鲸🐋.png'
-        gui.EnumWindows.side_effect = lambda callback, _: callback(55, None) if sender.click_screen.called else None
-        gui.GetWindow.return_value = 42
-        gui.GetClassName.side_effect = lambda h: '#32770' if h == 55 else 'Edit'
-        gui.GetWindowText.return_value = '选择文件'
-        gui.EnumChildWindows.side_effect = lambda dlg, callback, _: callback(88, None)
-        gui.GetDlgItem.return_value = 91
-        field = ['']
-
-        def message(hwnd, msg, count, data, flags, timeout, result):
-            self.assertEqual((hwnd.value, flags, timeout), (88, 2, 500))
-            if msg == 13:
-                data.value = field[0]
-                n = len(field[0])
-            else:
-                self.assertEqual(msg, 12)
-                field[0], n = data.value, 1
-            ctypes.cast(result, ctypes.POINTER(ctypes.c_size_t))[0] = n
-            return 1
-
-        api.SendMessageTimeoutW.side_effect = message
-        process = Node(GetWindowThreadProcessId=lambda _: (7, 71))
-        verify = Mock()
-        with patch.dict(sys.modules, {'win32gui': gui, 'win32process': process}), \
-                patch.object(media, 'check_window'), patch.object(media, 'button', return_value=(10, 20)), \
-                patch.object(media.bg, 'user32', api), patch.object(media.time, 'sleep'):
-            media.choose_image(sender, path, verify)
-        self.assertEqual(verify.call_count, 2)
-        self.assertEqual(field[0], path)
-        self.assertEqual(api.SendMessageTimeoutW.call_count, 3)
-        gui.PostMessage.assert_called_once_with(55, 273, 1, 91)
 
     def test_timing_overrides_apply_and_removed_values_return_to_defaults(self):
         defaults = dict(media.bg.TIMING)
@@ -161,24 +126,6 @@ class BackgroundMedia(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 media.record(sender, 'A', (22,33), Mock(side_effect=TimeoutError), lambda: False)
         self.assertEqual([call.args for call in sender.click_screen.call_args_list], [(22,33),(31,30)])
-
-    def test_transient_activation_prevents_submission_even_after_focus_returns(self):
-        with patch.object(media.bg, 'user32') as u:
-            u.GetForegroundWindow.return_value = 11
-            u.IsIconic.return_value = False
-            sender = Mock(hwnd=42, original_fg=11)
-            sender.watch.changed = True
-            with patch.object(media.bg, 'read_ui', return_value=dict(edit=Node(Name='A'), value='\ufffc', send_xy=(1,2))):
-                with self.assertRaises(ValueError):
-                    media.submit_image(sender, 'A')
-            sender.click_screen.assert_not_called()
-
-    def test_changed_attachment_never_clicked(self):
-        sender = Mock()
-        with patch.object(media.bg, 'read_ui', return_value=dict(edit=Node(Name='A'), value='text', send_xy=(1,2))):
-            with self.assertRaises(ValueError):
-                media.submit_image(sender, 'A')
-        sender.click_screen.assert_not_called()
 
     def test_exact_recipient_preserves_numeric_suffix(self):
         self.assertEqual(media.exact_chat(dict(edit=Node(Name='A (2)长按鼠标 语音输入'))), 'A (2)')

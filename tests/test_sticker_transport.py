@@ -215,19 +215,13 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(self.send(), {'status': 'confirmed', 'error': ''})
         self.assertEqual(self.keys, [0x56, 0x0D])
 
-    def test_background_image_uses_picker_and_single_click_with_db_receipt(self):
-        import bg_media
-        sender = SimpleNamespace(hwnd=100)
-        def choose(driver, path, verify):
-            verify()
-            self.desktop.input_value = '\ufffc'
-        with patch.object(bg_media, 'check_window'), \
-                patch.object(bg_media.bg, 'read_ui', return_value=dict(edit=self.control, value='')), \
-                patch.object(bg_media, 'choose_image', side_effect=choose), \
-                patch.object(bg_media, 'submit_image', side_effect=lambda *_: self.on_enter()) as submit:
-            self.assertEqual(self.send(sender=sender)['status'], 'confirmed')
-            submit.assert_called_once_with(sender, 'Peer')
+    def test_background_attachment_never_pastes_or_falls_back(self):
+        sender = Mock(hwnd=100, pid=42)
+        result = self.send(sender=sender, gui=None, uia=None)
+        self.assertEqual(result['status'], 'failed')
+        self.assertIn('后台仅发送文字', result['error'])
         self.gui.copy_files_to_clipboard.assert_not_called()
+        sender.click_screen.assert_not_called()
         self.assertEqual(self.keys, [])
 
     def test_slow_attachment_materializes_after_half_a_second(self):
@@ -251,10 +245,10 @@ class TransportTest(unittest.TestCase):
         """Exercise the reply, text, claim and attachment code on one fake window."""
         from contextlib import nullcontext
         from send_state import ChatIdentityError, DraftDirtyError
-        from test_bg_live_encoding import LiveEncodingTests, bg
+        from test_bg_live_encoding import BackgroundWindowFixture, bg
         from test_user_flows import BridgeUserFlows, Response
 
-        live = LiveEncodingTests()
+        live = BackgroundWindowFixture()
         self.addCleanup(live.doCleanups)
         live.setUp()
         window = live.state
@@ -354,6 +348,22 @@ class TransportTest(unittest.TestCase):
         win = SimpleNamespace(IsWindow=lambda h: h in (hwnd, 200), GetForegroundWindow=lambda: window['foreground'],
                               SetForegroundWindow=Mock(side_effect=lambda h: window.update(foreground=h)),
                               IsWindowVisible=lambda _: True, IsIconic=lambda _: False)
+        background_sticker = wechat_version == (4, 2, 2, 13)
+        if background_sticker:
+            import bg_media
+            env.update(verified_wechat_pid=lambda: 42, gui=None)
+            env['BG_SEND']['fallback'] = False
+            sender = SimpleNamespace(hwnd=hwnd, pid=42)
+            root = SimpleNamespace(NativeWindowHandle=hwnd, ProcessId=42)
+            self.control.GetRuntimeId = lambda: (42, 7)
+            self.control.GetLegacyIAccessiblePattern = lambda: SimpleNamespace(
+                Value=window['text'], SetValue=lambda body: window.update(text=body))
+            read = bg.read_ui
+            self.enterContext(patch.object(bg, 'read_ui', lambda h: dict(read(h), ctrl=root,
+                edit=self.control, value=self.desktop.value(self.control))))
+            self.enterContext(patch.object(bg.WeChatSender, 'begin_input', create=True))
+            self.enterContext(patch.multiple(bg_media, bg=bg, check_window=Mock(),
+                session=Mock(return_value=nullcontext(sender))))
         if delayed_foreground:
             clock = SimpleNamespace(elapsed=0.)
 
@@ -383,17 +393,26 @@ class TransportTest(unittest.TestCase):
             self.assertEqual(posts[-1][1]['chatUsername'], username)
             return
         self.assertEqual(posts[1][2:], (() if sticker_only else ('收到',), 200))
-        self.assertEqual(self.keys, [0x56] if lose_focus else [0x56, 0x0D])
+        if background_sticker:
+            self.assertEqual(posts[-1][1]['status'], 'failed')
+            self.assertIn('后台仅发送文字', posts[-1][1]['error'])
+            self.assertEqual((self.keys, window['modes']), ([], []))
+            self.gui.copy_files_to_clipboard.assert_not_called()
+            self.desktop.focus.assert_not_called()
+            env['force_foreground'].assert_not_called()
+            return
+        else:
+            self.assertEqual(self.keys, [0x56] if lose_focus else [0x56, 0x0D])
+            self.gui.copy_files_to_clipboard.assert_called_once()
+            self.desktop.focus.assert_called_once_with(self.control)
         if delayed_foreground:
             self.assertAlmostEqual(clock.elapsed, .6, delta=.05)
             env['force_foreground'].assert_called_once_with(hwnd)
-        self.gui.copy_files_to_clipboard.assert_called_once()
-        self.desktop.focus.assert_called_once_with(self.control)
         self.assertEqual(set(self.db.queries), {username})
         self.assertEqual(posts[-1][1]['status'], 'confirmed' if receipt and not lose_focus else 'unconfirmed')
         self.assertEqual(window['foreground'], 300 if lose_focus else 200)
         self.assertEqual(env['restore_win_state'].call_count, int(foreground_text))
-        self.assertEqual(win.SetForegroundWindow.call_count, int(not lose_focus))
+        self.assertEqual(win.SetForegroundWindow.call_count, int(not lose_focus and not background_sticker))
         self.assertEqual(set(env['sticker_draft_quarantine']), {username} if lose_focus or not receipt else set())
 
     def test_reply_sequence_private_text_then_sticker(self):
@@ -410,6 +429,9 @@ class TransportTest(unittest.TestCase):
 
     def test_reply_sequence_wechat_42013_then_sticker(self):
         self.run_reply_sequence(wechat_version=(4, 2, 0, 13))
+
+    def test_reply_sequence_42213_text_succeeds_and_sticker_failure_is_acknowledged(self):
+        self.run_reply_sequence(wechat_version=(4, 2, 2, 13), group=True)
 
     def test_reply_sequence_wechat_411513_foreground_text_then_sticker(self):
         self.run_reply_sequence(wechat_version=(4, 1, 15, 13), foreground_text=True)

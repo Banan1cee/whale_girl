@@ -80,6 +80,13 @@ class StickerMixin:
             window = None
             try:
                 desktop = G.WindowsDesktop()
+                # 4.2.2.13 接收剪贴板图片时会主动置前，等粘贴后再中止已来不及保护用户输入。
+                if G.BACKGROUND_SEND and G.BG_SEND.get('enabled', True):
+                    import bg_media
+                    if bg_media.bg._running_wechat_version(hwnd) == (4, 2, 2, 13):
+                        return G.sticker_result('failed', '微信 4.2.2.13 后台仅发送文字，图片和表情包未发送。如需发图，请切换到「仅前台」。')
+                    if not G.BG_SEND.get('fallback', True) and not desktop.foreground(hwnd):
+                        return G.sticker_result('failed', '后台严格模式不切换前台，未发送图片或表情包。')
                 if not desktop.foreground(hwnd):
                     from sticker_window import StickerWindow
                     window = StickerWindow(self, desktop, hwnd)
@@ -116,7 +123,8 @@ class StickerMixin:
                             uia = current_gui._get_uia()
                         if uia is None:
                             return G.sticker_result('failed', 'UIA target proof is unavailable; no OCR fallback')
-                        search_keys = [chat_display_name] + [a for a in aliases if a and a != chat_display_name]
+                        # 重名校验已排除的标题不能作为搜索词加回。
+                        search_keys = sorted((a for a in aliases if a), key=lambda a: (a != chat_display_name, a))
                         try:
                             if not G.sticker_alias_match(uia.current_chat(), aliases):
                                 uia.open_chat(search_keys)

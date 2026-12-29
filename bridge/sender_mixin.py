@@ -68,10 +68,12 @@ class SenderMixin:
         else:
             keys = [chat_display_name]
 
+        def account_guard():
+            return (bind_runtime_identity(operation, self, chat_username)
+                    and self.account_send_allowed('后台窗口复核') and self._bg_hwnd() == hwnd)
+
         def background_guard():
-            return (G.BACKGROUND_SEND and G.BG_SEND.get('enabled', True)
-                    and bind_runtime_identity(operation, self, chat_username)
-                    and self.account_send_allowed('后台提交复核') and self._bg_hwnd() == hwnd
+            return (G.BACKGROUND_SEND and G.BG_SEND.get('enabled', True) and account_guard()
                     and self.send_policy_allows(chat_username, chat_display_name)
                     and self.sticker_quarantine_allows(chat_username, chat_display_name))
 
@@ -83,6 +85,7 @@ class SenderMixin:
                                      verify=G.BG_SEND.get('verify', True), unhide=G.BG_SEND.get('unhide', True),
                                      char_mode=G.BG_SEND.get('charMode') or 'auto',
                                      allow_legacy_invoke=not allow_foreground,
+                                     allow_tray=allow_foreground, draft_guard=account_guard,
                                      background_guard=background_guard)
         except Exception as e:
             ok, why = (False, 'exception:' + type(e).__name__)
@@ -92,7 +95,7 @@ class SenderMixin:
         self.BG_STATS['lastAt'] = G.time.time()
         status = 'uncertain' if why == 'sent_unverified' else 'submitted' if ok else 'failed'
         G.log('[delivery] stage=background result=%s reason=%s' % (status, why))
-        if why in ('foreground_changed', 'gate_changed'):
+        if why in ('foreground_changed', 'gate_changed', 'draft_cleared'):
             operation.record('cancelled', why)
             return False
         if why == 'chat_mismatch':
