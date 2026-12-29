@@ -75,7 +75,7 @@ Flutter 单元/组件测试覆盖协议校验、主题包安装与重启读取�
 
 宿主加载时读取模板直接子元素的 data-slot 和行内 style，由 Flutter 在固定位置绘制。模板顺序、遗漏和多余元素不改变组件清单。外部 CSS、脚本、事件属性和布局声明不控制顶栏。修改后重新加载主题。
 
-- 从左到右为 `logo`、`brand`、`version`、`status`、`announcement`、`settings`、`restart` 和电源键。电源键根据运行状态使用 `power` 或 `stop`，两者共用一个位置。
+- 从左到右为 `logo`、`brand`、`version`、`status`、`announcement`、`theme`、`settings`、`restart` 和电源键。`theme` 切换内置外观的深浅色，主题包继续使用自己的配色。电源键根据运行状态使用 `power` 或 `stop`，两者共用一个位置。
 - 支持不透明的六位十六进制 `background`、`background-color`、`color`，组件圆角 `border-radius` 为 0–18px。对比度不足时宿主自动选择黑色或白色前景。
-- `brand`、`restart`、`power`、`stop` 可填不超过 30 个 UTF-16 码元的纯文字，过长显示省略号。窄窗口的重启和电源键沿用图标模式。版本、状态、操作图标和提示由宿主提供。
+- `brand`、`restart`、`power`、`stop` 可填不超过 30 个 UTF-16 码元的纯文字，过长显示省略号。窗口宽度小于 1120 个逻辑像素时，隐藏版本号，缩短状态文字，重启和电源键只显示图标。版本、状态、操作图标和提示由宿主提供。
 - 旧版 ui.chrome.topBar 的 style、height、showStatus、showVersion、actions 仍接受合法配置，但不再改变布局。未提供模板时沿用宿主配色和品牌配置。

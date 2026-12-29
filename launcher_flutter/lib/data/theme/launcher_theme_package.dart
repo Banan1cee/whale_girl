@@ -1082,6 +1082,7 @@ class LauncherChromeTokens {
     this.topBarShowStatus = true,
     this.topBarActions = const <String>[
       'announcement',
+      'theme',
       'settings',
       'restart',
       'power'

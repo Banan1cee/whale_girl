@@ -1337,11 +1337,11 @@ class LauncherAppController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> toggleTheme() async {
-    _config = _config.copyWith(theme: _config.isDark ? 'light' : 'dark');
-    await LauncherUiConfigStore(platform.uiConfigPath).save(_config);
-    statusText = _config.isDark ? '已切换为深色模式' : '已切换为浅色模式';
-    notifyListeners();
+  Future<void> toggleTheme() {
+    final next = config.copyWith(theme: config.isDark ? 'light' : 'dark');
+    final mode = next.isDark ? '深色' : '浅色';
+    return updateConfig(next,
+        message: activeTheme == null ? '已切换为$mode模式' : '内置外观已设为$mode，恢复内置后生效');
   }
 
   Future<void> updateConfig(LauncherUiConfig value, {String? message}) async {

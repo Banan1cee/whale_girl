@@ -34,6 +34,7 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
   }
 
   LauncherUiConfig _appearance = const LauncherUiConfig();
+  late String _lastTheme;
   void _fill(TextEditingController controller, String value) {
     if (controller.text != value) controller.text = value;
   }
@@ -41,9 +42,27 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
   @override
   void initState() {
     super.initState();
+    _lastTheme = c.config.theme;
     c.themeSettingsDrafts.open(
         _appearanceDraftScope, Map<String, Object?>.from(c.config.toJson()));
     _restoreAppearanceDraft();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTheme();
+  }
+
+  void _syncTheme() {
+    final current = c.config;
+    if (_lastTheme == current.theme) return;
+    _lastTheme = current.theme;
+    if (_appearance.theme == current.theme) return;
+    // 顶栏只改深浅色，不能用已保存的整份外观覆盖正在编辑的配色。
+    _appearance = _appearance.copyWith(theme: current.theme);
+    c.themeSettingsDrafts.commit(_appearanceDraftScope, current.toJson());
+    c.themeSettingsDrafts.update(_appearanceDraftScope, _appearance.toJson());
   }
 
   @override
@@ -79,6 +98,7 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
   }
 
   Future<void> _saveAppearance() async {
+    _syncTheme();
     _stageAppearanceDraft();
     final appearance = _appearance;
     final controller = c;
