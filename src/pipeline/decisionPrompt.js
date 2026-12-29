@@ -51,7 +51,7 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     const verifiedOwner = isMaster && input.masterReason !== 'nickname';
     const toolsBlock = wantsTools ? chatAgentTools.brief(bot, { ...msg, isMaster: verifiedOwner }) : '';
     // 提示词拆成两块：system 只放静态人设/规则/日期，尾部放这一轮会变的东西
-    // （说话人、字数、@、梗、联网资料、动作账本……），前缀缓存才不会被每轮打断。
+    // （说话人、字数、@、联网资料、动作账本……），前缀缓存才不会被每轮打断。
     const promptParts = persona.buildPromptParts({
       config: bot.config,
       masterReason: input.masterReason,

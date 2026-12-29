@@ -233,7 +233,7 @@ whale-girl/
 ├─ launcher/                 # WPF 历史参考实现
 ├─ installer/                # Windows 安装器
 ├─ config/                   # 配置模板
-├─ assets/                   # 人设预设与词库
+├─ assets/                   # 人设预设与表情包
 ├─ scripts/                  # 构建与维护脚本
 ├─ tools/remote-console/     # 可选的手机远程控制台
 ├─ docs/                     # 项目文档；Linux 与 Docker 更新记录独立存放

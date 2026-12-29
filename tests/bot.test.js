@@ -61,6 +61,34 @@ const groupMsg = (text, extra = {}) => ({
   ...extra,
 });
 
+test('单发缩写、网络用语或群里点名都交给当前角色生成，不走固定回法', async t => {
+  const config = makeConfig();
+  config.env.autoDetect = false;
+  config.websearch.enabled = false;
+  config.persona.customPrompt = '你是守塔人，喜欢谈论星空。';
+  const requests = [];
+  const { bot, cleanup } = makeBot({ config, llm: {
+    isMock: false, describe: () => ({}),
+    complete: async input => {
+      if (input.purpose !== 'chat') return '{"need":false}';
+      requests.push(input);
+      return '星空下的灯塔依旧亮着';
+    },
+  } });
+  t.after(cleanup);
+  for (const [index, message] of [
+    privateMsg('  YYDS  '), privateMsg('鲸鲸，kskbl'), privateMsg('破防'), privateMsg('典'),
+    privateMsg('emo'), privateMsg('zdjd'), privateMsg('我觉得这个 yyds！'),
+    groupMsg('@鲸鲸\u2005YYDS', { atMe: true }),
+  ].entries()) {
+    const out = await bot.handle({ ...message, chatId: 'case-' + index });
+    assert.equal(requests.length, index + 1, message.text);
+    assert.equal(out.reply, '星空下的灯塔依旧亮着', message.text);
+    assert.ok(requests.at(-1).system.includes(config.persona.customPrompt));
+    assert.doesNotMatch(JSON.stringify(requests.at(-1).turns), /【网络词库】|永远的神|开始看比赛了|情绪低落/);
+  }
+});
+
 test('复读重写保留当前人设与事实边界，不强制模型表态或增加新信息', async t => {
   const config = makeConfig();
   config.persona.customPrompt = '说话节制，对陌生人使用敬语。';

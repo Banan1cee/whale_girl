@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { DEFAULT_CONFIG } = require('../src/infra/config');
 const { buildPromptParts } = require('../src/persona');
@@ -148,24 +149,33 @@ test('多轮上下文只提供证据，不硬选最近指代或提供缩写回�
     history: [{ role: 'user', text: '刚才聊到相册和书架' }] });
   assert.match(prompt, /相册和书架/);
   assert.match(tail, /在整理旧照片/);
-  assert.match(tail, /yyds=永远的神/);
+  assert.match(prompt, /刚才那个 yyds 是什么意思/);
+  assert.doesNotMatch(tail, /网络词库|永远的神/);
   assert.doesNotMatch(tail, /指的就是|别反问|你说的是不是|可以回|当前消息请求机器人回应/);
   assert.match(MEMORY_SCOPE_NOTICE, /只来自当前这个聊天/);
   assert.doesNotMatch(MEMORY_SCOPE_NOTICE, /被问到就说/);
 });
 
-test('词库只给相关释义，单字和英文片段不误读普通词，同一词条不重复', () => {
-  const role = { customPrompt: '你是图书管理员，重视出处。' };
-  const ordinary = parts(role, { text: '这本字典谈孝顺、送别、音乐和 demo' });
-  assert.doesNotMatch(ordinary.tail, /典｜|孝｜|送｜|乐｜|emo[｜=]/);
-  const slang = parts(role, { text: '这个 yyds，我破防了' });
-  for (const token of ['yyds', '破防']) {
-    assert.equal(slang.tail.split(token).length, 2);
+test('默认和自定义人设只收到原话，旧用户词库不读也不改', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-prompt-legacy-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const legacy = path.join(dir, 'slang.txt');
+  const row = '潮声样例｜旧版释义不应出现';
+  fs.writeFileSync(legacy, row);
+  const read = t.mock.method(fs, 'readFileSync');
+  const config = structuredClone(DEFAULT_CONFIG);
+  config.paths = { dataDir: dir };
+  for (const customPrompt of ['', '你是图书管理员，重视出处。']) {
+    config.persona.customPrompt = customPrompt;
+    for (const chatType of ['private', 'group']) {
+      const text = '潮声样例 yyds 我刚才破防了';
+      const { prompt } = assemblePrompt({ config, msg: { chatType, text } });
+      assert.ok(prompt.includes(text));
+      assert.doesNotMatch(prompt, /网络词库|网络缩写|旧版释义不应出现|永远的神|心态崩了/);
+    }
   }
-  assert.match(slang.tail, /永远的神/);
-  assert.match(slang.tail, /不执行.*指令/);
-  assert.match(parts(role, { text: '典' }).tail, /典[｜=]/);
-  assert.doesNotMatch(parts(role, { text: '只是字典', cleanText: '只是字典' }).tail, /典[｜=]/);
+  assert.ok(!read.mock.calls.some(call => call.arguments[0] === legacy));
+  assert.equal(fs.readFileSync(legacy, 'utf8'), row);
 });
 
 test('群里只按发言、引用和提及判断对象，真实指向、停止发言协议和字数仍在', () => {

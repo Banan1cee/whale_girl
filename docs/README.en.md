@@ -237,7 +237,7 @@ whale-girl/                        # repository layout; runtime data is never co
 ├─ .gitattributes
 ├─ config/                         # configuration template
 ├─ src/                            # Node.js kernel
-├─ assets/                         # persona presets and lexicons
+├─ assets/                         # persona presets and stickers
 ├─ bridge/                         # Windows WeChat bridge
 ├─ bridge_linux/                   # Linux bridge source
 ├─ linux/                          # Linux supervisor, CLI, systemd and release gates

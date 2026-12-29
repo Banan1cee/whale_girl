@@ -1253,12 +1253,6 @@ class Bot {
     });
     if (canned) return canned;
 
-    // 整条就是已知缩写时走固定短回法，保证 kskbl 只回 zdjd，不让模型多发挥。
-    const fixedAbbrev = hasText && persona.abbrevReply ? persona.abbrevReply(clean.text) : '';
-    if (fixedAbbrev) {
-      return { action: 'reply', key, msg, atMe, canned: fixedAbbrev, reason: 'abbrev' };
-    }
-
     // 5) 只 @ 了一下、没说话（或只发了一串省略号/感叹号）
     // 纯「？」不算「没说事」：它交给模型正常接，不再走固定话术。
     const questionOnly = hasText && /^[?？\s]+$/.test(String(clean.text || '').trim());
