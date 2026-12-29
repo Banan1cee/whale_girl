@@ -138,7 +138,7 @@ class SenderMixin:
         return False
 
     def uia_send(self, text, who, username='', *, require_foreground=False):
-        """UIA 单次不透明调用；True 表示已处理，不等于确认送达。"""
+        """UIA 发送一次。True 表示已处理，不等于确认送达。"""
         from send_attempt import operation_for_call, bind_runtime_identity
         from send_input import is_blank, input_value
         operation = operation_for_call(len(text))
@@ -195,7 +195,7 @@ class SenderMixin:
                         G.log('UIA 已切到会话：', G.safe_name(self.open_cache[username]))
                     except Exception:
                         pass
-            self._require_chat_identity(u, who, keys, 'UIA')
+            verified_title = self._require_chat_identity(u, who, keys, 'UIA')
             if not bind_runtime_identity(operation, self, username):
                 raise G.ChatIdentityError('UIA 准备期间账号或目标改变')
             if (not self.account_send_allowed('UIA 复核') or not self.send_policy_allows(username, who)
@@ -209,6 +209,30 @@ class SenderMixin:
                 if not window['hwnd'] or window['fg'] != window['hwnd']:
                     operation.record('cancelled', 'uia_foreground_lost')
                     return False
+                # 4.2.2.13 的前台通道按已核验的目标整段写入，避免依赖微信的回车设置。
+                # 不再搜索、不借用其他窗口，也不在失败后再交给上游按一次回车。
+                root = getattr(u, '_win', None)
+                hwnd = int(getattr(root, 'NativeWindowHandle', 0) or 0)
+                if hwnd:
+                    import bg_sender
+                    if bg_sender._running_wechat_version(hwnd) == (4, 2, 2, 13):
+                        def guard():
+                            state = self.snapshot_win_state()
+                            return (state['hwnd'] == state['fg'] == hwnd and not state['iconic']
+                                    and int(getattr(u._find_main(), 'NativeWindowHandle', 0) or 0) == hwnd
+                                    and u.current_chat() == verified_title
+                                    and bind_runtime_identity(operation, self, username)
+                                    and self.account_send_allowed('UIA 提交复核')
+                                    and self.send_policy_allows(username, who)
+                                    and self.sticker_quarantine_allows(username, who))
+
+                        ok, reason = bg_sender.send(text, chat=[verified_title], hwnd=hwnd, log=G.log,
+                                                    unhide=False, foreground_guard=guard)
+                        if not operation.result.terminal:
+                            operation.record('submitted' if ok else 'cancelled', reason)
+                        G.log('[delivery] stage=foreground_value result=%s reason=%s'
+                              % (operation.result.status, reason))
+                        return ok
             handled = operation.opaque('uia_send_text', lambda: u.send_text(text))
             if operation.result.status == 'submitted':
                 # 微信清空输入框是异步的。只读等待本行原文消失，不清草稿、不补按回车。

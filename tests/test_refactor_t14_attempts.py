@@ -236,6 +236,50 @@ class AttemptTests(SafeFixture):
         runtime.gui.quote_msg.assert_not_called()
         self.assertFalse(self.bg.send.call_args.kwargs['allow_legacy_invoke'])
 
+    def test_42213_auto_uses_guarded_foreground_value_instead_of_enter(self):
+        runtime, g, uia, methods = self.runtime(background=True)
+        uia._win = SimpleNamespace(NativeWindowHandle=123)
+        uia.hwnd = 123
+        uia._find_main = Mock(return_value=uia._win)
+        self.bg._running_wechat_version = Mock(return_value=(4, 2, 2, 13))
+
+        def deliver(text, **kwargs):
+            self.assertEqual(text, '文字🐋')
+            if 'foreground_guard' not in kwargs:
+                return False, 'foreground_required'
+            self.assertEqual(kwargs['hwnd'], 123)
+            self.assertTrue(kwargs['foreground_guard']())
+            runtime.send_policy_allows.return_value = False
+            self.assertFalse(kwargs['foreground_guard']())
+            return True, 'sent'
+        self.bg.send.side_effect = deliver
+        self.assertTrue(methods['send_text'](runtime, '文字🐋', 'fixture-room', 'fixture-peer'))
+        self.assertEqual(self.bg.send.call_count, 2)
+        self.assertEqual(runtime.force_send_foreground.call_count, 1)
+        uia.send_text.assert_not_called()
+        runtime.recover_uia.assert_not_called()
+
+    def test_42213_guarded_value_failure_after_preparation_never_sends_enter(self):
+        runtime, g, uia, methods = self.runtime(background=True)
+        uia._win = SimpleNamespace(NativeWindowHandle=123)
+        uia.hwnd = 123
+        uia._find_main = Mock(return_value=uia._win)
+        self.bg._running_wechat_version = Mock(return_value=(4, 2, 2, 13))
+        self.bg.send.side_effect = [(False, 'foreground_required'), (False, 'input_dirty')]
+        self.assertFalse(methods['send_text'](runtime, '文字🐋', 'fixture-room', 'fixture-peer'))
+        uia.send_text.assert_not_called()
+        self.assertEqual(self.bg.send.call_count, 2)
+        runtime.recover_uia.assert_not_called()
+
+    def test_strict_background_wont_foreground_when_unicode_needs_value(self):
+        runtime, g, uia, methods = self.runtime(background=True)
+        g.BG_SEND['fallback'] = False
+        self.bg.send.return_value = (False, 'foreground_required')
+        self.assertFalse(methods['send_text'](runtime, '文字🐋', 'fixture-room', 'fixture-peer'))
+        self.bg.send.assert_called_once()
+        runtime.force_send_foreground.assert_not_called()
+        uia.send_text.assert_not_called()
+
     def test_background_strict_residue_never_activates_foreground(self):
         runtime, g, uia, methods = self.runtime(background=True)
         g.BG_SEND['fallback'] = False

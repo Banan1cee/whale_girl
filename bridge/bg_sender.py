@@ -645,7 +645,7 @@ def encode_utf16(text):
 
     微信 4.2 起 `WM_CHAR` 的 wParam 不再当 GBK 字节解释，而是当**字符码**：
     发 GBK 字节会被当成 Latin-1 单字，于是「鲸鲸」变成「¾¨¾¨」。
-    所以 4.2+ 必须按 UTF-16 码元发；emoji（代理对）也靠这个自然覆盖。
+    编码能表示代理对，但微信 4.2.2.13 的输入框会丢掉这类分开发送的码元。
     """
     data = str(text or "").encode("utf-16-le", "surrogatepass")
     return [int.from_bytes(data[i:i + 2], "little") for i in range(0, len(data), 2)]
@@ -900,20 +900,36 @@ def _target_composer(info, chat):
     return info.get("edit") is not None and (not chat or _chat_is_target(info.get("chat"), chat)[0])
 
 
-def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15):
-    """UIA may lag behind posted WM_CHAR. A mismatch must settle before any rewrite.
+def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15,
+                         *, deadline=None, should_stop=None):
+    """Wait for the original WM_CHAR write to appear before treating a mismatch as settled.
 
-    以前只读 4 次（约 0.4 秒）：微信偶尔还没把 WM_CHAR 落进控件模型，回读到
-    空框且「稳定」，紧接着收尾时又读到刚掉进去的字。结果探测字留在输入框，
-    下一次发送直接报 input_not_empty，这台机器就再也发不出去。
-    现在多等一会儿，并且「期望有字却读到空」不算稳定 —— 空恰恰是延迟的形态。
+    A stable prefix is still incomplete while the window queue is catching up. Normal
+    sends supply a deadline; encoding probes keep their short, fixed read budget.
     """
     previous = None
     observed = None
-    info = None
-    for attempt in range(attempts):
+    info = {}
+    if deadline is None:
+        max_reads = attempts
+    else:
+        # Keep a hard read cap as well as the wall-clock deadline. Tests and a
+        # stalled timer must not turn a bounded UIA wait into an unbounded loop.
+        max_reads = max(attempts, min(64, int(max(0.0, deadline - time.monotonic())
+                                      / max(0.001, gap)) + 2))
+    for attempt in range(max_reads):
+        if should_stop and should_stop():
+            return info, observed, False
+        if deadline is not None and time.monotonic() >= deadline:
+            return info, observed, False
         if attempt:
-            time.sleep(gap)
+            delay = gap if deadline is None else min(gap, max(0.0, deadline - time.monotonic()))
+            if delay:
+                time.sleep(delay)
+            if should_stop and should_stop():
+                return info, observed, False
+            if deadline is not None and time.monotonic() >= deadline:
+                return info, observed, False
         info = read_ui(hwnd)
         if not _target_composer(info, chat):
             return info, None, False
@@ -922,9 +938,13 @@ def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15):
         if observed == expected:
             return info, observed, True
         # WM_CHAR 逐字落入，UIA 连续读到同一段前缀也可能只是队列尚未排空。
-        # 仍在原有回读次数内等齐正文；目标变化、超时和草稿保护沿用原判据。
         if attempt >= 3 and value == previous and observed:
-            if not expected.startswith(observed) or attempt + 1 == attempts:
+            if not expected.startswith(observed):
+                return info, observed, True
+            # A stable prefix can still be WM_CHAR messages waiting in Qt's
+            # queue. With a send deadline, wait for the original write to land;
+            # never append a guessed suffix or replace a possibly user-edited draft.
+            if deadline is None and attempt + 1 == attempts:
                 return info, observed, True
         previous = value
     return info, observed, False
@@ -1046,7 +1066,7 @@ def _uia_write(edit, text):
 
 
 def _type_text(sender, edit, text, *, mode, char_gap=0.04,
-               strip_unencodable=True, log=None, should_stop=None):
+               strip_unencodable=True, log=None, should_stop=None, chat=None):
     """后台仅投递窗口消息，避免控件写入意外激活微信。"""
     log = log or _noop
     expected = _expected_text(text, mode, strip_unencodable)
@@ -1061,16 +1081,46 @@ def _type_text(sender, edit, text, *, mode, char_gap=0.04,
         hwnd = int(getattr(sender, "hwnd", 0) or 0)
     except Exception:
         hwnd = 0
-    if _has_foreground(hwnd) and _uia_write(edit, expected):
+    foreground = _has_foreground(hwnd)
+    if foreground and _uia_write(edit, expected):
         if hwnd not in _UIA_WRITE_LOGGED:
             _UIA_WRITE_LOGGED.add(hwnd)
             log("后台通道：打字通道 = UIA SetValue")
         return True, skipped
-    log("后台通道：UIA SetValue 不可用，回退 WM_CHAR")
+    log("后台通道：使用 WM_CHAR 写入并回读")
     options = dict(char_gap=char_gap, strip_unencodable=strip_unencodable, mode=mode)
     if should_stop is not None:
         options['should_stop'] = should_stop
-    return sender.type_text(text, **options)
+    if foreground or not chat:
+        return sender.type_text(text, **options)
+    try:
+        from send_attempt import operation_for_call
+    except ImportError:
+        from .send_attempt import operation_for_call
+    operation = operation_for_call(len(text))
+    for offset in range(0, len(expected), 32):
+        if (should_stop and should_stop()) or not operation.can_continue():
+            return False, skipped
+        if offset:
+            current = read_ui(hwnd)
+            if (not _target_composer(current, chat)
+                    or _composer_text(current.get("value")) != _composer_text(expected[:offset])):
+                return False, skipped
+        piece = expected[offset:offset + 32]
+        ok, _piece_skipped = sender.type_text(piece, **options)
+        if not ok:
+            return False, skipped
+        end = offset + len(piece)
+        if end < len(expected):
+            # Backpressure comes from the actual composer, not just a typing
+            # delay. At most one chunk can be pending in the window queue.
+            _info, observed, _stable = _read_typed_composer(
+                hwnd, chat, _composer_text(expected[:end]),
+                deadline=min(time.monotonic() + 5.0, operation.started + operation.budget),
+                should_stop=should_stop)
+            if observed != _composer_text(expected[:end]):
+                return False, skipped
+    return True, skipped
 
 
 # ---------------------------------------------------------------- 读取端（文档 §5.2）
@@ -1697,7 +1747,7 @@ _MODE_LOGGED = set()
 
 def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
          strip_unencodable=True, verify=True, unhide=True, char_mode="auto",
-         *, allow_legacy_invoke=True):
+         *, allow_legacy_invoke=True, foreground_guard=None):
     """一步发完：物化 → 切会话 → 伪焦点打字 → 点发送 → 回读确认。
 
     返回 `(ok, reason)`。`reason` 是稳定枚举：
@@ -1707,7 +1757,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
     | sent / sent_partial | ✅ | 提交后原输入框清空（partial=跳过了不能编码的字） |
     | sent_unverified | ✅ | 已尝试提交，无法核对原输入框，禁止重发 |
     | no_window / minimized / send_point_unavailable | ❌ | 找不到窗口 / 未能恢复最小化 / 发送按钮离屏 |
-    | foreground_required | ❌ | 尚未切会话或输入，旧版后台 Invoke 交由自动模式改走前台 |
+    | foreground_required | ❌ | 尚未切会话或输入，仅允许自动模式准备前台 |
     | tree_not_ready / no_input_field | ❌ | 控件树没物化 / 当前不在聊天页 |
     | chat_not_found | ❌ | 会话不在列表里（退回前台通道搜索） |
     | no_send_button / input_not_empty | ❌ | 找不到按钮 / 输入框里还有草稿 |
@@ -1726,9 +1776,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
     operation = operation_for_call(len(str(text or '')))
     if not operation.can_continue():
         raise SendPreparationStopped('background preparation stopped')
-    # WM_CHAR 里的 CR/LF 可能被当作按键或被吞掉。后台每个气泡用空格保留段落分隔，
-    # 前台剪贴板通道仍可原样粘贴多行；不要把格式差异当作编码失效。
-    text = re.sub(r"[ \t]*\n[ \t\n]*", " ", _composer_text("" if text is None else str(text)))
+    text = _composer_text("" if text is None else str(text))
     if not text:
         return False, "empty"
 
@@ -1746,6 +1794,18 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
         operation.record('cancelled', 'uia_search_busy')
         raise SendPreparationStopped('UIA navigation still running')
     version = _running_wechat_version(hwnd)
+    # 4.2.2.13 会吞掉 WM_CHAR 代理对，剩下的前后文会变成一份不完整草稿。
+    # 在任何输入前分流，不能发现缺字之后才切前台重写。
+    value_only = foreground_guard is not None or (
+        version == (4, 2, 2, 13) and any(ord(char) > 0xffff for char in text))
+    if value_only:
+        if not _has_foreground(hwnd):
+            return False, "foreground_required"
+        if foreground_guard is not None and (not chat or not foreground_guard()):
+            return False, "foreground_changed"
+    else:
+        # WM_CHAR 里的 CR/LF 可能被当作按键或被吞掉，整段 UIA 写入可保留多行。
+        text = re.sub(r"[ \t]*\n[ \t\n]*", " ", text)
     prefer_click = not version or version >= (4, 2)
     if not prefer_click and not allow_legacy_invoke:
         log("后台通道：输入前改用前台（wechatVersion=%s）" % ".".join(map(str, version)))
@@ -1773,7 +1833,9 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                     return False, "tree_not_ready"
                 watch.minimize_on_exit = False
             watch.start()
-            info = _ensure_tree(hwnd, log=log, unhide=unhide, want_edit=bool(chat), wake=False)
+            # UIA 兜底已选定账号和会话，此处只读，不再展开搜索或切换目标。
+            info = (read_ui(hwnd) if foreground_guard is not None else
+                    _ensure_tree(hwnd, log=log, unhide=unhide, want_edit=bool(chat), wake=False))
             if watch.user_takeover:
                 return False, "foreground_changed"
             if user32.IsIconic(hwnd):
@@ -1783,14 +1845,14 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
 
             # 先切会话，再看输入框：微信可能停在朋友圈 / 通讯录，
             # 这时 edit 不存在，但会话列表行还在，点一下就能回到聊天页。
-            if chat and not open_chat(sender, chat, log=log):
+            if foreground_guard is None and chat and not open_chat(sender, chat, log=log):
                 if watch.user_takeover:
                     return False, "foreground_changed"
                 reason = "chat_mismatch" if operation.result.status == 'identity_mismatch' else "chat_not_found"
                 return False, reason
 
             info = read_ui(hwnd)                   # 切过会话要重读（按钮位置会变）
-            if info["edit"] is None:
+            if info["edit"] is None and foreground_guard is None:
                 # 点完会话后微信会重建一次控件树（实测 150 → 81 再回来），补一次物化
                 info = _ensure_tree(hwnd, log=log, unhide=False, wake=False)
             # 导航期间用户可能重新最小化微信，旧的 UIA 矩形仍然可读。
@@ -1823,15 +1885,21 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 return False, "input_unreadable"
             chat = chat or info.get("chat")  # CLI 没有指定目标时也绑定当前会话
 
-            if watch.user_takeover:
+            def stopped():
+                return watch.user_takeover or (value_only and not _has_foreground(hwnd))
+
+            if stopped():
                 return False, "foreground_changed"
             configured = str(char_mode or "auto").lower()
-            previous = _CONFIGURED_MODES.get(int(hwnd))
-            if previous is not None and previous != configured:
-                # 用户主动改选项才重置候选；同一个设置不能每条消息都盖掉实测结果。
-                _DETECTED_MODES.pop(int(hwnd), None)
-            _CONFIGURED_MODES[int(hwnd)] = configured
-            mode = _DETECTED_MODES.get(int(hwnd), configured)
+            if value_only:
+                # SetValue 的成功不能证明窗口消息的编码，保留原来的检测结果。
+                mode = "utf16"
+            else:
+                previous = _CONFIGURED_MODES.get(int(hwnd))
+                if previous is not None and previous != configured:
+                    _DETECTED_MODES.pop(int(hwnd), None)
+                _CONFIGURED_MODES[int(hwnd)] = configured
+                mode = _DETECTED_MODES.get(int(hwnd), configured)
             if mode in (None, "", "auto"):
                 mode = detect_char_mode(hwnd, log=log, chat=chat,
                                         should_stop=lambda: watch.user_takeover)
@@ -1850,13 +1918,15 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if not confirmed:
                     return False, "gbk_unsupported"
                 mode = confirmed
-            if mode not in _MODE_LOGGED:
+            if not value_only and mode not in _MODE_LOGGED:
                 _MODE_LOGGED.add(mode)
                 log("后台通道：打字编码 = %s（后台使用 WM_CHAR）" % mode)
-            # 校验失败本身无法区分丢字、格式差异和乱码。只有短探测读回正确，才重写正文。
+            # 账号和策略复核也可能等待 UIA，必须在这些检查完成后取最新的输入框。
             for attempt in range(2):
                 if not operation.can_continue():
                     raise SendPreparationStopped('background input stopped')
+                if foreground_guard is not None and not foreground_guard():
+                    return False, "foreground_changed"
                 current = read_ui(hwnd)
                 if user32.IsIconic(hwnd):
                     return False, "input_dirty" if draft_dirty else "minimized"
@@ -1865,20 +1935,33 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 expected = _composer_text(_expected_text(text, mode, strip_unencodable))
                 if not expected:
                     return False, "content_mismatch" if attempt else "gbk_unsupported"
-                if watch.user_takeover:
+                if stopped() or not operation.can_continue():
                     return False, "input_dirty" if attempt else "foreground_changed"
                 input_before = _input_snapshot()
                 draft_dirty = True
-                operation.record('input_started', 'background_input')
-                ok, skipped = _type_text(sender, current.get("edit"), text,
-                                         mode=mode, char_gap=char_gap,
-                                         strip_unencodable=strip_unencodable, log=log,
-                                         should_stop=lambda: watch.user_takeover)
+                if value_only:
+                    operation.record('input_started', 'foreground_value')
+                    ok, skipped = _uia_write(current["edit"], text), []
+                else:
+                    operation.record('input_started', 'background_input')
+                    ok, skipped = _type_text(sender, current.get("edit"), text,
+                                             mode=mode, char_gap=char_gap,
+                                             strip_unencodable=strip_unencodable, log=log,
+                                             should_stop=lambda: stopped() or not operation.can_continue(),
+                                             chat=chat)
                 if not ok:
                     sender.end_input()
                     return False, "input_dirty"
                 time.sleep(TIMING["sendEnabled"])
-                info, observed, stable = _read_typed_composer(hwnd, chat, expected)
+                composer_deadline = (min(time.monotonic() + 5.0,
+                                         operation.started + operation.budget)
+                                     if value_only or input_before[0] != hwnd else None)
+                info, observed, stable = _read_typed_composer(
+                    hwnd, chat, expected, deadline=composer_deadline,
+                    should_stop=lambda: stopped() or not operation.can_continue())
+                if stopped() or not operation.can_continue():
+                    sender.end_input()
+                    return False, "input_dirty"
                 if chat and not _chat_is_target(info.get("chat"), chat)[0]:
                     sender.end_input()
                     return False, "chat_mismatch"
@@ -1888,7 +1971,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 log("后台通道：正文校验不符（编码=%s，预期长度=%d，回读长度=%s，稳定=%s）"
                     % (mode, len(expected), len(observed) if observed is not None else "未知", stable))
                 # 窗口消息可能只到达一部分。正文前缀不能当作编码错误清空重写。
-                if input_before[0] != hwnd and observed and expected.startswith(observed):
+                if value_only or (input_before[0] != hwnd and observed and expected.startswith(observed)):
                     return False, "input_dirty"
                 if not stable or not _reset_typed_composer(hwnd, chat, info.get("value"), input_before):
                     log("后台通道：无法确认本次输入已清空，停止发送")
@@ -1922,11 +2005,45 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 return False, "input_dirty"
             button = info.get("send_button")
             invoke = None
-            if button is not None:
-                if not button.IsEnabled:
+            button_deadline = min(time.monotonic() + 3.0,
+                                  operation.started + operation.budget)
+            button_reads = 0
+            while button is not None and not button.IsEnabled:
+                if (stopped() or operation.expired()
+                        or time.monotonic() >= button_deadline or button_reads >= 30):
                     sender.end_input()
-                    log("后台通道：正文回读正确，但发送按钮仍不可用，保留草稿")
+                    log("后台通道：发送按钮未在等待期限内可用，保留草稿")
                     return False, "input_dirty"
+                time.sleep(min(0.1, max(0.0, button_deadline - time.monotonic())))
+                button_reads += 1
+                if stopped() or not operation.can_continue():
+                    sender.end_input()
+                    return False, "input_dirty"
+                info = read_ui(hwnd)
+                if chat and not _chat_is_target(info.get("chat"), chat)[0]:
+                    sender.end_input()
+                    return False, "chat_mismatch"
+                if not _target_composer(info, chat) or _composer_text(info.get("value")) != expected:
+                    sender.end_input()
+                    return False, "input_dirty"
+                xy = info.get("send_xy")
+                if xy is None:
+                    sender.end_input()
+                    return False, "input_dirty"
+                button = info.get("send_button")
+                if button is None:
+                    sender.end_input()
+                    return False, "input_dirty"
+            if foreground_guard is not None:
+                if not foreground_guard():
+                    return False, "input_dirty"
+                # 复核期间用户可能接管输入或弹出另一个对话框，旧坐标不能复用。
+                info = read_ui(hwnd)
+                xy, button = info.get("send_xy"), info.get("send_button")
+                if (not _target_composer(info, chat) or _composer_text(info.get("value")) != expected
+                        or not xy or button is None or not button.IsEnabled):
+                    return False, "input_dirty"
+            if button is not None:
                 if not prefer_click:
                     try:
                         invoke = button.GetInvokePattern().Invoke
@@ -1937,13 +2054,14 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 sender.end_input()
                 log("后台通道：发送按钮移出可用窗口范围，保留草稿")
                 return False, "input_dirty"
-            if watch.user_takeover:
+            if stopped():
                 sender.end_input()
                 return False, "input_dirty"
-            stage = 'background_invoke' if invoke is not None else 'background_click'
+            stage = 'foreground_click' if value_only else (
+                'background_invoke' if invoke is not None else 'background_click')
             if not operation.begin_effect(stage):
                 raise SendPreparationStopped('background submission stopped')
-            if watch.user_takeover:
+            if stopped():
                 sender.end_input()
                 return False, "input_dirty"
             version_label = ".".join(map(str, version)) if version else "unknown"
@@ -1953,7 +2071,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             else:
                 sender.click_screen(*xy)
             operation.record('submitted', stage)
-            if not expected.isascii():
+            if not value_only and not expected.isascii():
                 _remember_char_mode(hwnd, mode, log)
             time.sleep(TIMING["afterClick"])
             sender.end_input()
@@ -1986,7 +2104,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 return False, "input_dirty"
             return False, "uipi_denied"
         except Exception as e:                     # noqa: BLE001
-            log("后台通道异常：%r" % (e,))
+            log("后台通道异常：type=%s winerror=%s" % (type(e).__name__, getattr(e, 'winerror', None)))
             if draft_dirty:
                 sender.end_input()
                 log("后台通道：打字中断，草稿可能残留在输入框")
@@ -1996,7 +2114,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
 
 def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
          strip_unencodable=True, verify=True, unhide=True, char_mode="auto",
-         *, allow_legacy_invoke=True):
+         *, allow_legacy_invoke=True, foreground_guard=None):
     """Compatible tuple entry; share the caller's logical preparation budget."""
     try:
         from send_attempt import logical_operation, SendPreparationStopped
@@ -2007,7 +2125,7 @@ def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             return False, 'error:SendPreparationStopped'
         try:
             outcome = _send_once(text, chat, hwnd, log, char_gap, strip_unencodable, verify, unhide, char_mode,
-                                 allow_legacy_invoke=allow_legacy_invoke)
+                                 allow_legacy_invoke=allow_legacy_invoke, foreground_guard=foreground_guard)
         except SendPreparationStopped:
             return False, 'error:SendPreparationStopped'
         ok, reason = outcome

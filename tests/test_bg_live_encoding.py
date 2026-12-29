@@ -355,6 +355,78 @@ class LiveEncodingTests(unittest.TestCase):
         self.assertEqual(self.state['clicks'], 1)
         self.assertEqual(self.state['clears'], 0)
 
+    def test_42213_surrogate_loss_is_prevented_before_any_background_write(self):
+        self.state.update(actual='utf16', foreground=9876)
+        with patch.object(bg, '_running_wechat_version', return_value=(4, 2, 2, 13)), \
+                patch.object(bg, 'open_chat') as navigate, patch.object(bg, '_uia_write') as write:
+            for allow_legacy in (True, False):
+                for text in ('前缀' * 30 + '🐋', '扩展字𠮷'):
+                    self.assertEqual(bg.send(text, chat='测试群', hwnd=4242, allow_legacy_invoke=allow_legacy),
+                                     (False, 'foreground_required'))
+            write.assert_not_called()
+            navigate.assert_not_called()
+        self.assertEqual((self.state['modes'], self.state['text'], self.state['clicks']), ([], '', 0))
+
+    def test_42213_plain_chinese_still_uses_background_window(self):
+        self.state.update(actual='utf16', foreground=9876)
+        with patch.object(bg, '_running_wechat_version', return_value=(4, 2, 2, 13)), \
+                patch.object(bg, '_uia_write') as write:
+            self.assertEqual(self.send(), (True, 'sent'))
+            write.assert_not_called()
+        self.assertEqual(self.state['modes'], ['utf16'])
+
+    def test_42213_foreground_writes_full_unicode_once_without_changing_char_mode(self):
+        self.state.update(actual='utf16', uia_ok=True, send_button=SimpleNamespace(IsEnabled=True))
+        body = '第一行🐋\n第二行𠮷'
+        bg._DETECTED_MODES[4242] = 'gbk'
+        with patch.object(bg, '_running_wechat_version', return_value=(4, 2, 2, 13)), \
+                patch.object(bg, '_uia_write', wraps=bg._uia_write) as write, \
+                patch.object(bg, 'open_chat') as navigate:
+            self.assertEqual(bg.send(body, chat='测试群', hwnd=4242, foreground_guard=lambda: True),
+                             (True, 'sent'))
+            navigate.assert_not_called()
+            write.assert_called_once()
+        self.assertEqual(bg._DETECTED_MODES[4242], 'gbk')
+        self.assertEqual(self.state['sent'], [body])
+        self.assertEqual(self.state['modes'], [])
+
+    def test_42213_failed_value_pattern_never_degrades_to_lossy_wm_char(self):
+        self.state.update(actual='utf16', uia_ok=False)
+        with patch.object(bg, '_running_wechat_version', return_value=(4, 2, 2, 13)):
+            self.assertFalse(bg.send('中文🐋', chat='测试群', hwnd=4242)[0])
+        self.assertEqual((self.state['modes'], self.state['text'], self.state['clicks']), ([], '', 0))
+
+    def test_42213_guard_cannot_authorize_a_stale_composer_snapshot(self):
+        self.state.update(send_button=SimpleNamespace(IsEnabled=True))
+        for when in ('before_input', 'before_click'):
+            with self.subTest(when=when):
+                self.state.update(actual='utf16', uia_ok=True, text='', foreground=4242, clicks=0)
+                def guard():
+                    if when == 'before_input' or self.state['text']:
+                        self.state['text'] = '用户接管'
+                    return True
+                with patch.object(bg, '_running_wechat_version', return_value=(4, 2, 2, 13)):
+                    self.assertFalse(bg.send('原文🐋', chat='测试群', hwnd=4242, foreground_guard=guard)[0])
+                self.assertEqual(self.state['text'], '用户接管')
+                self.assertEqual(self.state['clicks'], 0)
+
+    def test_42213_user_switch_or_policy_change_after_value_preserves_draft(self):
+        for change in ('foreground', 'policy', 'body'):
+            with self.subTest(change=change):
+                self.state.update(actual='utf16', uia_ok=True, text='', foreground=4242)
+                def write(_, text):
+                    self.state['text'] = text if change != 'body' else '其他草稿'
+                    if change == 'foreground':
+                        self.state['foreground'] = 9876
+                    return True
+                with patch.object(bg, '_running_wechat_version', return_value=(4, 2, 2, 13)), \
+                        patch.object(bg, '_uia_write', side_effect=write):
+                    result = bg.send('原文🐋', chat='测试群', hwnd=4242,
+                                     foreground_guard=lambda: change != 'policy' or not self.state['text'])
+                self.assertEqual(result, (False, 'input_dirty'))
+                self.assertEqual(self.state['text'], '其他草稿' if change == 'body' else '原文🐋')
+                self.assertEqual((self.state['modes'], self.state['clears'], self.state['clicks']), ([], 0, 0))
+
     def test_partial_background_write_cannot_be_replaced_by_uia(self):
         self.state.update(actual='utf16', foreground=9876, uia_ok=True)
 
@@ -382,7 +454,7 @@ class LiveEncodingTests(unittest.TestCase):
     def test_delayed_background_prefix_waits_for_the_original_write(self):
         self.state.update(actual='utf16', foreground=9876, uia_ok=True)
         original = bg.read_ui
-        pending_reads = 5
+        pending_reads = 12
 
         def lagged_read(hwnd):
             nonlocal pending_reads
@@ -397,6 +469,145 @@ class LiveEncodingTests(unittest.TestCase):
         self.assertEqual(self.state['modes'], ['utf16'])
         self.assertEqual(self.state['sent'], ['鲸鲸测试'])
         self.assertEqual(self.state['clicks'], 1)
+        self.assertEqual(self.state['clears'], 0)
+
+    def test_delayed_send_button_waits_without_retyping_or_submitting_early(self):
+        self.state.update(actual='utf16', foreground=9876)
+
+        class DelayedButton:
+            @property
+            def IsEnabled(_self):
+                return self.state.get('ready_reads', 0) >= 12
+
+        self.state['send_button'] = DelayedButton()
+        original = bg.read_ui
+
+        def counted_read(hwnd):
+            info = original(hwnd)
+            if self.state['text'] == '鲸鲸测试':
+                self.state['ready_reads'] = self.state.get('ready_reads', 0) + 1
+            return info
+
+        with patch.object(bg, 'read_ui', side_effect=counted_read):
+            self.assertEqual(self.send(char_mode='utf16'), (True, 'sent'))
+        self.assertEqual(self.state['modes'], ['utf16'])
+        self.assertEqual(self.state['sent'], ['鲸鲸测试'])
+        self.assertEqual(self.state['clicks'], 1)
+
+    def test_long_background_text_waits_for_each_chunk_before_appending(self):
+        self.state.update(actual='utf16', foreground=9876)
+        body = '后台消息🐋' * 18
+        pieces = []
+        acknowledged = ''
+        original = bg.read_ui
+
+        def write_piece(text, **_options):
+            self.assertEqual(self.state['text'], acknowledged,
+                             'next chunk must wait for the preceding draft to be observed')
+            self.assertLessEqual(len(text), 32, 'limit queued characters before UIA acknowledgement')
+            pieces.append(text)
+            self.state['modes'].append('utf16')
+            self.state['text'] += text
+            return True, []
+
+        def acknowledge(hwnd):
+            nonlocal acknowledged
+            info = original(hwnd)
+            acknowledged = self.state['text']
+            return info
+
+        with patch.object(bg.WeChatSender, 'type_text', side_effect=write_piece), \
+                patch.object(bg, 'read_ui', side_effect=acknowledge):
+            self.assertEqual(bg.send(body, chat='测试群', hwnd=4242, char_mode='utf16'), (True, 'sent'))
+        self.assertEqual(''.join(pieces), body)
+        self.assertGreater(len(pieces), 1)
+        self.assertEqual(self.state['sent'], [body])
+        self.assertEqual(self.state['clicks'], 1)
+        self.assertEqual(self.state['clears'], 0)
+
+    def test_user_takeover_while_waiting_for_send_button_keeps_unsent_draft(self):
+        self.state.update(actual='utf16', foreground=9876)
+        watch = SimpleNamespace(changed=False, user_takeover=False, started_input=123)
+
+        class DelayedButton:
+            @property
+            def IsEnabled(_self):
+                watch.user_takeover = True
+                return False
+
+        self.state['send_button'] = DelayedButton()
+        self.assertEqual(self.send_with_watch(watch), (False, 'input_dirty'))
+        self.assertEqual(self.state['text'], '鲸鲸测试')
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertEqual(self.state['clears'], 0)
+
+    def test_long_background_text_stops_if_draft_changes_between_chunks(self):
+        self.state.update(actual='utf16', foreground=9876)
+        original = bg.read_ui
+        pieces = []
+        reads_after_write = 0
+
+        def write_piece(text, **_options):
+            pieces.append(text)
+            self.state['text'] += text
+            return True, []
+
+        def changed_draft(hwnd):
+            nonlocal reads_after_write
+            if pieces:
+                reads_after_write += 1
+                if reads_after_write == 2:
+                    self.state['text'] = '用户接着输入的草稿'
+            return original(hwnd)
+
+        with patch.object(bg.WeChatSender, 'type_text', side_effect=write_piece), \
+                patch.object(bg, 'read_ui', side_effect=changed_draft):
+            self.assertEqual(bg.send('后台消息' * 24, chat='测试群', hwnd=4242, char_mode='utf16'),
+                             (False, 'input_dirty'))
+        self.assertEqual(len(pieces), 1)
+        self.assertEqual(self.state['text'], '用户接着输入的草稿')
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertEqual(self.state['clears'], 0)
+
+    def test_waiting_for_send_button_rechecks_the_target_conversation(self):
+        self.state.update(actual='utf16', foreground=9876)
+        original = bg.read_ui
+
+        class DelayedButton:
+            @property
+            def IsEnabled(_self):
+                self.state['button_waiting'] = True
+                return False
+
+        self.state['send_button'] = DelayedButton()
+
+        def switched_read(hwnd):
+            if self.state.get('button_waiting'):
+                self.state['chat'] = '另一个群'
+            return original(hwnd)
+
+        with patch.object(bg, 'read_ui', side_effect=switched_read):
+            self.assertEqual(self.send(char_mode='utf16'), (False, 'chat_mismatch'))
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertEqual(self.state['clears'], 0)
+
+    def test_background_readback_cannot_extend_the_logical_send_budget(self):
+        try:
+            import send_attempt as attempts
+        except ImportError:
+            from bridge import send_attempt as attempts
+        self.state.update(actual='utf16', foreground=9876, short_first=True)
+        elapsed = [0.0]
+        clock = SimpleNamespace(monotonic=lambda: elapsed[0],
+                                sleep=lambda delay: elapsed.__setitem__(0, elapsed[0] + delay))
+        watch = SimpleNamespace(changed=False, user_takeover=False, started_input=123)
+        with patch.object(bg, 'time', clock), patch.object(attempts, 'time', clock):
+            with attempts.logical_operation() as operation:
+                operation.started = -38.0  # Only two seconds remain in the original 40-second send.
+                self.assertEqual(self.send_with_watch(watch), (False, 'input_dirty'))
+        self.assertLessEqual(elapsed[0], 2.001)
+        self.assertEqual(self.state['modes'], ['utf16'])
+        self.assertEqual(self.state['clicks'], 0)
         self.assertEqual(self.state['clears'], 0)
 
     def test_background_legacy_uses_gbk_without_typing_a_probe(self):
