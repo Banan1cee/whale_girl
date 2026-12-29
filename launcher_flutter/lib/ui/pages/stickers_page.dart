@@ -15,6 +15,7 @@ import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
 part 'sticker_dialogs.dart';
+part 'sticker_deliveries_dialog.dart';
 part 'sticker_pack_dialogs.dart';
 
 const _listFields = <String>[
@@ -1738,6 +1739,16 @@ class _StickersPageState extends State<StickersPage> {
                         _currentGroup != null &&
                         !_isPackGroup(_currentGroup)
                     ? _upload
+                    : null,
+              ),
+              LauncherButton(
+                '最近发图',
+                icon: Icons.history,
+                onPressed: _online && _enabled && !_busy
+                    ? () => showDialog<void>(
+                        context: context,
+                        builder: (_) => _StickerDeliveriesDialog(controller: c),
+                      )
                     : null,
               ),
               LauncherButton(
