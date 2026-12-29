@@ -3,6 +3,7 @@
 const { listAgentPluginTools } = require('../services/agentPluginTools');
 const { SPECS: HOST_SPECS } = require('./hostTools');
 const { MAX_CALLS } = require('./agentLoop');
+const { isVerifiedOwner } = require('../core/master');
 
 // 接管搜索或回复的插件仍是唯一决策者；内置聊天不再额外跑一个检索分类器。
 function eligible(bot) {
@@ -64,8 +65,11 @@ function catalog(bot, onUse, msg) {
 function hostTools(bot, msg, onUse) {
   const context = { bot, msg: msg || {} };
   const tools = [];
+  // 工具清单生成后可能经历配置热更新，调用时仍须满足初始和当前两次认证。
+  const authorized = () => context.msg.isMaster === true && isVerifiedOwner(bot.config, context.msg);
+  const owner = authorized();
   for (const spec of HOST_SPECS) {
-    if (spec.ownerOnly && context.msg.isMaster !== true) continue;
+    if (spec.ownerOnly && !owner) continue;
     if (spec.privateOnly && context.msg.chatType === 'group') continue;
     let available = false;
     try { available = spec.available(context) === true; } catch { available = false; }
@@ -81,7 +85,7 @@ function hostTools(bot, msg, onUse) {
       description: spec.brief,
       parameters: spec.parameters,
       execute: async (args, { signal } = {}) => {
-        if (signal?.aborted || !eligible(bot)) throw new Error('agent_tool_disabled');
+        if (signal?.aborted || !eligible(bot) || (spec.ownerOnly && !authorized())) throw new Error('agent_tool_disabled');
         if (spec.group === 'write' && acted) {
           return { ok: false, reason: 'already_called', hint: '这一轮已经执行过一次了，别重复点' };
         }

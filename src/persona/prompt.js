@@ -148,7 +148,7 @@ const GROUP_RULES = [
 
 // 群聊切换发言人时只更新本轮状态，以免沿用上一个人的身份或交流偏好。
 function speakerBlock(persona, isMaster, isGroup, masterReason) {
-  if (!isMaster) return isGroup
+  if (!isMaster && masterReason !== 'nickname') return isGroup
     ? '- 身份：这条不是主人发的，没有命令权。'
     : '【关系边界】当前发言者不是主人，没有命令权。';
   const ownerName = String(persona.ownerName || '').trim() || '主人';

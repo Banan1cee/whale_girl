@@ -92,7 +92,7 @@ test('朋友圈主动评论：读取完成后评论名单内联系人的一条�
 
 });
 
-test('朋友圈主动评论：三号合一——名单、发布者和主人都认 wxid/自定义微信号/昵称', (t) => {
+test('朋友圈主动评论的显式名单支持联系人别名，默认主人仅认绑定 ID', (t) => {
   const contacts = [
     { wxid: 'wx_peer', name: '阿鱼', remark: '鱼备注', wechatId: 'fish_wechat' },
     { wxid: 'wx_master', name: '主人', remark: '', wechatId: 'master_wechat' },
@@ -105,7 +105,7 @@ test('朋友圈主动评论：三号合一——名单、发布者和主人都�
   for (const form of ['wx_master', 'master_wechat', '主人']) {
     const f = fixture(t, { contacts, moments: { autoCommentTargets: '' } });
     f.config.persona.master = { names: [], wxids: [form] };
-    assert.equal(f.service.allowed('wx_master'), true, form);
+    assert.equal(f.service.allowed('wx_master'), form === 'wx_master', form);
     assert.equal(f.service.allowed('wx_peer'), false, form);
   }
   // 重名不猜：两个人同名时不能把动态归到其中任何一个

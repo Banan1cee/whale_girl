@@ -232,29 +232,7 @@ function careWhitelist(config = {}) {
 
 /** 保留旧入口；主动目标与消息判定共用主人身份事实。 */
 function isMasterTarget(config, wxid, contacts = null) {
-  return masterTargetFacts(config, wxid, contacts).isMaster;
-}
-
-/**
- * 白名单是否被显式配置过（空数组 = 没配，走默认值）。
- * wxid 没填时可用主人昵称从联系人缓存里补。
- */
-function hasExplicitWhitelist(config) {
-  return configuredWhitelist(config).length > 0;
-}
-
-/** 昵称 → wxid（主人名单只填了昵称时的兜底） */
-function resolveByName(config, contacts) {
-  if (!contacts || !Array.isArray(contacts.items)) return [];
-  const wanted = masterLists(config).names.map(name => name.toLowerCase());
-  if (!wanted.length) return [];
-  const out = [];
-  for (const item of contacts.items) {
-    if (item.isGroup || ![item.name, item.remark, item.label].some(value => wanted.includes(String(value || '').trim().toLowerCase()))) continue;
-    const facts = masterTargetFacts(config, item.wxid, contacts);
-    if (facts.weakMatch && !out.some(id => sameWxid(id, item.wxid))) out.push(item.wxid);
-  }
-  return out;
+  return masterTargetFacts(config, wxid, contacts).verified;
 }
 
 /**
@@ -269,12 +247,7 @@ function resolveByName(config, contacts) {
 function careTargets(config, options = {}) {
   const { contacts = null } = options;
   const { onlyMaster: master, allowOthers: others, allowGroups: groups } = carePermissions(config, options);
-  let whitelist = careWhitelist(config);
-  // 主人只填了昵称、没填 wxid：从联系人缓存里把 wxid 补进默认白名单
-  if (!hasExplicitWhitelist(config) && config.wechat?.whitelistOnly !== true && contacts) {
-    const extra = resolveByName(config, contacts);
-    if (extra.length) whitelist = [...new Set([...whitelist, ...extra])];
-  }
+  const whitelist = careWhitelist(config);
   const out = [];
   for (const raw of whitelist) {
     const entry = String(raw).trim();

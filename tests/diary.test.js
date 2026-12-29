@@ -175,6 +175,22 @@ test('日记：索引只存摘要，readForChat 能按日期或最新读取', as
   assert.equal(f.service.readForChat('../../etc/passwd'), null);
 });
 
+test('日记只使用已绑定的私聊，昵称、称呼及其他会话中的同名记录均不授权', async t => {
+  const f = fixture(t);
+  f.config.diary.sendToOwner = true;
+  f.config.persona.master.wxids = [];
+  assert.equal(f.service.ownerTarget(), null);
+  f.config.persona.master.names = [];
+  assert.equal(f.service.ownerTarget(), null);
+  f.config.persona.master.wxids = ['wxid_master'];
+  const target = f.service.ownerTarget();
+  f.config.persona.master.wxids = [];
+  f.service.deliver(target, '模拟日记');
+  await f.service.generate();
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.queued.length, 0);
+});
+
 test('日记：没配置主人时不生成', async (t) => {
   const f = fixture(t);
   f.config.persona.master = { names: [], wxids: [] };

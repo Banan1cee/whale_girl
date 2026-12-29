@@ -70,7 +70,7 @@ const admin = {
   handleAdmin({ msg, clean, key, state, isMaster, nowMs }) {
     if (msg.platform !== 'wechat' || msg.chatType !== 'private' || msg.contentSource !== 'text'
         || msg.replyToName || msg.replyToUserId) return null;
-    // 不接受昵称兜底或上游传来的 isMaster 标记作为管理凭据。
+    // 管理操作独立复核当前绑定，避免沿用配置热更新前的认证结果。
     isMaster = isVerifiedOwner(this.config, msg);
     const adminCfg = this.config.admin || {};
     const spell = String(adminCfg.spell || '').trim();

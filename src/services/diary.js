@@ -5,7 +5,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { toBool } = require('../infra/features');
 const { describeError } = require('../infra/errors');
-const { matchMaster } = require('../core/master');
+const { isVerifiedOwner, masterLists } = require('../core/master');
 const { roleBlock } = require('../persona/profile');
 const time = require('../infra/time');
 const { replaceFileAtomicSync } = require('../infra/atomicFile');
@@ -226,16 +226,10 @@ class DiaryService {
     return this.pending;
   }
 
-  /** 主人私聊会话。只认 persona.master 的 wxid / 昵称；没配时退回 persona.ownerName。 */
+  /** 日记可能发回原会话，只有会话本身的绑定 ID 能确定接收者。 */
   ownerTarget() {
     const persona = this.config.persona || {};
-    const master = persona.master || {};
-    const names = (Array.isArray(master.names) ? master.names : []).map((x) => String(x || '').trim()).filter(Boolean);
-    const wxids = (Array.isArray(master.wxids) ? master.wxids : []).map((x) => String(x || '').trim()).filter(Boolean);
-    if (!names.length && !wxids.length && persona.ownerName) names.push(String(persona.ownerName).trim());
-    if (!names.length && !wxids.length) return null;
-    const cfg = { ...this.config, persona: { ...persona, master: { names, wxids } } };
-
+    if (!masterLists(this.config).wxids.length) return null;
     const candidates = [];
     for (const [key, session] of this.store.sessions) {
       if (!session) continue;
@@ -246,21 +240,7 @@ class DiaryService {
       if (canonical ? canonical[1] !== 'wechat' || canonical[2] !== 'u'
         : session.platform !== 'wechat' || session.chatType !== 'private') continue;
       const wxid = canonical ? canonical[3] : chatId;
-      if (!wxid || /@chatroom$/i.test(wxid) || /^(filehelper|unknown)$/i.test(wxid)) continue;
-      let hit = matchMaster(cfg, { platform: 'wechat', senderId: wxid, senderName: session.title || '' }, this.contacts || null);
-      let rank = hit.reason === 'wxid' ? 2 : (hit.isMaster ? 1 : 0);
-      if (!rank) {
-        for (const m of Array.isArray(session.messages) ? session.messages : []) {
-          if (m.role !== 'user') continue;
-          const h = matchMaster(cfg, { platform: 'wechat', senderId: m.uid, senderName: m.name }, this.contacts || null);
-          if (h.isMaster) {
-            hit = h;
-            rank = h.reason === 'wxid' ? 2 : 1;
-            break;
-          }
-        }
-      }
-      if (!rank) continue;
+      if (!isVerifiedOwner(this.config, { platform: 'wechat', senderId: wxid })) continue;
       const messages = Array.isArray(session.messages) ? session.messages : [];
       const lastTs = messages.reduce((max, m) => {
         const ts = Number(m && m.ts);
@@ -270,9 +250,9 @@ class DiaryService {
         || (messages.find((m) => m && m.role === 'user' && m.name) || {}).name
         || persona.ownerName
         || wxid;
-      candidates.push({ session, wxid, name: String(name), rank, lastTs });
+      candidates.push({ session, wxid, name: String(name), lastTs });
     }
-    candidates.sort((a, b) => b.rank - a.rank || b.lastTs - a.lastTs);
+    candidates.sort((a, b) => b.lastTs - a.lastTs);
     return candidates[0] || null;
   }
 
@@ -368,7 +348,7 @@ class DiaryService {
   /** 打开 sendToOwner 后，把日记全文交给桥接的主动发送队列。 */
   deliver(target, content) {
     if (!toBool(this.config.diary?.sendToOwner, false) || !this.enqueue) return '';
-    if (!target || !target.wxid) return '';
+    if (!target?.wxid || !isVerifiedOwner(this.config, { platform: 'wechat', senderId: target.wxid })) return '';
     try {
       this.enqueue({
         wxid: target.wxid,
@@ -391,8 +371,7 @@ class DiaryService {
     if (this.skipExisting(day)) return 'existing';
     const target = this.ownerTarget();
     if (!target) {
-      const master = this.config.persona?.master || {};
-      const configured = Boolean(master.names?.length || master.wxids?.length || this.config.persona?.ownerName);
+      const configured = masterLists(this.config).wxids.length > 0;
       this.logger?.warn?.(`[diary] empty day=${day} reason=no_owner_session configured=${configured} sessions=${this.store.sessions.size}`);
       this.state = { status: 'empty', message: configured
         ? '找不到主人的微信私聊记录：请让主人给机器人发一条私聊消息，确认识别为主人后重试（群聊不作为日记素材）'

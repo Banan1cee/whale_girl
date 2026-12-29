@@ -24,6 +24,7 @@ const { writeJsonAtomic } = require('../memory/chatStore');
 const time = require('../infra/time');
 const vision = require('../adapters/vision');
 const { roleBlock } = require('../persona/profile');
+const { isVerifiedOwner } = require('../core/master');
 
 const STATE_PREFIX = 'auto-comment-';
 const DELAY_MS = 20000;
@@ -182,12 +183,7 @@ class MomentAutoComment {
   }
 
   isMaster(wxid) {
-    const ids = (this.config.persona && Array.isArray(this.config.persona.master && this.config.persona.master.wxids))
-      ? this.config.persona.master.wxids : [];
-    const contact = this.resolveContact(wxid);
-    const forms = [wxid, contact?.wxid, contact?.wechatId, contact?.name, contact?.remark, contact?.label]
-      .map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
-    return ids.map((x) => String(x || '').trim().toLowerCase()).some((x) => x && forms.includes(x));
+    return isVerifiedOwner(this.config, { platform: 'wechat', senderId: wxid });
   }
 
   /** 三号合一：wxid / 自定义微信号 / 昵称备注都解析到同一个联系人（重名不猜）。 */

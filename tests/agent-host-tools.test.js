@@ -18,6 +18,7 @@ const { DEFAULT_CONFIG } = require('../src/infra/config');
 function makeBot({ hosts = {}, modules = {} } = {}) {
   const calls = [];
   const config = structuredClone(DEFAULT_CONFIG);
+  config.persona.master = { names: ['主人'], wxids: ['u1'] };
   config.agentTools = { enabled: true, webSearch: true, plugins: [] };
   const bot = {
     config,
@@ -41,6 +42,16 @@ const MASTER = { isMaster: true, text: '' };
 const msg = (patch = {}) => ({ platform: 'wechat', chatType: 'private', chatId: 'wx-1',
   senderId: 'u1', senderName: '主人', ...MASTER, ...patch });
 const toolOf = (bot, name, message = msg()) => catalog(bot, undefined, message).find(tool => tool.name === name);
+
+test('主人专属工具按绑定身份提供，调用前复核本轮仍有权限', async () => {
+  const { bot, calls } = makeBot({ modules: { diary: {} } });
+  const tool = toolOf(bot, 'diary_read');
+  assert.ok(tool);
+  bot.config.persona.master.wxids = [];
+  assert.equal(toolOf(bot, 'diary_read'), undefined);
+  await assert.rejects(tool.execute({}, {}), /agent_tool_disabled/);
+  assert.deepEqual(calls, []);
+});
 
 test('工具提示只在实际提供动作时说明授权，不替只读会话安排追问', () => {
   const { bot } = makeBot({ modules: { moments: {}, diary: {} } });

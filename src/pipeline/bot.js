@@ -1131,7 +1131,7 @@ class Bot {
     }
     // 昵称对上了、senderId 却没对上：八成是 master.wxids 里填了微信号或昵称，微信里认不出来。
     // 每个 id 只提醒一次，别刷日志。
-    if (!isMaster && msg.platform === 'wechat' && masterHit.nameHit) {
+    if (masterHit.reason === 'name_blocked' && msg.platform === 'wechat') {
       const sid = String(msg.senderId || '(没有 id)');
       this._masterWarned = this._masterWarned || new Set();
       if (!this._masterWarned.has(sid) && this.logger) {
@@ -1143,7 +1143,7 @@ class Bot {
         );
       }
     }
-    // 后面生成的文本要判断「是不是在对主人说话」（例如不许带脏字回骂）
+    // 触发、工具及动作共用认证结果，昵称只通过 masterReason 传给称呼提示。
     msg.isMaster = isMaster;
 
     // 提醒：任何会话、任何人都能设（「十点半提醒我开会」）。
@@ -1185,9 +1185,7 @@ class Bot {
 
     // 魔咒 / 管理员权限（只有绑定 ID 的主人在验证魔咒后可用）。
     // 非主人根本不进管理通道，连提示都不给，随后照常被静音/触发闸拦下。
-    // 这里用 isVerifiedOwner 而不是 matchMaster 的 isMaster：昵称命中不算绑定，
-    // 不能凭昵称给未绑定者发管理提示（权限判定仍在 handleAdmin 内，不在这里改）。
-    const adminReply = !isVerifiedOwner(this.config, msg) ? null : this.handleAdmin({ msg, clean, key, state, isMaster, nowMs });
+    const adminReply = isMaster ? this.handleAdmin({ msg, clean, key, state, isMaster, nowMs }) : null;
     if (adminReply) return adminReply;
 
     // 静音消息属于宿主基础闸：不触发、不进入插件门禁、不产生接话窗口副作用。
@@ -1721,7 +1719,7 @@ class Bot {
    */
   expandDiaryMark(decision, text) {
     const msg = (decision && decision.msg) || {};
-    const allowed = Boolean(this.diary && msg.isMaster && msg.chatType === 'private');
+    const allowed = this.diary && msg.isMaster && msg.chatType === 'private' && isVerifiedOwner(this.config, msg);
     return String(text == null ? '' : text).replace(/\[\[diary:([^\]]{1,32})\]\]/gi, (all, token) => {
       if (!allowed) return '';
       try {
