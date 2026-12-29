@@ -55,6 +55,27 @@ void main() {
     'visible': true
   };
 
+  test('command and field permissions require a compatible embedded editor',
+      () {
+    for (final grant in [
+      'features.invoke',
+      'settings.fields.read',
+      'settings.fields.write',
+      'features.embed'
+    ]) {
+      final pack = LauncherThemePackage.parse(utf8.encode(jsonEncode({
+        'schema': 1,
+        'id': 'bad-target',
+        'name': 'Editor',
+        'permissions': [grant],
+        'metrics': {'corner': 8},
+      })));
+      expect(() => host.validateThemeCompatibility(pack),
+          throwsA(isA<LauncherThemeException>()),
+          reason: grant);
+    }
+  });
+
   test('every desktop area has a discoverable feature without user data',
       () async {
     final bridge = make();

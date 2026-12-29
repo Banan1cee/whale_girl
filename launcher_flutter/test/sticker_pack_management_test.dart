@@ -419,9 +419,10 @@ void main() {
     expect(find.textContaining('已安装「示例表情包」'), findsOneWidget);
   });
 
-  for (final embedded in [false, true]) {
+  for (final mode in ['native', 'embedded', 'command']) {
+    final embedded = mode != 'native';
     testWidgets(
-        'local ZIP import previews and confirms without requesting the market, embedded = $embedded',
+        'local ZIP import previews and confirms without requesting the market, mode = $mode',
         (tester) async {
       final temp = Directory.systemTemp.createTempSync('sticker-pack-test-');
       addTearDown(() => temp.delete(recursive: true));
@@ -472,7 +473,18 @@ void main() {
       );
       expect(harness.catalogCalls, 0);
 
-      await tapAndSettle(tester, button('导入本地ZIP'), until: find.text('确认安装'));
+      Future<void>? importing;
+      if (mode == 'command') {
+        final scope =
+            tester.widget<ThemeFeatureScope>(find.byType(ThemeFeatureScope));
+        final action = scope.bindings.commands['importLocal'];
+        expect(action?.run, isNotNull,
+            reason: 'Expose local ZIP import in the theme');
+        importing = Future.sync(action!.run!);
+        await settleIo(tester, until: find.text('确认安装'));
+      } else {
+        await tapAndSettle(tester, button('导入本地ZIP'), until: find.text('确认安装'));
+      }
       expect(harness.catalogCalls, 0,
           reason:
               'local import must remain fully local to list/preview/install');
@@ -483,6 +495,7 @@ void main() {
       expect(find.text('确认安装'), findsOneWidget);
 
       await tapAndSettle(tester, button('确认安装'));
+      await importing;
       expect(harness.bodiesFor('/api/stickers/packs/install'), <_Json>[
         <String, dynamic>{
           'data': encoded,

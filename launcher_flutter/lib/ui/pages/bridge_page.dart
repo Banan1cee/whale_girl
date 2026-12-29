@@ -318,6 +318,18 @@ class _BridgePageState extends State<BridgePage> {
     return (id: id, identifier: identifier);
   }
 
+  bool _canSwitch(Map<String, dynamic> item) {
+    final id = _identity(item).id;
+    return _configLoaded &&
+        !_switchLocked &&
+        !_scanningAccounts &&
+        !c.isBusy &&
+        id.isNotEmpty &&
+        !(item['active'] == true &&
+            id == c.snapshot.verifiedWechatAccount &&
+            _waitingFor.isEmpty);
+  }
+
   Widget _accountCard(Map<String, dynamic> item, LauncherColors colors) {
     final (:id, :identifier) = _identity(item);
     final name = _accountName(item);
@@ -327,12 +339,7 @@ class _BridgePageState extends State<BridgePage> {
     final current = id.isNotEmpty &&
         id == c.snapshot.verifiedWechatAccount &&
         _waitingFor.isEmpty;
-    final disabled = !_configLoaded ||
-        _switchLocked ||
-        _scanningAccounts ||
-        c.isBusy ||
-        id.isEmpty ||
-        (current && selected);
+    final disabled = !_canSwitch(item);
     final label = current
         ? '当前账号'
         : selected
@@ -490,6 +497,18 @@ class _BridgePageState extends State<BridgePage> {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
     scope?.bind({
+      'restart': ThemeFeatureAction(
+          '重启微信桥接', c.isBusy || _switchLocked ? null : c.restartBridge),
+      'data': ThemeFeatureAction('打开桥接数据目录', c.openDataDirectory),
+      'logFile': ThemeFeatureAction(
+          '打开日志文件', () => c.platform.openPath(c.platform.logPath)),
+      'switchAccount': ThemeFeatureAction.choose('切换微信账号', () sync* {
+        for (final item in _accounts.where(_canSwitch)) {
+          final (:id, :identifier) = _identity(item);
+          yield ThemeActionChoice(id, '${_accountName(item)} · $identifier',
+              () => _switchAccount(id));
+        }
+      }),
       'save': ThemeFeatureAction(
           '保存兼容设置', _configLoaded ? _saveCompatibility : null),
       'pause':

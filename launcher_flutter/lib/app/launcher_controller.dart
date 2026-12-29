@@ -1369,6 +1369,12 @@ class LauncherAppController extends ChangeNotifier {
       throw const LauncherThemeException(
           'features.invoke 需要 features.embed 权限。');
     }
+    if (permissions is List &&
+        (permissions.contains('settings.fields.read') ||
+            permissions.contains('settings.fields.write')) &&
+        (package.negotiatedSdk == '1.0.0' || !package.embedsFeatures)) {
+      throw const LauncherThemeException('设置字段需要 features.embed 和主题 SDK 1.1。');
+    }
     if (package.embedsFeatures &&
         (package.runtime['layout'] != 'full' ||
             package.runtime['engine'] != 'html' ||

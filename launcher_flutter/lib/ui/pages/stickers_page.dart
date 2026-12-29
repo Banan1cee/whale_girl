@@ -1446,12 +1446,7 @@ class _StickersPageState extends State<StickersPage> {
         final sample = entries.firstOrNull;
         return InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: () => setState(() {
-            _category = _key(group);
-            _search.clear();
-            _statusFilter = 'all';
-            _sourceFilter = 'all';
-          }),
+          onTap: () => _enterGroup(group),
           child: LauncherCard(
             padding: const EdgeInsets.all(10),
             child: Column(
@@ -1715,12 +1710,59 @@ class _StickersPageState extends State<StickersPage> {
     return _itemGallery(colors, entries);
   }
 
+  void _enterGroup(Map<String, dynamic> group) => setState(() {
+        _category = _key(group);
+        _search.clear();
+        _statusFilter = 'all';
+        _sourceFilter = 'all';
+      });
+
+  Iterable<ThemeActionChoice> _imageTargets(String action) sync* {
+    for (final entry in _filteredEntries()) {
+      if (action == 'delete' && _isPackEntry(entry)) continue;
+      final state = entry.metadata['enabled'] != false;
+      yield ThemeActionChoice(
+          (entry.key, entry.id, entry.hash, entry.emotion, state),
+          '${entry.label} · ${entry.item["name"] ?? entry.id} · ${state ? "已启用" : "已停用"}',
+          () => switch (action) {
+                'delete' => _deleteImage(entry),
+                'toggle' => _toggleEnabled(entry),
+                _ =>
+                  _editSticker(entry.item, entry.emotion, readOnly: !_online),
+              },
+          thumbnail: (_) => _image(entry.item, entry.emotion));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
     final canWrite = _online && _enabled && !_busy;
+    final selected = _currentGroup;
     scope?.bind({
+      if (section == 'packs') ..._packCommands(),
+      'openCategory': ThemeFeatureAction.choose('进入图库分类', () sync* {
+        for (final group in _groups) {
+          yield ThemeActionChoice(
+              _key(group), _label(group), () => _enterGroup(group));
+        }
+      }),
+      'openFolder': ThemeFeatureAction(
+          '打开分类目录',
+          selected == null
+              ? null
+              : _isPackGroup(selected)
+                  ? c.openDataDirectory
+                  : () => c.platform
+                      .openPath(p.join(_directory, _label(selected)))),
+      'editImage': ThemeFeatureAction.choose(
+          '编辑图片含义', _busy ? null : () => _imageTargets('edit')),
+      'deleteImage': ThemeFeatureAction.choose(
+          '删除本地图片', canWrite ? () => _imageTargets('delete') : null),
+      'toggleImage': ThemeFeatureAction.choose(
+          '切换图片启用状态', canWrite ? () => _imageTargets('toggle') : null),
+      'data': ThemeFeatureAction('打开数据目录', c.openDataDirectory),
       'directory': ThemeFeatureAction(
           '打开表情总目录',
           _directory.isEmpty
@@ -1756,8 +1798,14 @@ class _StickersPageState extends State<StickersPage> {
           '返回分类', _category == null ? null : _backToCategories),
       'select':
           ThemeFeatureAction(_selecting ? '完成选择' : '批量选择', _toggleSelection),
-      'share': ThemeFeatureAction('制作分享包',
-          canWrite && _currentGroup != null ? () => _startPackSharing() : null),
+      'share': ThemeFeatureAction(
+          '制作分享包',
+          canWrite &&
+                  (selected == null
+                      ? _selectedEntries().isNotEmpty
+                      : _entries(selected).isNotEmpty)
+              ? () => _startPackSharing()
+              : null),
       'recognizeSelected': ThemeFeatureAction(
           '识别所选图片',
           _selecting && _selectedEntries().isNotEmpty && canWrite
@@ -1781,6 +1829,8 @@ class _StickersPageState extends State<StickersPage> {
               ? null
               : _testSend),
       'save': ThemeFeatureAction('保存表情规则', _busy ? null : _save),
+      'saveAndRefresh': ThemeFeatureAction(
+          '应用图库目录', _busy ? null : () => _save(reload: true)),
       'refresh': ThemeFeatureAction('刷新图库', _busy ? null : _load),
       'rescan': ThemeFeatureAction('重新扫描', _busy ? null : _rescan),
       'add': ThemeFeatureAction(

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/app/theme/theme_settings_fields.dart';
 import 'package:whale_launcher/data/theme/theme_features.dart';
+import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -11,7 +12,8 @@ void main() {
       () async {
     final fields = await ThemeSettingsFields.load();
     final live = {
-      'sdk': '1.1.0',
+      'sdk': LauncherThemePackage.currentSdk,
+      'permissions': LauncherThemePackage.permissionNames.toList(),
       'features': [for (final f in ThemeFeature.catalog) f.describe()],
       'fields': fields.describe(),
     };

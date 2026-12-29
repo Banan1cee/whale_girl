@@ -1,5 +1,39 @@
 {
   "sdk": "1.1.0",
+  "permissions": [
+    "runtime.read",
+    "runtime.control",
+    "settings.read",
+    "settings.write",
+    "persona.read",
+    "persona.write",
+    "reminders.read",
+    "reminders.write",
+    "stickers.read",
+    "stickers.write",
+    "diagnostics.read",
+    "plugins.read",
+    "voice.read",
+    "voice.write",
+    "moments.read",
+    "moments.write",
+    "persona.content.read",
+    "persona.content.write",
+    "bridge.read",
+    "reminders.settings.read",
+    "reminders.settings.write",
+    "persona.presets.read",
+    "persona.presets.write",
+    "bridge.control",
+    "moments.content.read",
+    "navigation",
+    "features.embed",
+    "features.invoke",
+    "settings.fields.read",
+    "settings.fields.write",
+    "storage",
+    "window"
+  ],
   "features": [
     {
       "id": "status.overview",
@@ -34,7 +68,10 @@
       "label": "主机与远程",
       "keywords": "手机 控制台 连接 端口",
       "actions": [
-        "refresh"
+        "refresh",
+        "refreshHost",
+        "displayOff",
+        "guide"
       ]
     },
     {
@@ -52,7 +89,9 @@
         "resetMarket",
         "delete",
         "exportPrompt",
-        "discard"
+        "discard",
+        "editTitle",
+        "apply"
       ]
     },
     {
@@ -75,7 +114,9 @@
         "refresh",
         "save",
         "addOwner",
-        "discard"
+        "discard",
+        "editOwner",
+        "removeOwner"
       ]
     },
     {
@@ -123,7 +164,10 @@
         "pickTarget",
         "import",
         "saveKnowledge",
-        "cancelEdit"
+        "cancelEdit",
+        "editKnowledge",
+        "deleteKnowledge",
+        "changeScope"
       ]
     },
     {
@@ -149,7 +193,13 @@
         "select",
         "share",
         "recognizeSelected",
-        "shareSelected"
+        "shareSelected",
+        "openCategory",
+        "openFolder",
+        "editImage",
+        "toggleImage",
+        "deleteImage",
+        "data"
       ]
     },
     {
@@ -163,7 +213,9 @@
         "directory",
         "pickDirectory",
         "testSend",
-        "save"
+        "save",
+        "data",
+        "saveAndRefresh"
       ]
     },
     {
@@ -174,7 +226,16 @@
       "actions": [
         "refresh",
         "rescan",
-        "directory"
+        "directory",
+        "importLocal",
+        "share",
+        "market",
+        "refreshPacks",
+        "refreshMarket",
+        "previewPack",
+        "togglePack",
+        "rebuildPack",
+        "uninstallPack"
       ]
     },
     {
@@ -198,7 +259,8 @@
         "voices",
         "preview",
         "save",
-        "checkKey"
+        "checkKey",
+        "keyPage"
       ]
     },
     {
@@ -222,7 +284,15 @@
       "actions": [
         "refresh",
         "pickContacts",
-        "loadComments"
+        "loadComments",
+        "check",
+        "saveParameters",
+        "savePrompt",
+        "addContact",
+        "removeContact",
+        "regenerate",
+        "reviewReply",
+        "ignoreComment"
       ]
     },
     {
@@ -233,7 +303,9 @@
       "actions": [
         "refresh",
         "targets",
-        "preview"
+        "preview",
+        "saveSchedule",
+        "removeTarget"
       ]
     },
     {
@@ -277,7 +349,8 @@
       "label": "提醒列表",
       "keywords": "创建 取消 定时",
       "actions": [
-        "refresh"
+        "refresh",
+        "cancel"
       ]
     },
     {
@@ -298,7 +371,8 @@
       "actions": [
         "refresh",
         "save",
-        "generate"
+        "generate",
+        "folder"
       ]
     },
     {
@@ -328,7 +402,9 @@
       "label": "微信账号",
       "keywords": "切换 重启 绑定",
       "actions": [
-        "refresh"
+        "refresh",
+        "switchAccount",
+        "restart"
       ]
     },
     {
@@ -339,7 +415,8 @@
       "actions": [
         "refresh",
         "bind",
-        "save"
+        "save",
+        "data"
       ]
     },
     {
@@ -371,7 +448,8 @@
         "refresh",
         "pause",
         "clear",
-        "copy"
+        "copy",
+        "logFile"
       ]
     },
     {
@@ -392,7 +470,9 @@
       "keywords": "导出 脱敏",
       "actions": [
         "refresh",
-        "export"
+        "export",
+        "clear",
+        "copy"
       ]
     },
     {
@@ -428,7 +508,18 @@
         "toggle",
         "terms",
         "discover",
-        "installed"
+        "installed",
+        "details",
+        "manage",
+        "settings",
+        "toggleItem",
+        "uninstall",
+        "installFromMarket",
+        "favorite",
+        "discuss",
+        "rollback",
+        "document",
+        "clearSearch"
       ]
     },
     {
@@ -442,7 +533,17 @@
         "toggle",
         "terms",
         "discover",
-        "installed"
+        "installed",
+        "details",
+        "manage",
+        "settings",
+        "toggleItem",
+        "uninstall",
+        "installFromMarket",
+        "favorite",
+        "discuss",
+        "document",
+        "clearSearch"
       ]
     },
     {
@@ -456,7 +557,11 @@
         "toggle",
         "terms",
         "discover",
-        "installed"
+        "installed",
+        "details",
+        "managePersona",
+        "document",
+        "clearSearch"
       ]
     },
     {
@@ -469,7 +574,14 @@
         "install",
         "terms",
         "discover",
-        "installed"
+        "installed",
+        "details",
+        "manage",
+        "toggleItem",
+        "rebuild",
+        "uninstall",
+        "document",
+        "clearSearch"
       ]
     },
     {
@@ -483,7 +595,17 @@
         "toggle",
         "terms",
         "discover",
-        "installed"
+        "installed",
+        "details",
+        "manage",
+        "toggleItem",
+        "uninstall",
+        "installFromMarket",
+        "favorite",
+        "discuss",
+        "rollback",
+        "document",
+        "clearSearch"
       ]
     },
     {
@@ -492,7 +614,8 @@
       "label": "我的主题",
       "keywords": "启用 配置 预览",
       "actions": [
-        "refresh"
+        "refresh",
+        "apply"
       ]
     },
     {

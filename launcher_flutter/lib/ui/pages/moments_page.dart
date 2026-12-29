@@ -541,19 +541,70 @@ class _MomentsPageState extends State<MomentsPage> {
     );
   }
 
+  List<Map<String, dynamic>> get _pendingComments =>
+      (_commentSnapshot['pending'] as List?)
+          ?.whereType<Map<String, dynamic>>()
+          .toList() ??
+      const [];
+  List<Map<String, dynamic>> get _whitelist =>
+      (_commentSettings['whitelist'] as List?)
+          ?.whereType<Map<String, dynamic>>()
+          .toList() ??
+      const [];
+
+  Future<void> _saveParameters() => _saveCommentSettings({
+        ..._commentSettings,
+        'interval': int.tryParse(_commentInterval.text) ?? 15,
+        'limit': int.tryParse(_commentLimit.text) ?? 10,
+        'daily': int.tryParse(_commentDaily.text) ?? 20,
+        'start': _commentStart.text.trim(),
+        'end': _commentEnd.text.trim(),
+      });
+
+  Future<void> _savePrompt() => _saveCommentSettings(
+      _updatedCommentSettings('prompt', _commentPrompt.text));
+
+  Future<void> _addContact() async {
+    final id = _whitelistId.text.trim();
+    if (id.isEmpty) return;
+    final next = [
+      ..._whitelist.where((entry) => entry['id'] != id),
+      {'id': id, 'name': _whitelistName.text.trim()},
+    ];
+    _whitelistId.clear();
+    _whitelistName.clear();
+    await _saveCommentSettings(_updatedCommentSettings('whitelist', next));
+  }
+
+  Future<void> _removeContact(Map<String, dynamic> person) =>
+      _saveCommentSettings(_updatedCommentSettings('whitelist',
+          _whitelist.where((entry) => entry['id'] != person['id']).toList()));
+
+  Iterable<ThemeActionChoice> _commentChoices(String action) sync* {
+    for (final item in _pendingComments) {
+      final id = '${item['id'] ?? ''}';
+      if (id.isEmpty ||
+          (item['status'] == 'uncertain' && action != 'ignoreComment')) {
+        continue;
+      }
+      yield ThemeActionChoice(
+          (_commentAccount, id, item['status'], item['draft']),
+          '${item['author'] ?? ''} · ${item['text'] ?? ''}${item['status'] == 'uncertain' ? ' · 发送状态不明，请先人工核实' : ''}',
+          () => switch (action) {
+                'regenerate' => _generateCommentDraft(item),
+                'reviewReply' => _editCommentDraft(item),
+                _ => _commentAction('ignore', id: id),
+              });
+    }
+  }
+
   Widget _buildCommentAssistant(LauncherColors colors) {
-    final pending = (_commentSnapshot['pending'] as List?)
-            ?.whereType<Map<String, dynamic>>()
-            .toList() ??
-        const <Map<String, dynamic>>[];
+    final pending = _pendingComments;
     final history = (_commentSnapshot['history'] as List?)
             ?.whereType<Map<String, dynamic>>()
             .toList() ??
         const <Map<String, dynamic>>[];
-    final whitelist = (_commentSettings['whitelist'] as List?)
-            ?.whereType<Map<String, dynamic>>()
-            .toList() ??
-        const <Map<String, dynamic>>[];
+    final whitelist = _whitelist;
     final account = _commentSnapshot['account'] is String
         ? (_commentSnapshot['account'] as String)
         : '';
@@ -666,17 +717,8 @@ class _MomentsPageState extends State<MomentsPage> {
                   )),
               const Spacer(),
               LauncherButton('保存参数',
-                  onPressed: _commentBusy || _commentSaving
-                      ? null
-                      : () => _saveCommentSettings({
-                            ..._commentSettings,
-                            'interval':
-                                int.tryParse(_commentInterval.text) ?? 15,
-                            'limit': int.tryParse(_commentLimit.text) ?? 10,
-                            'daily': int.tryParse(_commentDaily.text) ?? 20,
-                            'start': _commentStart.text.trim(),
-                            'end': _commentEnd.text.trim(),
-                          })),
+                  onPressed:
+                      _commentBusy || _commentSaving ? null : _saveParameters),
             ]),
             const SizedBox(height: 8),
             LauncherField(
@@ -687,10 +729,8 @@ class _MomentsPageState extends State<MomentsPage> {
             Align(
                 alignment: Alignment.centerRight,
                 child: LauncherButton('保存提示词',
-                    onPressed: _commentBusy || _commentSaving
-                        ? null
-                        : () => _saveCommentSettings(_updatedCommentSettings(
-                            'prompt', _commentPrompt.text)))),
+                    onPressed:
+                        _commentBusy || _commentSaving ? null : _savePrompt)),
             const Divider(),
             const Small('自动回复仅对下列微信 ID 生效。白名单为空时不会自动回复。'),
             Row(children: [
@@ -703,20 +743,8 @@ class _MomentsPageState extends State<MomentsPage> {
                       LauncherField(label: '显示名称', controller: _whitelistName)),
               const SizedBox(width: 8),
               LauncherButton('添加',
-                  onPressed: _commentBusy
-                      ? null
-                      : () {
-                          final id = _whitelistId.text.trim();
-                          if (id.isEmpty) return;
-                          final next = [
-                            ...whitelist.where((entry) => entry['id'] != id),
-                            {'id': id, 'name': _whitelistName.text.trim()}
-                          ];
-                          _whitelistId.clear();
-                          _whitelistName.clear();
-                          _saveCommentSettings(
-                              _updatedCommentSettings('whitelist', next));
-                        }),
+                  onPressed:
+                      _commentBusy || _commentSaving ? null : _addContact),
             ]),
             Align(
               alignment: Alignment.centerLeft,
@@ -731,16 +759,9 @@ class _MomentsPageState extends State<MomentsPage> {
                 trailing: IconButton(
                   tooltip: '移除白名单',
                   icon: const Icon(Icons.close),
-                  onPressed: _commentBusy
+                  onPressed: _commentBusy || _commentSaving
                       ? null
-                      : () => _saveCommentSettings(
-                            _updatedCommentSettings(
-                                'whitelist',
-                                whitelist
-                                    .where(
-                                        (entry) => entry['id'] != person['id'])
-                                    .toList()),
-                          ),
+                      : () => _removeContact(person),
                 ),
               ),
           ]),
@@ -1181,6 +1202,50 @@ class _MomentsPageState extends State<MomentsPage> {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
     scope?.bind({
+      'check': ThemeFeatureAction(
+          '检查待回复评论', _commentBusy ? null : () => _commentAction('check')),
+      'saveParameters': ThemeFeatureAction(
+          '保存评论助手参数', _commentBusy || _commentSaving ? null : _saveParameters),
+      'savePrompt': ThemeFeatureAction(
+          '保存回复提示词', _commentBusy || _commentSaving ? null : _savePrompt),
+      'addContact': ThemeFeatureAction(
+          '添加输入的白名单联系人', _commentBusy || _commentSaving ? null : _addContact),
+      'removeContact': ThemeFeatureAction.choose(
+          '移除白名单联系人',
+          _commentBusy || _commentSaving
+              ? null
+              : () sync* {
+                  for (final person in _whitelist) {
+                    yield ThemeActionChoice(
+                        (_commentAccount, person['id']),
+                        '${person['name'] ?? ''} · ${person['id']}',
+                        () => _removeContact(person));
+                  }
+                }),
+      for (final action in const {
+        'regenerate': '重新生成回复草稿',
+        'reviewReply': '编辑回复并确认发送',
+        'ignoreComment': '忽略评论'
+      }.entries)
+        action.key: ThemeFeatureAction.choose(action.value,
+            _commentBusy ? null : () => _commentChoices(action.key)),
+      'saveSchedule': ThemeFeatureAction(
+          '保存主动评论频率与时段',
+          _autoCommentSaving || !_draftReady.contains(_autoScope)
+              ? null
+              : _saveAutoComment),
+      'removeTarget': ThemeFeatureAction.choose(
+          '移出主动评论目标',
+          _autoCommentSaving || !_draftReady.contains(_autoScope)
+              ? null
+              : () sync* {
+                  for (final entry in _autoCommentTargets.entries) {
+                    yield ThemeActionChoice(
+                        (_autoScope, entry.key),
+                        '${entry.value} · ${entry.key}',
+                        () => _saveAutoComment(removeTarget: entry.key));
+                  }
+                }),
       'pickContacts': ThemeFeatureAction(
           '选择回复白名单联系人', _commentBusy ? null : _pickWhitelistContacts),
       'loadComments': ThemeFeatureAction(

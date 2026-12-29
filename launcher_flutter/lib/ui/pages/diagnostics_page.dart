@@ -499,6 +499,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
     scope?.bind({
+      'clear': ThemeFeatureAction('清空日志视图', _clearLogView),
+      'copy': ThemeFeatureAction('复制可见日志', _copyLogView),
       'backup': ThemeFeatureAction('备份记忆', _busy ? null : _backupMemory),
       'restore': ThemeFeatureAction('恢复记忆', _busy ? null : _restoreMemory),
       'reset': ThemeFeatureAction('重置全部数据', _busy ? null : _factoryReset),
@@ -681,6 +683,14 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     );
   }
 
+  void _clearLogView() {
+    c.clearLogs();
+    setState(() {});
+  }
+
+  Future<void> _copyLogView() =>
+      Clipboard.setData(ClipboardData(text: _filteredLogs().join('\n')));
+
   Widget _logCard(LauncherColors colors) {
     final rows = _filteredLogs();
     return LauncherCard(
@@ -733,17 +743,12 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 LauncherButton(
                   '清屏',
                   kind: LauncherButtonKind.top,
-                  onPressed: () {
-                    c.clearLogs();
-                    setState(() {});
-                  },
+                  onPressed: _clearLogView,
                 ),
                 LauncherButton(
                   '复制',
                   kind: LauncherButtonKind.top,
-                  onPressed: () => Clipboard.setData(
-                    ClipboardData(text: rows.join('\n')),
-                  ),
+                  onPressed: _copyLogView,
                 ),
               ],
             ),

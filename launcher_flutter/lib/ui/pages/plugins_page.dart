@@ -1871,11 +1871,166 @@ class _PluginsPageState extends State<PluginsPage> {
     });
   }
 
+  Iterable<ThemeActionChoice> _marketTargets(String action) sync* {
+    if (!_disclaimerAccepted ||
+        _loading ||
+        _busyId != null ||
+        _settingsItem != null ||
+        _documentTitle != null ||
+        _detailEntry != null ||
+        _detailPersona != null ||
+        _detailStickerPack != null ||
+        _stickerBusyId != null) {
+      return;
+    }
+    if (_section == _MarketSection.personas) {
+      for (final entry in _visiblePersonas(false)) {
+        final installed = market.personaInstalled(entry.id);
+        if (action == 'managePersona' && !_pluginsEnabled && !installed) {
+          continue;
+        }
+        yield ThemeActionChoice(
+            (entry.id, entry.version, installed),
+            '${entry.name} · ${entry.author} · ${installed ? "已安装" : "未安装"}',
+            action == 'details'
+                ? () => setState(() => _detailPersona = entry)
+                : () => _managePersona(entry));
+      }
+      return;
+    }
+    if (_showStickerPacks) {
+      if (_stickerLoading) return;
+      if (action == 'details') {
+        for (final item in _visibleStickerCatalog) {
+          final manifest = item.manifest;
+          yield ThemeActionChoice(
+              (manifest.id, manifest.version),
+              '${manifest.name} · ${manifest.author} · ${manifest.id}',
+              () => _openStickerPackDetail(manifest));
+        }
+        return;
+      }
+      for (final item in _visibleStickerInstalled) {
+        final manifest = item.manifest;
+        if (item.damaged && action != 'uninstall') continue;
+        if (!_stickersEnabled &&
+            (action == 'rebuild' ||
+                (action == 'toggleItem' && !item.enabled))) {
+          continue;
+        }
+        yield ThemeActionChoice(
+            (manifest.id, manifest.version, item.enabled, item.damaged),
+            '${manifest.name} · ${manifest.id} · ${item.damaged ? "已损坏" : item.enabled ? "已启用" : "已停用"}',
+            () => switch (action) {
+                  'toggleItem' => _setStickerPackEnabled(item, !item.enabled),
+                  'rebuild' => _rebuildStickerPack(item),
+                  'uninstall' => _uninstallStickerPack(item),
+                  _ => _openStickerPackDetail(
+                      _stickerCatalogFor(manifest.id)?.manifest ?? manifest),
+                });
+      }
+      return;
+    }
+    if (const {'details', 'installFromMarket', 'favorite', 'discuss'}
+        .contains(action)) {
+      for (final entry in _visibleCatalog) {
+        final installed = _installedFor(entry.id);
+        if (action == 'installFromMarket' &&
+            (!_pluginsEnabled ||
+                !_compatible(entry.manifest) ||
+                (installed != null &&
+                    (installed.manifest.author.trim().toLowerCase() !=
+                            entry.author.trim().toLowerCase() ||
+                        _compareVersions(
+                                entry.version, installed.manifest.version) <=
+                            0)))) {
+          continue;
+        }
+        if (action == 'discuss' && entry.discussionIssue <= 0) continue;
+        if (action == 'favorite' && _savingFavorites.contains(entry.id)) {
+          continue;
+        }
+        final favorite = _favorites[entry.id]?.favorited ?? false;
+        yield ThemeActionChoice(
+            (
+              entry.id,
+              entry.packageSha256,
+              installed?.bundle.packageSha256,
+              action == 'favorite' && favorite
+            ),
+            '${entry.name} · ${entry.id} · v${entry.version}${action == 'favorite' && favorite ? ' · 已收藏' : ''}',
+            () => switch (action) {
+                  'installFromMarket' => _installCatalogEntry(entry),
+                  'favorite' => _favorite(entry),
+                  'discuss' => _comment(entry),
+                  _ => _openDetail(entry),
+                });
+      }
+      return;
+    }
+    for (final item in _visibleInstalled) {
+      final enabled = _effectiveEnabled(item);
+      if (action == 'settings' &&
+          (item.manifest.isTheme || !_compatible(item.manifest))) {
+        continue;
+      }
+      if (action == 'rollback' && !item.manifest.isTheme) continue;
+      if (action == 'toggleItem' &&
+          (!_compatible(item.manifest) || (!enabled && !_pluginsEnabled))) {
+        continue;
+      }
+      yield ThemeActionChoice(
+          (item.id, item.bundle.packageSha256, enabled),
+          '${item.manifest.name} · ${item.id} · ${enabled ? "已启用" : "已停用"}',
+          () => switch (action) {
+                'settings' => _openSettings(item),
+                'toggleItem' =>
+                  enabled ? _disablePlugin(item) : _enablePlugin(item),
+                'rollback' => _rollbackTheme(item),
+                'uninstall' => _uninstallPlugin(item),
+                _ => _openInstalledDetail(item),
+              });
+    }
+  }
+
+  void _clearSearch() {
+    _search.clear();
+    _resetListScroll();
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
     scope?.bind({
+      'document': ThemeFeatureAction.choose(
+          '查看市场文档',
+          _settingsItem != null
+              ? null
+              : () sync* {
+                  for (final name in _documents) {
+                    yield ThemeActionChoice(
+                        name, name, () => _showDocument(name));
+                  }
+                }),
+      'clearSearch': ThemeFeatureAction(
+          '清除市场搜索', _search.text.isEmpty ? null : _clearSearch),
+      for (final entry in const {
+        'details': '浏览市场详情',
+        'manage': '管理已安装的包',
+        'settings': '编辑插件设置',
+        'toggleItem': '切换单个包的启用状态',
+        'uninstall': '卸载指定的包',
+        'installFromMarket': '安装或更新市场包',
+        'favorite': '切换收藏状态',
+        'discuss': '打开评论页',
+        'managePersona': '安装或卸载人设',
+        'rollback': '恢复上一版主题',
+        'rebuild': '重建表情包向量'
+      }.entries)
+        entry.key: ThemeFeatureAction.choose(
+            entry.value, () => _marketTargets(entry.key)),
       'discover': ThemeFeatureAction(
           '浏览市场',
           !_disclaimerAccepted ||
@@ -2264,11 +2419,7 @@ class _PluginsPageState extends State<PluginsPage> {
             ? null
             : IconButton(
                 tooltip: '清除搜索',
-                onPressed: () {
-                  _search.clear();
-                  _resetListScroll();
-                  setState(() {});
-                },
+                onPressed: _clearSearch,
                 icon: Icon(Icons.close, size: 16, color: colors.muted),
               ),
       ),

@@ -27,7 +27,7 @@ HTML 入口引用的样式、字体、图标等资源必须列入 `ui.assets`，
 
 ## 完整 HTML 界面
 
-Windows 配套版在完整 HTML 布局下支持 `features.embed`、`features.invoke`、`settings.fields.read` 和 `settings.fields.write`。其中 `features.invoke` 依赖 `features.embed`。使用嵌入编辑区请声明 SDK `^1.1.0` 与平台 `windows`，详见[主题功能区指南](../../docs/主题功能区.md)。
+Windows 配套版在完整 HTML 布局下支持 `features.embed`、`features.invoke`、`settings.fields.read` 和 `settings.fields.write`。操作和字段权限都依赖 `features.embed`。使用嵌入编辑区请声明 SDK `^1.1.0` 与平台 `windows`，详见[主题功能区指南](../../docs/主题功能区.md)。
 
 完整主题用一个 HTML 文档绘制启动器内容区。Flutter 仍提供系统窗口顶栏，主题可通过 SDK 请求切换到原生业务页。候选主题先预加载，在脚本完成首屏数据和事件初始化后调用 `whale.theme.ready()`，宿主才保存并激活它；加载或初始化失败时保留旧主题。主题入口、脚本或 WebView 主文档加载失败时自动切回原生设置页；插件市场仅管理主题包插件的启用和停用，仅主题页提供“返回主题界面”入口。完整布局不能同时声明局部页面 surfaces，且要求显式声明 HTML 引擎与原生回退。
 

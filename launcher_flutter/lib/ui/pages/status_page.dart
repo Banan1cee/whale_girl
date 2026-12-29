@@ -132,10 +132,28 @@ class _StatusPageState extends State<StatusPage> {
     }
   }
 
+  bool get _hostSupported =>
+      c.platform.hostControl.supported &&
+      _host.isNotEmpty &&
+      _hostError == null;
+  bool get _mayTurnOff =>
+      _hostSupported &&
+      '${_host['displayOffBlockedReason'] ?? ''}'.isEmpty &&
+      _host['displayControl'] == true &&
+      _host['keepAwake'] != 'display';
+  Future<void> _turnOff() async {
+    try {
+      await c.platform.hostControl.displayOff();
+    } catch (error) {
+      if (mounted) setState(() => _hostError = '$error');
+    }
+  }
+
+  void _phoneGuide() =>
+      openLauncherLink(context, 'https://wgirl.zyyc.cc/guide/#phone-control');
+
   Widget _hostControls() {
-    final supported = c.platform.hostControl.supported &&
-        _host.isNotEmpty &&
-        _hostError == null;
+    final supported = _hostSupported;
     final block = '${_host['displayOffBlockedReason'] ?? ''}';
     const modes = {'off': '关', 'system': '防睡眠', 'display': '防关屏'};
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -157,19 +175,7 @@ class _StatusPageState extends State<StatusPage> {
                 enabled: supported,
                 onChanged: (value) => _hostUpdate('keepAwake',
                     modes.entries.firstWhere((e) => e.value == value).key)),
-            LauncherButton('关闭屏幕',
-                onPressed: supported &&
-                        block.isEmpty &&
-                        _host['displayControl'] == true &&
-                        _host['keepAwake'] != 'display'
-                    ? () async {
-                        try {
-                          await c.platform.hostControl.displayOff();
-                        } catch (error) {
-                          if (mounted) setState(() => _hostError = '$error');
-                        }
-                      }
-                    : null),
+            LauncherButton('关闭屏幕', onPressed: _mayTurnOff ? _turnOff : null),
             LauncherCheckbox(
                 value: _host['remoteProcessLaunch'] == true,
                 label: '允许手机启动内核',
@@ -188,9 +194,7 @@ class _StatusPageState extends State<StatusPage> {
                 label: '允许远程开关屏幕',
                 enabled: supported && c.phoneControlReady && block.isEmpty,
                 onChanged: (value) => _hostUpdate('displayControl', value)),
-            LauncherButton('?',
-                onPressed: () => openLauncherLink(
-                    context, 'https://wgirl.zyyc.cc/guide/#phone-control')),
+            LauncherButton('?', onPressed: _phoneGuide),
           ]),
       const SizedBox(height: 6),
       if (!c.phoneControlReady) const Small('手机控制通道未就绪，远程选项暂不可修改。'),
@@ -221,6 +225,9 @@ class _StatusPageState extends State<StatusPage> {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
     scope?.bind({
+      'refreshHost': ThemeFeatureAction('刷新主机状态', _refreshHost),
+      'displayOff': ThemeFeatureAction('关闭当前屏幕', _mayTurnOff ? _turnOff : null),
+      'guide': ThemeFeatureAction('打开手机控制说明', _phoneGuide),
       'refresh': ThemeFeatureAction('刷新运行状态', () async {
         await Future.wait([c.refreshStatus(), _refreshRecent()]);
       }),

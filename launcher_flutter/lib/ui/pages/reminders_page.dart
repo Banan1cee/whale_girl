@@ -332,6 +332,23 @@ class _RemindersPageState extends State<RemindersPage> {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
     scope?.bind({
+      'folder': ThemeFeatureAction('打开日记文件夹',
+          () => c.platform.openPath(p.join(c.platform.dataDirectory, 'diary'))),
+      'cancel': ThemeFeatureAction.choose(
+          '取消待办提醒',
+          c.snapshot.nodeUp
+              ? () sync* {
+                  for (final item in _items) {
+                    final id = '${item['id'] ?? ''}';
+                    if (id.isEmpty) continue;
+                    yield ThemeActionChoice((
+                      id,
+                      item['status']
+                    ), '${formatReminderDueTime(item)} · ${item['name'] ?? item['wxid'] ?? '未知目标'} · ${item['text'] ?? item['content'] ?? ''}',
+                        () => _cancel(id));
+                  }
+                }
+              : null),
       'save': ThemeFeatureAction('保存主动与提醒设置', _save),
       'generate': ThemeFeatureAction(
           '生成日记', c.snapshot.nodeUp && !_generating ? _generate : null),

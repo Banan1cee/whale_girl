@@ -146,9 +146,60 @@ class _KnowledgePanelState extends State<KnowledgePanel> {
         _id = null;
         _text.clear();
       });
+  void _setKnowledgeScope(String scope) => setState(() {
+        _scope = scope;
+        _key.clear();
+        _targetLabel = '';
+      });
+
+  void _editKnowledge(Map<String, dynamic> entry) => setState(() {
+        _id = entry['id'] as String;
+        _scope = entry['scope'] as String;
+        _key.text = entry['key'] as String;
+        _text.text = entry['text'] as String;
+      });
+
+  Future<void> _deleteKnowledge(Map<String, dynamic> entry) => _run(() async {
+        if (!await showAppDialog(context,
+            title: '删除知识', body: '确认删除这条知识？删除后将不再用于回答。', confirm: '删除')) {
+          return;
+        }
+        await _post('/api/knowledge/delete', {'id': entry['id']});
+      });
+
   @override
   Widget build(BuildContext context) {
     ThemeFeatureScope.of(context)?.addCommands({
+      'changeScope': ThemeFeatureAction.choose(
+          '选择知识范围',
+          _busy || _id != null
+              ? null
+              : () sync* {
+                  for (final choice in const {
+                    'global': '全局',
+                    'person': '个人',
+                    'group': '群聊'
+                  }.entries) {
+                    yield ThemeActionChoice(choice.key, choice.value,
+                        () => _setKnowledgeScope(choice.key));
+                  }
+                }),
+      for (final action
+          in const {'editKnowledge': '编辑知识', 'deleteKnowledge': '删除知识'}.entries)
+        action.key: ThemeFeatureAction.choose(
+            action.value,
+            _busy
+                ? null
+                : () sync* {
+                    for (final entry in _entries) {
+                      yield ThemeActionChoice(
+                          (entry['id'], entry['updatedAt']),
+                          '${entry['scope']} · ${entry['text']}',
+                          action.key == 'editKnowledge'
+                              ? () => _editKnowledge(entry)
+                              : () => _deleteKnowledge(entry));
+                    }
+                  }),
       'loadKnowledge':
           ThemeFeatureAction('刷新知识库', _busy ? null : () => _run(_load)),
       'pickTarget': ThemeFeatureAction(
@@ -178,11 +229,7 @@ class _KnowledgePanelState extends State<KnowledgePanel> {
                   }[scope]}',
                   onPressed: _busy || _id != null
                       ? null
-                      : () => setState(() {
-                            _scope = scope;
-                            _key.clear();
-                            _targetLabel = '';
-                          })))
+                      : () => _setKnowledgeScope(scope)))
               .toList()),
       if (_scope != 'global') ...[
         LauncherButton(_scope == 'group' ? '选择群聊' : '选择联系人',
@@ -210,27 +257,9 @@ class _KnowledgePanelState extends State<KnowledgePanel> {
             SelectableText('${e['text']}'),
             Wrap(spacing: 8, children: [
               LauncherButton('编辑',
-                  onPressed: _busy
-                      ? null
-                      : () => setState(() {
-                            _id = e['id'] as String;
-                            _scope = e['scope'] as String;
-                            _key.text = e['key'] as String;
-                            _text.text = e['text'] as String;
-                          })),
+                  onPressed: _busy ? null : () => _editKnowledge(e)),
               LauncherButton('删除',
-                  onPressed: _busy
-                      ? null
-                      : () => _run(() async {
-                            if (!await showAppDialog(context,
-                                title: '删除知识',
-                                body: '确认删除这条知识？删除后将不再用于回答。',
-                                confirm: '删除')) {
-                              return;
-                            }
-                            await _post(
-                                '/api/knowledge/delete', {'id': e['id']});
-                          })),
+                  onPressed: _busy ? null : () => _deleteKnowledge(e)),
             ]),
           ]))),
     ]);

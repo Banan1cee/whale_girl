@@ -151,6 +151,20 @@ class _ThemesPageState extends State<ThemesPage> {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
     scope?.bind({
+      'apply': ThemeFeatureAction.choose(
+          '应用已安装主题',
+          _busyId != null || _loading
+              ? null
+              : () sync* {
+                  for (final item in _themes) {
+                    if (item.id == c.activeThemePluginId) continue;
+                    yield ThemeActionChoice((
+                      item.id,
+                      item.bundle.packageSha256
+                    ), '${item.manifest.name} · ${item.id} · v${item.manifest.version}',
+                        () => _apply(item));
+                  }
+                }),
       'restore': ThemeFeatureAction(
           '恢复内置外观',
           _busyId == null && c.activeThemePluginId.isNotEmpty

@@ -6,9 +6,23 @@ import '../../data/theme/theme_features.dart';
 /// These callbacks are supplied by the same state objects as the visible
 /// controls. Never pass values from a WebView into a privileged control.
 class ThemeFeatureAction {
-  const ThemeFeatureAction(this.label, this.run);
+  const ThemeFeatureAction(this.label, this.run) : choices = null;
+  const ThemeFeatureAction.choose(this.label, this.choices) : run = null;
   final String label;
   final FutureOr<void> Function()? run;
+  final Iterable<ThemeActionChoice> Function()? choices;
+
+  bool get enabled => run != null || choices?.call().isNotEmpty == true;
+}
+
+/// A target never crosses the theme bridge. Rebuild this list on confirmation
+/// so that a changed account, selection or installed version invalidates it.
+class ThemeActionChoice {
+  const ThemeActionChoice(this.key, this.label, this.run, {this.thumbnail});
+  final Object key;
+  final String label;
+  final FutureOr<void> Function() run;
+  final WidgetBuilder? thumbnail;
 }
 
 class ThemeFeatureBindings {

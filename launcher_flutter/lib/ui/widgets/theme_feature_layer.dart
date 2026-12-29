@@ -99,7 +99,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
           {
             'action': key,
             'label': commands![key]!.label,
-            'enabled': !_invoking && !_switching && commands[key]!.run != null,
+            'enabled': !_invoking && !_switching && commands[key]!.enabled,
           },
     ];
   }
@@ -112,13 +112,33 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
     ThemeFeatureAction? current() =>
         _isVisible(feature) ? _bindings[page]?.commands[action] : null;
     final command = current();
-    if (command?.run == null) return 'FEATURE_UNAVAILABLE';
+    if (command == null || !command.enabled) return 'FEATURE_UNAVAILABLE';
     _invoking = true;
     try {
+      final choices = command.choices;
+      if (choices != null) {
+        final selected = await showDialog<ThemeActionChoice>(
+          context: context,
+          builder: (_) => _TargetPicker(
+              title: command.label, choices: choices().toList(growable: false)),
+        );
+        if (!mounted || !active()) return 'THEME_INACTIVE';
+        if (selected == null) return 'USER_CANCELLED';
+        final confirmed = current();
+        if (confirmed?.label != command.label || confirmed?.choices == null) {
+          return 'FEATURE_UNAVAILABLE';
+        }
+        final fresh = confirmed!.choices!().where(
+            (item) => item.key == selected.key && item.label == selected.label);
+        final chosen = fresh.singleOrNull;
+        if (chosen == null) return 'FEATURE_UNAVAILABLE';
+        await chosen.run();
+        return null;
+      }
       final allowed = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
-          title: Text('主题请求${command!.label}'),
+          title: Text('主题请求${command.label}'),
           content: Text('将在“${feature.label}”中执行“${command.label}”。'),
           actions: [
             TextButton(
@@ -134,7 +154,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
       if (allowed != true) return 'USER_CANCELLED';
       final confirmed = current();
       final run = confirmed?.run;
-      if (run == null || command?.label != confirmed?.label) {
+      if (run == null || command.label != confirmed?.label) {
         return 'FEATURE_UNAVAILABLE';
       }
       await run();
@@ -237,6 +257,84 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _TargetPicker extends StatefulWidget {
+  const _TargetPicker({required this.title, required this.choices});
+  final String title;
+  final List<ThemeActionChoice> choices;
+  @override
+  State<_TargetPicker> createState() => _TargetPickerState();
+}
+
+class _TargetPickerState extends State<_TargetPicker> {
+  String _query = '';
+  ThemeActionChoice? _selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final options = _query.isEmpty
+        ? widget.choices
+        : widget.choices
+            .where((item) => item.label.toLowerCase().contains(_query))
+            .toList(growable: false);
+    return AlertDialog(
+      title: Text('主题请求${widget.title}'),
+      content: SizedBox(
+        width: 460,
+        height: 346,
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('请选择操作对象。列表和选择仅在启动器中显示。'),
+          const SizedBox(height: 10),
+          TextField(
+            decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search), hintText: '搜索列表'),
+            onChanged: (v) => setState(() {
+              _query = v.trim().toLowerCase();
+              _selected = null;
+            }),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+              child: options.isEmpty
+                  ? const Center(child: Text('没有匹配的项目'))
+                  : ListView.builder(
+                      itemCount: options.length,
+                      itemBuilder: (context, index) {
+                        final item = options[index];
+                        final chosen = identical(item, _selected);
+                        return ListTile(
+                          selected: chosen,
+                          selectedTileColor:
+                              Theme.of(context).colorScheme.primaryContainer,
+                          leading: item.thumbnail == null
+                              ? null
+                              : SizedBox.square(
+                                  dimension: 38,
+                                  child: item.thumbnail!(context)),
+                          title: Text(item.label,
+                              maxLines: 3, overflow: TextOverflow.ellipsis),
+                          trailing: Icon(chosen
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked),
+                          onTap: () => setState(() => _selected = item),
+                        );
+                      },
+                    )),
+        ]),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        FilledButton(
+            onPressed: _selected == null
+                ? null
+                : () => Navigator.pop(context, _selected),
+            child: const Text('继续')),
+      ],
     );
   }
 }

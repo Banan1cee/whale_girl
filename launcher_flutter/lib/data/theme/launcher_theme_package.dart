@@ -89,6 +89,40 @@ class LauncherThemePackage {
   final Map<String, dynamic> runtime;
 
   static const currentSdk = '1.1.0';
+  static const permissionNames = {
+    'runtime.read',
+    'runtime.control',
+    'settings.read',
+    'settings.write',
+    'persona.read',
+    'persona.write',
+    'reminders.read',
+    'reminders.write',
+    'stickers.read',
+    'stickers.write',
+    'diagnostics.read',
+    'plugins.read',
+    'voice.read',
+    'voice.write',
+    'moments.read',
+    'moments.write',
+    'persona.content.read',
+    'persona.content.write',
+    'bridge.read',
+    'reminders.settings.read',
+    'reminders.settings.write',
+    'persona.presets.read',
+    'persona.presets.write',
+    'bridge.control',
+    'moments.content.read',
+    'navigation',
+    'features.embed',
+    'features.invoke',
+    'settings.fields.read',
+    'settings.fields.write',
+    'storage',
+    'window'
+  };
   String get negotiatedSdk {
     final compatibility = metadata['compatibility'];
     return compatibility is Map && compatibility['sdk'] == '1.0.0'
@@ -462,40 +496,7 @@ class LauncherThemePackage {
       }
     }
     final permissions = result['permissions'];
-    const allowed = {
-      'runtime.read',
-      'runtime.control',
-      'settings.read',
-      'settings.write',
-      'persona.read',
-      'persona.write',
-      'reminders.read',
-      'reminders.write',
-      'stickers.read',
-      'stickers.write',
-      'diagnostics.read',
-      'plugins.read',
-      'voice.read',
-      'voice.write',
-      'moments.read',
-      'moments.write',
-      'persona.content.read',
-      'persona.content.write',
-      'bridge.read',
-      'reminders.settings.read',
-      'reminders.settings.write',
-      'persona.presets.read',
-      'persona.presets.write',
-      'bridge.control',
-      'moments.content.read',
-      'navigation',
-      'features.embed',
-      'features.invoke',
-      'settings.fields.read',
-      'settings.fields.write',
-      'storage',
-      'window'
-    };
+    const allowed = permissionNames;
     if (permissions != null &&
         (permissions is! List ||
             permissions.toSet().length != permissions.length ||

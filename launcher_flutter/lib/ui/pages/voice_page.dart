@@ -456,6 +456,14 @@ class _VoicePageState extends State<VoicePage> {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
     scope?.bind({
+      'keyPage': ThemeFeatureAction(
+          '打开当前厂商的密钥页面',
+          _busy ||
+                  _loading ||
+                  (providerInfo?['KeyUrl'] ?? '').toString().isEmpty
+              ? null
+              : () => widget.controller.platform
+                  .openPath('${providerInfo?['KeyUrl']}')),
       'save': ThemeFeatureAction(
           '保存语音配置', _busy || _loading || _settings.isEmpty ? null : _save),
       'checkKey': ThemeFeatureAction(

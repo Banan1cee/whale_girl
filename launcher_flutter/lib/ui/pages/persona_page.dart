@@ -675,6 +675,32 @@ class _PersonaPageState extends State<PersonaPage> {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
     scope?.bind({
+      'editTitle':
+          ThemeFeatureAction('编辑人设名称', _loading ? null : _editPersonaTitle),
+      'apply': ThemeFeatureAction(
+          '应用选中预设', _preset.isEmpty || _applyingPreset ? null : _applyPreset),
+      for (final op
+          in const {'editOwner': '更换主人账号', 'removeOwner': '删除主人账号'}.entries)
+        op.key: ThemeFeatureAction.choose(
+            op.value,
+            !_canEditOwners
+                ? null
+                : () sync* {
+                    for (final entry in _masterAccounts.asMap().entries) {
+                      final item = entry.value;
+                      final label = ['name', 'wechatId', 'wxid']
+                          .map((key) => item[key] ?? '')
+                          .where((v) => v.isNotEmpty)
+                          .toSet()
+                          .join(' · ');
+                      yield ThemeActionChoice(
+                          (item, entry.key),
+                          label,
+                          op.key == 'editOwner'
+                              ? () => _editMasterAccount(entry.key)
+                              : () => _removeMasterAccount(entry.key));
+                    }
+                  }),
       'create': ThemeFeatureAction(
           '创建自定义人设', _loading ? null : () => _presetAction('save')),
       'rename': ThemeFeatureAction(

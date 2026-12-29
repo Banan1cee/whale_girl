@@ -14,6 +14,10 @@ async function main() {
     const cli = path.join(project,'.whale-dev/theme-dev.js');
     const entries = require(path.join(project,'.whale-dev/catalog.json'));
     const {files,theme} = validate(project);
+    assert.deepEqual([...entries.permissions].sort(),
+      [...require('../src/services/pluginProtocolRegistry.json').themes.packageSchema.permissions].sort());
+    assert.ok(entries.features.find(f => f.id === 'stickers.packs').actions.includes('importLocal'));
+    assert.ok(entries.features.find(f => f.id === 'plugins.plugins').actions.includes('settings'));
     assert.equal(files.size,5);
     assert.ok(!zip(files).includes(Buffer.from('whalePreviewCatalog')));
     assert.match(execFileSync(process.execPath,[cli,'list','knowledge'],{encoding:'utf8'}),/persona.knowledge/);
@@ -36,6 +40,11 @@ async function main() {
       const file = path.join(project,'theme.json');
       for (const patch of [
         {permissions:['features.invoke']},
+        {permissions:['settings.fields.read']},
+        {permissions:['settings.fields.write']},
+        {permissions:['features.embed','unknown']},
+        {compatibility:{sdk:'^1.2.0'}},
+        {compatibility:{platforms:['linux']}},
         {permissions:['features.embed','features.embed']},
         {compatibility:{sdk:'1.0.0'}},
         {ui:undefined}
