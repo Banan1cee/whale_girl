@@ -142,8 +142,14 @@ class _PersonaPageState extends State<PersonaPage> {
     super.dispose();
   }
 
+  Future<void> _refresh() async {
+    if (await _formKey.currentState?.flush() != true || !mounted) return;
+    await _load();
+  }
+
   Future<void> _load({bool discardDraft = false}) async {
     final sequence = ++_loadSequence;
+    final revision = _formKey.currentState?.revision;
     setState(() => _loading = true);
     try {
       final presetsFuture = c.api.personPresets().then<Map<String, dynamic>?>(
@@ -161,6 +167,13 @@ class _PersonaPageState extends State<PersonaPage> {
       }
       final data = personaResult.data;
       if (!mounted || sequence != _loadSequence) return;
+      if (_draftReady &&
+          !_applyingPreset &&
+          !discardDraft &&
+          revision != _formKey.currentState?.revision) {
+        setState(() => _loading = false);
+        return;
+      }
       final persona = data['persona'] is Map<String, dynamic>
           ? data['persona'] as Map<String, dynamic>
           : data;
@@ -437,7 +450,7 @@ class _PersonaPageState extends State<PersonaPage> {
             initial: _name.text,
             maxLength: 40);
         if (name == null || name.isEmpty) return;
-        await _save();
+        if (await _formKey.currentState?.submit() != true) return;
         final result =
             await c.api.post('/api/persona/preset/save', {'name': name});
         if (!result.ok) throw LauncherApiException(result.error ?? '创建失败');
@@ -457,7 +470,7 @@ class _PersonaPageState extends State<PersonaPage> {
             return;
           }
         } else if (action == 'update') {
-          await _save();
+          if (await _formKey.currentState?.submit() != true) return;
           action = 'save';
           body['name'] = _preset;
         }
@@ -517,7 +530,7 @@ class _PersonaPageState extends State<PersonaPage> {
             XTypeGroup(label: '人设插件包', extensions: ['zip'])
           ]);
       if (location == null) return;
-      await _save();
+      if (await _formKey.currentState?.submit() != true) return;
       final result = await c.api.post('/api/persona/export', {});
       if (!result.ok) throw LauncherApiException(result.error ?? '导出失败');
       final original = result.data['persona'];
@@ -684,7 +697,7 @@ class _PersonaPageState extends State<PersonaPage> {
                 title: '人设',
                 subtitle: '先设定内心，再选择表达。自动保存成功后，下一轮对话生效。',
                 actions: <Widget>[
-                  RefreshButton(onPressed: _loading ? null : _load),
+                  RefreshButton(onPressed: _loading ? null : _refresh),
                 ],
               ),
               const SizedBox(height: 12),
@@ -1024,7 +1037,9 @@ class _PersonaPageState extends State<PersonaPage> {
                     Row(children: <Widget>[
                       LauncherButton(_saving ? '保存中…' : '保存人设',
                           kind: LauncherButtonKind.primary,
-                          onPressed: _saving ? null : _save),
+                          onPressed: _saving
+                              ? null
+                              : () => _formKey.currentState?.submit()),
                       const SizedBox(width: 8),
                       LauncherButton('撤销未保存',
                           onPressed: () => _load(discardDraft: true)),

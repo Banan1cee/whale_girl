@@ -13,19 +13,18 @@ class VoicePage extends StatefulWidget {
 
 class _VoicePageState extends State<VoicePage> {
   static const _scope = 'launcher/settings/voice';
+  final _form = GlobalKey<AutoSaveFormState>();
   bool _draftReady = false;
   bool _restoringDraft = false;
   Map<String, TextEditingController> get _draftFields => {
         'key': _key,
         'model': _model,
         'voice': _voice,
-        'preview': _preview,
         'speed': _speed,
         'instructions': _instructions,
         'hotkey': _hotkey,
         'timeout': _timeout,
         'probability': _probability,
-        'search': _search,
       };
   Map<String, Object?> _draftSnapshot() => {
         'settings': Map<String, dynamic>.from(_settings),
@@ -109,10 +108,17 @@ class _VoicePageState extends State<VoicePage> {
   List<Map<String, dynamic>> _maps(dynamic raw) =>
       raw is List ? raw.whereType<Map<String, dynamic>>().toList() : [];
 
+  Future<void> _refresh() async {
+    if (await _form.currentState?.flush() != true || !mounted) return;
+    await _load();
+  }
+
   Future<void> _load() async {
+    final revision = _form.currentState?.revision;
     try {
       final result = await host.call('load');
       if (!mounted) return;
+      if (revision != null && revision != _form.currentState?.revision) return;
       _change(() {
         _restoringDraft = true;
         _settings = Map<String, dynamic>.from(result['settings'] as Map);
@@ -138,6 +144,9 @@ class _VoicePageState extends State<VoicePage> {
         _probability.text = '${_settings['Probability'] ?? 25}';
         widget.controller.themeSettingsDrafts.open(_scope, _draftSnapshot());
         _restoreDraft();
+        if (widget.controller.themeSettingsDrafts.isDirty(_scope)) {
+          _form.currentState?.restoreDraft();
+        }
         _draftReady = true;
         _restoringDraft = false;
         _loading = false;
@@ -190,25 +199,28 @@ class _VoicePageState extends State<VoicePage> {
   }
 
   Future<void> _save() async {
-    if (_loading || !host.supported || _settings.isEmpty) return;
+    if (_loading || !host.supported || _settings.isEmpty) {
+      throw StateError('请先读取语音配置');
+    }
     _stageDraft();
     _rememberModelVoice();
     final savedDraft = _draftSnapshot();
     final snapshot = _snapshot();
     final key = _key.text;
+    final drafts = widget.controller.themeSettingsDrafts;
     try {
       final result =
           await host.call('save', {'settings': snapshot, 'key': key});
       if (result['ok'] == false) throw StateError('语音设置保存失败');
-      final latest = widget.controller.themeSettingsDrafts.read(_scope);
+      final latest = drafts.read(_scope);
       // 成功写入的密钥无需继续留在内存草稿；飞行中新输入仍归用户所有。
       final baseline = Map<String, Object?>.from(savedDraft)..['key'] = '';
       if (latest['key'] == key) latest['key'] = '';
-      widget.controller.themeSettingsDrafts.commit(_scope, baseline);
-      widget.controller.themeSettingsDrafts.update(_scope, latest);
+      drafts.commit(_scope, baseline);
+      drafts.update(_scope, latest);
       if (mounted) {
         _change(() {
-          if (_key.text == key) _key.clear();
+          AutoSaveForm.clearSavedSecret(_key, key);
           _status = '语音发送设置已保存。';
         });
       }
@@ -235,7 +247,9 @@ class _VoicePageState extends State<VoicePage> {
       });
     }
     try {
-      if (action == 'test') await _save();
+      if (action == 'test' && await _form.currentState?.submit() != true) {
+        return;
+      }
       final providerAtStart = provider;
       final revision = (_requestRevision[action] ?? 0) + 1;
       _requestRevision[action] = revision;
@@ -303,7 +317,6 @@ class _VoicePageState extends State<VoicePage> {
       _settings['Profiles'] = {...profiles, provider: {...profile, 'ModelVoices': voices}};
       _search.clear();
     });
-    AutoSaveForm.of(context)?.changed(immediate: true);
   }
 
   Future<void> _cancelTest() async {
@@ -411,7 +424,6 @@ class _VoicePageState extends State<VoicePage> {
                     _changeModel('${picked['Id']}');
                   } else {
                     _change(() => editor.text = '${picked['Id']}');
-                    AutoSaveForm.of(context)?.changed(immediate: true);
                   }
                 }),
           LauncherField(controller: editor, hint: '$label ID'),
@@ -420,13 +432,14 @@ class _VoicePageState extends State<VoicePage> {
 
   @override
   Widget build(BuildContext context) => AutoSaveForm(
+      key: _form,
       save: _save,
       child: PageScroll(
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageHeader(
             title: '语音发送',
-            actions: [RefreshButton(onPressed: _busy ? null : _load)]),
+            actions: [RefreshButton(onPressed: _busy ? null : _refresh)]),
         const SizedBox(height: 12),
         Small(_status),
         const SizedBox(height: 12),
@@ -472,6 +485,7 @@ class _VoicePageState extends State<VoicePage> {
                 FieldRow(
                     label: '语音厂商',
                     child: LauncherCombo(
+                        saveBeforeChange: true,
                         value: '${providerInfo?['Name'] ?? ''}',
                         items: _providers.map((p) => '${p['Name']}').toList(),
                         onChanged: _changeProvider)),
@@ -519,7 +533,6 @@ class _VoicePageState extends State<VoicePage> {
                               _voice.text =
                                   '${_settings[mode == 'clone' ? 'CloneVoice' : 'StandardVoice'] ?? ''}';
                             });
-                            AutoSaveForm.of(context)?.changed(immediate: true);
                           })),
                   if (_model.text == 'clone')
                     const Small('复刻音色需先在火山引擎控制台完成训练并取得音色 ID。'),
@@ -528,6 +541,7 @@ class _VoicePageState extends State<VoicePage> {
                   else ...[
                     LauncherField(
                         label: '音色搜索',
+                        autoSave: false,
                         controller: _search,
                         hint: '输入名称或 ID，留空查看所有预设'),
                     LauncherButton('查询标准音色',
@@ -539,14 +553,16 @@ class _VoicePageState extends State<VoicePage> {
                       controller: _speed,
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true)),
-                  LauncherField(label: '试听文本', controller: _preview),
+                  LauncherField(
+                      label: '试听文本', controller: _preview, autoSave: false),
                   const Small('试听会调用火山引擎并消耗合成额度，仅在本机播放。'),
                   LauncherButton('本地试听',
                       onPressed: _busy ? null : () => _action('preview')),
                 ] else ...[
                   _choices('模型', _models, _model),
                   const SizedBox(height: 10),
-                  LauncherField(label: '音色搜索', controller: _search),
+                  LauncherField(
+                      label: '音色搜索', controller: _search, autoSave: false),
                   const SizedBox(height: 10),
                   _choices('音色', _voices, _voice),
                 ],
@@ -582,7 +598,7 @@ class _VoicePageState extends State<VoicePage> {
                             (d) => '${d['name']}（${d['id']}）' == label)['id'])),
                 const SizedBox(height: 10),
                 Wrap(spacing: 8, runSpacing: 8, children: [
-                  LauncherButton('刷新声卡', onPressed: _load),
+                  LauncherButton('刷新声卡', onPressed: _refresh),
                   LauncherButton('安装 VB-CABLE 官方驱动', onPressed: () async {
                     if (!await showAppDialog(context,
                         title: '安装虚拟声卡',
@@ -605,13 +621,8 @@ class _VoicePageState extends State<VoicePage> {
                   }),
                   LauncherButton('保存语音配置',
                       kind: LauncherButtonKind.primary,
-                      onPressed: _busy
-                          ? null
-                          : () async {
-                              try {
-                                await _save();
-                              } catch (_) {/* Error is shown in status. */}
-                            }),
+                      onPressed:
+                          _busy ? null : () => _form.currentState?.submit()),
                   if (_testId != null)
                     LauncherButton('取消本次测试',
                         onPressed: _cancelling ? null : _cancelTest)

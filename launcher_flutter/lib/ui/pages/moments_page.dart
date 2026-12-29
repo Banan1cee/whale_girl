@@ -18,6 +18,7 @@ class MomentsPage extends StatefulWidget {
 }
 
 class _MomentsPageState extends State<MomentsPage> {
+  final _publishForm = GlobalKey<AutoSaveFormState>();
   bool _enabled = false;
   bool _scheduled = false;
   bool _moodImages = true;
@@ -824,12 +825,15 @@ class _MomentsPageState extends State<MomentsPage> {
   }
 
   Future<void> _loadSettings() async {
+    final form = _publishForm.currentState;
+    if (form != null && !await form.flush()) return;
+    final revision = form?.revision;
     try {
       final data = await momentsOperations.loadPublishSettings();
       final value = data['settings'] is Map<String, dynamic>
           ? data['settings'] as Map<String, dynamic>
           : data;
-      if (!mounted) return;
+      if (!mounted || form?.revision != revision) return;
       setState(() {
         _restoringDraft = true;
         _enabled = value['featureEnabled'] == true;
@@ -1054,7 +1058,7 @@ class _MomentsPageState extends State<MomentsPage> {
       return;
     }
     try {
-      await _save();
+      if (await _publishForm.currentState?.submit() != true) return;
       await momentsOperations
           .publishTest({'confirm': true, 'withImage': _moodImages});
     } catch (error) {
@@ -1176,12 +1180,14 @@ class _MomentsPageState extends State<MomentsPage> {
         _ => 'like',
       };
 
+  // 其他卡片的筛选和评论输入不属于发表设置。
+  Widget _publishCard({required Widget child}) => AutoSaveForm(
+      key: _publishForm, save: _save, child: LauncherCard(child: child));
+
   @override
   Widget build(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
-    return AutoSaveForm(
-        save: _save,
-        child: PageScroll(
+    return PageScroll(
           child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
@@ -1196,7 +1202,7 @@ class _MomentsPageState extends State<MomentsPage> {
                 const SizedBox(height: 12),
                 _buildAutoComment(colors),
                 const SizedBox(height: 12),
-                LauncherCard(
+                _publishCard(
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
@@ -1260,7 +1266,8 @@ class _MomentsPageState extends State<MomentsPage> {
                         Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
                           LauncherButton('保存自动发表设置',
                               kind: LauncherButtonKind.primary,
-                              onPressed: _save),
+                              onPressed: () =>
+                                  _publishForm.currentState?.submit()),
                           LauncherButton('立即发表一条',
                               onPressed:
                                   c.snapshot.nodeUp ? _publishNow : null),
@@ -1477,7 +1484,7 @@ class _MomentsPageState extends State<MomentsPage> {
                   ),
                 ],
               ]),
-        ));
+        );
   }
 }
 

@@ -52,6 +52,15 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   static const List<String> _tabs = <String>['聊天', '看图', '语音', '搜索'];
+  final _apiForm = GlobalKey<AutoSaveFormState>();
+  final _adminForm = GlobalKey<AutoSaveFormState>();
+  final _advancedForm = GlobalKey<AutoSaveFormState>();
+  Iterable<AutoSaveFormState> get _forms => [
+        _apiForm.currentState,
+        _adminForm.currentState,
+        _advancedForm.currentState,
+      ].whereType<AutoSaveFormState>();
+
   final TextEditingController _provider = TextEditingController();
   final TextEditingController _baseUrl = TextEditingController();
   final TextEditingController _model = TextEditingController();
@@ -124,14 +133,13 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _stageBusinessDrafts() {
-    if (_loading || _restoringBusiness) return;
+    if (_restoringBusiness) return;
     for (final id in _businessScopes) {
       c.themeSettingsDrafts.update(_scope(id), _businessSnapshot(id));
     }
   }
 
   void _openBusinessDrafts() {
-    _restoringBusiness = true;
     final ids = ['chat', 'admin', for (final g in _schema!.groups) g.id];
     for (final id in ids) {
       c.themeSettingsDrafts.open(_scope(id), _businessSnapshot(id));
@@ -155,7 +163,17 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       _businessScopes.add(id);
     }
-    _restoringBusiness = false;
+    _restoreApiDraft();
+    if (c.themeSettingsDrafts.isDirty(_scope('admin'))) {
+      _adminForm.currentState?.restoreDraft();
+    }
+  }
+
+  void _restoreApiDraft() {
+    final id = _tab == 0 ? 'chat' : _apiGroup(_tab)?.id;
+    if (id != null && c.themeSettingsDrafts.isDirty(_scope(id))) {
+      _apiForm.currentState?.restoreDraft();
+    }
   }
 
   void _commitBusiness(String id, Map<String, Object?> saved) {
@@ -213,7 +231,13 @@ class _SettingsPageState extends State<SettingsPage> {
     super.dispose();
   }
 
+  Future<void> _refresh() async {
+    if (!await AutoSaveForm.flushAll(forms: _forms) || !mounted) return;
+    await _load();
+  }
+
   Future<void> _load() async {
+    final requested = {for (final form in _forms) form: form.revision};
     if (mounted) {
       setState(() {
         _loading = true;
@@ -230,6 +254,17 @@ class _SettingsPageState extends State<SettingsPage> {
               .then((raw) => jsonDecode(raw) as Map<String, dynamic>),
       ]);
       if (!mounted) return;
+      // 请求发出后即使新修改已自动保存，旧的读取结果也不再适用。
+      if (_schema != null &&
+          _forms.any((form) =>
+              requested[form] != form.revision || form.hasPendingChanges)) {
+        setState(() {
+          _loading = false;
+          _status = '刷新期间有新修改，已保留当前输入。';
+        });
+        return;
+      }
+      _restoringBusiness = true;
       _schema ??= LauncherSettingsSchema.fromJson(results[2]);
       final configResult = results[0];
       final settingsResult = results[1];
@@ -293,15 +328,18 @@ class _SettingsPageState extends State<SettingsPage> {
       _adminConfigured = secrets is Map && secrets['admin.spell'] == true;
       _loadFieldValues();
       _openBusinessDrafts();
+      _restoringBusiness = false;
       if (!mounted) return;
       setState(() {
         _loading = false;
         _status = '设置已读取。离开当前表单输入框后自动保存。';
       });
-      if (migrateTju) {
+      // 旧版迁移只针对聊天配置，不能提交当前页签或恢复出来的用户草稿。
+      if (migrateTju && !c.themeSettingsDrafts.isDirty(_scope('chat'))) {
         _reportSave(_saveChat);
       }
     } catch (error) {
+      _restoringBusiness = false;
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -480,10 +518,9 @@ class _SettingsPageState extends State<SettingsPage> {
               ? settingsBody[field.requestPath]
               : patch[field.requestPath.replaceFirst(RegExp(r'^patch\.'), '')];
           final controller = _controllerFor(field);
-          if (sent is String &&
-              sent.isNotEmpty &&
-              controller.text.trim() == sent) {
-            controller.clear();
+          if (sent is String && sent.isNotEmpty) {
+            AutoSaveForm.clearSavedSecret(
+                controller, savedDraft[field.path] as String);
           }
         }
       });
@@ -595,7 +632,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ? 'API 接入设置已保存。'
             : 'API 接入设置有新的修改待保存。';
         _commitBusiness('chat', savedDraft);
-        if (_apiKey.text.trim() == key) _apiKey.clear();
+        AutoSaveForm.clearSavedSecret(_apiKey, savedDraft['apiKey'] as String);
       });
     } catch (error) {
       if (!mounted) return;
@@ -619,13 +656,7 @@ class _SettingsPageState extends State<SettingsPage> {
       return;
     }
     try {
-      if (tab == 0) {
-        await _saveChat();
-      } else {
-        final group = _apiGroup(tab);
-        if (group == null) throw StateError('设置尚未加载');
-        await _saveGroup(group);
-      }
+      if (tab != _tab || await _apiForm.currentState?.submit() != true) return;
       if (!mounted) return;
       final body = <String, dynamic>{};
       if (tab == 2) {
@@ -717,6 +748,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _saveAdmin() async {
     _stageBusinessDrafts();
+    if (!c.themeSettingsDrafts.isDirty(_scope('admin'))) return;
     final savedDraft = _businessSnapshot('admin');
     final spell = _adminSpell.text.trim();
     final minutes = _number(_adminMinutes)?.toInt();
@@ -737,16 +769,23 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() {
       _status = '管理员魔咒已保存。';
       _commitBusiness('admin', savedDraft);
-      if (_adminSpell.text.trim() == spell) _adminSpell.clear();
+      AutoSaveForm.clearSavedSecret(_adminSpell, savedDraft['spell'] as String);
       if (spell.isNotEmpty) _adminConfigured = true;
     });
   }
 
   Future<void> _clearAdmin() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    final spell = _adminSpell.text;
+    final form = _adminForm.currentState;
+    final revision = form?.revision;
+    // 撤掉尚未发出的口令，再排在已发出的写入之后清除，保留有效期的修改。
+    setState(() {
+      _busy = true;
+      _adminSpell.clear();
+    });
     try {
-      await settingsService.clearAdminSecret();
+      await _enqueueSave(settingsService.clearAdminSecret);
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -756,6 +795,10 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
+        if (spell.isNotEmpty && form?.revision == revision) {
+          _adminSpell.text = spell;
+          form?.restoreDraft();
+        }
         _busy = false;
         _status = '清除失败：$error';
       });
@@ -770,18 +813,26 @@ class _SettingsPageState extends State<SettingsPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           AutoSaveForm(
+              key: _apiForm,
               save: () async {
-                if (_loading) return;
+                if (_schema == null) throw StateError('请先读取设置');
                 if (_tab == 0) {
                   await _saveChat();
                 } else {
                   final group = _apiGroup(_tab);
-                  if (group != null) await _saveGroup(group);
+                  if (group == null) throw StateError('请先读取设置');
+                  await _saveGroup(group);
                 }
               },
-              child: _apiCard(colors)),
+              child:
+                  _schema == null ? const SizedBox.shrink() : _apiCard(colors)),
           const SizedBox(height: 14),
-          AutoSaveForm(save: _saveAdmin, child: _adminCard(colors)),
+          AutoSaveForm(
+              key: _adminForm,
+              save: _saveAdmin,
+              child: _schema == null
+                  ? const SizedBox.shrink()
+                  : _adminCard(colors)),
           const SizedBox(height: 14),
           _advancedCard(colors),
           const SizedBox(height: 10),
@@ -801,7 +852,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   const SizedBox(width: 9),
                 ],
                 Expanded(child: Small(_status, color: colors.muted)),
-                RefreshButton(onPressed: _busy ? null : _load),
+                RefreshButton(onPressed: _busy || _loading ? null : _refresh),
               ],
             ),
           ),
@@ -833,7 +884,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   selected: _tab == i,
                   onTap: () async {
                     if (!await AutoSaveForm.flushAll()) return;
-                    if (mounted) setState(() => _tab = i);
+                    if (!mounted) return;
+                    setState(() => _tab = i);
+                    _restoreApiDraft();
                   },
                 ),
             ],
@@ -849,13 +902,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 _busy ? '处理中…' : '保存 API 接入',
                 kind: LauncherButtonKind.primary,
                 icon: Icons.save_outlined,
-                onPressed: _busy
+                onPressed: _busy || (_tab != 0 && group == null)
                     ? null
-                    : _tab == 0
-                        ? () => _reportSave(_saveChat)
-                        : group == null
-                            ? null
-                            : () => _reportSave(() => _saveGroup(group)),
+                    : () => _apiForm.currentState?.submit(),
               ),
               if (_tab == 0)
                 LauncherButton('采样恢复默认',
@@ -932,6 +981,7 @@ class _SettingsPageState extends State<SettingsPage> {
               )
             else
               LauncherCombo(
+                saveBeforeChange: true,
                 value: _provider.text,
                 items: providerItems,
                 itemLabels: {
@@ -944,6 +994,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   final providers = _settings['providers'];
                   final preset = providers is Map ? providers[value] : null;
                   setState(() {
+                    _apiKey.clear();
                     _provider.text = value;
                     if (preset is Map) {
                       _baseUrl.text = '${preset['baseUrl'] ?? ''}';
@@ -1121,7 +1172,8 @@ class _SettingsPageState extends State<SettingsPage> {
             children: <Widget>[
               LauncherButton(
                 '保存魔咒',
-                onPressed: _busy ? null : () => _reportSave(_saveAdmin),
+                onPressed:
+                    _busy ? null : () => _adminForm.currentState?.submit(),
               ),
               LauncherButton(
                 '清除魔咒',
@@ -1190,10 +1242,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: LauncherButton(
                   '保存${groups[_advancedTab].title}',
                   icon: Icons.save_outlined,
-                  onPressed: _busy
-                      ? null
-                      : () =>
-                          _reportSave(() => _saveGroup(groups[_advancedTab])),
+                  onPressed:
+                      _busy ? null : () => _advancedForm.currentState?.submit(),
                 ),
               ),
             ],
@@ -1352,7 +1402,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ));
     if (group.section == 'api') return content;
     return AutoSaveForm(
-        key: ValueKey(group.id), save: () => _saveGroup(group), child: content);
+        key: _advancedForm, save: () => _saveGroup(group), child: content);
   }
 
   bool _fieldVisible(SettingsGroupSpec group, SettingsFieldSpec field) {
@@ -1555,12 +1605,14 @@ class _SettingsPageState extends State<SettingsPage> {
       return FieldRow(
           label: field.label,
           child: LauncherCombo(
+              saveBeforeChange: true,
               value: choices[_stringValue(field.path)] ?? '',
               items: choices.values.toList(),
               onChanged: (label) {
                 final key =
                     choices.entries.firstWhere((e) => e.value == label).key;
                 setState(() {
+                  _fieldControllers['visionApiKey']?.clear();
                   _fieldValues[field.path] = key;
                   _controllerFor(field).text = key;
                   final model = _schema!
@@ -1613,6 +1665,7 @@ class _SettingsPageState extends State<SettingsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             LauncherCombo(
+              saveBeforeChange: field.path == 'voice.provider',
               value: label,
               items: field.options.map((item) => item.label).toList(),
               onChanged: (selected) {
@@ -1621,6 +1674,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     .where((item) => item.label == selected)
                     .firstOrNull;
                 setState(() {
+                  if (field.path == 'voice.provider') {
+                    _fieldControllers['voice.apiKey']?.clear();
+                  }
                   _fieldValues[field.path] = picked?.value ?? selected;
                   if (_isTextLike(field)) {
                     _controllerFor(field).text = picked?.value ?? selected;

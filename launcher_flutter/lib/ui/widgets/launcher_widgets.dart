@@ -19,20 +19,39 @@ class AutoSaveForm extends StatefulWidget {
   static final Set<AutoSaveFormState> _forms = {};
   static Future<bool> flushAll({
     Duration timeout = const Duration(milliseconds: 1500),
-  }) async {
-    final forms = _forms.toList();
-    final deadline = DateTime.now().add(timeout);
-    for (final form in forms) {
-      if (!form.hasPendingChanges) continue;
-      final remaining = deadline.difference(DateTime.now());
-      if (remaining <= Duration.zero) break;
-      try {
-        await form.flush().timeout(remaining);
-      } on TimeoutException {
-        break;
+    Iterable<AutoSaveFormState>? forms,
+  }) {
+    // 切页只提交点击时已有的修改。等待其他表单期间的新输入归下一次提交。
+    final targets = {for (final form in forms ?? _forms) form: form.revision};
+    var expired = false;
+    Future<bool> submit() async {
+      for (final entry in targets.entries) {
+        final form = entry.key;
+        if (expired || form.revision != entry.value) return false;
+        if (form.hasPendingChanges &&
+            !await form.flush(cancelled: () => expired)) {
+          return false;
+        }
       }
+      return targets.keys.every((form) => !form.hasPendingChanges);
     }
-    return forms.every((form) => !form.hasPendingChanges);
+
+    return submit().timeout(timeout, onTimeout: () {
+      expired = true;
+      return false;
+    });
+  }
+
+  static void clearSavedSecret(TextEditingController editor, String sent) {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    final active = focused?.findAncestorWidgetOfExactType<EditableText>();
+    // 回包时用户可能已点回密钥框，甚至把文字改回了发送时的值。
+    if (sent.isEmpty || editor.text != sent) return;
+    if (active?.controller == editor) {
+      of(focused!)?._clearOnBlur = editor;
+    } else {
+      editor.clear();
+    }
   }
 
   static AutoSaveFormState? of(BuildContext context) =>
@@ -52,72 +71,103 @@ class AutoSaveFormState extends State<AutoSaveForm> {
   Timer? _timer;
   int _revision = 0;
   int _savedRevision = 0;
+  int? _failedRevision;
   Future<void>? _pending;
   Object? error;
-  bool get _editing {
-    final focused = FocusManager.instance.primaryFocus?.context;
-    return focused?.findAncestorStateOfType<AutoSaveFormState>() == this &&
-        focused?.findAncestorWidgetOfExactType<EditableText>() != null;
-  }
-
+  bool _editing = false;
+  TextEditingController? _clearOnBlur;
+  int get revision => _revision;
   bool get hasPendingChanges => _revision != _savedRevision;
 
+  void _finishSecretEdit() {
+    final secret = _clearOnBlur;
+    _clearOnBlur = null;
+    if (!hasPendingChanges) secret?.clear();
+  }
+
   void _focusChanged() {
-    _timer?.cancel();
-    if (!_editing && hasPendingChanges) {
-      // 两个输入框交接焦点时会短暂失焦，等交接完成后再判断。
-      _timer = Timer(
-          const Duration(milliseconds: 120), () => flush(automatic: true));
+    final focused = FocusManager.instance.primaryFocus?.context;
+    final active = focused?.findAncestorWidgetOfExactType<EditableText>();
+    if (_clearOnBlur != null && _clearOnBlur != active?.controller) {
+      _finishSecretEdit();
     }
+    final editing = active != null && AutoSaveForm.of(focused!) == this;
+    if (editing == _editing) return;
+    _editing = editing;
+    _schedule();
+  }
+
+  void _schedule([Duration delay = const Duration(milliseconds: 120)]) {
+    _timer?.cancel();
+    if (_editing ||
+        _pending != null ||
+        !hasPendingChanges ||
+        _failedRevision == _revision) {
+      return;
+    }
+    _timer = Timer(delay, flush);
   }
 
   void changed({bool immediate = false}) {
+    _clearOnBlur = null;
     _revision++;
-    _timer?.cancel();
-    if (_editing) return;
-    _timer = Timer(
-        immediate ? Duration.zero : const Duration(milliseconds: 300),
-        () => flush(automatic: true));
+    _schedule(immediate ? Duration.zero : const Duration(milliseconds: 300));
   }
 
-  Future<void> flush({bool automatic = false}) async {
+  // 恢复跨页面保留的草稿，只在离开或明确提交时保存，读取本身不能触发写入。
+  void restoreDraft() {
+    if (!hasPendingChanges) _revision++;
+  }
+
+  Future<bool> submit() {
+    // 首次手动保存也支持未改动的默认值，已自动保存的版本不重复写。
+    if (_revision == 0) _revision++;
+    return flush();
+  }
+
+  Future<bool> flush({bool Function()? cancelled}) async {
+    if (!mounted) return false;
     _timer?.cancel();
     final target = _revision;
     while (_pending != null) {
       await _pending;
-      if (automatic || error != null) return;
+      if (!mounted ||
+          cancelled?.call() == true ||
+          target != _revision ||
+          error != null) {
+        return false;
+      }
     }
-    if (_savedRevision >= target || (automatic && _editing)) return;
-    final revision = _revision;
+    if (!hasPendingChanges) return true;
+    _timer?.cancel();
     final complete = Completer<void>();
     _pending = complete.future;
-    () async {
-      try {
-        // 保存只完成触发时的修改，迟到的回包不能顺带提交正在输入的新内容。
-        await widget.save();
-        _savedRevision = revision;
-        error = null;
-      } catch (failure) {
-        // Keep the revision dirty: an explicit retry or the next edit retries it.
-        error = failure;
-      } finally {
-        _pending = null;
-        if (mounted) setState(() {});
-        complete.complete();
-        if (mounted && error == null && hasPendingChanges && !_editing) {
-          _focusChanged();
-        }
+    try {
+      await widget.save();
+      _savedRevision = target;
+      _failedRevision = null;
+      error = null;
+    } catch (failure) {
+      _failedRevision = target;
+      error = failure;
+    } finally {
+      _pending = null;
+      complete.complete();
+      if (mounted) {
+        setState(() {});
+        _schedule();
       }
-    }();
-    return complete.future;
+    }
+    return !hasPendingChanges;
   }
 
   @override
   void dispose() {
     _timer?.cancel();
     FocusManager.instance.removeListener(_focusChanged);
+    _finishSecretEdit();
     // 页面切换会销毁表单；把最后一次编辑同步提交，避免 debounce 尚未触发就丢失。
-    if (hasPendingChanges) unawaited(flush());
+    if (hasPendingChanges && _failedRevision != _revision) unawaited(flush());
     AutoSaveForm._forms.remove(this);
     super.dispose();
   }
@@ -744,6 +794,7 @@ class LauncherCombo extends StatelessWidget {
     this.width,
     this.enabled = true,
     this.autoSave = true,
+    this.saveBeforeChange = false,
     this.itemLabels = const <String, String>{},
     this.optionBuilder,
   });
@@ -756,6 +807,7 @@ class LauncherCombo extends StatelessWidget {
   final double? width;
   final bool enabled;
   final bool autoSave;
+  final bool saveBeforeChange;
 
   @override
   Widget build(BuildContext context) {
@@ -779,10 +831,19 @@ class LauncherCombo extends StatelessWidget {
                   child: optionBuilder?.call(item, item == value) ??
                       Text(itemLabels[item] ?? item)),
           ],
-          onSelected: (next) {
+          onSelected: (next) async {
+            final form = AutoSaveForm.of(context);
+            if (saveBeforeChange && form != null) {
+              // 厂商切换会更换或清空密钥框，先按原厂商完成提交。
+              if (next == value || !await form.flush() || !context.mounted) {
+                return;
+              }
+            }
             onChanged!(next);
-            if (autoSave && context.mounted) {
-              AutoSaveForm.of(context)?.changed(immediate: true);
+            if (autoSave && context.mounted && form != null) {
+              form.changed(immediate: true);
+              // 下拉菜单关闭时焦点可能回到原输入框。切换厂商是一次明确提交。
+              if (saveBeforeChange) await form.flush();
             }
           },
           child: Ink(

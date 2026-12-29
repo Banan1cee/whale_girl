@@ -9,6 +9,10 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 210 | 清除管理员魔咒后，旧口令又被自动保存 | 清除请求绕过待保存的草稿和在途写入 | 撤掉未发送的口令，等旧写入结束后清除，保留后续输入 | 4.9.3 | `launcher_flutter/test/settings_behavior_test.dart` |
+| 209 | 手动保存重复写入，失败后切换焦点反复重试，切页超时仍提交新输入 | 手动保存绕过表单，延迟任务没有区分提交时和当前的修改 | 共用表单按修改版本协调提交，失败后等用户重试或继续编辑，超时取消等待中的提交 | 4.9.3 | `launcher_flutter/test/auto_save_form_test.dart`、`launcher_flutter/test/settings_behavior_test.dart` |
+| 208 | 刷新时丢失设置或用旧人设覆盖刚保存的修改 | 读取期间跳过保存，返回时未核对编辑状态 | 刷新前提交已有草稿，编辑后丢弃旧读取结果 | 4.9.3 | `launcher_flutter/test/settings_behavior_test.dart`、`launcher_flutter/test/owner_chat_picker_test.dart` |
+| 207 | 快速切换厂商时密钥丢失或被写到另一家 | 选择新厂商先于失焦保存，原厂商和输入内容分离 | 切换前按原厂商提交，失败保留草稿，写入成功后只清理已结束编辑的密钥 | 4.9.3 | `launcher_flutter/test/settings_behavior_test.dart`、`launcher_flutter/test/voice_upgrade_test.dart` |
 | 205 | 启动器各类输入框在输入停顿、切换字段或慢请求返回时提前保存，密钥还会被清空 | 字段自行失焦保存与表单定时保存并存，都未尊重整个编辑过程 | 共用表单统一管理编辑焦点与保存触发，输入期间保留草稿，自动保存只完成触发时的修改；显式提交可保存当前输入 | 4.9.3 | `launcher_flutter/test/auto_save_form_test.dart`、`launcher_flutter/test/settings_behavior_test.dart` |
 | 203 | 官网同步前检查更新会漏掉 GitHub 的新版本 | Windows 检查入口先返回官网指向的旧版 | 并行读取主仓库和官网，按已核对的清单序号选择 | 4.9.3 | launcher_flutter/test/windows_update_discovery_test.dart |
 | 202 | 新运行库缺少或损坏 FFmpeg 时仍选择精简升级，安装时被拒绝 | 启动器和安装器复用判据不同 | 对声明独立 FFmpeg 的运行库验证固定路径和文件摘要 | 4.9.3 | launcher_flutter/test/windows_update_download_test.dart |

@@ -19,6 +19,7 @@ class BridgePage extends StatefulWidget {
 }
 
 class _BridgePageState extends State<BridgePage> {
+  final _form = GlobalKey<AutoSaveFormState>();
   static const _draftScope = 'launcher/settings/bridge';
   bool _restoringDraft = false;
   List<Map<String, dynamic>> _accounts = const <Map<String, dynamic>>[];
@@ -487,6 +488,7 @@ class _BridgePageState extends State<BridgePage> {
                 line.toLowerCase().contains(_logQuery.toLowerCase())))
         .toList();
     return AutoSaveForm(
+        key: _form,
         save: _saveCompatibility,
         child: PageScroll(
           child: Column(
@@ -685,7 +687,7 @@ class _BridgePageState extends State<BridgePage> {
                             Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
                               LauncherButton('保存兼容选项',
                                   onPressed: _configLoaded
-                                      ? _saveCompatibility
+                                      ? () => _form.currentState?.submit()
                                       : null),
                               LauncherButton('打开桥接数据',
                                   onPressed: c.openDataDirectory),

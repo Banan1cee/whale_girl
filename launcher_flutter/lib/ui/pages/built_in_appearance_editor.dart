@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -25,13 +24,7 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
   final TextEditingController _accentColor = TextEditingController();
   final TextEditingController _tintColor = TextEditingController();
   final TextEditingController _textColor = TextEditingController();
-  Future<void> _saveTail = Future<void>.value();
-
-  Future<void> _enqueueSave(Future<void> Function() action) {
-    final result = _saveTail.then((_) => action());
-    _saveTail = result.then<void>((_) {}, onError: (Object _) {});
-    return result;
-  }
+  final _form = GlobalKey<AutoSaveFormState>();
 
   LauncherUiConfig _appearance = const LauncherUiConfig();
   void _fill(TextEditingController controller, String value) {
@@ -56,6 +49,7 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
 
   @override
   Widget build(BuildContext context) => AutoSaveForm(
+      key: _form,
       save: _saveAppearance,
       child: _appearanceCard(LauncherTheme.of(context).colors));
   void _restoreAppearanceDraft() {
@@ -82,8 +76,7 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
     _stageAppearanceDraft();
     final appearance = _appearance;
     final controller = c;
-    await _enqueueSave(
-        () => controller.updateConfig(appearance, message: '外观设置已保存'));
+    await controller.updateConfig(appearance, message: '外观设置已保存');
     if (identical(appearance, _appearance)) {
       controller.themeSettingsDrafts.commit(_appearanceDraftScope,
           Map<String, Object?>.from(appearance.toJson()));
@@ -103,7 +96,7 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
       _appearance = _appearance.copyWith(backdrop: file.path);
       _stageAppearanceDraft();
     });
-    await _saveAppearance();
+    _form.currentState?.changed(immediate: true);
   }
 
   Widget _appearanceCard(LauncherColors colors) {
@@ -173,6 +166,7 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
                                   _appearance =
                                       _appearance.copyWith(backdrop: '');
                                   _stageAppearanceDraft();
+                                  _form.currentState?.changed(immediate: true);
                                 }),
                       ),
                     ],
@@ -293,7 +287,7 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
             child: LauncherButton(
               '保存外观',
               icon: Icons.palette_outlined,
-              onPressed: _saveAppearance,
+              onPressed: () => _form.currentState?.submit(),
             ),
           ),
         ],
@@ -358,8 +352,11 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
               max: max,
               activeColor: colors.accent,
               inactiveColor: colors.surface3,
-              onChanged: onChanged,
-              onChangeEnd: (_) => unawaited(_saveAppearance()),
+              onChanged: (next) {
+                onChanged(next);
+                _form.currentState?.changed();
+              },
+              onChangeEnd: (_) => _form.currentState?.flush(),
             ),
           ),
           SizedBox(

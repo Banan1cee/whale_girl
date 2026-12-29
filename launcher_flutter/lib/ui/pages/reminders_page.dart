@@ -14,6 +14,7 @@ class RemindersPage extends StatefulWidget {
 }
 
 class _RemindersPageState extends State<RemindersPage> {
+  final _form = GlobalKey<AutoSaveFormState>();
   static const _draftScope = 'launcher/settings/reminders';
   final _time = TextEditingController();
   final _max = TextEditingController();
@@ -124,9 +125,16 @@ class _RemindersPageState extends State<RemindersPage> {
   }
 
   Future<void> _load() async {
+    final form = _form.currentState;
+    if (_draftReady && form != null && !await form.flush()) return;
+    final revision = form?.revision;
     try {
       final (response, items) = await (c.api.config(), c.api.reminders()).wait;
       if (!mounted) return;
+      if (form != null && form.revision != revision) {
+        setState(() => _items = items);
+        return;
+      }
       final config = response['config'] as Map<String, dynamic>? ?? {};
       final diary = config['diary'] as Map<String, dynamic>? ?? {};
       final reminder = config['reminder'] as Map<String, dynamic>? ?? {};
@@ -179,7 +187,7 @@ class _RemindersPageState extends State<RemindersPage> {
   }
 
   Future<void> _save() async {
-    if (_loading) return;
+    if (!_draftReady) throw StateError('请先读取提醒设置');
     _stageDraft();
     final savedDraft = _draftSnapshot();
     final patch = <String, dynamic>{
@@ -290,7 +298,7 @@ class _RemindersPageState extends State<RemindersPage> {
           .map((item) => '${item['wxid'] ?? item['id'] ?? ''}')
           .where((id) => id.isNotEmpty)
           .join('\n'));
-      AutoSaveForm.of(context)?.changed(immediate: true);
+      _form.currentState?.changed(immediate: true);
     } catch (error) {
       if (mounted) setState(() => _status = '读取群聊失败：$error');
     }
@@ -329,6 +337,7 @@ class _RemindersPageState extends State<RemindersPage> {
           keyboardType: TextInputType.number));
   @override
   Widget build(BuildContext context) => AutoSaveForm(
+      key: _form,
       save: _save,
       child: PageScroll(
         child:
@@ -367,7 +376,7 @@ class _RemindersPageState extends State<RemindersPage> {
                   LauncherButton(
                     '保存日记设置',
                     kind: LauncherButtonKind.primary,
-                    onPressed: _save,
+                    onPressed: () => _form.currentState?.submit(),
                   ),
                   LauncherButton('立即写一篇',
                       onPressed:
@@ -403,7 +412,7 @@ class _RemindersPageState extends State<RemindersPage> {
                   child: LauncherButton(
                     '保存规则',
                     kind: LauncherButtonKind.primary,
-                    onPressed: _save,
+                    onPressed: () => _form.currentState?.submit(),
                   ),
                 ),
               ])),
@@ -447,7 +456,7 @@ class _RemindersPageState extends State<RemindersPage> {
                   child: LauncherButton(
                     '保存主动搭话',
                     kind: LauncherButtonKind.primary,
-                    onPressed: _save,
+                    onPressed: () => _form.currentState?.submit(),
                   ),
                 ),
               ])),
@@ -494,7 +503,7 @@ class _RemindersPageState extends State<RemindersPage> {
                   child: LauncherButton(
                     '保存群聊开话题',
                     kind: LauncherButtonKind.primary,
-                    onPressed: _save,
+                    onPressed: () => _form.currentState?.submit(),
                   ),
                 ),
               ])),
