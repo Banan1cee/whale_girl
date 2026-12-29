@@ -1,8 +1,9 @@
 'use strict';
 
 const fs = require('node:fs');
-const { tagId } = require('../infra/privacy');
 const path = require('node:path');
+const { tagId } = require('../infra/privacy');
+const { refreshFor } = require('./contacts');
 const stickers = require('../adapters/stickers');
 const meanings = require('../adapters/stickerMeanings');
 const { sendDenial } = require('../core/wechatSendPolicy');
@@ -41,7 +42,7 @@ function contactIndex(contacts, account) {
     const item = byId.get(id);
     const label = item?.label || '收件人待核验';
     if (!id) return { label, blocked:'identity_unknown' };
-    if (contacts?.account !== account || !contacts.complete || contacts.refreshRequestedAt) {
+    if (contacts?.account !== account || !contacts.complete || refreshFor(contacts, account)) {
       return { label, blocked:'contacts_incomplete' };
     }
     if (!item) return { label, blocked:'target_missing' };

@@ -10,6 +10,7 @@ const { sendAllowed } = require('../../core/wechatSendPolicy');
 const { isLoopbackRequest } = require('../security');
 const { json, readBody } = require('../util');
 const { tagId } = require('../../infra/privacy');
+const { verifiedWechatAccount, refreshFor, emptySummary } = require('../../services/contacts');
 const { hostCall } = require('../../services/features/hostCall');
 
 module.exports = function register(router) {
@@ -75,8 +76,11 @@ module.exports = function register(router) {
   router.get('/api/wechat/contacts', async (runtime, req, res, info) => {
     if (isLoopbackRequest(req) && info.url.searchParams.get('refreshStatus') === '1') {
       const cache = runtime.contacts;
-      return json(res, 200, { ok: true, ...cache?.summary(), refreshRequestedAt: cache?.refreshRequestedAt || 0,
-        refreshCompletedRequest: cache?.refreshCompletedRequest || 0 });
+      const account = verifiedWechatAccount(runtime);
+      const current = cache && (!account || account === cache.account);
+      return json(res, 200, { ok: true, ...(current ? cache.summary() : emptySummary()),
+        refreshRequestedAt: refreshFor(cache, account),
+        refreshCompletedRequest: current ? cache.refreshCompletedRequest || 0 : 0 });
     }
     const q = info.url.searchParams.get('q') || '';
     const type = String(info.url.searchParams.get('type') || 'all');
@@ -100,9 +104,7 @@ module.exports = function register(router) {
     if (!runtime.contacts) return json(res, 503, { ok: false, error: '联系人缓存未启用' });
     const requestedAt = Math.max(Date.now(), runtime.contacts.refreshRequestedAt + 1,
       runtime.contacts.refreshCompletedRequest + 1);
-    const gateway = runtime.gateways?.get('wechat');
-    runtime.contacts.refreshAccount = gateway?.bridge?.accountOk && gateway.bridgeStatus?.().online
-      ? gateway.bridge.accountWxid || '' : runtime.contacts.account;
+    runtime.contacts.refreshAccount = verifiedWechatAccount(runtime) || runtime.contacts.account;
     runtime.contacts.refreshRequestedAt = requestedAt;
     return json(res, 202, { ok: true, requestedAt });
   });
@@ -115,8 +117,8 @@ module.exports = function register(router) {
     }
     if (!runtime.contacts) return json(res, 503, { ok: false, error: '联系人缓存未启用' });
     const body = await readBody(req);
-    if (gw.bridge?.accountOk && gw.bridgeStatus?.().online && gw.bridge.accountWxid
-        && body?.account !== gw.bridge.accountWxid) {
+    const current = verifiedWechatAccount(runtime);
+    if (current && body?.account !== current) {
       return json(res, 409, { ok: false, error: '同步账号与当前微信不一致' });
     }
     const out = await hostCall(runtime, 'contacts.sync@1', {

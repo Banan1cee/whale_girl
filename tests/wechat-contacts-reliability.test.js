@@ -133,3 +133,24 @@ test('部分快照在条数上限处保留已知联系人，缓存重载后保�
   assert.equal(restored.refreshCompletedRequest,0);
   assert.equal(restored.items.length,1);
 });
+
+test('换号期间不给新账号旧通讯录统计或刷新请求，未完成刷新不能算作新账号的结果', async () => {
+  const contacts=new ContactsCache({});
+  const gateway={verifyToken:()=>true, bridge:{accountWxid:'one',accountOk:true},
+    bridgeStatus:()=>({online:true}),heartbeat:()=>({ok:true})};
+  const runtime={contacts,gateways:new Map([['wechat',gateway]]),logger:{info(){}}};
+  const h=routes();
+  contacts.sync({account:'one',items:[user(1)],complete:true});
+  const marker=(await call(h,runtime,'POST','/api/wechat/contacts/refresh')).body.requestedAt;
+  gateway.bridge.accountWxid='two';
+  const status=async()=> (await call(h,runtime,'GET','/api/wechat/contacts?refreshStatus=1')).body;
+  const beat=async()=> (await call(h,runtime,'POST','/api/bridge/heartbeat')).body;
+  assert.equal((await beat()).contactsRefresh,undefined);
+  assert.equal((await status()).total,0);
+  assert.equal((await status()).complete,false);
+  assert.deepEqual((await call(h,runtime,'GET','/api/wechat/contacts')).body.items,[]);
+  contacts.sync({account:'two',items:[user(2)],complete:true,refreshRequest:marker});
+  assert.equal((await status()).refreshRequestedAt,0);
+  assert.equal((await status()).refreshCompletedRequest,0);
+  assert.equal((await status()).total,1);
+});

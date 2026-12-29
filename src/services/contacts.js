@@ -16,6 +16,21 @@ const { clean } = require('../infra/text');
 const { describeError } = require('../infra/errors');
 
 const MAX_ITEMS = 5000;
+
+// 只有在线桥接已核验的发送账号能限定本次读取；离线选择器仍可查看本地缓存。
+function verifiedWechatAccount(runtime) {
+  const gw = runtime.gateways?.get?.('wechat');
+  return gw?.bridge?.accountOk === true && gw.bridgeStatus?.().online ? gw.bridge.accountWxid || '' : '';
+}
+
+function refreshFor(cache, account) {
+  return cache?.refreshAccount && account && cache.refreshAccount !== account ? 0 : cache?.refreshRequestedAt || 0;
+}
+
+function emptySummary() {
+  return { updatedAt: 0, total: 0, complete: false, source: 'unknown',
+    counts: { users: 0, groups: 0, services: 0, unknown: 0, excluded: 0 } };
+}
 const excluded = (item) => item && !item.isGroup && item.wxid !== 'filehelper'
   && !String(item.wxid || item.username || '').endsWith('@chatroom')
   && ['deleted', 'non_friend'].includes(item.relationship);
@@ -208,4 +223,4 @@ class ContactsCache {
   }
 }
 
-module.exports = { ContactsCache, normalizeItem, MAX_ITEMS };
+module.exports = { ContactsCache, normalizeItem, MAX_ITEMS, verifiedWechatAccount, refreshFor, emptySummary };

@@ -10,6 +10,7 @@
  */
 
 const { error, text, oneOf } = require('./helpers');
+const { verifiedWechatAccount } = require('../contacts');
 
 function bodyOf(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw error('invalid_host_capability_input');
@@ -28,7 +29,10 @@ function publicContact(item) {
 }
 
 function create(runtime) {
-  const cache = () => (runtime.contacts ? runtime.contacts : null);
+  const cache = () => {
+    const account = verifiedWechatAccount(runtime);
+    return !account || account === runtime.contacts?.account ? runtime.contacts : null;
+  };
 
   return {
     'contacts.search@1': input => {
@@ -44,7 +48,7 @@ function create(runtime) {
 
     // 桥接定期把 wxid 清单推上来：写的是缓存，属于通讯录域，跟读接口放一起。
     'contacts.sync@1': input => {
-      const contacts = cache();
+      const contacts = runtime.contacts;
       if (!contacts) throw error('contacts_unavailable');
       const body = bodyOf(input);
       const out = contacts.sync({
@@ -61,7 +65,7 @@ function create(runtime) {
       const body = bodyOf(input);
       const wxid = text(body.wxid ?? body.id, 120).trim();
       if (!wxid) throw error('invalid_host_capability_input');
-      return { ok: true, contact: publicContact(runtime.contacts?.get(wxid)) };
+      return { ok: true, contact: publicContact(cache()?.get(wxid)) };
     },
 
     'contacts.list@1': input => {
