@@ -62,7 +62,39 @@ function permission(service, row, label) {
   return '';
 }
 
-function blockedBy(service, row, target, dir) {
+function packSource(service, row, check = false) {
+  try {
+    const index = meanings.forConfig(service.config);
+    // 重启后用户可能先进入最近发图，此时图库尚未执行异步扫描。
+    index.packs.load();
+    const image = index.items().find(item => item.id === row.imageId && item.hash === (row.digest || row.imageHash)
+      && item.emotion === row.emotion && item.packId && item.metadata.enabled !== false);
+    if (!image) return null;
+    const archive = index.packs.file(image.packId);
+    if (!stickers.regularFile(archive, index.packs.dir) || fs.existsSync(archive + '.disabled')) return null;
+    if (check) index.packs.bytes(image, true);
+    return image;
+  } catch { return null; }
+}
+
+// 轮询列表时复用上次校验，避免重复读大图。建单、领取和操作微信时都重新读原件。
+const previews = new WeakMap();
+function availableInList(service, row, dir) {
+  if (row.emotion.startsWith('pack:')) return Boolean(packSource(service, row));
+  const file = path.resolve(dir, row.file);
+  if (!stickers.regularFile(file, dir)) return false;
+  try {
+    const stat = fs.statSync(file, { bigint: true });
+    const version = [stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size].join('/');
+    const cached = previews.get(row);
+    if (!cached || cached.version !== version) {
+      previews.set(row, { version, digest: meanings.imageHash(file, dir) });
+    }
+    return previews.get(row).digest === row.digest && meanings.lookup(service.config, file)?.metadata.enabled !== false;
+  } catch { return false; }
+}
+
+function blockedBy(service, row, target, dir, preview = false) {
   if (row.status !== 'failed') return row.status === 'unconfirmed' ? 'check_wechat' : 'not_failed';
   if (row.delivery?.draftMayRemain) return 'check_wechat';
   if (row.delivery?.reason === 'image_invalid') return 'image_unavailable';
@@ -72,9 +104,7 @@ function blockedBy(service, row, target, dir) {
       !(service.contacts?.refreshCompletedRequest >= row.updatedAt)) return 'refresh_required';
   if (target.blocked) return target.blocked;
   if (row.directoryHash !== hash(dir) || !/^[a-f0-9]{64}$/.test(row.digest)) return 'image_unavailable';
-  if (!row.emotion.startsWith('pack:') && !stickers.regularFile(path.resolve(dir, row.file), dir)) {
-    return 'image_unavailable';
-  }
+  if (preview && !availableInList(service, row, dir)) return 'image_unavailable';
   if (service._activeTarget(target.label, row.target)) return 'in_flight';
   return permission(service, row, target.label);
 }
@@ -88,7 +118,7 @@ function recentDeliveries(service) {
   const dir = stickers.stickerDir(service.config, service.config.root);
   for (const row of service.history.rows(account)) {
     const target = lookup(row.target);
-    const blocked = blockedBy(service, row, target, dir);
+    const blocked = blockedBy(service, row, target, dir, true);
     const uncertain = ['missing_evidence','check_wechat'].includes(blocked);
     rows.set(row.id, { id:row.id, attemptId:row.attemptId, label:target.label, source:row.source,
       status:uncertain ? 'unconfirmed' : row.status, phase:row.delivery?.phase || 'unknown',
@@ -124,8 +154,7 @@ function recentDeliveries(service) {
 function sameImage(service, row, dir) {
   if (row.emotion.startsWith('pack:')) {
     const index = meanings.forConfig(service.config);
-    const image = index.items().find(item => item.id === row.imageId && item.hash === row.digest
-      && item.emotion === row.emotion && item.packId && item.metadata.enabled !== false);
+    const image = packSource(service, row);
     if (!image) reject('原图包已停用或图片已变化');
     try { return index.packs.stage(image, dir); }
     catch { reject('原图包已失效，请检查图库'); }
@@ -179,4 +208,4 @@ function retryStillAllowed(service, job) {
     chatTitle:target.label, isGroup:job.chatUsername.endsWith('@chatroom') }, service.contacts);
 }
 
-module.exports = { recentDeliveries, retryImage, retryStillAllowed };
+module.exports = { recentDeliveries, retryImage, retryStillAllowed, packSource };

@@ -10,7 +10,7 @@ const { describeError, errorMessage } = require('../infra/errors');
 const { tagId, tagName } = require('../infra/privacy');
 const probe = require('../infra/probe');
 const { StickerDeliveryHistory } = require('./stickerDeliveryHistory');
-const { recentDeliveries, retryImage, retryStillAllowed } = require('./stickerRetry');
+const { recentDeliveries, retryImage, retryStillAllowed, packSource } = require('./stickerRetry');
 const ACTIVE = new Set(['queued', 'reserved', 'sending']);
 const TERMINAL = new Set(['confirmed', 'unconfirmed', 'failed', 'cancelled']);
 // status 结果缓存：启动器 2s 拉一次，1.5s 内直接复用上一次扫描结果
@@ -442,11 +442,14 @@ class StickerService {
     if (!stat.isFile() || stat.size < 1 || stat.size > 4 * 1024 * 1024) {
       throw fail('图片必须是 1 字节到 4 MB 的普通文件');
     }
-    const hash = crypto.createHash('sha256').update(fs.readFileSync(original)).digest('hex');
+    const bytes = fs.readFileSync(original);
+    const hash = crypto.createHash('sha256').update(bytes).digest('hex');
     const directory = path.join(stickers.stickerDir(this.config, this.config.root), '.plugin-outbox');
-    fs.mkdirSync(directory, { recursive: true });
+    stickers.safeDirectory(directory);
     const target = path.join(directory, hash + ext);
-    if (!fs.existsSync(target)) fs.copyFileSync(original, target);
+    try { fs.writeFileSync(target, bytes, { flag:'wx', mode:0o600 }); }
+    catch (err) { if (err.code !== 'EEXIST') throw fail('无法保存图片副本'); }
+    if (meanings.imageHash(target, directory) !== hash) throw fail('受管图片副本已变化');
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
     // 第二个参数是 canonical 会话 id，第三个才是显示名：add() 的
     // job.chat 给桥接当显示名、job.chatUsername 当定位用户名，不能写反。
@@ -454,7 +457,7 @@ class StickerService {
     const display = String(chatName || '').trim() || canonical;
     const existing = this._activeTarget(display, canonical, owner, target);
     if (existing) return { ...existing, deduplicated: true };
-    return this.add({ emotion: stickers.extraKey('plugin-image'), path: target }, display, canonical, '', 'queued', attribution);
+    return this.add({ emotion: stickers.extraKey('plugin-image'), path: target, imageHash: hash }, display, canonical, '', 'queued', attribution);
   }
   recentDeliveries() { return recentDeliveries(this); }
   retryImage(id, attemptId) { return retryImage(this, id, attemptId); }
@@ -484,9 +487,7 @@ class StickerService {
     }
     const dir = stickers.stickerDir(this.config, this.config.root);
     const packed = job.emotion?.startsWith('pack:');
-    const current = packed && meanings.forConfig(this.config).items().find(row =>
-      row.id === job.imageId && row.hash === job.imageHash && row.emotion === job.emotion);
-    if ((packed && (!current || current.metadata.enabled === false))
+    if ((packed && !packSource(this, job, true))
       || !job.contentHash || meanings.imageHash(job.path, dir) !== job.contentHash
       || (job.imageHash && (job.contentHash !== job.imageHash
         || (!packed && meanings.lookup(this.config, job.path)?.metadata.enabled === false)))) {

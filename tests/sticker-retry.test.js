@@ -181,6 +181,7 @@ test('切号、授权变动、发送策略、开关和文件替换在建单与�
   assert.throws(()=>service.retryImage(id,id));
   f.config.features.stickers=true;
   fs.writeFileSync(f.file, Buffer.concat([GIF, Buffer.from('other')]));
+  assert.equal(service.recentDeliveries().items[0].blocked, 'image_unavailable');
   assert.throws(()=>service.retryImage(id,id));
   fs.writeFileSync(f.file,GIF);
   const retry = service.retryImage(id,id);
@@ -232,5 +233,23 @@ test('补发写入失败时不保留排队任务，错误里不泄漏磁盘路�
   const id=f.fail();
   f.service.history.reserve=()=>{ throw new Error('sensitive-path'); };
   assert.throws(()=>f.service.retryImage(id,id), {statusCode:503});
+  assert.deepEqual(f.service.pending(),[]);
+});
+
+test('缓存文件即使同名、同长度也不能替代插件原件', t => {
+  const f = fixture(t);
+  const local = f.service.enqueueFile(f.file, target, '同名', grant);
+  f.service.claim(local.id);
+  f.service.ack(local.id,'failed','',before);
+  const other = Buffer.from(GIF);
+  other[10] ^= 1;
+  fs.writeFileSync(local.path, other);
+  assert.throws(()=>f.service.enqueueFile(f.file, target, '同名', grant));
+  assert.equal(f.service.recentDeliveries().items[0].blocked,'image_unavailable');
+  const {saveImage} = require('../src/services/remoteImage');
+  const root = stickers.stickerDir(f.config,f.root);
+  const image = {body:GIF,ext:'.gif',sha256:local.contentHash};
+  fs.writeFileSync(saveImage(root,image),other);
+  assert.throws(()=>saveImage(root,image), {code:'image_cache_invalid'});
   assert.deepEqual(f.service.pending(),[]);
 });

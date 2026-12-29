@@ -358,6 +358,29 @@ test('图包暂存物已清理时重新提取同一资源，停用或移除原�
   assert.equal(fs.existsSync(child.path),false);
   const other = failImage();
   fs.unlinkSync(path.join(dataDir,'sticker-packs',info.id+'.zip'));
+  assert.equal(service.recentDeliveries().items.find(r => r.id === other.id).blocked, 'image_unavailable');
   assert.throws(()=>service.retryImage(other.id,other.id));
   assert.equal(service.pending().length,0);
+});
+
+test('图包补发冷启动无需先打开图库，领取前移除图包会阻止暂存物被发送', async t => {
+  const { request, config, service, file, dataDir } = fixture(t);
+  service.account = () => 'my-account';
+  fs.unlinkSync(file);
+  await request('packs/install',{data:await makePack(t), confirm:true});
+  const msg = {platform:'wechat',chatId:'filehelper',text:'击掌庆祝'};
+  const [choice] = require('../src/adapters/stickerMeanings').choices(config,msg);
+  const orig = service.plan(msg,choice.code,choice);
+  service.claim(orig.id);
+  service.ack(orig.id,'failed','',{phase:'open',reason:'open_failed',
+    attachmentStarted:false,submitAttempted:false,draftMayRemain:false});
+  await service.stop();
+  require('../src/adapters/stickerIndex').resetIndexes();
+  const restart = new StickerService(config, {account:()=> 'my-account'});
+  t.after(()=>restart.stop());
+  const retry = restart.retryImage(orig.id,orig.id);
+  fs.unlinkSync(path.join(dataDir,'sticker-packs',info.id+'.zip'));
+  assert.throws(()=>restart.claim(retry.id));
+  assert.deepEqual(restart.pending(),[]);
+  assert.equal(fs.existsSync(restart.jobs.get(retry.id).path),false);
 });
