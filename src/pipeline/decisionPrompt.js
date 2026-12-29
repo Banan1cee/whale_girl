@@ -47,11 +47,14 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     // 工具自述块：chatAgentTools.catalog() 是这一轮真正会公布的同一份清单，
     // 不让模型只靠接口层的 function 定义去「猜」自己有什么能力。
     const wantsTools = useAgent === undefined ? chatAgentTools.eligible(bot) : useAgent === true;
-    const toolsBlock = wantsTools ? chatAgentTools.brief(bot, msg) : '';
+    // 旧版昵称匹配只影响称呼，系统提示不向同名用户介绍主人专属操作。
+    const verifiedOwner = isMaster && input.masterReason !== 'nickname';
+    const toolsBlock = wantsTools ? chatAgentTools.brief(bot, { ...msg, isMaster: verifiedOwner }) : '';
     // 提示词拆成两块：system 只放静态人设/规则/日期，尾部放这一轮会变的东西
     // （说话人、字数、@、梗、联网资料、动作账本……），前缀缓存才不会被每轮打断。
     const promptParts = persona.buildPromptParts({
       config: bot.config,
+      masterReason: input.masterReason,
       msg: { ...msg, stickerContext: historyForTurns.slice(-4).map(m => String(m.text || '').slice(-160)).join('\n'),
         senderName: displayName, chatTitle: msg.chatTitle || session.title, isMaster, atMe, addressedToBot: Boolean(atMe || msg.replyToBot), mentionedNames, groupParticipants, linkText, voiceRequested, replyToName: msg.replyToName, ts: nowMs },
       profile,
@@ -69,10 +72,9 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     let system = promptParts.system;
     // 日记是「按需读取」的存档，不是每轮都塞全文。只给主人私聊这段工具说明，
     // 模型据此知道可以输出 [[diary:日期]]，由 finalize 替换成文件内容。
-    if (bot.diary && isMaster && !isGroup) {
-      system += '\n\n【日记工具】你有一份自己的日记存档，可以读取。' +
-        '主人问起日记、某天聊了什么、或让你回忆时，可以在回复最后单独写 [[diary:YYYY-MM-DD]] 或 [[diary:latest]]；' +
-        '系统会把标记替换成那天的日记原文。不要编造日记内容，也不要在普通聊天里主动提这个标记。';
+    if (bot.diary && verifiedOwner && !isGroup) {
+      system += '\n\n【日记工具】主人请求回忆或查阅日记时，可在末尾单独写 [[diary:YYYY-MM-DD]] 或 [[diary:latest]]。' +
+        '程序会替换为对应的日记原文，不编造内容。';
     }
     // 桥接状态接在本轮状态最后一行；旧行为路径（tail 为空）也照样带上
     const maxBubbles = Number(bot.config.chat.maxBubbles) || 2;

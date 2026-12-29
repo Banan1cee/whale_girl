@@ -151,6 +151,7 @@ async function debugPrompt(runtime, body) {
   // 环境块也按真实配置拼一份带进来，诊断页看到的 system 跟实际发出的才是同一份。
   const parts = persona.buildPromptParts({
     config,
+    masterReason: masterHit.reason,
     msg,
     profile: { count: 1, notes: [] },
     notes: [],

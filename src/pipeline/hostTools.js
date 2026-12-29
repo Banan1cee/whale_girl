@@ -103,7 +103,7 @@ const SPECS = [
   {
     name: 'self_status',
     group: 'read',
-    brief: '看她自己的运行状态：桥接在不在线、UIA 和 ffmpeg 正常不、装了几个插件',
+    brief: '查看程序运行状态，包括桥接、UIA、ffmpeg 和插件数量',
     parameters: emptyObject,
     available: () => true,
     async run({ invoke }) {
@@ -131,7 +131,7 @@ const SPECS = [
     group: 'read',
     ownerOnly: true,
     privateOnly: true,
-    brief: '读她自己的日记：某一天（YYYY-MM-DD）或最近一篇',
+    brief: '读取日记，可选某一天（YYYY-MM-DD）或最近一篇',
     parameters: {
       type: 'object', additionalProperties: false, properties: { day: { type: 'string', maxLength: 20 } },
     },
@@ -147,7 +147,7 @@ const SPECS = [
     group: 'read',
     ownerOnly: true,
     privateOnly: true,
-    brief: '看本地朋友圈快照：最近 8 条（昵称、正文片段、图/视频数、她点过赞没）',
+    brief: '看本地朋友圈快照，最近 8 条（昵称、正文片段、图/视频数、当前账号是否点赞）',
     parameters: emptyObject,
     available: ({ bot }) => Boolean(bot?.moments),
     async run({ invoke }) {

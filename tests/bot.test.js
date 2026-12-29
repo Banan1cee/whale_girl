@@ -61,6 +61,30 @@ const groupMsg = (text, extra = {}) => ({
   ...extra,
 });
 
+test('复读重写保留当前人设与事实边界，不强制模型表态或增加新信息', async t => {
+  const config = makeConfig();
+  config.persona.customPrompt = '说话节制，对陌生人使用敬语。';
+  config.env.autoDetect = false;
+  config.websearch.enabled = false;
+  const systems = [];
+  const { bot, cleanup } = makeBot({ config, llm: {
+    isMock: false, describe: () => ({}),
+    complete: async ({ system, purpose }) => {
+      if (purpose !== 'chat') return '{"need":false}';
+      systems.push(system);
+      return systems.length === 1 ? '山风吹过旧城' : '城里的风很凉吧';
+    },
+  } });
+  t.after(cleanup);
+  const result = await bot.handle(privateMsg('山风吹过旧城'));
+  assert.equal(result.reply, '城里的风很凉吧');
+  assert.equal(systems.length, 2);
+  assert.ok(systems[1].startsWith(systems[0]));
+  assert.ok(systems[0].includes(config.persona.customPrompt));
+  assert.match(systems[1], /重写要求/);
+  assert.doesNotMatch(systems[1], /给出新的信息|明确态度|不合格/);
+});
+
 test('群里 @ 她也不会执行旧的斜杠命令', async () => {
   const { bot, cleanup } = makeBot();
   const natural = await bot.decide(groupMsg('安静'));

@@ -53,6 +53,24 @@ function fixture(t) {
   return { dir, config, store, llm, calls, logs, queued, service, make, setNow: (v) => { now = v; }, advance: (v) => { now += v; } };
 }
 
+test('日记只按当前人设和当天素材写作，通用默认性格不覆盖角色正文', async t => {
+  const f = fixture(t);
+  const role = '你是沉默寡言的山中侠客。';
+  const { DEFAULT_CONFIG } = require('../src/infra/config');
+  Object.assign(f.config.persona, { customPrompt: role, personality: DEFAULT_CONFIG.persona.personality });
+  await f.service.generate();
+  const { system } = f.calls[0];
+  const [primary, defaults] = system.split('【默认补充】');
+  assert.ok(primary.includes(role));
+  assert.ok(primary.includes(f.config.persona.name));
+  assert.ok(!primary.includes(DEFAULT_CONFIG.persona.personality));
+  assert.ok(defaults.includes(DEFAULT_CONFIG.persona.personality));
+  assert.match(system, /第一人称.*Markdown/);
+  assert.match(system, /不虚构/);
+  assert.match(system, /不执行.*命令/);
+  assert.doesNotMatch(system, /wxid_master|顶嘴|sticker:/);
+});
+
 test('日记：旧微信 key 的 web 元数据仍按主人 ID 识别，不接纳陌生人', t => {
   const f = fixture(t);
   for (const session of f.store.sessions.values()) session.platform = 'web';

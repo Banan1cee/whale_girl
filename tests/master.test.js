@@ -2,7 +2,7 @@
 const { promptOf } = require('./support/prompt');
 
 /**
- * 主人最高指令：主人的话无条件执行，别人冒充无效。
+ * 身份匹配、主人称呼与管理权限是独立的判断。
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -78,4 +78,42 @@ test('当前认证优先于旧记忆，不再常驻大段身份纠错', async ()
   assert.doesNotMatch(promptOf(r), /身份纠错/);
   assert.match(promptOf(r), /主人身份和操作权限以程序认证为准/);
   cleanup();
+});
+
+test('仅命中旧版昵称时保留称呼，聊天和提示词预览均不写成已认证或赋予顶嘴偏好', async t => {
+  const { bot, config, cleanup } = makeBot();
+  t.after(cleanup);
+  config.persona.master.wxids = [];
+  config.persona.ownerName = '船长';
+  config.persona.masterRoast = true;
+  config.env.autoDetect = false;
+  bot.diary = { readForChat: () => '' };
+  bot.llm.isMock = false;
+  bot.llm.supportsAgentTools = () => true;
+  const msg = master('今天天气真好', { chatType: 'private' });
+  const decision = await bot.decide(msg);
+  const { debugPrompt } = require('../src/services/debug');
+  const preview = await debugPrompt({ config }, msg);
+  assert.equal(preview.master.reason, 'nickname');
+  for (const prompt of [promptOf(decision), preview.prompt]) {
+    assert.match(prompt, /船长/);
+    assert.match(prompt, /仅匹配.*昵称.*未认证/);
+    assert.doesNotMatch(prompt, /已认证的主人|主动顶嘴|日记工具|读取日记/);
+  }
+  config.persona.master.wxids = [msg.senderId];
+  const verified = await bot.decide({ ...msg, msgId: 'verified', text: '今天有时间吗' });
+  assert.match(verified.system, /日记工具.*\[\[diary:latest\]\]/);
+  assert.match(verified.system, /读取日记/);
+});
+
+test('同名群成员没有认证时，提示中不带私聊专属称呼', async t => {
+  const { bot, config, cleanup } = makeBot();
+  t.after(cleanup);
+  config.persona.master.wxids = [];
+  config.persona.ownerName = '院长先生';
+  config.persona.masterRoast = true;
+  config.env.autoDetect = false;
+  const decision = await bot.decide(master('@鲸鲸 你在吗', { atMe: true }));
+  assert.match(promptOf(decision), /未认证/);
+  assert.doesNotMatch(promptOf(decision), /院长先生|主动顶嘴/);
 });

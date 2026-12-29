@@ -1361,7 +1361,8 @@ class Bot {
     const modelInfo = this.modelContext();
     const trimScale = this.calibrationEngine().trimScale(modelInfo);
     const mem = this.loadMemoryContext({ key, msg, clean, displayName, isGroup, mentionedNames, nowMs, tokenScale: trimScale });
-    const decision = await buildPromptDecision(this, { msg, key, clean, atMe, isGroup, mentionedNames, voiceRequested, now, nowMs, session, profile, displayName, appended, triggerResult, linkText, isMaster, state, mem, relationsOn, modelInfo, trimScale, useAgent });
+    const decision = await buildPromptDecision(this, { msg, key, clean, atMe, isGroup, mentionedNames, voiceRequested, now, nowMs, session, profile,
+      displayName, appended, triggerResult, linkText, isMaster, masterReason: masterHit.reason, state, mem, relationsOn, modelInfo, trimScale, useAgent });
     if (useAgent && decision.action === 'reply') agentDecisions.add(decision);
     return decision;
   }
@@ -2091,7 +2092,7 @@ class Bot {
           this.logger && this.logger.warn('回复' + why + '，重写一次：' + textMeta(text));
           try {
             const retry = await this.completeChat(decision, {
-              system: decision.system + '\n\n【重写要求】你刚才的回答' + why + '，不合格。现在重写：换一个说法，给出新的信息或明确态度；不能出现对方原句，也不能重复你上面说过的话。',
+              system: decision.system + '\n\n【重写要求】上次回复' + why + '。请用自己的话重新回应当前消息，保留已有事实，不重复执行操作。',
               turns: decision.turns,
               signal,
               accept: value => Boolean(value && !heardList.some(h => isEcho(value, h)) && !ownList.some(h => isEcho(value, h))),
