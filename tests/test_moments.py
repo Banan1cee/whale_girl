@@ -183,6 +183,57 @@ class MomentsTest(unittest.TestCase):
         interact.assert_not_called()
         self.assertEqual(http.post.call_count, 2)
 
+    def test_permission_failure_stops_all_fallbacks_for_this_job(self):
+        http, observed = Mock(), []
+        http.post.side_effect = [
+            SimpleNamespace(status_code=200, json=lambda: {'job': {'id': 'j', 'action': 'reply', 'query': {}}}),
+            SimpleNamespace(status_code=200, json=lambda: {'allowed': True}),
+            TimeoutError(),
+            SimpleNamespace(status_code=200, json=lambda: {'allowed': True}),
+        ]
+
+        def interact(action, query):
+            check = query['_permission_allowed']
+            observed.extend([check(), check()])
+
+        MomentsReader(SimpleNamespace(account='current'), http, '', {}, Mock(), interact=interact).tick()
+        self.assertEqual(observed, [False, False])
+        self.assertEqual(http.post.call_args.kwargs['json']['error'], 'permission_denied')
+
+    @patch('moments_actions._open_moments', return_value=True)
+    @patch('moments_actions._bring_foreground', return_value=True)
+    def test_interactions_recheck_after_target_lookup(self, _foreground, _open):
+        for action, method in [('like', 'Like'), ('unlike', 'Like'), ('comment', 'Comment'), ('reply', 'ReplyComment')]:
+            for revoked in (True, False):
+                with self.subTest(action=action, revoked=revoked):
+                    moment, http = Mock(), Mock()
+                    getattr(moment, method).return_value = _ok()
+                    moment.find_moment.return_value = SimpleNamespace(
+                        nickname='Peer', content='spring', _ensure_parsed=lambda: None)
+                    job = {'id': 'job', 'action': action, 'query': {
+                        'publisher': 'Peer', 'keyword': 'spring', 'content': 'answer', 'replyTo': 'Other'}}
+
+                    def post(url, *, json, **kwargs):
+                        if url.endswith('/claim'):
+                            body = {'job': job}
+                        elif url.endswith('/permission'):
+                            self.assertEqual(json, {'id': 'job', 'account': 'current'})
+                            body = {'allowed': not (moment.find_moment.called and revoked)}
+                        else:
+                            body = {}
+                        return SimpleNamespace(status_code=200, json=lambda: body)
+
+                    http.post.side_effect = post
+                    reader = MomentsReader(SimpleNamespace(account='current'), http, '', {}, Mock(),
+                                           interact=lambda name, query: perform(moment, name, query))
+                    reader.tick()
+                    self.assertEqual(getattr(moment, method).call_count, 0 if revoked else 1)
+                    result = http.post.call_args.kwargs['json']
+                    if revoked:
+                        self.assertEqual(result.get('error'), 'permission_denied')
+                    else:
+                        self.assertIs(result.get('performed'), True)
+
     def test_comments_read_and_reply_use_existing_claim_permission_complete_pipeline(self):
         http = Mock()
         feed = [{'id': 'post', 'comments': []}]
@@ -260,6 +311,7 @@ class MomentsTest(unittest.TestCase):
         logs = []
         result = perform(moment, 'comment', {
             'publisher': 'Peer', 'keyword': 'spring', 'content': '机密评论',
+            '_permission_allowed': lambda: True,
         }, log=logs.append)
         self.assertEqual(result, 'interaction_failed')
         text = '\n'.join(logs)

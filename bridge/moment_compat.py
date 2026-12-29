@@ -15,11 +15,36 @@ WeChatauto 1.3.0.14 原生实现了朋友圈联合匹配、数据库 tid 保留�
 这些行为由上游维护，避免本兼容层覆盖上游 API 和状态结果。
 """
 
+import inspect
 import logging
 
 
 log = logging.getLogger("wechatauto.moment_compat")
-_INSTALLED = False
+
+
+def _can_submit(moment):
+    # 仅当前任务的 Moment 实例携带权限回调，其他实例的只读匹配不依赖内核。
+    permission = getattr(moment, '_whale_permission_allowed', None)
+    return permission is None or permission() is True
+
+
+def bind_permission(moment, action, permission):
+    """每次互动使用独立 Moment，避免插件授权留在共享类或其他任务上。"""
+    if not callable(permission) or permission() is not True:
+        return False
+    moment._whale_permission_allowed = permission
+    if action in ('like', 'unlike'):
+        find = getattr(moment, '_find_float_button', None)
+        if not callable(find):
+            return False
+
+        def guarded_find(*args, **kwargs):
+            # 上游的节流和找按钮都可能阻塞，返回可点击控件前再检查一次。
+            button = find(*args, **kwargs)
+            return button if button is not None and permission() is True else None
+
+        moment._find_float_button = guarded_find
+    return True
 
 
 def _install_contiguous_patch():
@@ -29,34 +54,26 @@ def _install_contiguous_patch():
     except Exception:
         return False
     original = getattr(Moment, '_match_template_multi', None)
-    if original is None:
+    if not callable(original):
         return False
     if getattr(original, '_whale_contiguous', False):
         return True
+    # 先验证调用形状，不能等到真实点击时才发现上游改了接口。
+    inspect.signature(original).bind(None, None, None, 0, 0, 1, 1, scales=None, min_ncc=.65)
 
     def fixed(self, scr, tpl, rleft, rtop, rw, rh, scales=None, min_ncc=0.65):
         try:
-            import cv2
             import numpy as np
-        except Exception:
+        except ImportError:
             return None
-        if scales is None:
-            scales = (0.6, 0.7, 0.8, 0.9, 1.0, 1.05, 1.1, 1.15, 1.2)
+        # 只整理整块搜索区域的内存布局。缩放、阈值及匹配算法跟随上游。
         sub = np.ascontiguousarray(scr[rtop:rtop + rh, rleft:rleft + rw])
-        best = (0.0, None)
-        for scale in scales:
-            tw, th = int(tpl.shape[1] * scale), int(tpl.shape[0] * scale)
-            if tw < 8 or th < 8 or tw >= sub.shape[1] or th >= sub.shape[0]:
-                continue
-            tmp = cv2.resize(np.ascontiguousarray(tpl), (tw, th), interpolation=cv2.INTER_AREA)
-            res = cv2.matchTemplate(sub, tmp, cv2.TM_CCOEFF_NORMED)
-            _, score, _, loc = cv2.minMaxLoc(res)
-            if score > best[0]:
-                best = (score, (int(rleft + loc[0] + tw // 2), int(rtop + loc[1] + th // 2), scale))
-        if best[0] < min_ncc:
+        hit = original(self, sub, np.ascontiguousarray(tpl), 0, 0, sub.shape[1], sub.shape[0],
+                       scales=scales, min_ncc=min_ncc)
+        if hit is None or not _can_submit(self):
             return None
-        score, (cx, cy, scale) = best
-        return (score, cx, cy, scale)
+        score, cx, cy, scale = hit
+        return (score, int(rleft + cx), int(rtop + cy), scale)
 
     fixed._whale_contiguous = True
     Moment._match_template_multi = fixed
@@ -74,6 +91,8 @@ def _install_no_right_click_patch():
     try:
         from wechatauto.moment import Moment
     except Exception:
+        return False
+    if not callable(getattr(Moment, '_invoke_action_menu', None)):
         return False
     if getattr(Moment._invoke_action_menu, '_whale_no_right_click', False):
         return True
@@ -148,6 +167,8 @@ def _install_comment_send_patch():
         import time
     except Exception:
         return False
+    if not callable(getattr(Moment, '_click_comment_send', None)):
+        return False
     if getattr(Moment._click_comment_send, '_whale_green_send', False):
         return True
     original = Moment._click_comment_send
@@ -188,6 +209,8 @@ def _install_comment_send_patch():
                     continue
                 cx = box[0] + int(item['x'] + item['w'] / 2)
                 cy = box[1] + int(item['y'] + item['h'] / 2)
+                if not _can_submit(self):
+                    return False
                 pyautogui.click(cx, cy)
                 time.sleep(0.5)
                 _note('朋友圈互动：OCR 点到发送按钮 (%s,%s)' % (cx, cy))
@@ -241,6 +264,8 @@ def _install_comment_send_patch():
             cx = int(box[0]) + (int(xs.min()) + int(xs.max())) // 2
             cy = int(box[1]) + (r0 + r1) // 2
             try:
+                if not _can_submit(self):
+                    return False
                 _note('朋友圈互动：找到绿色发送按钮 %dx%d (%s,%s)' % (ww, hh, cx, cy))
                 pyautogui.click(cx, cy)
                 time.sleep(0.6)
@@ -258,6 +283,8 @@ def _install_comment_send_patch():
                 return WxResponse.success('绿色按钮发送评论')
         except Exception:
             pass
+        if not _can_submit(self):
+            return WxResponse.failure('permission_denied')
         resp = original(self)
         ok = False
         try:
@@ -267,8 +294,12 @@ def _install_comment_send_patch():
             ok = False
         if ok:
             return resp
+        if not _can_submit(self):
+            return WxResponse.failure('permission_denied')
         if _click_by_ocr(self):
             return WxResponse.success('OCR 点击发送评论')
+        if not _can_submit(self):
+            return WxResponse.failure('permission_denied')
         # 最后的退路：回车（某些版本是发送；实测 4.2.2 是换行，所以只当兜底）。
         try:
             import pyautogui
@@ -295,6 +326,8 @@ def _install_comment_open_patch():
         from wechatauto.moment import Moment
         import time
     except Exception:
+        return False
+    if not callable(getattr(Moment, '_comment_open', None)):
         return False
     if getattr(Moment._comment_open, '_whale_right_of_like', False):
         return True
@@ -397,19 +430,26 @@ def _install_comment_clear_patch():
         import time
     except Exception:
         return False
+    if not callable(getattr(Moment, '_type_comment', None)):
+        return False
     if getattr(Moment._type_comment, '_whale_clear', False):
         return True
     original = Moment._type_comment
 
     def patched(self, content):
+        if not _can_submit(self):
+            return False
         try:
             import pyautogui
             pyautogui.hotkey('ctrl', 'a')
             time.sleep(0.1)
             pyautogui.press('backspace')
             time.sleep(0.15)
-        except Exception:
-            pass
+        except Exception as exc:
+            _note('朋友圈互动：清理评论框失败 type=%s' % type(exc).__name__)
+            return False
+        if not _can_submit(self):
+            return False
         return original(self, content)
 
     patched._whale_clear = True
@@ -417,37 +457,44 @@ def _install_comment_clear_patch():
     return True
 
 
-def install():
-    """幂等安装；wechatauto 不可用时安静返回 False，不影响桥接启动。"""
-    global _INSTALLED
-    if _INSTALLED:
-        return True
+def install(action=None, *, background=False):
+    """启动时检查全部补丁；接单时只重检该动作依赖的方法，单项失败允许重试。"""
     try:
         import wechatauto.moment  # noqa: F401  确认目标版本已可导入
     except Exception as exc:
         log.debug('moment_compat: wechatauto 不可用，跳过：%s', exc)
         return False
 
-    patches = (
-        ('contiguous', _install_contiguous_patch),
-        ('no-right-click', _install_no_right_click_patch),
-        ('comment-send', _install_comment_send_patch),
-        ('comment-open', _install_comment_open_patch),
-        ('comment-clear', _install_comment_clear_patch),
-    )
+    patches = {
+        'contiguous': _install_contiguous_patch,
+        'no-right-click': _install_no_right_click_patch,
+        'comment-send': _install_comment_send_patch,
+        'comment-open': _install_comment_open_patch,
+        'comment-clear': _install_comment_clear_patch,
+    }
+    required = patches.keys()
+    if action is not None:
+        if action not in ('like', 'unlike', 'comment', 'reply', 'comments_reply'):
+            return False
+        if background:
+            # 后台不走上游的点赞/评论方法，只有定位“…”时需要模板匹配。
+            required = () if action in ('reply', 'comments_reply') else ('contiguous',)
+        elif action in ('like', 'unlike'):
+            required = ('contiguous', 'no-right-click')
+        elif action in ('reply', 'comments_reply'):
+            required = ('contiguous', 'comment-send', 'comment-clear')
     applied = []
     failed = []
-    for name, installer in patches:
+    for name in required:
         try:
-            (applied if installer() else failed).append(name)
+            (applied if patches[name]() else failed).append(name)
         except Exception as exc:  # 上游结构变了也不能拖垮桥接，但要留下证据
             failed.append(name)
             log.warning('moment_compat: %s 补丁未生效 type=%s', name, type(exc).__name__)
-    _INSTALLED = True
     if failed:
         log.warning('moment_compat: 已生效 %s；未生效 %s（wechatauto 可能升级了）',
                     ','.join(applied) or '-', ','.join(failed))
     else:
         log.debug('moment_compat: 全部生效 %s', ','.join(applied))
-    return True
+    return not failed
 

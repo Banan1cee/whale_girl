@@ -666,6 +666,7 @@ class AccountMixin:
 
     def rebind_uia(self, hwnd, engine=None):
         """把 UIA 引擎 + uia_compat 的钉窗 + GUI 目标全部对齐到 hwnd。"""
+        import threading
         hwnd = int(hwnd or 0)
         if not hwnd:
             return False
@@ -685,6 +686,9 @@ class AccountMixin:
             pass
         for u in targets:
             try:
+                # 发送线程持有的驱动必须自己重建 COM 控件。换窗时 use_window 会清掉旧驱动。
+                if getattr(u, '_whale_thread', threading.current_thread()) is not threading.current_thread():
+                    continue
                 u._pinned_hwnd = hwnd
                 u._win = u._anchor(hwnd) or u._win
             except Exception:
