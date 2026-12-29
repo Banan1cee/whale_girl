@@ -944,16 +944,77 @@ class ComposerTests(unittest.TestCase):
         from test_bg_live_encoding import LiveEncodingTests
         LiveEncodingTests.setUp(self)
         self.enterContext(patch.object(bg_sender, '_running_wechat_version', return_value=(4, 2, 2, 13)))
+        self.focus = self.enterContext(patch.object(bg_sender.WeChatSender, 'begin_input', create=True))
 
-    def test_42213_surrogate_loss_is_prevented_before_any_background_write(self):
+    def background_editor(self, write=None, value=''):
+        self.state.update(actual='utf16', foreground=9876, send_button=Obj(IsEnabled=True))
+        legacy = Obj(Value=value, SetValue=Mock(side_effect=write or (lambda body: self.state.update(text=body))))
+        edit = Obj(GetLegacyIAccessiblePattern=lambda: legacy)
+        read = bg_sender.read_ui
+        self.enterContext(patch.object(bg_sender, 'read_ui', lambda h: dict(read(h), edit=edit)))
+        return legacy.SetValue
+
+    def test_background_unicode_multiline_and_plain_text_use_one_write_per_message(self):
+        write = self.background_editor()
+        bg_sender._DETECTED_MODES[4242] = 'gbk'
+        bodies = ['普通中文', '首行🐋\n次行𠮷', '长消息' * 90 + '👩‍💻']
+        with patch.object(bg_sender, '_uia_write') as foreground:
+            for body in bodies:
+                self.assertEqual(bg_sender.send(body, chat='测试群', hwnd=4242), (True, 'sent'))
+            foreground.assert_not_called()
+        self.assertEqual([c.args[0] for c in write.call_args_list], bodies)
+        self.assertEqual(self.state['sent'], bodies)
+        self.assertEqual(self.state['clicks'], len(bodies))
+        self.assertEqual(self.focus.call_count, len(bodies))
+        self.assertEqual(self.state['modes'], [])
+        self.assertEqual(bg_sender._DETECTED_MODES[4242], 'gbk')
+
+    def test_background_write_never_retries_or_clears_on_uncertain_result(self):
+        def partial(body):
+            self.state['text'] = '部分草稿'
+            raise OSError()
+        write = self.background_editor(partial)
+        self.assertEqual(bg_sender.send('内容🐋', chat='测试群', hwnd=4242), (False, 'input_dirty'))
+        write.assert_called_once()
+        self.assertEqual((self.state['text'], self.state['clicks'], self.state['clears']), ('部分草稿', 0, 0))
+
+    def test_background_requires_both_readers_to_agree_on_empty_input(self):
+        write = self.background_editor(value='已有草稿')
+        self.assertEqual(bg_sender.send('正文', chat='测试群', hwnd=4242), (False, 'input_not_empty'))
+        write.assert_not_called()
+        self.focus.assert_not_called()
+        self.assertEqual(self.state['clicks'], 0)
+
+    def test_permission_lost_before_input_cancels_without_changing_channels(self):
+        write = self.background_editor()
+        self.assertEqual(bg_sender.send('正文', chat='测试群', hwnd=4242, background_guard=lambda: False),
+                         (False, 'gate_changed'))
+        write.assert_not_called()
+        self.focus.assert_not_called()
+
+    def test_background_submission_rechecks_policy_and_window(self):
+        for scenario in ('policy', 'takeover', 'wrong_text'):
+            with self.subTest(scenario=scenario):
+                self.state.update(text='', foreground=9876)
+                def write(body):
+                    self.state['text'] = '被修改' if scenario == 'wrong_text' else body
+                    if scenario == 'takeover':
+                        self.state['foreground'] = 4242
+                        self.state['input_tick'] += 1
+                self.background_editor(write)
+                self.assertFalse(bg_sender.send('🐋', chat='测试群', hwnd=4242,
+                    background_guard=lambda: scenario != 'policy' or not self.state['text'])[0])
+                self.assertTrue(self.state['text'])
+                self.assertEqual((self.state['clicks'], self.state['clears']), (0, 0))
+
+    def test_missing_legacy_pattern_never_sends_a_partial_message(self):
         self.state.update(actual='utf16', foreground=9876)
-        with patch.object(bg_sender, 'open_chat') as navigate, patch.object(bg_sender, '_uia_write') as write:
+        with patch.object(bg_sender, '_uia_write') as write:
             for allow_legacy in (True, False):
-                for text in ('前缀' * 30 + '🐋', '扩展字𠮷'):
+                for text in ('前缀' * 30 + '🐋', '扩展字𠮷', '首行\n次行'):
                     self.assertEqual(bg_sender.send(text, chat='测试群', hwnd=4242, allow_legacy_invoke=allow_legacy),
                                      (False, 'foreground_required'))
             write.assert_not_called()
-            navigate.assert_not_called()
         self.assertEqual((self.state['modes'], self.state['text'], self.state['clicks']), ([], '', 0))
 
     def test_42213_plain_chinese_still_uses_background_window(self):
@@ -1020,6 +1081,26 @@ class UiaFallbackTests(SafeFixture):
         uia._find_main = Mock(return_value=uia._win)
         self.bg._running_wechat_version = Mock(return_value=(4, 2, 2, 13))
         return runtime, g, uia, methods
+
+    def test_clean_background_send_after_old_residue_checks_account_and_policy(self):
+        runtime, _, uia, methods = self.prepare()
+        runtime.BG_STATS['residueHwnd'] = 123
+
+        def deliver(text, **kwargs):
+            guard = kwargs['background_guard']
+            self.assertTrue(guard())
+            runtime._bg_hwnd.return_value = 456
+            self.assertFalse(guard())
+            runtime._bg_hwnd.return_value = 123
+            runtime.send_policy_allows.return_value = False
+            self.assertFalse(guard())
+            return True, 'sent'
+        self.bg.send.side_effect = deliver
+        self.assertTrue(methods['send_text'](runtime, '文字🐋', 'fixture-room', 'fixture-peer'))
+        self.bg.send.assert_called_once()
+        self.assertNotIn('residueHwnd', runtime.BG_STATS)
+        runtime.force_send_foreground.assert_not_called()
+        uia.send_text.assert_not_called()
 
     def test_42213_auto_uses_guarded_foreground_value_instead_of_enter(self):
         runtime, _, uia, methods = self.prepare()

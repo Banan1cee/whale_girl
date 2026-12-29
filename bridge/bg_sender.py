@@ -6,7 +6,7 @@
 
     物化  节点 ≤ 1 先按 Ctrl+Alt+W 唤醒；再 SPI_SETSCREENREADER / gate 热激活
     读    UIA FindAll(Descendants)，认 AutomationId=chat_input_field / Name=发送
-    写    后台用 WM_CHAR 投递并回读校验；目标窗口本来就在前台时可用 UIA SetValue
+    写    4.2.2.13 后台用 LegacyIAccessible 整段写入，其他版本按窗口消息投递并回读
 
 微信可能自行激活窗口，尤其不能在最小化时直接点击搜索结果。
 
@@ -586,6 +586,11 @@ class WeChatSender:
         self._post(WM_LBUTTONUP, 0, lp)
         time.sleep(max(0.10, float(TIMING.get("clickGap", 0.10))))
 
+    def begin_input(self):
+        # 只通知 Qt 当前输入区，避免发送按钮点击触发窗口激活。无需切换系统键盘焦点。
+        self._post(WM_SETFOCUS, 0, 0)
+        time.sleep(TIMING["focusGap"])
+
     def type_bytes(self, payload, char_gap=0.04, should_stop=None):
         """把已经编码好的 GBK 字节逐个投递。（文档 §4.5 / §4.7）
 
@@ -595,8 +600,7 @@ class WeChatSender:
         """
         if should_stop and should_stop():
             return False
-        self._post(WM_SETFOCUS, 0, 0)              # 伪焦点（§4.5）
-        time.sleep(TIMING["focusGap"])
+        self.begin_input()
         for b in payload:
             if should_stop and should_stop():
                 return False
@@ -608,8 +612,7 @@ class WeChatSender:
         """逐个投递 UTF-16 码元（微信 4.2+ 的 WM_CHAR 语义）。"""
         if should_stop and should_stop():
             return False
-        self._post(WM_SETFOCUS, 0, 0)
-        time.sleep(TIMING["focusGap"])
+        self.begin_input()
         for u in units:
             if should_stop and should_stop():
                 return False
@@ -1747,7 +1750,7 @@ _MODE_LOGGED = set()
 
 def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
          strip_unencodable=True, verify=True, unhide=True, char_mode="auto",
-         *, allow_legacy_invoke=True, foreground_guard=None):
+         *, allow_legacy_invoke=True, foreground_guard=None, background_guard=None):
     """一步发完：物化 → 切会话 → 伪焦点打字 → 点发送 → 回读确认。
 
     返回 `(ok, reason)`。`reason` 是稳定枚举：
@@ -1757,7 +1760,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
     | sent / sent_partial | ✅ | 提交后原输入框清空（partial=跳过了不能编码的字） |
     | sent_unverified | ✅ | 已尝试提交，无法核对原输入框，禁止重发 |
     | no_window / minimized / send_point_unavailable | ❌ | 找不到窗口 / 未能恢复最小化 / 发送按钮离屏 |
-    | foreground_required | ❌ | 尚未切会话或输入，仅允许自动模式准备前台 |
+    | foreground_required | ❌ | 尚未输入，仅允许自动模式准备前台 |
+    | gate_changed | ❌ | 账号、策略或窗口发生变化，取消本次发送 |
     | tree_not_ready / no_input_field | ❌ | 控件树没物化 / 当前不在聊天页 |
     | chat_not_found | ❌ | 会话不在列表里（退回前台通道搜索） |
     | no_send_button / input_not_empty | ❌ | 找不到按钮 / 输入框里还有草稿 |
@@ -1794,16 +1798,17 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
         operation.record('cancelled', 'uia_search_busy')
         raise SendPreparationStopped('UIA navigation still running')
     version = _running_wechat_version(hwnd)
-    # 4.2.2.13 会吞掉 WM_CHAR 代理对，剩下的前后文会变成一份不完整草稿。
-    # 在任何输入前分流，不能发现缺字之后才切前台重写。
-    value_only = foreground_guard is not None or (
-        version == (4, 2, 2, 13) and any(ord(char) > 0xffff for char in text))
-    if value_only:
+    # 4.2.2.13 的 ValuePattern 写入会激活微信，LegacyIAccessible 可在后台保留整段 Unicode。
+    use_value = foreground_guard is not None or version == (4, 2, 2, 13)
+    foreground_value = foreground_guard is not None or (use_value and _has_foreground(hwnd))
+    background_value = use_value and not foreground_value
+    guard = foreground_guard or (background_guard if use_value else None)
+    if foreground_value:
         if not _has_foreground(hwnd):
             return False, "foreground_required"
         if foreground_guard is not None and (not chat or not foreground_guard()):
             return False, "foreground_changed"
-    else:
+    elif not background_value:
         # WM_CHAR 里的 CR/LF 可能被当作按键或被吞掉，整段 UIA 写入可保留多行。
         text = re.sub(r"[ \t]*\n[ \t\n]*", " ", text)
     prefer_click = not version or version >= (4, 2)
@@ -1886,12 +1891,13 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             chat = chat or info.get("chat")  # CLI 没有指定目标时也绑定当前会话
 
             def stopped():
-                return watch.user_takeover or (value_only and not _has_foreground(hwnd))
+                return (watch.user_takeover or (foreground_value and not _has_foreground(hwnd))
+                        or (background_value and (watch.changed or _has_foreground(hwnd))))
 
             if stopped():
                 return False, "foreground_changed"
             configured = str(char_mode or "auto").lower()
-            if value_only:
+            if use_value:
                 # SetValue 的成功不能证明窗口消息的编码，保留原来的检测结果。
                 mode = "utf16"
             else:
@@ -1918,15 +1924,15 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if not confirmed:
                     return False, "gbk_unsupported"
                 mode = confirmed
-            if not value_only and mode not in _MODE_LOGGED:
+            if not use_value and mode not in _MODE_LOGGED:
                 _MODE_LOGGED.add(mode)
                 log("后台通道：打字编码 = %s（后台使用 WM_CHAR）" % mode)
             # 账号和策略复核也可能等待 UIA，必须在这些检查完成后取最新的输入框。
             for attempt in range(2):
                 if not operation.can_continue():
                     raise SendPreparationStopped('background input stopped')
-                if foreground_guard is not None and not foreground_guard():
-                    return False, "foreground_changed"
+                if guard is not None and not guard():
+                    return False, "gate_changed"
                 current = read_ui(hwnd)
                 if user32.IsIconic(hwnd):
                     return False, "input_dirty" if draft_dirty else "minimized"
@@ -1935,16 +1941,34 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 expected = _composer_text(_expected_text(text, mode, strip_unencodable))
                 if not expected:
                     return False, "content_mismatch" if attempt else "gbk_unsupported"
+                legacy = None
+                if background_value:
+                    try:
+                        legacy = current['edit'].GetLegacyIAccessiblePattern()
+                    except Exception:
+                        pass
+                    if legacy is not None:
+                        if not _is_blank(legacy.Value):
+                            return False, "input_not_empty"
+                    elif "\n" in text or any(ord(char) > 0xffff for char in text):
+                        # 无法无损投递的字符不能先写一部分再切通道。
+                        return False, "foreground_required"
                 if stopped() or not operation.can_continue():
                     return False, "input_dirty" if attempt else "foreground_changed"
                 input_before = _input_snapshot()
                 draft_dirty = True
-                if value_only:
+                if legacy is not None:
+                    operation.record('input_started', 'background_value')
+                    legacy.SetValue(text)
+                    if not stopped() and operation.can_continue():
+                        sender.begin_input()
+                    ok, skipped = True, []
+                elif foreground_value:
                     operation.record('input_started', 'foreground_value')
                     ok, skipped = _uia_write(current["edit"], text), []
                 else:
                     operation.record('input_started', 'background_input')
-                    ok, skipped = _type_text(sender, current.get("edit"), text,
+                    ok, skipped = _type_text(sender, None if background_value else current.get("edit"), text,
                                              mode=mode, char_gap=char_gap,
                                              strip_unencodable=strip_unencodable, log=log,
                                              should_stop=lambda: stopped() or not operation.can_continue(),
@@ -1955,7 +1979,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 time.sleep(TIMING["sendEnabled"])
                 composer_deadline = (min(time.monotonic() + 5.0,
                                          operation.started + operation.budget)
-                                     if value_only or input_before[0] != hwnd else None)
+                                     if foreground_value or input_before[0] != hwnd else None)
                 info, observed, stable = _read_typed_composer(
                     hwnd, chat, expected, deadline=composer_deadline,
                     should_stop=lambda: stopped() or not operation.can_continue())
@@ -1971,7 +1995,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 log("后台通道：正文校验不符（编码=%s，预期长度=%d，回读长度=%s，稳定=%s）"
                     % (mode, len(expected), len(observed) if observed is not None else "未知", stable))
                 # 窗口消息可能只到达一部分。正文前缀不能当作编码错误清空重写。
-                if value_only or (input_before[0] != hwnd and observed and expected.startswith(observed)):
+                if use_value or (input_before[0] != hwnd and observed and expected.startswith(observed)):
                     return False, "input_dirty"
                 if not stable or not _reset_typed_composer(hwnd, chat, info.get("value"), input_before):
                     log("后台通道：无法确认本次输入已清空，停止发送")
@@ -2034,14 +2058,16 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if button is None:
                     sender.end_input()
                     return False, "input_dirty"
-            if foreground_guard is not None:
-                if not foreground_guard():
+            if guard is not None:
+                if not guard():
+                    sender.end_input()
                     return False, "input_dirty"
                 # 复核期间用户可能接管输入或弹出另一个对话框，旧坐标不能复用。
                 info = read_ui(hwnd)
                 xy, button = info.get("send_xy"), info.get("send_button")
                 if (not _target_composer(info, chat) or _composer_text(info.get("value")) != expected
                         or not xy or button is None or not button.IsEnabled):
+                    sender.end_input()
                     return False, "input_dirty"
             if button is not None:
                 if not prefer_click:
@@ -2057,7 +2083,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             if stopped():
                 sender.end_input()
                 return False, "input_dirty"
-            stage = 'foreground_click' if value_only else (
+            stage = 'foreground_click' if foreground_value else (
                 'background_invoke' if invoke is not None else 'background_click')
             if not operation.begin_effect(stage):
                 raise SendPreparationStopped('background submission stopped')
@@ -2071,7 +2097,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             else:
                 sender.click_screen(*xy)
             operation.record('submitted', stage)
-            if not value_only and not expected.isascii():
+            if not use_value and not expected.isascii():
                 _remember_char_mode(hwnd, mode, log)
             time.sleep(TIMING["afterClick"])
             sender.end_input()
@@ -2114,7 +2140,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
 
 def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
          strip_unencodable=True, verify=True, unhide=True, char_mode="auto",
-         *, allow_legacy_invoke=True, foreground_guard=None):
+         *, allow_legacy_invoke=True, foreground_guard=None, background_guard=None):
     """Compatible tuple entry; share the caller's logical preparation budget."""
     try:
         from send_attempt import logical_operation, SendPreparationStopped
@@ -2125,7 +2151,8 @@ def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             return False, 'error:SendPreparationStopped'
         try:
             outcome = _send_once(text, chat, hwnd, log, char_gap, strip_unencodable, verify, unhide, char_mode,
-                                 allow_legacy_invoke=allow_legacy_invoke, foreground_guard=foreground_guard)
+                                 allow_legacy_invoke=allow_legacy_invoke, foreground_guard=foreground_guard,
+                                 background_guard=background_guard)
         except SendPreparationStopped:
             return False, 'error:SendPreparationStopped'
         ok, reason = outcome
@@ -2135,6 +2162,8 @@ def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             operation.record('draft_dirty', reason)
         elif reason == 'chat_mismatch':
             operation.record('identity_mismatch', reason)
+        elif reason == 'gate_changed':
+            operation.record('cancelled', reason)
         return outcome
 
 

@@ -14,7 +14,7 @@ PAT_FAIL_BACKOFF = 20.0    # 秒：失败后同一会话的退避，避免连续
 class SenderMixin:
 
     def bg_send(self, text, chat_display_name, chat_username=''):
-        """零焦点通道：用窗口消息打字 + 点发送，全程不抢前台。
+        """后台通道：用已绑定的编辑框或窗口消息输入，再点击发送。
 
         见 `bridge/bg_sender.py` 与 `docs/微信消息后台发送.md`。只有确认未输入才可回退；
         不透明或可能已发送的结果按 handled 终止。**不动 gui、不碰 win32gui**，
@@ -36,9 +36,6 @@ class SenderMixin:
             operation.record('cancelled', 'uia_search_busy')
             return False
         allow_foreground = G.BG_SEND.get('fallback', True)
-        if allow_foreground and self.BG_STATS.get('residueHwnd') == hwnd:
-            operation.record('not_sent', 'background_residue_session')
-            return False
         if clock() < self.BG_STATS['cooldownUntil']:
             return False
         if not operation.reserve('background'):
@@ -52,6 +49,12 @@ class SenderMixin:
                 self.BG_STATS['disabled'] = True
                 G.log('后台通道：模块导入失败，本次运行内关闭这条通道：', repr(e))
                 return False
+        if allow_foreground and self.BG_STATS.get('residueHwnd') == hwnd:
+            # 4.2.2.13 每次都会核对实际草稿。一次残留不能让后面的整段写入永久改走前台。
+            version = getattr(bg_sender, '_running_wechat_version', lambda _: ())(hwnd)
+            if version != (4, 2, 2, 13):
+                operation.record('not_sent', 'background_residue_session')
+                return False
         try:
             bg_sender.configure(G.BG_SEND, state_file=G.os.path.join(G.ROOT, 'data', 'wechat-encoding.json'))
         except Exception:
@@ -64,6 +67,14 @@ class SenderMixin:
                 return False
         else:
             keys = [chat_display_name]
+
+        def background_guard():
+            return (G.BACKGROUND_SEND and G.BG_SEND.get('enabled', True)
+                    and bind_runtime_identity(operation, self, chat_username)
+                    and self.account_send_allowed('后台提交复核') and self._bg_hwnd() == hwnd
+                    and self.send_policy_allows(chat_username, chat_display_name)
+                    and self.sticker_quarantine_allows(chat_username, chat_display_name))
+
         t0 = clock()
         try:
             ok, why = bg_sender.send(text, chat=keys, hwnd=hwnd, log=G.log,
@@ -71,7 +82,8 @@ class SenderMixin:
                                      strip_unencodable=G.BG_SEND.get('strip', True),
                                      verify=G.BG_SEND.get('verify', True), unhide=G.BG_SEND.get('unhide', True),
                                      char_mode=G.BG_SEND.get('charMode') or 'auto',
-                                     allow_legacy_invoke=not allow_foreground)
+                                     allow_legacy_invoke=not allow_foreground,
+                                     background_guard=background_guard)
         except Exception as e:
             ok, why = (False, 'exception:' + type(e).__name__)
             G.log_warn('后台通道异常：', repr(e))
@@ -80,7 +92,7 @@ class SenderMixin:
         self.BG_STATS['lastAt'] = G.time.time()
         status = 'uncertain' if why == 'sent_unverified' else 'submitted' if ok else 'failed'
         G.log('[delivery] stage=background result=%s reason=%s' % (status, why))
-        if why == 'foreground_changed':
+        if why in ('foreground_changed', 'gate_changed'):
             operation.record('cancelled', why)
             return False
         if why == 'chat_mismatch':
@@ -96,13 +108,14 @@ class SenderMixin:
             operation.record('draft_dirty', why)
             raise G.DraftDirtyError('本次输入中断或清理未确认，已暂停发送，请检查目标输入框（input_dirty）')
         if why == 'residue_left':
-            # 等待不会修好同一窗口的后台提交。前台兜底只适用于后续新消息。
+            # 这次提交不能重放。旧版的前台兜底只适用于后续新消息。
             self.BG_STATS['residueHwnd'] = hwnd
             if not allow_foreground:
                 self.BG_STATS['cooldownUntil'] = clock() + 120
             operation.record('draft_dirty', why)
             raise G.DraftDirtyError('已尝试点击发送但输入框未清空，请先核对微信是否已收到，避免重复补发（residue_left）')
         if ok:
+            self.BG_STATS.pop('residueHwnd', None)
             operation.effect_started = True
             operation.record('uncertain' if why == 'sent_unverified' else 'submitted', why)
             self.BG_STATS['ok'] += 1
