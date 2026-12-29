@@ -88,6 +88,19 @@ class LauncherThemePackage {
   final double backgroundOpacity;
   final Map<String, dynamic> runtime;
 
+  static const currentSdk = '1.1.0';
+  String get negotiatedSdk {
+    final compatibility = metadata['compatibility'];
+    return compatibility is Map && compatibility['sdk'] == '1.0.0'
+        ? '1.0.0'
+        : currentSdk;
+  }
+
+  bool get embedsFeatures {
+    final permissions = metadata['permissions'];
+    return permissions is List && permissions.contains('features.embed');
+  }
+
   bool supportsHost({required String platform, required String sdkVersion}) {
     final compatibility = metadata['compatibility'];
     if (compatibility is! Map) return true;
@@ -476,6 +489,10 @@ class LauncherThemePackage {
       'bridge.control',
       'moments.content.read',
       'navigation',
+      'features.embed',
+      'features.invoke',
+      'settings.fields.read',
+      'settings.fields.write',
       'storage',
       'window'
     };
@@ -835,7 +852,13 @@ class LauncherThemePackage {
             'controls.${entry.key}',
             entry.key == 'switch'
                 ? const {'padding', 'tapTarget'}
-                : entry.value.keys.toSet());
+                : {...entry.value.keys, if (entry.key == 'checkbox') 'style'});
+        if (entry.key == 'checkbox' &&
+            item is Map<String, dynamic> &&
+            item['style'] != null &&
+            !const {'box', 'switch'}.contains(item['style'])) {
+          throw const LauncherThemeException('controls.checkbox.style 无效。');
+        }
         if (item is Map<String, dynamic>) {
           for (final field in entry.value.entries) {
             if (item[field.key] != null) {
@@ -1092,6 +1115,7 @@ class LauncherChromeTokens {
     this.inputStyle = 'filled',
     this.inputHeight = 40,
     this.inputRadius = LauncherTokens.radiusField,
+    this.checkboxAsSwitch = false,
     this.checkboxSize = 16,
     this.checkboxRadius = 4,
     this.checkboxGap = 7,
@@ -1123,7 +1147,10 @@ class LauncherChromeTokens {
       topBarBrandIcon,
       buttonStyle,
       inputStyle;
-  final bool navigationLabels, topBarShowVersion, topBarShowStatus;
+  final bool navigationLabels,
+      topBarShowVersion,
+      topBarShowStatus,
+      checkboxAsSwitch;
   final double navigationWidth,
       topBarHeight,
       buttonHeight,
@@ -1192,6 +1219,7 @@ class LauncherChromeTokens {
       inputHeight: _chromeNum(package, 'input', 'height', 40),
       inputRadius:
           _chromeNum(package, 'input', 'radius', LauncherTokens.radiusField),
+      checkboxAsSwitch: _controlMap(package, 'checkbox')['style'] == 'switch',
       checkboxSize: _controlNum(package, 'checkbox', 'size', 16),
       checkboxRadius: _controlNum(package, 'checkbox', 'radius', 4),
       checkboxGap: _controlNum(package, 'checkbox', 'gap', 7),

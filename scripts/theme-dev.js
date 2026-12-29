@@ -36,6 +36,19 @@ function validate(directory) {
   }
   if (ui !== undefined && (ui === null || typeof ui !== 'object' || Array.isArray(ui))) throw new Error('ui must be an object');
   const layout = ui?.layout;
+  const grants=theme.permissions || [];
+  if (!Array.isArray(grants) || grants.some(key=>typeof key!=='string') ||
+      grants.length!==new Set(grants).size) throw new Error('Expected unique string permissions');
+  if (grants.includes('features.invoke') && !grants.includes('features.embed')) {
+    throw new Error('features.invoke requires features.embed');
+  }
+  if (grants.includes('features.embed')) {
+    if (layout!=='full' || ui.engine!=='html') throw new Error('features.embed requires full HTML layout');
+    if (theme.compatibility?.sdk === '1.0.0') throw new Error('features.embed requires SDK 1.1.0');
+    if (theme.compatibility?.platforms && !theme.compatibility.platforms.includes('windows')) {
+      throw new Error('features.embed requires Windows');
+    }
+  }
   if (layout && layout !== 'full') throw new Error('ui.layout only supports full; partial themes omit it');
   if (ui && Object.keys(ui).some(key => !['layout', 'engine', 'entry', 'script', 'fallback', 'assets', 'surfaces', 'chrome'].includes(key))) {
     throw new Error('Unknown ui field');
@@ -124,8 +137,28 @@ function zip(files) {
   return result;
 }
 
+function developerCatalog() {
+  const local = path.join(__dirname, 'catalog.json');
+  return JSON.parse(fs.readFileSync(fs.existsSync(local) ? local :
+    path.join(__dirname,'../launcher_flutter/examples/theme-dev/catalog.json'),'utf8'));
+}
+
+// Reuse the native SDK's geometry, popup lifecycle and attribute bindings.
+// The preview replaces only the privileged side of the channel.
+function previewSdk() {
+  const local = path.join(__dirname, 'mock-sdk.js');
+  if (fs.existsSync(local)) return fs.readFileSync(local,'utf8');
+  const sdk = fs.readFileSync(path.join(__dirname,'../launcher_flutter/lib/data/theme/theme_sdk.dart'),'utf8');
+  const shared = sdk.match(/\/\/ <feature-sdk>([\s\S]+?)\/\/ <\/feature-sdk>/);
+  if (!shared) throw new Error('Missing shared feature SDK');
+  const mock = fs.readFileSync(path.join(__dirname,'../launcher_flutter/examples/theme-dev/mock-sdk.js'),'utf8');
+  return 'window.whaleFeatureFactory = function(call){\n' + shared[1] +
+    '\nreturn {featureApi,openField};};\nwindow.whalePreviewCatalog='+
+    JSON.stringify(developerCatalog())+';\n'+mock;
+}
+
 function initialize(directory, variant = 'full') {
-  if (!['full', 'light', 'minimal', 'color', 'partial'].includes(variant)) throw new Error('Template must be full, light, minimal, color or partial');
+  if (!['full', 'light', 'minimal', 'color', 'partial', 'workspace'].includes(variant)) throw new Error('Template must be full, light, minimal, color, partial or workspace');
   const destination = path.resolve(directory);
   const id = path.basename(destination);
   if (!/^[a-z][a-z0-9-]{0,47}$/.test(id) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(id)) throw new Error('Directory basename must be a valid theme ID');
@@ -152,7 +185,8 @@ function initialize(directory, variant = 'full') {
     const tools = path.join(destination, '.whale-dev');
     fs.mkdirSync(tools);
     fs.copyFileSync(__filename, path.join(tools, 'theme-dev.js'), fs.constants.COPYFILE_EXCL);
-    fs.copyFileSync(path.join(__dirname, '../launcher_flutter/examples/theme-dev/mock-sdk.js'), path.join(tools, 'mock-sdk.js'), fs.constants.COPYFILE_EXCL);
+    fs.writeFileSync(path.join(tools,'mock-sdk.js'),previewSdk(),{flag:'wx'});
+    fs.writeFileSync(path.join(tools,'catalog.json'),JSON.stringify(developerCatalog(),null,2)+'\n',{flag:'wx'});
     fs.copyFileSync(path.join(__dirname, '../launcher_flutter/docs/whale.d.ts'), path.join(tools, 'whale.d.ts'), fs.constants.COPYFILE_EXCL);
   } catch (error) {
     fs.rmSync(destination, {recursive: true, force: true});
@@ -162,8 +196,7 @@ function initialize(directory, variant = 'full') {
 }
 
 function previewServer(directory) {
-  const localMock = path.join(__dirname, 'mock-sdk.js');
-  const mock = fs.readFileSync(fs.existsSync(localMock) ? localMock : path.join(__dirname, '../launcher_flutter/examples/theme-dev/mock-sdk.js'));
+  const mock = previewSdk();
   return http.createServer((request, response) => {
     try {
       const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
@@ -177,7 +210,7 @@ function previewServer(directory) {
       }
       if (pathname === '/__whale/mock.js') {
         response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-        response.end(mock);
+        response.end('window.whalePreviewPermissions='+JSON.stringify(result.theme.permissions || [])+';\n'+mock);
         return;
       }
       const rootEntry = result.theme.ui?.entry || result.theme.ui?.surfaces?.find(surface => surface.entry)?.entry;
@@ -218,13 +251,21 @@ function previewServer(directory) {
 if (require.main === module) {
   try {
     const [command, directory, output] = process.argv.slice(2);
+    if (command === 'list') {
+      const {features,fields}=developerCatalog();
+      const term=(directory||'').toLowerCase();
+      const rows=features.map(f=>[f.id,f.label,f.keywords,f.actions.join(' ')])
+        .concat(fields.map(f=>[f.path,f.label,f.feature,f.direct?'read/write':'editor']));
+      console.log(rows.filter(row=>row.join(' ').toLowerCase().includes(term)).map(row=>row.join('\t')).join('\n'));
+      process.exit(0);
+    }
     if (command === 'init') {
-      if (!directory) throw new Error('init <new-directory> [full|light|minimal|color|partial]');
+      if (!directory) throw new Error('init <new-directory> [full|light|minimal|color|partial|workspace]');
       console.log(initialize(directory, output));
       process.exit(0);
     }
     if (!['validate', 'pack', 'serve'].includes(command) || !directory || (command === 'pack' && !output)) {
-      throw new Error('Usage: node scripts/theme-dev.js validate <directory> | pack <directory> <output.zip> | serve <directory> [port]');
+      throw new Error('Usage: node scripts/theme-dev.js list [keyword] | init <new-directory> [workspace] | validate <directory> | pack <directory> <output.zip> | serve <directory> [port]');
     }
     const result = validate(directory);
     if (command === 'serve') {

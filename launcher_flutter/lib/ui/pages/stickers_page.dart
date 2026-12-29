@@ -705,6 +705,18 @@ class _StickersPageState extends State<StickersPage> {
     }
   }
 
+  void _backToCategories() => setState(() {
+        _category = null;
+        _search.clear();
+        _statusFilter = 'all';
+        _sourceFilter = 'all';
+      });
+
+  void _toggleSelection() => setState(() {
+        _selecting = !_selecting;
+        if (!_selecting) _selected.clear();
+      });
+
   List<_Entry> _selectedEntries() {
     final seen = <String>{};
     return _allEntries
@@ -1285,26 +1297,12 @@ class _StickersPageState extends State<StickersPage> {
               LauncherButton(
                 '返回分类',
                 icon: Icons.arrow_back,
-                onPressed: () => setState(() {
-                  _category = null;
-                  _search.clear();
-                  _statusFilter = 'all';
-                  _sourceFilter = 'all';
-                }),
+                onPressed: _backToCategories,
               ),
             LauncherButton(
               _selecting ? '完成选择' : '批量选择',
               icon: _selecting ? Icons.check : Icons.checklist,
-              onPressed: () {
-                if (_selecting) {
-                  setState(() {
-                    _selecting = false;
-                    _selected.clear();
-                  });
-                } else {
-                  setState(() => _selecting = true);
-                }
-              },
+              onPressed: _toggleSelection,
             ),
             LauncherButton(
               '添加图片',
@@ -1719,6 +1717,82 @@ class _StickersPageState extends State<StickersPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scope = ThemeFeatureScope.of(context);
+    final section = scope?.section;
+    final canWrite = _online && _enabled && !_busy;
+    scope?.bind({
+      'directory': ThemeFeatureAction(
+          '打开表情总目录',
+          _directory.isEmpty
+              ? c.openDataDirectory
+              : () => c.platform.openPath(_directory)),
+      'createCategory': ThemeFeatureAction(
+          '新建分类', canWrite ? () => _categoryAction('add') : null),
+      'renameCategory': ThemeFeatureAction(
+          '重命名当前分类',
+          canWrite && _category?.startsWith('x:') == true
+              ? () => _categoryAction('rename')
+              : null),
+      'removeCategory': ThemeFeatureAction(
+          '删除当前分类',
+          canWrite && _category?.startsWith('x:') == true
+              ? () => _categoryAction('remove')
+              : null),
+      'importPresets': ThemeFeatureAction(
+          '导入预设',
+          canWrite
+              ? () => _mutate('import-presets', <String, dynamic>{})
+              : null),
+      'match': ThemeFeatureAction('本地匹配测试', _online ? _testMatch : null),
+      'importMeanings':
+          ThemeFeatureAction('导入表情含义', canWrite ? _importMeanings : null),
+      'exportMeanings': ThemeFeatureAction('导出表情含义', _exportMeanings),
+      'recognize': ThemeFeatureAction(
+          '识别筛选范围内未标注图片',
+          canWrite && !_refreshing && !_loading
+              ? () => _batchRecognize(_StickerBatchPlan(_filteredEntries()))
+              : null),
+      'categories': ThemeFeatureAction(
+          '返回分类', _category == null ? null : _backToCategories),
+      'select':
+          ThemeFeatureAction(_selecting ? '完成选择' : '批量选择', _toggleSelection),
+      'share': ThemeFeatureAction('制作分享包',
+          canWrite && _currentGroup != null ? () => _startPackSharing() : null),
+      'recognizeSelected': ThemeFeatureAction(
+          '识别所选图片',
+          _selecting && _selectedEntries().isNotEmpty && canWrite
+              ? () => _batchRecognize(_StickerBatchPlan(_selectedEntries()))
+              : null),
+      'shareSelected': ThemeFeatureAction(
+          '分享所选图片',
+          _selecting && _selectedEntries().isNotEmpty && canWrite
+              ? () => _startPackSharing(entries: _selectedEntries())
+              : null),
+      'commonTags': ThemeFeatureAction(
+          '设置所选图片的共同标签',
+          _selecting && _selectedEntries().isNotEmpty && _online
+              ? _commonTags
+              : null),
+      'pickDirectory':
+          ThemeFeatureAction('选择图库目录', _busy ? null : _pickDirectory),
+      'testSend': ThemeFeatureAction(
+          '向指定会话发送测试图片',
+          !_online || !_enabled || _testChat.text.trim().isEmpty
+              ? null
+              : _testSend),
+      'save': ThemeFeatureAction('保存表情规则', _busy ? null : _save),
+      'refresh': ThemeFeatureAction('刷新图库', _busy ? null : _load),
+      'rescan': ThemeFeatureAction('重新扫描', _busy ? null : _rescan),
+      'add': ThemeFeatureAction(
+          '添加图片',
+          _online &&
+                  _enabled &&
+                  !_busy &&
+                  _currentGroup != null &&
+                  !_isPackGroup(_currentGroup)
+              ? _upload
+              : null),
+    });
     final colors = LauncherTheme.of(context).colors;
     return PageScroll(
       child: Column(
@@ -1730,6 +1804,7 @@ class _StickersPageState extends State<StickersPage> {
             actions: <Widget>[
               LauncherButton(
                 '添加图片',
+                themeAction: 'add',
                 icon: Icons.add_photo_alternate_outlined,
                 kind: LauncherButtonKind.primary,
                 onPressed: _online &&
@@ -1757,10 +1832,14 @@ class _StickersPageState extends State<StickersPage> {
           ),
           const SizedBox(height: 10),
           _statusCard(colors),
-          const SizedBox(height: 10),
-          _settingsCard(colors),
-          const SizedBox(height: 10),
-          _toolbar(colors),
+          if (section == null || section == 'rules') ...<Widget>[
+            const SizedBox(height: 10),
+            _settingsCard(colors),
+          ],
+          if (section == null || section == 'gallery') ...<Widget>[
+            const SizedBox(height: 10),
+            _toolbar(colors),
+          ],
           if (_error != null) ...<Widget>[
             const SizedBox(height: 8),
             LauncherCard(
@@ -1796,16 +1875,20 @@ class _StickersPageState extends State<StickersPage> {
               ),
             ),
           ],
-          const SizedBox(height: 10),
-          LauncherCard(
-            padding: const EdgeInsets.all(10),
-            child: SizedBox(
-              height: MediaQuery.sizeOf(context).height < 760 ? 260 : 330,
-              child: _gallery(colors),
+          if (section == null || section == 'gallery') ...<Widget>[
+            const SizedBox(height: 10),
+            LauncherCard(
+              padding: const EdgeInsets.all(10),
+              child: SizedBox(
+                height: MediaQuery.sizeOf(context).height < 760 ? 260 : 330,
+                child: _gallery(colors),
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          _packManagerCard(colors),
+          ],
+          if (section == null || section == 'packs') ...<Widget>[
+            const SizedBox(height: 10),
+            _packManagerCard(colors),
+          ],
         ],
       ),
     );

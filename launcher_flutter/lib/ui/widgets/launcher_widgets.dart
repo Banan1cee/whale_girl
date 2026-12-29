@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/services.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSwitch;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +9,9 @@ import '../../data/config/launcher_ui_config.dart';
 import '../../data/theme/launcher_theme_package.dart' show LauncherChromeTokens;
 import '../tokens/launcher_tokens.dart';
 import '../../app/launcher_theme.dart' show LauncherTheme;
+
+import 'theme_feature_scope.dart';
+export 'theme_feature_scope.dart';
 
 part 'launcher_menu.dart';
 
@@ -228,6 +232,10 @@ class H2 extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = LauncherTheme.of(context).colors;
+    final scope = ThemeFeatureScope.of(context);
+    if (scope?.flat == true && scope?.feature.label == text) {
+      return const SizedBox.shrink();
+    }
     return Text(
       text,
       maxLines: maxLines,
@@ -358,12 +366,28 @@ class LauncherCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = LauncherTheme.of(context).colors;
     final tokens = LauncherTheme.of(context).tokens;
+    final scope = ThemeFeatureScope.of(context);
+    if (scope?.flat == true && color == null && borderColor == null) {
+      return Container(
+          margin: margin,
+          padding: _denseDesktopPadding(context, padding, tokens)
+                  .resolve(Directionality.of(context)) *
+              .72,
+          child: child);
+    }
     return Container(
       margin: margin,
       padding: _denseDesktopPadding(context, padding, tokens),
       decoration: BoxDecoration(
-        color: color ?? c.cardBg,
-        border: Border.all(color: borderColor ?? c.cardBorder),
+        color: color ??
+            (ThemeFeatureScope.of(context) == null
+                ? c.cardBg
+                : c.cardBg.withValues(alpha: .38)),
+        border: Border.all(
+            color: borderColor ??
+                (ThemeFeatureScope.of(context) == null
+                    ? c.cardBorder
+                    : c.text.withValues(alpha: .08))),
         borderRadius: BorderRadius.circular(tokens.radius(radius)),
       ),
       child: child,
@@ -446,7 +470,10 @@ class LauncherButton extends StatelessWidget {
     this.minWidth,
     this.danger = false,
     this.showLabel = true,
+    this.themeAction,
   });
+
+  final String? themeAction;
 
   final String label;
   final VoidCallback? onPressed;
@@ -696,6 +723,9 @@ class LauncherCheckbox extends StatelessWidget {
     final theme = LauncherTheme.of(context);
     final c = theme.colors;
     final tokens = theme.tokens;
+    final compactSwitch = tokens.checkboxAsSwitch &&
+        ThemeFeatureScope.of(context) != null &&
+        context.findAncestorWidgetOfExactType<FieldRow>()?.label == label;
     return Opacity(
       opacity: enabled ? 1 : 0.45,
       child: InkWell(
@@ -711,22 +741,50 @@ class LauncherCheckbox extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 120),
-                width: tokens.checkboxSize,
-                height: tokens.checkboxSize,
-                decoration: BoxDecoration(
-                  color: value ? c.accent : Colors.transparent,
-                  border: Border.all(color: value ? c.accent : c.idle),
-                  borderRadius: BorderRadius.circular(tokens.checkboxRadius),
+              if (tokens.checkboxAsSwitch)
+                SizedBox(
+                  width: tokens.checkboxSize * 1.68,
+                  height: tokens.checkboxSize,
+                  child: FittedBox(
+                    child: CupertinoSwitch(
+                      value: value,
+                      activeTrackColor: c.accent,
+                      onChanged: enabled && onChanged != null
+                          ? (v) {
+                              onChanged!(v);
+                              AutoSaveForm.of(context)
+                                  ?.changed(immediate: true);
+                            }
+                          : null,
+                    ),
+                  ),
+                )
+              else
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  width: tokens.checkboxSize,
+                  height: tokens.checkboxSize,
+                  decoration: BoxDecoration(
+                    color: value ? c.accent : Colors.transparent,
+                    border: Border.all(color: value ? c.accent : c.idle),
+                    borderRadius: BorderRadius.circular(tokens.checkboxRadius),
+                  ),
+                  child: value
+                      ? Icon(Icons.check,
+                          size: tokens.checkboxSize * .75, color: c.bg)
+                      : null,
                 ),
-                child: value
-                    ? Icon(Icons.check,
-                        size: tokens.checkboxSize * .75, color: c.bg)
-                    : null,
-              ),
-              SizedBox(width: tokens.checkboxGap),
-              Flexible(child: Small(label, color: c.text2)),
+              if (compactSwitch) Semantics(label: label),
+              if (!compactSwitch) SizedBox(width: tokens.checkboxGap),
+              if (!compactSwitch)
+                Flexible(
+                    child: tokens.checkboxAsSwitch
+                        ? Text(label,
+                            style: TextStyle(
+                                color: c.text2,
+                                fontSize: tokens.font(
+                                    'body', LauncherTokens.body, 'size')))
+                        : Small(label, color: c.text2)),
             ],
           ),
         ),
@@ -888,6 +946,22 @@ class PageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scope = ThemeFeatureScope.of(context);
+    if (scope != null) {
+      final available = actions
+          .where((w) =>
+              !(w is RefreshButton &&
+                  scope.headerActions.contains('refresh')) &&
+              !(w is LauncherButton &&
+                  scope.headerActions.contains(w.themeAction)))
+          .toList();
+      if (available.isEmpty) return const SizedBox.shrink();
+      return Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: available);
+    }
     final heading = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -1068,6 +1142,19 @@ class PageScroll extends StatefulWidget {
 
 class _PageScrollState extends State<PageScroll> {
   final _scroll = ScrollController();
+  String? _section;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final section = ThemeFeatureScope.of(context)?.section;
+    if (_section == section) return;
+    _section = section;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
+    });
+  }
+
   @override
   void dispose() {
     _scroll.dispose();
@@ -1091,7 +1178,9 @@ class _PageScrollState extends State<PageScroll> {
       controller: _scroll,
       child: SingleChildScrollView(
         controller: _scroll,
-        padding: _scalePadding(pagePadding, tokens),
+        padding: _section == null
+            ? _scalePadding(pagePadding, tokens)
+            : const EdgeInsets.fromLTRB(6, 4, 14, 14),
         child: widget.child,
       ),
     );
@@ -1129,7 +1218,12 @@ class FieldRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           SizedBox(
-            width: width ?? 118,
+            width: width ??
+                (ThemeFeatureScope.of(context) == null
+                    ? 118
+                    : (constraints.maxWidth * .23)
+                        .clamp(112.0, 194.0)
+                        .toDouble()),
             child: Padding(
               padding: const EdgeInsets.only(top: 9),
               child: Label(label),

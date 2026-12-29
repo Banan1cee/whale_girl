@@ -16,6 +16,7 @@ import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/launcher_theme_html.dart';
 import '../../data/theme/theme_web_document.dart';
 import '../../data/theme/theme_top_bar.dart';
+import '../../data/theme/theme_features.dart';
 import '../../data/theme/launcher_theme_package.dart';
 import '../../data/api/launcher_announcements.dart';
 import '../widgets/announcement_dialog.dart';
@@ -35,6 +36,7 @@ import '../pages/themes_page.dart';
 import '../pages/voice_page.dart';
 import '../widgets/launcher_widgets.dart';
 import '../widgets/launcher_theme_surface.dart';
+import '../widgets/theme_feature_layer.dart';
 
 class LauncherShell extends StatefulWidget {
   const LauncherShell(
@@ -124,6 +126,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   @override
   void dispose() {
     windowManager.removeListener(this);
+    _featureSearch.dispose();
     _announcementInbox.removeListener(_onAnnouncementsChanged);
     if (_ownsAnnouncementInbox) _announcementInbox.dispose();
     super.dispose();
@@ -181,7 +184,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
           context: context,
           builder: (context) => AlertDialog(
             title: const Text('主题请求切换人设'),
-            content: Text('请求应用的预设：$id\n\n确认后将切换当前使用的人设。可在原生人设页面查看和编辑预设。'),
+            content: Text('请求应用的预设：$id\n\n确认后将切换当前使用的人设。可在人设管理里查看和编辑预设。'),
             actions: [
               TextButton(
                   onPressed: () => Navigator.pop(context, false),
@@ -356,6 +359,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
 
   Future<bool> _confirmReminderOperation(
       String method, Map<String, Object?> params) async {
+    if (!await AutoSaveForm.flushAll() || !mounted) return false;
     final creating = method == 'reminders.create';
     final action = creating ? '创建提醒' : '取消提醒';
     final details = creating
@@ -382,6 +386,9 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
 
   LauncherAppController get controller => widget.controller;
   final Map<LauncherPage, Widget> _pages = {};
+  var _featureKey = GlobalKey<ThemeFeatureLayerState>();
+  final _featureSearch = ValueNotifier<int>(0);
+  ThemeFeatureViewport? _toolbar;
   final Set<LauncherPage> _nativePages = {};
   bool _fullThemeBypassed = false;
   String _themePageKey = '';
@@ -437,6 +444,8 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
         '${controller.activeExecutableTheme?.surfaces.length ?? 0}';
     if (_themePageKey != nextThemePageKey) {
       _themePageKey = nextThemePageKey;
+      _featureKey = GlobalKey<ThemeFeatureLayerState>();
+      _toolbar = null;
       _pages.clear();
       _nativePages.clear();
       _fullThemeBypassed = false;
@@ -445,6 +454,8 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     final executable = controller.activeExecutableTheme;
     final full = executable?.fullSurface;
     if (executable != null && full != null && !_fullThemeBypassed) {
+      final embedded = executable.package.embedsFeatures;
+      final features = _featureKey;
       final bridge = ThemeBridge(
         controller,
         confirmRuntimeControl: _confirmRuntimeControl,
@@ -454,6 +465,50 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
         confirmReminderOperation: _confirmReminderOperation,
         confirmStickerRescan: _confirmStickerRescan,
         confirmBusinessUpdate: _confirmBusinessUpdate,
+        presentFeature: !embedded
+            ? null
+            : (view, active) async {
+                final layer = features.currentState;
+                if (layer == null) return 'THEME_INACTIVE';
+                return layer.present(view, active);
+              },
+        confirmFieldPatch: !embedded
+            ? null
+            : (changes) async {
+                if (!await AutoSaveForm.flushAll() ||
+                    !context.mounted ||
+                    _featureKey != features) {
+                  return false;
+                }
+                return showAppDialog(context,
+                    title: '主题请求更改 ${changes.length} 项设置',
+                    body: changes.values.join('\n'),
+                    confirm: '保存更改');
+              },
+        onFeatureChanged: !embedded
+            ? null
+            : (page) async {
+                await features.currentState?.afterWrite(page);
+              },
+        presentToolbar: !embedded
+            ? null
+            : (view, active) async {
+                if (!active() || _featureKey != features) {
+                  return 'THEME_INACTIVE';
+                }
+                setState(() => _toolbar = view);
+                return null;
+              },
+        featureActions: !embedded
+            ? null
+            : (feature) => features.currentState?.actions(feature),
+        invokeFeature: !embedded
+            ? null
+            : (feature, action, active) async {
+                final layer = features.currentState;
+                if (layer == null) return 'THEME_INACTIVE';
+                return layer.invoke(feature, action, active);
+              },
         isActive: () =>
             mounted &&
             !_fullThemeBypassed &&
@@ -465,41 +520,99 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       );
       return Scaffold(
           backgroundColor: colors.bg,
-          body: Column(children: <Widget>[
-            _TopBar(
-                controller: controller,
-                announcementUnread: _announcementInbox.unreadCount,
-                onAnnouncements: _openAnnouncements,
-                openNative: (page) {
-                  setState(() => _fullThemeBypassed = true);
-                  controller.selectPage(page);
-                }),
-            Expanded(
-                child: LauncherThemeSurfaceHost(
-              key: _fullThemeKey(executable),
-              theme: executable,
-              surface: full,
-              page: controller.page.name,
-              stateChanges: controller,
-              readStorageChange: () =>
-                  controller.themeStorageChange(executable.package.id),
-              onThemeRequest: bridge.call,
-              onThemeAsyncRequest: bridge.callAsync,
-              onThemeReady: () => controller.themeStartupGuard
-                  ?.markReady(executable.package.id),
-              onThemeFailure: () {
-                if (!mounted ||
-                    _fullThemeBypassed ||
-                    !identical(controller.activeExecutableTheme, executable)) {
-                  return;
-                }
-                controller.themeStartupGuard?.markFailed(executable.package.id);
-                setState(() => _fullThemeBypassed = true);
-                controller.selectPage(LauncherPage.settings);
-              },
-              onNavigate: (_) {},
-            )),
-          ]));
+          body: LayoutBuilder(builder: (context, box) {
+            final bar = _toolbar;
+            final integrated = embedded &&
+                bar != null &&
+                (!bar.visible ||
+                    (box.maxWidth * bar.width >= 268 &&
+                        box.maxHeight * bar.height >= 34));
+            return Column(children: <Widget>[
+              if (!integrated)
+                _TopBar(
+                    controller: controller,
+                    announcementUnread: _announcementInbox.unreadCount,
+                    onAnnouncements: _openAnnouncements,
+                    openNative: embedded
+                        ? controller.selectPage
+                        : (page) {
+                            setState(() => _fullThemeBypassed = true);
+                            controller.selectPage(page);
+                          }),
+              Expanded(
+                  child: Stack(fit: StackFit.expand, children: [
+                LauncherThemeSurfaceHost(
+                  key: _fullThemeKey(executable),
+                  theme: executable,
+                  surface: full,
+                  page: controller.page.name,
+                  stateChanges: controller,
+                  featureSearch: embedded ? _featureSearch : null,
+                  readStorageChange: () =>
+                      controller.themeStorageChange(executable.package.id),
+                  onThemeRequest: bridge.call,
+                  onThemeAsyncRequest: bridge.callAsync,
+                  onThemeReady: () => controller.themeStartupGuard
+                      ?.markReady(executable.package.id),
+                  onThemeFailure: () {
+                    if (!mounted ||
+                        _fullThemeBypassed ||
+                        !identical(
+                            controller.activeExecutableTheme, executable)) {
+                      return;
+                    }
+                    controller.themeStartupGuard
+                        ?.markFailed(executable.package.id);
+                    setState(() => _fullThemeBypassed = true);
+                    controller.selectPage(LauncherPage.settings);
+                  },
+                  onNavigate: (_) {},
+                ),
+                if (embedded)
+                  ThemeFeatureLayer(
+                      key: features,
+                      panel: _businessPanel,
+                      onSearch: () => _featureSearch.value++),
+                if (integrated && bar.visible)
+                  Positioned(
+                    left: bar.x * box.maxWidth,
+                    top: bar.y * box.maxHeight,
+                    width: bar.width * box.maxWidth,
+                    height: bar.height * box.maxHeight,
+                    child: Builder(builder: (context) {
+                      final base = LauncherTheme.of(context);
+                      final palette = bar.dark
+                          ? LauncherColors.dark()
+                          : LauncherColors.light();
+                      return LauncherTheme(
+                          colors: palette,
+                          config: base.config,
+                          tokens: base.tokens,
+                          child: Theme(
+                              data: buildLauncherTheme(palette,
+                                  tokens: base.tokens),
+                              child: Material(
+                                  type: MaterialType.transparency,
+                                  child: _TopBar(
+                                      controller: controller,
+                                      integrated: true,
+                                      announcementUnread:
+                                          _announcementInbox.unreadCount,
+                                      onAnnouncements: _openAnnouncements,
+                                      openNative: controller.selectPage,
+                                      onRecover: () {
+                                        setState(() {
+                                          _fullThemeBypassed = true;
+                                          _toolbar = null;
+                                        });
+                                        controller
+                                            .selectPage(LauncherPage.themes);
+                                      }))));
+                    }),
+                  ),
+              ])),
+            ]);
+          }));
     }
     _pages.putIfAbsent(controller.page, () => _pageFor(controller.page));
     return Scaffold(
@@ -602,20 +715,23 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     ]);
   }
 
+  Widget _businessPanel(LauncherPage page) => switch (page) {
+        LauncherPage.status => StatusPage(controller: controller),
+        LauncherPage.persona => PersonaPage(controller: controller),
+        LauncherPage.stickers => StickersPage(controller: controller),
+        LauncherPage.voice => VoicePage(controller: controller),
+        LauncherPage.moments => MomentsPage(controller: controller),
+        LauncherPage.reminders => RemindersPage(controller: controller),
+        LauncherPage.bridge => BridgePage(controller: controller),
+        LauncherPage.diagnostics => DiagnosticsPage(controller: controller),
+        LauncherPage.plugins => PluginsPage(controller: controller),
+        LauncherPage.themes => _themesPage(),
+        LauncherPage.settings => SettingsPage(
+            controller: controller, onAnnouncements: _openAnnouncements),
+      };
+
   Widget _pageFor(LauncherPage page) {
-    final builtIn = switch (page) {
-      LauncherPage.status => StatusPage(controller: controller),
-      LauncherPage.persona => PersonaPage(controller: controller),
-      LauncherPage.stickers => StickersPage(controller: controller),
-      LauncherPage.voice => VoicePage(controller: controller),
-      LauncherPage.moments => MomentsPage(controller: controller),
-      LauncherPage.reminders => RemindersPage(controller: controller),
-      LauncherPage.bridge => BridgePage(controller: controller),
-      LauncherPage.diagnostics => DiagnosticsPage(controller: controller),
-      LauncherPage.plugins => PluginsPage(controller: controller),
-      LauncherPage.themes => _themesPage(),
-      LauncherPage.settings => SettingsPage(controller: controller),
-    };
+    final builtIn = _businessPanel(page);
     final executable = controller.activeExecutableTheme;
     final surface = executable?.surfaceFor(page.name);
     if (executable == null || surface == null || _nativePages.contains(page)) {
@@ -889,7 +1005,11 @@ class _TopBar extends StatelessWidget {
       {required this.controller,
       this.openNative,
       this.announcementUnread = 0,
+      this.integrated = false,
+      this.onRecover,
       this.onAnnouncements});
+  final bool integrated;
+  final VoidCallback? onRecover;
   final ValueChanged<LauncherPage>? openNative;
   final LauncherAppController controller;
   final int announcementUnread;
@@ -904,9 +1024,10 @@ class _TopBar extends StatelessWidget {
     final running = snap.nodeUp || controller.kernelOwned;
     final localIpc = controller.api.usesDesktopIpc ||
         controller.api.localIpcResolver != null;
-    final dense = MediaQuery.sizeOf(context).width < 1120;
-    final skin =
-        controller.activeExecutableTheme?.topBar ?? const ThemeTopBar();
+    final dense = integrated || MediaQuery.sizeOf(context).width < 1120;
+    final skin = integrated
+        ? const ThemeTopBar()
+        : controller.activeExecutableTheme?.topBar ?? const ThemeTopBar();
     final bar = skin['bar'];
     final base = bar.background ?? colors.bgTop;
     final logo = skin['logo'];
@@ -934,53 +1055,59 @@ class _TopBar extends StatelessWidget {
 
     return Container(
       key: const ValueKey('launcher-top-bar'),
-      height: LauncherTokens.topBarHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      decoration: BoxDecoration(
-          color: bar.background ?? colors.bgTop,
-          border: Border(bottom: BorderSide(color: colors.line))),
+      height: integrated ? null : LauncherTokens.topBarHeight,
+      padding: EdgeInsets.symmetric(horizontal: integrated ? 5 : 20),
+      decoration: integrated
+          ? null
+          : BoxDecoration(
+              color: bar.background ?? colors.bgTop,
+              border: Border(bottom: BorderSide(color: colors.line))),
       child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: SizedBox(
-                  width:
-                      constraints.maxWidth < 610 ? 610 : constraints.maxWidth,
+                  width: !integrated && constraints.maxWidth < 610
+                      ? 610
+                      : constraints.maxWidth,
                   child: Row(
                     children: <Widget>[
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          borderRadius:
-                              BorderRadius.circular(logo.radius ?? 11),
-                          color: logo.background ?? colors.accent,
+                      if (!integrated) ...[
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            borderRadius:
+                                BorderRadius.circular(logo.radius ?? 11),
+                            color: logo.background ?? colors.accent,
+                          ),
+                          child: Icon(_brandIcon(chrome.topBarBrandIcon),
+                              color: _readableInk(logo.color ?? colors.bg,
+                                  logo.background ?? colors.accent),
+                              size: 22),
                         ),
-                        child: Icon(_brandIcon(chrome.topBarBrandIcon),
-                            color: _readableInk(logo.color ?? colors.bg,
-                                logo.background ?? colors.accent),
-                            size: 22),
-                      ),
-                      const SizedBox(width: 11),
-                      caption(
-                          'brand',
-                          skin['brand'].label ?? chrome.topBarBrandTitle,
-                          dense ? 80 : 132,
-                          true),
-                      const SizedBox(width: 9),
-                      caption(
-                          'version',
-                          controller.version.isEmpty
-                              ? '版本未知'
-                              : 'v${controller.version}',
-                          84,
-                          false),
-                      const SizedBox(width: 16),
-                      Container(width: 1, height: 20, color: colors.line),
-                      const SizedBox(width: 16),
+                        const SizedBox(width: 11),
+                        caption(
+                            'brand',
+                            skin['brand'].label ?? chrome.topBarBrandTitle,
+                            dense ? 80 : 132,
+                            true),
+                        const SizedBox(width: 9),
+                        caption(
+                            'version',
+                            controller.version.isEmpty
+                                ? '版本未知'
+                                : 'v${controller.version}',
+                            84,
+                            false),
+                        const SizedBox(width: 16),
+                        Container(width: 1, height: 20, color: colors.line),
+                        const SizedBox(width: 16),
+                      ],
                       LauncherMenu<String>(
                         tooltip: '查看内核、桥接与微信状态',
                         menuWidth: 320,
                         onSelected: (value) {
+                          if (value == 'recover') onRecover?.call();
                           if (value == 'bridge') {
                             (openNative ??
                                 controller.selectPage)(LauncherPage.bridge);
@@ -1045,14 +1172,30 @@ class _TopBar extends StatelessWidget {
                               value: 'bridge', child: Small('打开微信桥接')),
                           const LauncherMenuItem<String>(
                               value: 'diag', child: Small('打开诊断')),
+                          if (onRecover != null) ...[
+                            const LauncherMenuItem.divider(),
+                            LauncherMenuItem<String>(
+                                enabled: false,
+                                child: Small('鲸鲸  ${controller.version}')),
+                            const LauncherMenuItem<String>(
+                                value: 'recover', child: Small('恢复与管理主题')),
+                          ],
                         ],
                         child: Container(
-                          width: dense ? 112 : 148,
+                          width: integrated
+                              ? 102
+                              : dense
+                                  ? 112
+                                  : 148,
                           height: 32,
                           padding: const EdgeInsets.symmetric(horizontal: 11),
                           decoration: BoxDecoration(
-                            color: status.background ?? colors.ghostBg,
-                            border: Border.all(color: colors.line),
+                            color: integrated
+                                ? Colors.transparent
+                                : status.background ?? colors.ghostBg,
+                            border: integrated
+                                ? null
+                                : Border.all(color: colors.line),
                             borderRadius: BorderRadius.circular(
                                 status.radius ?? LauncherTokens.radiusButton),
                           ),
@@ -1349,9 +1492,8 @@ class _Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    void site() => openLauncherLink(context, 'https://wgirl.zyyc.cc/');
-    void sponsor() =>
-        openLauncherLink(context, 'https://afdian.com/a/Banan1ce');
+    void site() => openLauncherTutorial(context);
+    void sponsor() => openLauncherSponsor(context);
     void update() => showUpdateDialog(context, controller);
     final colors = LauncherTheme.of(context).colors;
     final chrome = LauncherTheme.of(context).tokens;
