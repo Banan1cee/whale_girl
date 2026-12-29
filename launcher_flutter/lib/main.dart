@@ -74,61 +74,74 @@ class LauncherApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 主题包的配色和控件参数独立于业务状态。每次通知都重建 ThemeData
+    // 会生成新的状态解析回调，MaterialApp 会把普通切页误判成换肤并插帧。
+    LauncherThemePackage? previous;
+    late LauncherUiConfig appearance;
+    late LauncherColors themed;
+    late LauncherChromeTokens tokens;
+    late ThemeData material;
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
         final package = controller.activeTheme;
-        // 内置偏好留在配置文件里，主题包从独立的基础色板开始绘制。
-        final appearance = package == null
-            ? controller.config
-            : LauncherUiConfig(
-                theme:
-                    (package.colors['background']?.computeLuminance() ?? 0) < .5
-                        ? 'dark'
-                        : 'light',
-                backdropBlur: 0,
-                surfaceOpacity: 1,
-                monet: false,
-                textHalo: false,
-              );
-        final colors =
-            appearance.isDark ? LauncherColors.dark() : LauncherColors.light();
-        final merged = colors.copyWith(
-          accent: launcherColorFromHex(
-            appearance.accentColor,
-            fallback: colors.accent,
-          ),
-          text: launcherColorFromHex(
-            appearance.textColor,
-            fallback: colors.text,
-          ),
-          backdropTint: launcherColorFromHex(
-            appearance.tintColor,
-            fallback: colors.backdropTint.withValues(
-              alpha: appearance.backdropOpacity,
+        if (package == null || !identical(previous, package)) {
+          // 内置偏好留在配置文件里，主题包从独立的基础色板开始绘制。
+          appearance = package == null
+              ? controller.config
+              : LauncherUiConfig(
+                  theme:
+                      (package.colors['background']?.computeLuminance() ?? 0) <
+                              .5
+                          ? 'dark'
+                          : 'light',
+                  backdropBlur: 0,
+                  surfaceOpacity: 1,
+                  monet: false,
+                  textHalo: false,
+                );
+          final colors = appearance.isDark
+              ? LauncherColors.dark()
+              : LauncherColors.light();
+          final merged = colors.copyWith(
+            accent: launcherColorFromHex(
+              appearance.accentColor,
+              fallback: colors.accent,
             ),
-          ),
-          cardBg: colors.cardBg.withValues(
-            alpha: appearance.surfaceOpacity,
-          ),
-          ghostBg: colors.ghostBg.withValues(
-            alpha: appearance.surfaceOpacity,
-          ),
-          fieldBg: colors.fieldBg.withValues(
-            alpha: appearance.surfaceOpacity,
-          ),
-          popupBg: colors.popupBg.withValues(
-            alpha: 1,
-          ),
-          surface3: colors.surface3.withValues(
-            alpha: appearance.surfaceOpacity,
-          ),
-        );
-        final tokens = package == null
-            ? const LauncherChromeTokens()
-            : LauncherChromeTokens.fromPackage(package);
-        final themed =
-            package == null ? merged : applyThemePackage(merged, package);
+            text: launcherColorFromHex(
+              appearance.textColor,
+              fallback: colors.text,
+            ),
+            backdropTint: launcherColorFromHex(
+              appearance.tintColor,
+              fallback: colors.backdropTint.withValues(
+                alpha: appearance.backdropOpacity,
+              ),
+            ),
+            cardBg: colors.cardBg.withValues(
+              alpha: appearance.surfaceOpacity,
+            ),
+            ghostBg: colors.ghostBg.withValues(
+              alpha: appearance.surfaceOpacity,
+            ),
+            fieldBg: colors.fieldBg.withValues(
+              alpha: appearance.surfaceOpacity,
+            ),
+            popupBg: colors.popupBg.withValues(
+              alpha: 1,
+            ),
+            surface3: colors.surface3.withValues(
+              alpha: appearance.surfaceOpacity,
+            ),
+          );
+          tokens = package == null
+              ? const LauncherChromeTokens()
+              : LauncherChromeTokens.fromPackage(package);
+          themed =
+              package == null ? merged : applyThemePackage(merged, package);
+          material = buildLauncherTheme(themed, tokens: tokens);
+          previous = package;
+        }
         return LauncherTheme(
           colors: themed,
           config: appearance,
@@ -136,7 +149,7 @@ class LauncherApp extends StatelessWidget {
           child: MaterialApp(
             title: '鲸鲸',
             debugShowCheckedModeBanner: false,
-            theme: buildLauncherTheme(themed, tokens: tokens),
+            theme: material,
             builder: (context, child) {
               final media = MediaQuery.of(context);
               final content = child ?? const SizedBox.shrink();
