@@ -62,6 +62,30 @@ import time
 log = logging.getLogger("wechatauto.uia_compat")
 
 
+class _OpenChatHandler(logging.Handler):
+    """只转发受控的流程字段，绝不格式化包含窗口名或第三方异常的原始记录。"""
+
+    def emit(self, record):
+        step = getattr(record, 'open_stage', None)
+        if step not in {'start', 'busy', 'window', 'no_alias', 'current', 'list', 'ambiguous',
+                        'click', 'matched', 'search', 'not_found', 'mismatch'}:
+            return
+        count = getattr(record, 'open_count', 0)
+        from sticker_navigation import current_job
+        self.write('[uia_compat] job=%s stage=open_chat step=%s count=%d' % (
+            current_job.get(), step, count if type(count) is int else 0))
+
+
+def install_bridge_log(write):
+    handler = next((item for item in log.handlers if isinstance(item, _OpenChatHandler)), None)
+    if handler is None:
+        handler = _OpenChatHandler()
+        log.addHandler(handler)
+    handler.write = write
+    log.setLevel(logging.INFO)
+    log.propagate = False
+
+
 def _log_name(value) -> str:
     """会话名只留短哈希；这层日志会被启动器收进 bridge.log。"""
     text = str(value or "")
@@ -659,10 +683,13 @@ def apply(verbose: bool = True) -> bool:
         from uia_navigation import busy
         from send_attempt import operation_for_call
         hwnd = getattr(self, 'hwnd', None) or getattr(getattr(self, '_win', None), 'NativeWindowHandle', 0)
+        log.info("uia_compat: open_chat", extra={'open_stage': 'start'})
         if busy(hwnd):
+            log.info("uia_compat: busy", extra={'open_stage': 'busy'})
             operation_for_call().record('cancelled', 'uia_search_busy')
             return False
         if not self.ensure_window():
+            log.warning("uia_compat: window unavailable", extra={'open_stage': 'window'})
             return False
         if isinstance(keyword, (list, tuple, set)):
             aliases = [str(x or "").strip() for x in keyword]
@@ -673,13 +700,14 @@ def apply(verbose: bool = True) -> bool:
         if not searchable:
             # 只剩内部 id：微信的会话列表和搜索框都搜不到，别再空转十几秒。
             log.warning("uia_compat: 关键词只有内部 id（%s），微信搜不到，跳过打开会话",
-                        _log_name(aliases[0] if aliases else ""))
+                        _log_name(aliases[0] if aliases else ""), extra={'open_stage': 'no_alias'})
             return False
         aliases = searchable
         target = aliases[0]
         try:
             cur = self.current_chat()
             if cur and any(cur == a for a in aliases):
+                log.info("uia_compat: current", extra={'open_stage': 'current'})
                 return True
         except Exception:                        # noqa: BLE001
             pass
@@ -696,7 +724,8 @@ def apply(verbose: bool = True) -> bool:
         rows = _session_rows(self)
         if rows:
             log.info("uia_compat: 会话列表 %d 项：%s", len(rows),
-                     " | ".join(_log_name(n) for n, _c in rows[:8]))
+                     " | ".join(_log_name(n) for n, _c in rows[:8]),
+                     extra={'open_stage': 'list', 'open_count': len(rows)})
         scored = []
         for nm, ctrl in rows:
             sc = _row_score(nm, aliases)
@@ -706,11 +735,13 @@ def apply(verbose: bool = True) -> bool:
         scored.sort(key=lambda x: (x[0], x[1]))
         best = scored[0] if scored else None
         if len(scored) > 1 and scored[1][0] == best[0]:
-            log.warning("uia_compat: 会话列表中有多个同等匹配的目标，无法确认，不切换")
+            log.warning("uia_compat: 会话列表中有多个同等匹配的目标，无法确认，不切换",
+                        extra={'open_stage': 'ambiguous', 'open_count': len(scored)})
             return False
         if best is not None:
             rank, _dl, nm, ctrl = best
-            log.info("uia_compat: 在会话列表里点开 %s（匹配级 %d）", _log_name(nm), rank)
+            log.info("uia_compat: 在会话列表里点开 %s（匹配级 %d）", _log_name(nm), rank,
+                     extra={'open_stage': 'click', 'open_count': len(scored)})
             try:
                 self._click_ctrl(ctrl)
             except Exception as e:               # noqa: BLE001
@@ -722,15 +753,20 @@ def apply(verbose: bool = True) -> bool:
             except Exception:                    # noqa: BLE001
                 cur = None
             if cur and _row_score(cur, aliases) is not None:
-                log.info("uia_compat: 会话已打开（current_chat=%s）", _log_name(cur))
+                log.info("uia_compat: 会话已打开（current_chat=%s）", _log_name(cur),
+                         extra={'open_stage': 'matched'})
                 return True
             log.warning("uia_compat: 点了 %s 但 current_chat=%s，回退搜索框", _log_name(nm), _log_name(cur))
         else:
             log.info("uia_compat: 会话列表里没有 %s，回退搜索框", _log_name(target))
+        log.info("uia_compat: fallback", extra={'open_stage': 'search', 'open_count': len(aliases)})
         if not _fallback_open(self, target, index, section, retries):
+            log.warning("uia_compat: open failed", extra={'open_stage': 'not_found'})
             return False
         try:
-            return _row_score(self.current_chat(), aliases) is not None
+            matched = _row_score(self.current_chat(), aliases) is not None
+            log.info("uia_compat: verify", extra={'open_stage': 'matched' if matched else 'mismatch'})
+            return matched
         except Exception:
             return False
 

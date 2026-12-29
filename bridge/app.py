@@ -130,6 +130,7 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
             G.boot('应用 uia_compat 补丁')
             try:
                 import uia_compat
+                uia_compat.install_bridge_log(G.log)
                 G.boot('uia_compat.apply() = %r' % (uia_compat.apply(),))
             except Exception as _compat_err:
                 G.boot('uia_compat 未生效: %r' % (_compat_err,))

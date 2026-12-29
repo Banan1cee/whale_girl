@@ -65,17 +65,22 @@ class StickerMixin:
 
     def send_sticker(self, path, chat_display_name, chat_username='', generation='', job_id=''):
         """切到已核验的微信窗口，再向已聚焦的目标会话发送一次附件。"""
+        from sticker_navigation import open_verified, rejected
+
+        def failed(phase, reason, error, **kwargs):
+            return rejected(G.log, job_id, phase, reason, error, **kwargs)
+
         if not job_id or not self.sticker_gate(generation, job_id):
             return G.sticker_result('cancelled', 'stickers are disabled or generation expired')
         with self.send_lock, G._SendStateScope(len(str(path or ''))):
             if not self.sticker_gate(generation, job_id):
                 return G.sticker_result('cancelled', 'stickers are disabled or generation expired')
             if not self.sticker_quarantine_allows(chat_username, chat_display_name):
-                return G.sticker_result('failed', 'an uncertain attachment draft must be cleared manually before further sends')
+                return failed('prepare', 'draft_present', 'an uncertain attachment draft must be cleared manually before further sends', draft=True)
             if not self.sticker_activity_allowed(chat_username):
-                return G.sticker_result('failed', 'activity gate rejected the sticker')
+                return failed('prepare', 'activity_blocked', 'activity gate rejected the sticker')
             if not self.account_send_allowed('表情包') or not self.ACCOUNT.get('verified') or (not self.wechat_window_alive()) or (not self.sticker_account_evidence_allowed()):
-                return G.sticker_result('failed', 'target account window could not be verified')
+                return failed('prepare', 'account_unverified', 'target account window could not be verified')
             hwnd = int(self.ACCOUNT.get('hwnd') or 0)
             window = None
             try:
@@ -89,45 +94,41 @@ class StickerMixin:
                         G.log_throttled('sticker-' + window.reason,
                                         '[sticker] stage=foreground result=failed reason=' + window.reason,
                                         ttl=60)
-                        return G.sticker_result('failed', 'could not bring the WeChat window to the foreground')
+                        return failed('open', 'window_unavailable', 'could not bring the WeChat window to the foreground')
                     G.log_throttled('sticker-foreground', '[sticker] stage=foreground result=ready 表情包：已切到微信前台', ttl=120)
                 with self.gui_lock:
                     current_gui = self.gui
                     if current_gui is None:
-                        return G.sticker_result('failed', 'window driver is not ready')
+                        return failed('open', 'window_unavailable', 'window driver is not ready')
                     if not self.sticker_gate(generation, job_id):
                         return G.sticker_result('cancelled', 'stickers are disabled or generation expired')
                     try:
-                        canonical, aliases = G.resolve_sticker_target(self.db, chat_display_name, chat_username)
+                        try:
+                            canonical, aliases = G.resolve_sticker_target(self.db, chat_display_name, chat_username)
+                        except Exception as exc:
+                            return failed('resolve', 'target_unresolved', 'target cannot be resolved uniquely', exc=exc)
                         if not self.send_policy_allows(canonical, chat_display_name):
                             return G.sticker_result('cancelled', 'chat is blocked by the send policy')
                         if not self.sticker_quarantine_allows(canonical, chat_display_name, gui_locked=True):
-                            return G.sticker_result('failed', 'an uncertain attachment draft must be cleared manually before further sends')
+                            return failed('prepare', 'draft_present', 'an uncertain attachment draft must be cleared manually before further sends', draft=True)
                         if not self.sticker_activity_allowed(canonical):
-                            return G.sticker_result('failed', 'target or activity gate rejected the sticker')
+                            return failed('prepare', 'activity_blocked', 'target or activity gate rejected the sticker')
                         if (not self.sticker_gate(generation, job_id) or not desktop.foreground(hwnd)
                                 or (window and not window.valid())):
                             return G.sticker_result('cancelled', 'send gates changed before binding')
                         if not current_gui.use_window(hwnd) or int(current_gui.main_hwnd) != hwnd:
-                            return G.sticker_result('failed', 'unable to bind the verified account window')
+                            return failed('open', 'window_unavailable', 'unable to bind the verified account window')
                         uia = getattr(current_gui, '_uia', None)
                         if uia is None:
                             # 冷启动/驱动重建后缓存未初始化不等于不可用，先走正式获取入口。
                             uia = current_gui._get_uia()
                         if uia is None:
-                            return G.sticker_result('failed', 'UIA target proof is unavailable; no OCR fallback')
-                        search_keys = [chat_display_name] + [a for a in aliases if a and a != chat_display_name]
-                        try:
-                            if not G.sticker_alias_match(uia.current_chat(), aliases):
-                                uia.open_chat(search_keys)
-                                for _ in range(8):
-                                    G.time.sleep(0.25)
-                                    if G.sticker_alias_match(uia.current_chat(), aliases):
-                                        break
-                        except Exception:
-                            return G.sticker_result('failed', 'exact target is not open in the pinned window')
-                        if not G.sticker_alias_match(uia.current_chat(), aliases):
-                            return G.sticker_result('failed', 'exact target is not open in the pinned window')
+                            return failed('open', 'window_unavailable', 'UIA target proof is unavailable; no OCR fallback')
+                        problem = open_verified(uia, aliases, job_id, G.log, G.time.sleep)
+                        if problem:
+                            problem['delivery']['resolvedId'] = canonical
+                            return problem
+                        aliases = getattr(aliases, 'search_keys', aliases)
                         current = self.sticker_config_now()
                         if current is None:
                             return G.sticker_result('cancelled', 'stickers are disabled')
@@ -160,13 +161,15 @@ class StickerMixin:
                                 raise ValueError('unknown attachment result')
                         except Exception:
                             outcome = G.sticker_result('unconfirmed', 'transport action is uncertain; a draft may remain; do not retry', draft_may_remain=True)
+                        if outcome.get('delivery'):
+                            outcome['delivery']['resolvedId'] = canonical
                         if outcome.get('draft_may_remain') or outcome.get('status') == 'unconfirmed':
                             self.sticker_draft_quarantine[canonical] = {'hwnd': hwnd, 'aliases': aliases, 'draft_observed': bool(outcome.get('draft_observed'))}
                         return outcome
                     except Exception:
                         return G.sticker_result('failed', 'sticker safety checks are unavailable')
             except Exception:
-                return G.sticker_result('failed', 'foreground safety checks are unavailable')
+                return failed('open', 'window_unavailable', 'foreground safety checks are unavailable')
             finally:
                 if window:
                     try:
@@ -193,12 +196,18 @@ class StickerMixin:
             claimed = None
         if not isinstance(claimed, dict):
             return G.sticker_result('failed', 'sticker job was not claimed; nothing was sent')
-        if claimed.get('id') != job_id or claimed.get('generation') != item.get('generation') or claimed.get('status') != 'sending' or (expected_chat and (not expected_username) and (claimed.get('chat') != expected_chat)) or (expected_username and claimed.get('chatUsername') != expected_username):
+        if claimed.get('account') and claimed['account'] != getattr(self.db, 'wxid', ''):
+            outcome = G.sticker_result('cancelled', 'sender account changed', phase='prepare', reason='account_changed')
+        elif claimed.get('id') != job_id or claimed.get('generation') != item.get('generation') or claimed.get('status') != 'sending' or (expected_chat and (not expected_username) and (claimed.get('chat') != expected_chat)) or (expected_username and claimed.get('chatUsername') != expected_username):
             outcome = G.sticker_result('failed', 'claimed job identity did not match the request')
         else:
             outcome = self.send_sticker(claimed.get('path'), claimed.get('chat') or '', claimed.get('chatUsername') or '', claimed.get('generation'), job_id)
         if self.sticker_gate(item.get('generation')):
+            from sticker_navigation import job_tag
             payload = {'id': job_id, 'status': outcome['status'], 'error': outcome['error']}
+            delivery = outcome.get('delivery')
+            if delivery:
+                payload['delivery'] = delivery
             for attempt in range(3):
                 try:
                     resp = G.LOCAL_HTTP.post(self.sticker_base + '/api/stickers/ack', json=payload, headers=self.sticker_headers, timeout=8)
@@ -206,10 +215,13 @@ class StickerMixin:
                         break
                 except Exception as exc:
                     if attempt == 2:
-                        G.log_throttled('sticker-ack-fail', '表情包结果没能写回服务端（不影响已经发出的消息）：' + repr(exc), ttl=300)
+                        G.log_throttled('sticker-ack-fail', '[sticker] job=%s stage=ack result=unknown type=%s' %
+                                        (job_tag(job_id), type(exc).__name__), ttl=300)
                 G.time.sleep(0.4)
             if self.sticker_config_now() is not None:
-                G.log('表情包结果：', outcome['status'], outcome['error'])
+                G.log('[sticker] job=%s stage=%s result=%s reason=%s' % (
+                    job_tag(job_id), (delivery or {}).get('phase', 'unknown'), outcome['status'],
+                    (delivery or {}).get('reason', 'missing_evidence')))
         return outcome
 
     def cancel_reply_sticker(self, item, expected_username):

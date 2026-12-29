@@ -310,6 +310,7 @@ module.exports = function register(router) {
           id: body && body.id,
           status: body && body.status,
           error: body && body.error,
+          delivery: body?.delivery,
         });
         return json(res, 200, { ok: true, ...out });
       })();

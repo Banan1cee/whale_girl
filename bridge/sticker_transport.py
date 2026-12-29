@@ -89,10 +89,14 @@ def _message_matches(message, marker):
     return False
 
 
-def result(status, error='', draft_may_remain=False, draft_observed=False):
+def result(status, error='', draft_may_remain=False, draft_observed=False, *,
+           phase='', reason='', touched=False, submitted=False):
     if status not in {'confirmed', 'unconfirmed', 'failed', 'cancelled'}:
         status = 'failed'
     outcome = {'status': status, 'error': str(error)}
+    if phase:
+        outcome['delivery'] = dict(phase=phase, reason=reason, attachmentStarted=bool(touched),
+                                   submitAttempted=bool(submitted), draftMayRemain=bool(draft_may_remain))
     if draft_may_remain:
         outcome['draft_may_remain'] = True
     if draft_observed:
@@ -251,6 +255,20 @@ def _input_title(raw):
     return re.sub(r'(?:(?:长按|按住)鼠标\s*)?语音输入(?:文字)?$', '', str(raw or '').strip()).strip()
 
 
+class TargetAliases(frozenset):
+    """保留精确匹配集合，同时给窗口搜索提供确定的优先顺序。"""
+
+    def __new__(cls, safe, candidates):
+        aliases = super().__new__(cls, safe)
+        aliases.kinds = {}
+        for name, kind in candidates:
+            if name and name in safe and not re.search(r'^wxid_|@chatroom$', name, re.I):
+                aliases.kinds.setdefault(name, kind)
+        aliases.search_keys = tuple(aliases.kinds)
+        aliases.conflict = any(name and name not in safe for name, _ in candidates)
+        return aliases
+
+
 def resolve_target(db, shown, username=''):
     """Resolve an exact canonical username and unambiguous exact title aliases.
 
@@ -280,6 +298,7 @@ def resolve_target(db, shown, username=''):
             raise ValueError('target name is ambiguous')
         canonical = 'filehelper'
         aliases = {'filehelper', '文件传输助手'}
+        candidates = [('文件传输助手', 'nickname'), ('filehelper', 'alias')]
     else:
         if len(ids) != 1:
             raise ValueError('target cannot be resolved uniquely')
@@ -294,6 +313,8 @@ def resolve_target(db, shown, username=''):
             requested = str(username).strip()
             if requested.lower() not in {value.lower() for value in forms}:
                 raise ValueError('canonical target does not match requested username')
+        candidates = [(str(row.get(key) or '').strip(), kind) for key, kind in
+                      [('remark', 'remark'), ('nick_name', 'nickname'), ('alias', 'alias')]]
         aliases = set(forms)
         aliases.discard('')
     safe = set()
@@ -311,7 +332,7 @@ def resolve_target(db, shown, username=''):
         safe.add(alias)
     if not safe:
         raise ValueError('all target aliases are ambiguous')
-    return canonical, frozenset(safe)
+    return canonical, TargetAliases(safe, candidates)
 
 
 def account_evidence_allowed(*, configured_account, db_account, reason, explicit_pin,
@@ -539,11 +560,19 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
     touched = False
     attempted_enter = False
     draft_observed = False
+
+    def finish(status, error, draft_may_remain=False, draft_observed=False, *, reason=''):
+        # 在调用系统选图、粘贴或提交之前就翻转标记，异常也不能把尝试误记成未发送。
+        phase = 'submit' if attempted_enter else 'attachment' if touched else 'prepare'
+        return result(status, error, draft_may_remain, draft_observed, phase=phase,
+                      reason=reason or ('action_uncertain' if touched else 'precheck_failed'),
+                      touched=touched, submitted=attempted_enter)
+
     try:
         if not gate():
-            return result('cancelled', 'stickers are disabled or generation expired')
+            return finish('cancelled', 'stickers are disabled or generation expired')
         if not aliases or not hwnd or not account_valid() or not activity_allowed():
-            return result('failed', 'account or activity gate rejected the sticker')
+            return finish('failed', 'account or activity gate rejected the sticker')
         desktop = desktop or WindowsDesktop()
         identity = db_identity(db)
         baseline = watermark(db, username)
@@ -593,27 +622,26 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                     return 'UIA root window changed'
                 chat = uia.current_chat()
                 if not _alias_match(chat, aliases):
-                    return 'current chat title is %r, expected one of %r' % (chat, sorted(aliases))
+                    return 'current chat title does not match'
                 control = uia._chat_input()
                 if control is None:
                     return 'chat input control not found'
                 if getattr(control, 'ControlTypeName', '') != 'EditControl':
                     return 'chat input is not an EditControl'
                 if not _alias_match(_input_title(getattr(control, 'Name', '')), aliases):
-                    return 'chat input title is %r, expected one of %r' % (
-                        getattr(control, 'Name', ''), sorted(aliases))
+                    return 'chat input title does not match'
                 if 'chat_input_field' not in str(getattr(control, 'AutomationId', '') or '').split('.'):
                     return 'chat input has an unexpected AutomationId'
                 if not desktop.focused(control, hwnd):
                     return 'chat input does not have keyboard focus'
                 return ''
             except Exception as exc:                       # noqa: BLE001
-                return 'guard read failed: %r' % (exc,)
+                return 'guard read failed: ' + type(exc).__name__
 
         control = guard(require_focus=False)
         if control is None:
             problem = guard_problem() or 'unknown guard state'
-            return result('failed', 'cannot send yet: ' + problem)
+            return finish('failed', 'cannot send yet: ' + problem)
         # 刚发完文字时微信输入框偶尔还有短暂残留（私聊里尤其常见），
         # 这里只「等它自己清空」，绝不替用户按删除键；等不到才失败。
         for _ in range(20):
@@ -622,17 +650,17 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
             sleep(0.2)
             control = guard(require_focus=False)
             if control is None:
-                return result('cancelled', 'send gates changed while waiting for an empty input')
+                return finish('cancelled', 'send gates changed while waiting for an empty input')
         else:
-            return result('failed', 'input contains a draft; clear it manually before sending')
+            return finish('failed', 'input contains a draft; clear it manually before sending', draft_may_remain=True, reason='draft_present')
         # Validation can take time. Repeat guards before changing the clipboard/pasting.
         if validate_path(approved, root, image_check)[1] != fingerprint:
-            return result('failed', 'sticker file changed before paste')
+            return finish('failed', 'sticker file changed before paste')
         # 后台文字发送可能留下焦点在会话列表。只给已核验的空输入框设置一次焦点，
         # 并重新读取账号、会话、控件和真实键盘焦点，再允许粘贴。
         control = guard(require_focus=False)
         if control is None:
-            return result('cancelled', 'before paste: ' + (guard_problem() or 'send gates changed'))
+            return finish('cancelled', 'before paste: ' + (guard_problem() or 'send gates changed'))
         if sender:
             import bg_media
             chat = bg_media.exact_chat(bg_media.bg.read_ui(hwnd))
@@ -649,21 +677,21 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
             bg_media.choose_image(sender, str(approved), verify)
         elif not desktop.focused(control, hwnd):
             if not _is_blank(desktop.value(control)):
-                return result('cancelled', 'target or draft changed before focusing the chat input')
+                return finish('cancelled', 'target or draft changed before focusing the chat input')
             desktop.focus(control)
             if guard() is None:
-                return result('failed', 'cannot send yet: ' + (guard_problem() or 'chat input focus could not be verified'))
+                return finish('failed', 'cannot send yet: ' + (guard_problem() or 'chat input focus could not be verified'))
         if not sender:
             control = guard()
             if control is None:
-                return result('cancelled', 'before paste: ' + (guard_problem() or 'send gates changed'))
+                return finish('cancelled', 'before paste: ' + (guard_problem() or 'send gates changed'))
             if not _is_blank(desktop.value(control)):
-                return result('cancelled', 'input acquired a draft before paste')
+                return finish('cancelled', 'input acquired a draft before paste')
             if not gui.copy_files_to_clipboard([approved]):
-                return result('failed', 'unable to prepare attachment clipboard')
+                return finish('failed', 'unable to prepare attachment clipboard', reason='clipboard_unavailable')
             control = guard()
             if control is None or not _is_blank(desktop.value(control)) or not desktop.clipboard_matches(approved):
-                return result('cancelled', 'target/focus/switch/draft/clipboard changed before paste')
+                return finish('cancelled', 'target/focus/switch/draft/clipboard changed before paste')
             touched = True
             gui._input.key(0x56, ctrl=True)
         # 群聊缩略图可能晚于私聊出现。只等待已粘贴的同一份附件，不重放粘贴。
@@ -682,17 +710,17 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                 break
         draft_observed = isinstance(value, str) and not _is_blank(value)
         if not _is_attachment(value):
-            return result('unconfirmed', 'no exact attachment draft evidence; Enter not pressed; clear draft manually; do not retry',
+            return finish('unconfirmed', 'no exact attachment draft evidence; Enter not pressed; clear draft manually; do not retry',
                           draft_may_remain=True, draft_observed=draft_observed)
         # Recheck immediately at the irreversible action boundary, including backend generation.
         control = guard()
         if control is None:
-            return result('unconfirmed', 'send gates changed after paste (focus/target lost); Enter not pressed; clear draft manually; do not retry',
+            return finish('unconfirmed', 'send gates changed after paste (focus/target lost); Enter not pressed; clear draft manually; do not retry',
                           draft_may_remain=True, draft_observed=draft_observed)
         _post = desktop.value(control)
         if not _is_attachment(_post):
             evidence = 'unreadable' if _post is None else 'empty' if _is_blank(_post) else 'other draft'
-            return result('unconfirmed',
+            return finish('unconfirmed',
                           'send gates changed after paste (input: %s); Enter not pressed; clear draft manually; do not retry'
                           % evidence,
                           draft_may_remain=True, draft_observed=draft_observed)
@@ -708,11 +736,15 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                                    marker=_file_marker(approved))
         if outcome['status'] != 'confirmed':
             outcome.update(draft_may_remain=True, draft_observed=draft_observed)
+        outcome['delivery'] = dict(phase='receipt',
+                                   reason='confirmed' if outcome['status'] == 'confirmed' else 'receipt_missing',
+                                   attachmentStarted=True, submitAttempted=True,
+                                   draftMayRemain=bool(outcome.get('draft_may_remain')))
         return outcome
     except Exception as exc:
         if touched or attempted_enter:
-            return result('unconfirmed', 'attachment action is uncertain; a draft may remain; do not retry',
+            return finish('unconfirmed', 'attachment action is uncertain; a draft may remain; do not retry',
                           draft_may_remain=True, draft_observed=draft_observed)
         if isinstance(exc, StickerImageError):
-            return result('failed', str(exc))
-        return result('failed', 'sticker safety checks or transport are unavailable')
+            return finish('failed', str(exc), reason='image_invalid')
+        return finish('failed', 'sticker safety checks or transport are unavailable')

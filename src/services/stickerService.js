@@ -493,7 +493,7 @@ class StickerService {
     this.logger?.info('[sticker] stage=cancel result=cancelled job=' + job.id + ' reason=reply_delivery_stopped');
     return { ...job };
   }
-  ack(id, status, error = '') {
+  ack(id, status, error = '', delivery) {
     this.requireEnabled();
     const job = this.jobs.get(String(id || ''));
     if (!job) throw fail('找不到这个任务', 404);
@@ -501,6 +501,7 @@ class StickerService {
     if (!TERMINAL.has(status)) throw fail('无效的发送状态');
     job.status = status;
     job.error = String(error || '').slice(0, 500);
+    if (delivery) job.delivery = { ...delivery };
     // 创建时间 at 只用于超时判定；完成时间必须等真正进入终态才写，
     // 否则插件查到的 finishedAt 在排队/发送中也会是一个像“已完成”的时间。
     job.finishedAt = this.now();
@@ -517,7 +518,8 @@ class StickerService {
                 : /disabled|cancel|关闭|取消/i.test(job.error) ? 'disabled_or_cancelled'
                   : /image|file|图片|文件/i.test(job.error) ? 'media_invalid'
                     : /confirm|确认/i.test(job.error) ? 'delivery_unconfirmed' : 'bridge_reported_error';
-    this.logger?.info('[sticker] stage=ack result=' + status + ' job=' + job.id + ' reason=' + reason);
+    this.logger?.info('[sticker] stage=ack result=' + status + ' job=' + job.id
+      + ' phase=' + (delivery?.phase || 'unknown') + ' reason=' + (delivery?.reason || reason));
     return { ...job };
   }
   gate(id = '') {

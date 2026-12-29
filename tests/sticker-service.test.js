@@ -231,3 +231,25 @@ test('插件本地和 URL 图按收件人 ID 隔离，改备注后保留在途�
     assert.notEqual(send('peer-a').id, a.id);
   }
 });
+
+test('HTTP：附件回执保留已核验的失败阶段，旧版回执不能靠错误文案获得凭据', async t => {
+  const { root, inst, request, toggle } = await live(t);
+  await toggle(true);
+  upload(inst.runtime.config, root);
+  const service = inst.runtime.stickerService;
+  const delivery = {phase:'open',reason:'open_failed',attachmentStarted:false,submitAttempted:false,draftMayRemain:false};
+  const logs = [];
+  service.logger = {info: line => logs.push(line), warn: line => logs.push(line)};
+  for (const report of [delivery, undefined]) {
+    const item = service.plan({platform:'wechat',chatId:'peer-test'}, '开心');
+    service.claim(item.id);
+    const data = {id:item.id,status:'failed',error:'private-exception',delivery:report};
+    assert.equal((await request('/api/stickers/ack', data, 'bad-token')).status,403);
+    const response = await request('/api/stickers/ack', data, 'sticker-test-token');
+    assert.equal(response.status, 200);
+    assert.deepEqual(service.jobs.get(item.id).delivery,report);
+    assert.equal((await request('/api/stickers/ack', data, 'sticker-test-token')).status,409);
+  }
+  assert.match(logs.join(' '), /phase=open.*reason=open_failed/);
+  assert.doesNotMatch(logs.join(' '), /private-exception/);
+});

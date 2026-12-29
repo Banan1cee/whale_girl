@@ -43,7 +43,7 @@ function create(runtime) {
     'stickers.claim@1': input => ({ item: runtime.stickerService.claim(text(input.id, 80)) }),
 
     'stickers.ack@1': input => ({
-      item: runtime.stickerService.ack(text(input.id, 80), text(input.status, 40), text(input.error, 500)),
+      item: runtime.stickerService.ack(text(input.id, 80), text(input.status, 40), text(input.error, 500), input.delivery),
     }),
 
     'stickers.cancel@1': input => ({

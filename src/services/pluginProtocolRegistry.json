@@ -4420,6 +4420,66 @@
         "error": {
           "type": "string",
           "maxLength": 500
+        },
+        "delivery": {
+          "type": "object",
+          "properties": {
+            "phase": {
+              "type": "string",
+              "enum": [
+                "resolve",
+                "open",
+                "title",
+                "prepare",
+                "attachment",
+                "submit",
+                "receipt"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "ambiguous_title",
+                "no_searchable_alias",
+                "target_unresolved",
+                "open_failed",
+                "window_unavailable",
+                "title_mismatch",
+                "account_changed",
+                "account_unverified",
+                "activity_blocked",
+                "precheck_failed",
+                "clipboard_unavailable",
+                "draft_present",
+                "image_invalid",
+                "action_uncertain",
+                "confirmed",
+                "receipt_missing"
+              ]
+            },
+            "attachmentStarted": {
+              "type": "boolean"
+            },
+            "submitAttempted": {
+              "type": "boolean"
+            },
+            "draftMayRemain": {
+              "type": "boolean"
+            },
+            "resolvedId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "phase",
+            "reason",
+            "attachmentStarted",
+            "submitAttempted",
+            "draftMayRemain"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

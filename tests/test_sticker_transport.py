@@ -212,8 +212,23 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(self.keys, [])
 
     def test_confirmed_only_after_one_paste_one_enter_and_outgoing_delta(self):
-        self.assertEqual(self.send(), {'status': 'confirmed', 'error': ''})
+        self.assertEqual(self.send(), {'status': 'confirmed', 'error': '', 'delivery': {
+            'phase': 'receipt', 'reason': 'confirmed', 'attachmentStarted': True,
+            'submitAttempted': True, 'draftMayRemain': False}})
         self.assertEqual(self.keys, [0x56, 0x0D])
+
+    def test_receipt_tracks_attachment_and_submission_boundaries(self):
+        self.gui.copy_files_to_clipboard.return_value = False
+        failure = self.send()
+        self.assertEqual(failure['delivery']['phase'], 'prepare')
+        self.assertFalse(failure['delivery']['attachmentStarted'])
+        self.gui.copy_files_to_clipboard.return_value = True
+        self.gui._input.key = Mock(side_effect=RuntimeError('paste may have happened'))
+        unknown = self.send()
+        self.assertEqual(unknown['delivery']['phase'], 'attachment')
+        self.assertTrue(unknown['delivery']['attachmentStarted'])
+        self.assertFalse(unknown['delivery']['submitAttempted'])
+        self.assertTrue(unknown['delivery']['draftMayRemain'])
 
     def test_background_image_uses_picker_and_single_click_with_db_receipt(self):
         import bg_media
@@ -1110,6 +1125,64 @@ class BridgeContractTest(unittest.TestCase):
         env['force_foreground'].assert_called_once_with(100)
         env['restore_win_state'].assert_not_called()
         win.SetForegroundWindow.assert_not_called()
+        env['guarded_sticker_send'].assert_not_called()
+
+    def test_stale_duplicate_name_uses_latest_unique_remark(self):
+        env = self.send_environment()
+        env['db'].contacts = [
+            dict(username='wxid_a', remark='Unique name', nick_name='Shared name', alias='alias_a'),
+            dict(username='wxid_b', remark='', nick_name='Shared name', alias='alias_b')]
+        env['resolve_sticker_target'] = transport.resolve_target
+        opened = []
+        def open_target(keys):
+            opened.extend(keys)
+            return True
+        env['gui']._uia = SimpleNamespace(current_chat=lambda: opened[0] if opened else 'Shared name',
+                                          open_chat=open_target)
+        outcome = env['send_sticker']('fake.png', 'Shared name', 'wxid_a', 'g1', 'one-shot')
+        self.assertEqual(outcome['status'], 'confirmed')
+        self.assertEqual(opened[0], 'Unique name')
+        self.assertNotIn('Shared name', opened)
+        self.assertNotIn('wxid_a', opened)
+        logs = str(self.log.call_args_list)
+        self.assertIn('kind=remark', logs)
+        for sensitive in ('Unique name', 'Shared name', 'wxid_a', 'alias_a'):
+            self.assertNotIn(sensitive, logs)
+
+    def test_duplicate_name_never_opens_by_internal_id(self):
+        env = self.send_environment()
+        env['db'].contacts = [dict(username='wxid_' + x, nick_name='Duplicate') for x in 'ab']
+        env['resolve_sticker_target'] = transport.resolve_target
+        outcome = env['send_sticker']('fake.png', 'Duplicate', 'wxid_a', 'g1', 'one-shot')
+        self.assertEqual(outcome['delivery']['reason'], 'ambiguous_title')
+        env['gui']._uia.open_chat.assert_not_called()
+        env['guarded_sticker_send'].assert_not_called()
+
+    def test_delivery_evidence_distinguishes_failures_and_crosses_ack(self):
+        for phase in ('resolve', 'open', 'title'):
+            with self.subTest(phase=phase):
+                env = self.send_environment()
+                self.item['chatUsername'] = 'peer'
+                env['gui']._uia.current_chat = lambda: 'Sensitive title'
+                if phase == 'resolve':
+                    env['resolve_sticker_target'].side_effect = ValueError('Sensitive exception')
+                if phase == 'open':
+                    env['gui']._uia.open_chat.side_effect = RuntimeError('Sensitive exception')
+                result = self.env['claim_and_send_sticker'](self.item)
+                self.assertEqual(result['status'], 'failed')
+                receipt = self.http.post.call_args.kwargs['json']['delivery']
+                self.assertEqual(receipt['phase'], phase)
+                for flag in ('attachmentStarted', 'submitAttempted', 'draftMayRemain'):
+                    self.assertIs(receipt[flag], False)
+                env['guarded_sticker_send'].assert_not_called()
+                self.assertNotIn('Sensitive', str(self.log.call_args_list))
+                self.assertIn('stage=' + phase, str(self.log.call_args_list))
+
+    def test_no_send_from_different_claim_account(self):
+        env = self.send_environment()
+        self.item['account'] = 'other-sender'
+        result = env['claim_and_send_sticker'](self.item)
+        self.assertNotEqual(result['status'], 'confirmed')
         env['guarded_sticker_send'].assert_not_called()
 
     def test_bridge_opens_exact_target_then_verifies_title(self):
