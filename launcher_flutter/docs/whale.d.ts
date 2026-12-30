@@ -286,6 +286,11 @@ interface WhaleThemeSDK {
   readonly features: WhaleFeatureSDK;
   ready(): Promise<WhaleAppInfo>;
   readonly theme: { ready(): Promise<null> };
+  /** 4.10+ — read a declared HTML, JSON or TXT file by its package-relative path. */
+  readonly assets: {
+    readText(path: string): Promise<string>;
+    readJson<T = unknown>(path: string): Promise<T>;
+  };
   readonly app: { getInfo(): Promise<WhaleAppInfo> };
   readonly runtime: { getStatus(): Promise<WhaleRuntimeStatus>;
     start(): Promise<null>; stop(): Promise<null>; restart(): Promise<null> };

@@ -15,6 +15,7 @@ void main() {
     'html-minimal-theme',
     'html-partial-theme',
     'html-workspace-theme',
+    'whalehaus',
     'color-theme'
   ]) {
     test('$name developer ZIP installs and reopens without changing assets',
@@ -77,11 +78,11 @@ void main() {
           } else {
             expect(executable.fullSurface?.entry, 'ui/index.html');
             expect(executable.fullSurface?.script, 'ui/app.js');
-            final document = ThemeWebDocument(executable,
-                executable.fullSurface!.entry, '<html>secured</html>');
+            final document =
+                ThemeWebDocument(executable, executable.fullSurface!.entry);
             final url = WebUri(document.url.toString());
             expect(utf8.decode((await document.respond(url)).data!),
-                '<html>secured</html>');
+                contains('Content-Security-Policy'));
             final css = await document.respond(url.resolve('style.css?v=1'));
             expect(css.contentType, startsWith('text/css'));
             expect(css.data, bundle.files['ui/style.css']);

@@ -71,12 +71,23 @@ remindersTab.onclick = () => whale.navigation.navigate('reminders');
 // 组件卸载后 stopNavigation();
 ```
 
-完整主题示例位于 [`examples/html-full-theme`](../examples/html-full-theme)。HTML 用普通相对路径加载 CSS 和 SVG，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。点击“打开设置”通过 SDK 显示 Flutter 原生设置页，宿主顶栏的恢复入口始终可用。候选完整主题先预加载，待 `whale.theme.ready()` 后再保存并激活；主题入口、脚本、主文档或就绪超时失败时保留旧主题并回到原生恢复界面。启动时若上次主题未能完成就绪握手，宿主进入原生安全模式。
+完整主题示例使用 [Whalehaus 2.0.2](../examples/whalehaus)。HTML 用相对路径加载样式、资源和模块，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。候选完整主题先预加载，待 `whale.theme.ready()` 后再保存并激活。主题入口、脚本、主文档或就绪超时失败时保留旧主题。启动时若上次主题未能完成就绪握手，宿主进入原生安全模式。
 
 每次调用返回 Promise；默认等待上限为 5 秒；运行控制、设置/人设/提醒规则写入、人设选择与预设管理、提醒创建/取消、表情重扫及语音目录查询为 60 秒。超时后不会补发请求。常见错误码包括 `INVALID_REQUEST`、`INVALID_PARAMS`、`METHOD_NOT_ALLOWED`、`THEME_INACTIVE`、`PERMISSION_DENIED`、`BUSY`、`THEME_TIMEOUT`、`UNSUPPORTED_PLATFORM`、`PERSONA_CONFLICT`，以及 `BUSINESS_OPERATION_FAILED`、`PERSONA_OPERATION_FAILED`、`VOICE_OPERATION_FAILED`、`MOMENTS_OPERATION_FAILED`、`REMINDERS_OPERATION_FAILED`、`BRIDGE_OPERATION_FAILED`、`STICKERS_OPERATION_FAILED`、`DIAGNOSTICS_OPERATION_FAILED`、`PLUGINS_OPERATION_FAILED`、`STORAGE_FAILED` 等领域错误。过期主题不能调用宿主。
 
 SDK 不返回凭据、聊天记录或窗口标题；人设与朋友圈正文分别需要独立内容读取权限，默认接口不开放。默认运行状态不包含微信账号；声明 `reminders.read` 后可读取精简提醒中的会话标识、提醒正文、时间和状态。外观设置只允许固定字段，主题存储仅访问自身命名空间；所有可变更业务操作都需声明能力，写操作按接口要求由原生宿主确认。HTML 动态壁纸继续不注入宿主通信通道。网络及文件隔离策略保持生效。
 
-HTML 入口位于 `ui/index.html` 时，`style.css`、`js/app.js` 等相对资源按 `ui/` 解析。资源仍必须位于已安装主题目录中。
+HTML 入口位于 `ui/index.html` 时，`style.css`、`js/app.js` 等相对资源按 `ui/` 解析。文件必须在主题包内声明。
+
+### 读取包内文本（4.10.0 起）
+
+交互页面可在首屏就绪前后读取 `ui.assets` 列出的 UTF-8 HTML、HTM、TXT 或 JSON，路径相对于包根目录且区分大小写。每个文件上限 256 KiB。SDK 返回已校验的快照，未声明文件返回 `ASSET_NOT_FOUND`。此操作无需额外权限，不提供磁盘、网络或其他主题的访问能力。动态壁纸没有 SDK。
+
+```js
+const palette = await whale.assets.readJson('ui/palette.json');
+const template = await whale.assets.readText('ui/card.html');
+```
+
+模块请通过 `import('./main.mjs')` 或 `<script type="module" src="main.mjs"></script>` 引入，并将模块及其依赖逐项列入 `ui.assets`。避免依赖 `fetch`，页面的 `connect-src` 仍为 `'none'`。
 
 当前验证包括 Dart 通信契约测试、JavaScript SDK 执行测试、路径测试、schema 1 主题安装/重启读取及壳层恢复组件测试。Windows、Linux、macOS 原生 WebView 的通信时序、输入法、资源加载和安装环境仍需实机验收。

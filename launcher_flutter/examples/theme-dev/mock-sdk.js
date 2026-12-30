@@ -70,6 +70,14 @@
       try { listener(Object.freeze({...detail})); } catch (_) { /* Isolate listeners. */ }
     }
   };
+  async function readText(path) {
+    const files = window.whalePreviewAssets || {};
+    if (typeof path !== 'string' || !Object.hasOwn(files, path)) {
+      const code = typeof path === 'string' ? 'ASSET_NOT_FOUND' : 'INVALID_PARAMS';
+      throw Object.assign(new Error(code), {code});
+    }
+    return files[path];
+  }
   const schema = window.whalePreviewCatalog;
   const allowed = permission => !!schema && (window.whalePreviewPermissions||[]).includes(permission);
   const embed = allowed('features.embed');
@@ -178,6 +186,7 @@
       stop: async () => { request('runtime.stop', {}); status = {...status, running: false}; return null; },
       restart: async () => { request('runtime.restart', {}); return null; }}),
     theme: Object.freeze({ready: async () => null}),
+    assets: Object.freeze({readText, readJson: async path => JSON.parse(await readText(path))}),
     capabilities: Object.freeze({get: async () => ({runtimeRead: true, runtimeEvents: true,
       nativeNavigation: true, runtimeControl: true, storage: true,
       featuresEmbed:embed, featuresToolbar:embed, featuresInvoke:embed&&allowed('features.invoke'),

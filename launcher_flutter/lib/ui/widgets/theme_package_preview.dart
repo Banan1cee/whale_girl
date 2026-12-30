@@ -71,7 +71,10 @@ class ThemePackagePreview extends StatelessWidget {
         ]),
         const SizedBox(height: 8),
         const Text('此处展示包内配色，实际界面布局以应用后为准。'),
-        Text('平台声明：${platforms is List ? platforms.join('、') : '未限制'}'),
+        if (theme.requiresWebView2)
+          const Text('运行要求：Windows 和 WebView2')
+        else
+          Text('平台声明：${platforms is List ? platforms.join('、') : '未限制'}'),
         Text('SDK 要求：${sdk ?? '未限制'}'),
         Text(themePermissionSummary(theme)),
       ]),

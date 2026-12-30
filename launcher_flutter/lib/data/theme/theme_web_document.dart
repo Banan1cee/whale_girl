@@ -1,75 +1,73 @@
-import 'dart:convert';
-import 'dart:math';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:path/path.dart' as p;
 
 import 'launcher_executable_theme.dart';
+import 'theme_resource_uri.dart';
+import 'theme_web_assets.dart';
 
-/// WebView2 的 NavigateToString 丢弃 baseUrl。让入口和清单资源在同一
-/// 临时来源下解析，所有请求由宿主响应，不开端口，也不暴露安装目录。
+/// 各平台通过同一白名单读取内存快照。完整入口包含 CSP，HTML 片段仅供 SDK 读取。
 class ThemeWebDocument {
-  ThemeWebDocument(this.theme, String entry, this.html)
-      : _htmlBytes = utf8.encode(html),
-        url = Uri(
-          scheme: 'https',
-          host: 'theme-${Random.secure().nextInt(1 << 32)}.invalid',
-          pathSegments: p.split(entry),
-        );
+  ThemeWebDocument(this.theme, this.entry, {String? platform})
+      : origin = ThemeResourceOrigin(entry,
+            platform: platform ?? Platform.operatingSystem);
 
   final LauncherExecutableTheme theme;
-  final Uri url;
-  final String html;
-  final Uint8List _htmlBytes;
+  final String entry;
+  final ThemeResourceOrigin origin;
+  Uri get url => origin.entry;
+  bool isEntry(Uri? uri) => origin.isEntry(uri);
 
-  static const _mimeTypes = {
-    '.css': 'text/css',
-    '.js': 'text/javascript',
-    '.svg': 'image/svg+xml',
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.webp': 'image/webp',
-    '.gif': 'image/gif',
-    '.woff': 'font/woff',
-    '.woff2': 'font/woff2',
-    '.ttf': 'font/ttf',
-  };
-
-  bool isEntry(Uri? uri) => uri?.toString() == url.toString();
-
-  Future<WebResourceResponse> respond(Uri uri) async {
+  (String, Uint8List)? _lookup(Uri uri) {
     if (isEntry(uri)) {
-      return _response('text/html', _htmlBytes);
+      final html = theme.documents[entry];
+      return html == null ? null : ('text/html', html);
     }
-    if (uri.scheme == url.scheme && uri.authority == url.authority) {
-      final path = uri.pathSegments.join('/');
-      final type = _mimeTypes[p.extension(path).toLowerCase()];
-      final data = theme.resources[path];
-      if (type != null && data != null && theme.assets.contains(path)) {
-        return _response(type, data);
-      }
-    }
-    return WebResourceResponse(
-        data: Uint8List(0),
-        contentType: 'text/plain',
-        contentEncoding: '',
-        statusCode: 403,
-        reasonPhrase: 'Forbidden',
-        headers: const {});
+    final path = origin.resourcePath(uri);
+    if (path == null || !theme.assets.contains(path)) return null;
+    final type = ThemeWebAssets.mimeTypes[ThemeWebAssets.extension(path)];
+    final data = theme.resources[path];
+    return type == null || data == null ? null : (type, data);
   }
 
-  WebResourceResponse _response(String type, Uint8List data) =>
-      WebResourceResponse(
+  Future<WebResourceResponse> respond(Uri uri) async {
+    final resource = _lookup(uri);
+    if (resource == null) {
+      return WebResourceResponse(
+          data: Uint8List(0),
+          contentType: 'text/plain',
+          contentEncoding: '',
+          statusCode: 403,
+          reasonPhrase: 'Forbidden',
+          headers: const {});
+    }
+    final (type, data) = resource;
+    return WebResourceResponse(
+      data: data,
+      contentType: type.startsWith('text/') ? '$type; charset=utf-8' : type,
+      contentEncoding: '',
+      statusCode: 200,
+      reasonPhrase: 'OK',
+      headers: const {
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+      },
+    );
+  }
+
+  CustomSchemeResponse respondCustom(Uri uri) {
+    final resource = _lookup(uri);
+    // 即使未声明也要结束 WebKit 的请求，避免某些平台一直等待回调。
+    if (resource == null) {
+      return CustomSchemeResponse(
+          data: Uint8List(0), contentType: 'text/plain');
+    }
+    final (type, data) = resource;
+    return CustomSchemeResponse(
         data: data,
-        contentType: type.startsWith('text/') ? '$type; charset=utf-8' : type,
-        contentEncoding: '',
-        statusCode: 200,
-        reasonPhrase: 'OK',
-        headers: const {
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff'
-        },
-      );
+        contentType: type,
+        contentEncoding:
+            type.startsWith('text/') || type == 'image/svg+xml' ? 'utf-8' : '');
+  }
 }

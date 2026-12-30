@@ -8,6 +8,7 @@ import 'launcher_theme_package.dart';
 import 'launcher_theme_html.dart';
 import 'theme_sdk.dart';
 import 'theme_top_bar.dart';
+import 'theme_web_assets.dart';
 
 enum LauncherThemeSurfaceEngine { dart, html, widget }
 
@@ -41,6 +42,7 @@ class LauncherExecutableTheme {
     this.topBar = const ThemeTopBar(),
     this.assets = const <String>[],
     this.resources = const {},
+    this.documents = const {},
     this.sources = const {},
     this.widgets = const {},
     this.packageSha256,
@@ -69,9 +71,22 @@ class LauncherExecutableTheme {
   final List<String> assets;
   // 当前文档独占已通过校验的内容。更新或卸载磁盘版本不改变正在显示的页面。
   final Map<String, Uint8List> resources;
+  final Map<String, Uint8List> documents;
   final Map<String, String> sources;
   final Map<String, Object?> widgets;
   final String? packageSha256;
+
+  bool get usesExtendedAssets =>
+      package.requiresWebView2 ||
+      (fullSurface == null && assets.isNotEmpty) ||
+      (fullSurface?.entry.toLowerCase().endsWith('.htm') ?? false) ||
+      assets.any((path) =>
+          ThemeWebAssets.extended.contains(ThemeWebAssets.extension(path)));
+
+  String? assetText(String path) =>
+      assets.contains(path) && ThemeWebAssets.isText(path)
+          ? sources[path]
+          : null;
 
   LauncherThemeSurface? get fullSurface =>
       package.runtime['layout'] == 'full' ? surfaces.single : null;
@@ -132,13 +147,14 @@ class LauncherExecutableTheme {
                 'fallback',
                 'assets'
               }
-            : const <String>{'surfaces', 'chrome'},
+            : const <String>{'surfaces', 'chrome', 'assets'},
         'ui');
     if (full &&
-        (ui['engine'] != 'html' ||
+        (!LauncherThemePackage.isHtmlEngine(ui['engine']) ||
             ui['fallback'] != 'native' ||
             ui['entry'] is! String ||
-            !(ui['entry'] as String).toLowerCase().endsWith('.html') ||
+            !RegExp(r'\.html?$', caseSensitive: false)
+                .hasMatch(ui['entry'] as String) ||
             (ui['script'] != null &&
                 (ui['script'] is! String ||
                     !(ui['script'] as String)
@@ -148,16 +164,20 @@ class LauncherExecutableTheme {
           '完整主题要求 HTML 入口、JavaScript 脚本及 native 回退。');
     }
     final assets = <String>[];
-    final rawAssets = ui['assets'] ?? const <Object?>[];
+    final rawAssets =
+        ui.containsKey('assets') ? ui['assets'] : const <Object?>[];
     if (rawAssets is! List || rawAssets.length > 50) {
       throw const LauncherThemeException('ui.assets 必须是最多 50 项的资源路径数组。');
     }
+    final reserved = {
+      package.backgroundHtml.toLowerCase(),
+      package.backgroundScript.toLowerCase(),
+      package.backgroundImage.toLowerCase(),
+    };
     for (final raw in rawAssets) {
-      final asset = _asset(raw, 'ui.assets');
-      if (!RegExp(r'\.(?:css|js|png|jpg|jpeg|webp|gif|svg|woff|woff2|ttf)$',
-                  caseSensitive: false)
-              .hasMatch(asset) ||
-          assets.contains(asset) ||
+      final asset = LauncherThemePackage.assetPath(raw, 'ui.assets');
+      if (!ThemeWebAssets.supports(asset) ||
+          !reserved.add(asset.toLowerCase()) ||
           !archiveFiles.contains(asset)) {
         throw const LauncherThemeException('主题附加资源重复、缺失或类型不支持。');
       }
@@ -168,7 +188,7 @@ class LauncherExecutableTheme {
         ? <Object?>[
             <String, dynamic>{
               'pages': ['*'],
-              'engine': 'html',
+              'engine': ui['engine'],
               'entry': ui['entry'],
               if (ui['script'] != null) 'script': ui['script'],
             }
@@ -217,19 +237,31 @@ class LauncherExecutableTheme {
       if (pages.isEmpty) {
         throw LauncherThemeException('ui.surfaces[$index] 未指定 page/pages。');
       }
-      final engineName = _text(raw['engine'] ?? 'widget');
+      final engineName = raw['engine'] ?? 'widget';
       final engine = switch (engineName) {
         'dart' => LauncherThemeSurfaceEngine.dart,
-        'html' => LauncherThemeSurfaceEngine.html,
+        'html' || 'webview2' => LauncherThemeSurfaceEngine.html,
         'widget' => LauncherThemeSurfaceEngine.widget,
         _ => throw LauncherThemeException(
-            'ui.surfaces[$index].engine 只支持 dart/html/widget。',
+            'ui.surfaces[$index].engine 只支持 dart/html/webview2/widget。',
           ),
       };
-      final entry = _asset(raw['entry'], 'ui.surfaces[$index].entry');
+      final entry = LauncherThemePackage.assetPath(
+          raw['entry'], 'ui.surfaces[$index].entry');
       final script = raw['script'] == null
           ? ''
-          : _asset(raw['script'], 'ui.surfaces[$index].script');
+          : LauncherThemePackage.assetPath(
+              raw['script'], 'ui.surfaces[$index].script');
+      if (engine == LauncherThemeSurfaceEngine.html &&
+          (!RegExp(r'\.html?$', caseSensitive: false).hasMatch(entry) ||
+              (script.isNotEmpty && !script.toLowerCase().endsWith('.js')))) {
+        throw const LauncherThemeException(
+            'HTML 主题需使用 .html 或 .htm 入口和可选的 .js 脚本。');
+      }
+      if (reserved.contains(entry.toLowerCase()) ||
+          (script.isNotEmpty && reserved.contains(script.toLowerCase()))) {
+        throw const LauncherThemeException('页面入口及脚本不可重复声明为壁纸或附加资源。');
+      }
       final className =
           raw['class'] == null ? 'ThemePage' : _text(raw['class']);
       if (engine == LauncherThemeSurfaceEngine.dart &&
@@ -326,6 +358,7 @@ class LauncherExecutableTheme {
       throw const LauncherThemeException('主题必须声明全局壁纸或页面界面。');
     }
     final resources = <String, Uint8List>{};
+    final documents = <String, Uint8List>{};
     final sources = <String, String>{};
     final widgets = <String, Object?>{};
     var topBar = const ThemeTopBar();
@@ -345,15 +378,22 @@ class LauncherExecutableTheme {
 
       String text(String name) => utf8.decode(bytes(name));
       for (final name in assets) {
-        resources[name] = bytes(name).asUnmodifiableView();
+        final data = bytes(name);
+        if (checkFiles) ThemeWebAssets.validate(name, data);
+        if (ThemeWebAssets.isText(name)) {
+          sources[name] = utf8.decode(data);
+        } else {
+          resources[name] = data.asUnmodifiableView();
+        }
       }
       if (package.backgroundImage.isNotEmpty) {
         resources[package.backgroundImage] =
             bytes(package.backgroundImage).asUnmodifiableView();
       }
       if (package.backgroundHtml.isNotEmpty) {
-        sources[package.backgroundHtml] =
-            secureLauncherThemeHtml(text(package.backgroundHtml));
+        documents[package.backgroundHtml] = utf8
+            .encode(secureLauncherThemeHtml(text(package.backgroundHtml)))
+            .asUnmodifiableView();
         if (package.backgroundScript.isNotEmpty) {
           sources[package.backgroundScript] = text(package.backgroundScript);
         }
@@ -368,12 +408,12 @@ class LauncherExecutableTheme {
               entry, () => validateWidgetDocument(bytes(entry)));
         } else if (surface.engine == LauncherThemeSurfaceEngine.dart) {
           sources.putIfAbsent(entry, () => text(entry));
-        } else if (!sources.containsKey(entry)) {
+        } else if (!documents.containsKey(entry)) {
           final html = text(entry);
           if (topBar.slots.isEmpty) topBar = ThemeTopBar.parse(html);
           final head = RegExp(r'<head\b[^>]*>', caseSensitive: false);
           const sdk = '<script>$themeSdkScript</script>';
-          sources[entry] = secureLauncherThemeHtml(
+          final secured = secureLauncherThemeHtml(
             head.hasMatch(html)
                 ? html.replaceFirstMapped(head, (m) => '${m[0]}$sdk')
                 : '$sdk$html',
@@ -382,11 +422,13 @@ class LauncherExecutableTheme {
                 package.embedsFeatures &&
                 package.negotiatedSdk != '1.0.0',
           );
+          documents[entry] = utf8.encode(secured).asUnmodifiableView();
         }
       }
     }
     return LauncherExecutableTheme(
       resources: Map.unmodifiable(resources),
+      documents: Map.unmodifiable(documents),
       sources: Map.unmodifiable(sources),
       widgets: Map.unmodifiable(widgets),
       packageSha256: packageSha256,
@@ -447,18 +489,6 @@ class LauncherExecutableTheme {
       throw LauncherThemeException('$field 不是已知页面：$page');
     }
     return page;
-  }
-
-  static String _asset(Object? value, String field) {
-    final path = _text(value).replaceAll('\\', '/');
-    if (path.isEmpty ||
-        path.startsWith('/') ||
-        path.startsWith('../') ||
-        path.contains('/../') ||
-        !RegExp(r'^[A-Za-z0-9._/-]+$').hasMatch(path)) {
-      throw LauncherThemeException('$field 必须是包内安全相对路径。');
-    }
-    return path;
   }
 
   static String _text(Object? value) => value is String ? value.trim() : '';

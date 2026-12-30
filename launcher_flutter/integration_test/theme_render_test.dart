@@ -24,7 +24,12 @@ void main() {
     testWidgets('$name renders installed assets and navigates after ready',
         (tester) async {
       final root = await Directory.systemTemp.createTemp('whale-render-');
-      final c = LauncherAppController(platform: LauncherPlatform(root.path));
+      final c = LauncherAppController(
+          platform: LauncherPlatform(root.path, environment: {
+        'FLUTTER_TEST': 'true',
+        'WHALE_DATA_HOME': '${root.path}/data',
+        'WHALE_CONFIG_HOME': '${root.path}/config',
+      }));
       try {
         final market = c.pluginMarket;
         final zip = ZipDecoder().decodeBytes(await File(path).readAsBytes());
@@ -110,6 +115,8 @@ await whale.theme.ready();
           }
         }
       }
-    }, skip: !Platform.isWindows || directory.isEmpty);
+    },
+        skip: directory.isEmpty ||
+            !(Platform.isWindows || Platform.isLinux || Platform.isMacOS));
   }
 }

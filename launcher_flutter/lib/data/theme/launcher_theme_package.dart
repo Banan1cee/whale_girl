@@ -135,7 +135,18 @@ class LauncherThemePackage {
     return permissions is List && permissions.contains('features.embed');
   }
 
+  static bool isHtmlEngine(Object? engine) =>
+      engine == 'html' || engine == 'webview2';
+
+  bool get requiresWebView2 {
+    final surfaces = runtime['surfaces'];
+    return runtime['engine'] == 'webview2' ||
+        (surfaces is List &&
+            surfaces.any((s) => s is Map && s['engine'] == 'webview2'));
+  }
+
   bool supportsHost({required String platform, required String sdkVersion}) {
+    if (requiresWebView2 && platform != 'windows') return false;
     final compatibility = metadata['compatibility'];
     if (compatibility is! Map) return true;
     final platforms = compatibility['platforms'];
@@ -375,16 +386,19 @@ class LauncherThemePackage {
       }
       if (background.containsKey('image')) {
         backgroundImage =
-            _themeAssetPath(background['image'], 'background.image');
+            assetPath(background['image'], 'background.image');
       } else {
-        backgroundHtml = _themeAssetPath(background['html'], 'background.html');
+        backgroundHtml = assetPath(background['html'], 'background.html');
         if (!RegExp(r'\.html?$', caseSensitive: false)
             .hasMatch(backgroundHtml)) {
           throw const LauncherThemeException('background.html 必须是 HTML 文件。');
         }
         if (background.containsKey('script')) {
           backgroundScript =
-              _themeAssetPath(background['script'], 'background.script');
+              assetPath(background['script'], 'background.script');
+          if (!backgroundScript.toLowerCase().endsWith('.js')) {
+            throw const LauncherThemeException('壁纸脚本必须是 JS 文件。');
+          }
         }
       }
       if (background.containsKey('fit')) {
@@ -940,13 +954,15 @@ class LauncherThemePackage {
         'runtime=${jsonEncode(runtime)}',
       ].join('|');
 
-  static String _themeAssetPath(Object? value, String field) {
-    final path = _string(value, field).trim().replaceAll('\\', '/');
-    if (path.isEmpty ||
-        path.startsWith('/') ||
-        path.startsWith('../') ||
-        path.contains('/../') ||
-        !RegExp(r'^[A-Za-z0-9._/-]+$').hasMatch(path)) {
+  static String assetPath(Object? value, String field) {
+    final path = _string(value, field);
+    // 同一份声明会同时用作 ZIP 键、Windows 文件名和 URL，不能让三者解析到不同文件。
+    final device = RegExp(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)',
+        caseSensitive: false);
+    if (!RegExp(r'^[A-Za-z0-9._/-]+$').hasMatch(path) ||
+        path.split('/').any((part) =>
+            part.isEmpty || part.endsWith('.') || device.hasMatch(part)) ||
+        const {'plugin.json', 'theme.json'}.contains(path.toLowerCase())) {
       throw LauncherThemeException('$field 必须是包内安全相对路径。');
     }
     return path;

@@ -9,6 +9,15 @@ const bundledKit = path.resolve(__dirname, '../assets/theme-dev');
 const fromSkill = fs.existsSync(path.join(bundledKit, 'catalog.json'));
 const examples = fromSkill ? path.join(bundledKit, 'templates') :
   path.resolve(__dirname, '../launcher_flutter/examples');
+const engines = new Set(['html', 'webview2']);
+const textAsset = /\.(?:html?|json|txt)$/i;
+const extendedAsset = /\.(?:html?|json|txt|mjs|avif|ico|otf)$/i;
+const types = {'.html': 'text/html', '.htm': 'text/html', '.css': 'text/css',
+  '.js': 'text/javascript', '.mjs': 'text/javascript', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
+  '.json': 'application/json', '.txt': 'text/plain'};
 
 function validatePermissions(theme) {
   const grants = theme.permissions === undefined ? [] : theme.permissions;
@@ -20,7 +29,7 @@ function validatePermissions(theme) {
     throw new Error('Feature commands and setting fields require features.embed');
   }
   if (!embedded) return;
-  if (theme.ui?.layout !== 'full' || theme.ui.engine !== 'html') {
+  if (theme.ui?.layout !== 'full' || !engines.has(theme.ui.engine)) {
     throw new Error('features.embed requires full HTML layout');
   }
   const {sdk, platforms} = theme.compatibility || {};
@@ -36,9 +45,11 @@ function validatePermissions(theme) {
 function validate(directory) {
   const root = fs.realpathSync(directory);
   const files = new Map();
+  const names = new Set();
   function read(name, limit = 2 * 1024 * 1024) {
-    if (typeof name !== 'string' || !name || name.includes('\\') || name.includes(':') ||
-        name.split('/').some(part => !part || part === '.' || part === '..') || path.isAbsolute(name)) {
+    if (typeof name !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(name) ||
+        name.split('/').some(part => !part || part.endsWith('.') ||
+          /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(part))) {
       throw new Error(`Invalid resource path: ${name}`);
     }
     let current = root;
@@ -46,19 +57,21 @@ function validate(directory) {
       current = path.join(current, part);
       if (fs.lstatSync(current).isSymbolicLink()) throw new Error(`Links are not allowed: ${name}`);
     }
+    if (names.has(name.toLowerCase())) throw new Error(`Duplicate resource: ${name}`);
+    names.add(name.toLowerCase());
+    const stat = fs.statSync(current);
+    if (!stat.isFile() || !stat.size || stat.size > limit) throw new Error(`Resource size invalid: ${name}`);
     const data = fs.readFileSync(current);
-    if (!data.length || data.length > limit) throw new Error(`Resource size invalid: ${name}`);
-    if (/\.(json|html|css|js|svg)$/i.test(name)) new TextDecoder('utf-8', {fatal: true}).decode(data);
-    if (files.has(name)) throw new Error(`Duplicate resource: ${name}`);
+    if (/\.(json|html?|txt|css|m?js|svg)$/i.test(name)) new TextDecoder('utf-8', {fatal: true}).decode(data);
     files.set(name, data);
     return data;
   }
-  const manifest = JSON.parse(read('plugin.json'));
+  const manifest = JSON.parse(read('plugin.json', 32 * 1024));
   if (manifest.format !== 'whale-plugin/1' || manifest.kind !== 'theme' ||
       manifest.runtime !== 'theme-runtime' || manifest.entry !== 'theme.json') {
     throw new Error('Expected whale-plugin/1 theme-runtime manifest with theme.json entry');
   }
-  const theme = JSON.parse(read(manifest.entry));
+  const theme = JSON.parse(read(manifest.entry, 64 * 1024));
   const ui = theme.ui;
   if (!manifest.id || theme.id !== manifest.id || !manifest.name || !manifest.version || theme.schema !== 1) {
     throw new Error('This tool supports Schema 1 themes only');
@@ -70,20 +83,25 @@ function validate(directory) {
   if (bg) {
     if (bg.image && bg.html) throw new Error('Choose an image or an HTML background');
     if (bg.image) read(bg.image, 5 * 1024 * 1024);
-    if (bg.html) read(bg.html);
+    if (bg.html) {
+      if (!/\.html?$/i.test(bg.html)) throw new Error('HTML wallpaper required');
+      read(bg.html);
+    }
     if (bg.script) {
       if (!bg.html || !/\.js$/i.test(bg.script)) throw new Error('A background script requires background.html');
       read(bg.script);
     }
   }
   if (layout && layout !== 'full') throw new Error('ui.layout only supports full; partial themes omit it');
-  if (ui && Object.keys(ui).some(key => !['layout', 'engine', 'entry', 'script', 'fallback', 'assets', 'surfaces', 'chrome'].includes(key))) {
+  const fields = layout === 'full' ? ['layout', 'engine', 'entry', 'script', 'fallback', 'assets'] :
+    ['surfaces', 'chrome', 'assets'];
+  if (layout === 'full' && theme.permissions?.includes('features.embed')) fields.push('chrome');
+  if (ui && Object.keys(ui).some(key => !fields.includes(key))) {
     throw new Error('Unknown ui field');
   }
-  if (layout === 'full' && (ui.engine !== 'html' || ui.fallback !== 'native' || !/\.html$/i.test(ui.entry || ''))) {
+  if (layout === 'full' && (!engines.has(ui.engine) || ui.fallback !== 'native' || !/\.html?$/i.test(ui.entry || ''))) {
     throw new Error('Full HTML themes require an HTML entry and native fallback');
   }
-  if (layout === 'partial' && ui.engine !== undefined) throw new Error('Partial themes use ui.surfaces');
   if (ui?.entry) read(ui.entry);
   if (ui?.script) {
     if (!/\.js$/i.test(ui.script)) throw new Error('JavaScript script required');
@@ -93,9 +111,12 @@ function validate(directory) {
   if (ui?.surfaces !== undefined && !Array.isArray(ui.surfaces)) throw new Error('ui.surfaces must be an array');
   if (surfaces.length > 12) throw new Error('At most 12 surfaces allowed');
   for (const surface of surfaces) {
-    if (!surface || typeof surface !== 'object' || !/\.html$/i.test(surface.entry || '')) throw new Error('Partial surface HTML entry required');
+    if (!surface || typeof surface !== 'object' || !/\.html?$/i.test(surface.entry || '')) throw new Error('Partial surface HTML entry required');
     if (Object.keys(surface).some(key => !['pages', 'page', 'engine', 'entry', 'script', 'class', 'mode'].includes(key))) throw new Error('Unknown partial surface field');
-    if (surface.engine !== 'html') throw new Error('Partial surfaces require html engine');
+    if (!engines.has(surface.engine)) throw new Error('Partial surfaces require html or webview2');
+    if (surface.entry === bg?.html || (surface.script && surface.script === bg?.script)) {
+      throw new Error('Wallpaper and surfaces require separate entries');
+    }
     if (surface.mode !== undefined && !['replace', 'overlay'].includes(surface.mode)) throw new Error('Partial surface mode is invalid');
     const pages = surface.pages || (surface.page ? [surface.page] : []);
     if (!Array.isArray(pages) || pages.length === 0 || pages.some(page => typeof page !== 'string' || !/^[a-z][a-z0-9-]{1,31}$|^\*$/.test(page))) throw new Error('Partial surface pages are invalid');
@@ -105,16 +126,28 @@ function validate(directory) {
       if (!files.has(surface.script)) read(surface.script);
     }
   }
-  const assets = ui?.assets || [];
+  const assets = ui?.assets === undefined ? [] : ui.assets;
   if (!Array.isArray(assets)) throw new Error('assets must be an array');
   if (assets.length > 50) throw new Error('At most 50 assets allowed');
   for (const asset of assets) {
-    if (typeof asset !== 'string' || !/\.(css|js|png|jpg|jpeg|webp|gif|svg|woff|woff2|ttf)$/i.test(asset)) {
+    if (typeof asset !== 'string' || !Object.hasOwn(types, path.posix.extname(asset).toLowerCase())) {
       throw new Error(`Unsupported asset: ${asset}`);
     }
-    read(asset);
+    const bytes = read(asset, textAsset.test(asset) ? 256 * 1024 : undefined);
+    if (/\.json$/i.test(asset)) JSON.parse(new TextDecoder().decode(bytes));
+  }
+  const webview2 = ui?.engine === 'webview2' || surfaces.some(surface => surface.engine === 'webview2');
+  if (webview2 && theme.compatibility?.platforms && !theme.compatibility.platforms.includes('windows')) {
+    throw new Error('webview2 requires Windows');
+  }
+  if (webview2 || (layout !== 'full' && assets.length) || /\.htm$/i.test(ui?.entry) || assets.some(name => extendedAsset.test(name))) {
+    const [major, minor] = String(manifest.minAppVersion).split('.').map(Number);
+    if (!/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(manifest.minAppVersion) || major < 4 || (major === 4 && minor < 10)) {
+      throw new Error('Extended web resources require minAppVersion 4.10.0 or later');
+    }
   }
   // 只打包清单声明的文件，让源码 README 和本地开发文件留在项目目录。
+  if (files.size > 62) throw new Error('At most 62 files allowed');
   if ([...files.values()].reduce((size, data) => size + data.length, 0) > 16 * 1024 * 1024) {
     throw new Error('Theme exceeds 16 MiB');
   }
@@ -133,12 +166,14 @@ function crc32(data) {
 function zip(files) {
   const local = [], central = [];
   let offset = 0;
-  for (const [name, data] of files) {
+  // 按包内路径排序，固定 DOS 日期，确保不同主机能复现同一份 ZIP。
+  for (const [name, data] of [...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
     const filename = Buffer.from(name);
     const header = Buffer.alloc(30);
     header.writeUInt32LE(0x04034b50);
     header.writeUInt16LE(20, 4);
     header.writeUInt16LE(0x800, 6);
+    header.writeUInt16LE(0x21, 12); // 1980-01-01
     header.writeUInt32LE(crc32(data), 14);
     header.writeUInt32LE(data.length, 18);
     header.writeUInt32LE(data.length, 22);
@@ -199,14 +234,13 @@ function installTools(directory) {
 }
 
 function initialize(directory, variant = 'full') {
-  if (!['full', 'light', 'minimal', 'color', 'partial', 'workspace'].includes(variant)) throw new Error('Template must be full, light, minimal, color, partial or workspace');
+  if (!['full', 'light', 'minimal', 'color', 'partial', 'workspace', 'whalehaus'].includes(variant)) throw new Error('Template must be full, light, minimal, color, partial, workspace or whalehaus');
   const destination = path.resolve(directory);
   const id = path.basename(destination);
   if (!/^[a-z][a-z0-9-]{0,47}$/.test(id) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(id)) throw new Error('Directory basename must be a valid theme ID');
   if (fs.existsSync(destination)) throw new Error('Destination exists; refusing overwrite');
-  const sourceNames = variant === 'color'
-    ? ['html-color-theme', 'color-theme']
-    : [`html-${variant}-theme`];
+  const sourceNames = variant === 'color' ? ['html-color-theme', 'color-theme'] :
+    variant === 'whalehaus' ? ['whalehaus'] : [`html-${variant}-theme`];
   const source = sourceNames.map(name => path.join(examples, name)).find(fs.existsSync);
   if (!source) throw new Error(`Template not found: ${variant}`);
   const project = validate(source);
@@ -246,7 +280,10 @@ function previewServer(directory) {
       }
       if (pathname === '/__whale/mock.js') {
         response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-        response.end('window.whalePreviewPermissions='+JSON.stringify(result.theme.permissions || [])+';\n'+mock);
+        const data = Object.fromEntries((result.theme.ui?.assets || []).filter(name => textAsset.test(name))
+          .map(name => [name, new TextDecoder().decode(result.files.get(name))]));
+        response.end('window.whalePreviewPermissions='+JSON.stringify(result.theme.permissions || [])+
+          ';\nwindow.whalePreviewAssets='+JSON.stringify(data)+';\n'+mock);
         return;
       }
       const background = result.theme.background;
@@ -268,10 +305,7 @@ function previewServer(directory) {
       const name = pathname === '/' ? rootEntry : pathname.slice(1);
       let data = result.files.get(name);
       if (!data) {response.writeHead(404); response.end('Undeclared resource'); return;}
-      const types = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
-        '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-        '.gif':'image/gif', '.webp':'image/webp', '.json': 'application/json'};
-      response.setHeader('Content-Type', `${types[path.extname(name)] || 'application/octet-stream'}; charset=utf-8`);
+      response.setHeader('Content-Type', `${types[path.extname(name).toLowerCase()] || 'application/octet-stream'}; charset=utf-8`);
       const surface = result.theme.ui?.surfaces?.find(item => item.entry === name);
       if ((name === rootEntry && name !== background?.image) || surface) {
         const base = `/${encodeURI(path.posix.dirname(name)).replaceAll('"', '%22')}/`;

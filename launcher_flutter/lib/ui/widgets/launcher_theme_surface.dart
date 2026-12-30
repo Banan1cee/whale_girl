@@ -1,10 +1,5 @@
 import 'dart:convert';
 import 'dart:async';
-import 'dart:io';
-import 'dart:typed_data';
-
-import 'package:path/path.dart' as p;
-
 import 'package:flutter_eval/flutter_eval.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,7 +9,7 @@ import '../../app/theme/theme_load_deadline.dart';
 import '../../app/theme/theme_runtime_subscription.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/theme_web_document.dart';
-import '../../data/theme/theme_resource_uri.dart';
+import 'theme_web_view.dart';
 import 'launcher_widgets.dart';
 
 class ThemeHostRequest {
@@ -204,10 +199,28 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
     final controller = _controller;
     if (controller == null || !_loaded || _failureReported) return;
     if (!_visible) _subscription?.stop();
-    if (Platform.isWindows && _paused == _visible) {
+    if (_paused == _visible) {
       _paused = !_visible;
-      final request = _paused ? controller.pause() : controller.resume();
-      unawaited(request.catchError((Object _) {}));
+      if (_document.origin.usesWebView2) {
+        final request = _paused ? controller.pause() : controller.resume();
+        unawaited(request.catchError((Object _) {}));
+      } else {
+        // WebKit 没有桌面 pause 接口，仅恢复由本次切页暂停的动画。
+        final script = _paused
+            ? '''(() => {
+              const list = (document.getAnimations?.() || []).filter(a => a.playState === 'running');
+              list.forEach(a => a.pause());
+              window.__whalePaused = list;
+            })()'''
+            : '''(() => {
+              const list = window.__whalePaused || [];
+              list.forEach(a => { if (a.playState === 'paused') a.play(); });
+              delete window.__whalePaused;
+            })()''';
+        unawaited(controller
+            .evaluateJavascript(source: script)
+            .catchError((Object _) => null));
+      }
     }
     if (_visible) _subscribe(controller);
   }
@@ -235,10 +248,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   late final ThemeLoadDeadline _loadDeadline;
   ThemeRuntimeSubscription? _subscription;
   String? _script;
-  late final String _html;
-  late final _document = Platform.isWindows
-      ? ThemeWebDocument(widget.theme, widget.surface.entry, _html)
-      : null;
+  late final _document = ThemeWebDocument(widget.theme, widget.surface.entry);
   String? _error;
   bool _failureReported = false;
 
@@ -329,31 +339,13 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       setState(() => _error = '主题加载超时，请检查 WebView、入口及脚本');
       _reportFailure();
     })
-      ..start(creatingView: Platform.isWindows);
-    final source = widget.theme.sources[widget.surface.entry];
-    _html = source ?? '';
+      ..start(creatingView: true);
+    final source = widget.theme.documents[widget.surface.entry];
     _script = widget.theme.sources[widget.surface.script];
     if (source == null ||
         (widget.surface.script.isNotEmpty && _script == null)) {
       _error = '缺少已校验的主题资源';
       _reportFailure();
-    }
-  }
-
-  bool _allowsUri(Uri? uri) {
-    if (uri == null || uri.scheme == 'data') return true;
-    if (uri.scheme != 'file') return false;
-    try {
-      final root =
-          p.normalize(Directory(widget.theme.installDirectory).absolute.path);
-      final candidate = p.normalize(File(uri.toFilePath()).absolute.path);
-      final normalizedRoot = Platform.isWindows ? root.toLowerCase() : root;
-      final normalizedCandidate =
-          Platform.isWindows ? candidate.toLowerCase() : candidate;
-      return normalizedCandidate
-          .startsWith('$normalizedRoot${Platform.pathSeparator}');
-    } on FormatException {
-      return false;
     }
   }
 
@@ -376,9 +368,16 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       ));
     }
     // WebView 的回调通过 State.widget 获取最新桥接。普通通知无需重配原生视图。
-    return _view ??= InAppWebView(
-      onWebViewCreated: (controller) async {
+    return _view ??= buildThemeWebView(
+      document: _document,
+      transparent: false,
+      onLoadFailure: () {
         if (!mounted || _failureReported) return;
+        setState(() => _error = '无法打开主题入口');
+        _reportFailure();
+      },
+      onCreated: (controller) {
+        if (!mounted || _failureReported) return false;
         _controller = controller;
         _loadDeadline.start();
         if (widget.onThemeRequest != null) {
@@ -425,55 +424,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
                 return correlateThemeHostResponse(id, response);
               });
         }
-        // Windows 在创建原生视图时先导航后注册通道，首个资源请求会丢失。
-        final document = _document;
-        if (document != null) {
-          try {
-            await controller.loadUrl(
-                urlRequest: URLRequest(url: WebUri(document.url.toString())));
-          } catch (_) {
-            if (!mounted) return;
-            setState(() => _error = '无法打开主题入口');
-            _reportFailure();
-          }
-        }
-      },
-      initialData: _document != null
-          ? null
-          : InAppWebViewInitialData(
-              data: _html,
-              baseUrl: WebUri(themeDocumentBaseUri(
-                widget.theme.absolutePath(widget.surface.entry),
-                windows: Platform.isWindows,
-              ).toString()),
-            ),
-      initialSettings: InAppWebViewSettings(
-        javaScriptEnabled: true,
-        allowFileAccess: true,
-        allowFileAccessFromFileURLs: false,
-        allowUniversalAccessFromFileURLs: false,
-        cacheEnabled: false,
-        incognito: true,
-        transparentBackground: false,
-        useShouldInterceptRequest: true,
-      ),
-      shouldInterceptRequest: (controller, request) async {
-        if (_document != null) return _document.respond(request.url);
-        if (_allowsUri(request.url)) return null;
-        return WebResourceResponse(
-          data: Uint8List(0),
-          contentType: 'text/plain',
-          statusCode: 403,
-          reasonPhrase: 'Blocked by launcher',
-          headers: const <String, String>{'content-type': 'text/plain'},
-        );
-      },
-      shouldOverrideUrlLoading: (controller, action) async {
-        final uri = action.request.url;
-        return (_document?.isEntry(uri) ??
-                (uri?.scheme == 'file' && _allowsUri(uri)))
-            ? NavigationActionPolicy.ALLOW
-            : NavigationActionPolicy.CANCEL;
+        return true;
       },
       onLoadStop: (controller, url) async {
         final script = _script;

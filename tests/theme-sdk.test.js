@@ -39,6 +39,13 @@ async function main() {
   assert.equal(requests[2].request.method, 'navigation.getCurrent');
   assert.equal(requests[3].request.method, 'navigation.navigate');
   assert.equal(requests[3].request.params.page, 'themes');
+  window.flutter_inappwebview.callHandler = async (_, request) => {
+    assert.equal(request.method, 'assets.readText');
+    assert.equal(request.params.path, 'ui/palette.json');
+    return {id: request.id, ok: true, result: '{"title":"鲸鲸"}'};
+  };
+  assert.equal(await window.whale.assets.readText('ui/palette.json'), '{"title":"鲸鲸"}');
+  assert.equal((await window.whale.assets.readJson('ui/palette.json')).title, '鲸鲸');
   window.flutter_inappwebview.callHandler = async (_, request) => ({
     id: request.id, ok: false, error: {code: 'THEME_INACTIVE'}});
   await assert.rejects(window.whale.app.getInfo(), {code: 'THEME_INACTIVE'});

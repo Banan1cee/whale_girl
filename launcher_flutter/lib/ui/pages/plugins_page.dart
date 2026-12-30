@@ -1060,8 +1060,8 @@ class _PluginsPageState extends State<PluginsPage> {
       if (!_disclaimerAccepted) return;
     }
     const typeGroup = XTypeGroup(
-      label: '鲸鲸插件安装包',
-      extensions: <String>['zip'],
+      label: '鲸鲸安装包、HTML 壁纸或 JSON 主题',
+      extensions: <String>['zip', 'html', 'htm', 'json'],
     );
     final file = await openFile(
       acceptedTypeGroups: const <XTypeGroup>[typeGroup],
@@ -1077,8 +1077,8 @@ class _PluginsPageState extends State<PluginsPage> {
         _status = '正在校验本地安装包…';
       });
       final bytes = await file.readAsBytes();
-      final preview =
-          await market.inspectLocalPackage(bytes, hostVersion: c.version);
+      final preview = await market.inspectLocalPackage(bytes,
+          hostVersion: c.version, fileName: file.name);
       if (!mounted) return;
       if (preview.sticker case final encoded?) {
         if (!_stickersEnabled) {
@@ -1154,7 +1154,9 @@ class _PluginsPageState extends State<PluginsPage> {
       final existing = _installedFor(bundle.manifest.id);
       final confirmed = await showAppDialog(
         context,
-        title: existing == null ? '安装本地插件' : '更新本地插件',
+        title: bundle.manifest.isTheme
+            ? (existing == null ? '安装本地主题' : '更新本地主题')
+            : (existing == null ? '安装本地插件' : '更新本地插件'),
         body: '${bundle.manifest.name} · v${bundle.manifest.version}\n'
             '${bundle.manifest.id} · ${bundle.manifest.levelLabel}\n\n'
             '${bundle.manifest.description.isEmpty ? '作者未提供简介。' : bundle.manifest.description}\n\n'

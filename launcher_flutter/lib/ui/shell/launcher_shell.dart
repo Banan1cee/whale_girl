@@ -1,13 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
-import 'dart:typed_data';
-
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:window_manager/window_manager.dart';
-import 'package:path/path.dart' as p;
-
 import '../../app/launcher_announcement_inbox.dart';
 import '../../app/launcher_controller.dart';
 import '../../app/theme/theme_bridge.dart';
@@ -36,6 +31,7 @@ import '../pages/themes_page.dart';
 import '../pages/voice_page.dart';
 import '../widgets/launcher_widgets.dart';
 import '../widgets/launcher_theme_surface.dart';
+import '../widgets/theme_web_view.dart';
 import '../widgets/launcher_selector.dart';
 import '../widgets/theme_feature_layer.dart';
 
@@ -901,91 +897,33 @@ class _ThemeHtmlWallpaper extends StatefulWidget {
 class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
   late final _script =
       widget.theme.sources[widget.theme.package.backgroundScript];
-  late final _html = widget.theme.sources[widget.theme.package.backgroundHtml]!;
-  late final _document = Platform.isWindows
-      ? ThemeWebDocument(
-          widget.theme, widget.theme.package.backgroundHtml, _html)
-      : null;
+  bool _failed = false;
 
-  bool _insideTheme(String path) {
-    final root =
-        p.normalize(Directory(widget.theme.installDirectory).absolute.path);
-    final candidate = p.normalize(File(path).absolute.path);
-    final normalizedRoot = Platform.isWindows ? root.toLowerCase() : root;
-    final normalizedCandidate =
-        Platform.isWindows ? candidate.toLowerCase() : candidate;
-    return normalizedCandidate
-        .startsWith('$normalizedRoot${Platform.pathSeparator}');
-  }
-
-  bool _allowsUri(Uri? uri) {
-    if (uri == null || uri.scheme == 'data') {
-      return true;
-    }
-    if (uri.scheme != 'file') return false;
-    try {
-      return _insideTheme(uri.toFilePath());
-    } on FormatException {
-      return false;
-    }
+  void _fallback() {
+    if (mounted && !_failed) setState(() => _failed = true);
   }
 
   @override
-  Widget build(BuildContext context) => _view;
+  Widget build(BuildContext context) =>
+      _failed ? const SizedBox.shrink() : _view;
 
-  late final _view = InAppWebView(
-    onWebViewCreated: (controller) async {
-      final document = _document;
-      if (document != null) {
-        await controller.loadUrl(
-            urlRequest: URLRequest(url: WebUri(document.url.toString())));
-      }
-    },
-    initialData: _document != null
-        ? null
-        : InAppWebViewInitialData(
-            data: _html,
-            baseUrl: WebUri(Uri.directory(
-              p.normalize(
-                  Directory(widget.theme.installDirectory).absolute.path),
-              windows: Platform.isWindows,
-            ).toString()),
-          ),
-    initialSettings: InAppWebViewSettings(
-      javaScriptEnabled: true,
-      javaScriptCanOpenWindowsAutomatically: false,
-      supportMultipleWindows: false,
-      allowFileAccess: true,
-      allowFileAccessFromFileURLs: false,
-      allowUniversalAccessFromFileURLs: false,
-      disableDefaultErrorPage: true,
-      cacheEnabled: false,
-      incognito: true,
-      transparentBackground: true,
-      useShouldInterceptRequest: true,
-    ),
-    shouldInterceptRequest: (controller, request) async {
-      if (_document != null) return _document.respond(request.url);
-      if (_allowsUri(request.url)) return null;
-      return WebResourceResponse(
-        data: Uint8List(0),
-        contentType: 'text/plain',
-        statusCode: 403,
-        reasonPhrase: 'Blocked by launcher',
-        headers: const <String, String>{'content-type': 'text/plain'},
-      );
-    },
-    shouldOverrideUrlLoading: (controller, action) async {
-      final uri = action.request.url;
-      return (_document?.isEntry(uri) ??
-              (uri?.scheme == 'file' && _allowsUri(uri)))
-          ? NavigationActionPolicy.ALLOW
-          : NavigationActionPolicy.CANCEL;
+  late final _view = buildThemeWebView(
+    document:
+        ThemeWebDocument(widget.theme, widget.theme.package.backgroundHtml),
+    transparent: true,
+    onCreated: (_) => mounted && !_failed,
+    onLoadFailure: _fallback,
+    onReceivedError: (_, request, error) {
+      if (request.isForMainFrame ?? false) _fallback();
     },
     onLoadStop: (controller, url) async {
       final script = _script;
       if (script != null && script.trim().isNotEmpty) {
-        await controller.evaluateJavascript(source: script);
+        try {
+          await controller.evaluateJavascript(source: script);
+        } catch (_) {
+          _fallback();
+        }
       }
     },
   );
