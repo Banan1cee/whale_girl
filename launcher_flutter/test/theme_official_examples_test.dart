@@ -14,6 +14,7 @@ void main() {
     'html-light-theme',
     'html-minimal-theme',
     'html-partial-theme',
+    'html-workspace-theme',
     'color-theme'
   ]) {
     test('$name developer ZIP installs and reopens without changing assets',

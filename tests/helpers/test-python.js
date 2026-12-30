@@ -17,7 +17,8 @@ function selectTestPython({ env = process.env, root = ROOT, platform = process.p
   for (const candidate of candidates) {
     let result;
     try {
-      result = spawn(candidate, ['-I', '-B', '-c', 'import sys; print(sys.executable)'], {
+      // -I ignores PYTHONUTF8. Request UTF-8 explicitly for paths on Windows.
+      result = spawn(candidate, ['-I', '-B', '-X', 'utf8', '-c', 'import sys; print(sys.executable)'], {
         encoding: 'utf8', timeout: 10000,
         env: { ...env, PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1' },
       });

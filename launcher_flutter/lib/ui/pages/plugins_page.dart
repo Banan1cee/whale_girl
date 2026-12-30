@@ -16,6 +16,7 @@ import '../../data/api/launcher_api.dart';
 import '../../data/plugins/plugin_market_category.dart';
 import '../../data/plugins/plugin_market_service.dart';
 import '../../data/theme/launcher_theme_package.dart';
+import 'plugin_permissions_dialog.dart';
 import 'theme_application_flow.dart';
 import '../../ui/widgets/theme_package_preview.dart';
 import '../../ui/tokens/launcher_tokens.dart';
@@ -1301,114 +1302,6 @@ class _PluginsPageState extends State<PluginsPage> {
   int _compareVersions(String left, String right) =>
       comparePluginVersions(left, right);
 
-  Future<PluginInstallPermissions?> _choosePluginPermissions(
-      InstalledPlugin item) async {
-    final manifest = item.manifest;
-    final providers = manifest.provides.keys.toSet();
-    // 普通宿主调用默认勾选；发图与语音封面会触达微信外部副作用，必须由用户单独勾选。
-    // 不勾选时不会出现在 approvedCalls 中，非 UI 调用默认也不授予它们。
-    final calls = manifest.calls
-        .where((call) => !pluginIndependentlyApprovedCalls.contains(call))
-        .toSet();
-    final dataAccess = manifest.dataAccess.toSet();
-    final hasIndependentCalls =
-        manifest.calls.any(pluginIndependentlyApprovedCalls.contains);
-    var fullAccess = false;
-    var chatAccess = false;
-    return showDialog<PluginInstallPermissions>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, update) => LauncherDialog(
-          width: 620,
-          danger: manifest.requiresFullAccess || manifest.requiresChatAccess,
-          title: H2('${item.enabled ? '更新权限' : '启用'} ${manifest.name}'),
-          actions: [
-            LauncherButton('取消', onPressed: () => Navigator.pop(dialogContext)),
-            LauncherButton('保存选择并启用',
-                kind: LauncherButtonKind.primary,
-                onPressed: (!manifest.requiresFullAccess || fullAccess) &&
-                        (!manifest.requiresChatAccess || chatAccess)
-                    ? () {
-                        Navigator.pop(
-                            dialogContext,
-                            PluginInstallPermissions(
-                              fullAccessApproved: fullAccess,
-                              chatAccessApproved: chatAccess,
-                              approvedProviders:
-                                  providers.toList(growable: false),
-                              approvedCalls: calls.toList(growable: false),
-                              approvedDataAccess:
-                                  dataAccess.toList(growable: false),
-                            ));
-                      }
-                    : null),
-          ],
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Small(manifest.requiresFullAccess
-                ? '4 级 Node 插件会以当前用户权限运行，可访问文件、网络和启动进程；下方选择只限制宿主能力，不能撤销系统权限。'
-                : '默认勾选清单声明的权限。取消单项后，宿主将拒绝对应调用或数据访问。'),
-            if (hasIndependentCalls) ...[
-              const SizedBox(height: 6),
-              const Small(
-                  'message.sendImage@1（排队发送图片）与 message.sendCover@1（排队发送语音封面）属于独立授权：默认不勾选，只有你明确勾选后才会授权；排队不等于已送达，可能产生外部副作用。'),
-            ],
-            if (manifest.requiresFullAccess)
-              LauncherCheckbox(
-                value: fullAccess,
-                label: '我确认授予完整系统权限',
-                onChanged: (value) => update(() => fullAccess = value),
-              ),
-            if (manifest.requiresChatAccess)
-              LauncherCheckbox(
-                value: chatAccess,
-                label: '我确认允许访问聊天数据',
-                onChanged: (value) => update(() => chatAccess = value),
-              ),
-            if (providers.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              const H2('扩展点'),
-              for (final key in manifest.provides.keys)
-                LauncherCheckbox(
-                  value: providers.contains(key),
-                  label: key,
-                  onChanged: (value) => update(
-                      () => value ? providers.add(key) : providers.remove(key)),
-                ),
-            ],
-            if (manifest.calls.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              const H2('宿主调用'),
-              for (final key in manifest.calls)
-                LauncherCheckbox(
-                  value: calls.contains(key),
-                  label: switch (key) {
-                    'message.sendCover@1' => '$key（独立授权：向微信排队发送语音封面，需手动勾选）',
-                    'message.sendImage@1' => '$key（独立授权：向微信排队发送图片，需手动勾选）',
-                    _ => key,
-                  },
-                  onChanged: (value) =>
-                      update(() => value ? calls.add(key) : calls.remove(key)),
-                ),
-            ],
-            if (dataAccess.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              const H2('额外数据访问'),
-              for (final key in manifest.dataAccess)
-                LauncherCheckbox(
-                  value: dataAccess.contains(key),
-                  label: key,
-                  onChanged: (value) => update(() =>
-                      value ? dataAccess.add(key) : dataAccess.remove(key)),
-                ),
-            ],
-          ]),
-        ),
-      ),
-    );
-  }
-
   Future<void> _enablePlugin(InstalledPlugin item) async {
     if (!_pluginsEnabled) {
       if (mounted) setState(() => _status = '请先启用插件、人设与主题总开关。');
@@ -1433,7 +1326,8 @@ class _PluginsPageState extends State<PluginsPage> {
       }
       return;
     }
-    final permissions = await _choosePluginPermissions(item);
+    final permissions = await showPluginPermissionsDialog(context, manifest,
+        enabled: item.enabled);
     if (permissions == null || !mounted) return;
     setState(() => _busyId = item.id);
     try {

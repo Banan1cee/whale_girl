@@ -21,10 +21,11 @@ PluginCatalogEntry marketEntry(String id,
     'description': '这是插件的完整介绍，用于检查卡片的文字截断、元数据对齐与详情页面展示。',
     'entry': theme ? 'theme.json' : 'plugin.wasm',
     'runtime': theme ? 'theme-runtime' : 'wasm-restricted',
-    'provides': {
-      if (!theme) 'tool.run@1': {'mode': 'tool', 'scope': 'manual'}
-    },
-    'calls': <String>[],
+    if (!theme)
+      'provides': {
+        'tool.run@1': {'mode': 'tool', 'scope': 'manual'}
+      },
+    if (!theme) 'calls': <String>[],
     if (!theme)
       'settingsSchema': {
         'type': 'object',

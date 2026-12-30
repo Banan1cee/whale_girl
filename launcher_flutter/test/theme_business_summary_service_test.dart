@@ -18,8 +18,11 @@ InstalledPlugin _plugin(String id, {bool theme = false, bool enabled = true}) {
     'minAppVersion': '4.5.0',
     'runtime': theme ? 'theme-runtime' : 'node-full',
     'entry': theme ? 'theme.json' : 'plugin.js',
-    'provides': <String, Object?>{},
-    'calls': <String>[],
+    if (!theme)
+      'provides': {
+        'tool.run@1': {'mode': 'tool', 'scope': 'manual'}
+      },
+    if (!theme) 'calls': <String>[],
     if (!theme) 'settingsSchema': {'token': 'private-token'},
   });
   return InstalledPlugin(

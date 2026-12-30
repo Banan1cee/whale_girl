@@ -30,6 +30,16 @@ test('all seven old guards select an available CI Python without requiring bundl
 
 function select(options) { return require(helperFile).selectTestPython(options); }
 const good = { status: 0, stdout: '/verified/python.exe\n' };
+test('isolated Python returns a non-ASCII executable path as UTF-8', () => {
+  const executable = path.resolve(root, '中文目录', 'python.exe');
+  assert.equal(select({ env: { WHALE_TEST_PYTHON: 'python' },
+    spawn(_file, args, options) {
+      assert.ok(args.includes('-I'), 'keep the probe isolated');
+      assert.equal(options.encoding, 'utf8');
+      assert.deepEqual(args.slice(args.indexOf('-X'), args.indexOf('-X') + 2), ['-X', 'utf8']);
+      return { status: 0, stdout: executable + '\r\n' };
+    } }), executable);
+});
 const missing = { status: null, error: Object.assign(new Error('fixture unavailable'), { code: 'ENOENT' }) };
 test('explicit Python path and PATH command are validated rather than checked with existsSync', () => {
   for (const command of ['C:/fixture with spaces/python.exe', 'python']) {

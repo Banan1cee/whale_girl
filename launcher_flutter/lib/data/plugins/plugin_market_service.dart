@@ -16,6 +16,7 @@ import 'plugin_settings_validation.dart';
 import 'official_plugin_records.dart';
 
 part 'legacy_plugin_upgrade.dart';
+part 'plugin_permissions.g.dart';
 
 const String pluginCatalogUrl =
     'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/index-v5.json';
@@ -48,6 +49,10 @@ const Set<String> pluginIndependentlyApprovedCalls = <String>{
   'message.sendImage@1',
   'message.sendCover@1',
 };
+
+final _grantEpoch = RegExp(
+    r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$',
+    caseSensitive: false);
 
 String _textValue(Object? value) => value is String ? value.trim() : '';
 
@@ -169,15 +174,16 @@ class PluginManifest {
   final String description;
 
   bool get requiresFullAccess => level == 4;
-  bool get requiresChatAccess =>
-      level == 3 &&
-      (dataAccess.isNotEmpty ||
-          provides.keys.any(
-            (key) =>
-                key.startsWith('chat.') ||
-                key.startsWith('model.') ||
-                key.startsWith('message.'),
-          ));
+  bool get requiresChatAccess => requiresChatAccessFor(provides.keys);
+
+  // The kernel checks the approved hooks, not every hook in the manifest.
+  bool requiresChatAccessFor(Iterable<String> providers) =>
+      level == 3 && providers.any(_chatDataProviders.contains);
+
+  Iterable<String> get availableCalls =>
+      calls.where((call) => !pluginDisabledCalls.contains(call));
+  Iterable<String> get defaultCalls => availableCalls
+      .where((call) => !pluginIndependentlyApprovedCalls.contains(call));
   bool get isTheme => raw['kind'] == 'theme';
 
   bool get isExecutableTheme => isTheme;
@@ -381,15 +387,10 @@ class PluginManifest {
         code: 'manifest_version_invalid',
       );
     }
-    final provides = _stringMap(raw['provides'], 'provides');
-    final calls = _stringList(raw['calls'], 'calls');
-    final dataAccess =
-        _stringList(raw['dataAccess'] ?? <Object?>[], 'dataAccess');
-    if (isTheme && (provides.isNotEmpty || calls.isNotEmpty)) {
-      throw const PluginMarketException('主题不得声明插件能力。');
-    }
     if (isTheme &&
         const <String>{
+          'provides',
+          'calls',
           'dataAccess',
           'settingsSchema',
           'agentTools',
@@ -398,19 +399,40 @@ class PluginManifest {
         }.any(raw.containsKey)) {
       throw const PluginMarketException('主题不得声明插件权限或执行设置。');
     }
-    if ((level == 1 || level == 2) && calls.isNotEmpty) {
-      throw const PluginMarketException('1–2 级插件不能声明 calls。');
-    }
-    if (level == 1 || level == 2) {
-      if (raw.containsKey('dataAccess')) {
-        throw const PluginMarketException('1–2 级插件不能声明 dataAccess。');
+    final provides = isTheme
+        ? const <String, dynamic>{}
+        : _stringMap(raw['provides'], 'provides');
+    final calls =
+        isTheme ? const <String>[] : _stringList(raw['calls'], 'calls');
+    final dataAccess = raw.containsKey('dataAccess')
+        ? _stringList(raw['dataAccess'], 'dataAccess')
+        : const <String>[];
+    if (level != null) {
+      if (provides.isEmpty) {
+        throw const PluginMarketException('插件至少需要声明一个扩展点。');
+      }
+      for (final provider in provides.entries) {
+        _validateProvider(
+            level, provider.key, provider.value as Map<String, dynamic>);
+      }
+      if (!calls.every(_callsByLevel[level]!.contains)) {
+        throw PluginMarketException('$level 级插件声明了不可用的宿主调用。');
+      }
+      if (raw.containsKey('dataAccess') &&
+          (!provides.keys.any(_chatDataProviders.contains) ||
+              !dataAccess.every(_dataAccessByLevel[level]!.contains))) {
+        throw const PluginMarketException('扩展点与额外数据访问权限不匹配。');
+      }
+      final timeout = raw['executionTimeoutMs'];
+      if (raw.containsKey('executionTimeoutMs') &&
+          (timeout is! int ||
+              timeout < _pluginMinTimeout ||
+              timeout > _pluginMaxTimeout)) {
+        throw const PluginMarketException('executionTimeoutMs 超出允许范围。');
       }
     }
-    if (isTheme && raw.containsKey('settingsSchema')) {
-      throw const PluginMarketException('主题不能声明 settingsSchema。');
-    }
     Map<String, dynamic>? settingsSchema;
-    if (raw['settingsSchema'] != null) {
+    if (raw.containsKey('settingsSchema')) {
       final schema = raw['settingsSchema'];
       if (schema is! Map) {
         throw const PluginMarketException('settingsSchema 必须是 JSON 对象。');
@@ -506,8 +528,33 @@ class PluginManifest {
 
   static String _text(Object? value) => value is String ? value.trim() : '';
 
+  static void _validateProvider(
+      int level, String name, Map<String, dynamic> descriptor) {
+    final rule = _providerRules[name];
+    if (rule == null || !_providersByLevel[level]!.contains(name)) {
+      throw PluginMarketException('$level 级插件不能使用扩展点 $name。');
+    }
+    final interval = rule.interval;
+    final priority = rule.priority;
+    bool within(Object? value, (int, int) range) =>
+        value is int && value >= range.$1 && value <= range.$2;
+    final fields = {
+      'mode',
+      'scope',
+      if (interval != null) 'intervalSeconds',
+      if (priority != null && descriptor['mode'] == 'route') 'priority',
+    };
+    if (!descriptor.keys.every(fields.contains) ||
+        !rule.modes.contains(descriptor['mode']) ||
+        !rule.scopes.contains(descriptor['scope']) ||
+        (interval != null && !within(descriptor['intervalSeconds'], interval)) ||
+        (priority != null && descriptor.containsKey('priority') &&
+            !within(descriptor['priority'], priority))) {
+      throw PluginMarketException('扩展点 $name 的声明无效。');
+    }
+  }
+
   static Map<String, dynamic> _stringMap(Object? value, String field) {
-    if (value == null) return <String, dynamic>{};
     if (value is! Map) {
       throw PluginMarketException('$field 必须是 JSON 对象。');
     }
@@ -524,7 +571,6 @@ class PluginManifest {
   }
 
   static List<String> _stringList(Object? value, String field) {
-    if (value == null) return <String>[];
     if (value is! List) {
       throw PluginMarketException('$field 必须是 JSON 数组。');
     }
@@ -1898,9 +1944,6 @@ class PluginMarketService {
     if (manifest.requiresFullAccess && !permissions.fullAccessApproved) {
       throw const PluginMarketException('4 级插件需要明确确认完整系统权限。');
     }
-    if (manifest.requiresChatAccess && !permissions.chatAccessApproved) {
-      throw const PluginMarketException('3 级插件需要明确确认聊天数据访问。');
-    }
     List<String> selection(
       List<String>? requested,
       List<String> allowed,
@@ -1926,17 +1969,17 @@ class PluginMarketService {
       manifest.provides.keys.toList(growable: false),
       'provider',
     );
+    final needsChat = manifest.requiresChatAccessFor(approvedProviders);
+    if (needsChat && !permissions.chatAccessApproved) {
+      throw const PluginMarketException('3 级插件需要明确确认聊天数据访问。');
+    }
     // Explicit selection may include the independently authorized calls; the
     // default list intentionally omits them (never auto-granted).
     final requestedCalls = permissions.approvedCalls == null
-        ? manifest.calls
-            .where(
-              (call) => !pluginIndependentlyApprovedCalls.contains(call),
-            )
-            .toList(growable: false)
+        ? manifest.defaultCalls.toList(growable: false)
         : selection(
             permissions.approvedCalls,
-            manifest.calls,
+            manifest.availableCalls.toList(growable: false),
             'call',
           );
     final approvedDataAccess = selection(
@@ -1945,13 +1988,16 @@ class PluginMarketService {
       'dataAccess',
     );
     final settings = await readSettings(id);
+    _validateSettings(manifest, settings);
     final grant = <String, dynamic>{
       'enabled': true,
       'level': manifest.level!,
       'fullAccess': manifest.requiresFullAccess,
       'nodeFullConfirmed': manifest.requiresFullAccess,
-      'chatConfirmed': manifest.requiresChatAccess,
-      'approvedDataAccess': approvedDataAccess,
+      'chatConfirmed': needsChat,
+      'approvedDataAccess': manifest.level == 3 && !needsChat
+          ? const <String>[]
+          : approvedDataAccess,
       'epoch': _uuidLike(),
       'packageHash': item.bundle.packageSha256,
       'manifestHash': item.bundle.manifestSha256,
@@ -2037,17 +2083,23 @@ class PluginMarketService {
     }
   }
 
-  Future<void> saveSettings(String id, Map<String, dynamic> settings) async {
+  static List<int> _validateSettings(
+      PluginManifest manifest, Map<String, dynamic> settings) {
     final encoded = utf8.encode(jsonEncode(settings));
     if (encoded.length > pluginSettingsLimit) {
       throw const PluginMarketException('插件设置超过 64 KiB。');
     }
+    final schema = manifest.settingsSchema;
+    if (schema != null) validatePluginSettings(schema, settings);
+    return encoded;
+  }
+
+  Future<void> saveSettings(String id, Map<String, dynamic> settings) async {
     final installed = (await listInstalled()).where((item) => item.id == id);
     if (installed.isEmpty) {
       throw const PluginMarketException('插件尚未安装。');
     }
-    final schema = installed.first.manifest.settingsSchema;
-    if (schema != null) validatePluginSettings(schema, settings);
+    final encoded = _validateSettings(installed.first.manifest, settings);
     final installDir = installed.first.installDirectory;
     if (FileSystemEntity.typeSync(installDir, followLinks: false) !=
         FileSystemEntityType.directory) {
@@ -2367,11 +2419,40 @@ class PluginMarketService {
     final file = File(p.join(installDir, 'grant.json'));
     if (!await file.exists()) return false;
     try {
+      if (await file.length() > 2 * pluginSettingsLimit) return false;
       final value = jsonDecode(await file.readAsString());
       if (value is! Map<String, dynamic> || value['enabled'] != true) {
         return false;
       }
-      return value['level'] == bundle.manifest.level &&
+      final manifest = bundle.manifest;
+      final epoch = value['epoch'];
+      final settings = value['settings'];
+      if (epoch is! String || !_grantEpoch.hasMatch(epoch) ||
+          settings is! Map<String, dynamic>) {
+        return false;
+      }
+      _validateSettings(manifest, settings);
+      final providers = value['approvedProviders'];
+      final calls = value['approvedCalls'];
+      final access = value.containsKey('approvedDataAccess')
+          ? value['approvedDataAccess']
+          : manifest.dataAccess.isEmpty
+              ? const <String>[]
+              : null;
+      bool subset(Object? selected, Iterable<String> allowed) =>
+          selected is List &&
+          selected.toSet().length == selected.length &&
+          selected.every((key) => key is String && allowed.contains(key));
+      // Do not silently repair stale grants while listing installed plugins.
+      // Saving a fresh selection is the only way to restore consent.
+      return value['level'] == manifest.level &&
+          value['fullAccess'] == manifest.requiresFullAccess &&
+          value['nodeFullConfirmed'] == manifest.requiresFullAccess &&
+          subset(providers, manifest.provides.keys) &&
+          subset(calls, manifest.availableCalls) &&
+          subset(access, manifest.dataAccess) &&
+          value['chatConfirmed'] ==
+              manifest.requiresChatAccessFor((providers as List).cast<String>()) &&
           value['packageHash'] == bundle.packageSha256 &&
           value['manifestHash'] == bundle.manifestSha256 &&
           value['entryHash'] == bundle.entrySha256;

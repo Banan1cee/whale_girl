@@ -75,6 +75,173 @@ void main() {
     expect(grant['approvedDataAccess'], isEmpty);
   });
 
+  test('chat consent and disabled calls match the kernel registry', () {
+    final registry = jsonDecode(
+        File('../src/services/pluginProtocolRegistry.json').readAsStringSync());
+    final levels = registry['levels'];
+    final manifest = service.validatePackage(_permissionZip()).manifest;
+    for (final key in levels['3']['providers'] as List) {
+      final access = registry['providers'][key]['dataAccess'];
+      expect(manifest.requiresChatAccessFor([key as String]),
+          access is List && access.isNotEmpty,
+          reason: key);
+    }
+    final calls = (levels['4']['calls'] as List).cast<String>();
+    expect(
+        pluginDisabledCalls,
+        calls
+            .where((key) => registry['calls'][key]['enabled'] == false)
+            .toSet());
+    expect(
+        () => PluginManifest.parse({
+              ...manifest.raw,
+              'calls': ['status.read@1']
+            }),
+        throwsA(isA<PluginMarketException>()));
+  });
+
+  test('level 3 chat consent follows only the selected providers after reopen',
+      () async {
+    final bundle = service.validatePackage(_permissionZip());
+    final plugin = await service.install(bundle);
+    final file = File('${plugin.installDirectory}/grant.json');
+    final reopened = PluginMarketService(rootDirectory: directory.path);
+    addTearDown(reopened.close);
+
+    for (final providers in [
+      <String>[],
+      ['tool.run@1'],
+      ['chat.prompt@1'],
+      ['tool.run@1', 'chat.prompt@1'],
+    ]) {
+      final chat = providers.contains('chat.prompt@1');
+      if (chat) {
+        await expectLater(
+          service.enable(plugin.id,
+              PluginInstallPermissions(approvedProviders: providers)),
+          throwsA(isA<PluginMarketException>()),
+        );
+        expect(await file.exists(), isFalse);
+      }
+      await service.enable(
+          plugin.id,
+          PluginInstallPermissions(
+            approvedProviders: providers,
+            chatAccessApproved: chat,
+          ));
+      final grant = jsonDecode(await file.readAsString()) as Map;
+      expect(grant['approvedProviders'], providers);
+      expect(grant['chatConfirmed'], chat);
+      expect(grant['approvedDataAccess'], chat ? ['model.prompt'] : isEmpty);
+      expect((await reopened.listInstalled()).single.enabled, isTrue);
+      await reopened.disable(plugin.id);
+      expect((await service.listInstalled()).single.enabled, isFalse);
+    }
+  });
+
+  test('a stale chat confirmation cannot make an invalid grant look active',
+      () async {
+    final plugin =
+        await service.install(service.validatePackage(_permissionZip()));
+    final file = File('${plugin.installDirectory}/grant.json');
+    for (final chat in [false, true]) {
+      final selection = PluginInstallPermissions(
+          approvedProviders: chat ? ['chat.prompt@1'] : ['tool.run@1'],
+          chatAccessApproved: true);
+      await service.enable(plugin.id, selection);
+      final grant = jsonDecode(await file.readAsString()) as Map;
+      expect(grant['chatConfirmed'], chat);
+      grant['chatConfirmed'] = !chat;
+      await file.writeAsString(jsonEncode(grant));
+      expect((await service.listInstalled()).single.enabled, isFalse);
+      expect(jsonDecode(await file.readAsString()), grant);
+      await service.enable(plugin.id, selection);
+      expect((await service.listInstalled()).single.enabled, isTrue);
+    }
+  });
+
+  test('rejects invalid permission fields before authorization', () {
+    final manifest = service.validatePackage(_permissionZip(level: 4)).manifest;
+    for (final invalid in [
+      {
+        'calls': ['stickers.retry@1']
+      },
+      {'calls': null},
+      {'dataAccess': null},
+      {
+        'dataAccess': ['model.system']
+      },
+      {
+        'provides': {
+          'chat.search@1': {'mode': 'enhance', 'scope': 'all'}
+        }
+      },
+      {
+        'provides': {
+          'unknown@1': {'mode': 'tool', 'scope': 'manual'}
+        }
+      },
+      {
+        'provides': {
+          'chat.prompt@1': {'mode': 'tool', 'scope': 'manual'}
+        }
+      },
+      {'settingsSchema': null},
+      {'executionTimeoutMs': null},
+      {'executionTimeoutMs': 99},
+      {'executionTimeoutMs': 120001},
+    ]) {
+      expect(() => PluginManifest.parse({...manifest.raw, ...invalid}),
+          throwsA(isA<PluginMarketException>()),
+          reason: invalid.toString());
+    }
+  });
+
+  test('invalid grant epoch and settings do not appear enabled after restart',
+      () async {
+    final item = await service.install(service.validatePackage(_pluginZip()));
+    await service.enable(item.id);
+    final file = File('${item.installDirectory}/grant.json');
+    final grant = jsonDecode(await file.readAsString()) as Map;
+    for (final invalid in [
+      {'epoch': 'broken'},
+      {'settings': <String>[]},
+      {
+        'settings': {'value': 'x' * pluginSettingsLimit}
+      },
+    ]) {
+      await file.writeAsString(jsonEncode({...grant, ...invalid}));
+      expect((await service.listInstalled()).single.enabled, isFalse);
+    }
+  });
+
+  test('reserved calls cannot be granted, independent calls stay opt-in',
+      () async {
+    final plugin = await service
+        .install(service.validatePackage(_permissionZip(level: 4)));
+    final file = File('${plugin.installDirectory}/grant.json');
+    await expectLater(
+        service.enable(plugin.id), throwsA(isA<PluginMarketException>()));
+    await service.enable(
+        plugin.id, const PluginInstallPermissions(fullAccessApproved: true));
+    final grant = jsonDecode(await file.readAsString()) as Map;
+    expect(grant['approvedCalls'], ['status.read@1']);
+    expect(grant['chatConfirmed'], isFalse);
+    await expectLater(
+        service.enable(
+            plugin.id,
+            const PluginInstallPermissions(
+                fullAccessApproved: true, approvedCalls: ['message.submit@1'])),
+        throwsA(isA<PluginMarketException>()));
+    expect(jsonDecode(await file.readAsString()), grant);
+    await service.enable(
+        plugin.id,
+        const PluginInstallPermissions(
+            fullAccessApproved: true, approvedCalls: ['message.sendImage@1']));
+    expect(jsonDecode(await file.readAsString())['approvedCalls'],
+        ['message.sendImage@1']);
+  });
+
   test('lists residual plugin data directories without installed packages',
       () async {
     final pluginsRoot = '${directory.path}/data/plugins';
@@ -410,6 +577,29 @@ void main() {
   });
 }
 
+Uint8List _permissionZip({int level = 3}) {
+  final manifest = jsonDecode(_manifestJson()) as Map<String, dynamic>;
+  manifest['level'] = level;
+  manifest['provides']['chat.prompt@1'] = {'mode': 'enhance', 'scope': 'all'};
+  manifest['dataAccess'] = ['model.prompt'];
+  if (level == 4) {
+    manifest['runtime'] = 'node-full';
+    manifest['entry'] = 'plugin.js';
+    manifest['calls'] = [
+      'status.read@1',
+      'message.submit@1',
+      'message.sendImage@1',
+      'message.sendCover@1',
+    ];
+  }
+  final archive = Archive()
+    ..addFile(ArchiveFile.string('plugin.json', jsonEncode(manifest)))
+    ..addFile(level == 4
+        ? ArchiveFile.string('plugin.js', 'exports.providers = {};')
+        : ArchiveFile.bytes('plugin.wasm', [0, 97, 115, 109, 1, 0, 0, 0]));
+  return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
+}
+
 Uint8List _pluginZip() {
   final archive = Archive()
     ..addFile(ArchiveFile.string('plugin.json', _manifestJson()))
@@ -464,8 +654,6 @@ String _executableThemeManifestJson({String minAppVersion = '4.5.0'}) =>
       'description': '测试可执行主题。',
       'entry': 'theme.json',
       'runtime': 'theme-runtime',
-      'provides': <String, dynamic>{},
-      'calls': <String>[],
     });
 
 String _executableThemeJson() => jsonEncode(<String, dynamic>{
