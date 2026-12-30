@@ -86,6 +86,15 @@ try {
   check('package.json 版本 = CHANGELOG 最新条目', Boolean(m) && m[1] === pkg.version,
     `package=${pkg.version} changelog=${m ? m[1] : '没找到'}`);
 
+  try {
+    const { checkRelease, publishedVersion } = require('./release-notes');
+    const published = publishedVersion(JSON.parse(read('release-manifest.json')));
+    checkRelease(cl, pkg.version, published);
+    check('Windows 发布状态、弹窗留言与发布说明', true, '正式版 ' + published);
+  } catch (error) {
+    check('Windows 发布状态、弹窗留言与发布说明', false, error.message);
+  }
+
   // 6) 一个改动 = 一个版本号：不允许重复版本 / 跳号 / 空条目
   const heads = [...cl.matchAll(/^##\s*([0-9]+)\.([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?\s*$/gm)].map((x) => ({
     raw: x[1] + '.' + x[2] + (x[3] === undefined ? '' : '.' + x[3]) + (x[4] === undefined ? '' : '.' + x[4]),

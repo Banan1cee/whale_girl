@@ -35,7 +35,7 @@
 
 ## 시작하기
 
-Windows 10 또는 11에서 위챗 4.x에 로그인하세요. 처음에는 보조 계정으로 테스트해 보세요. 위챗과 Whale Girl은 같은 권한으로 실행하고, 설치 경로는 `D:\WhaleGirl`처럼 영문과 숫자로 지정하는 것이 좋습니다.
+Windows 10 또는 11에서 [호환되는 위챗 버전](接入微信.md)에 로그인하세요. 처음에는 보조 계정으로 테스트해 보세요. 위챗과 Whale Girl은 같은 권한으로 실행하고, 설치 경로는 `D:\WhaleGirl`처럼 영문과 숫자로 지정하는 것이 좋습니다.
 
 1. [릴리스 페이지](https://github.com/Banan1cee/whale_girl/releases/latest)에서 전체 설치 파일인 `whale-girl-<버전>-setup.exe`를 받아 실행하세요.
 2. 바탕 화면에서 ‘鲸鲸’을 열고 ‘设置’에서 모델을 선택하세요. 필요한 경우 API 키를 입력합니다.
@@ -133,7 +133,7 @@ Linux 버전은 프로세스 관리자, CLI, Flutter와 웹 제어 화면, Xvfb,
 상세 문서는 중국어로 제공됩니다.
 
 - **사용 방법**　[설정과 관리 명령](设置说明.md) · [캐릭터 설정 공유](人设打包与分享.md) · [위챗 연결과 다중 계정](接入微信.md) · [일기와 문제 해결](日记功能.md) · [모멘트](朋友圈实现.md) · [검색 방식](搜索模块.md)
-- **운영과 개발**　[로그, 백업 및 복구](维护手册.md) · [아키텍처](架构总览.md) · [Linux 설치 및 검증](linux-deployment.md) · [빌드와 서명](打包与签名.md)
+- **운영과 개발**　[로그 확인](功能日志.md) · [메모리 관리](记忆系统.md) · [아키텍처](架构总览.md) · [Linux 설치 및 검증](linux-deployment.md) · [빌드와 서명](打包与签名.md)
 - **플러그인**　[플러그인 제작](插件作者入门.md) · [마켓 규칙](插件市场规范.md) · [플러그인 안전성 검사](插件安全检测.md) · [플러그인 설치](插件下载指南.md)
 - **변경 기록**　[Windows 변경 기록](CHANGELOG.md) · [Linux 변경 기록](linux/CHANGELOG.md) · [Docker 변경 기록](docker/CHANGELOG.md)
 
@@ -141,7 +141,7 @@ Linux 버전은 프로세스 관리자, CLI, Flutter와 웹 제어 화면, Xvfb,
 
 <img align="right" src="images/readme/coding.webp" width="118" alt="동그란 안경을 쓰고 코딩하는 쿠지라짱">
 
-빌드와 릴리스 과정은 [기여 안내서](../CONTRIBUTING.md)에 있습니다. 코어는 CommonJS를 사용하며 런타임 npm 의존성이 없습니다. `npm test`와 `npm run ci`로 검증할 수 있습니다. [회귀 테스트 범위](回归测试覆盖对照.md)
+빌드와 릴리스 과정은 [기여 안내서](../CONTRIBUTING.md)에 있습니다. 코어는 CommonJS를 사용하며 런타임 npm 의존성이 없습니다. `npm test`와 `npm run ci`로 검증할 수 있습니다.
 
 <details>
 <summary><strong>프로젝트 구조와 로컬 데이터</strong></summary>

@@ -35,7 +35,7 @@
 
 ## はじめに
 
-Windows 10 または 11 で WeChat 4.x にログインします。最初はサブアカウントがおすすめです。WeChat と Whale Girl は同じ権限で起動し、インストール先には `D:\WhaleGirl` などの英数字のパスを選んでください。
+Windows 10 または 11 で [対応するバージョンの WeChat](接入微信.md) にログインします。最初はサブアカウントがおすすめです。WeChat と Whale Girl は同じ権限で起動し、インストール先には `D:\WhaleGirl` などの英数字のパスを選んでください。
 
 1. [リリースページ](https://github.com/Banan1cee/whale_girl/releases/latest)で初回用のフルインストーラー `whale-girl-<バージョン>-setup.exe` をダウンロードし、実行します。
 2. デスクトップの「鲸鲸」を開き、「设置」でモデルを選びます。必要に応じて API キーを入力してください。
@@ -133,7 +133,7 @@ Docker と Compose を用意し、`compose.yaml` を含むソースを展開し�
 詳しい手順は中国語のドキュメントでご覧いただけます。
 
 - **使い方**　[設定と管理コマンド](设置说明.md) · [キャラクター設定の共有](人设打包与分享.md) · [WeChat 接続と複数アカウント](接入微信.md) · [日記とトラブル対応](日记功能.md) · [モーメンツ](朋友圈实现.md) · [検索の仕組み](搜索模块.md)
-- **運用と開発**　[ログ、バックアップ、復旧](维护手册.md) · [アーキテクチャ](架构总览.md) · [Linux の導入と検証](linux-deployment.md) · [ビルドと署名](打包与签名.md)
+- **運用と開発**　[ログの確認](功能日志.md) · [メモリの管理](记忆系统.md) · [アーキテクチャ](架构总览.md) · [Linux の導入と検証](linux-deployment.md) · [ビルドと署名](打包与签名.md)
 - **プラグイン**　[プラグインの作成](插件作者入门.md) · [マーケットの規約](插件市场规范.md) · [プラグインの安全性チェック](插件安全检测.md) · [プラグインの導入](插件下载指南.md)
 - **リリース**　[Windows 更新履歴](CHANGELOG.md) · [Linux 更新履歴](linux/CHANGELOG.md) · [Docker 更新履歴](docker/CHANGELOG.md)
 
@@ -141,7 +141,7 @@ Docker と Compose を用意し、`compose.yaml` を含むソースを展開し�
 
 <img align="right" src="images/readme/coding.webp" width="118" alt="丸眼鏡でコードを書く鯨鯨">
 
-ビルドとリリースの手順は [CONTRIBUTING.md](../CONTRIBUTING.md) にあります。コアは CommonJS で、実行時の npm 依存はありません。`npm test` と `npm run ci` で検証できます。[回帰テスト一覧](回归测试覆盖对照.md)
+ビルドとリリースの手順は [CONTRIBUTING.md](../CONTRIBUTING.md) にあります。コアは CommonJS で、実行時の npm 依存はありません。`npm test` と `npm run ci` で検証できます。
 
 <details>
 <summary><strong>プロジェクト構成とローカルデータ</strong></summary>

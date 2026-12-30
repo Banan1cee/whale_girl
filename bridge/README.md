@@ -29,7 +29,7 @@ bridge/
 ├─ listener_db.py        # 监听型数据库快照/轮询缓存
 ├─ group_idle.py         # 群聊沉默开场触发器（持久决策在 Node 侧）
 ├─ desktop_pipe*.py      # Windows 桌面内核命名管道传输（HTTP/1.1）
-├─ bg_sender.py          # 零焦点发送通道（见 docs/微信消息后台发送.md）
+├─ bg_sender.py          # 后台发送通道（见 docs/微信消息后台发送.md）
 ├─ msg_pipeline.py       # 消息调度：同一会话串行、跨会话并发
 ├─ sticker_transport.py  # 表情包一次性发送（fail-closed，mock 可测）
 ├─ config_values.py      # 配置布尔/整数/小数、wechat.bgSend
@@ -60,22 +60,19 @@ send_text()                        发（send_lock 串行，UIA 只能一个线�
 - `wechat.pipelineWorkers`（默认 4）：同时处理几个会话
 - `wechat.pipelineQueueLimit`（默认 8）：单个会话最多积压几条，超出丢最早的
 - `WHALE_PIPELINE_WORKERS=1`：立刻退回旧的全串行行为（排查用）
-- 自检：`python scripts/bridge-pipeline-selftest.py`（不需要微信）
+- 离线回归可在仓库根目录运行 `python -B -m unittest discover -s tests -p "test_wechat_reliability.py"`，核对收件箱去重、重启恢复和处理结果不明的路径。
 
 不同会话并行，同一会话严格保序；一张长截图的 OCR 不会挡住其他会话。配置范围由
 `configSchema.js` 与 `runtime_config.py` 约束（并发 1–16，单会话积压 1–32）。
 
-## 零焦点发送：`bg_sender.py`
+## 后台发送与焦点变化
 
-按 `docs/微信消息后台发送.md` 实现的**零焦点**发送通道：`PostMessage` 伪焦点 +
-GBK 字节 `WM_CHAR` + `PostMessage` 点发送按钮，全程不碰前台。
+后台通道通过窗口消息和 UIA 操作会话与输入框。具体输入方式取决于微信版本和消息内容，可能整段写入或分段发送字符。后台严格模式禁止失败后改用前台，窗口恢复或微信自身的操作仍可能改变焦点。
 
-- 对外只有 `send(text, chat, hwnd, log, ...) -> (ok, reason)` 和 `probe()`
-- `reason` 是稳定枚举（`sent` / `minimized` / `chat_not_found` / `uipi_denied` …），
-  `sender_mixin.py` 据此决定要不要退回旧通道
-- 不依赖 `wechatauto` 的 GUI 驱动，所以 UIA 引擎假死时它照样能用
-- 纯逻辑自检：`python scripts/bg-selftest.py`（不需要微信在线）
-- 实机自检：`python -m bridge --bg-probe`（会打印前后前台窗口号）
+在微信 4.2.2.13 和 4.2.2.16 上，自动和后台严格模式仅发文字。图片、表情包、语音和翻唱请切换到「仅前台」。兼容范围、窗口状态和回退条件见[微信消息后台发送](../docs/微信消息后台发送.md)。
+
+- 后台发送逻辑自检可运行 `python -B scripts/bg-selftest.py`，无需登录微信。
+- 实机环境可用 `python -m bridge --bg-probe` 做只读检查。该检查无法证明消息已送达。
 
 ## 持久交接与朋友圈模块
 

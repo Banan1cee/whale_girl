@@ -4,7 +4,7 @@
 
 ## AI 插件创作入口
 
-插件市场列表前展示官方 `whale-plugin-author`、安装与制作提示词和作者入门链接。正式源为 `Muzi0336/WG-plugins` 仓库的 `scripts/skills/whale-plugin-author`，当前作者 Skill 1.4.0 覆盖功能插件、Schema 1 主题与表情资源包（具体以安装后的 `SKILL.md` 版本为准）；官网不复制维护 skill，不在浏览器执行下载安装。入口文案与安装命令以 `scripts/build-website.js` 的 `pluginAuthorEntry()` 为准，作者入门链接指向仓库 `docs/插件作者入门.md`。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
+插件市场列表前展示官方 `whale-plugin-author`、安装与制作提示词和作者入门链接。正式源为 `Muzi0336/WG-plugins` 仓库的 `scripts/skills/whale-plugin-author`，[作者 Skill](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/SKILL.md)覆盖功能插件、Schema 1 主题与表情资源包（具体以安装后的 `SKILL.md` 版本为准）；官网不复制维护 skill，不在浏览器执行下载安装。入口文案与安装命令以 `scripts/build-website.js` 的 `pluginAuthorEntry()` 为准，作者入门链接指向仓库 `docs/插件作者入门.md`。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
 
 ## 修改指南
 
@@ -154,7 +154,7 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 ### 资源与许可
 
-- `images/launcher-icon.png` 需与 Flutter 启动器 `launcher_flutter/assets/branding/app.png` 字节一致（`tests/website-brand.test.js` 校验），同时用于页头、页脚和 favicon。图标原创角色作者为上善无形，本项目图标为二创作品；署名与使用边界见 `docs/NOTICE.md`。
+- `images/launcher-icon.png` 需与 Flutter 启动器 `launcher_flutter/assets/branding/app.png` 字节一致（`tests/documentation.test.js` 校验），同时用于页头、页脚和 favicon。图标原创角色作者为上善无形，本项目图标为二创作品；署名与使用边界见 `docs/NOTICE.md`。
 - 01 / 02 / 03 角色场景使用项目现有鲸鱼娘素材：`assets/stickers/开心/whale-02078503148a8b78.png`、`assets/stickers/傲娇/whale-05e27f4bea539577.png`、`assets/stickers/傲娇/whale-fc820657b91d8fa7.png`。在 `website/images/` 保存 WebP 网页副本（共约 197 KiB），原图未修改。
 - 不引入未授权字体、图片、视频或第三方脚本；新增外部素材需先确认许可证并补充署名。
 - 团队与致谢头像为对应 GitHub 个人资料头像的本地快照，保存在 `images/team/`，仅用于对应成员身份展示，不作为可再分发的通用素材。成员名称、职责和寄语来自团队确认；不公开提交邮箱。

@@ -90,7 +90,11 @@ const palette = await whale.assets.readJson('ui/palette.json');
 const template = await whale.assets.readText('ui/card.html');
 ```
 
-模块请通过 `import('./main.mjs')` 或 `<script type="module" src="main.mjs"></script>` 引入，并将模块及其依赖逐项列入 `ui.assets`。避免依赖 `fetch`，页面的 `connect-src` 仍为 `'none'`。
+模块可通过 `import('./main.mjs')` 引入。将模块及其依赖逐项列入 `ui.assets`。页面的 `connect-src` 为 `'none'`，请使用本地模块加载。也可以直接在 HTML 中写入以下标签。
+
+```html
+<script type="module" src="main.mjs"></script>
+```
 
 当前验证包括 Dart 通信契约测试、JavaScript SDK 执行测试、路径测试、schema 1 主题安装/重启读取及壳层恢复组件测试。Windows、Linux、macOS 原生 WebView 的通信时序、输入法、资源加载和安装环境仍需实机验收。
 
@@ -145,6 +149,11 @@ if (deferred) await whale.theme.presented()
 
 ### 启动页媒体
 
-示例使用本地静音 MP4，解码失败时换用 GIF，最后保留矢量标识。将图片、GIF、MP4 或 WebM 列入 `ui.assets`，例如 `["ui/orbit.mp4","ui/orbit.gif"]`。单个资源不超过 2 MiB。相对路径以 HTML 所在目录为起点，使用 `<video muted autoplay loop playsinline src="orbit.mp4"></video>` 或 `<img src="orbit.gif" alt="">`。减少动态效果时禁用媒体。只允许离线包内资源，视频播放取决于系统解码器，不等待播放结束。
+示例使用本地静音 MP4，解码失败时换用 GIF，最后保留矢量标识。将图片、GIF、MP4 或 WebM 列入 `ui.assets`，例如 `["ui/orbit.mp4","ui/orbit.gif"]`。单个资源不超过 2 MiB。相对路径以 HTML 所在目录为起点。只允许离线包内资源，视频播放取决于系统解码器，进入工作台无需等待播放结束。减少动态效果时禁用媒体。按需选择下面的标签。
+
+```html
+<video muted autoplay loop playsinline src="orbit.mp4"></video>
+<img src="orbit.gif" alt="">
+```
 
 启动页可监听 `window` 的 `whale:startup` 事件，读取 `window.whaleStartupStep`。阶段 0、1、2、3 分别为准备工作台、加载主题、连接本地服务、绘制工作台。先读取当前阶段再监听变更。阶段编号不代表精确的剩余时长。

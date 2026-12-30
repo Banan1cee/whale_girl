@@ -177,7 +177,9 @@ Flutter SDK 需在 PATH 中，也可传 `-Flutter <flutter.bat 的路径>`。产
 - [ ] 提交信息按第三节的四段格式写，每条改动归到正确的类
 - [ ] 新增 / 修改的行为有对应测试，且**修复前会失败、修复后通过**
 - [ ] 提交前跑过 `node scripts/check-layers.js`、`node scripts/release-check.js`、`node scripts/privacy-scan.js .`
-- [ ] 改到用户看得到的行为时，在 `docs/CHANGELOG.md` 加一段（Linux / Docker 写各自独立 changelog；版本号我们合并时统一提）
+- [ ] 用户可见改动按版本写进 [Windows 更新记录](docs/CHANGELOG.md)，Linux / Docker 分别写入各自的更新记录。分类内容会合并成发布说明，技术细节可放进「开发记录」。弹窗可单独留言，保留维护者原文。
+- [ ] 开发版首条不标状态，中间版本先标 `> 未发布`。升版或回写正式清单后运行 `node scripts/release-notes.js --sync-status`，核对[发布预览](docs/打包与签名.md)并重新运行发布自检。
+- [ ] 按实际改动更新操作指南、配置示例、权限和隐私说明，运行 `node tests/documentation.test.js` 检查链接与测试路径。README 及翻译只维护长期介绍和入口，日常发版无需修改。
 - [ ] 修的是 bug 就在 `docs/BUGS.md` 加一行：现象 / 根因 / 修复 / 版本 / 回归测试
 - [ ] `git status` 里没有 `data/`、`config.json`、`wechatauto_db/`、日志、缓存、安装包产物
 - [ ] 没有提交任何真实 Key 或 wxid

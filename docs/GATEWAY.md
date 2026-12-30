@@ -230,6 +230,6 @@ curl -X POST "http://127.0.0.1:8787/webhook/wechat" \
 
 `server.allowRemote=true` + 请求头 `x-bot-token`（等于 `gateway.wechat.inboundToken`，且不能是默认值 `change-me-wechat`）只用于**外部网关、第三方脚本等直接访问内核 `/api/*` 的远程客户端**（判定见 `src/http/security.js` 的 `remoteAuthorized` / `checkRequest`）。仓库自带的两个桌面客户端不是远程 HTTP 客户端：
 
-- **Flutter 启动器**只连接同机内核：默认走本机 IPC（Windows 命名管道、Linux/macOS Unix 套接字），HTTP 回退或独立内核模式下也只使用本机回环地址（`127.0.0.1:8787` 或配置的本机端口）；没有“远程内核地址”设置，也不发送 `x-bot-token`。`LauncherApi` 在构造时就会拒绝非回环 HTTP `baseUrl`（`http://127.0.0.1`、`http://localhost`、`http://[::1]` 之外报参数错误），而不是等请求时静默 403。
+- **Flutter 启动器**只连接同机内核：Windows 桌面自管内核默认走当前用户的命名管道。Linux 桌面和 macOS 需显式设置 `WHALE_DESKTOP_IPC=1` 并满足[对应模式条件](架构总览.md#本地连接)才使用 Unix 域套接字。Linux Supervisor 的控制套接字与内核连接相互独立。HTTP 回退或独立内核模式下也只使用本机回环地址（`127.0.0.1:8787` 或配置的本机端口）；没有“远程内核地址”设置，也不发送 `x-bot-token`。`LauncherApi` 在构造时就会拒绝非回环 HTTP `baseUrl`（`http://127.0.0.1`、`http://localhost`、`http://[::1]` 之外报参数错误），而不是等请求时静默 403。
 - **手机远程控制台**（`tools/remote-console/`）是“手机 →（Tailscale/HTTPS）→ 电脑上的控制台 → 本机内核”的代理：手机只凭控制台自己的配对 Key 访问控制台；控制台在电脑上运行时，直连内核分支固定请求 `http://127.0.0.1:<内核端口>`，桌面引导模式经本机启动器代理，两条路径都不带 `x-bot-token`。如果内核仍对直连请求返回 401/403，控制台会把内核给出的拒绝原因透回手机（并提示仅支持本机回环）。
 - 不支持把启动器或远程控制台指向另一台机器的内核；跨机使用请交给带 `x-bot-token` 的外部网关/API 客户端，或从手机访问运行在电脑上的控制台。

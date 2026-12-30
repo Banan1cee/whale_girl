@@ -17,7 +17,7 @@
 
 <p align="center"><a href="https://github.com/Banan1cee/whale_girl/releases/latest"><strong>下载 Windows 安装包</strong></a> · <a href="https://wgirl.zyyc.cc/">官网</a> · <a href="docs/接入微信.md">使用指南</a> · <a href="https://github.com/Banan1cee/whale_girl/issues">反馈问题</a></p>
 
-> **版本说明：** 本文也介绍主分支正在开发的能力（如内置知识库和 Linux / Docker）。当前正式安装包仍为 4.6.4，具体可用功能请以 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 的版本说明为准。
+> 本文也介绍主分支正在开发的功能。已发布安装包的功能和使用限制请看 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest)。
 
 鲸鲸是一个运行在本机的 AI 微信伙伴。她能在群聊里接话，记住聊过的事情，也能发送表情包、语音和每日日记；还可以学习你教给她的知识，换上喜欢的主题。启动、设置、人设、知识库、插件和诊断都集中在 Flutter 启动器中。
 
@@ -44,7 +44,7 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 ## 运行环境
 
 - Windows 10 或 Windows 11；Linux 为 Ubuntu 24.04 x86_64 代码基线（正式支持待实机认证）
-- 已登录的微信 4.x 账号，建议使用小号
+- 已登录的兼容版微信，建议使用小号。版本选择见[接入微信](docs/接入微信.md)
 - 一个可用的大模型服务：DeepSeek、智谱 GLM、硅基流动、通义千问、豆包、OpenCode，或兼容 OpenAI 的接口
 - 可选：Ollama 或其他本地 OpenAI 兼容服务
 - 微信与鲸鲸应使用相同权限级别运行
@@ -55,7 +55,7 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 1. 从 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载并运行 Windows 安装包。
 2. 打开桌面上的「鲸鲸」快捷方式。
 3. 在「设置 → API 接入」中选择模型服务商并填写所需的 API Key；Ollama 等本地接口不要求鉴权时可留空。看图、语音识别与搜索可在同页对应页签单独配置。
-4. 打开「人设」，填写名字、称呼和性格等，并在「主人账号」中添加一位或多位主人（建议填微信内部 ID）。需要长期资料时，可在「上下文与记忆 → 知识库」添加条目或导入 TXT / Markdown；私聊 / 群聊历史条数、清空指定对话记忆也在这个分区。
+4. 打开「人设」，填写名字、称呼和性格等，并在「主人账号」中从私聊联系人中选择一位或多位主人。需要长期资料时，可在「上下文与记忆 → 知识库」添加条目或导入 TXT / Markdown；私聊 / 群聊历史条数、清空指定对话记忆也在这个分区。
 5. 打开「微信桥接」，选择账号后点击「启动」。
 6. 在「状态」页确认内核和桥接均已运行，再发一条私聊消息验证回复。
 

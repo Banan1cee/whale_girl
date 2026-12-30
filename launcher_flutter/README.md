@@ -1,6 +1,6 @@
 # 鲸鲸 Flutter 启动器
 
-启动器版本以仓库根目录的 [package.json](../package.json) 为准。
+Windows 源码版本见 [package.json](../package.json)，启动器版本见 [pubspec.yaml](pubspec.yaml)。已发布功能请查阅 [Releases](https://github.com/Banan1cee/whale_girl/releases)。
 Windows 安装包入口已切换到 Flutter；仓库根的旧 WPF 源码停止功能维护，仅保留作历史参考。
 Linux 平台工程继续保留，macOS 只保留应用壳（当前没有 macOS 微信桥接，界面会明确显示不可用）。
 
@@ -24,7 +24,7 @@ Windows 运行包保留 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，Flu
   仍只允许本机回环。设置页不再渲染知识库面板。自动记忆只读取当前聊天中当前说话人的内容，
   不存在跨会话共享池。
 - 表情包：单图标注、按含义选图、整类或多选制包、本地 ZIP 导入和表情包市场（独立
-  `index-stickers.json`）。说明见 [表情包制作与分享](../docs/表情包制作与分享.md)。
+  `index-stickers.json`）。「最近发图」可查看投递结果，符合条件时可手动补发原图。说明见 [表情包制作与分享](../docs/表情包制作与分享.md)。
 - 插件与主题：插件市场读取真实 `index-v5.json`，支持镜像下载、大小与 SHA-256 校验、本地 ZIP
   安装、设置、启停、卸载和可回滚快照。“从本地安装…”在插件市场页；已安装主题在「外观与主题」
   页切换与恢复。主题是独立的 `kind: "theme"` 包，支持全局颜色/字体/尺寸 token、HTML/动态壁纸、

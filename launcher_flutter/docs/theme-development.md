@@ -54,7 +54,7 @@ Windows 内置主题与完整示例共用 `examples/whalehaus/`，保持原始�
 
 在鲸鲸的「插件市场」页选择「从本地安装…」导入主题 ZIP，检查主题信息并安装；随后在「外观与主题」页选择并应用该主题。初次应用前确认来源可信。用原生恢复入口验证发生错误后仍可管理主题。只有 HTML、CSS 和 JavaScript 的变更无需编译 Flutter。
 
-鲸鲸仅使用 Schema 1。完整主题清单应声明 `minAppVersion: "4.9.0"`，省略功能插件专用的 `provides` 和 `calls`。清单、资源、HTML 布局、SDK 权限与打包校验以本目录的 [主题包协议](theme-packages.md)、[主题 SDK](theme-sdk.md) 和 [SDK 操作说明](theme-sdk-operations.md) 为准；主题制作与投稿流程另见 WG-plugins 的 [主题作者指南](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/references/authoring.md) 与 [投稿指南](https://github.com/Muzi0336/WG-plugins/blob/main/docs/submission.md)。
+鲸鲸仅使用 Schema 1。基础完整主题的最低版本可声明为 `minAppVersion: "4.9.0"`。使用 `workspace` 功能区、字段编辑等 SDK 1.1 能力时，需 Windows 4.10.0 或更高版本，清单相应声明 `minAppVersion: "4.10.0"`。主题应省略功能插件专用的 `provides` 和 `calls`。清单、资源、HTML 布局、SDK 权限与打包校验以本目录的 [主题包协议](theme-packages.md)、[主题 SDK](theme-sdk.md) 和 [SDK 操作说明](theme-sdk-operations.md) 为准；主题制作与投稿流程另见 WG-plugins 的 [主题作者指南](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/references/authoring.md) 与 [投稿指南](https://github.com/Muzi0336/WG-plugins/blob/main/docs/submission.md)。
 
 发布同一 ID 的更新需要提高主题版本号，保留 ZIP 与测试记录。开发时可以从本地重新导入同版本的 ZIP。主题页按完整包的 SHA-256 区分版本，脚本或图片变化也会提示「应用新版」。完整主题在后台试载，新页面调用 `whale.theme.ready()` 后才接替原界面。如果试载超时，原界面仍可用。
 

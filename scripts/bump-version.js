@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 一个改动 = 一个版本号：把「改版本号 + 写 CHANGELOG」合成一条命令。
+ * 新开版本时，把「改版本号 + 写 CHANGELOG」合成一条命令。
  *
  * 用法：
  *   node scripts/bump-version.js "修好了 XXX"              # 补丁号 +1（默认）
@@ -11,9 +11,9 @@
  *   npm run bump -- "修好了 XXX"
  *
  * 它会：
- *   1. package.json 版本 +1
+ *   1. 同步 package.json 和 Flutter 版本
  *   2. 在 docs/CHANGELOG.md 最上面插一条对应版本（内容就是你给的说明）
- *   3. 打印新旧版本号
+ *   3. 按正式清单核对中间版本的状态
  *
  * 已经存在同名版本会直接报错退出，避免同一个版本号改两次。
  */
@@ -21,6 +21,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { bumpVersion } = require('./version-policy');
 
+const { syncStatus, publishedVersion } = require('./release-notes');
 const root = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
 const levelArg = argv.find((a) => a.startsWith('--level='));
@@ -53,14 +54,25 @@ if (dupRe.test(cl)) {
   process.exit(1);
 }
 
-const entry = `## ${next}\n\n${desc}\n\n`;
+const category = ['minor', 'major'].includes(level) ? '新增' : '修复';
+const entry = '## ' + next + '\n\n### ' + category + '\n\n- ' + desc + '\n\n';
 const idx = cl.search(/^## /m);
 cl = idx >= 0 ? cl.slice(0, idx) + entry + cl.slice(idx) : cl.trimEnd() + '\n\n' + entry;
-fs.writeFileSync(clPath, cl, 'utf8');
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'release-manifest.json'), 'utf8'));
+cl = syncStatus(cl, publishedVersion(manifest));
 
+const dartPath = path.join(root, 'launcher_flutter', 'pubspec.yaml');
+const dart = fs.readFileSync(dartPath, 'utf8');
+const dartVersion = (value) => value.replace(/^(\d+\.\d+\.\d+)\.(\d+)$/, '$1+$2');
+if (dart.match(/^version:[ \t]*(\S+)[ \t]*$/m)?.[1] !== dartVersion(pkg.version)) {
+  throw new Error('请先核对 Flutter 与 package.json 版本');
+}
+
+const old = pkg.version;
 pkg.version = next;
+fs.writeFileSync(dartPath, dart.replace(/^version:[^\r\n]+/m, 'version: ' + dartVersion(next)), 'utf8');
+fs.writeFileSync(clPath, cl, 'utf8');
 fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 4) + '\n', 'utf8');
 
-console.log(`版本：${pkg.version === next ? '旧 -> 新' : ''}  ${next}（${level}）`);
-console.log(`CHANGELOG 已加一条：${desc}`);
-console.log('下一步：npm test && npm run release-check，然后 deploy + 出包。');
+console.log('版本 ' + old + ' → ' + next + '（' + level + '）');
+console.log('请核对 CHANGELOG 分类和相关文档，运行 node scripts/release-check.js 并预览发布说明。');
