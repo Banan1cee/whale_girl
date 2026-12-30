@@ -1,6 +1,7 @@
 'use strict';
 
 const { maskKey } = require('../infra/config');
+const { limitText } = require('../core/textLimit');
 const { LIMITS } = require('../memory/constants');
 const { wechatBridgeStatus } = require('./platformStatus');
 
@@ -143,7 +144,7 @@ function recentMessages(store, limit = 10) {
       out.push({
         ts: Number(m.ts || 0),
         who: String(m.name || (m.role === 'assistant' ? '鲸鲸' : '对方')),
-        text: text.slice(0, 200),
+        text: limitText(text, 200),
         role: m.role || 'user',
         chatType: sess.chatType || 'private',
         platform: sess.platform || '',

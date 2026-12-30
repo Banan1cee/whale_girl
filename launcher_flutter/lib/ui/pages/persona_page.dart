@@ -240,9 +240,9 @@ class _PersonaPageState extends State<PersonaPage> {
             .where((line) => line.isNotEmpty)
             .toList(growable: false),
         'privateMaxChars':
-            (int.tryParse(_privateMaxChars.text.trim()) ?? 100).clamp(40, 800),
+            (int.tryParse(_privateMaxChars.text.trim()) ?? 100).clamp(40, 4000),
         'groupMaxChars':
-            (int.tryParse(_groupMaxChars.text.trim()) ?? 70).clamp(20, 300),
+            (int.tryParse(_groupMaxChars.text.trim()) ?? 70).clamp(20, 4000),
         'maxBubbles': (int.tryParse(_maxBubbles.text.trim()) ?? 2).clamp(1, 8),
         'historyTurns':
             (int.tryParse(_historyTurns.text.trim()) ?? 200).clamp(4, 400),
@@ -748,6 +748,7 @@ class _PersonaPageState extends State<PersonaPage> {
                             Expanded(
                               child: LauncherField(
                                 label: '私聊字数上限',
+                                keyboardType: TextInputType.number,
                                 controller: _privateMaxChars,
                               ),
                             ),
@@ -755,6 +756,7 @@ class _PersonaPageState extends State<PersonaPage> {
                             Expanded(
                               child: LauncherField(
                                 label: '群聊字数上限',
+                                keyboardType: TextInputType.number,
                                 controller: _groupMaxChars,
                               ),
                             ),
@@ -766,6 +768,10 @@ class _PersonaPageState extends State<PersonaPage> {
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 8),
+                        const Small(
+                          '私聊可设 40～4000 字，群聊可设 20～4000 字。每轮回复合计字数，超出时以“…”结尾。',
                         ),
                         const SizedBox(height: 12),
                         Row(children: <Widget>[

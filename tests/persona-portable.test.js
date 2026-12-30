@@ -149,6 +149,20 @@ test('空字段跨重载保留，市场首次应用不生成副本，可恢复�
   assert.equal(snapshot['/api/persona'].persona.personality, '安静');
 });
 
+test('私聊群聊均可保存 4000 字，导出、预设和离线读取不缩回旧上限', async t => {
+  const app = await fixture(t);
+  const limits = { privateMaxChars: 4000, groupMaxChars: 4000 };
+  const check = persona => {
+    for (const [key, value] of Object.entries(limits)) assert.equal(persona[key], value, key);
+  };
+  check((await post(app, '/api/persona', limits)).persona);
+  check(presets.toPatch((await post(app, '/api/persona/export', {})).persona));
+  check(presets.toPatch({ privateMaxChars: '4000', groupMaxChars: '4001' }));
+  const body = { privateMaxChars: 4001, groupMaxChars: 5000 };
+  await saveLocalConfiguration(app.root, { path: '/api/persona', body }, {});
+  check(readSnapshot(app.root, {})['/api/persona'].persona);
+});
+
 test('人设页气泡数保存后读取和离线重载一致', async t => {
   const app = await fixture(t);
   await post(app, '/api/persona', { maxBubbles: 5, historyTurns: 180 });

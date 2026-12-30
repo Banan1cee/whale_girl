@@ -1,5 +1,7 @@
 'use strict';
 
+const { limitText } = require('../core/textLimit');
+
 function splitActionControlMarks(input, { stripSilenceMark, stripStickerMarks, stripPatMark }) {
   let text = String(input == null ? '' : input);
   const silence = stripSilenceMark(text);
@@ -127,16 +129,33 @@ function createFinalizer({ persona, LIMITS, isEcho, stripInternalTimestamps, str
     // 写库失败照常返回 bubbles：话已经生成了，不能因为落库失败把回复丢了。
     // 日记标记只存占位符，避免把整篇日记又写进聊天记忆。
     const hasDiaryMark = /\[\[diary:[^\]]{1,32}\]\]/i.test(text);
-    const storeText = hasDiaryMark
-      ? text.replace(/\[\[diary:[^\]]{1,32}\]\]/gi, '（读取日记）')
-      : text;
+    const diaryRecord = hasDiaryMark
+      ? text.replace(/\[\[diary:[^\]]{1,32}\]\]/gi, '（读取日记）') : null;
+    if (hasDiaryMark) {
+      const expanded = this.expandDiaryMark(decision, text);
+      if (expanded !== text) {
+        text = expanded;
+        decision.diaryExpanded = Boolean(msg.isMaster && msg.chatType === 'private');
+      }
+    }
+    const isGroup = msg.chatType === 'group';
+    const hard = LIMITS.maxOutputHard || 4000;
+    const maxChars = Math.max(20, Math.min(Number(isGroup ? this.config.chat.groupMaxChars : this.config.chat.privateMaxChars) || LIMITS.maxOutputNormal, hard));
+    // 先确定整轮能发的正文，再写记忆。否则下一轮模型会以为用户已经读过被截掉的部分。
+    let truncated = false;
+    if (!decision.diaryExpanded && decision.action !== 'command') {
+      const normalized = text.replace(/\r\n?|\u2028|\u2029/g, '\n');
+      text = limitText(normalized, maxChars);
+      truncated = text !== normalized;
+    }
+    decision.finalText = text;
     const persist = () => {
       try {
         const saved = this.store.appendMessage(decision.key, {
           role: 'assistant',
           name: this.config.persona.name,
           replyToUserId: msg.senderId,
-          text: storeText,
+          text: diaryRecord ?? text,
           ts: this.now().getTime(),
           error,
         });
@@ -164,15 +183,6 @@ function createFinalizer({ persona, LIMITS, isEcho, stripInternalTimestamps, str
     // 普通回复保持原顺序：先落库再算气泡（气泡清空时也留下记录）。
     // 全接管传 deferStore：等确认还有气泡再落库，避免「清理后没正文」仍留下助手记录。
     if (!deferStore) persist();
-    if (hasDiaryMark) {
-      const expanded = this.expandDiaryMark(decision, text);
-      if (expanded !== text) {
-        text = expanded;
-        decision.finalText = text;
-        decision.diaryExpanded = Boolean(msg.isMaster && msg.chatType === 'private');
-      }
-    }
-    const isGroup = msg.chatType === 'group';
     // 命令路径以前在这里直接 return [text]，刚剥出来的 foundEmoji（🫧 这种）直接丢了（M28）
     if (decision.action === 'command') {
       // 延迟落库时命令路径同样有可发内容（text 已在前面判过非空）。
@@ -180,13 +190,6 @@ function createFinalizer({ persona, LIMITS, isEcho, stripInternalTimestamps, str
       return foundEmoji ? [text, foundEmoji] : [text];
     }
     const maxBubbles = Math.max(1, Number(this.config.chat.maxBubbles) || 2);
-    const hard = LIMITS.maxOutputHard || 4000;
-    const maxChars = Math.max(20, Math.min(Number(isGroup ? this.config.chat.groupMaxChars : this.config.chat.privateMaxChars) || LIMITS.maxOutputNormal, hard));
-    // 字数设置约束整轮正文，不能因分句或多气泡而放大。
-    if (!decision.diaryExpanded && Array.from(text).length > maxChars) {
-      text = Array.from(text).slice(0, maxChars - 1).join('').trimEnd() + '…';
-      decision.finalText = text;
-    }
     const preferSeparate = Boolean(msg.separateRequested);
     let bubbles;
     if (decision.diaryExpanded) {
@@ -195,19 +198,19 @@ function createFinalizer({ persona, LIMITS, isEcho, stripInternalTimestamps, str
     } else if (decision.action === 'reply' && !preferSeparate && !text.includes('\n')) {
       // 按逗号/句号拆成几条短消息，每条不带标点
       const clauses = (text.match(/[^，。！？!?；;\n]+/g) || [])
-        .map((s) => s.trim().replace(/^[，。！？!?；;]+|[，。！？!?；;~～…]+$/g, ''))
+        .map((s) => s.trim().replace(/^[，。！？!?；;]+|[，。！？!?；;~～]+$/g, ''))
         .filter(Boolean);
-      if (clauses.length > 1 && clauses.length <= maxBubbles) {
+      if (clauses.length > 1 && clauses.length <= maxBubbles && clauses.at(-1) !== '…') {
         bubbles = clauses;
       } else {
         bubbles = persona.splitBubbles(text, { maxChars, maxBubbles })
-          .map((b) => String(b || '').trim().replace(/[~～]+$/g, '').replace(/[。！!…]+$/g, ''))
+          .map((b) => String(b || '').trim().replace(/[~～]+$/g, '').replace(/[。！!]+$/g, ''))
           .filter(Boolean);
       }
     } else {
       bubbles = persona.splitBubbles(text, { maxChars, maxBubbles, preferSeparate });
       if (decision.action === 'reply') {
-        bubbles = bubbles.map((b) => b.replace(/[~～]+$/g, '').replace(/[。！!…]+$/g, '')).filter(Boolean);
+        bubbles = bubbles.map((b) => b.replace(/[~～]+$/g, '').replace(/[。！!]+$/g, '')).filter(Boolean);
       }
     }
     // 仅当本轮确实拆出了多段文字时，保留用户要求的文字发送方式。
@@ -227,7 +230,7 @@ function createFinalizer({ persona, LIMITS, isEcho, stripInternalTimestamps, str
     // 表情在正文截断后追加，必须连同合并时的空格一起占用整轮字数。
     const extraChars = Array.from(extra).length + (bubbles.length >= maxBubbles ? 1 : 0);
     const replyChars = bubbles.reduce((count, bubble) => count + Array.from(bubble).length, 0);
-    if (extra && replyChars + extraChars <= maxChars) {
+    if (!truncated && extra && replyChars + extraChars <= maxChars) {
       // 遵守 maxBubbles：气泡已经满了就并到最后一条，别偷偷多发一条
       if (bubbles.length < maxBubbles) bubbles.push(extra);
       else if (bubbles.length) bubbles[bubbles.length - 1] = (bubbles[bubbles.length - 1] + ' ' + extra).trim();

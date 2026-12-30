@@ -177,17 +177,13 @@ test('takeover replies go through host bubbles, store and per-session quota', as
   assert.ok(Array.from(replied.reply).length <= 20, '回复要受 privateMaxChars 约束：' + replied.reply);
   assert.notEqual(replied.reply, pluginReply.reply);
   assert.ok(replied.reply.endsWith('…'));
-  // finalize 会把气泡末尾的省略号再剥掉，所以气泡是最终正文的前缀，不是逐字相等。
-  assert.equal(replied.bubbles.length, 1);
-  assert.ok(replied.reply.startsWith(replied.bubbles[0]));
+  assert.deepEqual(replied.bubbles, [replied.reply]);
   assert.equal(replied.bubbles[0], replied.bubbles[0].trim());
   assert.ok(!replied.bubbles.includes('插件自带气泡'));
 
-  // 接管回复也进正常记忆。落库发生在字数截断之前（与普通回复一致），
-  // 所以存的是清理后的原正文，长度不小于发出去的截断正文。
+  // 接管回复也只记下受字数限制后的正文。
   assert.equal(assistantCount(), 1);
-  assert.ok(storedText().startsWith(replied.bubbles[0]));
-  assert.ok(Array.from(storedText()).length >= Array.from(replied.reply).length);
+  assert.equal(storedText(), replied.reply);
 
   // 群聊走同一套结果阶段：groupMaxChars 同样生效，气泡仍由宿主决定。
   const groupReplied = await receive('govern-group', {
@@ -196,7 +192,7 @@ test('takeover replies go through host bubbles, store and per-session quota', as
   assert.equal(groupReplied.action, 'reply');
   assert.ok(Array.from(groupReplied.reply).length <= 20, '群聊要受 groupMaxChars 约束：' + groupReplied.reply);
   assert.ok(groupReplied.reply.endsWith('…'));
-  assert.equal(groupReplied.bubbles.length, 1);
+  assert.deepEqual(groupReplied.bubbles, [groupReplied.reply]);
 
   // 同会话一分钟内第 6 条：走正常配额拒绝，不再落库（插件仍被调用，由宿主拦下）。
   for (let index = 2; index <= 5; index += 1) {

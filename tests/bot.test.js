@@ -74,6 +74,56 @@ test('多分句回复仍遵守私聊群聊整轮字数设置', async () => {
   } finally { cleanup(); }
 });
 
+test('群聊多段回复触及 90 字时，气泡、回包和最近动态都保留省略号', async t => {
+  const { recentMessages } = require('../src/services/status');
+  const intro = '甲'.repeat(22);
+  const body = '乙'.repeat(65);
+  const reply = intro + '\n\n' + body + '完整的后文';
+  const config = makeConfig({ chat: { groupMaxChars: 90, maxBubbles: 2, emojiChance: 1 } });
+  const { bot, store, cleanup } = makeBot({ config, llm: { isMock: false, model: 'fixture', complete: async () => reply } });
+  t.after(cleanup);
+  bot.rng = () => 0.99;
+  const result = await bot.handle(groupMsg('请逐段翻译', { atMe: true }));
+  assert.equal(result.reply, intro + '\n\n' + body + '…');
+  assert.deepEqual(result.bubbles, [intro, body + '…']);
+  assert.equal(recentMessages(store).find(m => m.role === 'assistant').text, result.reply);
+});
+
+test('整轮上限按字符计数，长回复分段后保留尾行，达到上限无需再截断', t => {
+  const config = makeConfig({ chat: { privateMaxChars: 4000, maxBubbles: 2 } });
+  const { bot, store, cleanup } = makeBot({ config });
+  t.after(cleanup);
+  bot.rng = () => 0.99;
+  const tail = '𠮷'.repeat(3991) + '\n\n末行';
+  const text = '开头部分\n' + tail;
+  assert.equal(Array.from(text).length, 4000);
+  const decision = { action: 'reply', key: 'web:long', msg: privateMsg('给我正文') };
+  store.ensureSession(decision.key);
+  assert.deepEqual(bot.finalize(decision, text), ['开头部分', tail]);
+  assert.equal(store.messages(decision.key, 1)[0].text, text);
+  const preview = require('../src/services/status').recentMessages(store)[0].text;
+  assert.equal(preview, '开头部分\n' + '𠮷'.repeat(194) + '…');
+  const chat = store.chatStore.chats.get(decision.key);
+  store.chatStore.replaceMessages(chat, [...chat.messages]);
+  assert.equal(store.messages(decision.key, 1)[0].text, text);
+  assert.equal(decision.finalText, text);
+  assert.deepEqual(bot.finalize({ ...decision, key: 'web:over' }, text + '续'), ['开头部分', tail.slice(0, -1) + '…']);
+});
+
+test('单行和明确分条都保留截断标记，避免拆开组合字符', t => {
+  const config = makeConfig({ chat: { privateMaxChars: 40, maxBubbles: 2 } });
+  const { bot, store, cleanup } = makeBot({ config });
+  t.after(cleanup);
+  bot.rng = () => 0.99;
+  for (const separateRequested of [false, true]) {
+    const decision = { action: 'reply', key: 'web:parts', msg: privateMsg('解释一下', { separateRequested }) };
+    const prefix = '开头，' + '答'.repeat(35);
+    const bubbles = bot.finalize(decision, prefix + 'e\u0301更多内容');
+    assert.equal(bubbles.at(-1), '答'.repeat(35) + '…');
+    assert.equal(store.messages(decision.key, 1)[0].text, prefix + '…');
+  }
+});
+
 test('追加表情按整轮剩余字数决定，完整保留能放下的表情', () => {
   const config = makeConfig({ chat: { privateMaxChars: 40, groupMaxChars: 20, emojiChance: 1 } });
   const { bot, cleanup } = makeBot({ config });
@@ -417,6 +467,13 @@ test('管理员可以随时调长度 / 颜文字 / 能力，并写进提示词',
 
   const len = await bot.decide(master('长度 群聊 30'));
   assert.equal(config.chat.groupMaxChars, 30);
+  await bot.decide(master('字数 私聊 4000'));
+  await bot.decide(master('长度 群聊 3500'));
+  assert.equal(config.chat.privateMaxChars, 4000);
+  assert.equal(config.chat.groupMaxChars, 3500);
+  await bot.decide(master('回复 长一点'));
+  assert.equal(config.chat.privateMaxChars, 4000);
+  assert.equal(config.chat.groupMaxChars, 4000);
 
   const emoji = await bot.decide(master('颜文字 关'));
   assert.equal(config.persona.emojiLevel, '关');

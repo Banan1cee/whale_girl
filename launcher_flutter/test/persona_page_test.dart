@@ -95,8 +95,8 @@ void main() {
               'appearance': '黑发',
               'background': '背景经历',
               'customPrompt': '',
-              'privateMaxChars': 120,
-              'groupMaxChars': 60,
+              'privateMaxChars': 4000,
+              'groupMaxChars': 4000,
               'maxBubbles': 3,
               'historyTurns': 180,
               'groupHistoryTurns': 90,
@@ -218,6 +218,8 @@ void main() {
     expect(persona['body'], containsPair('aliases', ['鲸鲸', '小鲸']));
     expect(persona['body'], containsPair('historyTurns', 180));
     expect(persona['body'], containsPair('groupHistoryTurns', 90));
+    expect(persona['body'], containsPair('privateMaxChars', 4000));
+    expect(persona['body'], containsPair('groupMaxChars', 4000));
     final settings = writes.firstWhere(
       (item) => item['path'] == '/api/settings',
     );

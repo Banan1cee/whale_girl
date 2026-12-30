@@ -1,5 +1,7 @@
 'use strict';
 
+const { LIMITS } = require('../memory/constants');
+
 function createAdmin({ isVerifiedOwner, nameMatches, personaStore, saveSettings, tagName }) {
 /** 管理员能用的全部命令：魔咒验证成功后直接回这份清单，配「帮助」也用它 */
 function adminCommandList() {
@@ -196,7 +198,7 @@ const admin = {
     // —— 长短 / 颜文字 / 能力（微信里直接调，持久保存） ——
     let mm;
     if ((mm = text.match(/^(?:长度|字数)\s*(私聊|群聊)\s*([0-9]{2,4})$/))) {
-      const n = Math.max(20, Math.min(600, Number(mm[2])));
+      const n = Math.max(20, Math.min(LIMITS.maxOutputHard, Number(mm[2])));
       const patch = mm[1] === '私聊' ? { privateMaxChars: n } : { groupMaxChars: n };
       personaStore.save(this.config, patch);
       return say(`${mm[1]}回复上限改成 ${n} 字了。`);
@@ -204,8 +206,8 @@ const admin = {
     if (/^回复\s*(短一点|再短点|长一点|再长点)$/.test(text)) {
       const shorter = /短/.test(text);
       const d = this.config.chat;
-      const pv = shorter ? Math.max(40, Math.round(d.privateMaxChars * 0.7)) : Math.min(400, Math.round(d.privateMaxChars * 1.3));
-      const gv = shorter ? Math.max(20, Math.round(d.groupMaxChars * 0.7)) : Math.min(150, Math.round(d.groupMaxChars * 1.3));
+      const pv = shorter ? Math.max(40, Math.round(d.privateMaxChars * 0.7)) : Math.min(LIMITS.maxOutputHard, Math.round(d.privateMaxChars * 1.3));
+      const gv = shorter ? Math.max(20, Math.round(d.groupMaxChars * 0.7)) : Math.min(LIMITS.maxOutputHard, Math.round(d.groupMaxChars * 1.3));
       personaStore.save(this.config, { privateMaxChars: pv, groupMaxChars: gv });
       return say(`好，${shorter ? '短' : '长'}一点：私聊 ${pv} 字、群聊 ${gv} 字。`);
     }

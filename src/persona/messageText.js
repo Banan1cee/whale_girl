@@ -1,5 +1,7 @@
 'use strict';
 
+const { limitText } = require('../core/textLimit');
+
 function aliasList(config, extraNames = []) {
   const aliases = (config.persona && config.persona.aliases) || [];
   const name = config.persona && config.persona.name;
@@ -43,40 +45,29 @@ function cleanIncomingForPersona(text, config, extraNames = [], { group = false 
 }
 
 function splitBubbles(text, { maxChars = 120, maxBubbles = 2, preferSeparate = false } = {}) {
-  const raw = String(text || '').replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').trim();
-  if (!raw) return [];
   const limit = Math.max(8, Number(maxChars) || 120);
+  const raw = limitText(String(text || '').replace(/\r\n?/g, '\n').trim(), limit);
+  if (!raw) return [];
   const maxN = Math.max(1, Math.floor(Number(maxBubbles) || 1));
-  let separate = raw.split(/\n+/).map((line) => line.trim()).filter(Boolean);
-  let separator = '\n';
-  if (separate.length === 1 && preferSeparate) {
-    separate = raw.split(/(?<=[。！？!?；;])(?=\s*[^。！？!?；;\s])/);
-    if (separate.length === 1) separate = raw.split(/(?<=，)(?=\s*\S)/);
-    separator = '';
+  if (maxN === 1) return [raw];
+  let separator = /\n+/g;
+  if (!raw.includes('\n')) {
+    if (!preferSeparate) return [raw];
+    separator = /(?<=[。！？!?；;])(?=\s*[^。！？!?；;\s])/g;
+    if (!raw.match(separator)) separator = /(?<=，)(?=\s*\S)/g;
   }
-  if (maxN > 1 && separate.length > 1) {
-    const out = separate.slice(0, maxN - 1).concat(separate.slice(maxN - 1).join(separator)).map((line) => line.trim());
-    if (out.every((line) => line.length <= limit)) return out;
-  }
-  const bubbles = Math.max(1, Math.min(maxN, Math.ceil(raw.length / Math.max(24, limit * 0.9))));
-  if (raw.length <= limit) return [raw];
-  const sentences = raw.match(/[^。！？!?～~…\n]+[。！？!?～~…\n]*/g) || [raw];
-  const parts = sentences.map((p) => p.trim()).filter(Boolean);
-  if (bubbles === 1) return [raw.length > limit ? raw.slice(0, Math.max(1, limit - 1)).trimEnd() + '…' : raw];
-  const perBubble = Math.ceil(Math.min(raw.length, limit * bubbles) / bubbles);
+  // 气泡数耗尽后，剩余正文连同空行一起留在最后一条，避免按 UTF-16 长度二次裁剪。
   const out = [];
-  let cur = '';
-  for (const p of parts) {
-    if (!cur) cur = p;
-    else if ((cur + p).length <= perBubble || out.length === bubbles - 1) cur += p;
-    else { out.push(cur); cur = p; }
-    if (out.length === bubbles - 1 && cur.length > perBubble * 1.5) break;
+  let start = 0;
+  for (const match of raw.matchAll(separator)) {
+    const part = raw.slice(start, match.index).trim();
+    if (part) out.push(part);
+    start = match.index + match[0].length;
+    if (out.length === maxN - 1) break;
   }
-  if (cur) out.push(cur);
-  return out.slice(0, bubbles).map((b) => {
-    const hard = Math.max(1, Math.ceil(Math.min(raw.length, limit * bubbles) / bubbles) + 8);
-    return b.length > hard ? b.slice(0, hard - 1).trimEnd() + '…' : b;
-  });
+  const rest = raw.slice(start).trim();
+  if (rest) out.push(rest);
+  return out;
 }
 
 module.exports = { aliasList, cleanIncomingForPersona, splitBubbles };

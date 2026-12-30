@@ -105,7 +105,7 @@
     "masterRoast": false
   },
   "chat": {
-    "_说明": "回复长度与上下文：privateMaxChars 私聊每条最多几个字，groupMaxChars 群聊每条，maxBubbles 一次最多连发几条，historyTurns 带多少轮历史；messageSettleMs 是最后一条消息后的安静等待，groupMaxBatchWaitMs 是群聊从首条开始的最大等待；turnTimeoutMs 是单轮对话预算（毫秒，0=不限，上限 600000）",
+    "_说明": "privateMaxChars 和 groupMaxChars 分别限制私聊和群聊每轮回复的总字数，最高 4000，maxBubbles 一次最多连发几条，historyTurns 带多少轮历史；messageSettleMs 是最后一条消息后的安静等待，groupMaxBatchWaitMs 是群聊从首条开始的最大等待；turnTimeoutMs 是单轮对话预算（毫秒，0=不限，上限 600000）",
     "privateMaxChars": 140,
     "groupMaxChars": 70,
     "maxBubbles": 2,
