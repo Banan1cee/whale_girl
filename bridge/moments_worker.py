@@ -24,7 +24,9 @@ def run_worker(payload, allowed, log, *, spawn=subprocess.Popen, timeout=90):
     submitted = False
     stage = 'starting'
     try:
-        process = spawn([sys.executable, '-X', 'utf8', '-u', os.path.abspath(__file__), '--publish'],
+        process = spawn([sys.executable, '-X', 'utf8', '-u',
+                         *(['-s'] if sys.platform == 'win32' and sys.flags.isolated else []),
+                         os.path.abspath(__file__), '--publish'],
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                         text=True, encoding='utf-8', bufsize=1,
                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

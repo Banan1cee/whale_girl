@@ -11,6 +11,7 @@ import '../../data/api/launcher_api.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../widgets/launcher_links.dart';
 import '../../ui/widgets/launcher_widgets.dart';
+import '../bridge_status.dart';
 
 class StatusPage extends StatefulWidget {
   const StatusPage({super.key, required this.controller});
@@ -257,9 +258,10 @@ class _StatusPageState extends State<StatusPage> {
                       : snap.nodeUp
                           ? 'warn'
                           : 'idle',
-                  meta: snap.bridgeOnline
-                      ? '心跳 ${snap.bridgeLastSeenSeconds < 0 ? '—' : '${snap.bridgeLastSeenSeconds} 秒前'}'
-                      : '启动内核后尝试连接',
+                  meta: c.platform.bridgeSupported
+                      ? snap.bridgeSummary(
+                          windows: c.platform.isWindows, showTime: true)
+                      : '当前平台暂无成熟桥接',
                 ),
                 StatusCard(
                   label: '微信',
@@ -289,6 +291,10 @@ class _StatusPageState extends State<StatusPage> {
               );
             },
           ),
+          if (c.platform.isWindows && snap.bridgeLowIntegrity) ...[
+            const SizedBox(height: 10),
+            Small(BridgeStatusDisplay.lowIntegrityHelp, color: colors.warn),
+          ],
           const SizedBox(height: 10),
           LauncherCard(
             padding: const EdgeInsets.all(14),

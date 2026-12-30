@@ -298,6 +298,135 @@ class AttemptTests(SafeFixture):
         uia.send_text.assert_called_once()
         self.assertEqual(importlib.import_module('send_attempt').last_result().status, 'submitted')
 
+    def test_async_line_breaks_and_inline_emoji_only_allow_waiting_for_clear(self):
+        from send_attempt import last_result
+        for reply, observed, clears, status in (
+                ('hello\nworld', 'hello\r\nworld', True, 'submitted'),
+                ('hello[微笑]', 'hello\ufffc', True, 'submitted'),
+                ('hello[微笑]', 'hello\ufffc', False, 'uncertain'),
+                ('hello[微笑]', 'different\ufffc', True, 'uncertain'),
+                ('hello[微笑]', 'hello[抱拳]', True, 'uncertain')):
+            with self.subTest(reply=reply, observed=observed, clears=clears):
+                runtime, _, uia, methods = self.runtime()
+                uia.send_text.return_value = True
+                uia._chat_input.side_effect = [
+                    SimpleNamespace(value=value) for value in
+                    ('', observed, *(['' if clears else observed] * 3))]
+                self.assertTrue(methods['send_text'](runtime, reply, 'fixture-room', 'fixture-peer'))
+                self.assertEqual(last_result().status, status)
+                uia.send_text.assert_called_once()
+                runtime.recover_uia.assert_not_called()
+
+    def test_cached_driver_cannot_replace_missing_or_failed_current_driver(self):
+        for failure in (None, RuntimeError('driver unavailable')):
+            with self.subTest(failure=type(failure).__name__):
+                runtime, _, stale, methods = self.runtime()
+                runtime.gui._get_uia.return_value = None
+                runtime.gui._get_uia.side_effect = failure
+                stale.send_text.return_value = True
+                self.assertFalse(methods['uia_send'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+                stale.current_chat.assert_not_called()
+                stale.send_text.assert_not_called()
+                self.assertIsNone(runtime.UIA_CACHE['u'])
+
+    def test_driver_for_another_window_cannot_be_used_even_if_title_matches(self):
+        runtime, _, uia, methods = self.runtime()
+        runtime.ACCOUNT.update(verified=True, hwnd=123, pid=456)
+        runtime.verified_wechat_pid = Mock(return_value=456)
+        uia.hwnd = 987
+        uia.send_text.return_value = True
+        self.assertFalse(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+        uia.current_chat.assert_not_called()
+        uia.send_text.assert_not_called()
+        runtime.recover_uia.assert_not_called()
+        self.assertIsNone(runtime.UIA_CACHE['u'])
+        self.assertIsNone(runtime.gui)
+
+    def test_changes_while_checking_empty_composer_cannot_send_to_another_chat(self):
+        for change in ('chat', 'unreadable', 'pid', 'driver', 'account', 'window'):
+            with self.subTest(change=change):
+                runtime, _, uia, methods = self.runtime()
+                runtime.db = SimpleNamespace(account='account-a', wxid='id-a')
+                runtime.ACCOUNT.update(verified=True, hwnd=123, pid=456)
+                runtime.verified_wechat_pid = Mock(return_value=456)
+                uia.hwnd, uia._bound_pid = 123, 456
+                if change == 'driver':
+                    uia._bound_pid = 789
+
+                def read_composer():
+                    if change == 'chat':
+                        uia.current_chat.return_value = 'unrelated'
+                    elif change == 'unreadable':
+                        uia.current_chat.side_effect = RuntimeError('title unavailable')
+                    elif change == 'pid':
+                        runtime.verified_wechat_pid.return_value = 789
+                    elif change == 'account':
+                        runtime.db.account = 'account-b'
+                    elif change == 'window':
+                        runtime.ACCOUNT['hwnd'] = 321
+                    return SimpleNamespace(value='')
+
+                uia._chat_input.side_effect = read_composer
+                uia.send_text.return_value = True
+                self.assertFalse(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+                uia.send_text.assert_not_called()
+                runtime.recover_uia.assert_not_called()
+
+    def test_verify_process_account_and_elapsed_budget_after_submit(self):
+        from send_attempt import last_result
+        for change in ('pid', 'account', 'expired_submit', 'expired_read', 'none'):
+            with self.subTest(change=change):
+                runtime, _, uia, methods = self.runtime()
+                runtime.db = SimpleNamespace(account='account-a', wxid='id-a')
+                runtime.ACCOUNT.update(verified=True, hwnd=123, pid=456)
+                runtime.verified_wechat_pid = Mock(return_value=456)
+                uia.hwnd, uia._bound_pid = 123, 456
+
+                def delayed_read():
+                    self.mono[0] += 41
+                    return SimpleNamespace(value='')
+
+                def submit(_):
+                    if change == 'pid':
+                        runtime.verified_wechat_pid.return_value = None
+                    elif change == 'account':
+                        runtime.db.wxid = 'id-b'
+                    elif change == 'expired_submit':
+                        self.mono[0] += 41
+                    elif change == 'expired_read':
+                        uia._chat_input.side_effect = delayed_read
+                    return True
+
+                uia.send_text.side_effect = submit
+                self.assertTrue(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+                self.assertEqual(last_result().status, 'submitted' if change == 'none' else 'uncertain')
+                uia.send_text.assert_called_once()
+                runtime.recover_uia.assert_not_called()
+
+    def test_ambiguous_post_submit_readback_never_advances_the_reply(self):
+        from send_attempt import last_result
+        for remaining, after in (('fixture text', RuntimeError('lost UIA')),
+                                 ('', 'another chat'), ('', None), ('', RuntimeError('lost UIA'))):
+            with self.subTest(remaining=remaining, after=after):
+                runtime, _, uia, methods = self.runtime()
+
+                def submitted(_):
+                    uia._chat_input.return_value.value = remaining
+                    if remaining:
+                        uia.current_chat.side_effect = ['fixture-room', after]
+                    elif isinstance(after, Exception):
+                        uia.current_chat.side_effect = after
+                    else:
+                        uia.current_chat.return_value = after
+                    return True
+
+                uia.send_text.side_effect = submitted
+                self.assertTrue(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+                self.assertEqual(last_result().status, 'uncertain')
+                self.assertTrue(last_result().may_have_sent)
+                uia.send_text.assert_called_once()
+                runtime.recover_uia.assert_not_called()
+
     def test_success_with_residue_never_presses_enter_again(self):
         runtime, g, uia, methods = self.runtime()
         control = uia._chat_input.return_value

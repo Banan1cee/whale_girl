@@ -129,7 +129,7 @@ class SenderMixin:
     def uia_send(self, text, who, username='', *, require_foreground=False):
         """UIA 单次不透明调用；True 表示已处理，不等于确认送达。"""
         from send_attempt import operation_for_call, bind_runtime_identity
-        from send_input import is_blank, input_value
+        from send_input import is_blank, input_value, pending_reply
         operation = operation_for_call(len(text))
         if not operation.reserve('uia'):
             return operation.result.handled
@@ -140,18 +140,53 @@ class SenderMixin:
             with self.gui_lock:
                 self.UIA_CACHE['u'] = None
             return False
-        u = self.UIA_CACHE['u']
-        try:
-            with self.gui_lock:
-                fresh = self.gui._get_uia() if self.gui is not None else None
-            if fresh is not None:
-                u = fresh
+        # 窗口可能已经重建。驱动判定不可用时，不能拿上一轮的缓存绕过这个结果。
+        with self.gui_lock:
+            owner = self.gui
+            try:
+                u = owner._get_uia() if owner is not None else None
+            except Exception:
+                u = None
             self.UIA_CACHE['u'] = u
-        except Exception:
-            u = self.UIA_CACHE['u']
         if u is None:
             operation.record('not_sent', 'uia_unavailable')
             return False
+
+        def window_binding():
+            account = self.ACCOUNT.copy()
+            db = getattr(self, 'db', None)
+            return (account.get('hwnd'), account.get('pid'), account.get('verified'),
+                    getattr(db, 'account', ''), getattr(db, 'wxid', ''))
+
+        binding = window_binding()
+
+        def same_window():
+            if self.gui is not owner or binding != window_binding():
+                return False
+            hwnd, pid, verified = binding[:3]
+            if not verified:
+                return True
+            try:
+                # 微信重开后可能复用原句柄。不能拿缓存中的同一 HWND 当作同一进程。
+                if not pid or getattr(u, '_bound_pid', pid) != pid or self.verified_wechat_pid() != pid:
+                    return False
+                root = getattr(u, '_win', None)
+                return bool(hwnd and getattr(u, 'hwnd', None) == hwnd
+                            and (root is None or root.NativeWindowHandle == hwnd))
+            except Exception:
+                return False
+
+        def reject_window():
+            with self.gui_lock:
+                if self.gui is owner and self.UIA_CACHE.get('u') is u:
+                    self.UIA_CACHE['u'] = None
+                    self.gui = None
+            operation.record('identity_mismatch', 'uia_window_changed')
+            G.log_warn('UIA 绑定的账号窗口已变化，本条停止，下次重新建立驱动')
+            return False
+
+        if not same_window():
+            return reject_window()
         if G.BACKGROUND_SEND:
             self.install_quiet_uia(u)
         keys = self.aliases_for(username, who) if username else [who]
@@ -178,7 +213,7 @@ class SenderMixin:
                         G.log('UIA 已切到会话：', G.safe_name(self.open_cache[username]))
                     except Exception:
                         pass
-            self._require_chat_identity(u, who, keys, 'UIA')
+            verified_chat = self._require_chat_identity(u, who, keys, 'UIA')
             if not bind_runtime_identity(operation, self, username):
                 raise G.ChatIdentityError('UIA 准备期间账号或目标改变')
             if (not self.account_send_allowed('UIA 复核') or not self.send_policy_allows(username, who)
@@ -192,18 +227,39 @@ class SenderMixin:
                 if not window['hwnd'] or window['fg'] != window['hwnd']:
                     operation.record('cancelled', 'uia_foreground_lost')
                     return False
+            # 前台检查、控件回读期间也可能换会话。发送前只核对，不再导航。
+            if not same_window():
+                return reject_window()
+            try:
+                same_chat = bool(verified_chat) and u.current_chat() == verified_chat
+            except Exception:
+                same_chat = False
+            if not same_chat:
+                operation.record('identity_mismatch', 'uia_chat_changed')
+                G.log_warn('UIA 输入前会话已变化或不可读，本条停止')
+                return False
+            if not same_window():
+                return reject_window()
             handled = operation.opaque('uia_send_text', lambda: u.send_text(text))
             if operation.result.status == 'submitted':
-                # 微信清空输入框是异步的。只读等待本行原文消失，不清草稿、不补按回车。
-                remaining = input_value(u)
-                for _ in range(3):
-                    if not isinstance(remaining, str) or remaining.rstrip('\r\n') != text.rstrip('\r\n'):
-                        break
-                    G.time.sleep(0.08)
-                    if u.current_chat() not in keys:
-                        break
-                    remaining = input_value(u)
-                if not is_blank(remaining):
+                # 只认同一会话的空输入框。切窗、异常和残留都不能放行下一段或附件。
+                cleared = False
+                try:
+                    for attempt in range(4):
+                        if attempt:
+                            G.time.sleep(0.08)
+                        if operation.expired() or not same_window() or u.current_chat() != verified_chat:
+                            break
+                        remaining = input_value(u)
+                        if is_blank(remaining):
+                            cleared = (not operation.expired() and same_window()
+                                       and u.current_chat() == verified_chat and not operation.expired())
+                            break
+                        if not pending_reply(remaining, text):
+                            break
+                except Exception:
+                    pass
+                if not cleared:
                     operation.record('uncertain', 'uia_composer_unverified_after_submit')
             G.log('UIA 发送阶段=%s（不确定结果不重发）' % operation.result.status)
             return handled

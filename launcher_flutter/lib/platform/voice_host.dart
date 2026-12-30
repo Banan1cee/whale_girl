@@ -22,8 +22,17 @@ class VoiceHost {
     if (!File(executable).existsSync() || !File(script).existsSync()) {
       throw StateError('缺少语音适配器所需的包内 Python 或 bridge/voice_host.py');
     }
-    final process = await Process.start(executable, ['-u', script, root],
-        workingDirectory: root, runInShell: false);
+    final process = await Process.start(
+      executable,
+      ['-s', '-u', script, root],
+      workingDirectory: root,
+      runInShell: false,
+      environment: const {
+        'PYTHONNOUSERSITE': '1',
+        'PYTHONIOENCODING': 'utf-8',
+        'PYTHONUTF8': '1',
+      },
+    );
     final lines = process.stdout.transform(utf8.decoder);
     final output = onProgress == null
         ? lines.join()
