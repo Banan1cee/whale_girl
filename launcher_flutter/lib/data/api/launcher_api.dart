@@ -116,15 +116,25 @@ class LauncherRuntimeSnapshot {
     this.hasKey = false,
     this.mock = false,
     this.bridgeLastSeenSeconds = -1,
-    this.bridgeUia = false,
-    this.bridgeListener = false,
+    bool? bridgeUia,
+    String? bridgeUiaState,
+    bool? bridgeListener,
+    this.bridgeAccountOk,
+    this.bridgeIntegrity = 'unknown',
+    this.wechatIntegrity = 'unknown',
     this.bridgeWechatPid = 0,
     this.wechatWindow = '',
     this.wechatAccountGuard = false,
     this.gatewayStats = const <String, int>{},
     this.error = '',
     this.lastUsage,
-  });
+  })  : bridgeListenerState = bridgeListener,
+        bridgeUiaState = bridgeUiaState ??
+            (bridgeUia == true
+                ? 'ready'
+                : bridgeUia == false
+                    ? 'not_ready'
+                    : 'unknown');
 
   final bool nodeUp;
   final bool nodeReady;
@@ -152,8 +162,14 @@ class LauncherRuntimeSnapshot {
   final bool hasKey;
   final bool mock;
   final int bridgeLastSeenSeconds;
-  final bool bridgeUia;
-  final bool bridgeListener;
+  // 保留主题 SDK 的布尔接口。桌面诊断需要区分未上报和明确失败。
+  final String bridgeUiaState;
+  final bool? bridgeListenerState;
+  final bool? bridgeAccountOk;
+  final String bridgeIntegrity;
+  final String wechatIntegrity;
+  bool get bridgeUia => bridgeUiaState == 'ready';
+  bool get bridgeListener => bridgeListenerState == true;
   final int bridgeWechatPid;
   final String wechatWindow;
   final bool wechatAccountGuard;
@@ -239,8 +255,12 @@ class LauncherRuntimeSnapshot {
       mock: mock ?? this.mock,
       bridgeLastSeenSeconds:
           bridgeLastSeenSeconds ?? this.bridgeLastSeenSeconds,
-      bridgeUia: bridgeUia ?? this.bridgeUia,
-      bridgeListener: bridgeListener ?? this.bridgeListener,
+      bridgeUia: bridgeUia,
+      bridgeUiaState: bridgeUia == null ? bridgeUiaState : null,
+      bridgeListener: bridgeListener ?? bridgeListenerState,
+      bridgeAccountOk: bridgeAccountOk,
+      bridgeIntegrity: bridgeIntegrity,
+      wechatIntegrity: wechatIntegrity,
       bridgeWechatPid: bridgeWechatPid ?? this.bridgeWechatPid,
       wechatWindow: wechatWindow ?? this.wechatWindow,
       wechatAccountGuard: wechatAccountGuard ?? this.wechatAccountGuard,
@@ -277,8 +297,28 @@ class LauncherRuntimeSnapshot {
     final bridge = obj(gateway['bridge'] ?? json['bridge']);
     final nodeOk = boolOf(json['ok']);
     final bridgeOnline = boolOf(bridge['online'] ?? json['bridgeOnline']);
-    // 下线后内核仍保留上次账号。仅在线且通过窗口校验的心跳能确认当前账号。
-    final verified = bridgeOnline && boolOf(bridge['accountOk']);
+    // 旧内核离线后仍可能回传上次的窗口和进程。只有已核验的本次心跳可用于自检。
+    final fresh = bridgeOnline && bridge['accountStale'] != true;
+    final accountOk = bridge['accountOk'];
+    final verified = fresh && boolOf(accountOk);
+    final pid = bridge['wechatPid'];
+    final verifiedPid = fresh && accountOk == true && pid is int &&
+            pid > 0 && pid <= 0x7fffffff
+        ? pid
+        : 0;
+    String integrity(Object? level) => switch (level) {
+          'low' || 'medium' || 'high' || 'system' => level as String,
+          _ => 'unknown',
+        };
+    final listener = bridge['listener'];
+    final uia = bridge['uia'];
+    final uiaState = !fresh ? 'unknown' : switch (bridge['uiaState']) {
+      null => boolOf(uia) ? 'ready' : uia == false ? 'not_ready' : 'unknown',
+      'ready' when uia == true => 'ready',
+      'account_pending' || 'window_unavailable' || 'not_ready' || 'checking' ||
+      'timeout' || 'permission_mismatch' || 'probe_error' => bridge['uiaState'] as String,
+      _ => 'unknown',
+    };
     // 同一个 bridge 对象里 account 是账号目录 ID、accountNick 是微信昵称：
     // 账号卡/切换确认按目录 ID 比较，昵称只用于展示，不能混用。
     final accountId = '${bridge['account'] ?? ''}'.trim();
@@ -300,7 +340,7 @@ class LauncherRuntimeSnapshot {
       bridgeOnline: bridgeOnline,
       bridgeOwned: boolOf(json['bridgeOwned']),
       wechatOnline: bridge.containsKey('accountOk') ? verified : legacyOnline,
-      wechatAccountIssue: bridgeOnline && bridge['accountOk'] == false
+      wechatAccountIssue: fresh && accountOk == false
           ? '${bridge['accountWhy'] ?? ''}'.trim()
           : '',
       verifiedWechatAccount: verified ? accountId : '',
@@ -315,10 +355,13 @@ class LauncherRuntimeSnapshot {
       hasKey: boolOf(json['hasKey']) || boolOf(probe['hasKey']),
       mock: boolOf(json['mock']) || boolOf(probe['mock']),
       bridgeLastSeenSeconds: bridgeSeen is num ? bridgeSeen.toInt() : -1,
-      bridgeUia: boolOf(bridge['uia']),
-      bridgeListener: boolOf(bridge['listener']),
-      bridgeWechatPid: intOf(bridge['wechatPid']),
-      wechatWindow: '${bridge['window'] ?? ''}',
+      bridgeUiaState: uiaState,
+      bridgeListener: fresh && listener is bool ? listener : null,
+      bridgeAccountOk: fresh && accountOk is bool ? accountOk : null,
+      bridgeIntegrity: fresh ? integrity(bridge['bridgeIntegrity']) : 'unknown',
+      wechatIntegrity: verifiedPid > 0 ? integrity(bridge['wechatIntegrity']) : 'unknown',
+      bridgeWechatPid: verifiedPid,
+      wechatWindow: fresh ? '${bridge['window'] ?? ''}' : '',
       wechatAccountGuard: boolOf(bridge['accountGuard']),
       gatewayStats: <String, int>{
         for (final key in const <String>[

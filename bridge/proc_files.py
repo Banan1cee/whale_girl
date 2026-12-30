@@ -38,10 +38,18 @@ class ProbeBudget:
     def plan(self, pids):
         self.pending = set(pids).difference(self.cache)
 
+    def retry_unknown(self, pid):
+        """候选都查完后，只允许配置窗用剩下的时间再查一次。"""
+        if (self.pending or self.cache.get(pid, ()) is not None
+                or time.monotonic() >= self.deadline):
+            return False
+        del self.cache[pid]
+        self.pending.add(pid)
+        return True
+
     def query(self, pid):
         if pid not in self.cache:
-            # 配置窗口先查，此时还未枚举其他窗口，留一半时间给后续候选。
-            slots = max(1, len(self.pending)) if pid in self.pending else 2
+            slots = max(1, len(self.pending))
             self.pending.discard(pid)
             seconds = (self.deadline - time.monotonic()) / slots
             self.cache[pid] = open_files(pid, timeout=seconds) if seconds > 0 else None
@@ -62,11 +70,16 @@ def current_budget():
     return _round.get() or ProbeBudget()
 
 
+def probe_active():
+    return _round.get() is not None
+
+
 def open_files(pid, timeout=DEFAULT_TIMEOUT):
     """返回进程打开的文件路径列表；超时、进程不存在或查询失败都返回 None。"""
     try:
         proc = subprocess.run(
-            [sys.executable, '-c', _PROBE, str(int(pid))],
+            [sys.executable, *(['-s'] if sys.platform == 'win32' and sys.flags.isolated else []),
+             '-c', _PROBE, str(int(pid))],
             capture_output=True, text=True, timeout=timeout,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (subprocess.TimeoutExpired, OSError, ValueError):

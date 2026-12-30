@@ -139,6 +139,19 @@ function turnTimeoutMs(config) {
   return Math.min(TURN_TIMEOUT_MAX_MS, Math.floor(raw));
 }
 
+const UIA_STATES = new Set(['ready', 'unknown', 'account_pending', 'window_unavailable',
+  'not_ready', 'timeout', 'checking', 'permission_mismatch', 'probe_error']);
+const INTEGRITY_LEVELS = new Set(['low', 'medium', 'high', 'system', 'unknown']);
+
+function uiaReport(info) {
+  // 旧 Windows 和 Linux 桥接只发布尔值。新协议中检查未完成时不能复用上次的 true。
+  const legacy = info.uia === true ? 'ready' : info.uia === false ? 'not_ready' : 'unknown';
+  let uiaState = info.uia_state === undefined ? legacy : info.uia_state;
+  if (!UIA_STATES.has(uiaState) || (uiaState === 'ready' && info.uia !== true)) uiaState = 'unknown';
+  const unavailable = ['not_ready', 'window_unavailable', 'permission_mismatch'].includes(uiaState);
+  return { uiaState, uia: uiaState === 'ready' ? true : unavailable ? false : null };
+}
+
 class Gateway {
   constructor({ platform, options = {}, bot, logger, chat }) {
     this.platform = platform;
@@ -159,10 +172,10 @@ class Gateway {
     this.turnTimeouts = 0;
     // 本地桥接的存活信息：桥接每 20 秒来一次心跳，状态接口据此报告「桥接在线 / 离线」
     this.bridge = {
-      lastSeen: 0, uia: null, rest: false, listener: null, ffmpeg: null,
+      lastSeen: 0, uia: null, uiaState: 'unknown', rest: false, listener: null, ffmpeg: null,
       // 多账号：桥接当前用的是哪个号、窗口认没认出来
       account: '', accountWxid: '', accountNick: '', accountOk: null, accountWhy: '', accountGuard: true,
-      wechatPid: null, bridgeElevated: null,
+      wechatPid: null, bridgeElevated: null, bridgeIntegrity: 'unknown', wechatIntegrity: 'unknown',
       // 微信主窗现场（可见 / 最小化 / 托盘 / 句柄失效）：诊断包和自检都要它
       window: '',
     };
@@ -171,22 +184,26 @@ class Gateway {
   /** 桥接心跳：带 UIA / ffmpeg 状态，方便在状态接口里一眼看出「能不能发出去」 */
   heartbeat(info = {}) {
     const now = Date.now();
+    const wechatPid = info.account_ok === true && Number.isInteger(info.wechat_pid)
+      && info.wechat_pid > 0 && info.wechat_pid <= 0x7fffffff ? info.wechat_pid : null;
+    // 每次上报是独立快照，桥接重启或切号后不能拼入旧窗口、进程或能力。
     this.bridge = {
       lastSeen: now,
-      uia: typeof info.uia === 'boolean' ? info.uia : (info.uia === null ? null : this.bridge.uia),
-      rest: typeof info.rest === 'boolean' ? info.rest : Boolean(this.bridge.rest),
-      listener: typeof info.listener === 'boolean' ? info.listener : this.bridge.listener,
-      ffmpeg: typeof info.ffmpeg === 'boolean' ? info.ffmpeg : this.bridge.ffmpeg,
-      account: String(info.account || this.bridge.account || ''),
-      accountWxid: String(info.account_wxid || this.bridge.accountWxid || ''),
-      accountNick: String(info.account_nick || this.bridge.accountNick || ''),
-      accountOk: typeof info.account_ok === 'boolean' ? info.account_ok : this.bridge.accountOk,
-      accountWhy: String(info.account_why || this.bridge.accountWhy || ''),
-      accountGuard: typeof info.account_guard === 'boolean' ? info.account_guard : this.bridge.accountGuard,
-      wechatPid: info.account_ok === true && Number.isInteger(info.wechat_pid)
-        && info.wechat_pid > 0 && info.wechat_pid <= 0x7fffffff ? info.wechat_pid : null,
+      ...uiaReport(info),
+      rest: info.rest === true,
+      listener: typeof info.listener === 'boolean' ? info.listener : null,
+      ffmpeg: typeof info.ffmpeg === 'boolean' ? info.ffmpeg : null,
+      account: String(info.account || ''),
+      accountWxid: String(info.account_wxid || ''),
+      accountNick: String(info.account_nick || ''),
+      accountOk: typeof info.account_ok === 'boolean' ? info.account_ok : null,
+      accountWhy: String(info.account_why || ''),
+      accountGuard: info.account_guard !== false,
+      wechatPid,
       bridgeElevated: typeof info.bridge_elevated === 'boolean' ? info.bridge_elevated : null,
-      window: String(info.window || this.bridge.window || ''),
+      bridgeIntegrity: INTEGRITY_LEVELS.has(info.bridge_integrity) ? info.bridge_integrity : 'unknown',
+      wechatIntegrity: wechatPid && INTEGRITY_LEVELS.has(info.wechat_integrity) ? info.wechat_integrity : 'unknown',
+      window: String(info.window || ''),
       listenerMetrics: Object.fromEntries(['sessionQueries', 'messageQueries', 'idleSkips', 'querySeconds']
         .filter(key => Number.isFinite(info.listener_metrics?.[key]) && info.listener_metrics[key] >= 0)
         .map(key => [key, info.listener_metrics[key]])),
@@ -207,7 +224,10 @@ class Gateway {
     const online = ageSec !== null && ageSec <= 45;
     return {
       online,
+      lastSeenSec: ageSec,
       uia: online ? this.bridge.uia : null,
+      uiaState: online ? this.bridge.uiaState : null,
+      listener: online ? this.bridge.listener : null,
       ffmpeg: online ? this.bridge.ffmpeg : null,
     };
   }
@@ -258,8 +278,8 @@ class Gateway {
 
   async handleInbound(payload, { local = false } = {}) {
     const msg = normalizeInbound(payload, this.platform, { local });
-    if (local) {
-      // 桥接来取消息也算一次心跳（它一定是活着的）
+    if (local && this.platform !== 'wechat') {
+      // 微信有独立心跳。入站只更新 lastMessageAt，不能给旧账号、权限和窗口能力续期。
       this.bridge.lastSeen = Date.now();
     }
     // 桥接状态跟着这一条消息走：管线的提示词尾部据此说「现在能不能发出去」，
@@ -476,9 +496,8 @@ class Gateway {
   }
 
   status() {
-    const ageSec = this.bridge.lastSeen ? Math.round((Date.now() - this.bridge.lastSeen) / 1000) : null;
-    // 20 秒一次心跳，45 秒没动静就算掉线（给一点网络抖动余量）
-    const online = ageSec !== null && ageSec <= 45;
+    const live = this.bridgeStatus();
+    const { online } = live;
     return {
       platform: this.platform,
       enabled: Boolean(this.options.enabled),
@@ -486,21 +505,19 @@ class Gateway {
       inboundPath: `/webhook/${this.platform}`,
       // 启动器据此显示「桥接在线 · UIA 正常 / 桥接离线」，以及「当前用的是哪个号」
       bridge: {
-        online,
-        lastSeenSec: ageSec,
-        uia: online ? this.bridge.uia : null,
+        ...live,
         rest: online ? Boolean(this.bridge.rest) : false,
-        listener: online ? this.bridge.listener : null,
-        ffmpeg: online ? this.bridge.ffmpeg : null,
-        account: this.bridge.account,
-        accountWxid: this.bridge.accountWxid,
-        accountNick: this.bridge.accountNick,
-        accountOk: this.bridge.accountOk,
-        accountWhy: this.bridge.accountWhy,
+        account: online ? this.bridge.account : '',
+        accountWxid: online ? this.bridge.accountWxid : '',
+        accountNick: online ? this.bridge.accountNick : '',
+        accountOk: online ? this.bridge.accountOk : null,
+        accountWhy: online ? this.bridge.accountWhy : '',
         accountGuard: this.bridge.accountGuard,
         accountStale: !online,
         wechatPid: online ? this.bridge.wechatPid : null,
         bridgeElevated: online ? this.bridge.bridgeElevated : null,
+        bridgeIntegrity: online ? this.bridge.bridgeIntegrity : null,
+        wechatIntegrity: online ? this.bridge.wechatIntegrity : null,
         window: online ? this.bridge.window : '',
         listenerMetrics: online ? (this.bridge.listenerMetrics || {}) : {},
         inboxMetrics: online ? (this.bridge.inboxMetrics || {}) : {},

@@ -24,6 +24,7 @@ import '../widgets/update_dialog.dart';
 import '../widgets/launcher_links.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../pages/bridge_page.dart';
+import '../bridge_status.dart';
 import '../pages/diagnostics_page.dart';
 import '../pages/moments_page.dart';
 import '../pages/persona_page.dart';
@@ -1152,11 +1153,10 @@ class _TopBar extends StatelessWidget {
                                               : colors.idle,
                                       title: '桥接',
                                       value: snap.bridgeLabel,
-                                      detail: snap.bridgeOnline
-                                          ? '${snap.bridgeUia ? 'UIA 正常' : 'UIA 拿不到'} · ${snap.bridgeListener ? '收消息正常' : '收消息停了'}'
-                                          : controller.platform.bridgeSupported
-                                              ? '启动内核后会尝试连接'
-                                              : '当前平台暂无成熟桥接',
+                                      detail: controller.platform.bridgeSupported
+                                          ? snap.bridgeSummary(
+                                              windows: controller.platform.isWindows)
+                                          : '当前平台暂无成熟桥接',
                                     ),
                                     const SizedBox(height: 12),
                                     _PopupStatusRow(

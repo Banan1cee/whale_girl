@@ -43,9 +43,10 @@ class PolicyTests(unittest.TestCase):
                         return 0
                 with patch.object(v.subprocess, 'Popen', Process):
                     self.assertEqual(v.deliver(root, '模型原始回复', 1, lambda: '测试群', lambda *a: None, allow_foreground=lambda pid: None), handled)
-                self.assertEqual(calls[0][:3], [v.sys.executable, '-u', str(Path(root) / 'bridge' / 'voice_worker.py')])
-                self.assertEqual(calls[0][3], root)
-                self.assertTrue(calls[0][4].startswith(str(data / 'voice-send-jobs')))
+                flags = ['-u', '-s'] if sys.platform == 'win32' and sys.flags.isolated else ['-u']
+                self.assertEqual(calls[0][:-1], [sys.executable, *flags,
+                                                str(Path(root) / 'bridge' / 'voice_worker.py'), root])
+                self.assertEqual(Path(calls[0][-1]).parent, data / 'voice-send-jobs')
                 self.assertEqual(list((data / 'voice-send-jobs').iterdir()), [])
 
     def test_cancelled_test_never_starts_worker(self):

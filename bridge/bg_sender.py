@@ -1827,8 +1827,10 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
     log = log or _noop
     try:
         from send_attempt import operation_for_call, SendPreparationStopped
+        from send_input import matches_text
     except ImportError:
         from .send_attempt import operation_for_call, SendPreparationStopped
+        from .send_input import matches_text
     operation = operation_for_call(len(str(text or '')))
     if not operation.can_continue():
         raise SendPreparationStopped('background preparation stopped')
@@ -2167,18 +2169,30 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if not _target_composer(info, chat) or v is None:
                     log("后台通道：发送后无法确认原会话输入框，按已提交处理（避免重复）")
                     return True, "sent_unverified"
+                # 点击后即使读到同名会话的空框，也要确认仍是写入时的进程与控件。
+                if draft_key and _composer_key(hwnd, info) != draft_key:
+                    return True, "sent_unverified"
                 if _is_blank(v):
+                    check = draft_guard or guard
+                    if (check and not check()) or operation.expired() or time.monotonic() >= deadline:
+                        return True, "sent_unverified"
                     return True, partial if verify else "sent_unverified"
+                if not matches_text(v, expected):
+                    return True, "sent_unverified"
                 time.sleep(max(.04, TIMING["verifyPoll"]))
             return abort("residue_left")
 
         except UipiDenied as e:
             log("后台通道：%s" % (e,))
+            if operation.result.status == 'submitted':
+                return True, "sent_unverified"
             if draft_dirty:
                 return abort()
             return False, "uipi_denied"
         except Exception as e:                     # noqa: BLE001
             log("后台通道异常：type=%s winerror=%s" % (type(e).__name__, getattr(e, 'winerror', None)))
+            if operation.result.status == 'submitted':
+                return True, "sent_unverified"
             if draft_dirty:
                 return abort()
             return False, "error:" + type(e).__name__

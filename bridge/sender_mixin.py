@@ -68,9 +68,13 @@ class SenderMixin:
         else:
             keys = [chat_display_name]
 
+        account = getattr(self, 'ACCOUNT', {}).copy()
+        bound_pid = account.get('pid') if account.get('verified') else None
+
         def account_guard():
             return (bind_runtime_identity(operation, self, chat_username)
-                    and self.account_send_allowed('后台窗口复核') and self._bg_hwnd() == hwnd)
+                    and self.account_send_allowed('后台窗口复核') and self._bg_hwnd() == hwnd
+                    and (not bound_pid or self.verified_wechat_pid() == bound_pid))
 
         def background_guard():
             return (G.BACKGROUND_SEND and G.BG_SEND.get('enabled', True) and account_guard()
@@ -179,6 +183,46 @@ class SenderMixin:
         if u is None:
             operation.record('not_sent', 'uia_unavailable')
             return False
+
+        def window_binding():
+            account = self.ACCOUNT.copy()
+            db = getattr(self, 'db', None)
+            return (account.get('hwnd'), account.get('pid'), account.get('verified'),
+                    getattr(db, 'account', ''), getattr(db, 'wxid', ''))
+
+        binding = window_binding()
+
+        def same_window():
+            if self.gui is not owner or binding != window_binding():
+                return False
+            hwnd, pid, verified = binding[:3]
+            if not verified:
+                return False
+            try:
+                # 微信重启后同一窗口句柄可能属于另一个进程，不能靠标题和句柄判定。
+                root = getattr(u, '_win', None)
+                return bool(hwnd and pid and getattr(u, 'hwnd', None) == hwnd
+                            and getattr(u, '_bound_pid', None) == pid
+                            and (root is None or root.NativeWindowHandle == hwnd)
+                            and self.verified_wechat_pid() == pid)
+            except Exception:
+                return False
+
+        def same_target():
+            try:
+                return (not operation.expired() and same_window() and bool(verified_chat)
+                        and u.current_chat() == verified_chat and same_window() and not operation.expired())
+            except Exception:
+                return False
+
+        if not same_window():
+            with self.gui_lock:
+                if self.gui is owner and self.UIA_CACHE.get('u') is u:
+                    self.UIA_CACHE['u'] = None
+                    self.gui = None
+            operation.record('cancelled', 'uia_window_changed')
+            G.log_warn('UIA 绑定的账号窗口已变化，本条停止，下次重新建立驱动')
+            return False
         from uia_navigation import busy
         if busy(getattr(u, 'hwnd', 0)):
             operation.record('cancelled', 'uia_search_busy')
@@ -234,6 +278,9 @@ class SenderMixin:
             if current['hwnd'] != window['hwnd'] or current['fg'] != window['hwnd']:
                 operation.record('cancelled', 'uia_foreground_lost')
                 return False
+            if not same_target():
+                operation.record('cancelled', 'uia_target_changed')
+                return False
             if require_foreground or not G.BACKGROUND_SEND or getattr(G, 'MOMENTS_FORCE_FOREGROUND', False):
                 # 4.2.2.13 的前台通道按已核验的目标整段写入，避免依赖微信的回车设置。
                 # 不再搜索、不借用其他窗口，也不在失败后再交给上游按一次回车。
@@ -246,7 +293,7 @@ class SenderMixin:
                             state = self.snapshot_win_state()
                             return (state['hwnd'] == state['fg'] == hwnd and not state['iconic']
                                     and int(getattr(u._find_main(), 'NativeWindowHandle', 0) or 0) == hwnd
-                                    and u.current_chat() == verified_chat
+                                    and same_target()
                                     and bind_runtime_identity(operation, self, username)
                                     and self.account_send_allowed('UIA 提交复核')
                                     and self.send_policy_allows(username, who)
@@ -256,10 +303,15 @@ class SenderMixin:
                                                     unhide=False, foreground_guard=guard)
                         if not operation.result.terminal:
                             operation.record('submitted' if ok else 'cancelled', reason)
+                        if operation.result.status == 'submitted' and (reason == 'sent_unverified' or not same_target()):
+                            operation.record('uncertain', 'uia_composer_unverified_after_submit')
                         G.log('[delivery] stage=foreground_value result=%s reason=%s'
                               % (operation.result.status, reason))
                         return ok
             handled = submit(composer, verified_chat, text, operation, G.time.sleep)
+            # 回读期间也可能换号、切会话或超过预算。只降低回执可信度，不再输入。
+            if operation.result.status == 'submitted' and not same_target():
+                operation.record('uncertain', 'uia_composer_unverified_after_submit')
             G.log('UIA 发送阶段=%s（不确定结果不重发）' % operation.result.status)
             return handled
         except (G.ChatIdentityError, G.DraftDirtyError) as exc:
@@ -452,7 +504,8 @@ class SenderMixin:
         try:
             run_worker = getattr(self, '_pat_worker_run', subprocess.run)
             result = run_worker(
-                [sys.executable, '-X', 'utf8', '-B', worker], input=payload,
+                [sys.executable, '-X', 'utf8', '-B',
+                 *(['-s'] if sys.platform == 'win32' and sys.flags.isolated else []), worker], input=payload,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 timeout=remaining, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except subprocess.TimeoutExpired:
@@ -497,7 +550,8 @@ class SenderMixin:
         try:
             run_worker = getattr(self, '_pat_worker_run', subprocess.run)
             result = run_worker(
-                [sys.executable, '-X', 'utf8', '-B', worker], input=payload,
+                [sys.executable, '-X', 'utf8', '-B',
+                 *(['-s'] if sys.platform == 'win32' and sys.flags.isolated else []), worker], input=payload,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 timeout=remaining, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except subprocess.TimeoutExpired:
