@@ -1,4 +1,4 @@
-/* The canvas is sized by layout. Only the caption and optical layer move. */
+/* Keep the native editor's layout anchor stationary during transitions. */
 .inside #workspace { overflow:hidden }
 .inside .content { height:100%; min-height:0 }
 .inside #details {
@@ -39,13 +39,19 @@
   padding:clamp(16px,2.25vh,28px) clamp(15px,1.7vw,30px) 12px;
   border-radius:var(--round);
 }
-/* 只有底片参与光学库的测量与缓存。表单挂载和标题动效不改变它的绘制层。 */
+/* 大面积编辑区只合成静态透光底片，小面积的导航与卡片保留折射。 */
+.section-tab,.work-lens { transform-origin:0 0 }
+.section-tab[aria-pressed=true] { position:relative; z-index:1 }
 .work-lens {
   position:absolute; inset:0; z-index:-1; pointer-events:none;
   border-radius:inherit; transform:translateZ(0);
-  --glass-opacity:.7; --glass-opacity-text:.7; --glass-opacity-dark:.68; --glass-opacity-text-dark:.68;
-  --glass-saturation:1.05; --glass-blur:23px; --glass-bezel:24px;
+  background:linear-gradient(132deg,#fff3,transparent 37%,#91bdff12),
+    color-mix(in srgb,var(--card) 86%,transparent);
+  box-shadow:inset 0 1px 1px #fffe,inset 1px 0 1px #fff8,inset -1px -1px 2px #27539320,0 12px 35px #2149890c;
 }
+.night .work-lens { background:linear-gradient(135deg,#accbff0f,transparent 42%),color-mix(in srgb,var(--card) 91%,transparent);
+  box-shadow:inset 0 1px 1px #fff4,inset 1px 0 1px #fff2,0 12px 35px #0002 }
+.solid .work-lens {background:var(--card);box-shadow:none}
 .work-heading { flex:none; display:flex; align-items:center; gap:12px; min-width:0; min-height:43px; margin:0 5px }
 .work-heading h2 { font-size:clamp(21px,1.9vw,32px); line-height:1.25; font-weight:700; letter-spacing:-.035em }
 .editor-panel .work-heading { padding-bottom:clamp(12px,1.9vh,20px); border-bottom:1px solid var(--rule); margin-bottom:clamp(10px,1.5vh,18px) }

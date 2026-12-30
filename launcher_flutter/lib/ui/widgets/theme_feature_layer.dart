@@ -26,6 +26,10 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
   late final AnimationController _entrance;
   late final Animation<Offset> _slide;
   bool _reduceMotion = false;
+  final _snapshot = SnapshotController();
+  Rect? _from;
+  Rect _box(ThemeFeatureViewport v) =>
+      Rect.fromLTWH(v.x, v.y, v.width, v.height);
 
   @override
   void initState() {
@@ -39,6 +43,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
 
   @override
   void dispose() {
+    _snapshot.dispose();
     _entrance.dispose();
     super.dispose();
   }
@@ -66,7 +71,18 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
     if (_switching || _invoking) return 'FEATURE_BUSY';
     _switching = true;
     try {
-      final changed = next?.feature != _view?.feature;
+      final old = _view;
+      final changed = next?.feature != old?.feature;
+      final reveal = old?.staged == true && next?.staged == false;
+      final moved = old != null &&
+          next != null &&
+          old.visible &&
+          next.visible &&
+          _box(old) != _box(next);
+      if (next?.frozen == true &&
+          (changed || old?.visible != true || old?.staged == true)) {
+        return 'FEATURE_INACTIVE';
+      }
       if (_view != null && changed) {
         FocusManager.instance.primaryFocus?.unfocus();
         if (!await AutoSaveForm.flushAll(
@@ -89,18 +105,40 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
           }
         }
       });
-      // 只移动新编辑区。旧表单已退到后台，不能在交叠过渡中继续接收输入。
+      // 主题只提交一次轨迹。逐帧更新合成变换，不重建或重新测量业务表单。
+      _snapshot.allowSnapshotting =
+          next?.frozen == true && next?.visible == true;
+      final plan = next?.motion;
+      final reflow = !changed && !reveal && moved && plan?.reflow != null;
       if (next == null ||
           !next.visible ||
-          !next.flat ||
+          next.staged ||
+          next.frozen ||
+          (!next.flat && plan == null) ||
           next.still ||
-          _reduceMotion) {
-        if (!_entrance.isCompleted) _entrance.value = 1;
-      } else if (changed) {
+          _reduceMotion ||
+          plan?.duration == 0) {
+        _from = null;
+        _entrance.value = 1;
+      } else if (changed || reveal || reflow) {
+        _from = reflow
+            ? Rect.lerp(
+                _from ?? _box(old),
+                _box(old),
+                old.motion?.reflow == null
+                    ? 1
+                    : old.motion!.sample(_entrance.value, 4))
+            : null;
+        _entrance.duration = Duration(milliseconds: plan?.duration ?? 205);
         _entrance.forward(from: 0);
       }
       // An immediate invoke() must see the new group's enabled callbacks.
-      if (changed) await WidgetsBinding.instance.endOfFrame;
+      if (changed ||
+          reveal ||
+          next?.staged == true ||
+          old?.frozen != next?.frozen) {
+        await WidgetsBinding.instance.endOfFrame;
+      }
       return mounted && active() ? null : 'THEME_INACTIVE';
     } finally {
       _switching = false;
@@ -109,7 +147,12 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
 
   bool _isVisible(ThemeFeature feature) {
     final view = _view;
-    if (!mounted || view == null || view.feature != feature || !view.visible) {
+    if (!mounted ||
+        view == null ||
+        view.feature != feature ||
+        !view.visible ||
+        view.staged ||
+        view.frozen) {
       return false;
     }
     final box = context.findRenderObject();
@@ -302,27 +345,82 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
           top: visible ? view!.y * size.height : 0,
           width: fits ? width : size.width,
           height: fits ? height : size.height,
-          child: RepaintBoundary(
-              child: ClipRRect(
-            borderRadius: BorderRadius.circular(view?.flat == true ? 18 : 0),
-            child: SlideTransition(
-                position: _slide,
-                child: RepaintBoundary(
-                  child: Stack(fit: StackFit.expand, children: [
-                    for (final entry in _editors.entries)
-                      _panel(
-                          entry.key,
-                          entry.value,
-                          fits &&
-                              visible &&
-                              entry.key.name == view!.feature.page),
-                  ]),
-                )),
-          )),
+          child: AnimatedBuilder(
+            animation: _entrance,
+            child: RepaintBoundary(
+                child: ClipRRect(
+              borderRadius: BorderRadius.circular(view?.flat == true ? 18 : 0),
+              child: SnapshotWidget(
+                  controller: _snapshot,
+                  mode: SnapshotMode.permissive,
+                  child: RepaintBoundary(
+                    child: Stack(fit: StackFit.expand, children: [
+                      for (final entry in _editors.entries)
+                        _panel(
+                            entry.key,
+                            entry.value,
+                            fits &&
+                                visible &&
+                                entry.key.name == view!.feature.page),
+                    ]),
+                  )),
+            )),
+            builder: (context, child) {
+              final t = _entrance.value;
+              final plan = _from == null ? view?.motion : null;
+              final moving = t < 1;
+              final hidden = view?.staged == true;
+              final block = hidden ||
+                  view?.frozen == true ||
+                  (moving && (plan?.sample(t, 3) ?? 1) < .65);
+              final alpha = hidden ? 0.0 : plan?.sample(t, 3) ?? 1.0;
+              final scale = plan?.sample(t, 2) ?? 1.0;
+              final offset = _from != null
+                  ? Offset.zero
+                  : plan == null
+                      ? _slide.value
+                      : Offset(plan.sample(t, 0), plan.sample(t, 1));
+              final end = Offset(
+                  (view?.x ?? 0) * size.width, (view?.y ?? 0) * size.height);
+              final start = _from;
+              final progress = view?.motion?.reflow == null
+                  ? 1.0
+                  : view!.motion!.sample(t, 4);
+              final shift = start == null
+                  ? Offset.zero
+                  : (Offset(start.left * size.width, start.top * size.height) -
+                          end) *
+                      (1 - progress);
+              return ExcludeSemantics(
+                  excluding: block,
+                  child: AbsorbPointer(
+                      absorbing: block,
+                      child: Transform.translate(
+                          offset: shift,
+                          child: Transform.scale(
+                              alignment: Alignment.topLeft,
+                              scaleX: start == null || !moving
+                                  ? 1
+                                  : 1 +
+                                      (start.width / view!.width - 1) *
+                                          (1 - progress),
+                              scaleY: start == null || !moving
+                                  ? 1
+                                  : 1 +
+                                      (start.height / view!.height - 1) *
+                                          (1 - progress),
+                              child: FractionalTranslation(
+                                  translation: offset,
+                                  child: Transform.scale(
+                                      scale: scale,
+                                      child: Opacity(
+                                          opacity: alpha, child: child)))))));
+            },
+          ),
         ),
-        if (!fits && visible)
+        if (!fits && visible && !view!.staged)
           Positioned(
-              left: view!.x * size.width,
+              left: view.x * size.width,
               top: view.y * size.height,
               width: width,
               height: height,
@@ -338,8 +436,9 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
       key: ValueKey(page),
       offstage: !show,
       child: ExcludeFocus(
-        excluding: !show,
-        child: TickerMode(enabled: show, child: editor),
+        excluding: !show || _view?.staged == true || _view?.frozen == true,
+        child:
+            TickerMode(enabled: show && _view?.frozen != true, child: editor),
       ),
     );
   }

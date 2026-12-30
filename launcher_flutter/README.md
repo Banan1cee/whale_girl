@@ -45,7 +45,7 @@ Windows 运行包保留 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，Flu
 - [HTML 主题 SDK](docs/theme-sdk.md) 与 [SDK 操作说明](docs/theme-sdk-operations.md)：接口、事件、
   权限、原生确认、错误与验证边界；编辑器类型声明见 [`docs/whale.d.ts`](docs/whale.d.ts)。
 - [业务页面与主题接口映射](docs/theme-business-interfaces.md)：各原生页面已实现的主题能力与限制。
-- 示例主题采用 [Whalehaus 2.0.2](examples/whalehaus)。跨平台工程模板、校验与打包命令见开发文档。
+- 示例主题采用 [Whalehaus 2.1.0](examples/whalehaus)。跨平台工程模板、校验与打包命令见开发文档。
 
 ## 验证
 

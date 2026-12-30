@@ -68,6 +68,46 @@ const themeSdkScript = r'''
     return reply;
   };
   const invalid = code => Object.assign(new Error(code), {code});
+  // A bounded paint opportunity, never a per-frame round trip to the host.
+  function paintTurn() {
+    if (typeof requestAnimationFrame!=='function' || document.hidden) return Promise.resolve();
+    return new Promise(resolve=>{
+      let frame, timer;
+      const done=()=>{ clearTimeout(timer); cancelAnimationFrame(frame); resolve(); };
+      timer=setTimeout(done,160);
+      frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(done);});
+    });
+  }
+  async function preparePanel(element,id,options={}) {
+    const panel=await mount(element,id,{...options, staged:true});
+    let finished=false;
+    return Object.freeze({
+      async commit(ready) {
+        if(finished)throw invalid('FEATURE_INACTIVE');
+        await paintTurn();
+        if(finished)throw invalid('FEATURE_INACTIVE');
+        finished=true;
+        try {
+          if (ready && ready()!==true) throw invalid('FEATURE_CANCELLED');
+          await panel.update({staged:false});
+          return panel;
+        } catch(error){await panel.dispose();throw error;}
+      },
+      async cancel(){if(!finished){finished=true;await panel.dispose();}}
+    });
+  }
+  async function profile(ms=1200) {
+    if(!Number.isInteger(ms)||ms<250||ms>3000)throw invalid('INVALID_PARAMS');
+    let frame,last;
+    const intervals=[];
+    const tick=t=>{if(last!=null)intervals.push(t-last);last=t;frame=requestAnimationFrame(tick);};
+    frame=requestAnimationFrame(tick);
+    try {
+      const host=await call('features.profile',{ms});
+      intervals.sort((a,b)=>a-b);
+      return {...host,webIntervals:intervals.length,webP95Ms:intervals[Math.ceil(intervals.length*.95)-1]||0};
+    } finally { cancelAnimationFrame(frame); }
+  }
   function measure(slot, closingDialog) {
     const {element, id, style} = slot;
     const box = element.getBoundingClientRect();
@@ -85,6 +125,9 @@ const themeSdkScript = r'''
       {x:0, y:0, width:1, height:1};
     return {id, ...area, visible, dark: !!style.dark,
       still: !!style.still || !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+      ...(slot.type==='panel' && style.motion ? {motion:style.motion} : {}),
+      ...(slot.type==='panel' && style.staged ? {staged:true} : {}),
+      ...(slot.type==='panel' && style.frozen ? {frozen:true} : {}),
       ...(slot.type==='panel' && style.flat ? {flat:true} : {}),
       ...(slot.type==='panel' && style.headerActions?.length ? {headerActions:style.headerActions} : {}),
       ...(slot.type==='panel' && style.field ? {field:style.field} : {}),
@@ -470,6 +513,7 @@ const themeSdkScript = r'''
     }
   }
   const featureApi = Object.freeze({
+    prepare: preparePanel, profile,
     bind: bindFeatures,
     open: openFeature, run: runFeature,
     menu: () => showCommands(slots.panel),

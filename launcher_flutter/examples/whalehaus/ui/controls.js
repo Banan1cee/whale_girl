@@ -503,10 +503,22 @@ window.createWhaleControls = function createWhaleControls(ui) {
   add('settings','pacing','群聊节奏',['settingsFieldsRead','settingsFieldsWrite'],
     ()=>tune('settings.advanced.group','群聊节奏',['group.cooldownSec','group.maxRepliesPerMinute','chat.messageSettleMs','chat.groupMaxBatchWaitMs']),'群聊冷却 回复间隔');
   add('settings','base','内置外观',['settingsRead'],baseAppearance,'取色 光晕 透明度');
-  function shortcuts(page, ids) {
+  const directKeys=new Map();
+  for (const feature of ui.features) {
+    const paths=ui.fields.filter(f=>f.feature===feature.id && f.direct &&
+      ['bool','num','slider','sliderInput'].includes(f.kind)).map(f=>f.path);
+    if (!paths.length || feature.page!=='settings')continue;
+    const id='adjust-'+feature.id;
+    directKeys.set(feature.id,id);
+    add(feature.page,id,feature.label+'微调',['settingsFieldsRead','settingsFieldsWrite'],
+      ()=>tune(feature.id,feature.label,paths),paths.join(' '));
+  }
+  function shortcuts(page, ids, feature) {
+    const direct=directKeys.get(feature);
+    if (direct)ids=[direct,...(ids||[]).filter(id=>!['sampling','pacing'].includes(id))];
     const list=el('div','actions operations');
     for (const op of catalog.filter(o=>o.page===page && (!ids || ids.includes(o.id)))) {
-      const b=action(op.id,op.name,op.run,'glass');
+      const b=action(op.id,op.id===direct?'微调':op.name,op.run,'glass');
       b.dataset.glassInteractive='';
       b.dataset.glassTier='b';
       b.prepend(icon(({ 'new-reminder':'plus','create-preset':'plus','restart-bridge':'refresh',

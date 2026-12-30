@@ -73,7 +73,7 @@ remindersTab.onclick = () => whale.navigation.navigate('reminders');
 // 组件卸载后 stopNavigation();
 ```
 
-完整主题示例使用 [Whalehaus 2.0.2](../examples/whalehaus)。HTML 用相对路径加载样式、资源和模块，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。候选完整主题先预加载，待 `whale.theme.ready()` 后再保存并激活。主题入口、脚本、主文档或就绪超时失败时保留旧主题。启动时若上次主题未能完成就绪握手，宿主进入原生安全模式。
+完整主题示例使用 [Whalehaus 2.1.0](../examples/whalehaus)。HTML 用相对路径加载样式、资源和模块，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。候选完整主题先预加载，待 `whale.theme.ready()` 后再保存并激活。主题入口、脚本、主文档或就绪超时失败时保留旧主题。启动时若上次主题未能完成就绪握手，宿主进入原生安全模式。
 
 每次调用返回 Promise；默认等待上限为 5 秒；运行控制、设置/人设/提醒规则写入、人设选择与预设管理、提醒创建/取消、表情重扫及语音目录查询为 60 秒。超时后不会补发请求。常见错误码包括 `INVALID_REQUEST`、`INVALID_PARAMS`、`METHOD_NOT_ALLOWED`、`THEME_INACTIVE`、`PERMISSION_DENIED`、`BUSY`、`THEME_TIMEOUT`、`UNSUPPORTED_PLATFORM`、`PERSONA_CONFLICT`，以及 `BUSINESS_OPERATION_FAILED`、`PERSONA_OPERATION_FAILED`、`VOICE_OPERATION_FAILED`、`MOMENTS_OPERATION_FAILED`、`REMINDERS_OPERATION_FAILED`、`BRIDGE_OPERATION_FAILED`、`STICKERS_OPERATION_FAILED`、`DIAGNOSTICS_OPERATION_FAILED`、`PLUGINS_OPERATION_FAILED`、`STORAGE_FAILED` 等领域错误。过期主题不能调用宿主。
 
@@ -93,3 +93,31 @@ const template = await whale.assets.readText('ui/card.html');
 模块请通过 `import('./main.mjs')` 或 `<script type="module" src="main.mjs"></script>` 引入，并将模块及其依赖逐项列入 `ui.assets`。避免依赖 `fetch`，页面的 `connect-src` 仍为 `'none'`。
 
 当前验证包括 Dart 通信契约测试、JavaScript SDK 执行测试、路径测试、schema 1 主题安装/重启读取及壳层恢复组件测试。Windows、Linux、macOS 原生 WebView 的通信时序、输入法、资源加载和安装环境仍需实机验收。
+
+## 自定义动效与原生表单
+
+Windows 主题动效配套版在 SDK 1.1 上扩展了 `features.embed`。先检测方法，不能只按版本号判断。作者自己选择 DOM 结构、状态管理以及 CSS、Web Animations 或随包动画库。自绘组件直接在 HTML 里动，调用 `settings.fields()` 筛选 `direct` 数值和开关，用 `readFields` 读取、`updateFields` 只提交变更。需要相应字段读写权限。敏感项和复杂业务保留原生编辑及确认，不能用截图或假按钮替代。
+
+原生表单使用稳定的空槽。先完成页面布局，再准备控件。以下函数返回面板句柄，换页前等待旧句柄的 `dispose()` 完成，若保存失败则保留当前界面。连续点击应串行切换，用递增序号淘汰旧请求。
+
+```js
+async function attach(slot, id, stillCurrent) {
+  const api = whale.features
+  const base = {flat: true, still: matchMedia('(prefers-reduced-motion: reduce)').matches}
+  if (!api.prepare) return api.mount(slot, id, base)
+  const progress = [0, 0.58, 0.86, 0.98, 1]
+  const motion = {
+    ms: 280,
+    frames: progress.map(t => [0, .06 * (1-t), 1, t]),
+    reflow: progress
+  }
+  const pending = await api.prepare(slot, id, {...base, motion})
+  return pending.commit(stillCurrent)
+}
+```
+
+- `prepare` 先布局，期间不可交互。用一次 `commit(() => ticket === latest)` 或 `cancel()` 结束。提交前让出两次网页绘制机会，后台或超时会降级，这不保证显示器已经刷新。过期请求返回 `FEATURE_CANCELLED`，不用显示故障提示。
+- 轨迹只发一次。时长为 0–1500 的整数毫秒，2–32 个等间距样本依次为横移、纵移、缩放、透明度。位移相对面板宽高，范围各为 −1 到 1，缩放 0.5–1.5，透明度 0–1。末帧必须为 `[0,0,1,1]`。静态主题传 `still:true`。工具栏不接受轨迹。
+- 侧栏收展一次性设置最终布局。可选 `reflow` 与样本等长，值域 0–1，首尾为 0、1。宿主按该进度插值两次布局。装饰在旁边单独做变换，避免每帧修改槽位或祖先几何。
+- 可见面板可短时 `await panel.update({frozen:true})`，在 `finally` 里解除冻结。宿主尽可能缓存画面，暂停交互，不向网页返回像素。不要跨权限确认或长时间冻结。
+- 验收时在切页前启动 `const sample = whale.features.profile?.(2000)`，操作完成后再等待结果。250–3000 毫秒内只允许一个采样。对照网页帧间隔、Flutter 构建和光栅耗时的 P95 及样本数。没有样本不能判定流畅。浏览器预览返回 `mock:true`，只可用于调试时序，实际交付还要测配套客户端的连续点击、弹窗、输入、缩放、减少动态效果和恢复原生。

@@ -282,8 +282,72 @@ class ThemeFeature {
   });
 }
 
-/// CSS pixels and Flutter logical pixels can differ after DPI or zoom changes.
-/// A page describes a visible rectangle as fractions of its own viewport.
+/// Keyframes are authored by the theme. Coordinates are fractions of the
+/// panel, with uniformly spaced samples and an identity endpoint.
+class ThemeFramePlan {
+  ThemeFramePlan._(this.duration, this.frames, this.reflow);
+  final int duration;
+  final List<List<double>> frames;
+  final List<double>? reflow;
+
+  static ThemeFramePlan? parse(Object? value) {
+    if (value is! Map ||
+        value.keys
+            .any((key) => !const {'ms', 'frames', 'reflow'}.contains(key))) {
+      return null;
+    }
+    final ms = value['ms'];
+    final frames = value['frames'];
+    if (ms is! int ||
+        ms < 0 ||
+        ms > 1500 ||
+        frames is! List ||
+        frames.length < 2 ||
+        frames.length > 32) {
+      return null;
+    }
+    final layout = value['reflow'];
+    if (value.containsKey('reflow') &&
+        (layout is! List ||
+            layout.length != frames.length ||
+            layout.first != 0 ||
+            layout.last != 1 ||
+            layout.any((v) => v is! num || !v.isFinite || v < 0 || v > 1))) {
+      return null;
+    }
+    final parsed = <List<double>>[];
+    for (final frame in frames) {
+      if (frame is! List ||
+          frame.length != 4 ||
+          frame.any((v) => v is! num || !v.isFinite)) {
+        return null;
+      }
+      final f = frame.cast<num>().map((v) => v.toDouble()).toList();
+      if (f[0].abs() > 1 ||
+          f[1].abs() > 1 ||
+          f[2] < .5 ||
+          f[2] > 1.5 ||
+          f[3] < 0 ||
+          f[3] > 1) {
+        return null;
+      }
+      parsed.add(f);
+    }
+    final end = parsed.last;
+    if (end[0] != 0 || end[1] != 0 || end[2] != 1 || end[3] != 1) return null;
+    return ThemeFramePlan._(ms, parsed,
+        (layout as List?)?.cast<num>().map((v) => v.toDouble()).toList());
+  }
+
+  double sample(double t, int index) {
+    final p = t.clamp(0.0, 1.0) * (frames.length - 1);
+    double value(int i) => index == 4 ? reflow![i] : frames[i][index];
+    final a = value(p.floor());
+    return a + (value(p.ceil()) - a) * (p - p.floor());
+  }
+}
+
+/// Rectangles use viewport fractions so CSS and Flutter DPI can differ.
 class ThemeFeatureViewport {
   const ThemeFeatureViewport._(
       this.feature,
@@ -297,7 +361,12 @@ class ThemeFeatureViewport {
       this.accent,
       this.field,
       this.flat,
-      this.headerActions);
+      this.headerActions,
+      this.motion,
+      this.staged,
+      this.frozen);
+  final ThemeFramePlan? motion;
+  final bool staged, frozen;
   final ThemeFeature feature;
   final double x, y, width, height;
   final bool dark, still, visible;
@@ -318,7 +387,14 @@ class ThemeFeatureViewport {
           'still',
           'visible',
           'accent',
-          if (!toolbar) ...['field', 'flat', 'headerActions']
+          if (!toolbar) ...[
+            'field',
+            'flat',
+            'headerActions',
+            'motion',
+            'staged',
+            'frozen'
+          ]
         }.contains(k))) {
       return null;
     }
@@ -362,6 +438,13 @@ class ThemeFeatureViewport {
         (accent is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(accent))) {
       return null;
     }
+    final motion = ThemeFramePlan.parse(params['motion']);
+    if ((params.containsKey('motion') && motion == null) ||
+        ['staged', 'frozen']
+            .any((k) => params.containsKey(k) && params[k] is! bool) ||
+        (params['staged'] == true && params['frozen'] == true)) {
+      return null;
+    }
     return ThemeFeatureViewport._(
         feature,
         x,
@@ -377,7 +460,10 @@ class ThemeFeatureViewport {
                 int.parse((accent as String).substring(1), radix: 16),
         field as String?,
         params['flat'] == true,
-        Set<String>.unmodifiable(actions.cast<String>()));
+        Set<String>.unmodifiable(actions.cast<String>()),
+        motion,
+        params['staged'] == true,
+        params['frozen'] == true);
   }
 }
 

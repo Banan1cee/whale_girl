@@ -1,6 +1,7 @@
 import '../../data/theme/theme_features.dart';
 import '../launcher_settings_service.dart';
 import 'theme_settings_fields.dart';
+import 'theme_frame_timings.dart';
 import '../../data/theme/theme_persona_presets_service.dart';
 import '../../data/theme/theme_bridge_control_service.dart';
 import '../../data/theme/theme_voice_service.dart';
@@ -213,6 +214,18 @@ class ThemeBridge {
       try {
         String? error;
         switch (method) {
+          case 'features.profile':
+            final window = params['ms'];
+            if (params.length != 1 ||
+                window is! int ||
+                window < 250 ||
+                window > 3000) {
+              return failure('INVALID_PARAMS');
+            }
+            final report = await ThemeFrameTimings.sample(window);
+            if (!_isCurrent) return failure('THEME_INACTIVE');
+            if (report == null) return failure('FEATURE_BUSY');
+            return {'ok': true, 'result': report};
           case 'features.list':
             if (params.isNotEmpty) return failure('INVALID_PARAMS');
             return {
