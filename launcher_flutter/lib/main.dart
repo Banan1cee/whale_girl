@@ -57,6 +57,7 @@ Future<void> main(List<String> arguments) async {
     themeStartupGuard: startupGuard,
   );
   runApp(LauncherStartup(
+    step: controller.startupStep,
     initialize: () async {
       await controller.initialize(skipThirdPartyThemes: safeMode);
       if (safeMode) {

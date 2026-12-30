@@ -51,7 +51,7 @@ void main() {
       () async {
     final service = host.pluginMarket;
     final archive = Archive();
-    for (final name in ['plugin.json', 'theme.json', 'ui/index.html']) {
+    for (final name in ['plugin.json', 'theme.json', 'ui/index.html', 'ui/orbit.mp4', 'ui/orbit.gif']) {
       archive.addFile(ArchiveFile.bytes(
           name, File('examples/html-startup-theme/$name').readAsBytesSync()));
     }
@@ -66,6 +66,8 @@ void main() {
     final next = createHost();
     final page = await next.loadStartupPage();
     expect(page?.surfaces.single.pages, {'startup'});
+    expect(page?.resources['ui/orbit.mp4'],isNotEmpty);
+    expect(page?.resources['ui/orbit.gif'],isNotEmpty);
     expect(page?.fullSurface, isNull);
     await host.selectStartupPage(null);
     expect(await next.loadStartupPage(), isNull);

@@ -58,6 +58,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
     required this.onNavigate,
     this.onThemeRequest,
     this.onThemeAsyncRequest,
+    this.startupStep,
     this.onThemeFailure,
     this.onThemeReady,
     this.featureSearch,
@@ -72,6 +73,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
   final ValueChanged<String> onNavigate;
   final Map<String, Object?> Function(Object?)? onThemeRequest;
   final FutureOr<Map<String, Object?>> Function(Object?)? onThemeAsyncRequest;
+  final int? startupStep;
   final VoidCallback? onThemeFailure;
   final FutureOr<void> Function()? onThemeReady;
   final Listenable? stateChanges;
@@ -92,6 +94,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
           surface: surface,
           onThemeRequest: onThemeRequest,
           onThemeAsyncRequest: onThemeAsyncRequest,
+          startupStep: startupStep,
           onThemeFailure: onThemeFailure,
           onThemeReady: onThemeReady,
           page: page,
@@ -157,6 +160,7 @@ class _HtmlSurface extends StatefulWidget {
       required this.surface,
       this.onThemeRequest,
       this.onThemeAsyncRequest,
+      this.startupStep,
       this.onThemeFailure,
       this.onThemeReady,
       this.featureSearch,
@@ -169,6 +173,7 @@ class _HtmlSurface extends StatefulWidget {
   final LauncherThemeSurface surface;
   final Map<String, Object?> Function(Object?)? onThemeRequest;
   final FutureOr<Map<String, Object?>> Function(Object?)? onThemeAsyncRequest;
+  final int? startupStep;
   final VoidCallback? onThemeFailure;
   final FutureOr<void> Function()? onThemeReady;
 
@@ -235,6 +240,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   @override
   void didUpdateWidget(covariant _HtmlSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.startupStep != widget.startupStep) _publishStep();
     if (oldWidget.featureSearch != widget.featureSearch) {
       oldWidget.featureSearch?.removeListener(_openSearch);
       widget.featureSearch?.addListener(_openSearch);
@@ -250,6 +256,16 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
                 (widget.onThemeRequest == null))) {
       _subscribe(controller);
     }
+  }
+
+  void _publishStep() {
+    final step = widget.startupStep;
+    if (step == null || !_loaded || _controller == null) return;
+    unawaited(_controller!
+        .evaluateJavascript(
+            source:
+                "window.whaleStartupStep=$step;window.dispatchEvent(new Event('whale:startup'));")
+        .catchError((Object _) => null));
   }
 
   late final ThemeLoadDeadline _loadDeadline;
@@ -473,6 +489,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         if (!mounted || _failureReported) return;
         if (widget.onThemeReady == null) _loadDeadline.cancel();
         _loaded = true;
+        _publishStep();
         if (widget.page == 'startup') {
           await WidgetsBinding.instance.endOfFrame;
           if (!mounted) return;

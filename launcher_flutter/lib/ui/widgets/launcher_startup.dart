@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/theme/launcher_executable_theme.dart';
@@ -9,10 +8,12 @@ import 'theme_presentation.dart';
 class LauncherStartup extends StatefulWidget {
   const LauncherStartup(
       {super.key,
+      this.step,
       required this.initialize,
       required this.loadPage,
       required this.activeTheme,
       required this.child});
+  final ValueNotifier<int>? step;
   final Future<void> Function() initialize;
   final Future<LauncherExecutableTheme?> Function() loadPage;
   final LauncherExecutableTheme? Function() activeTheme;
@@ -27,7 +28,18 @@ class _LauncherStartupState extends State<LauncherStartup> {
   @override
   void initState() {
     super.initState();
+    widget.step?.addListener(_changed);
     unawaited(_start());
+  }
+
+  void _changed() {
+    if (mounted && _show) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.step?.removeListener(_changed);
+    super.dispose();
   }
 
   Future<void> _start() async {
@@ -67,7 +79,9 @@ class _LauncherStartupState extends State<LauncherStartup> {
                   debugShowCheckedModeBanner: false,
                   home: Scaffold(
                       body: Stack(fit: StackFit.expand, children: [
-                    _StartupArtwork(failed: _failed),
+                    _StartupArtwork(
+                        failed: _failed,
+                        step: _built ? 3 : widget.step?.value ?? 0),
                     if (_page != null && !_failed)
                       ExcludeFocus(
                           child: IgnorePointer(
@@ -75,6 +89,8 @@ class _LauncherStartupState extends State<LauncherStartup> {
                                   theme: _page!,
                                   surface: _page!.surfaces.single,
                                   page: 'startup',
+                                  startupStep:
+                                      _built ? 3 : widget.step?.value ?? 0,
                                   onNavigate: (_) {},
                                   onThemeRequest: (_) => {
                                         'ok': false,
@@ -89,74 +105,58 @@ class _LauncherStartupState extends State<LauncherStartup> {
       ]));
 }
 
-class _StartupArtwork extends StatefulWidget {
-  const _StartupArtwork({required this.failed});
+class _StartupArtwork extends StatelessWidget {
+  const _StartupArtwork({required this.failed, required this.step});
   final bool failed;
+  final int step;
   @override
-  State<_StartupArtwork> createState() => _StartupArtworkState();
-}
-
-class _StartupArtworkState extends State<_StartupArtwork>
-    with SingleTickerProviderStateMixin {
-  late final _turn = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1800));
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _turn.stop();
-    } else if (!_turn.isAnimating) {
-      _turn.repeat();
-    }
+  Widget build(BuildContext context) {
+    const labels = ['正在准备工作台', '正在加载外观与主题', '正在连接本地服务', '正在绘制工作台'];
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return ColoredBox(
+        color: const Color(0xff19191e),
+        child: Center(
+            child: SizedBox(
+                width: 248,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Container(
+                      width: 76,
+                      height: 76,
+                      decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(21),
+                          boxShadow: const [
+                            BoxShadow(
+                                color: Color(0x304b63fb),
+                                blurRadius: 30,
+                                offset: Offset(0, 8))
+                          ]),
+                      child: ClipRRect(
+                          borderRadius: BorderRadius.circular(21),
+                          child: Image.asset('assets/branding/app.png',
+                              fit: BoxFit.cover))),
+                  const SizedBox(height: 20),
+                  const Text('鲸鲸',
+                      style: TextStyle(
+                          fontSize: 22,
+                          letterSpacing: 2,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xfff6f6fb))),
+                  const SizedBox(height: 26),
+                  ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0, end: step / 4),
+                          duration: Duration(milliseconds: reduced ? 0 : 170),
+                          curve: Curves.easeOut,
+                          builder: (_, value, child) => LinearProgressIndicator(
+                              value: value,
+                              minHeight: 3,
+                              color: const Color(0xffa397ff),
+                              backgroundColor: const Color(0xff393941)))),
+                  const SizedBox(height: 13),
+                  Text(failed ? '启动失败，请以安全模式重试' : labels[step],
+                      style: const TextStyle(
+                          fontSize: 13, color: Color(0xffb1b1bd))),
+                ]))));
   }
-
-  @override
-  void dispose() {
-    _turn.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-      decoration: const BoxDecoration(
-          gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-            Color(0xffe6f2ff),
-            Color(0xfffcfaf5),
-            Color(0xffffe6d5)
-          ])),
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-        RepaintBoundary(
-            child: RotationTransition(
-                turns: _turn,
-                child: CustomPaint(
-                    size: const Size.square(88), painter: _Orbit()))),
-        const SizedBox(height: 22),
-        const Text('鲸鲸',
-            style: TextStyle(
-                fontSize: 27,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 4,
-                color: Color(0xff10234a))),
-        const SizedBox(height: 8),
-        Text(widget.failed ? '启动失败，请关闭窗口后以安全模式重试' : '正在准备工作台',
-            style: const TextStyle(fontSize: 14, color: Color(0xff435772)))
-      ]));
-}
-
-class _Orbit extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()..color = const Color(0xff1853ed);
-    canvas.drawArc(const Rect.fromLTWH(4, 4, 80, 80), 0, math.pi, true, p);
-    p.color = const Color(0xffff6137);
-    canvas.drawCircle(const Offset(62, 24), 15, p);
-    p.color = const Color(0xfff6c42d);
-    canvas.drawRect(const Rect.fromLTWH(18, 16, 22, 22), p);
-  }
-
-  @override
-  bool shouldRepaint(_Orbit oldDelegate) => false;
 }

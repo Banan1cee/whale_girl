@@ -20,6 +20,8 @@ abstract final class ThemeWebAssets {
     '.jpeg': 'image/jpeg',
     '.webp': 'image/webp',
     '.gif': 'image/gif',
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
     '.avif': 'image/avif',
     '.ico': 'image/x-icon',
     '.woff': 'font/woff',

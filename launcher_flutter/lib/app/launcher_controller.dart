@@ -363,6 +363,8 @@ class LauncherAppController extends ChangeNotifier {
     return false;
   }
 
+  final startupStep = ValueNotifier<int>(0);
+
   Future<void> initialize({bool skipThirdPartyThemes = false}) async {
     final (installedVersion, savedConfig) = await (
       readLauncherVersion(platform.rootDirectory),
@@ -375,8 +377,10 @@ class LauncherAppController extends ChangeNotifier {
     } catch (error) {
       _appendLog('W', '主机电源配置恢复失败：$error');
     }
+    if (!_disposed) startupStep.value = 1;
     await restoreThemeSelection(skipThirdPartyThemes: skipThirdPartyThemes);
     if (_disposed || _exiting) return;
+    startupStep.value = 2;
     await _registerPhoneControl();
     if (_disposed || _exiting) return;
     _appendLog('I', '启动器就绪 · ${platform.rootDirectory}');
@@ -1964,6 +1968,7 @@ class LauncherAppController extends ChangeNotifier {
     api.close();
     unawaited(platform.clearDesktopEndpoint(_kernel?.desktopEndpoint));
     pluginMarket.close();
+    startupStep.dispose();
     super.dispose();
   }
 }

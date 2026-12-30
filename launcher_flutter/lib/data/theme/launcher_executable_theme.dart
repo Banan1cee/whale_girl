@@ -176,6 +176,10 @@ class LauncherExecutableTheme {
     };
     for (final raw in rawAssets) {
       final asset = LauncherThemePackage.assetPath(raw, 'ui.assets');
+      if (const {'.mp4', '.webm'}.contains(ThemeWebAssets.extension(asset)) &&
+          !package.isStartupPage) {
+        throw const LauncherThemeException('视频资源仅供启动页使用');
+      }
       if (!ThemeWebAssets.supports(asset) ||
           !reserved.add(asset.toLowerCase()) ||
           !archiveFiles.contains(asset)) {

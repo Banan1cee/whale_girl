@@ -14,6 +14,7 @@ const textAsset = /\.(?:html?|json|txt)$/i;
 const extendedAsset = /\.(?:html?|json|txt|mjs|avif|ico|otf)$/i;
 const types = {'.html': 'text/html', '.htm': 'text/html', '.css': 'text/css',
   '.js': 'text/javascript', '.mjs': 'text/javascript', '.svg': 'image/svg+xml',
+  '.mp4':'video/mp4', '.webm':'video/webm',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
   '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
@@ -134,6 +135,7 @@ function validate(directory) {
   if (!Array.isArray(assets)) throw new Error('assets must be an array');
   if (assets.length > 50) throw new Error('At most 50 assets allowed');
   for (const asset of assets) {
+    if (/\.(mp4|webm)$/i.test(asset) && !surfaces.some(s=>s.page==='startup'||s.pages?.includes('startup'))) throw new Error('Video requires startup page');
     if (typeof asset !== 'string' || !Object.hasOwn(types, path.posix.extname(asset).toLowerCase())) {
       throw new Error(`Unsupported asset: ${asset}`);
     }
