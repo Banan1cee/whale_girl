@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 225 | 问「成都 天气」查不到当地天气，答出一堆别的城市 | 路由/关键词把需求词和地名一起塞进 city（「成都 天气」「成都天气预报」「成都 今天 气温」），整串丢给 open-meteo geocoding 查不到，weatherResult 返回空，最后退化成 Bing 泛搜 | geocodeCity 前先 tidyCity()：统一标点空白，循环剥掉尾部的时间词和需求词（天气/气温/预报/怎么样/冷不冷/下雨…），再按清洗后的地名查 geocoding | 4.10.0 | tests/weather-city-cleanup.test.js |
 | 224 | Windows 内核在收完请求后立即断开，启动器仍等到超时 | 同步读写失败时状态字段仍可能显示为等待中，客户端误等不会到来的完成事件 | 按本次读写的返回状态识别断开，只等待确实挂起的操作，不重放请求 | 4.10.0 | `launcher_flutter/test/desktop_pipe_client_test.dart` |
 | 223 | 微信能收消息但 UIA 一直待命，自检偶尔误报正常 | 以缓存代替会话树、失败后永久暂停、自检未绑定进程 | 只读复核账号和控件、超时隔离、定期复查，区分监听和权限 | 4.10.0 | tests/test_uia.py、tests/test_uia_passive_check.py、tests/bridge-status-display.test.js、launcher_flutter/test/bridge_status_display_test.dart |
 | 222 | 多开时账号列表超时、登录窗口迟迟无法确认 | 辅助窗口消耗时限，昵称读取阻塞，用户目录模块可能干扰运行库 | 先筛选主窗，再按进程分配时限，隔离便携 Python 的用户依赖 | 4.10.0 | tests/test_account_open_files.py、tests/test_account_list_budget.py、tests/test_portable_python.py |
