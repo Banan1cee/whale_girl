@@ -109,6 +109,25 @@ class _RemindersPageState extends State<RemindersPage> {
     }
   }
 
+  final _formKey = GlobalKey<AutoSaveFormState>();
+  late final InputRules _rules = {
+    _time: clockError,
+    _windows: windowsRule(RegExp(r'[,，\n]')),
+    _idleWindows: windowsRule(RegExp(r'[\r\n]')),
+    _max: numberRule('每天提醒次数', 0, 200),
+    _quiet: numberRule('提醒间隔', 0, 1440),
+    _every: numberRule('关心间隔', 1, 1440),
+    _jitter: numberRule('随机浮动', 0, 180),
+    _careMax: numberRule('每天关心次数', 0, 50),
+    _careQuiet: numberRule('跳过分钟数', 0, 1440),
+    _idleSilence: numberRule('安静分钟数', 5, 1440),
+    _idleCooldown: numberRule('同群间隔', 5, 1440),
+    _idleMax: numberRule('每群每天次数', 1, 20),
+    _idleGroups: listRule('群聊 ID', 20, 119, RegExp(r'[\r\n,，]')),
+  };
+
+  void _saveNow() => _formKey.currentState?.saveNow();
+
   Future<void> _save() async {
     if (_loading) return;
     final patch = <String, dynamic>{
@@ -148,12 +167,7 @@ class _RemindersPageState extends State<RemindersPage> {
       'groupIdle.cooldownMinutes': _idleCooldown,
       'groupIdle.maxPerDay': _idleMax,
     }.entries) {
-      final number = int.tryParse(entry.value.text.trim());
-      if (number == null || number < 0) {
-        if (mounted) setState(() => _status = '次数与分钟数须为非负整数');
-        throw const FormatException('次数与分钟数须为非负整数');
-      }
-      patch[entry.key] = number;
+      patch[entry.key] = int.parse(entry.value.text.trim());
     }
     final ok = await c.savePatch(patch, done: '主动与提醒设置已保存');
     if (!ok) throw StateError(c.statusText);
@@ -197,6 +211,8 @@ class _RemindersPageState extends State<RemindersPage> {
           keyboardType: TextInputType.number));
   @override
   Widget build(BuildContext context) => AutoSaveForm(
+      key: _formKey,
+      rules: _loading ? const {} : _rules,
       save: _save,
       child: PageScroll(
         child:
@@ -235,7 +251,7 @@ class _RemindersPageState extends State<RemindersPage> {
                   LauncherButton(
                     '保存日记设置',
                     kind: LauncherButtonKind.primary,
-                    onPressed: _save,
+                    onPressed: _saveNow,
                   ),
                   LauncherButton('立即写一篇',
                       onPressed:
@@ -267,7 +283,7 @@ class _RemindersPageState extends State<RemindersPage> {
                   child: LauncherButton(
                     '保存规则',
                     kind: LauncherButtonKind.primary,
-                    onPressed: _save,
+                    onPressed: _saveNow,
                   ),
                 ),
               ])),
@@ -311,7 +327,7 @@ class _RemindersPageState extends State<RemindersPage> {
                   child: LauncherButton(
                     '保存主动搭话',
                     kind: LauncherButtonKind.primary,
-                    onPressed: _save,
+                    onPressed: _saveNow,
                   ),
                 ),
               ])),
@@ -354,7 +370,7 @@ class _RemindersPageState extends State<RemindersPage> {
                   child: LauncherButton(
                     '保存群聊开话题',
                     kind: LauncherButtonKind.primary,
-                    onPressed: _save,
+                    onPressed: _saveNow,
                   ),
                 ),
               ])),

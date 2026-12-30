@@ -307,35 +307,64 @@ class _SettingsPageState extends State<SettingsPage> {
     return _fieldValues[field.path];
   }
 
-  Future<void> _saveGroup(SettingsGroupSpec group) async {
-    if (mounted) setState(() => _busy = true);
-    final settingsBody = <String, dynamic>{};
-    final patch = <String, dynamic>{};
-    for (final field in group.fields) {
-      if (group.id == 'api.vision' && !_fieldVisible(group, field)) continue;
-      final value = _currentFieldValue(field);
-      if (field.numeric && value == null) {
-        if (mounted) setState(() => _busy = false);
-        throw FormatException('${field.label}必须填写有效数字');
-      }
-      if (value == null) continue;
-      if (value is num &&
-          (!value.isFinite ||
-              (field.isInteger && value != value.roundToDouble()))) {
-        if (mounted) setState(() => _busy = false);
-        throw FormatException(
-            '${field.label}必须填写${field.isInteger ? '整数' : '有限数字'}');
-      }
+  InputRule? _fieldRule(SettingsFieldSpec field) {
+    if (field.numeric) {
       // 组合控件的 max 只限制滑条，手填值使用单独的 inputMax。
-      final min = field.inputMin ?? field.min;
       final max = field.kind == 'sliderInput'
           ? field.inputMax
           : field.inputMax ?? field.max;
-      if (value is num &&
-          ((min != null && value < min) || (max != null && value > max))) {
-        if (mounted) setState(() => _busy = false);
-        throw FormatException('${field.label}超出允许范围');
-      }
+      return numberRule(field.label, field.inputMin ?? field.min, max,
+          integer: field.isInteger);
+    }
+    if (field.kind == 'secret' && field.path != 'admin.spell') {
+      return lengthRule(field.label, 250);
+    }
+    return switch (field.path) {
+      'baseUrl' || 'visionBaseUrl' => lengthRule(field.label, 300),
+      'model' || 'visionModel' => lengthRule(field.label, 80),
+      'voice.baseUrl' => lengthRule(field.label, 500),
+      'voice.model' => lengthRule(field.label, 120),
+      'websearch.city' => lengthRule(field.label, 40),
+      'server.host' => lengthRule(field.label, 255),
+      'agentTools.plugins' => listRule(field.label, 32, 48, '\n'),
+      _ => null,
+    };
+  }
+
+  late final _chatControllers = {
+    'baseUrl': _baseUrl,
+    'model': _model,
+    'apiKey': _apiKey,
+    'deepseek.temperature': _temperature,
+    'deepseek.maxTokens': _maxTokens,
+    'deepseek.frequencyPenalty': _frequencyPenalty,
+    'deepseek.presencePenalty': _presencePenalty,
+    'deepseek.timeoutMs': _requestTimeout,
+  };
+
+  InputRules _groupRules(SettingsGroupSpec? group) {
+    if (group == null) return const {};
+    final rules = InputRules();
+    for (final field in group.fields) {
+      if (!_isTextLike(field) || !_fieldVisible(group, field)) continue;
+      final rule = _fieldRule(field);
+      if (rule == null) continue;
+      final controller = group.id == 'api.chat'
+          ? _chatControllers[field.path]
+          : _controllerFor(field);
+      if (controller != null) rules[controller] = rule;
+    }
+    return rules;
+  }
+
+  Future<void> _saveGroup(SettingsGroupSpec group) async {
+    checkInputs(_groupRules(group));
+    final settingsBody = <String, dynamic>{};
+    final patch = <String, dynamic>{};
+    for (final field in group.fields) {
+      if (_isTextLike(field) && !_fieldVisible(group, field)) continue;
+      final value = _currentFieldValue(field);
+      if (value == null) continue;
       if (value is String && value.isEmpty && field.kind == 'secret') continue;
       switch (field.interfaceKind) {
         case 'settings':
@@ -352,6 +381,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (group.id == 'api.vision' && _stringValue('visionProvider').isEmpty) {
       settingsBody['visionModel'] = '';
     }
+    if (mounted) setState(() => _busy = true);
     try {
       await _enqueueSave(() async {
         if (settingsBody.isNotEmpty) await c.api.saveSettings(settingsBody);
@@ -414,28 +444,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _saveChat() async {
     final chat = _schema?.group('api.chat');
-    final limits = {
-      if (chat != null)
-        for (final field in chat.fields) field.path: field
-    };
-    for (final entry in <String, TextEditingController>{
-      'deepseek.temperature': _temperature,
-      'deepseek.maxTokens': _maxTokens,
-      'deepseek.frequencyPenalty': _frequencyPenalty,
-      'deepseek.presencePenalty': _presencePenalty,
-      'deepseek.timeoutMs': _requestTimeout,
-    }.entries) {
-      final field = limits[entry.key];
-      final value = _number(entry.value);
-      if (value == null ||
-          !value.isFinite ||
-          (field?.isInteger == true && value != value.roundToDouble()) ||
-          (field?.min != null && value < field!.min!) ||
-          (field?.max != null && value > field!.max!)) {
-        throw FormatException(
-            '${field?.label ?? entry.key}必须填写允许范围内的${field?.isInteger == true ? '整数' : '数字'}');
-      }
-    }
+    if (chat == null) throw StateError('字段表尚未加载。');
+    checkInputs(_groupRules(chat));
     if (mounted) setState(() => _busy = true);
     final body = <String, dynamic>{
       'provider': _provider.text.trim(),
@@ -576,12 +586,14 @@ class _SettingsPageState extends State<SettingsPage> {
     return result;
   }
 
+  late final InputRules _adminRules = {
+    _adminMinutes: numberRule('管理员有效期（分钟）', 1, 1440),
+  };
+
   Future<void> _saveAdmin() async {
+    checkInputs(_adminRules);
     final spell = _adminSpell.text.trim();
-    final minutes = _number(_adminMinutes)?.toInt();
-    if (minutes == null || minutes < 1 || minutes > 1440) {
-      throw StateError('管理员有效分钟数必须在 1–1440 之间');
-    }
+    final minutes = int.parse(_adminMinutes.text.trim(), radix: 10);
     await _enqueueSave(() async {
       final ok = await c.savePatch(
         <String, dynamic>{
@@ -620,6 +632,13 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  final _appearanceKey = GlobalKey<AutoSaveFormState>();
+  late final InputRules _appearanceRules = {
+    _accentColor: colorError,
+    _textColor: colorError,
+    _tintColor: colorError,
+  };
+
   Future<void> _saveAppearance() async {
     _appearance = _appearance.copyWith(
       accentColor: _accentColor.text.trim(),
@@ -644,7 +663,7 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() {
       _appearance = _appearance.copyWith(backdrop: file.path);
     });
-    await _saveAppearance();
+    await _appearanceKey.currentState?.saveNow();
   }
 
   @override
@@ -655,6 +674,7 @@ class _SettingsPageState extends State<SettingsPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           AutoSaveForm(
+              rules: _groupRules(_apiGroup(_tab)),
               save: () async {
                 if (_loading) return;
                 if (_tab == 0) {
@@ -666,11 +686,16 @@ class _SettingsPageState extends State<SettingsPage> {
               },
               child: _apiCard(colors)),
           const SizedBox(height: 14),
-          AutoSaveForm(save: _saveAdmin, child: _adminCard(colors)),
+          AutoSaveForm(
+              rules: _adminRules, save: _saveAdmin, child: _adminCard(colors)),
           const SizedBox(height: 14),
           _advancedCard(colors),
           const SizedBox(height: 14),
-          AutoSaveForm(save: _saveAppearance, child: _appearanceCard(colors)),
+          AutoSaveForm(
+              key: _appearanceKey,
+              rules: _appearanceRules,
+              save: _saveAppearance,
+              child: _appearanceCard(colors)),
           const SizedBox(height: 10),
           LauncherCard(
             padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
@@ -1239,7 +1264,10 @@ class _SettingsPageState extends State<SettingsPage> {
             ));
     if (group.section == 'api') return content;
     return AutoSaveForm(
-        key: ValueKey(group.id), save: () => _saveGroup(group), child: content);
+        key: ValueKey(group.id),
+        rules: _groupRules(group),
+        save: () => _saveGroup(group),
+        child: content);
   }
 
   bool _fieldVisible(SettingsGroupSpec group, SettingsFieldSpec field) {
@@ -1389,9 +1417,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ]),
               const SizedBox(height: 6),
               const Small('每轮带入的聊天记录和记忆。滑条范围 2,000–20,000，手动输入最低 1,000。'),
-              if (number == null || number < (field.inputMin ?? 1000))
-                Small('请填写不低于 1,000 的整数。', color: colors.warn)
-              else if (number > max)
+              if (number != null && number > max)
                 Small('单轮输入最多 64,000 token，包含人设和对话。请为人设留出空间。',
                     color: colors.warn),
             ],
@@ -1797,7 +1823,8 @@ class _SettingsPageState extends State<SettingsPage> {
             child: LauncherButton(
               '保存外观',
               icon: Icons.palette_outlined,
-              onPressed: _busy ? null : _saveAppearance,
+              onPressed:
+                  _busy ? null : () => _appearanceKey.currentState?.saveNow(),
             ),
           ),
         ],
@@ -1863,7 +1890,8 @@ class _SettingsPageState extends State<SettingsPage> {
               activeColor: colors.accent,
               inactiveColor: colors.surface3,
               onChanged: onChanged,
-              onChangeEnd: (_) => unawaited(_saveAppearance()),
+              onChangeEnd: (_) =>
+                  unawaited(_appearanceKey.currentState?.saveNow()),
             ),
           ),
           SizedBox(

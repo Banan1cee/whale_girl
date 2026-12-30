@@ -37,6 +37,21 @@ class _PersonaPageState extends State<PersonaPage> {
   final _maxBubbles = TextEditingController();
   final _historyTurns = TextEditingController();
   final _groupHistoryTurns = TextEditingController();
+  late final InputRules _rules = {
+    _name: lengthRule('名字', 40),
+    _age: numberRule('年龄', 1, 120),
+    _job: lengthRule('职业', 80),
+    _personality: lengthRule('性格', 500),
+    _owner: lengthRule('称呼', 24),
+    _aliases: listRule('别名', 30, 40, '\n'),
+    _appearance: lengthRule('外观', 400),
+    _experience: lengthRule('经历', 500),
+    _privateMaxChars: numberRule('私聊字数上限', 40, 4000),
+    _groupMaxChars: numberRule('群聊字数上限', 20, 4000),
+    _maxBubbles: numberRule('消息条数', 1, 8),
+    _historyTurns: numberRule('私聊历史条数', 4, 400),
+    _groupHistoryTurns: numberRule('群聊历史条数', 2, 300),
+  };
   Map<String, String> _presetIds = {};
   String _preset = '';
   List<String> _presets = const <String>[];
@@ -129,7 +144,7 @@ class _PersonaPageState extends State<PersonaPage> {
         _wechatAccount =
             wechat is Map ? '${wechat['account'] ?? ''}'.trim() : '';
         _name.text = str('name');
-        _age.text = str('age');
+        _age.text = str('age').isEmpty ? '23' : str('age');
         _job.text = str('job');
         _personality.text = str('personality');
         _appearance.text = str('appearance');
@@ -223,11 +238,13 @@ class _PersonaPageState extends State<PersonaPage> {
   }
 
   Future<void> _save() async {
+    // 导出和另存为也会直接调用此方法，不能让它们绕过表单校验。
+    checkInputs(_rules);
     setState(() => _saving = true);
     try {
       final result = await c.api.post('/api/persona', {
         'name': _name.text.trim(),
-        'age': int.tryParse(_age.text.trim()) ?? 23,
+        'age': int.parse(_age.text.trim()),
         'job': _job.text.trim(),
         'personality': _personality.text.trim(),
         'appearance': _appearance.text.trim(),
@@ -239,15 +256,11 @@ class _PersonaPageState extends State<PersonaPage> {
             .map((line) => line.trim())
             .where((line) => line.isNotEmpty)
             .toList(growable: false),
-        'privateMaxChars':
-            (int.tryParse(_privateMaxChars.text.trim()) ?? 100).clamp(40, 4000),
-        'groupMaxChars':
-            (int.tryParse(_groupMaxChars.text.trim()) ?? 70).clamp(20, 4000),
-        'maxBubbles': (int.tryParse(_maxBubbles.text.trim()) ?? 2).clamp(1, 8),
-        'historyTurns':
-            (int.tryParse(_historyTurns.text.trim()) ?? 200).clamp(4, 400),
-        'groupHistoryTurns':
-            (int.tryParse(_groupHistoryTurns.text.trim()) ?? 150).clamp(2, 300),
+        'privateMaxChars': int.parse(_privateMaxChars.text.trim()),
+        'groupMaxChars': int.parse(_groupMaxChars.text.trim()),
+        'maxBubbles': int.parse(_maxBubbles.text.trim()),
+        'historyTurns': int.parse(_historyTurns.text.trim()),
+        'groupHistoryTurns': int.parse(_groupHistoryTurns.text.trim()),
         'emojiChance': _emojiChance / 100,
       });
       if (!result.ok) throw LauncherApiException(result.error ?? '保存失败');
@@ -530,6 +543,7 @@ class _PersonaPageState extends State<PersonaPage> {
     final colors = LauncherTheme.of(context).colors;
     return AutoSaveForm(
         key: _formKey,
+        rules: _loading ? const {} : _rules,
         save: _save,
         child: PageScroll(
           child: Column(
@@ -872,7 +886,9 @@ class _PersonaPageState extends State<PersonaPage> {
                     Row(children: <Widget>[
                       LauncherButton(_saving ? '保存中…' : '保存人设',
                           kind: LauncherButtonKind.primary,
-                          onPressed: _saving ? null : _save),
+                          onPressed: _saving || _loading
+                              ? null
+                              : () => _formKey.currentState?.saveNow()),
                       const SizedBox(width: 8),
                       LauncherButton('撤销未保存', onPressed: _load),
                     ]),

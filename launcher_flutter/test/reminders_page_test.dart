@@ -12,6 +12,7 @@ import 'package:whale_launcher/data/config/launcher_ui_config.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/pages/reminders_page.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
+import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
 void main() {
   testWidgets('reminders restore group idle fields and save WPF paths',
@@ -88,6 +89,19 @@ void main() {
     expect(find.text('只找主人'), findsOneWidget);
     expect(find.text('允许定时关心群聊'), findsOneWidget);
     expect(find.text('允许主动找别人'), findsOneWidget);
+    final daily = find
+        .byWidgetPredicate((w) => w is LauncherField && w.label == '每个群每天最多几次');
+    await tester.ensureVisible(daily);
+    await tester.enterText(daily, '21');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('1～20'), findsWidgets);
+    expect(patch, isNull);
+    await tester.ensureVisible(find.text('保存群聊开话题'));
+    await tester.tap(find.text('保存群聊开话题'));
+    await tester.pumpAndSettle();
+    expect(patch, isNull);
+    await tester.enterText(daily, '2');
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('保存群聊开话题'));
     await tester.tap(find.text('保存群聊开话题'));
     await tester.pumpAndSettle();

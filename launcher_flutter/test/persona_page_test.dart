@@ -13,6 +13,7 @@ import 'package:whale_launcher/data/config/launcher_ui_config.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/pages/persona_page.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
+import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
 void main() {
   testWidgets('persona starts its core reads in parallel', (tester) async {
@@ -191,6 +192,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('主人'), findsWidgets);
     expect(find.text('鲸鲸\n小鲸'), findsOneWidget);
+
+    final chars = find
+        .byWidgetPredicate((w) => w is LauncherField && w.label == '私聊字数上限');
+    await tester.ensureVisible(chars);
+    await tester.enterText(chars, '4001');
+    await tester.pump();
+    expect(find.textContaining('私聊字数上限应为 40～4000'), findsWidgets);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.ensureVisible(find.text('保存人设'));
+    await tester.tap(find.text('保存人设'));
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+    expect(tester.widget<LauncherField>(chars).controller!.text, '4001');
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(chars);
+    await tester.enterText(chars, '4000');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('私聊字数上限应为'), findsNothing);
+    expect(writes.first['body'], containsPair('privateMaxChars', 4000));
 
     await tester.ensureVisible(find.text('上下文与记忆'));
     await tester.tap(find.text('上下文与记忆'));

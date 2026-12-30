@@ -53,6 +53,7 @@ void main() {
               ]
             }
           };
+        case 'POST /api/moments/publish-settings':
         case 'POST /api/moments/settings':
           writes.add({
             'path': request.url.path,
@@ -98,6 +99,15 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(find.text('缓存动态 · 刚刚'), findsOneWidget);
+    final daily = find.byType(LauncherField).at(1);
+    await tester.enterText(daily, '1.5');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('每天最多应为'), findsWidgets);
+    expect(writes, isEmpty);
+    await tester.enterText(daily, '2');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(writes.last['body'], containsPair('maxPerDay', 2));
     final autoLike = find.ancestor(
       of: find.text('自动点赞（模型判断）'),
       matching: find.byType(LauncherCheckbox),

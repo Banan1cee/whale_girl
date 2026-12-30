@@ -155,7 +155,17 @@ void main() {
       await tester.tap(find.text('输入'));
       await tester.pumpAndSettle();
       expect(tester.widget<Dialog>(find.byType(Dialog)).backgroundColor!.a, 1);
+      await tester.enterText(find.byType(TextField), '鲸' * 81);
+      await tester.pumpAndSettle();
+      expect(find.text('最多 80 个字符'), findsOneWidget);
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          '鲸' * 81);
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
       await tester.enterText(find.byType(TextField), '新名称');
+      await tester.pumpAndSettle();
+      expect(find.text('最多 80 个字符'), findsNothing);
       await tester.tap(find.text(confirm ? '确定' : '取消'));
       await tester.pumpAndSettle();
       expect(value, confirm ? '新名称' : null);

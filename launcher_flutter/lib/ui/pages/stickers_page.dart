@@ -675,6 +675,16 @@ class _StickersPageState extends State<StickersPage> {
       label: '多个标签用逗号分隔',
       initial: '',
       maxLength: 160,
+      rule: (text) {
+        final tags =
+            text.split(RegExp(r'[,，、\s]+')).where((s) => s.isNotEmpty).toSet();
+        if (tags.any((tag) => tag.length > 56)) return '每个标签最多 56 个字符';
+        for (final entry in entries) {
+          final existing = entry.metadata['keywords'] as List? ?? const [];
+          if ({...existing, ...tags}.length > 16) return '与已有标签合计，每张图最多 16 个标签';
+        }
+        return null;
+      },
     );
     if (input == null) return;
     final tags = input

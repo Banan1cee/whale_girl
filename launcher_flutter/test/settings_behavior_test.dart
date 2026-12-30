@@ -220,6 +220,12 @@ void main() {
         'reason');
     final temperature = find.ancestor(
         of: find.text('温度'), matching: find.byType(LauncherField));
+    final beforeRangeError = writes.length;
+    await tester.enterText(temperature, '2.5');
+    await tester.pump();
+    expect(find.textContaining('温度应为 0～2'), findsWidgets);
+    await tester.pump(const Duration(seconds: 1));
+    expect(writes.length, beforeRangeError);
     await tester.enterText(
         find.descendant(of: temperature, matching: find.byType(TextField)),
         'not-number');

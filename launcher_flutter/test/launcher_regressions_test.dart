@@ -383,7 +383,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(patches, hasLength(1));
-      expect(find.textContaining('回话概率请填写'), findsOneWidget);
+      expect(find.text('回话概率应为 0～100 之间的数字'), findsOneWidget);
+      expect(find.textContaining('尚未保存：回话概率'), findsOneWidget);
       expect(
           tester
               .widget<EditableText>(find.descendant(
@@ -396,6 +397,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(patches.last['pat.replyChance'], 0);
+    expect(find.textContaining('回话概率应为'), findsNothing);
   });
 
   for (final isBridge in [true, false]) {

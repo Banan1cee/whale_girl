@@ -312,6 +312,11 @@ void main() {
       of: find.widgetWithText(LauncherField, '具体含义'),
       matching: find.byType(TextField),
     );
+    await tester.enterText(meaningField, '鲸' * 481);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('具体含义最多 480 个字符'), findsOneWidget);
+    await tapAndSettle(tester, button('保存标注'));
+    expect(meaningCalls, hasLength(1));
     await tester.enterText(meaningField, '修改后的包内含义');
     await tapAndSettle(tester, button('保存标注'));
     expect(meaningCalls, hasLength(2));

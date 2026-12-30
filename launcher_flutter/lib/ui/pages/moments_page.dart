@@ -20,8 +20,18 @@ class _MomentsPageState extends State<MomentsPage> {
   bool _scheduled = false;
   bool _moodImages = true;
   bool _onlySelf = false;
-  double _hours = 6;
-  double _daily = 1;
+  final _formKey = GlobalKey<AutoSaveFormState>();
+  late final InputRules _publishRules = {
+    _hoursField: numberRule('发表间隔', null, null, integer: false, positive: true),
+    _dailyField: numberRule('每天最多', 0, null),
+  };
+  late final InputRules _queryRules = {
+    _keyword: lengthRule('正文关键词', 100),
+    _publisher: lengthRule('发布者内部 ID', 120),
+    _manualPublisher: lengthRule('发布者昵称', 120),
+    _comment: lengthRule('评论内容', 1000),
+    _replyTo: lengthRule('被回复者昵称', 120),
+  };
   final _hoursField = TextEditingController();
   final _dailyField = TextEditingController();
   final _keyword = TextEditingController();
@@ -70,10 +80,8 @@ class _MomentsPageState extends State<MomentsPage> {
         _enabled = value['featureEnabled'] == true;
         _scheduled = value['enabled'] == true;
         _moodImages = value['withImage'] != false;
-        _hours = (value['interval'] as num?)?.toDouble() ?? 6;
-        _daily = (value['maxPerDay'] as num?)?.toDouble() ?? 1;
-        _hoursField.text = '$_hours';
-        _dailyField.text = '${_daily.round()}';
+        _hoursField.text = (value['interval'] as num? ?? 6).toString();
+        _dailyField.text = (value['maxPerDay'] as num? ?? 1).toInt().toString();
       });
     } catch (error) {
       if (mounted) setState(() => _readError = '读取发表设置失败：$error');
@@ -137,12 +145,13 @@ class _MomentsPageState extends State<MomentsPage> {
   }
 
   Future<void> _save() async {
+    checkInputs(_publishRules);
     final result = await c.api.post('/api/moments/publish-settings', {
       'featureEnabled': _enabled,
       'enabled': _scheduled,
       'withImage': _moodImages,
-      'interval': _hours,
-      'maxPerDay': _daily.round(),
+      'interval': double.parse(_hoursField.text.trim()),
+      'maxPerDay': int.parse(_dailyField.text.trim()),
     });
     if (!result.ok) {
       if (mounted) setState(() => _readError = result.error);
@@ -188,6 +197,9 @@ class _MomentsPageState extends State<MomentsPage> {
       _readError = null;
     });
     try {
+      checkInputs({
+        for (final field in [_keyword, _publisher]) field: _queryRules[field]!
+      });
       final request = await c.api.post('/api/moments/read', {
         'limit': 20,
         'keyword': _keyword.text.trim(),
@@ -249,6 +261,10 @@ class _MomentsPageState extends State<MomentsPage> {
       _readError = null;
     });
     try {
+      checkInputs({
+        for (final field in [_keyword, _manualPublisher, _comment, _replyTo])
+          field: _queryRules[field]!
+      });
       final request = await c.api.post('/api/moments/action', {
         'action': _action,
         'publisher': publisher,
@@ -315,6 +331,8 @@ class _MomentsPageState extends State<MomentsPage> {
   Widget build(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
     return AutoSaveForm(
+        key: _formKey,
+        rules: _publishRules,
         save: _save,
         child: PageScroll(
           child: Column(
@@ -366,9 +384,7 @@ class _MomentsPageState extends State<MomentsPage> {
                                   width: 72,
                                   child: LauncherField(
                                       controller: _hoursField,
-                                      keyboardType: TextInputType.number,
-                                      onChanged: (value) => _hours =
-                                          double.tryParse(value) ?? _hours)),
+                                      keyboardType: TextInputType.number)),
                               const SizedBox(width: 26),
                               const Label('每天最多'),
                               const SizedBox(width: 8),
@@ -376,15 +392,14 @@ class _MomentsPageState extends State<MomentsPage> {
                                   width: 72,
                                   child: LauncherField(
                                       controller: _dailyField,
-                                      keyboardType: TextInputType.number,
-                                      onChanged: (value) => _daily =
-                                          double.tryParse(value) ?? _daily)),
+                                      keyboardType: TextInputType.number)),
                             ]),
                         const SizedBox(height: 12),
                         Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
                           LauncherButton('保存自动发表设置',
                               kind: LauncherButtonKind.primary,
-                              onPressed: _save),
+                              onPressed: () =>
+                                  _formKey.currentState?.saveNow()),
                           LauncherButton('立即发表一条',
                               onPressed:
                                   c.snapshot.nodeUp ? _publishNow : null),
@@ -427,6 +442,7 @@ class _MomentsPageState extends State<MomentsPage> {
                                 Small('不打开微信界面，也不下载媒体。'),
                               ])),
                           LauncherCheckbox(
+                              autoSave: false,
                               value: _onlySelf,
                               label: '只看自己',
                               onChanged: (value) =>
@@ -434,10 +450,15 @@ class _MomentsPageState extends State<MomentsPage> {
                         ]),
                         const SizedBox(height: 12),
                         LauncherField(
-                            label: '正文关键词（可留空）', controller: _keyword),
+                            label: '正文关键词（可留空）',
+                            autoSave: false,
+                            rule: _queryRules[_keyword],
+                            controller: _keyword),
                         const SizedBox(height: 12),
                         LauncherField(
                             label: '发布者内部 ID（可留空，不是昵称）',
+                            autoSave: false,
+                            rule: _queryRules[_publisher],
                             controller: _publisher),
                         const SizedBox(height: 12),
                         Align(
@@ -452,6 +473,7 @@ class _MomentsPageState extends State<MomentsPage> {
                         Divider(color: colors.line, height: 1),
                         const SizedBox(height: 12),
                         LauncherCheckbox(
+                          autoSave: false,
                           value: _autoLike,
                           label: '自动点赞（模型判断）',
                           onChanged: (value) {
@@ -468,6 +490,7 @@ class _MomentsPageState extends State<MomentsPage> {
                           SizedBox(
                             width: 132,
                             child: LauncherCombo(
+                              autoSave: false,
                               value: _autoReadLabel(_autoReadHours),
                               items: const <String>[
                                 '关闭',
@@ -507,6 +530,8 @@ class _MomentsPageState extends State<MomentsPage> {
                             Expanded(
                               child: LauncherField(
                                 label: '发布者准确昵称',
+                                autoSave: false,
+                                rule: _queryRules[_manualPublisher],
                                 controller: _manualPublisher,
                               ),
                             ),
@@ -514,6 +539,7 @@ class _MomentsPageState extends State<MomentsPage> {
                             SizedBox(
                               width: 150,
                               child: LauncherCombo(
+                                autoSave: false,
                                 value: _actionLabel(_action),
                                 items: const <String>[
                                   '点赞',
@@ -531,6 +557,8 @@ class _MomentsPageState extends State<MomentsPage> {
                         const SizedBox(height: 12),
                         LauncherField(
                           label: '评论内容 / 发布文案草稿',
+                          autoSave: false,
+                          rule: _queryRules[_comment],
                           controller: _comment,
                           minLines: 2,
                           maxLines: 5,
@@ -538,6 +566,8 @@ class _MomentsPageState extends State<MomentsPage> {
                         const SizedBox(height: 12),
                         LauncherField(
                           label: '被回复者昵称（仅回复评论）',
+                          autoSave: false,
+                          rule: _queryRules[_replyTo],
                           controller: _replyTo,
                         ),
                         const SizedBox(height: 12),

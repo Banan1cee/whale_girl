@@ -7,6 +7,45 @@ import 'package:whale_launcher/ui/widgets/plugin_settings_form.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
 void main() {
+  testWidgets('plugin field limits keep the draft and clear after correction',
+      (tester) async {
+    Map<String, dynamic>? draft;
+    await tester.pumpWidget(LauncherTheme(
+        colors: LauncherColors.dark(),
+        config: const LauncherUiConfig(),
+        child: MaterialApp(
+            home: Scaffold(
+                body: PluginSettingsForm(
+          schema: const {
+            'type': 'object',
+            'properties': {
+              '次数': {'type': 'integer', 'minimum': 1, 'maximum': 5},
+              '称呼': {'type': 'string', 'maxLength': 2},
+            },
+          },
+          value: const {},
+          onChanged: (v) => draft = v,
+        )))));
+    final field = find.byType(TextField);
+    await tester.enterText(field.first, '6');
+    await tester.pump();
+    expect(find.textContaining('超过最大值 5'), findsOneWidget);
+    expect(draft!['次数'], 6);
+    await tester.enterText(field.first, 'NaN');
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(draft!['次数'], 'NaN');
+    await tester.enterText(field.first, '5');
+    await tester.enterText(field.last, '小鲸鲸');
+    await tester.pump();
+    expect(find.textContaining('超过最大值'), findsNothing);
+    expect(find.textContaining('最多 2 个字符'), findsOneWidget);
+    await tester.enterText(field.last, '鲸鲸');
+    await tester.pump();
+    expect(find.textContaining('最多 2 个字符'), findsNothing);
+    expect(draft, {'次数': 5, '称呼': '鲸鲸'});
+  });
+
   testWidgets('color picker cancel preserves draft and confirm commits RGB',
       (tester) async {
     Map<String, dynamic>? saved;

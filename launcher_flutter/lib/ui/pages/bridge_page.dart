@@ -147,34 +147,27 @@ class _BridgePageState extends State<BridgePage> {
     }
   }
 
+  final _formKey = GlobalKey<AutoSaveFormState>();
+  late final InputRules _rules = {
+    _replyChance: numberRule('回话概率', 0, 100, integer: false),
+    _backChance: numberRule('回拍概率', 0, 100, integer: false),
+    _patCooldown: numberRule('拍一拍间隔', 0, 3600),
+    _patMax: numberRule('每小时次数', 0, 200),
+    _charGap: numberRule('打字间隔', 20, 80),
+  };
+
   Future<void> _saveCompatibility() async {
     if (!_configLoaded) throw StateError('请先读取桥接设置');
-    double chance(TextEditingController field, String label) {
-      final value = double.tryParse(field.text.trim());
-      if (value == null || !value.isFinite || value < 0 || value > 100) {
-        throw FormatException('$label请填写 0 到 100 之间的数字');
-      }
-      return value / 100;
-    }
-
-    int integer(TextEditingController field, String label, int min, int max) {
-      final value = int.tryParse(field.text.trim(), radix: 10);
-      if (value == null || value < min || value > max) {
-        throw FormatException('$label请填写 $min 到 $max 之间的整数');
-      }
-      return value;
-    }
-
     final ok = await c.savePatch({
       'wechat.accountGuard': _guard,
       'wechat.imageFetchMode': _imageMode == '窗口截图' ? 'window' : 'clear',
       'features.pat': _snap,
-      'pat.replyChance': chance(_replyChance, '回话概率'),
-      'pat.backChance': chance(_backChance, '回拍概率'),
-      'pat.cooldownSec': integer(_patCooldown, '拍一拍间隔', 0, 3600),
-      'pat.maxPerHour': integer(_patMax, '每小时次数', 0, 200),
+      'pat.replyChance': double.parse(_replyChance.text.trim()) / 100,
+      'pat.backChance': double.parse(_backChance.text.trim()) / 100,
+      'pat.cooldownSec': int.parse(_patCooldown.text.trim()),
+      'pat.maxPerHour': int.parse(_patMax.text.trim()),
       'wechat.bgSend.charMode': _charMode,
-      'wechat.bgSend.charGapMs': integer(_charGap, '打字间隔', 20, 80),
+      'wechat.bgSend.charGapMs': int.parse(_charGap.text.trim()),
       'wechat.bgSend.unhideWindow': _unhide,
       'wechat.bgSend.verify': _verify,
       'wechat.bgSend.stripUnencodable': _strip,
@@ -426,6 +419,8 @@ class _BridgePageState extends State<BridgePage> {
                 line.toLowerCase().contains(_logQuery.toLowerCase())))
         .toList();
     return AutoSaveForm(
+        key: _formKey,
+        rules: _configLoaded ? _rules : const {},
         save: _saveCompatibility,
         child: PageScroll(
           child: Column(
@@ -620,7 +615,7 @@ class _BridgePageState extends State<BridgePage> {
                             Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
                               LauncherButton('保存兼容选项',
                                   onPressed: _configLoaded
-                                      ? _saveCompatibility
+                                      ? () => _formKey.currentState?.saveNow()
                                       : null),
                               LauncherButton('打开桥接数据',
                                   onPressed: c.openDataDirectory),

@@ -144,6 +144,7 @@ class _VoicePageState extends State<VoicePage> {
 
   void _changeProvider(String? id) {
     if (id == null || id == provider) return;
+    if ([_model, _voice, _instructions].any(_invalid)) return;
     _remember();
     setState(() {
       _resetCatalog();
@@ -160,7 +161,10 @@ class _VoicePageState extends State<VoicePage> {
   void _changeModel(String? id) {
     if (id == null || _modelValue == id.trim()) return;
     final map = _map(_profile['ModelVoices']);
-    if (_modelValue.isNotEmpty && _voice.text.trim().isNotEmpty) {
+    if (_modelValue.isNotEmpty &&
+        _rules[_model]!(_modelValue) == null &&
+        !_invalid(_voice) &&
+        _voice.text.trim().isNotEmpty) {
       map[_modelValue] = _voice.text.trim();
     }
     final defaults = _map(info['defaults']);
@@ -179,15 +183,23 @@ class _VoicePageState extends State<VoicePage> {
     });
   }
 
+  late final InputRules _rules = {
+    _probability: numberRule('自动发送概率', 0, 100, integer: false),
+    _timeout: numberRule('合成超时', 5, 90, integer: false),
+    _key: lengthRule('API Key', 250, codePoints: true),
+    _model: lengthRule('模型 ID', 160, codePoints: true),
+    _voice: lengthRule('音色 ID', 160, codePoints: true),
+    _instructions: lengthRule('语气指令', 1000, codePoints: true),
+    _hotkey: lengthRule('语音快捷键', 60, codePoints: true),
+  };
+
+  bool _invalid(TextEditingController field) =>
+      _rules[field]!(field.text) != null;
+
   _Row _snapshot() {
-    final chance = double.tryParse(_probability.text);
-    final timeout = double.tryParse(_timeout.text);
-    if (chance == null || !chance.isFinite || chance < 0 || chance > 100) {
-      throw const FormatException('概率应为 0～100');
-    }
-    if (timeout == null || !timeout.isFinite || timeout < 5 || timeout > 90) {
-      throw const FormatException('合成超时应为 5～90 秒');
-    }
+    checkInputs(_rules);
+    final chance = double.parse(_probability.text);
+    final timeout = double.parse(_timeout.text);
     if (_model.text.trim().isEmpty || _voice.text.trim().isEmpty) {
       throw const FormatException('请选择模型和音色');
     }
@@ -279,7 +291,7 @@ class _VoicePageState extends State<VoicePage> {
   }
 
   Future<void> _fetch(String action) async {
-    if (!mounted || !_editing) return;
+    if (!mounted || !_editing || _invalid(_key) || _invalid(_model)) return;
     if (!_hasKey && _key.text.trim().isEmpty) {
       setState(() => _catalogInfo = '可先选内置音色，填写 Key 后自动加载账户列表。');
       return;
@@ -310,7 +322,7 @@ class _VoicePageState extends State<VoicePage> {
   }
 
   Future<void> _action(String action) async {
-    if (_busy) return;
+    if (_busy || _invalid(_key)) return;
     if (action == 'test') {
       if (!_enabled || !_wanted) return;
       if (!await showAppDialog(context,
@@ -434,7 +446,7 @@ class _VoicePageState extends State<VoicePage> {
                   if (v != null) {
                     setState(() {
                       _voice.text = v;
-                      _remember();
+                      if (!_invalid(_model) && !_invalid(_voice)) _remember();
                     });
                   }
                 }
@@ -529,6 +541,7 @@ class _VoicePageState extends State<VoicePage> {
                   const SizedBox(height: 10),
                   LauncherField(
                       label: 'API Key',
+                      rule: _rules[_key],
                       controller: _key,
                       obscure: true,
                       hint: _hasKey ? '已保存，留空保留原 Key' : '粘贴当前厂商的 API Key',
@@ -568,10 +581,12 @@ class _VoicePageState extends State<VoicePage> {
                       child: Column(children: [
                         LauncherField(
                             label: '模型 ID',
+                            rule: _rules[_model],
                             controller: _model,
                             onChanged: _changeModel),
                         LauncherField(
                             label: '音色 ID',
+                            rule: _rules[_voice],
                             controller: _voice,
                             onChanged: (_) => setState(() {}))
                       ])),
@@ -581,6 +596,7 @@ class _VoicePageState extends State<VoicePage> {
                           !_modelValue.contains('MOSS')))
                     LauncherField(
                         label: '语气指令（可选）',
+                        rule: _rules[_instructions],
                         controller: _instructions,
                         maxLines: 3,
                         hint: '默认留空，使用音色原本的语气'),
@@ -614,11 +630,15 @@ class _VoicePageState extends State<VoicePage> {
                   ResponsiveColumns(children: [
                     Expanded(
                         child: LauncherField(
-                            label: '自动发送概率（0～100%）', controller: _probability)),
+                            label: '自动发送概率（0～100%）',
+                            rule: _rules[_probability],
+                            controller: _probability)),
                     const SizedBox(width: 14),
                     Expanded(
                         child: LauncherField(
-                            label: '合成超时（5～90 秒）', controller: _timeout)),
+                            label: '合成超时（5～90 秒）',
+                            rule: _rules[_timeout],
+                            controller: _timeout)),
                   ]),
                   const Small('在所选范围内，对方明确说「发一条语音听听」时优先用语音回复。其他消息按概率决定。'),
                 ])),
@@ -645,7 +665,10 @@ class _VoicePageState extends State<VoicePage> {
                           onChanged: (v) =>
                               setState(() => _settings['Device'] = v))),
                   const SizedBox(height: 10),
-                  LauncherField(label: '微信发语音快捷键', controller: _hotkey),
+                  LauncherField(
+                      label: '微信发语音快捷键',
+                      rule: _rules[_hotkey],
+                      controller: _hotkey),
                   const SizedBox(height: 10),
                   Wrap(spacing: 8, runSpacing: 8, children: [
                     LauncherButton('刷新声卡',

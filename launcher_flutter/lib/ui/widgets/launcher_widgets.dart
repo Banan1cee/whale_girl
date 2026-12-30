@@ -6,10 +6,18 @@ import '../../data/config/launcher_ui_config.dart';
 import '../../data/theme/launcher_theme_package.dart' show LauncherChromeTokens;
 import '../tokens/launcher_tokens.dart';
 import '../../app/launcher_theme.dart' show LauncherTheme;
+import 'input_rules.dart';
+
+export 'input_rules.dart';
 
 /// Saves only user edits; loading values into controllers never marks a form dirty.
 class AutoSaveForm extends StatefulWidget {
-  const AutoSaveForm({super.key, required this.save, required this.child});
+  const AutoSaveForm(
+      {super.key,
+      required this.save,
+      required this.child,
+      this.rules = const {}});
+  final InputRules rules;
   final Future<void> Function() save;
   final Widget child;
   static final Set<AutoSaveFormState> _forms = {};
@@ -58,6 +66,11 @@ class AutoSaveFormState extends State<AutoSaveForm> {
         immediate ? Duration.zero : const Duration(milliseconds: 300), flush);
   }
 
+  Future<void> saveNow() {
+    if (!hasPendingChanges) changed(immediate: true);
+    return flush();
+  }
+
   Future<void> flush() {
     _timer?.cancel();
     if (_pending != null) return _pending!;
@@ -68,6 +81,8 @@ class AutoSaveFormState extends State<AutoSaveForm> {
       try {
         while (hasPendingChanges) {
           final revision = _revision;
+          // 折叠区域可能已卸载，不能只校验当前屏幕上的输入框。
+          checkInputs(widget.rules);
           await widget.save();
           _savedRevision = revision;
           error = null;
@@ -95,12 +110,15 @@ class AutoSaveFormState extends State<AutoSaveForm> {
   Widget build(BuildContext context) {
     // Keep the form mounted on validation errors so focus, scroll position
     // and expanded sections survive while the user corrects a field.
+    final message =
+        error is FormatException ? (error as FormatException).message : error;
     final banner = error == null
         ? const SizedBox.shrink()
         : Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Wrap(spacing: 8, runSpacing: 6, children: [
-              Small('尚未保存：$error', color: LauncherTheme.of(context).colors.bad),
+              Small('尚未保存：$message',
+                  color: LauncherTheme.of(context).colors.bad),
               LauncherButton('重试保存', onPressed: () {
                 flush();
               }),
@@ -560,8 +578,10 @@ class LauncherField extends StatelessWidget {
     this.onChanged,
     this.keyboardType,
     this.suffix,
+    this.rule,
   });
 
+  final InputRule? rule;
   final TextEditingController? controller;
   final bool autoSave;
   final String? hint;
@@ -596,6 +616,7 @@ class LauncherField extends StatelessWidget {
       decoration: InputDecoration(hintText: hint, suffixIcon: suffix),
     );
     final isSingleLine = obscure || (maxLines == 1 && (minLines ?? 1) == 1);
+    final validate = rule ?? AutoSaveForm.of(context)?.widget.rules[controller];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -610,6 +631,21 @@ class LauncherField extends StatelessWidget {
           },
           child: isSingleLine ? LauncherInputHeight(child: field) : field,
         ),
+        if (controller != null && validate != null)
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller!,
+            builder: (context, value, _) {
+              final error = validate(value.text);
+              if (error == null) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Semantics(
+                    liveRegion: true,
+                    child: Small(error,
+                        color: LauncherTheme.of(context).colors.bad)),
+              );
+            },
+          ),
       ],
     );
   }
@@ -654,8 +690,10 @@ class LauncherCheckbox extends StatelessWidget {
     required this.onChanged,
     required this.label,
     this.enabled = true,
+    this.autoSave = true,
   });
 
+  final bool autoSave;
   final bool value;
   final ValueChanged<bool>? onChanged;
   final String label;
@@ -672,7 +710,9 @@ class LauncherCheckbox extends StatelessWidget {
         onTap: enabled && onChanged != null
             ? () {
                 onChanged!(!value);
-                AutoSaveForm.of(context)?.changed(immediate: true);
+                if (autoSave) {
+                  AutoSaveForm.of(context)?.changed(immediate: true);
+                }
               }
             : null,
         borderRadius: BorderRadius.circular(tokens.checkboxRadius),
@@ -1287,6 +1327,7 @@ Future<String?> showAppPrompt(
   required String label,
   String initial = '',
   int maxLength = 80,
+  InputRule? rule,
 }) =>
     showDialog<String>(
         context: context,
@@ -1295,14 +1336,17 @@ Future<String?> showAppPrompt(
             title: title,
             label: label,
             initial: initial,
-            maxLength: maxLength));
+            maxLength: maxLength,
+            rule: rule));
 
 class _AppPromptDialog extends StatefulWidget {
   const _AppPromptDialog(
       {required this.title,
       required this.label,
       required this.initial,
-      required this.maxLength});
+      required this.maxLength,
+      required this.rule});
+  final InputRule? rule;
   final String title, label, initial;
   final int maxLength;
   @override
@@ -1311,6 +1355,9 @@ class _AppPromptDialog extends StatefulWidget {
 
 class _AppPromptDialogState extends State<_AppPromptDialog> {
   late final _editor = TextEditingController(text: widget.initial);
+  String? get _error => _editor.text.trim().length > widget.maxLength
+      ? '最多 ${widget.maxLength} 个字符'
+      : widget.rule?.call(_editor.text.trim());
   @override
   void dispose() {
     _editor.dispose();
@@ -1325,12 +1372,16 @@ class _AppPromptDialogState extends State<_AppPromptDialog> {
         LauncherButton('取消', onPressed: () => Navigator.pop(context)),
         LauncherButton('确定',
             kind: LauncherButtonKind.primary,
-            onPressed: () => Navigator.pop(context, _editor.text.trim())),
+            onPressed: _error != null
+                ? null
+                : () => Navigator.pop(context, _editor.text.trim())),
       ],
-      child: LauncherInputHeight(
-          child: TextField(
-              controller: _editor,
-              autofocus: true,
-              maxLength: widget.maxLength,
-              decoration: InputDecoration(labelText: widget.label))));
+      child: TextField(
+          controller: _editor,
+          autofocus: true,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            labelText: widget.label,
+            errorText: _error,
+          )));
 }

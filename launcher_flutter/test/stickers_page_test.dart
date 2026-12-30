@@ -215,6 +215,7 @@ void main() {
               'emotions': <Map<String, dynamic>>[],
             }),
             200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
           );
         }
         return http.Response(
