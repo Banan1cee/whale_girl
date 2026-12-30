@@ -660,8 +660,31 @@ def decrypt_account(
     return work
 
 
+def _decode_zstd(content: bytes) -> bytes | None:
+    try:
+        import zstandard
+    except ImportError:
+        return None
+    limit = 4 * 1024 * 1024
+    try:
+        params = zstandard.get_frame_parameters(content)
+        size = params.content_size
+        if not 0 < size <= limit or params.window_size > limit:
+            return None
+        decoded = zstandard.ZstdDecompressor().decompress(
+            content, max_output_size=limit, allow_extra_data=False,
+        )
+        return decoded if len(decoded) == size else None
+    except zstandard.ZstdError:
+        return None
+
+
 def _friendly_text(content, mtype: str) -> str:
     if isinstance(content, bytes):
+        if content.startswith(bytes.fromhex("28b52ffd")):
+            content = _decode_zstd(content)
+            if content is None:
+                return f"[{mtype}]"
         try:
             text = content.decode("utf-8")
         except UnicodeDecodeError:
