@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 225 | Windows 更新详情漏掉中间版本，更新记录误标为随未发布版本发布 | 脚本只取单版且状态靠手填 | 正式清单决定发布归属，分组汇总本次变化并单独读取弹窗留言 | 4.10.0 | `tests/release-notes.test.js`、`tests/update-chain.test.js` |
 | 224 | Windows 内核在收完请求后立即断开，启动器仍等到超时 | 同步读写失败时状态字段仍可能显示为等待中，客户端误等不会到来的完成事件 | 按本次读写的返回状态识别断开，只等待确实挂起的操作，不重放请求 | 4.10.0 | `launcher_flutter/test/desktop_pipe_client_test.dart` |
 | 223 | 微信能收消息但 UIA 一直待命，自检偶尔误报正常 | 以缓存代替会话树、失败后永久暂停、自检未绑定进程 | 只读复核账号和控件、超时隔离、定期复查，区分监听和权限 | 4.10.0 | tests/test_uia.py、tests/test_uia_passive_check.py、tests/bridge-status-display.test.js、launcher_flutter/test/bridge_status_display_test.dart |
 | 222 | 多开时账号列表超时、登录窗口迟迟无法确认 | 辅助窗口消耗时限，昵称读取阻塞，用户目录模块可能干扰运行库 | 先筛选主窗，再按进程分配时限，隔离便携 Python 的用户依赖 | 4.10.0 | tests/test_account_open_files.py、tests/test_account_list_budget.py、tests/test_portable_python.py |

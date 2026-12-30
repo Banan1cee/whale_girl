@@ -925,15 +925,17 @@ jobs:
           # released_at / manifest_version 已由 make-manifest 统一生成并递增一次。
           $manifest.message = "鲸鲸 $env:version 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。"
           $popupSummary = (node scripts/release-notes.js $env:version --summary) -join "`n"
-          if ($LASTEXITCODE -ne 0) { throw '本版本的更新弹窗摘要缺失或格式错误，停止准备发布资产' }
+          if ($LASTEXITCODE -ne 0) { throw '本版本的弹窗留言或摘要格式错误，停止准备发布资产' }
           $releaseDetails = (node scripts/release-notes.js $env:version) -join "`n"
           if ($LASTEXITCODE -ne 0) { throw '本版本缺少详细更新说明，停止准备发布资产' }
+          $bodyPath = 'artifacts/setup/release-body.md'
+          $releaseDetails | Set-Content -LiteralPath $bodyPath -Encoding utf8NoBOM -NoNewline
           $manifest | Add-Member -NotePropertyName release_notes -NotePropertyValue $popupSummary -Force
           $manifest | Add-Member -NotePropertyName release_details -NotePropertyValue $releaseDetails -Force
           $manifest | ConvertTo-Json -Depth 20 | Set-Content -Path $manifestPath -Encoding utf8NoBOM
           Get-Content $manifestPath
 
-          foreach ($file in @($setup, $sums, $manifestPath, (Join-Path 'artifacts/setup' $packages.slim.name))) {
+          foreach ($file in @($setup, $sums, $manifestPath, $bodyPath, (Join-Path 'artifacts/setup' $packages.slim.name))) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Release 资产缺失：$file" }
           }
 
@@ -949,5 +951,6 @@ jobs:
             artifacts/setup/*.exe
             artifacts/setup/SHA256SUMS.txt
             artifacts/setup/release-manifest.json
+            artifacts/setup/release-body.md
           if-no-files-found: error
           retention-days: 30
