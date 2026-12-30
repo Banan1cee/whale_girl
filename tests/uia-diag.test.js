@@ -30,6 +30,7 @@ test('诊断工具只读核对指定客户端的会话树，版本信息仅辅�
   assert.doesNotMatch(tool, /_hot_activate_accessibility|ensure_materialized|_qaccessible_candidate_rvas/);
   assert.match(tool, /非 ASCII/, '要能提示中文路径这个坑');
   assert.match(tool, /ffmpeg/, '顺手报一下 ffmpeg（看图要用）');
-  assert.match(tool, /account_window_candidates\(win32gui, win32process, handles\)/, '复用主窗标题、进程和尺寸规则');
+  assert.match(tool, /account_window_candidates\(win32gui, win32process, handles, pending\)/, '复用主窗标题、进程和尺寸规则');
+  assert.match(tool, /confirmed_main_windows\(win32gui, matches, pending\)/, '备用窗口须核对主窗聊天控件');
   assert.match(tool, /tree_state\(hwnd, .*account_window=True\)/, '成功需要可读的会话控件');
 });

@@ -15,9 +15,12 @@ def _text_only(hwnd, outcome):
     if not getattr(G, 'BACKGROUND_SEND', False) or not G.BG_SEND.get('enabled', True):
         return False
     import bg_media
-    if bg_media.bg._running_wechat_version(hwnd) != (4, 2, 2, 13):
+    from uia_tree import WHOLE_TEXT_VERSIONS
+    version = bg_media.bg._running_wechat_version(hwnd)
+    if version not in WHOLE_TEXT_VERSIONS:
         return False
-    reason = '微信 4.2.2.13 后台仅发送文字，未启动录音。如需发送语音或翻唱，请切换到「仅前台」。'
+    label = '.'.join(map(str, version))
+    reason = f'微信 {label} 后台仅发送文字，未启动录音。如需发送语音或翻唱，请切换到「仅前台」。'
     if outcome is not None:
         outcome.update(Status='failed', Error=reason)
     G.log(reason)
