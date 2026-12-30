@@ -96,6 +96,12 @@ class LinuxProfileContractTests(unittest.TestCase):
         )
         self.assertEqual(socket, Path("/data/whale/runtime/runtime.sock"))
         self.assertEqual(token, Path("/data/whale/runtime/runtime.token"))
+        socket, token = control_paths(
+            {"profile": "desktop"},
+            environ={"HOME": "/home/test", "XDG_DATA_HOME": "/mnt/storage"},
+        )
+        self.assertEqual(socket, Path("/mnt/storage/whale-girl/runtime/runtime.sock"))
+        self.assertEqual(token, Path("/mnt/storage/whale-girl/runtime/runtime.token"))
 
     def test_runtime_config_patch_is_detected_without_restarting_other_settings(self):
         self.assertTrue(affects_runtime_config({"linux": {"profile": "desktop"}}))

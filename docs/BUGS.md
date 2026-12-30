@@ -9,6 +9,13 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 220 | Linux 组件重启后可能继承旧发送许可，失败回滚还可能丢失已保存的提醒设置 | 控制路径从待生效的配置重新推导，回滚使用了旧的全量快照 | 桥接沿用当前服务控制路径，组件更换前暂停自动发送，只回滚运行参数 | Linux 未发布 | `tests/test_bridge_linux_supervisor.py`、`tests/test_bridge_linux_kernel_ipc.py` |
+| 219 | 仅指定数据或配置目录时，内核在线但桌面找不到它、桥接鉴权失败或无法停机 | 启动器、桥接和停机脚本对另一目录的默认位置选择不同 | 对齐内核目录解析及旧版配置兼容规则，按实际目录发现、鉴权和安全停机 | 4.9.3 | `tests/test_bridge_runtime_paths.py`、`tests/windows-script-endpoint.test.js`、`launcher_flutter/test/desktop_http_identity_test.dart` |
+| 218 | 第二个窗口启动的内核无法从停机脚本正常关闭，并发关闭控制连接可能导致启动器退出 | 停机登记与启动权分离，异步管道完成回调可能提前释放 | 同目录窗口协调启动权，释放后可接管，等待管道取消完成再释放回调 | 4.9.3 | `launcher_flutter/test/bridge_phone_test.dart`、`launcher_flutter/test/windows_phone_control_test.dart`、`tests/windows-phone-control.test.js` |
+| 217 | 在线关闭提醒后立即离线修改其他字段，旧开关可能重新生效 | 离线快照和迟到的读取结果覆盖新配置，保存时提交整张旧表 | 写入及切换会话后使缓存失效，保留当前草稿，仅提交变更的字段 | 4.9.3 | `launcher_flutter/test/launcher_local_config_test.dart`、`launcher_flutter/test/reminders_page_test.dart` |
+| 216 | 自定义数据目录时记忆导出或恢复落在默认目录，旧端口也可能阻止离线操作 | 维护工具单独拼接路径、探测端口 | 复用运行时目录解析和对应目录的数据锁 | 4.9.3 | `tests/memory-backup.test.js`、`tests/user-experience.test.js` |
+| 215 | 切换内核后旧桥接仍连接原端口，或上一次心跳使新会话提前显示在线 | 沿用旧进程、心跳和在途状态查询 | 重新绑定桥接并核对当前内核和桥接进程，隔离切换前的状态 | 4.9.3 | `launcher_flutter/test/launcher_lifecycle_test.dart`、`tests/test_bridge_http_identity.py` |
+| 214 | 两份安装使用相同端口时，一方启动失败，仍可将设置保存到另一方 | 只检查服务在线，未核对数据目录与本次内核实例 | 本地 HTTP 在健康检查和业务请求中校验实例，身份不符时拒绝，连接中断后不重放写入 | 4.9.3 / Linux 未发布 | `tests/server.test.js`、`tests/test_bridge_linux_http_identity.py`、`launcher_flutter/test/desktop_http_identity_test.dart` |
 | 205 | 启动器各类输入框在输入停顿、切换字段或慢请求返回时提前保存，密钥还会被清空 | 字段自行失焦保存与表单定时保存并存，都未尊重整个编辑过程 | 共用表单统一管理编辑焦点与保存触发，输入期间保留草稿，自动保存只完成触发时的修改；显式提交可保存当前输入 | 4.9.3 | `launcher_flutter/test/auto_save_form_test.dart`、`launcher_flutter/test/settings_behavior_test.dart` |
 | 203 | 官网同步前检查更新会漏掉 GitHub 的新版本 | Windows 检查入口先返回官网指向的旧版 | 并行读取主仓库和官网，按已核对的清单序号选择 | 4.9.3 | launcher_flutter/test/windows_update_discovery_test.dart |
 | 202 | 新运行库缺少或损坏 FFmpeg 时仍选择精简升级，安装时被拒绝 | 启动器和安装器复用判据不同 | 对声明独立 FFmpeg 的运行库验证固定路径和文件摘要 | 4.9.3 | launcher_flutter/test/windows_update_download_test.dart |

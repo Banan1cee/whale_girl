@@ -17,7 +17,8 @@ test('the installer ships the offline converter and import entry points', () => 
 
 test('server and offline migration share one data-directory lock with crash-safe recovery', () => {
   const server = read('server.js');
-  assert.match(server, /dataLock\.acquire\(\{ dataDir, purpose: 'server' \}\)/);
+  assert.match(server, /dataLock\.acquire\(\{\s*dataDir, purpose: 'server', serverTransport: session \? 'ipc' : 'http',?\s*\}\)/,
+    '本地连接和 HTTP 共享数据目录锁，并在取得锁时声明实际传输方式');
   assert.match(server, /const teardown = \(\) => \{/, '启动失败与正常关闭共用 teardown');
   assert.match(server, /if \(closePromise\) return closePromise;/, '并发关闭共享完成态');
   assert.match(server, /for \(const resource of remaining\)/, '关闭错误隔离后仍继续清理资源');

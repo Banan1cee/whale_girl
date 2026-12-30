@@ -1217,6 +1217,11 @@ void main() {
     final bridge = platform.launches[1];
     final bridgeScript =
         p.normalize(p.absolute(p.join(root.path, 'bridge', '__main__.py')));
+    for (final request in [kernel, bridge]) {
+      expect(request.environment?['WHALE_DATA_HOME'], customData);
+      expect(request.environment?['WHALE_CONFIG_HOME'],
+          p.join(root.path, 'isolated-config'));
+    }
     expect(bridge.arguments[1], bridgeScript);
     expect(p.isAbsolute(bridge.arguments[1]), isTrue);
     expect(bridge.arguments.join(' '), isNot(contains(endpoint.path)));

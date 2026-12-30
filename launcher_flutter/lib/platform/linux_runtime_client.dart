@@ -81,12 +81,18 @@ int linuxKernelPortFromConfig(
   return 8787;
 }
 
+String _linuxDataHome(Map<String, String> environment) {
+  final configured = environment['WHALE_DATA_HOME'];
+  if (configured != null && configured.isNotEmpty) return configured;
+  final xdg = environment['XDG_DATA_HOME'];
+  if (xdg != null && xdg.isNotEmpty) return p.join(xdg, 'whale-girl');
+  return p.join(environment['HOME'] ?? '', '.local', 'share', 'whale-girl');
+}
+
 String expandLinuxControlPath(String value, Map<String, String> environment) {
   final home = environment['HOME'] ?? '';
   final xdg = environment['XDG_RUNTIME_DIR'];
-  final dataHome = environment['WHALE_DATA_HOME'] ??
-      p.join(home, '.local', 'share', 'whale-girl');
-  final fallback = p.join(dataHome, 'runtime');
+  final fallback = p.join(_linuxDataHome(environment), 'runtime');
   var expanded = value;
   if (xdg != null && xdg.isNotEmpty) {
     expanded = expanded
@@ -114,19 +120,12 @@ class LinuxRuntimeClient {
   final Map<String, String> environment;
   final Duration timeout;
 
-  String get _dataHome {
-    final configured = environment['WHALE_DATA_HOME'];
-    if (configured != null && configured.isNotEmpty) return configured;
-    final home = environment['HOME'] ?? '';
-    return p.join(home, '.local', 'share', 'whale-girl');
-  }
-
   String get _runtimeHome {
     final configured = environment['WHALE_RUNTIME_HOME'];
     if (configured != null && configured.isNotEmpty) return configured;
     final xdg = environment['XDG_RUNTIME_DIR'];
     if (xdg != null && xdg.isNotEmpty) return p.join(xdg, 'whale-girl');
-    return p.join(_dataHome, 'runtime');
+    return p.join(_linuxDataHome(environment), 'runtime');
   }
 
   String get socketPath =>

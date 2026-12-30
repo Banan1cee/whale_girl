@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .kernel_http import KernelIdentityError, LocalKernel
-from .kernel_ipc import KernelEndpoint
+from .kernel_ipc import KernelEndpoint, ipc_directory
 from .contracts import ProfileError, control_paths, load_project_config, validate_linux_config
 from .backup import BackupManager
 from .capabilities import capability_report
@@ -186,12 +186,14 @@ def _redact_line(line: str, limit: int = 1000) -> str:
 def affects_runtime_config(body: Mapping[str, Any] | None) -> bool:
     if not isinstance(body, Mapping):
         return False
-    if isinstance(body.get("linux"), Mapping):
-        return True
-    patch = body.get("patch")
-    if isinstance(patch, Mapping):
-        return any(str(key).startswith("linux.") or str(key) == "linux" for key in patch)
-    return any(str(key).startswith("linux.") for key in body)
+    patch = body.get("patch", body)
+    if not isinstance(patch, Mapping):
+        return False
+    for key in patch:
+        parts = [part for part in str(key).strip().split(".") if part]
+        if parts[:1] == ["linux"] or parts == ["server"] or parts[:2] == ["server", "allowRemote"]:
+            return True
+    return False
 
 
 def _tail(path: Path, lines: int = 200) -> list[str]:
@@ -218,6 +220,7 @@ class Supervisor:
     ):
         self.root = Path(root).resolve()
         self.environ = dict(os.environ if environ is None else environ)
+        self.environ.pop('WHALE_CONTROL_STDIN', None)
         self.config_path = Path(config_path or config_file(self.environ))
         self.full_config = copy.deepcopy(dict(full_config or {}))
         self.config = validate_linux_config(
@@ -249,6 +252,9 @@ class Supervisor:
         self._remembered_login = RememberedLogin()
         self._notice_status = {"status": "not_checked", "dismissed": False}
         self._started_at = 0.0
+        if self.environ.get("WHALE_DESKTOP_IPC") == "1":
+            # 在状态文件的兼容路径创建或 chmod 目录之前先拒绝非私有目录。
+            ipc_directory(self.environ)
         self._state = self._load_state()
         self.lease = ControlLease(self.control_socket.with_name("control-lease.json"))
         self._pairing: dict[str, Any] = self._load_pairing()
@@ -299,7 +305,7 @@ class Supervisor:
         env.setdefault("PYTHONUTF8", "1")
         env.setdefault("WHALE_DATA_HOME", str(data_home(self.environ)))
         env.setdefault("WHALE_CONFIG_HOME", str(self.config_path.parent))
-        for key in ("WHALE_DESKTOP_KEY", "WHALE_DESKTOP_PIPE", "WHALE_DESKTOP_PID"):
+        for key in ("WHALE_DESKTOP_KEY", "WHALE_DESKTOP_PIPE", "WHALE_DESKTOP_PID", "WHALE_CONTROL_STDIN"):
             env.pop(key, None)
         env["WHALE_KERNEL_PORT"] = str(self.config["ports"]["kernel"])
         env["WHALE_CONSOLE_PORT"] = str(self.config["ports"]["web"])
@@ -323,6 +329,9 @@ class Supervisor:
             self._component_log_path("kernel"),
         ))
         bridge_env = dict(base)
+        # 修改控制路径要等整个服务重启。桥接单独重启时仍须读取当前服务的暂停许可。
+        bridge_env["WHALE_RUNTIME_SOCKET"] = str(self.control_socket)
+        bridge_env["WHALE_RUNTIME_TOKEN_FILE"] = str(self.control_token)
         bridge_env.pop("WHALE_MANAGED_KERNEL_PID", None)
         bridge_env.pop("WHALE_MANAGED_INSTANCE", None)
         if self._http_kernel is not None:
@@ -377,6 +386,10 @@ class Supervisor:
         reader_fd = None
         options = {}
         environment = dict(spec.env)
+        # 写端只由 Supervisor 持有，异常退出时 Node 的 watchParentPipe 才会收到 EOF。
+        environment.pop('WHALE_CONTROL_STDIN', None)
+        if spec.name == "kernel":
+            environment["WHALE_CONTROL_STDIN"] = "1"
         if self._endpoint and spec.name in {"kernel", "bridge"}:
             environment.update(self._endpoint.environment())
         environment.pop('WHALE_WECHAT_MEMORY_FD', None)
@@ -401,7 +414,8 @@ class Supervisor:
                 spec.argv,
                 cwd=str(spec.cwd),
                 env=environment,
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE if spec.name == "kernel" else subprocess.DEVNULL,
+                close_fds=True,
                 stdout=handle,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
@@ -430,16 +444,80 @@ class Supervisor:
         if endpoint is not None:
             endpoint.cleanup()
 
-    def _require_ipc_config(self) -> None:
+    def _require_ipc_config(self, full=None, linux=None) -> None:
         if self.environ.get("WHALE_DESKTOP_IPC") != "1":
             return
+        full = self.full_config if full is None else full
+        linux = self.config if linux is None else linux
+        server = full.get("server", {})
         if (
-            self.config["profile"] != "desktop"
-            or self.config["web"]["enabled"]
+            linux["profile"] != "desktop"
+            or linux["web"]["enabled"]
             or str(self.environ.get("WHALE_BOT_URL") or "").strip()
-            or (self.full_config.get("server") or {}).get("allowRemote")
+            or not isinstance(server, Mapping)
+            or server.get("allowRemote")
         ):
             raise SupervisorError("ipc_mode_conflict", "IPC requires a local desktop profile")
+
+    def _validate_runtime_config(self, full: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            linux = full.get("linux", self.config)
+            if not isinstance(linux, dict):
+                raise ProfileError("config_invalid", "linux must be an object")
+            updated = validate_linux_config(linux, environ=self.environ)
+            self._require_ipc_config(full, updated)
+            return updated
+        except (ProfileError, SupervisorError) as exc:
+            raise ControlError(exc.code, str(exc)) from exc
+
+    def _check_kernel_config(self) -> None:
+        self._require_ipc_config()
+        if self.environ.get("WHALE_DESKTOP_IPC") == "1":
+            # Node 启动时重新读取文件，运行中的快照可能早于外部编辑。
+            self._validate_runtime_config(load_project_config(self.config_path))
+
+    def _prepare_runtime_save(self, body: dict[str, Any]) -> dict[str, Any]:
+        body = copy.deepcopy(body)
+        patch = body.get('patch', body)
+        if 'linux.profile' in patch:
+            from .contracts import default_linux_config
+            defaults = default_linux_config(str(patch['linux.profile']))
+            for key in ('session', 'browserDesktop'):
+                patch.setdefault('linux.' + key, defaults[key])
+            patch.setdefault('linux.wechat.mode', defaults['wechat']['mode'])
+            patch.setdefault('linux.web.enabled', defaults['web']['enabled'])
+
+        candidate = load_project_config(self.config_path) or copy.deepcopy(self.full_config)
+        candidate.setdefault('linux', copy.deepcopy(self.config))
+        # configWriter 按字段展开 server 对象，也接受点号补丁。预检须在在线、离线分流之前。
+        fields = []
+        for key, value in patch.items():
+            if key == 'server' and isinstance(value, dict):
+                fields.extend((f'server.{subkey}', item) for subkey, item in value.items())
+            else:
+                fields.append((str(key), value))
+        for key, value in fields:
+            parts = [part for part in key.strip().split('.') if part]
+            if parts[:1] == ['server'] and self.environ.get('WHALE_DESKTOP_IPC') == '1':
+                if parts == ['server'] or parts[:2] == ['server', 'allowRemote']:
+                    # 只有标准字段会由 Node 转成布尔值；别名或整段 JSON 不能绕过校验。
+                    if key.strip() != 'server.allowRemote' or str(value).strip().lower() not in {
+                        'false', '0', 'no', 'off', '关',
+                    }:
+                        raise ControlError('ipc_mode_conflict', 'IPC requires server.allowRemote=false')
+                    value = False
+                else:
+                    continue
+            elif parts[:1] != ['linux']:
+                continue
+            node = candidate
+            for part in parts[:-1]:
+                if not isinstance(node.get(part), dict):
+                    node[part] = {}
+                node = node[part]
+            node[parts[-1]] = copy.deepcopy(value)
+        self._validate_runtime_config(candidate)
+        return body
 
     def _active_endpoint(self) -> KernelEndpoint | None:
         with self._component_lock:
@@ -461,6 +539,17 @@ class Supervisor:
     def _terminate_process(process: subprocess.Popen | None) -> bool:
         if process is None or process.poll() is not None:
             return True
+        control = getattr(process, "stdin", None)
+        if control is not None:
+            try:
+                # 正常停机先让内核保存并释放数据锁，写端保持到子进程退出。
+                control.write(b"shutdown\n")
+                control.flush()
+                process.wait(timeout=5)
+                return True
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                if process.poll() is not None:
+                    return True
         try:
             process.terminate()
         except OSError:
@@ -486,39 +575,49 @@ class Supervisor:
             pass
         return process.poll() is not None
 
-    def _close_log(self, runtime: ComponentRuntime | None) -> None:
-        if runtime is None or runtime.log_handle is None:
-            return
-        try:
-            runtime.log_handle.close()
-        except OSError:
-            pass
+    @staticmethod
+    def _close_handles(runtime: ComponentRuntime) -> None:
+        for handle in (getattr(runtime.process, 'stdin', None), runtime.log_handle):
+            if handle is not None and not handle.closed:
+                try:
+                    handle.close()
+                except OSError:
+                    pass
         runtime.log_handle = None
+
+    def _bridge_kernel_available(self) -> bool:
+        if self.environ.get("WHALE_DESKTOP_IPC") == "1":
+            self._require_ipc_config()
+            return self._active_endpoint() is not None
+        if str(self.environ.get("WHALE_BOT_URL") or "").strip():
+            return True
+        kernel = self._components.get("kernel")
+        target = self._http_kernel
+        return (kernel is not None and kernel.process is not None
+                and kernel.process.poll() is None and target is not None
+                and target.pid == kernel.pid and target.port == self.config["ports"]["kernel"])
 
     def _start_component(self, name: str) -> ComponentRuntime:
         with self._component_lock:
             existing = self._components.get(name)
             if existing and existing.process is not None and existing.process.poll() is None:
                 return existing
+            if existing is not None and existing.state not in {"stopped", "waiting-restart", "restart-exhausted"}:
+                # start 可能抢在轮询之前看到退出，不能沿用旧桥接的许可与句柄。
+                self._stop_component(name, reason=f"{name}_exited")
             if name == "kernel":
-                self._require_ipc_config()
-                self._close_log(existing)
+                self._check_kernel_config()
                 if self._components.get("bridge") is not None:
                     self._stop_component("bridge", reason="kernel_restarted")
                 self._clear_endpoint()
             spec = next((item for item in self._specs() if item.name == name), None)
             if spec is None:
                 raise SupervisorError("component_unknown", f"unknown component: {name}")
-            if name == "bridge" and self.environ.get("WHALE_DESKTOP_IPC") == "1":
-                self._require_ipc_config()
-                if self._active_endpoint() is None:
-                    raise SupervisorError(
-                        "kernel_unavailable",
-                        "IPC bridge requires a running kernel with a valid local session",
-                    )
+            if name == "bridge" and not self._bridge_kernel_available():
+                raise SupervisorError("kernel_unavailable", "bridge requires a verified kernel session")
             if name == "kernel":
                 if self.environ.get("WHALE_DESKTOP_IPC") == "1":
-                    self._endpoint = KernelEndpoint.create()
+                    self._endpoint = KernelEndpoint.create(self.environ)
                     spec.argv.append("--desktop-ipc")
             try:
                 runtime = self._popen_component(spec)
@@ -538,6 +637,8 @@ class Supervisor:
             runtime = self._components.get(name)
             if runtime is None:
                 return
+            if name in {"kernel", "bridge"} and runtime.state != "stopped":
+                self.lease.mark_recovery(reason=reason)
             process = runtime.process
             if not self._terminate_process(process):
                 runtime.reason = "stop_failed"
@@ -552,7 +653,7 @@ class Supervisor:
                 runtime.exit_code = process.poll()
             if name == "kernel":
                 self._clear_endpoint()
-            self._close_log(runtime)
+            self._close_handles(runtime)
 
     def _http_json(
         self,
@@ -663,20 +764,26 @@ class Supervisor:
                 raise
             return self._local_configuration(path, body)
 
+    def _bridge_marker_state(self, bridge: ComponentRuntime) -> str | None:
+        marker = read_json(bridge_ready_file(self.environ), {})
+        if (self._components.get("bridge") is not bridge or bridge.process is None
+                or bridge.process.poll() is not None or not isinstance(marker, dict)
+                or marker.get("ready") is not True or type(marker.get("pid")) is not int
+                or marker["pid"] != bridge.pid):
+            return None
+        return str(marker.get("state")
+                   or ("running" if marker.get("bridgeReady") is True else "waiting-login"))
+
     def _wait_bridge(self, timeout: float = 25) -> str | None:
+        bridge = self._components.get("bridge")
         deadline = time.monotonic() + max(1.0, float(timeout))
         while time.monotonic() < deadline and not self.stop_event.is_set():
-            value = read_json(bridge_ready_file(), {})
-            if isinstance(value, dict) and value.get("ready") is True:
-                if int(value.get("pid") or 0) in {
-                    int(runtime.pid)
-                    for runtime in self._components.values()
-                    if runtime.pid
-                }:
-                    return str(
-                        value.get("state")
-                        or ("running" if value.get("bridgeReady") is True else "waiting-login")
-                    )
+            if (bridge is None or self._components.get("bridge") is not bridge
+                    or bridge.process is None or bridge.process.poll() is not None):
+                return None
+            state = self._bridge_marker_state(bridge)
+            if state:
+                return state
             self.sleep(0.2)
         return None
 
@@ -773,25 +880,17 @@ class Supervisor:
                     if runtime.stable_since and self.clock() - runtime.stable_since >= self.config['restart']['stableAfterSeconds']:
                         runtime.restarts = []
                     if name == "bridge":
-                        marker = read_json(bridge_ready_file(), {})
-                        if (
-                            isinstance(marker, dict)
-                            and marker.get("ready") is True
-                            and int(marker.get("pid") or 0) == int(runtime.pid)
-                        ):
-                            runtime.state = str(
-                                marker.get("state")
-                                or ("running" if marker.get("bridgeReady") is True else "waiting-login")
-                            )
-                    if runtime.state == "starting" and runtime.stable_since:
+                        runtime.state = self._bridge_marker_state(runtime) or runtime.state
+                    elif runtime.state == "starting" and runtime.stable_since:
                         runtime.state = "running"
                     continue
                 if runtime.state in {'stopped', 'waiting-restart', 'restart-exhausted'}:
                     continue
                 runtime.exit_code = int(code)
                 runtime.stopped_at = self.clock()
-                if name == "bridge":
-                    self.lease.mark_recovery(reason="bridge_exited")
+                if name in {"kernel", "bridge"}:
+                    self.lease.mark_recovery(reason=f"{name}_exited")
+                self._close_handles(runtime)
                 if name not in {"session"}:
                     self._schedule_restart(runtime, "exited")
                 if name == "kernel":
@@ -808,12 +907,6 @@ class Supervisor:
                         or self._components["kernel"].process.poll() is not None
                     ):
                         continue
-                    if runtime.log_handle is not None:
-                        try:
-                            runtime.log_handle.close()
-                        except OSError:
-                            pass
-                        runtime.log_handle = None
                     refreshed = self._start_component(name)
                     refreshed.restarts = list(runtime.restarts)
                     if name == 'kernel':
@@ -914,22 +1007,25 @@ class Supervisor:
             return {"stopping": True}
         if action == 'stop-kernel':
             with self._component_lock:
-                self.lease.mark_recovery(reason='kernel_stopped')
-                self._stop_component('bridge', reason='requested')
-                self._stop_component('kernel', reason='requested')
+                self._stop_component('bridge', reason='kernel_stopped')
+                self._stop_component('kernel', reason='kernel_stopped')
             return self.status()
         if action == "restart-kernel":
+            self._check_kernel_config()
             self._stop_component("bridge", reason="kernel_restart")
             self._stop_component("kernel", reason="kernel_restart")
             self._start_component("kernel")
             if not self._wait_kernel():
+                self._stop_component("kernel", reason="restart_not_ready")
                 raise ControlError("kernel_not_ready", "kernel did not become ready", 503)
             return self.start_components()
         if action == "restart-bridge":
+            if not self._bridge_kernel_available():
+                raise ControlError("kernel_unavailable", "start the kernel before restarting the bridge", 409)
             self._stop_component("bridge", reason="bridge_restart")
-            self.lease.mark_recovery(reason="bridge_restart")
             self._start_component("bridge")
             if not self._wait_bridge():
+                self._stop_component("bridge", reason="restart_not_ready")
                 raise ControlError("bridge_not_ready", "bridge did not become ready", 503)
             return self.status()
         if action == "restart-wechat":
@@ -995,30 +1091,13 @@ class Supervisor:
             body = payload.get("body")
             if path not in CONFIG_WRITE_PATHS or not isinstance(body, dict):
                 raise ControlError("config_path_invalid", "write path or body is not allowed", 400)
-            if path == '/api/config' and affects_runtime_config(body):
-                body = copy.deepcopy(body)
-                patch = body.get('patch', {})
-                candidate = copy.deepcopy(load_project_config(self.config_path).get('linux') or self.config)
-                if 'linux.profile' in patch:
-                    from .contracts import default_linux_config
-                    defaults = default_linux_config(str(patch['linux.profile']))
-                    for key in ('session', 'browserDesktop'):
-                        patch.setdefault('linux.' + key, defaults[key])
-                    patch.setdefault('linux.wechat.mode', defaults['wechat']['mode'])
-                    patch.setdefault('linux.web.enabled', defaults['web']['enabled'])
-                for dotted, value in patch.items():
-                    if not str(dotted).startswith('linux.'):
-                        continue
-                    parts = dotted.split('.')[1:]
-                    node = candidate
-                    for part in parts[:-1]:
-                        node = node.setdefault(part, {})
-                    node[parts[-1]] = value
-                validate_linux_config(candidate, environ=self.environ)
+            runtime_change = path == '/api/config' and affects_runtime_config(body)
+            if runtime_change:
+                body = self._prepare_runtime_save(body)
             result = self._configuration('POST', path, body)
             if result.get('ok') is not True:
                 raise ControlError('config_save_failed', 'kernel rejected configuration', 409)
-            if path == "/api/config" and affects_runtime_config(body):
+            if runtime_change:
                 self._configuration_dirty = True
                 result = {
                     **result,
@@ -1114,7 +1193,7 @@ class Supervisor:
             with tarfile.open(archive) as packed:
                 if any(entry['path'] == 'config/config.json' for entry in inspection['manifest']['entries']):
                     next_full = json.loads(packed.extractfile('payload/config/config.json').read())
-                    restored_linux = validate_linux_config(next_full.get('linux') or {}, environ=self.environ)
+                    restored_linux = self._validate_runtime_config(next_full)
                     if restored_linux != self.config:
                         raise ControlError('restore_profile_conflict', 'restore runtime settings separately before restoring business data', 409)
             self.lease.mark_recovery(reason='restore_requires_resume_check')
@@ -1182,6 +1261,12 @@ class Supervisor:
             if not all(checks.values()):
                 missing = [key for key, passed in checks.items() if not passed]
                 raise ControlError('control_recovery_incomplete', 'recovery checks failed: ' + ', '.join(missing))
+            # 探测期间子进程仍可能退出，不能等下一轮轮询才暂停。
+            for name in ("kernel", "bridge"):
+                runtime = self._components.get(name)
+                if not runtime or not runtime.process or runtime.process.poll() is not None:
+                    self.lease.mark_recovery(reason=f"{name}_unavailable")
+                    raise ControlError('control_changed', 'kernel or bridge unavailable during recovery')
             return self.lease.recover(checks, expected_epoch=epoch)
         raise ControlError("control_action_invalid", "unknown control action", 400)
 
@@ -1243,13 +1328,12 @@ class Supervisor:
 
     def _reload_runtime_from_disk(self) -> None:
         with self._component_lock:
-            previous_full = self.full_config
-            previous_linux = self.config
+            previous_full = copy.deepcopy(self.full_config)
+            previous_linux = copy.deepcopy(self.config)
             stopped = False
             try:
                 full = load_project_config(self.config_path)
-                linux = full.get("linux") if isinstance(full.get("linux"), dict) else {}
-                updated = validate_linux_config(linux, environ=self.environ)
+                updated = self._validate_runtime_config(full)
                 next_socket, next_token = control_paths(updated, environ=self.environ)
                 if next_socket != self.control_socket or next_token != self.control_token:
                     raise ControlError(
@@ -1257,7 +1341,6 @@ class Supervisor:
                         "control socket/token paths changed; restart the service externally",
                         409,
                     )
-                previous_full = {**full, 'linux': previous_linux}
                 self.lease.mark_recovery(reason='runtime_profile_switch')
                 stopped = True
                 self._stop_component("stream", reason="runtime_profile_switch")
@@ -1282,12 +1365,21 @@ class Supervisor:
                         self._session.stop()
                     self._session = None
                     self._components = {}
-                    self.full_config = previous_full
                     self.config = previous_linux
-                    write_json(self.config_path, previous_full)
                     try:
-                        self.start_components()
+                        # 桌面可直接向内核保存设置，服务启动快照不包含这些更新。
+                        # 仅撤销启动参数。等子进程全部停止后再取最新业务配置。
+                        rollback = load_project_config(self.config_path)
+                        for key in ("linux", "server"):
+                            if key in previous_full:
+                                rollback[key] = previous_full[key]
+                            else:
+                                rollback.pop(key, None)
+                        write_json(self.config_path, rollback)
+                        self.full_config = rollback
                         self._fatal = ''
+                        self.start_components()
+                        self._configuration_dirty = False
                     except Exception:
                         self._fatal = 'runtime_rollback_failed'
             finally:

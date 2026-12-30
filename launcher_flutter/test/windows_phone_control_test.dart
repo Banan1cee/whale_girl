@@ -101,7 +101,7 @@ void main() {
     test('跨进程手机操作支持并发和大帧，保留原密钥与帧边界', () async {
       await node(r'''
 (async () => {
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 180; i++) {
     const responses = await Promise.all(Array.from({length: 4}, () => launcherControl('diagnostics')));
     assert.ok(responses.every(reply => reply.ok && reply.action === 'diagnostics'));
   }
@@ -112,7 +112,7 @@ void main() {
   assert.ok(reply.ok && reply.data === data);
 })();
 ''');
-      expect(calls.length, 41);
+      expect(calls.length, 721);
       expect(calls.last, 'kernel-request');
     });
 
@@ -250,6 +250,13 @@ exit $LASTEXITCODE
 })();
 ''');
       expect(calls, ['diagnostics']);
+    });
+
+    test('窗口立即退出时在首次异步等待前撤销本窗口的登记', () async {
+      final closing = owner.dispose();
+      expect(record.existsSync(), isFalse);
+      await closing;
+      await owner.dispose();
     });
 
     test('登记内容被替换时不删除其他会话的记录', () async {

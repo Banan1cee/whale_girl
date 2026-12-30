@@ -12,6 +12,10 @@ import 'windows_phone_pipe.dart';
 const int phoneControlMaxRequestBytes = 8 * 1024 * 1024;
 const int phoneControlUnauthenticatedBytes = 150 * 1024;
 
+class PhoneControlInUse extends StateError {
+  PhoneControlInUse() : super('此安装目录的控制通道已由另一个启动器持有');
+}
+
 class PhoneControl {
   PhoneControl(this.root, this.dispatch, {String? localAppData})
       : _local = localAppData ?? Platform.environment['LOCALAPPDATA'];
@@ -59,7 +63,7 @@ class PhoneControl {
     } on FileSystemException catch (error) {
       await lock.close();
       if (error.osError?.errorCode == 33) {
-        throw StateError('此安装目录的控制通道已由另一个启动器持有');
+        throw PhoneControlInUse();
       }
       rethrow;
     }
@@ -159,23 +163,25 @@ class PhoneControl {
   Future<void> dispose() => _disposing ??= _dispose();
 
   Future<void> _dispose() async {
-    try {
-      await _starting;
-    } catch (_) {
-      // 启动失败已释放任何取得的锁，不触碰其他窗口的登记。
-      return;
+    if (_file == null) {
+      try {
+        await _starting;
+      } catch (_) {
+        // 启动失败已释放任何取得的锁，不触碰其他窗口的登记。
+        return;
+      }
     }
     await _release();
   }
 
   Future<void> _release() async {
     try {
-      await _server?.close();
+      // 关闭窗口后进程可能立即退出。持锁同步撤销已发布的登记，再等待管道取消。
       final file = _file;
-      if (file != null && await file.exists()) {
-        final raw = jsonDecode(await file.readAsString());
+      if (file != null) {
+        final raw = jsonDecode(file.readAsStringSync());
         if (raw is Map && raw['key'] == _secret && raw['pipe'] == _pipe) {
-          await file.delete();
+          file.deleteSync();
         }
       }
     } on FileSystemException {
@@ -183,7 +189,11 @@ class PhoneControl {
     } on FormatException {
       // 无法确认所有权时不删除登记。
     } finally {
-      await _lock?.close();
+      try {
+        await _server?.close();
+      } finally {
+        await _lock?.close();
+      }
     }
   }
 }

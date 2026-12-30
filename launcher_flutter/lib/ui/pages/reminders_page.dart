@@ -39,6 +39,7 @@ class _RemindersPageState extends State<RemindersPage> {
   String _diaryProgress = '';
   List<Map<String, dynamic>> _items = [];
   int _loadSequence = 0;
+  int _saveSequence = 0;
   bool _draftReady = false;
   bool _restoringDraft = false;
   LauncherAppController get c => widget.controller;
@@ -101,7 +102,11 @@ class _RemindersPageState extends State<RemindersPage> {
     if (drafts.isDirty(_draftScope)) {
       // 页面重建时只恢复用户改过的字段，其他开关采用刚读到的值。
       final (previous, edits) = _readDraft(drafts);
-      edits.removeWhere((key, value) => previous[key] == value);
+      // 仅改分隔符或数字前导零，不应在刷新后变成对新配置的覆盖。
+      edits.removeWhere((key, value) =>
+          previous[key] == value ||
+          _sameConfigValue(
+              _configValue(key, value), _configValue(key, previous[key])));
       drafts.commit(_draftScope, persisted);
       drafts.update(_draftScope, edits);
     }
@@ -152,9 +157,15 @@ class _RemindersPageState extends State<RemindersPage> {
 
   Future<void> _load() async {
     final sequence = ++_loadSequence;
+    final saved = _saveSequence;
     try {
       final (response, items) = await (c.api.config(), c.api.reminders()).wait;
       if (!mounted || sequence != _loadSequence) return;
+      // 保存只使旧配置失效，刷新或取消提醒返回的新列表仍然有效。
+      if (saved != _saveSequence) {
+        setState(() => _items = items);
+        return;
+      }
       final config = response['config'] as Map<String, dynamic>? ?? {};
       final diary = config['diary'] as Map<String, dynamic>? ?? {};
       final reminder = config['reminder'] as Map<String, dynamic>? ?? {};
@@ -233,6 +244,13 @@ class _RemindersPageState extends State<RemindersPage> {
         .toList();
   }
 
+  bool _sameConfigValue(Object? value, Object? previous) =>
+      value != null &&
+      (value == previous ||
+          (value is List<String> &&
+              previous is List<String> &&
+              listEquals(value, previous)));
+
   Future<void> _save() async {
     if (!_draftReady) return;
     _stageDraft();
@@ -249,21 +267,19 @@ class _RemindersPageState extends State<RemindersPage> {
         throw const FormatException('次数与分钟数须为非负整数');
       }
       final previous = _configValue(key, baseline[key]);
-      if (value == previous ||
-          (value is List<String> &&
-              previous is List<String> &&
-              listEquals(value, previous))) {
-        continue;
-      }
+      if (_sameConfigValue(value, previous)) continue;
       patch[key] = value;
     }
     if (patch.isNotEmpty) {
       final ok = await controller.savePatch(patch, done: '主动与提醒设置已保存');
       if (!ok) throw StateError(controller.statusText);
-      _loadSequence++;
+      _saveSequence++;
     }
     // 仅推进本次提交的字段，保留请求发出后的输入和刷新带来的其他配置。
     final (current, latestDraft) = _readDraft(drafts);
+    // 刷新可能已替换仅格式有差异的字段，它们并未随本次请求写入。
+    edits.removeWhere((key, value) =>
+        !patch.containsKey(key) && current[key] != baseline[key]);
     drafts.commit(_draftScope, current..addAll(edits));
     drafts.update(_draftScope, latestDraft);
     if (mounted) {
@@ -326,7 +342,7 @@ class _RemindersPageState extends State<RemindersPage> {
           .map((item) => '${item['wxid'] ?? item['id'] ?? ''}')
           .where((id) => id.isNotEmpty)
           .join('\n'));
-      AutoSaveForm.of(context)?.changed(immediate: true);
+      _formKey.currentState?.changed(immediate: true);
     } catch (error) {
       if (mounted) setState(() => _status = '读取群聊失败：$error');
     }
@@ -363,19 +379,35 @@ class _RemindersPageState extends State<RemindersPage> {
           label: label,
           controller: controller,
           keyboardType: TextInputType.number));
+
   @override
-  Widget build(BuildContext context) => AutoSaveForm(
+  Widget build(BuildContext context) {
+    final header = PageHeader(
+        title: '主动与提醒',
+        subtitle: '到点自动发送；发送失败 5 分钟后重试一次；过期的不会补发。',
+        actions: [RefreshButton(onPressed: _load)]);
+    // 首次读取成功前没有可比较的基线，避免用户操作表单后被静默丢弃。
+    if (!_draftReady) {
+      return PageScroll(
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          header,
+          const SizedBox(height: 12),
+          if (_loading) const LinearProgressIndicator() else Small(_status),
+        ]),
+      );
+    }
+    return _buildForm(header);
+  }
+
+  Widget _buildForm(Widget header) => AutoSaveForm(
       key: _formKey,
       save: _save,
       child: PageScroll(
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          PageHeader(
-              title: '主动与提醒',
-              subtitle: '到点自动发送；发送失败 5 分钟后重试一次；过期的不会补发。',
-              actions: [RefreshButton(onPressed: _load)]),
+          header,
           const SizedBox(height: 12),
-          if (_loading) const LinearProgressIndicator(),
           LauncherCard(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

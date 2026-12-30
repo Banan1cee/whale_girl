@@ -230,6 +230,7 @@ class LauncherAppController extends ChangeNotifier {
   LauncherProcessInfo? _bridge;
   LauncherProcessInfo? _runtime;
   PhoneControl? _phoneControl;
+  bool _otherWindowControlsStartup = false;
   bool phoneControlReady = false;
   Timer? _pollTimer;
   Timer? _logTimer;
@@ -352,17 +353,8 @@ class LauncherAppController extends ChangeNotifier {
         _appendLog('W', '已保存主题未通过校验，使用内置外观：$error');
       }
     }
-    try {
-      if (await _phoneHostState() != null) {
-        _phoneControl = PhoneControl(platform.rootDirectory, handlePhoneAction);
-        await _phoneControl!.start();
-        phoneControlReady = true;
-      } else if (platform.isWindows) {
-        _appendLog('W', _phonePrivilegeError);
-      }
-    } catch (error) {
-      _appendLog('W', '手机控制通道启动失败：$error');
-    }
+    await _registerPhoneControl();
+    if (_disposed || _exiting) return;
     _appendLog('I', '启动器就绪 · ${platform.rootDirectory}');
     notifyListeners();
     _initialStatus = refreshStatus();
@@ -431,6 +423,31 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   static const _phonePrivilegeError = '手机控制已停用，请在电脑端以普通用户运行鲸鲸。';
+
+  Future<void> _registerPhoneControl() async {
+    if (!platform.isWindows || phoneControlReady) return;
+    if (await _phoneHostState() == null) {
+      _appendLog('W', _phonePrivilegeError);
+      return;
+    }
+    if (_disposed || _exiting) return;
+    final phone = PhoneControl(platform.rootDirectory, handlePhoneAction,
+        localAppData: platform.environment['LOCALAPPDATA']);
+    _phoneControl = phone;
+    try {
+      await phone.start();
+      if (_disposed || _exiting || _phoneControl != phone) {
+        await phone.dispose();
+        return;
+      }
+      _otherWindowControlsStartup = false;
+      phoneControlReady = true;
+    } catch (error) {
+      if (_phoneControl == phone) _phoneControl = null;
+      if (error is PhoneControlInUse) _otherWindowControlsStartup = true;
+      _appendLog('W', '手机控制通道启动失败：$error');
+    }
+  }
 
   Future<Map<String, dynamic>?> _phoneHostState() async {
     if (!platform.isWindows) return null;
@@ -1077,6 +1094,15 @@ class LauncherAppController extends ChangeNotifier {
       await _initialStatus;
       if (await _startBlocked()) return;
       if (_startCancelled(generation)) return;
+      // 同目录的安全停机请求只会发给登记窗口。该窗口退出后允许在这里重新登记。
+      if (_otherWindowControlsStartup) {
+        await _registerPhoneControl();
+        if (_startCancelled(generation)) return;
+        if (_otherWindowControlsStartup) {
+          statusText = '此目录已有启动器，请在原窗口启动，或关闭原窗口后重试。';
+          return;
+        }
+      }
       if (platform.usesManagedRuntime) {
         statusText = '正在启动 Linux runtime…';
         notifyListeners();
@@ -1315,7 +1341,14 @@ class LauncherAppController extends ChangeNotifier {
     _logTimer = null;
     final phone = _phoneControl;
     _phoneControl = null;
-    if (phone != null) unawaited(phone.dispose());
+    phoneControlReady = false;
+    if (phone != null) {
+      try {
+        await phone.dispose();
+      } catch (error) {
+        _appendLog('W', '关闭手机控制通道失败：$error');
+      }
+    }
     if (platform.usesManagedRuntime) {
       final closeAction = await platform.linuxCloseAction();
       if (closeAction == 'stop-runtime' || stopLinuxRuntime) {

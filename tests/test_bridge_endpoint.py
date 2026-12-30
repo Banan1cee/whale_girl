@@ -19,7 +19,9 @@ class EndpointTests(unittest.TestCase):
         self.data.mkdir()
         self.port = self.data / 'server-port.txt'
         self.port.write_text('9191')
-        (self.data / '.data.lock').write_text(json.dumps({'purpose': 'server', 'pid': 42}))
+        (self.data / '.data.lock').write_text(json.dumps({
+            'purpose': 'server', 'pid': 42, 'transport': 'http', 'instanceId': 'a' * 32,
+        }))
         self.http = Mock()
         env = patch.dict(os.environ)
         env.start()
@@ -71,3 +73,15 @@ class EndpointTests(unittest.TestCase):
         self.http.get.return_value = self.health(123)
         self.assertEqual(self.wait(), os.environ['WHALE_BOT_URL'])
         self.assertEqual(self.http.get.call_count, 1)
+        self.http.bind_local_http.assert_not_called()
+
+    def test_invalid_or_non_http_identity_never_sends_credentials(self):
+        for transport, instance in [('ipc', 'a' * 32), ('http', None), ('http', 'x' * 32),
+                                    ('http', 'a' * 32 + '\n')]:
+            with self.subTest(transport=transport, instance=instance):
+                (self.data / '.data.lock').write_text(json.dumps({
+                    'purpose': 'server', 'pid': 42, 'transport': transport, 'instanceId': instance,
+                }))
+                self.assertFalse(self.wait())
+        self.http.bind_local_http.assert_not_called()
+        self.http.get.assert_not_called()

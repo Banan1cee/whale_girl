@@ -62,24 +62,22 @@ except Exception:
         import uia_boot
     except Exception:
         uia_boot = None
+import config as bridge_config
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CONFIG_PATH = os.path.join(ROOT, 'data', 'config.json')
-if not os.path.exists(CONFIG_PATH) and os.path.exists(os.path.join(ROOT, 'config.json')):
-    CONFIG_PATH = os.path.join(ROOT, 'config.json')
+DATA_DIR, CONFIG_PATH = bridge_config.runtime_paths(ROOT)
 try:
     CONFIG_MTIME_AT_START = os.path.getmtime(CONFIG_PATH)
 except OSError:
     CONFIG_MTIME_AT_START = 0.0
-LOG_FILE = os.path.join(ROOT, 'data', 'wechat-bridge-4x.log')
+LOG_FILE = os.path.join(DATA_DIR, 'wechat-bridge-4x.log')
 LOG_LEVEL = 'info'
 import bridge_log
 from bridge_log import (log, log_debug, log_warn, log_error, boot, log_window_problem,
                         safe_id, safe_name, safe_text, safe_path, safe_url)
 from guards import is_system_notice, duplicate_guard, rate_guard, set_system_senders
-import config as bridge_config
 from config import read_config, build_bot_url, wait_for_server as _wait_for_server, ensure_ffmpeg_env as _ensure_ffmpeg_env
 from voice import resolve_voice_key as _resolve_voice_key, resolve_voice_config, asr_transcribe, clean_transcript
-bridge_log.configure(log_file=LOG_FILE, boot_log=os.path.join(ROOT, 'data', 'bridge-boot.log'), level=LOG_LEVEL)
+bridge_log.configure(log_file=LOG_FILE, boot_log=os.path.join(DATA_DIR, 'bridge-boot.log'), level=LOG_LEVEL)
 bridge_config.configure(ROOT, CONFIG_PATH)
 ONLY_CHATS = []
 SKIP_OLDER_THAN = 10

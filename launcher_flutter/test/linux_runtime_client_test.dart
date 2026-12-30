@@ -24,7 +24,9 @@ void main() {
     final token = p.join(home.path, 'custom.token');
     File(token).writeAsStringSync('invalid-token');
     File(p.join(home.path, 'config.json')).writeAsStringSync(jsonEncode({
-      'linux': {'control': {'tokenFile': token}},
+      'linux': {
+        'control': {'tokenFile': token}
+      },
     }));
     for (final override in [false, true]) {
       final client = LinuxRuntimeClient(environment: {
@@ -32,8 +34,10 @@ void main() {
         'XDG_RUNTIME_DIR': home.path,
         if (override) 'WHALE_RUNTIME_SOCKET': p.join(home.path, 'other.sock'),
       });
-      await expectLater(client.kernelEndpoint(), throwsA(isA<LinuxRuntimeException>()
-          .having((e) => e.code, 'code', 'runtime_token_invalid')));
+      await expectLater(
+          client.kernelEndpoint(),
+          throwsA(isA<LinuxRuntimeException>()
+              .having((e) => e.code, 'code', 'runtime_token_invalid')));
     }
   });
 
@@ -127,6 +131,18 @@ void main() {
       19001,
     );
     expect(linuxKernelPortFromConfig({}), 8787);
+  });
+
+  test('没有会话运行目录时，控制路径跟随 XDG 数据目录', () {
+    const env = {'HOME': '/home/test', 'XDG_DATA_HOME': '/mnt/storage'};
+    final client = LinuxRuntimeClient(environment: env);
+    expect(client.socketPath.replaceAll('\\', '/'),
+        '/mnt/storage/whale-girl/runtime/runtime.sock');
+    expect(
+        expandLinuxControlPath(
+                r'$XDG_RUNTIME_DIR/whale-girl/runtime.token', env)
+            .replaceAll('\\', '/'),
+        '/mnt/storage/whale-girl/runtime/runtime.token');
   });
 
   test('plugin market accepts an XDG data directory', () {

@@ -224,6 +224,7 @@ class LauncherPlatform {
           if (body != null) '--save',
           if (snapshotRead) '--track-config',
         ],
+        environment: _directoryEnvironment,
         workingDirectory: rootDirectory);
     final output = process.stdout.transform(utf8.decoder).join();
     final errors = process.stderr.transform(utf8.decoder).join();
@@ -384,6 +385,7 @@ class LauncherPlatform {
         dataDirectory,
       ],
       workingDirectory: rootDirectory,
+      environment: _directoryEnvironment,
       runInShell: false,
     );
     final output = process.stdout.transform(utf8.decoder).join();
@@ -467,7 +469,19 @@ class LauncherPlatform {
       linuxRuntime.logs(component: component, lines: lines);
   Future<String> linuxCloseAction() => linuxRuntime.closeAction();
 
+  Map<String, String> get _directoryEnvironment {
+    if ((environment['WHALE_DATA_HOME']?.trim() ?? '').isEmpty &&
+        (environment['WHALE_CONFIG_HOME']?.trim() ?? '').isEmpty) {
+      return const {};
+    }
+    return {
+      'WHALE_DATA_HOME': dataDirectory,
+      'WHALE_CONFIG_HOME': _runtimeConfigFile.parent.path,
+    };
+  }
+
   Map<String, String> _managedProcessEnvironment() => <String, String>{
+        ..._directoryEnvironment,
         'WHALE_CONTROL_STDIN': '1',
         'WHALE_PARENT_PID': '$pid',
       };

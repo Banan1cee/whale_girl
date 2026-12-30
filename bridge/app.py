@@ -79,7 +79,7 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
         try:
             import faulthandler
             try:
-                _crash_file = open(G.os.path.join(G.ROOT, 'data', 'bridge-crash.log'), 'a', encoding='utf-8')
+                _crash_file = open(G.os.path.join(G.DATA_DIR, 'bridge-crash.log'), 'a', encoding='utf-8')
                 _crash_file.write('\n==== %s 进程启动（pid=%d）====\n' % (G.time.strftime('%Y-%m-%d %H:%M:%S'), G.os.getpid()))
                 _crash_file.flush()
                 # CPython 的定时转储线程在无 GIL 时读取其他线程的帧，
@@ -386,7 +386,8 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
         G.log('已启动。鲸鲸地址：', self.bot_url)
         try:
             import json as _json, datetime as _dt
-            with open(G.os.path.join(G.ROOT, 'data', 'bridge-ready.json'), 'w', encoding='utf-8') as _rf:
+            data_dir = getattr(G, 'DATA_DIR', G.os.path.join(G.ROOT, 'data'))
+            with open(G.os.path.join(data_dir, 'bridge-ready.json'), 'w', encoding='utf-8') as _rf:
                 _json.dump({'readyAt': _dt.datetime.now().isoformat(timespec='seconds'), 'pid': G.os.getpid(), 'botUrl': self.bot_url, 'ffmpeg': self.ffmpeg_available()}, _rf, ensure_ascii=False)
         except Exception:
             pass

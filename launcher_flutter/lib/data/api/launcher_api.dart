@@ -586,13 +586,14 @@ class LauncherApi {
           .exists()) {
         return false;
       }
+      if (localIpcResolver != null) {
+        final transport = await _prepareTransport();
+        if (transport.kind != _LocalTransport.offline) return false;
+        return !await File(p.join(desktopDataDirectory!, '.data.lock')).exists();
+      }
       final session = _ipcSession;
       if (session != null) {
         return await _checkIpcDataLock(session) == _IpcDataLockDecision.offline;
-      }
-      if (localIpcResolver != null) {
-        if ((await _prepareTransport()).kind != _LocalTransport.offline) return false;
-        return !await File(p.join(desktopDataDirectory!, '.data.lock')).exists();
       }
       final generation = _transportGeneration;
       final endpoint = await _resolveEndpoint();
@@ -659,9 +660,12 @@ class LauncherApi {
       }
       final resolved = _ipcSession;
       if (resolved == null) {
+        final generation = _transportGeneration;
+        // 此窗口未取得 IPC 会话时，仍要排除其他窗口持锁。全程不探测 HTTP。
+        if (_usesDataDiscovery) await _resolveEndpoint(ipcOnly: true);
         return _PreparedTransport(
           kind: _LocalTransport.offline,
-          generation: _transportGeneration,
+          generation: generation,
         );
       }
       return _prepareIpcTransport(resolved);
@@ -721,6 +725,9 @@ class LauncherApi {
       }
       if (decision == _IpcDataLockDecision.offline) {
         session.verified = false;
+        if (localIpcResolver != null) {
+          _endpointFailure('内核仍有托管会话，等待数据目录就绪。', session: session);
+        }
         return _PreparedTransport(
           kind: _LocalTransport.offline,
           generation: generation,
@@ -768,7 +775,7 @@ class LauncherApi {
         session: session,
       );
     }
-    if (lock.pid != session.pid) {
+    if (lock.pid != session.pid || lock.transport == 'http') {
       if (await _lockHolderAlive(rawLock, lock.pid) == false) {
         return _IpcDataLockDecision.offline;
       }
@@ -794,7 +801,7 @@ class LauncherApi {
     return _IpcDataLockDecision.useIpc;
   }
 
-  Future<_HttpEndpoint?> _resolveEndpoint() async {
+  Future<_HttpEndpoint?> _resolveEndpoint({bool ipcOnly = false}) async {
     if (!_usesDataDiscovery) return (url: _baseUrl, pid: null, instance: null);
     final generation = _transportGeneration;
     final dataDir = desktopDataDirectory!;
@@ -825,12 +832,12 @@ class LauncherApi {
       return _goOffline(generation: generation);
     }
 
-    if (lock.transport != 'http' || lock.instance == null) {
+    if (ipcOnly || lock.transport != 'http' || lock.instance == null) {
       if (await _lockHolderAlive(rawLock, lock.pid) == false) {
         return _goOffline(generation: generation);
       }
       _endpointFailure(
-        lock.transport == 'ipc'
+        ipcOnly || lock.transport == 'ipc'
             ? '内核正由其他窗口通过本地连接管理，请回到原窗口操作。'
             : '无法核对当前内核版本和身份，请先从原入口停止内核。',
         generation: generation,
@@ -1152,6 +1159,7 @@ class LauncherApi {
     if (!identical(_ipcSession, session)) return;
     _isOffline = false;
     if (path != '/api/status' || result.ok) {
+      _blockedStartReason = null;
       _endpointVerified = true;
     }
   }

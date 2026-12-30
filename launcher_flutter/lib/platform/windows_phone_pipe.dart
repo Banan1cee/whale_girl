@@ -126,7 +126,11 @@ class WindowsPhoneClient {
       final error = lastError();
       // 客户端可能在 CreateNamedPipe 与 ConnectNamedPipe 之间已连接。
       if (connect && error == pipeConnected) return 0;
-      if (error != ioPending) throw _failure('Pipe I/O', error);
+      // Dart 在两次 FFI 调用之间可能清空线程错误码。内核仍持有挂起的
+      // OVERLAPPED，此时关闭回调会使随后的完成通知直接终止进程。
+      if (error != ioPending && error != 0) {
+        throw _failure('Pipe I/O', error);
+      }
     }
     // 同步成功也会投递完成通知，NativeCallable.listener 在本 isolate 中处理。
     final pending = _pending = Completer<(int, int)>();

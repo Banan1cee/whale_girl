@@ -254,8 +254,8 @@ class ControlLease:
         moment = time.time() if now is None else float(now)
         with self._locked():
             self._expire_locked(moment)
+            # 重启只撤销自动许可。仍在有效期内的人工接管须由原持有人释放。
             self._state.update({
-                "lease": None,
                 "epoch": int(self._state.get("epoch") or 0) + 1,
                 "recoveryRequired": True,
                 "recoveryReason": str(reason or "recovery_required")[:120],

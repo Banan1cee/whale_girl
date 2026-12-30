@@ -157,9 +157,13 @@ systemctl --user start whale-girl.service
 - `stop-runtime`：通过控制 socket 停止 runtime。
 - `ask`：关闭时选择继续后台运行或停止 runtime；取消确认则保留窗口。
 
-Linux Flutter 的 data 目录由 `WHALE_DATA_HOME`、`XDG_DATA_HOME` 或
-`$HOME/.local/share/whale-girl` 决定；内核端口从同一份 `config.json` 的
-`linux.ports.kernel` 读取，不再固定使用 8787。
+Linux Flutter 的数据目录依次由 `WHALE_DATA_HOME`、`XDG_DATA_HOME` 或
+`$HOME/.local/share/whale-girl` 决定。HTTP 模式下，Supervisor 使用
+`linux.ports.kernel` 启动内核，启动器根据该目录的实际监听记录核对进程和实例。
+如果端口冲突，请先排查占用或更换本实例的配置端口，再启动服务。不要复制另一份安装的端口文件。
+
+修改 `linux.control.socket` 或 `linux.control.tokenFile` 后需重启整个用户服务和启动器。
+单独重启桥接仍会使用当前服务的控制路径。重启内核或桥接后，完成恢复检查再启用自动发送。
 
 本地 desktop 配置可让 Supervisor 和 Flutter 同时设置 `WHALE_DESKTOP_IPC=1`，重启两者后试用[本地套接字](架构总览.md#本地连接)。此模式要求关闭 Web、远程访问并取消指定 `WHALE_BOT_URL`。服务端和容器继续使用原有 HTTP 配置。恢复时取消该变量并重启两者。
 

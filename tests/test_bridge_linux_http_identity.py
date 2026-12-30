@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from bridge_linux import daemon
+from bridge_linux.kernel_http import LocalKernel
 from bridge_linux.runtime_control import ControlError
 from bridge_linux.supervisor import Supervisor, SupervisorError
 
@@ -95,7 +96,24 @@ class HttpOwnershipTests(unittest.TestCase):
         self.assertTrue(self.save(self.b, 10)["ok"])
         self.assertEqual((self.disk(self.a), self.disk(self.b)), (7, 10))
 
-    def test_replaced_instance_marker_and_interrupted_writes_are_not_replayed(self):
+    def test_lost_http_response_after_write_never_replays_offline(self):
+        request = LocalKernel.request
+
+        def lose_response(*args, **kwargs):
+            status, _ = request(*args, **kwargs)
+            self.assertEqual(status, 200)
+            raise OSError("lost response")
+
+        with patch.object(LocalKernel, "request", autospec=True, side_effect=lose_response) as sent, \
+                patch.object(self.a, "_local_configuration") as offline:
+            with self.assertRaises(ControlError) as error:
+                self.save(self.a, 12)
+            self.assertEqual(error.exception.code, "kernel_disconnected")
+            sent.assert_called_once()
+            offline.assert_not_called()
+        self.assertEqual((self.disk(self.a), self.disk(self.b)), (12, 7))
+
+    def test_replaced_instance_marker_is_rejected_before_saving(self):
         file = self.a.config_path.parent / ".data.lock"
         raw = file.read_bytes()
         other = json.loads(raw)
