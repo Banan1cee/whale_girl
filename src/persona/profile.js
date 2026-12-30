@@ -1,5 +1,7 @@
 'use strict';
 
+const { DEFAULT_CONFIG } = require('../infra/config');
+
 // 持久化、接口校验和提示词只共享数据定义，不互相调用，避免保存时触发构造副作用。
 const IDENTITY_FIELDS = Object.freeze({
   name: { max: 40, fallback: '鲸鲸' },
@@ -21,20 +23,27 @@ function identityPatch(body = {}) {
   return patch;
 }
 
-function customIdentityBlock(persona = {}) {
-  return [
-    '【当前基础人设】以下字段是当前设置；自定义提示词用于补充细节，冲突时以这些明确字段为准。',
-    `- 名字：${persona.name || '鲸鲸'}；年龄：${Number(persona.age) || 23}；职业：${persona.job || '未设定'}。`,
-    ...['appearance', 'personality', 'background'].map((key, i) =>
-      `- ${['外观', '性格', '背景'][i]}：${persona[key] || '未设定，由自定义补充决定'}。`),
-  ].join('\n');
+// 这里仅渲染系统提示。合并后的配置没有逐字段来源，不能把随配置带入的
+// 通用描述当成新角色的硬要求，也不能因字段留空而重新填入默认经历。
+function roleBlock(persona = {}, maxChars = Infinity) {
+  const custom = String(persona.customPrompt || '').trim();
+  const fields = [`你现在的名字是「${persona.name || '鲸鲸'}」。`];
+  if (persona.age) fields.push(`年龄：${persona.age} 岁`);
+  const defaults = [];
+  for (const [key, label] of Object.entries({ job: '职业', appearance: '外观', personality: '性格', background: '背景' })) {
+    const value = String(persona[key] || '').trim();
+    if (!value) continue;
+    const target = custom && value === DEFAULT_CONFIG.persona[key] ? defaults : fields;
+    target.push(`${label}：${value}`);
+  }
+  const identity = [
+    [custom ? '【当前基础人设】以下字段与正文冲突时以这些字段为准。' : '【当前人设】', ...fields].join('\n'),
+    defaults.length && ['【默认补充】仅在符合当前角色且正文未设定时参考。', ...defaults].join('\n'),
+  ].filter(Boolean).join('\n\n');
+  // 受限的评论通道先给当前身份留出空间。普通聊天始终使用完整正文。
+  if (identity.length >= maxChars) return identity.slice(0, maxChars).replace(/[\uD800-\uDBFF]$/, '');
+  const body = custom.slice(0, Math.max(0, maxChars - identity.length - 2)).replace(/[\uD800-\uDBFF]$/, '');
+  return [body, identity].filter(Boolean).join('\n\n');
 }
 
-function currentIdentityBlock(persona = {}) {
-  return '【当前名字与称呼】\n'
-    + `- 你现在的名字是「${persona.name || '鲸鲸'}」。\n`
-    + `- 对经过身份认证的主人，当前称呼为「${persona.ownerName || '主人'}」；其他人的身份和称呼按各自信息处理。\n`
-    + '- 名字与称呼以本段当前设置为准；旧对话、记忆摘要、自定义提示词或预设中的旧名字与旧称呼仅是历史，不沿用。其他经历和关系记忆继续保留。';
-}
-
-module.exports = { IDENTITY_FIELDS, identityPatch, customIdentityBlock, currentIdentityBlock };
+module.exports = { IDENTITY_FIELDS, identityPatch, roleBlock };

@@ -265,6 +265,23 @@ def synthesize(settings, key, text, file, instructions, timeout):
         self.assertEqual(media.normalize_settings({})["Profiles"], {})
 
     @unittest.skipUnless(sys.platform == "win32", "Windows ABI")
+    def test_right_alt_carries_extended_flag_on_press_and_release(self):
+        import voice_worker as w
+        events = []
+
+        def capture(count, data, size):
+            item = ctypes.cast(data, ctypes.POINTER(w.INPUT)).contents.ki
+            events.append((item.wVk, item.dwFlags))
+            return 1
+
+        with mock.patch.object(w, "user32") as desktop:
+            desktop.SendInput.side_effect = capture
+            for vk in (0xA5, 0x12):
+                w._key(vk, False)
+                w._key(vk, True)
+        self.assertEqual(events, [(0xA5, 1), (0xA5, 3), (0x12, 0), (0x12, 2)])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows ABI")
     def test_record_key_abi(self):
         import voice_worker as w
         size = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28

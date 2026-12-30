@@ -1,0 +1,1602 @@
+{
+  "sdk": "1.1.0",
+  "permissions": [
+    "runtime.read",
+    "runtime.control",
+    "settings.read",
+    "settings.write",
+    "persona.read",
+    "persona.write",
+    "reminders.read",
+    "reminders.write",
+    "stickers.read",
+    "stickers.write",
+    "diagnostics.read",
+    "plugins.read",
+    "voice.read",
+    "voice.write",
+    "moments.read",
+    "moments.write",
+    "persona.content.read",
+    "persona.content.write",
+    "bridge.read",
+    "reminders.settings.read",
+    "reminders.settings.write",
+    "persona.presets.read",
+    "persona.presets.write",
+    "bridge.control",
+    "moments.content.read",
+    "navigation",
+    "features.embed",
+    "features.invoke",
+    "settings.fields.read",
+    "settings.fields.write",
+    "storage",
+    "window"
+  ],
+  "features": [
+    {
+      "id": "status.overview",
+      "page": "status",
+      "label": "运行概览",
+      "keywords": "内核 微信 桥接 运行时间",
+      "actions": [
+        "refresh"
+      ]
+    },
+    {
+      "id": "status.activity",
+      "page": "status",
+      "label": "最近活动",
+      "keywords": "消息 日志",
+      "actions": [
+        "refresh"
+      ]
+    },
+    {
+      "id": "status.usage",
+      "page": "status",
+      "label": "用量统计",
+      "keywords": "主动搭话 Token 调用",
+      "actions": [
+        "refresh"
+      ]
+    },
+    {
+      "id": "status.host",
+      "page": "status",
+      "label": "主机与远程",
+      "keywords": "手机 控制台 连接 端口",
+      "actions": [
+        "refresh",
+        "refreshHost",
+        "displayOff",
+        "guide"
+      ]
+    },
+    {
+      "id": "persona.presets",
+      "page": "persona",
+      "label": "预设管理",
+      "keywords": "切换 分享 另存 重命名",
+      "actions": [
+        "refresh",
+        "save",
+        "export",
+        "create",
+        "rename",
+        "update",
+        "resetMarket",
+        "delete",
+        "exportPrompt",
+        "discard",
+        "editTitle",
+        "apply"
+      ]
+    },
+    {
+      "id": "persona.profile",
+      "page": "persona",
+      "label": "性格与身份",
+      "keywords": "姓名 年龄 职业 内在性格",
+      "actions": [
+        "refresh",
+        "save",
+        "discard"
+      ]
+    },
+    {
+      "id": "persona.owners",
+      "page": "persona",
+      "label": "主人账号",
+      "keywords": "添加 多位 联系人",
+      "actions": [
+        "refresh",
+        "save",
+        "addOwner",
+        "discard",
+        "editOwner",
+        "removeOwner"
+      ]
+    },
+    {
+      "id": "persona.appearance",
+      "page": "persona",
+      "label": "外观与经历",
+      "keywords": "背景 设定",
+      "actions": [
+        "refresh",
+        "save",
+        "discard"
+      ]
+    },
+    {
+      "id": "persona.expression",
+      "page": "persona",
+      "label": "表达方式",
+      "keywords": "补充 模式 风格",
+      "actions": [
+        "refresh",
+        "save",
+        "discard"
+      ]
+    },
+    {
+      "id": "persona.memory",
+      "page": "persona",
+      "label": "上下文与记忆",
+      "keywords": "历史 私聊 群聊 清空",
+      "actions": [
+        "refresh",
+        "save",
+        "memoryChats",
+        "clearMemory",
+        "discard"
+      ]
+    },
+    {
+      "id": "persona.knowledge",
+      "page": "persona",
+      "label": "知识库",
+      "keywords": "导入 联系人 资料 范围",
+      "actions": [
+        "loadKnowledge",
+        "pickTarget",
+        "import",
+        "saveKnowledge",
+        "cancelEdit",
+        "editKnowledge",
+        "deleteKnowledge",
+        "changeScope"
+      ]
+    },
+    {
+      "id": "stickers.gallery",
+      "page": "stickers",
+      "label": "图库",
+      "keywords": "添加 编辑 图片 标签 重扫",
+      "actions": [
+        "refresh",
+        "rescan",
+        "add",
+        "directory",
+        "createCategory",
+        "renameCategory",
+        "removeCategory",
+        "importPresets",
+        "match",
+        "importMeanings",
+        "exportMeanings",
+        "recognize",
+        "commonTags",
+        "categories",
+        "select",
+        "share",
+        "recognizeSelected",
+        "shareSelected",
+        "openCategory",
+        "openFolder",
+        "editImage",
+        "toggleImage",
+        "deleteImage",
+        "data"
+      ]
+    },
+    {
+      "id": "stickers.rules",
+      "page": "stickers",
+      "label": "发送规则",
+      "keywords": "启用 概率 触发",
+      "actions": [
+        "refresh",
+        "rescan",
+        "directory",
+        "pickDirectory",
+        "testSend",
+        "save",
+        "data",
+        "saveAndRefresh"
+      ]
+    },
+    {
+      "id": "stickers.packs",
+      "page": "stickers",
+      "label": "表情包管理",
+      "keywords": "打包 导入 导出 分享",
+      "actions": [
+        "refresh",
+        "rescan",
+        "directory",
+        "importLocal",
+        "share",
+        "market",
+        "refreshPacks",
+        "refreshMarket",
+        "previewPack",
+        "togglePack",
+        "rebuildPack",
+        "uninstallPack"
+      ]
+    },
+    {
+      "id": "voice.delivery",
+      "page": "voice",
+      "label": "发送设置",
+      "keywords": "语音 方式 触发",
+      "actions": [
+        "refresh",
+        "save"
+      ]
+    },
+    {
+      "id": "voice.model",
+      "page": "voice",
+      "label": "模型与音色",
+      "keywords": "服务商 TTS 发音",
+      "actions": [
+        "refresh",
+        "models",
+        "voices",
+        "preview",
+        "save",
+        "checkKey",
+        "keyPage"
+      ]
+    },
+    {
+      "id": "voice.devices",
+      "page": "voice",
+      "label": "声卡与测试",
+      "keywords": "安装 试听 设备 测试发送",
+      "actions": [
+        "refresh",
+        "save",
+        "test",
+        "cancelTest",
+        "driver"
+      ]
+    },
+    {
+      "id": "moments.assistant",
+      "page": "moments",
+      "label": "评论助手",
+      "keywords": "白名单 回复 审核 记录",
+      "actions": [
+        "refresh",
+        "pickContacts",
+        "loadComments",
+        "check",
+        "saveParameters",
+        "savePrompt",
+        "addContact",
+        "removeContact",
+        "regenerate",
+        "reviewReply",
+        "ignoreComment"
+      ]
+    },
+    {
+      "id": "moments.proactive",
+      "page": "moments",
+      "label": "主动评论",
+      "keywords": "好友 目标 计划",
+      "actions": [
+        "refresh",
+        "targets",
+        "preview",
+        "saveSchedule",
+        "removeTarget"
+      ]
+    },
+    {
+      "id": "moments.publish",
+      "page": "moments",
+      "label": "发表朋友圈",
+      "keywords": "立即发表 定时 OCR 预览",
+      "actions": [
+        "refresh",
+        "save",
+        "publish",
+        "imagesHappy",
+        "imagesCute",
+        "imagesAngry"
+      ]
+    },
+    {
+      "id": "moments.cache",
+      "page": "moments",
+      "label": "本地缓存",
+      "keywords": "读取 点赞 结果",
+      "actions": [
+        "refresh",
+        "read"
+      ]
+    },
+    {
+      "id": "moments.interact",
+      "page": "moments",
+      "label": "手动互动",
+      "keywords": "点赞 评论 结果",
+      "actions": [
+        "refresh",
+        "interact",
+        "copy"
+      ]
+    },
+    {
+      "id": "reminders.list",
+      "page": "reminders",
+      "label": "提醒列表",
+      "keywords": "创建 取消 定时",
+      "actions": [
+        "refresh",
+        "cancel"
+      ]
+    },
+    {
+      "id": "reminders.rules",
+      "page": "reminders",
+      "label": "提醒规则",
+      "keywords": "重试 到点",
+      "actions": [
+        "refresh",
+        "save"
+      ]
+    },
+    {
+      "id": "reminders.diary",
+      "page": "reminders",
+      "label": "日记",
+      "keywords": "记录 自动",
+      "actions": [
+        "refresh",
+        "save",
+        "generate",
+        "folder"
+      ]
+    },
+    {
+      "id": "reminders.care",
+      "page": "reminders",
+      "label": "主动搭话",
+      "keywords": "私聊 关怀",
+      "actions": [
+        "refresh",
+        "save"
+      ]
+    },
+    {
+      "id": "reminders.group",
+      "page": "reminders",
+      "label": "群聊话题",
+      "keywords": "冷场 话题",
+      "actions": [
+        "refresh",
+        "pickGroups",
+        "save"
+      ]
+    },
+    {
+      "id": "bridge.accounts",
+      "page": "bridge",
+      "label": "微信账号",
+      "keywords": "切换 重启 绑定",
+      "actions": [
+        "refresh",
+        "switchAccount",
+        "restart"
+      ]
+    },
+    {
+      "id": "bridge.compatibility",
+      "page": "bridge",
+      "label": "账号与图片",
+      "keywords": "手动绑定 兼容 微信数据",
+      "actions": [
+        "refresh",
+        "bind",
+        "save",
+        "data"
+      ]
+    },
+    {
+      "id": "bridge.delivery",
+      "page": "bridge",
+      "label": "后台发送",
+      "keywords": "文字 图片 语音 前台",
+      "actions": [
+        "refresh",
+        "save"
+      ]
+    },
+    {
+      "id": "bridge.scope",
+      "page": "bridge",
+      "label": "发言范围",
+      "keywords": "黑名单 白名单 联系人",
+      "actions": [
+        "refresh",
+        "contacts"
+      ]
+    },
+    {
+      "id": "bridge.console",
+      "page": "bridge",
+      "label": "桥接控制台",
+      "keywords": "日志 筛选",
+      "actions": [
+        "refresh",
+        "pause",
+        "clear",
+        "copy",
+        "logFile"
+      ]
+    },
+    {
+      "id": "diagnostics.checks",
+      "page": "diagnostics",
+      "label": "环境检查",
+      "keywords": "UIA 自检 端口 重试",
+      "actions": [
+        "refresh",
+        "uia",
+        "loopback"
+      ]
+    },
+    {
+      "id": "diagnostics.logs",
+      "page": "diagnostics",
+      "label": "日志",
+      "keywords": "导出 脱敏",
+      "actions": [
+        "refresh",
+        "export",
+        "clear",
+        "copy"
+      ]
+    },
+    {
+      "id": "diagnostics.environment",
+      "page": "diagnostics",
+      "label": "运行环境",
+      "keywords": "数据目录 路径 运行库",
+      "actions": [
+        "refresh",
+        "data"
+      ]
+    },
+    {
+      "id": "diagnostics.maintenance",
+      "page": "diagnostics",
+      "label": "维护",
+      "keywords": "清理 修复",
+      "actions": [
+        "refresh",
+        "backup",
+        "restore",
+        "reset"
+      ]
+    },
+    {
+      "id": "plugins.overview",
+      "page": "plugins",
+      "label": "全部内容",
+      "keywords": "已安装 本地安装 导入 ZIP 市场源",
+      "actions": [
+        "refresh",
+        "install",
+        "toggle",
+        "terms",
+        "discover",
+        "installed",
+        "details",
+        "manage",
+        "settings",
+        "toggleItem",
+        "uninstall",
+        "installFromMarket",
+        "favorite",
+        "discuss",
+        "rollback",
+        "document",
+        "clearSearch"
+      ]
+    },
+    {
+      "id": "plugins.plugins",
+      "page": "plugins",
+      "label": "功能插件",
+      "keywords": "启用 停用 更新 设置 分类",
+      "actions": [
+        "refresh",
+        "install",
+        "toggle",
+        "terms",
+        "discover",
+        "installed",
+        "details",
+        "manage",
+        "settings",
+        "toggleItem",
+        "uninstall",
+        "installFromMarket",
+        "favorite",
+        "discuss",
+        "document",
+        "clearSearch"
+      ]
+    },
+    {
+      "id": "plugins.personas",
+      "page": "plugins",
+      "label": "人设包",
+      "keywords": "安装 详情",
+      "actions": [
+        "refresh",
+        "install",
+        "toggle",
+        "terms",
+        "discover",
+        "installed",
+        "details",
+        "managePersona",
+        "document",
+        "clearSearch"
+      ]
+    },
+    {
+      "id": "plugins.stickers",
+      "page": "plugins",
+      "label": "表情包",
+      "keywords": "安装 详情",
+      "actions": [
+        "refresh",
+        "install",
+        "terms",
+        "discover",
+        "installed",
+        "details",
+        "manage",
+        "toggleItem",
+        "rebuild",
+        "uninstall",
+        "document",
+        "clearSearch"
+      ]
+    },
+    {
+      "id": "plugins.themes",
+      "page": "plugins",
+      "label": "主题包",
+      "keywords": "安装 详情",
+      "actions": [
+        "refresh",
+        "install",
+        "toggle",
+        "terms",
+        "discover",
+        "installed",
+        "details",
+        "manage",
+        "toggleItem",
+        "uninstall",
+        "installFromMarket",
+        "favorite",
+        "discuss",
+        "rollback",
+        "document",
+        "clearSearch"
+      ]
+    },
+    {
+      "id": "themes.installed",
+      "page": "themes",
+      "label": "我的主题",
+      "keywords": "启用 配置 预览",
+      "actions": [
+        "refresh",
+        "apply"
+      ]
+    },
+    {
+      "id": "themes.builtin",
+      "page": "themes",
+      "label": "内置外观",
+      "keywords": "恢复 配色 背景",
+      "actions": [
+        "refresh",
+        "restore",
+        "backdrop",
+        "clearBackdrop",
+        "save"
+      ]
+    },
+    {
+      "id": "settings.api.chat",
+      "page": "settings",
+      "label": "聊天接口",
+      "keywords": "模型 API 密钥 连接 测试",
+      "actions": [
+        "refresh",
+        "test",
+        "save",
+        "defaults"
+      ]
+    },
+    {
+      "id": "settings.api.vision",
+      "page": "settings",
+      "label": "看图接口",
+      "keywords": "视觉 图片 模型",
+      "actions": [
+        "refresh",
+        "test",
+        "save",
+        "copyChat"
+      ]
+    },
+    {
+      "id": "settings.api.voice",
+      "page": "settings",
+      "label": "语音识别",
+      "keywords": "转写 ASR 供应商",
+      "actions": [
+        "refresh",
+        "test",
+        "save"
+      ]
+    },
+    {
+      "id": "settings.api.search",
+      "page": "settings",
+      "label": "搜索接口",
+      "keywords": "联网 搜索引擎",
+      "actions": [
+        "refresh",
+        "test",
+        "save"
+      ]
+    },
+    {
+      "id": "settings.admin",
+      "page": "settings",
+      "label": "管理员",
+      "keywords": "权限 主人",
+      "actions": [
+        "refresh",
+        "save",
+        "clearAdmin"
+      ]
+    },
+    {
+      "id": "settings.advanced.group",
+      "page": "settings",
+      "label": "群聊设置",
+      "keywords": "回复 提及",
+      "actions": [
+        "refresh",
+        "save",
+        "defaults"
+      ]
+    },
+    {
+      "id": "settings.advanced.wechat",
+      "page": "settings",
+      "label": "微信与管道",
+      "keywords": "数据 目录",
+      "actions": [
+        "refresh",
+        "save",
+        "defaults"
+      ]
+    },
+    {
+      "id": "settings.advanced.web-links",
+      "page": "settings",
+      "label": "联网与链接",
+      "keywords": "网页",
+      "actions": [
+        "refresh",
+        "save",
+        "defaults"
+      ]
+    },
+    {
+      "id": "settings.advanced.conversation",
+      "page": "settings",
+      "label": "对话设置",
+      "keywords": "预算 上下文",
+      "actions": [
+        "refresh",
+        "save",
+        "defaults"
+      ]
+    },
+    {
+      "id": "settings.advanced.runtime",
+      "page": "settings",
+      "label": "服务与迁移",
+      "keywords": "端口 旧版记忆",
+      "actions": [
+        "refresh",
+        "importMemory",
+        "save",
+        "defaults"
+      ]
+    },
+    {
+      "id": "settings.system",
+      "page": "settings",
+      "label": "帮助与更新",
+      "keywords": "检查更新 通知 公告 官网 教程 赞助 版本",
+      "actions": [
+        "update",
+        "notices",
+        "tutorial",
+        "sponsor"
+      ]
+    }
+  ],
+  "fields": [
+    {
+      "path": "provider",
+      "feature": "settings.api.chat",
+      "kind": "select",
+      "label": "模型服务",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "baseUrl",
+      "feature": "settings.api.chat",
+      "kind": "text",
+      "label": "接口地址",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "model",
+      "feature": "settings.api.chat",
+      "kind": "select",
+      "label": "模型名",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "apiKey",
+      "feature": "settings.api.chat",
+      "kind": "secret",
+      "label": "API Key",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "deepseek.temperature",
+      "feature": "settings.api.chat",
+      "kind": "num",
+      "label": "温度",
+      "unit": "",
+      "direct": true,
+      "min": 0,
+      "max": 2,
+      "step": null,
+      "integer": false
+    },
+    {
+      "path": "deepseek.maxTokens",
+      "feature": "settings.api.chat",
+      "kind": "num",
+      "label": "最多 token",
+      "unit": "",
+      "direct": true,
+      "min": 16,
+      "max": 32768,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "deepseek.frequencyPenalty",
+      "feature": "settings.api.chat",
+      "kind": "num",
+      "label": "频率惩罚",
+      "unit": "",
+      "direct": true,
+      "min": -2,
+      "max": 2,
+      "step": null,
+      "integer": false
+    },
+    {
+      "path": "deepseek.presencePenalty",
+      "feature": "settings.api.chat",
+      "kind": "num",
+      "label": "在场惩罚",
+      "unit": "",
+      "direct": true,
+      "min": -2,
+      "max": 2,
+      "step": null,
+      "integer": false
+    },
+    {
+      "path": "deepseek.timeoutMs",
+      "feature": "settings.api.chat",
+      "kind": "num",
+      "label": "请求超时(ms)",
+      "unit": "",
+      "direct": true,
+      "min": 1000,
+      "max": 600000,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "thinking",
+      "feature": "settings.api.chat",
+      "kind": "bool",
+      "label": "深度思考",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "visionProvider",
+      "feature": "settings.api.vision",
+      "kind": "select",
+      "label": "服务商",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "visionBaseUrl",
+      "feature": "settings.api.vision",
+      "kind": "text",
+      "label": "接口地址",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "visionModel",
+      "feature": "settings.api.vision",
+      "kind": "select",
+      "label": "模型",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "vision.timeoutMs",
+      "feature": "settings.api.vision",
+      "kind": "num",
+      "label": "超时(毫秒)",
+      "unit": "",
+      "direct": true,
+      "min": 1000,
+      "max": 300000,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "visionApiKey",
+      "feature": "settings.api.vision",
+      "kind": "secret",
+      "label": "看图 Key",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "voice.enabled",
+      "feature": "settings.api.voice",
+      "kind": "bool",
+      "label": "启用语音识别",
+      "unit": "",
+      "direct": true
+    },
+    {
+      "path": "voice.provider",
+      "feature": "settings.api.voice",
+      "kind": "select",
+      "label": "语音服务",
+      "unit": "",
+      "direct": false,
+      "options": [
+        {
+          "label": "跟随主模型（默认，共用聊天 Key）",
+          "value": "follow"
+        },
+        {
+          "label": "自动（按接口地址判断）",
+          "value": "auto"
+        },
+        {
+          "label": "DeepSeek 语音识别",
+          "value": "deepseek"
+        },
+        {
+          "label": "阿里云百炼 qwen3-asr-flash",
+          "value": "dashscope"
+        },
+        {
+          "label": "自定义接口",
+          "value": "custom"
+        }
+      ]
+    },
+    {
+      "path": "voice.apiKey",
+      "feature": "settings.api.voice",
+      "kind": "secret",
+      "label": "语音接口 Key",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "voice.baseUrl",
+      "feature": "settings.api.voice",
+      "kind": "text",
+      "label": "接口地址",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "voice.model",
+      "feature": "settings.api.voice",
+      "kind": "text",
+      "label": "语音模型",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "voice.timeoutMs",
+      "feature": "settings.api.voice",
+      "kind": "num",
+      "label": "识别超时(ms)",
+      "unit": "",
+      "direct": true,
+      "min": 1000,
+      "max": 300000,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "voice.maxSeconds",
+      "feature": "settings.api.voice",
+      "kind": "num",
+      "label": "最长语音(秒)",
+      "unit": "",
+      "direct": true,
+      "min": 1,
+      "max": 600,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "websearch.api.enabled",
+      "feature": "settings.api.search",
+      "kind": "bool",
+      "label": "启用搜索 API",
+      "unit": "",
+      "direct": true
+    },
+    {
+      "path": "websearch.api.followChat",
+      "feature": "settings.api.search",
+      "kind": "bool",
+      "label": "跟随主模型",
+      "unit": "",
+      "direct": true
+    },
+    {
+      "path": "websearch.api.providers",
+      "feature": "settings.api.search",
+      "kind": "multiselect",
+      "label": "搜索 API 列表",
+      "unit": "",
+      "direct": false,
+      "options": [
+        {
+          "label": "DeepSeek 搜索",
+          "value": "deepseek"
+        },
+        {
+          "label": "知乎搜索",
+          "value": "zhihu"
+        },
+        {
+          "label": "阿里云百炼搜索",
+          "value": "qwen"
+        },
+        {
+          "label": "Tavily 搜索",
+          "value": "tavily"
+        }
+      ]
+    },
+    {
+      "path": "websearch.deepseek.apiKey",
+      "feature": "settings.api.search",
+      "kind": "secret",
+      "label": "DeepSeek Key",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "websearch.zhihu.accessSecret",
+      "feature": "settings.api.search",
+      "kind": "secret",
+      "label": "Access Secret",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "websearch.qwen.apiKey",
+      "feature": "settings.api.search",
+      "kind": "secret",
+      "label": "百炼搜索 Key",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "websearch.tavily.apiKey",
+      "feature": "settings.api.search",
+      "kind": "secret",
+      "label": "Tavily Key",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "websearch.zhihu.dailyLimit",
+      "feature": "settings.api.search",
+      "kind": "num",
+      "label": "每日上限",
+      "unit": "",
+      "direct": true,
+      "min": 0,
+      "max": 100000,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "admin.spell",
+      "feature": "settings.admin",
+      "kind": "secret",
+      "label": "管理员口令",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "admin.minutes",
+      "feature": "settings.admin",
+      "kind": "num",
+      "label": "有效期（分钟）",
+      "unit": "",
+      "direct": false,
+      "min": 1,
+      "max": 1440,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "group.requireAt",
+      "feature": "settings.advanced.group",
+      "kind": "bool",
+      "label": "被点名时回复",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "group.freeChat",
+      "feature": "settings.advanced.group",
+      "kind": "bool",
+      "label": "允许偶尔插话",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "group.freeChatChance",
+      "feature": "settings.advanced.group",
+      "kind": "num",
+      "label": "插话概率",
+      "unit": "",
+      "direct": true,
+      "min": 0,
+      "max": 1,
+      "step": null,
+      "integer": false
+    },
+    {
+      "path": "group.cooldownSec",
+      "feature": "settings.advanced.group",
+      "kind": "num",
+      "label": "两次回复冷却(秒)",
+      "unit": "",
+      "direct": true,
+      "min": 0,
+      "max": 3600,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "group.maxRepliesPerMinute",
+      "feature": "settings.advanced.group",
+      "kind": "slider",
+      "label": "每分钟最多回几条",
+      "unit": " 条/分钟",
+      "direct": true,
+      "min": 5,
+      "max": 30,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "group.masterAlwaysReply",
+      "feature": "settings.advanced.group",
+      "kind": "bool",
+      "label": "主人在群里说话永远回",
+      "unit": "",
+      "direct": true
+    },
+    {
+      "path": "group.engagedMinutes",
+      "feature": "settings.advanced.group",
+      "kind": "num",
+      "label": "接话后保持参与(分钟)",
+      "unit": "",
+      "direct": true,
+      "min": 1,
+      "max": 1440,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "group.silentMinutes",
+      "feature": "settings.advanced.group",
+      "kind": "num",
+      "label": "冷场多久算结束(分钟)",
+      "unit": "",
+      "direct": true,
+      "min": 1,
+      "max": 10080,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "chat.messageSettleMs",
+      "feature": "settings.advanced.group",
+      "kind": "num",
+      "label": "连续消息等待(毫秒)",
+      "unit": "",
+      "direct": true,
+      "min": 0,
+      "max": 10000,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "chat.groupMaxBatchWaitMs",
+      "feature": "settings.advanced.group",
+      "kind": "num",
+      "label": "群聊最多等待(毫秒)",
+      "unit": "",
+      "direct": true,
+      "min": 0,
+      "max": 60000,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "wechat.dbDir",
+      "feature": "settings.advanced.wechat",
+      "kind": "text",
+      "label": "微信文件保存位置",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "wechat.staleAfterSec",
+      "feature": "settings.advanced.wechat",
+      "kind": "num",
+      "label": "多久没消息算去忙(秒)",
+      "unit": "",
+      "direct": true,
+      "min": 60,
+      "max": 86400,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "wechat.ignoreSenders",
+      "feature": "settings.advanced.wechat",
+      "kind": "multiline",
+      "label": "这些会话永不回复",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "wechat.pipelineWorkers",
+      "feature": "settings.advanced.wechat",
+      "kind": "num",
+      "label": "同时处理几个会话",
+      "unit": "",
+      "direct": true,
+      "min": 1,
+      "max": 16,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "wechat.pipelineQueueLimit",
+      "feature": "settings.advanced.wechat",
+      "kind": "num",
+      "label": "单个会话最多积压几条",
+      "unit": "",
+      "direct": true,
+      "min": 1,
+      "max": 32,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "websearch.city",
+      "feature": "settings.advanced.web-links",
+      "kind": "text",
+      "label": "搜索城市",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "agentTools.enabled",
+      "feature": "settings.advanced.web-links",
+      "kind": "bool",
+      "label": "聊天只读工具",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "agentTools.webSearch",
+      "feature": "settings.advanced.web-links",
+      "kind": "bool",
+      "label": "允许 Agent 搜网",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "agentTools.plugins",
+      "feature": "settings.advanced.web-links",
+      "kind": "multiline",
+      "label": "允许自动查询的插件 ID",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "websearch.timeoutMs",
+      "feature": "settings.advanced.web-links",
+      "kind": "num",
+      "label": "搜索超时(毫秒)",
+      "unit": "",
+      "direct": true,
+      "min": 1000,
+      "max": 30000,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "links.enabled",
+      "feature": "settings.advanced.web-links",
+      "kind": "bool",
+      "label": "解析聊天里的链接",
+      "unit": "",
+      "direct": true
+    },
+    {
+      "path": "links.timeoutMs",
+      "feature": "settings.advanced.web-links",
+      "kind": "num",
+      "label": "链接超时(毫秒)",
+      "unit": "",
+      "direct": true,
+      "min": 1000,
+      "max": 60000,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "links.cacheMinutes",
+      "feature": "settings.advanced.web-links",
+      "kind": "num",
+      "label": "链接缓存(分钟)",
+      "unit": "",
+      "direct": true,
+      "min": 0,
+      "max": 1440,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "features.envContext",
+      "feature": "settings.advanced.conversation",
+      "kind": "bool",
+      "label": "提供环境信息",
+      "unit": "",
+      "direct": true
+    },
+    {
+      "path": "features.relations",
+      "feature": "settings.advanced.conversation",
+      "kind": "bool",
+      "label": "加载群聊关系",
+      "unit": "",
+      "direct": true
+    },
+    {
+      "path": "features.groupAddressGuard",
+      "feature": "settings.advanced.conversation",
+      "kind": "bool",
+      "label": "群聊发言对象检查",
+      "unit": "",
+      "direct": true
+    },
+    {
+      "path": "features.memorySnapshot",
+      "feature": "settings.advanced.conversation",
+      "kind": "bool",
+      "label": "自动记忆快照",
+      "unit": "",
+      "direct": true
+    },
+    {
+      "path": "features.mediaCleanup",
+      "feature": "settings.advanced.conversation",
+      "kind": "bool",
+      "label": "启动时清理媒体缓存",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "memory.dialogueBudget",
+      "feature": "settings.advanced.runtime",
+      "kind": "sliderInput",
+      "label": "对话预算(token)",
+      "unit": "",
+      "direct": true,
+      "min": 1000,
+      "max": null,
+      "step": 100,
+      "integer": true
+    },
+    {
+      "path": "env.timezone",
+      "feature": "settings.advanced.runtime",
+      "kind": "text",
+      "label": "时区",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "server.host",
+      "feature": "settings.advanced.runtime",
+      "kind": "text",
+      "label": "监听地址",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "server.port",
+      "feature": "settings.advanced.runtime",
+      "kind": "selectnum",
+      "label": "本机端口",
+      "unit": "",
+      "direct": false,
+      "min": null,
+      "max": null,
+      "step": null,
+      "integer": true,
+      "options": [
+        {
+          "label": "8787",
+          "value": "8787"
+        },
+        {
+          "label": "9191",
+          "value": "9191"
+        },
+        {
+          "label": "1919",
+          "value": "1919"
+        },
+        {
+          "label": "7878",
+          "value": "7878"
+        }
+      ]
+    },
+    {
+      "path": "log.level",
+      "feature": "settings.advanced.runtime",
+      "kind": "select",
+      "label": "日志级别",
+      "unit": "",
+      "direct": false,
+      "options": [
+        {
+          "label": "debug",
+          "value": "debug"
+        },
+        {
+          "label": "info",
+          "value": "info"
+        },
+        {
+          "label": "error",
+          "value": "error"
+        }
+      ]
+    },
+    {
+      "path": "storage.mediaKeepDays",
+      "feature": "settings.advanced.runtime",
+      "kind": "num",
+      "label": "媒体缓存保留几天",
+      "unit": "",
+      "direct": false,
+      "min": 1,
+      "max": 365,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "storage.mediaMaxMB",
+      "feature": "settings.advanced.runtime",
+      "kind": "num",
+      "label": "媒体缓存上限(MB)",
+      "unit": "",
+      "direct": false,
+      "min": 10,
+      "max": 100000,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "theme",
+      "feature": "themes.builtin",
+      "kind": "select",
+      "label": "主题",
+      "unit": "",
+      "direct": false,
+      "options": [
+        {
+          "label": "深色模式",
+          "value": "dark"
+        },
+        {
+          "label": "浅色模式",
+          "value": "light"
+        }
+      ]
+    },
+    {
+      "path": "backdrop",
+      "feature": "themes.builtin",
+      "kind": "file",
+      "label": "背景图片",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "backdropFit",
+      "feature": "themes.builtin",
+      "kind": "select",
+      "label": "背景填充",
+      "unit": "",
+      "direct": false,
+      "options": [
+        {
+          "label": "等比裁剪（铺满）",
+          "value": "fill"
+        },
+        {
+          "label": "拉伸铺满",
+          "value": "stretch"
+        },
+        {
+          "label": "等比完整（留边）",
+          "value": "uniform"
+        }
+      ]
+    },
+    {
+      "path": "backdropBlur",
+      "feature": "themes.builtin",
+      "kind": "slider",
+      "label": "背景模糊",
+      "unit": " px",
+      "direct": false,
+      "min": 0,
+      "max": 60,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "backdropOpacity",
+      "feature": "themes.builtin",
+      "kind": "slider",
+      "label": "背景透明度",
+      "unit": "%",
+      "direct": false,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "surfaceOpacity",
+      "feature": "themes.builtin",
+      "kind": "slider",
+      "label": "面板不透明度",
+      "unit": "%",
+      "direct": false,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "integer": true
+    },
+    {
+      "path": "monet",
+      "feature": "themes.builtin",
+      "kind": "bool",
+      "label": "莫奈取色",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "accentColor",
+      "feature": "themes.builtin",
+      "kind": "color",
+      "label": "主题色",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "tintColor",
+      "feature": "themes.builtin",
+      "kind": "color",
+      "label": "遮罩色",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "textColor",
+      "feature": "themes.builtin",
+      "kind": "color",
+      "label": "文字色",
+      "unit": "",
+      "direct": false
+    },
+    {
+      "path": "textHalo",
+      "feature": "themes.builtin",
+      "kind": "bool",
+      "label": "文字描边",
+      "unit": "",
+      "direct": false
+    }
+  ]
+}

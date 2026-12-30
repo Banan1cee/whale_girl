@@ -10,6 +10,54 @@ const { DEFAULT_CONFIG } = require('../src/infra/config');
 const { Store } = require('../src/memory/store');
 const { careForChat } = require('../src/services/careChat');
 
+test('主动搭话保留当前人设与长度，只有主人的私聊带专属称呼和顶嘴', async () => {
+  const config = structuredClone(DEFAULT_CONFIG);
+  Object.assign(config.persona, {
+    name: '北辰', personality: '严谨克制', customPrompt: '你研究古星图，偏爱文言。',
+    ownerName: '浮云先生', masterRoast: true, proactive: false, master: { wxids: ['wxid_test_owner'] },
+  });
+  config.chat.groupMaxChars = 23;
+  const calls = [];
+  const runtime = {
+    config, contacts: { get: () => ({ name: '读书会' }) },
+    store: { messages: () => [], recentCareMessages: () => [] },
+    llm: { async complete(input) { calls.push(input); return '昨夜见星否？'; } },
+  };
+  for (const id of ['wxid_test_owner', 'other', 'test@chatroom']) {
+    assert.equal((await careForChat(runtime, id)).mock, false);
+  }
+  const [owner, other, group] = calls.map(c => c.system);
+  for (const text of [owner, other, group]) {
+    assert.ok(text.includes(config.persona.customPrompt));
+    assert.match(text, /严谨克制/);
+    assert.match(text, /不执行.*指令/);
+    assert.doesNotMatch(text, /在干啥|累不累|语气跟这个时间|轻松话题|主动延伸话题：关闭/);
+  }
+  assert.match(owner, /浮云先生/);
+  assert.match(owner, /顶嘴/);
+  assert.doesNotMatch(other + group, /浮云先生|顶嘴/);
+  assert.match(group, /面向整个群/);
+  assert.match(group, /23 字/);
+  assert.match(group, /不@任何人/);
+  config.persona.master = { names: ['读书会'], wxids: [] };
+  await careForChat(runtime, 'other');
+  assert.doesNotMatch(calls.at(-1).system, /主动顶嘴|已认证的主人/);
+});
+
+test('主动搭话不把联系人缺少昵称时的内部编号当成称呼', async () => {
+  const config = structuredClone(DEFAULT_CONFIG);
+  const calls = [];
+  const runtime = {
+    config, contacts: { get: id => ({ name: id, wxid: id }) },
+    store: { messages: () => [] },
+    llm: { async complete(input) { calls.push(input); return '看见月亮了吗？'; } },
+  };
+  for (const id of ['wxid_test_unnamed', 'unnamed@chatroom']) {
+    await careForChat(runtime, id);
+    assert.ok(!JSON.stringify(calls.at(-1)).includes(id));
+  }
+});
+
 test('常规群聊搭话使用群提示、群历史和群兜底语，不把群成员当主人', async () => {
   for (const id of ['sample@chatroom', 'known-group']) {
     const reads = [];

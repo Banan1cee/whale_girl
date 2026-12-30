@@ -58,10 +58,10 @@ test('裸 json 豁免清单与注册表实际一致：已结构化能力不能�
   assert.deepEqual(bareInput, [...EXPECTED_BARE_INPUT].sort(), 'enabled 能力的裸 json 输入集合发生变化');
   assert.deepEqual(bareOutput, [...EXPECTED_BARE_OUTPUT].sort(), 'enabled 能力的裸 json 输出集合发生变化');
 
-  // 覆盖率基线：63 个 enabled 能力，输入非裸 61（其中 60 严格 + 1 兼容宽松），输出非裸 50。
-  assert.equal(enabled.length, 63);
-  assert.equal(63 - bareInput.length, 61);
-  assert.equal(63 - bareOutput.length, 50);
+  // 覆盖率基线：64 个 enabled 能力，输入非裸 62（其中 61 严格 + 1 兼容宽松），输出非裸 51。
+  assert.equal(enabled.length, 64);
+  assert.equal(enabled.length - bareInput.length, 62);
+  assert.equal(enabled.length - bareOutput.length, 51);
 });
 
 test('所有结构化 schema 都是严格对象（唯一例外 reminders.list 输入保留宽松键以兼容既有夹具）', () => {

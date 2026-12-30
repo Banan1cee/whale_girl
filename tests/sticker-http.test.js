@@ -299,3 +299,88 @@ test('手工移走包后不再暂存或发送旧图', async t => {
   await request('rescan', {});
   assert.deepEqual((await request('packs/list', {})).items, []);
 });
+
+test('最近发图与补发原图仅限本机，只接受原记录和尝试 ID，重复提交仅有一次排队', async t => {
+  const {service, request, file} = fixture(t);
+  service.account = () => 'my-account';
+  const id = service.enqueueImage(file,'文件传输助手',null,'filehelper').id;
+  service.claim(id);
+  service.ack(id,'failed','do-not-render',{phase:'open',reason:'open_failed',
+    attachmentStarted:false,submitAttempted:false,draftMayRemain:false});
+  const input = {id,attemptId:id};
+  for (const [route, body] of [['recent', undefined], ['retry', input]]) {
+    assert.equal((await request(route, body, {ip:'203.0.113.1'})).status,403);
+    assert.equal((await request(route, body, {headers:{origin:'https://malicious.example'}})).status,403);
+  }
+  const recent = await request('recent');
+  assert.equal(recent.status,200);
+  assert.equal(recent.items[0].canRetry,true);
+  assert.doesNotMatch(JSON.stringify(recent),/do-not-render|pluginHash|imageHash|\.gif|my-account|filehelper/);
+  for (const body of [{...input,chatUsername:'wrong'}, {...input,path:file}, {id}, {attemptId:id}]) {
+    assert.equal((await request('retry',body)).status,400);
+  }
+  const responses = await Promise.all([request('retry',input),request('retry',input)]);
+  assert.deepEqual(responses.map(item=>item.status).sort(),[202,409]);
+  const accepted = responses.find(r=>r.status===202);
+  assert.equal(accepted.item.status,'queued');
+  assert.equal(service.pending().length,1);
+  const queued = (await request('recent')).items[0];
+  assert.equal(queued.attemptId,accepted.item.id);
+  assert.equal(queued.canRetry,false);
+});
+
+test('图包暂存物已清理时重新提取同一资源，停用或移除原包后不能替换图片', async t => {
+  const { request, config, service, file, dataDir } = fixture(t);
+  service.account = () => 'my-account';
+  fs.unlinkSync(file);
+  await request('packs/install', { data: await makePack(t), confirm: true });
+  const msg = { platform:'wechat', chatId:'filehelper', text:'击掌庆祝' };
+  const [choice] = require('../src/adapters/stickerMeanings').choices(config, msg);
+  function failImage() {
+    const orig = service.plan(msg, choice.code, choice);
+    service.claim(orig.id);
+    service.ack(orig.id,'failed','',{phase:'open',reason:'open_failed',
+      attachmentStarted:false,submitAttempted:false,draftMayRemain:false});
+    assert.equal(fs.existsSync(orig.path), false);
+    return orig;
+  }
+  const orig = failImage();
+  const reserve = service.history.reserve;
+  service.history.reserve = () => { throw new Error('fixture'); };
+  assert.throws(() => service.retryImage(orig.id,orig.id), {statusCode:503});
+  assert.deepEqual(fs.readdirSync(path.dirname(orig.path)), []);
+  service.history.reserve = reserve;
+  const attempt = service.retryImage(orig.id,orig.id);
+  const child = service.claim(attempt.id);
+  assert.notEqual(child.path,orig.path);
+  assert.equal(digest(fs.readFileSync(child.path)),choice.hash);
+  service.ack(attempt.id,'confirmed');
+  assert.equal(fs.existsSync(child.path),false);
+  const other = failImage();
+  fs.unlinkSync(path.join(dataDir,'sticker-packs',info.id+'.zip'));
+  assert.equal(service.recentDeliveries().items.find(r => r.id === other.id).blocked, 'image_unavailable');
+  assert.throws(()=>service.retryImage(other.id,other.id));
+  assert.equal(service.pending().length,0);
+});
+
+test('图包补发冷启动无需先打开图库，领取前移除图包会阻止暂存物被发送', async t => {
+  const { request, config, service, file, dataDir } = fixture(t);
+  service.account = () => 'my-account';
+  fs.unlinkSync(file);
+  await request('packs/install',{data:await makePack(t), confirm:true});
+  const msg = {platform:'wechat',chatId:'filehelper',text:'击掌庆祝'};
+  const [choice] = require('../src/adapters/stickerMeanings').choices(config,msg);
+  const orig = service.plan(msg,choice.code,choice);
+  service.claim(orig.id);
+  service.ack(orig.id,'failed','',{phase:'open',reason:'open_failed',
+    attachmentStarted:false,submitAttempted:false,draftMayRemain:false});
+  await service.stop();
+  require('../src/adapters/stickerIndex').resetIndexes();
+  const restart = new StickerService(config, {account:()=> 'my-account'});
+  t.after(()=>restart.stop());
+  const retry = restart.retryImage(orig.id,orig.id);
+  fs.unlinkSync(path.join(dataDir,'sticker-packs',info.id+'.zip'));
+  assert.throws(()=>restart.claim(retry.id));
+  assert.deepEqual(restart.pending(),[]);
+  assert.equal(fs.existsSync(restart.jobs.get(retry.id).path),false);
+});

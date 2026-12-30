@@ -27,20 +27,8 @@ wechatauto-replica 1.2.7.0 / 1.2.9 / 1.2.10 认微信主窗都要同时满足四
 卡死在 PIL ImageGrab.grab 截屏里（data/bridge-hang.log 抓到栈）→ 40 秒后看门狗
 os._exit(2) 重启，循环往复。
 
-补丁做了什么
-------------
-1) `_wechat_hwnds()`：改成**按进程找窗**——枚举所有顶层窗口，按「面积够大 + 该进程
-   加载了 Weixin.dll」筛，不再看标题，也不再要求可见（托盘里的主窗照样能被认出来，
-   `_activate()` 里的 ShowWindow(SW_SHOW) 会把它拉出来）。模块枚举结果做 5 秒缓存，
-   避免每次枚举 500 多个窗口都去拍进程快照。
-2) `_find_main()`：类名对得上照旧；对不上时看这个窗口里有没有 mmui:: 子控件——
-   有就说明树已物化（正是本机的情况）。没物化的窗口行为不变。
-3) `_weixin_dll_module()`：加 4 次重试（模块枚举本身会抖，日志里反复出现
-   「扫到 1 个微信窗口，但每个都定位不到 Weixin.dll 模块」）。
-4) 兜底：一个窗口都扫不到时，按「标题含微信/Weixin」再扫一轮。
-5) 自动找主窗时排除朋友圈 / 设置 / 图片 / 视频 / 弹窗等**页面窗口**；新增
-   `ensure_chat_page()`，从通讯录 / 收藏 / 发现 / 朋友圈 / 搜索 / 设置回到聊天页，
-   必要时用 Esc 关掉挡住导航栏的浮层。
+兼容层补充隐藏窗口发现、Qt 子树识别和按会话列表导航。绑定进程的复核沿用随包
+驱动，主窗标题、会话证据和枚举预算与桥接共用。候选窗口不能替代账号归属检查。
 
 用法
 ----
@@ -62,6 +50,30 @@ import time
 log = logging.getLogger("wechatauto.uia_compat")
 
 
+class _OpenChatHandler(logging.Handler):
+    """只转发受控的流程字段，绝不格式化包含窗口名或第三方异常的原始记录。"""
+
+    def emit(self, record):
+        step = getattr(record, 'open_stage', None)
+        if step not in {'start', 'busy', 'window', 'no_alias', 'current', 'list', 'ambiguous',
+                        'click', 'matched', 'search', 'not_found', 'mismatch'}:
+            return
+        count = getattr(record, 'open_count', 0)
+        from sticker_navigation import current_job
+        self.write('[uia_compat] job=%s stage=open_chat step=%s count=%d' % (
+            current_job.get(), step, count if type(count) is int else 0))
+
+
+def install_bridge_log(write):
+    handler = next((item for item in log.handlers if isinstance(item, _OpenChatHandler)), None)
+    if handler is None:
+        handler = _OpenChatHandler()
+        log.addHandler(handler)
+    handler.write = write
+    log.setLevel(logging.INFO)
+    log.propagate = False
+
+
 def _log_name(value) -> str:
     """会话名只留短哈希；这层日志会被启动器收进 bridge.log。"""
     text = str(value or "")
@@ -70,7 +82,6 @@ def _log_name(value) -> str:
     return "#" + hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:8]
 
 _APPLIED = False
-_seen_logged = set()
 # 当前正在跑的 UIA 步骤（卡死时靠它看停在哪一步）。只有设了 WHALE_STEPLOG 才逐条记日志。
 _STEP = {"name": None, "since": 0.0}
 
@@ -123,15 +134,6 @@ def pinned_window() -> int:
     return int(_PIN["hwnd"] or 0)
 
 
-def _note_once(kind: str, hwnd: int, detail: str) -> None:
-    """同一类「意外但已修好」的情况每个窗口只吼一次，别把日志刷爆。"""
-    key = (kind, int(hwnd))
-    if key in _seen_logged:
-        return
-    _seen_logged.add(key)
-    log.warning("uia_compat: %s", detail)
-
-
 def _dll_module_cached(owner, pid, ttl: float = _DLL_TTL):
     now = time.time()
     hit = _DLL_CACHE.get(pid)
@@ -162,7 +164,15 @@ def apply(verbose: bool = True) -> bool:
         return True
 
     main_classes = tuple(getattr(ud, "MAIN_CLASSES", ("mmui::MainWindow",)))
-    title_is_main = ud._title_is_main
+    if __package__ == 'bridge.compat':
+        from ..uia_boot import is_wechat_main_title as title_is_main
+        from .. import uia_tree
+        from ..window_activation import install_uia
+    else:
+        from uia_boot import is_wechat_main_title as title_is_main
+        import uia_tree
+        from window_activation import install_uia
+    install_uia(cls)
 
     # ① 模块枚举加重试 -------------------------------------------------------
     try:
@@ -289,82 +299,53 @@ def apply(verbose: bool = True) -> bool:
     # v5：21:26 的教训——微信还挂着一个 mmui::LoginWindow（隐藏的登录窗，同样有
     # mmui 子控件），按面积排它在真主窗前面，于是 _find_main 把登录窗当主窗返回，
     # 之后 open_chat 在登录窗的树里找不到会话列表（日志：会话列表里没有 …）。
-    # 现在分三步：类名严格匹配 → 排除登录窗且子树里真有会话列表/输入框 → 退让。
-    def _has_chat_ui(self, ctrl, max_depth=12, budget=2.0):
+    # 自动发现只接受主窗类或真实聊天控件，任意 mmui 子节点都不是充分证据。
+    def _has_chat_ui(self, ctrl, max_depth=uia_tree.CHAT_DEPTH, budget=2.0):
         """这个窗口的 UIA 子树里有没有聊天界面（会话列表 / 输入框 / 导航栏）。"""
-        deadline = time.time() + budget
-        stack = [(ctrl, 0)]
-        while stack and time.time() < deadline:
-            node, depth = stack.pop()
-            if depth >= max_depth:
-                continue
+        for _, node in uia_tree.descendants(ctrl, deadline=time.monotonic() + budget, max_depth=max_depth):
+            if uia_tree.is_session_list(node) or uia_tree.is_chat_input(node):
+                return True
             try:
-                kids = node.GetChildren()
-            except Exception:                    # noqa: BLE001
-                continue
-            for k in kids:
-                try:
-                    aid = k.AutomationId or ""
-                except Exception:                # noqa: BLE001
-                    aid = ""
-                try:
-                    cls = k.ClassName or ""
-                except Exception:                # noqa: BLE001
-                    cls = ""
-                if aid in ("session_list", "chat_input_field") or cls == "mmui::MainTabBar":
+                if node.ClassName == "mmui::MainTabBar":
                     return True
-                if cls.startswith("mmui::X") or depth < 4:
-                    stack.append((k, depth + 1))
+            except Exception:
+                continue
         return False
 
     def _find_main(self):
         # ⓪ 钉住窗口优先：多账号时这一条是「发出去的到底是谁」的唯一保证。
         #    1.2.10 起 WeChatUIA(hwnd=...) 会显式绑定窗口（self.hwnd）；显式绑定
         #    比进程级 pin 更具体，先认它，再退回 uia_compat.pin_window() 的全局钉窗。
-        bound = int(getattr(self, "hwnd", 0) or 0)
-        pin = bound or int(getattr(self, "_pinned_hwnd", 0) or _PIN["hwnd"] or 0)
-        if pin:
-            try:
+        bound = getattr(self, "hwnd", None)
+        pin = bound if bound is not None else int(getattr(self, "_pinned_hwnd", 0) or _PIN["hwnd"] or 0)
+        if bound is not None or pin:
+            def still_bound():
+                if bound is not None:
+                    # 复用上游的进程归属判据。失效或显式空句柄不得回落到其他账号。
+                    return bool(bound and self._candidate_hwnds() == [bound])
                 import win32gui
-                alive = bool(win32gui.IsWindow(pin))
-            except Exception:                    # noqa: BLE001
-                alive = False
-            if not alive:
-                if bound:
-                    # 显式绑定的是临时窗口（聊天记录/独立聊天窗），它没了就明确失败，
-                    # 不能顺手换成全局 pin 的主窗。
+                return bool(win32gui.IsWindow(pin))
+
+            try:
+                if not still_bound():
                     return None
-                log.warning("uia_compat: 钉住的微信窗口 hwnd=%s 已经不在了"
-                            "（微信重启/换号了），本次不发；由桥接重新认账号再钉", pin)
-                self._pinned_hwnd = 0
-                _PIN["hwnd"] = 0
-                # 关键：不要顺手按面积挑一个「像微信」的窗口顶上。本机同时登着两个号，
-                # 大号窗口比小号大 → 会挑中大号，然后拿小号的库去大号里发消息。
-                # 返回 None，让上层明确失败，由桥接 pick_account_window(force=True) 重认。
-                return None
-            c = self._anchor(pin)
-            if c is None:
-                return None
-            try:
+                c = self._anchor(pin)
+                if c is None or int(c.NativeWindowHandle) != pin:
+                    return None
                 cls = c.ClassName or ""
-            except Exception:                    # noqa: BLE001
-                cls = ""
-            # 1.2.10 的显式绑定允许独立聊天窗 / 聊天记录窗；自动发现仍只认主窗。
-            accepted = set(main_classes)
-            if bound:
-                accepted.update(getattr(ud, "CHAT_WINDOW_CLASSES", ()))
-                accepted.update(getattr(ud, "HISTORY_WINDOW_CLASSES", ()))
-            if cls in accepted:
-                return c
-            if "login" in cls.lower():
+                if "login" in cls.lower() or _is_aux_window(cls):
+                    return None
+                separate = tuple(getattr(ud, "CHAT_WINDOW_CLASSES", ())) + tuple(
+                    getattr(ud, "HISTORY_WINDOW_CLASSES", ()))
+                if cls in separate:
+                    if bound is None:
+                        return None
+                elif cls not in main_classes and not self._has_chat_ui(c):
+                    return None
+                # 读取 Qt 子树可能跨过一次窗口重建。临操作前再次核对根和进程。
+                return c if int(c.NativeWindowHandle) == pin and still_bound() else None
+            except Exception:
                 return None
-            try:
-                if self._mmui_present(pin, timeout=0.5):
-                    return c
-            except Exception:                    # noqa: BLE001
-                pass
-            # 窗口在、但树还没物化：让 ensure_window 去热激活，别换成别的号
-            return None
 
         try:
             hwnds = list(self._wechat_hwnds() or ())
@@ -372,96 +353,34 @@ def apply(verbose: bool = True) -> bool:
             hwnds = []
 
         cands = []
-        # 第一步：和原来一致（类名严格匹配优先）
         for h in hwnds[:16]:
             try:
                 c = self._anchor(h)
-            except Exception:                    # noqa: BLE001
-                c = None
-            if c is None:
-                continue
-            try:
+                if c is None or int(c.NativeWindowHandle) != h:
+                    continue
                 cls = c.ClassName or ""
-            except Exception:                    # noqa: BLE001
-                cls = ""
-            if cls in main_classes:
-                return c
-            cands.append((h, c, cls))
-
-        # 第二步：类名对不上（本机就是），但登录窗一律不要；要求子树里真有聊天界面
-        for h, c, cls in cands:
-            if "login" in cls.lower():
-                continue
-            try:
-                if not self._mmui_present(h, timeout=0.5):
-                    continue
-                if self._has_chat_ui(c):
-                    _note_once(
-                        "chatui", h,
-                        "主窗 hwnd=%s 类名=%r：子树里有会话列表/输入框，认定为主窗" % (h, cls))
+                if cls in main_classes:
                     return c
-            except Exception:                    # noqa: BLE001
-                continue
-
-        # 第三步：没有能确认聊天界面的，退而求其次（仍旧排除登录窗）
-        for h, c, cls in cands:
-            if "login" in cls.lower():
-                continue
-            try:
-                if self._mmui_present(h, timeout=0.5):
-                    _note_once(
-                        "materialized", h,
-                        "主窗 hwnd=%s 类名=%r（没能确认聊天界面），按「已物化」放行" % (h, cls))
-                    return c
-            except Exception:                    # noqa: BLE001
-                continue
-
-        # 第四步：只剩登录窗 → 明确失败（这时候微信就在登录页，发送不可能成功）
-        for h, _c, cls in cands:
-            if "login" in cls.lower():
-                _note_once("login-only", h,
-                           "只找到登录窗 hwnd=%s（%r）：微信还停在登录页，先手动登录再发" % (h, cls))
-                break
-
-        # 第五步：一个窗口都没扫到 → 按标题再扫一轮（模块枚举抖动的兜底）
-        if not hwnds:
-            try:
-                import win32gui
-                extra = []
-
-                def _cb2(h, _):
-                    try:
-                        if title_is_main(win32gui.GetWindowText(h) or ""):
-                            extra.append(int(h))
-                    except Exception:            # noqa: BLE001
-                        pass
-                    return True
-
-                win32gui.EnumWindows(_cb2, None)
-            except Exception:                    # noqa: BLE001
-                extra = []
-            for h in extra:
-                try:
-                    c = self._anchor(h)
-                    if c is not None and self._mmui_present(h, timeout=0.5):
-                        _note_once(
-                            "title", h,
-                            "主窗 hwnd=%s 是按标题兜底找到的（进程扫描没命中）" % (h,))
-                        return c
-                except Exception:                # noqa: BLE001
+                if ("login" in cls.lower() or _is_aux_window(cls)
+                        or cls in getattr(ud, "CHAT_WINDOW_CLASSES", ())
+                        or cls in getattr(ud, "HISTORY_WINDOW_CLASSES", ())):
                     continue
+                cands.append((h, c))
+            except Exception:
+                continue
+        # 标题与类名只用于找候选，不能把有任意 mmui 子节点的页面当作聊天主窗。
+        deadline = time.monotonic() + 2.0
+        for h, c in cands:
+            try:
+                if self._has_chat_ui(c, budget=deadline - time.monotonic()) and int(c.NativeWindowHandle) == h:
+                    return c
+            except Exception:
+                continue
         return None
 
     # ④ 打开会话：优先在「会话列表」里直接点，绕开搜索框那条老路 ------------
-    # 原 open_chat 走「搜索框 → 等搜索结果」：4.1.15+ 的搜索入口是收起的，
-    # _search_box(expand=True) 要先点一下按钮把它展开；展开失败就 return False，
-    # 而 _find_search_list() 会拿**整个桌面**根节点按 25 层深度找 ListControl
-    # （日志里这一步能卡几十秒）。会话列表的 AutomationId 本机一直稳（session_list），
-    # 直接点比搜可靠得多——机器人回消息时那个会话本来就在列表最上面。
+    # 微信 4.2.2.13 的会话列表可以直接切换目标，避免在不必要时展开搜索浮层。
     orig_open_chat = cls.open_chat
-    _aid_hit = getattr(ud, "_aid_hit", None)
-    _find_by = getattr(ud, "_find_by", None)
-    _session_aids = tuple(getattr(ud, "SESSION_LIST_AIDS", ("session_list",)))
 
     def _norm_name(text):
         head = (text or "").split("\n", 1)[0].strip()
@@ -472,68 +391,31 @@ def apply(verbose: bool = True) -> bool:
         return head
 
     def _session_list(self, win=None):
-        """会话列表控件本身（找不到返回 None）。"""
         win = win if win is not None else getattr(self, "_win", None)
         if win is None:
             return None
-        for aid in _session_aids:
-            for meth in ("ListControl", "CustomControl", "PaneControl"):
-                try:
-                    c = getattr(win, meth)(AutomationId=aid)
-                except Exception:                # noqa: BLE001
-                    continue
-                try:
-                    if c is not None and c.Exists(0.3, 0.1):
-                        return c
-                except Exception:                # noqa: BLE001
-                    continue
-        if _find_by is not None and _aid_hit is not None:
-            try:
-                return _find_by(
-                    win,
-                    lambda c: _aid_hit(getattr(c, "AutomationId", "") or "", _session_aids),
-                    max_depth=30)
-            except Exception:                    # noqa: BLE001
-                return None
-        return None
+        entries = uia_tree.descendants(win, deadline=time.monotonic() + 2.0)
+        return uia_tree.session_list(node for _, node in entries)
 
-    def _session_rows(self, win=None, max_rows: int = 40):
-        """会话列表里当前能看到的行：[(名字, 控件), ...]（自上而下）。"""
-        win = win if win is not None else getattr(self, "_win", None)
-        if win is None:
-            log.warning("uia_compat: 会话列表：主窗还没拿到")
-            return []
+    def _session_rows(self, win=None, max_rows=40):
         lst = _session_list(self, win)
         if lst is None:
-            log.warning("uia_compat: 会话列表：主窗里找不到 session_list 锚点")
             return []
+        return uia_tree.session_rows(lst, _norm_name, max_rows=max_rows)
 
-        # 列表里的行常常隔一层容器，所以按「层」找：第一层有名字的节点就是行
-        level = [lst]
-        for _depth in range(4):
-            nxt, named = [], []
-            for node in level:
-                try:
-                    kids = node.GetChildren()
-                except Exception:                # noqa: BLE001
-                    continue
-                for k in kids:
-                    nxt.append(k)
-                    try:
-                        nm = (k.Name or "").strip()
-                    except Exception:            # noqa: BLE001
-                        nm = ""
-                    if nm:
-                        named.append((_norm_name(nm), k))
-            if named:
-                if len(named) > max_rows:
-                    named = named[:max_rows]
-                return named
-            level = nxt
-            if not level:
-                break
-        log.warning("uia_compat: 会话列表：找到 session_list 但一行带名字的都没有")
-        return []
+    def _chat_input(self, win=None):
+        """上游结构兜底会接受任意非搜索 Edit，切页期间可能命中其他输入框。"""
+        win = win if win is not None else getattr(self, "_win", None)
+        if win is None or win.ClassName in getattr(ud, 'HISTORY_WINDOW_CLASSES', ()):
+            return None
+        try:
+            edit = win.EditControl(AutomationId='chat_input_field')
+            if edit.Exists(0.15, 0.05) and uia_tree.is_chat_input(edit):
+                return edit
+        except Exception:
+            pass
+        return next((c for _, c in uia_tree.descendants(win, deadline=time.monotonic() + 1.0)
+                     if uia_tree.is_chat_input(c)), None)
 
     def _fallback_open(self, keyword, index, section, retries, timeout=15.0):
         from uia_navigation import search, SEARCH_TIMEOUT
@@ -659,10 +541,13 @@ def apply(verbose: bool = True) -> bool:
         from uia_navigation import busy
         from send_attempt import operation_for_call
         hwnd = getattr(self, 'hwnd', None) or getattr(getattr(self, '_win', None), 'NativeWindowHandle', 0)
+        log.info("uia_compat: open_chat", extra={'open_stage': 'start'})
         if busy(hwnd):
+            log.info("uia_compat: busy", extra={'open_stage': 'busy'})
             operation_for_call().record('cancelled', 'uia_search_busy')
             return False
         if not self.ensure_window():
+            log.warning("uia_compat: window unavailable", extra={'open_stage': 'window'})
             return False
         if isinstance(keyword, (list, tuple, set)):
             aliases = [str(x or "").strip() for x in keyword]
@@ -673,13 +558,14 @@ def apply(verbose: bool = True) -> bool:
         if not searchable:
             # 只剩内部 id：微信的会话列表和搜索框都搜不到，别再空转十几秒。
             log.warning("uia_compat: 关键词只有内部 id（%s），微信搜不到，跳过打开会话",
-                        _log_name(aliases[0] if aliases else ""))
+                        _log_name(aliases[0] if aliases else ""), extra={'open_stage': 'no_alias'})
             return False
         aliases = searchable
         target = aliases[0]
         try:
             cur = self.current_chat()
             if cur and any(cur == a for a in aliases):
+                log.info("uia_compat: current", extra={'open_stage': 'current'})
                 return True
         except Exception:                        # noqa: BLE001
             pass
@@ -696,7 +582,8 @@ def apply(verbose: bool = True) -> bool:
         rows = _session_rows(self)
         if rows:
             log.info("uia_compat: 会话列表 %d 项：%s", len(rows),
-                     " | ".join(_log_name(n) for n, _c in rows[:8]))
+                     " | ".join(_log_name(n) for n, _c in rows[:8]),
+                     extra={'open_stage': 'list', 'open_count': len(rows)})
         scored = []
         for nm, ctrl in rows:
             sc = _row_score(nm, aliases)
@@ -706,11 +593,13 @@ def apply(verbose: bool = True) -> bool:
         scored.sort(key=lambda x: (x[0], x[1]))
         best = scored[0] if scored else None
         if len(scored) > 1 and scored[1][0] == best[0]:
-            log.warning("uia_compat: 会话列表中有多个同等匹配的目标，无法确认，不切换")
+            log.warning("uia_compat: 会话列表中有多个同等匹配的目标，无法确认，不切换",
+                        extra={'open_stage': 'ambiguous', 'open_count': len(scored)})
             return False
         if best is not None:
             rank, _dl, nm, ctrl = best
-            log.info("uia_compat: 在会话列表里点开 %s（匹配级 %d）", _log_name(nm), rank)
+            log.info("uia_compat: 在会话列表里点开 %s（匹配级 %d）", _log_name(nm), rank,
+                     extra={'open_stage': 'click', 'open_count': len(scored)})
             try:
                 self._click_ctrl(ctrl)
             except Exception as e:               # noqa: BLE001
@@ -722,19 +611,26 @@ def apply(verbose: bool = True) -> bool:
             except Exception:                    # noqa: BLE001
                 cur = None
             if cur and _row_score(cur, aliases) is not None:
-                log.info("uia_compat: 会话已打开（current_chat=%s）", _log_name(cur))
+                log.info("uia_compat: 会话已打开（current_chat=%s）", _log_name(cur),
+                         extra={'open_stage': 'matched'})
                 return True
             log.warning("uia_compat: 点了 %s 但 current_chat=%s，回退搜索框", _log_name(nm), _log_name(cur))
         else:
             log.info("uia_compat: 会话列表里没有 %s，回退搜索框", _log_name(target))
+        log.info("uia_compat: fallback", extra={'open_stage': 'search', 'open_count': len(aliases)})
         if not _fallback_open(self, target, index, section, retries):
+            log.warning("uia_compat: open failed", extra={'open_stage': 'not_found'})
             return False
         try:
-            return _row_score(self.current_chat(), aliases) is not None
+            matched = _row_score(self.current_chat(), aliases) is not None
+            log.info("uia_compat: verify", extra={'open_stage': 'matched' if matched else 'mismatch'})
+            return matched
         except Exception:
             return False
 
     cls.open_chat = open_chat
+    if hasattr(ud, 'CHAT_INPUT_AID'):
+        cls._chat_input = _chat_input
 
     # 搜索超时后原生调用可能才返回；每个后续动作都必须重新核对取消状态。
     from uia_navigation import guarded
@@ -745,11 +641,6 @@ def apply(verbose: bool = True) -> bool:
         original = getattr(cls, name, None)
         if original is None:
             continue
-        if name == '_activate':
-            def activate(self, win, _original=original):
-                if not getattr(self, 'quiet_mode', False):
-                    return _original(self, win)
-            original = activate
         wrapped = guarded(original)
         if isinstance(cls.__dict__.get(name), staticmethod):
             wrapped = staticmethod(wrapped)

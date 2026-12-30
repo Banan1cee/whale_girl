@@ -1,5 +1,11 @@
 # 业务页面与主题接口映射
 
+## Windows 完整主题 SDK 1.1
+
+[主题功能区指南](../../docs/主题功能区.md)列出 11 个页面的 54 个功能区、操作名和字段接口。可先用 `whale.features.bind(document)` 接入，也可用 `whale.features.open(id)` 单独打开需要的编辑区。选择具体表情、联系人、插件或帖子时，继续使用嵌入区里的业务控件。脚本需要自绘时，按下面的数据权限申请读取，不必打开原生整页。
+
+## 独立的业务数据接口
+
 此表按 Flutter 十个业务页面盘点，既有入口以 `lib/ui/pages/`、`LauncherAppController`、`LauncherApi` 和平台宿主为依据。标为建议的接口名及权限尚未实现，不能据此向真实宿主调用。所有页面已可通过 `whale.navigation.openNative(page)` 打开原生实现。
 
 | 页面 | 现有主要操作与宿主入口 | 已实现的主题能力 | 待实现 SDK 与权限建议 |

@@ -8,7 +8,7 @@ const path = require('node:path');
 const { Bot } = require('../src/pipeline/bot');
 const { Store } = require('../src/memory/store');
 const { DEFAULT_CONFIG } = require('../src/infra/config');
-const { eligible, catalog } = require('../src/pipeline/chatAgentTools');
+const { eligible, catalog, brief } = require('../src/pipeline/chatAgentTools');
 const { createHash, randomUUID } = require('node:crypto');
 const sample = require('./fixtures/plugin-agent-tool/plugin.json');
 const { buildPlugin } = require('./fixtures/plugin-agent-tool/build');
@@ -33,12 +33,27 @@ test('兼容模型默认可用内置工具，第三方默认不授权', () => {
   assert.deepEqual(DEFAULT_CONFIG.agentTools, { enabled: true, webSearch: true, plugins: [] });
 });
 
+test('聊天工具不再提供本地梗词库，独立的用户知识仍按会话可见', async t => {
+  const bot = fixture(t);
+  const kb = require('../src/memory/knowledge');
+  kb.store(bot.config).put(kb.context(bot.config, msg), { text: '样例书架在二楼东侧' });
+  for (const webSearch of [true, false]) {
+    bot.config.agentTools.webSearch = webSearch;
+    const tools = catalog(bot, undefined, msg);
+    assert.ok(!tools.some(tool => tool.name === 'slang_lookup'));
+    assert.doesNotMatch(brief(bot, msg), /梗词库|slang_lookup/);
+    const search = tools.find(tool => tool.name === 'knowledge_search');
+    const result = await search.execute({ query: '样例书架' }, {});
+    assert.equal(result.items[0].text, '样例书架在二楼东侧');
+  }
+});
+
 test('工具诊断区分未调用、已返回和执行失败，不记录参数、正文、结果或异常内容', async t => {
   const bot = fixture(t);
   const logs = [];
   bot.logger = { debug: line => logs.push(line), info: line => logs.push(line) };
   bot.searchForChat = async () => { throw Error('private-error'); };
-  const replies = [stop('private-chat'), call('a', 'slang_lookup', { term: 'private-query' }),
+  const replies = [stop('private-chat'), call('a', 'knowledge_search', { query: 'private-query' }),
     call('b', 'context_lookup', { kind: 'time', query: 'private-time' }), stop('private-answer')];
   bot.llm.completeAgent = async () => replies.shift();
   for (const text of ['private-chat', 'private-answer']) {
@@ -49,7 +64,7 @@ test('工具诊断区分未调用、已返回和执行失败，不记录参数�
   assert.match(diagnostic, /stage=request transport=native tools=\d+/);
   assert.match(diagnostic, /stage=response calls=0\n\[agent\] stage=final usedTools=false/);
   assert.match(diagnostic, /stage=response calls=1/);
-  assert.match(diagnostic, /stage=result tool=slang_lookup status=returned/);
+  assert.match(diagnostic, /stage=result tool=knowledge_search status=returned/);
   assert.match(diagnostic, /stage=result tool=context_lookup status=failed/);
   assert.doesNotMatch(diagnostic, /private-|found/);
 });
@@ -57,7 +72,7 @@ test('工具诊断区分未调用、已返回和执行失败，不记录参数�
 test('只有读过不可信工具数据的回合才剥离模型动作标记', async t => {
   for (const useTool of [false, true]) {
     const bot = fixture(t); let steps = 0;
-    bot.llm.completeAgent = async () => ++steps === 1 && useTool ? call('r', 'slang_lookup', { term: '破防' }) : stop('好呀[[sticker:开心]]');
+    bot.llm.completeAgent = async () => ++steps === 1 && useTool ? call('r', 'knowledge_search', { query: '样例书架' }) : stop('好呀[[sticker:开心]]');
     const d = await bot.decide(msg); const answer = await bot.completeChat(d);
     assert.equal(answer.includes('[[sticker:'), !useTool);
   }
@@ -116,9 +131,9 @@ for (const stream of [false, true]) test('聊天只读闭环，本地未命中�
   bot.llm.completeAgent = async ({ tools, continuation, toolChoice }) => {
     // 宿主工具（记忆召回、自身状态）也在场，名字顺序固定：内置 → 插件 → 宿主。
     assert.deepEqual(tools.map(x => x.name),
-      ['slang_lookup', 'knowledge_search', 'web_search', 'context_lookup', 'memory_recall', 'self_status']);
-    if (++step === 1) return call('a', 'slang_lookup', { term: '不存在的夹具词条' });
-    if (step === 2) { assert.deepEqual(JSON.parse(continuation.at(-1).content), { found: false }); return call('b', 'web_search', { query: '夹具查询' }); }
+      ['knowledge_search', 'web_search', 'context_lookup', 'memory_recall', 'self_status']);
+    if (++step === 1) return call('a', 'knowledge_search', { query: '不存在的本地知识' });
+    if (step === 2) { assert.deepEqual(JSON.parse(continuation.at(-1).content), { items: [] }); return call('b', 'web_search', { query: '夹具查询' }); }
     // 宿主工具在场时预算放宽到 4（见 budgetFor），第 3 步还有余量。
     assert.equal(toolChoice, 'auto'); assert.match(continuation.at(-1).content, /测试证据/);
     return stop('查到的是一个测试说法');
@@ -135,13 +150,16 @@ for (const stream of [false, true]) test('聊天只读闭环，本地未命中�
 
 test('兼容路径、关闭联网和中途撤销开关', async t => {
   const bot = fixture(t);
-  const tools = catalog(bot); bot.config.agentTools.webSearch = false;
+  const tools = catalog(bot, undefined, msg);
+  const web = tools.find(tool => tool.name === 'web_search');
+  const local = tools.find(tool => tool.name === 'knowledge_search');
+  bot.config.agentTools.webSearch = false;
   assert.deepEqual(catalog(bot).map(t => t.name),
-    ['slang_lookup', 'context_lookup', 'memory_recall', 'self_status']);
-  await assert.rejects(tools[1].execute({ query: 'test' }, {}), /disabled/);
-  assert.equal(tools[0].execute({ term: '破防' }, {}).found, true);
+    ['context_lookup', 'memory_recall', 'self_status']);
+  await assert.rejects(web.execute({ query: 'test' }, {}), /disabled/);
+  assert.deepEqual(local.execute({ query: 'test' }, {}), { items: [] });
   bot.config.agentTools.enabled = false;
-  assert.throws(() => tools[0].execute({ term: 'test' }, {}), /disabled/);
+  assert.throws(() => local.execute({ query: 'test' }, {}), /disabled/);
   assert.equal(eligible(bot), false); bot.config.agentTools.enabled = true;
   bot.llm.supportsWebSearch = () => true; assert.equal(eligible(bot), true);
   bot.llm.supportsWebSearch = () => false;

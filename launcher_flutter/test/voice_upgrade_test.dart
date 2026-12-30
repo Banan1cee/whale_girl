@@ -18,6 +18,7 @@ class _Fixture extends VoiceHost {
   bool get supported => true;
   bool enabled = false, reject = false, network = false;
   int saved = 0, tests = 0;
+  final keyWrites = <String, String>{};
   Map<String, dynamic>? last;
   final delayed = Completer<Map<String, dynamic>>();
   final trial = Completer<Map<String, dynamic>>();
@@ -91,6 +92,8 @@ class _Fixture extends VoiceHost {
       case 'save':
         if (reject) throw StateError('所选声卡不可用');
         last = body['settings'] as Map<String, dynamic>;
+        final key = body['key'] as String;
+        if (key.isNotEmpty) keyWrites[last!['Provider'] as String] = key;
         saved++;
         enabled = last!['Enabled'] == true;
         return {'settings': last!};
@@ -138,6 +141,35 @@ Finder combo(String id) =>
 
 void main() {
   const toggle = '启用语音发送（实验性）';
+  testWidgets('筛选音色不写入语音配置', (t) async {
+    final h = _Fixture()..enabled = true;
+    await _showVoice(t, h);
+    final search = find.byWidgetPredicate(
+        (w) => w is LauncherField && w.label == '音色搜索');
+    await t.ensureVisible(search);
+    await t.enterText(search, 'abc');
+    FocusManager.instance.primaryFocus!.unfocus();
+    await t.pumpAndSettle();
+    expect(h.saved, 0);
+  });
+
+  testWidgets('切换语音厂商前保存原厂商的密钥', (t) async {
+    final h = _Fixture()..enabled = true;
+    await _showVoice(t, h);
+    final key = find.byWidgetPredicate((w) => w is TextField && w.obscureText);
+    await t.enterText(key, 'synthetic');
+    final provider = combo('BreezeBlue');
+    await t.ensureVisible(provider);
+    await t.tap(provider);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    await t.tap(find.text('DeepSeek').last);
+    await t.pumpAndSettle();
+    expect(h.keyWrites, {'breezeblue': 'synthetic'});
+    expect(h.last!['Provider'], 'deepseek');
+    expect(t.widget<TextField>(key).controller!.text, isEmpty);
+  });
+
   testWidgets('发送测试显示进度，取消只影响本次试发', (t) async {
     final h = _Fixture()..enabled = true;
     await _showVoice(t, h);

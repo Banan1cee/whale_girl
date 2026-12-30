@@ -17,11 +17,29 @@ const { describeError } = require('../infra/errors');
 
 const MAX_ITEMS = 5000;
 
+// 只有在线桥接已核验的发送账号能限定本次读取；离线选择器仍可查看本地缓存。
+function verifiedWechatAccount(runtime) {
+  const gw = runtime.gateways?.get?.('wechat');
+  return gw?.bridge?.accountOk === true && gw.bridgeStatus?.().online ? gw.bridge.accountWxid || '' : '';
+}
+
+function refreshFor(cache, account) {
+  return cache?.refreshAccount && account && cache.refreshAccount !== account ? 0 : cache?.refreshRequestedAt || 0;
+}
+
+function emptySummary() {
+  return { updatedAt: 0, total: 0, complete: false, source: 'unknown',
+    counts: { users: 0, groups: 0, services: 0, unknown: 0, excluded: 0 } };
+}
+const excluded = (item) => item && !item.isGroup && item.wxid !== 'filehelper'
+  && !String(item.wxid || item.username || '').endsWith('@chatroom')
+  && ['deleted', 'non_friend'].includes(item.relationship);
+
 /** 一条联系人记录只保留这几样，别把头像、备注原文之外的东西全塞进来 */
 function normalizeItem(item) {
   if (!item || typeof item !== 'object') return null;
   const wxid = clean(item.wxid || item.username, 120);
-  if (!wxid) return null;
+  if (!wxid || excluded(item)) return null;
   const isGroup = item.isGroup === true || /@chatroom$/i.test(wxid);
   const name = clean(item.name || item.nick_name || item.nickName || wxid, 80);
   const remark = clean(item.remark, 80);
@@ -31,6 +49,8 @@ function normalizeItem(item) {
     name: name || wxid,
     remark,
     isGroup,
+    relationship: isGroup ? 'group' : wxid === 'filehelper' ? 'service'
+      : item.relationship === 'friend' ? 'friend' : 'unknown',
     ...(wechatId ? { wechatId } : {}),
     // 显示用：有备注先显示备注
     label: remark || name || wxid,
@@ -46,6 +66,12 @@ class ContactsCache {
       : '';
     this.account = '';
     this.updatedAt = 0;
+    this.complete = false;
+    this.source = 'unknown';
+    this.excluded = 0;
+    this.refreshRequestedAt = 0;
+    this.refreshAccount = '';
+    this.refreshCompletedRequest = 0;
     this.items = [];
     this.load();
   }
@@ -55,6 +81,10 @@ class ContactsCache {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8').replace(/^\uFEFF/, '')) || {};
       this.account = clean(raw.account, 120);
       this.updatedAt = Number(raw.updatedAt) || 0;
+      this.complete = raw.complete === true;
+      this.source = raw.source || 'unknown';
+      this.excluded = Number(raw.excluded) || 0;
+      this.refreshCompletedRequest = Number(raw.refreshCompletedRequest) || 0;
       this.items = Array.isArray(raw.items) ? raw.items.map(normalizeItem).filter(Boolean) : [];
     } catch {
       this.items = [];
@@ -66,7 +96,9 @@ class ContactsCache {
     if (!this.file) return false;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const body = JSON.stringify({ account: this.account, updatedAt: this.updatedAt, items: this.items });
+      const body = JSON.stringify({ account: this.account, updatedAt: this.updatedAt, items: this.items,
+        complete: this.complete, source: this.source, excluded: this.excluded,
+        refreshCompletedRequest: this.refreshCompletedRequest });
       // 原子写：写临时文件再改名，免得半截文件把缓存读坏
       const tmp = this.file + '.tmp';
       fs.writeFileSync(tmp, body, 'utf8');
@@ -79,35 +111,54 @@ class ContactsCache {
   }
 
   /** 完整快照覆盖；同账号的降级快照只补充、更新可用字段。 */
-  sync({ account = '', items = [], at = 0, complete = true } = {}) {
+  sync({ account = '', items = [], at = 0, complete = true, source = 'unknown',
+    excluded: skipped = 0, refreshRequest = 0 } = {}) {
     const nextAccount = clean(account, 120);
-    const partial = complete === false && nextAccount === this.account;
-    const previous = partial ? new Map(this.items.map(item => [item.wxid, item])) : new Map();
-    const list = (Array.isArray(items) ? items : []).map(normalizeItem).filter(Boolean);
-    const seen = new Set();
-    const deduped = [];
+    const timestamp = Number(at) || Date.now();
+    const sameAccount = nextAccount === this.account;
+    if (sameAccount && timestamp < this.updatedAt) {
+      return { count: this.items.length, updatedAt: this.updatedAt, account: this.account, stale: true };
+    }
+    const rows = Array.isArray(items) ? items : [];
+    const invalid = new Set(rows.filter(excluded).map(item => clean(item.wxid || item.username, 120)));
+    const list = rows.map(normalizeItem).filter(Boolean);
+    const full = complete === true && source !== 'search_fallback' && Array.isArray(items)
+      && rows.length <= MAX_ITEMS && list.length + invalid.size === rows.length;
+    const partial = !full && sameAccount;
+    // 降级查询最多只有一页。先保留原顺序再更新，防止在 5000 条边界把未读到的人挤掉。
+    const merged = partial ? new Map(this.items.map(item => [item.wxid, item])) : new Map();
+    for (const id of invalid) merged.delete(id);
+    const seen = new Set(invalid);
     for (const item of list) {
       if (seen.has(item.wxid)) continue;
       seen.add(item.wxid);
-      const prior = previous.get(item.wxid);
-      deduped.push(prior ? normalizeItem({
+      const prior = merged.get(item.wxid);
+      if (!prior && merged.size >= MAX_ITEMS) continue;
+      merged.set(item.wxid, prior ? normalizeItem({
         ...prior, ...item,
         name: item.name === item.wxid ? prior.name : item.name,
         remark: item.remark || prior.remark,
         wechatId: item.wechatId || prior.wechatId,
+        relationship: item.relationship === 'unknown' ? prior.relationship : item.relationship,
       }) : item);
-      if (deduped.length >= MAX_ITEMS) break;
     }
-    if (partial) {
-      for (const item of this.items) {
-        if (!seen.has(item.wxid) && deduped.length < MAX_ITEMS) deduped.push(item);
-      }
-    }
+    const deduped = [...merged.values()];
     this.account = nextAccount;
-    this.updatedAt = Number(at) || Date.now();
+    this.updatedAt = timestamp;
+    this.complete = full;
+    this.source = ['database', 'search_fallback'].includes(source) ? source : 'unknown';
+    this.excluded = invalid.size + (Number.isSafeInteger(skipped) && skipped > 0 ? skipped : 0);
+    if (!sameAccount) this.refreshCompletedRequest = 0;
+    if (full && nextAccount && this.refreshRequestedAt && refreshRequest === this.refreshRequestedAt
+        && (!this.refreshAccount || this.refreshAccount === nextAccount)) {
+      this.refreshCompletedRequest = refreshRequest;
+      this.refreshRequestedAt = 0;
+      this.refreshAccount = '';
+    }
     this.items = deduped;
     this.save();
-    return { count: deduped.length, updatedAt: this.updatedAt, account: this.account };
+    return { count: deduped.length, updatedAt: this.updatedAt, account: this.account,
+      complete: this.complete, source: this.source, excluded: this.excluded };
   }
 
   get(wxid) {
@@ -144,22 +195,32 @@ class ContactsCache {
     else if (type === 'group') list = list.filter((item) => item.isGroup);
     if (key) {
       list = list.filter((item) => item.wxid.toLowerCase().includes(key)
+        || item.wechatId?.toLowerCase().includes(key)
         || item.name.toLowerCase().includes(key)
         || item.remark.toLowerCase().includes(key));
     }
     return list;
   }
 
+  summary() {
+    const counts = { users: 0, groups: 0, services: 0, unknown: 0, excluded: this.excluded };
+    for (const item of this.items) {
+      if (item.isGroup) counts.groups++;
+      else if (item.relationship === 'service') counts.services++;
+      else {
+        counts.users++;
+        if (item.relationship === 'unknown') counts.unknown++;
+      }
+    }
+    return { updatedAt: this.updatedAt, total: this.items.length, complete: this.complete,
+      source: this.source, counts };
+  }
+
   /** 给选择器用的返回体 */
   payload({ q = '', type = 'all' } = {}) {
-    return {
-      ok: true,
-      account: this.account,
-      updatedAt: this.updatedAt,
-      total: this.items.length,
-      items: this.search(q, { type }),
-    };
+    const items = this.search(q, { type });
+    return { ok: true, account: this.account, ...this.summary(), matched: items.length, items };
   }
 }
 
-module.exports = { ContactsCache, normalizeItem, MAX_ITEMS };
+module.exports = { ContactsCache, normalizeItem, MAX_ITEMS, verifiedWechatAccount, refreshFor, emptySummary };

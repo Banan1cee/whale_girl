@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>鲸鲸功能区示例</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <strong>鲸鲸</strong>
+    <button data-whale-open="persona.knowledge">知识库</button>
+    <button data-whale-field="model">模型设置</button>
+    <button data-whale-run="plugins.overview#install">安装本地包</button>
+    <div data-whale-toolbar aria-label="启动器工具栏"></div>
+  </header>
+  <aside>
+    <input data-whale-search type="search" placeholder="搜索功能或字段" aria-label="搜索功能或字段">
+    <nav data-whale-directory aria-label="功能目录"></nav>
+  </aside>
+  <main>
+    <div class="heading"><h1>正在加载…</h1><button data-whale-menu>全部操作</button></div>
+    <section data-whale-slot aria-label="功能区"></section>
+    <output role="status"></output>
+  </main>
+</body>
+</html>

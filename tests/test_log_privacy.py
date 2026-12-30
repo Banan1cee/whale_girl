@@ -40,6 +40,33 @@ class LogPrivacyTests(unittest.TestCase):
         self.assertIn('def _log_name(', selftest)
         self.assertNotIn('log.info("  最近消息[%d] = %r", i, c[:60])', selftest)
 
+    def test_uia_logger_forwards_only_structured_open_chat_diagnostics(self):
+        from compat import uia_compat
+        from sticker_navigation import current_job, job_tag
+        import logging
+        events = []
+        logger = uia_compat.log
+        original = list(logger.handlers), logger.level, logger.propagate
+        job = current_job.set(job_tag('0' * 36))
+        try:
+            for _ in range(2):
+                uia_compat.install_bridge_log(events.append)
+            logger.info('private-name')
+            logger.warning('hidden %s', ValueError('private-exception'))
+            logger.info('private-message %s', 'Secret title', extra={'open_stage':'search', 'open_count':2})
+            logger.warning('private-path', extra={'open_stage':'unexpected-content'})
+            self.assertEqual(len(events), 1)
+            self.assertIn('job=' + bridge_log.safe_id('0' * 36), events[0])
+            self.assertNotIn('0' * 36, events[0])
+            self.assertIn('stage=open_chat', events[0])
+            self.assertIn('step=search', events[0])
+            self.assertIn('count=2', events[0])
+            self.assertNotRegex(events[0], 'private|Secret|unexpected')
+        finally:
+            current_job.reset(job)
+            logger.handlers, level, logger.propagate = original
+            logger.setLevel(level)
+
     def test_scrub_masks_common_private_patterns(self):
         phone = '138' + '12345678'
         raw = (

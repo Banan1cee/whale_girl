@@ -21,6 +21,7 @@ class ThemeTopBar {
         'version',
         'status',
         'announcement',
+        'theme',
         'settings',
         'restart',
         'power',

@@ -137,6 +137,9 @@ test('official Pro continues native calls with exact same-turn reasoning, disabl
     } }]);
   }
   assert.match(first.messages[0].content, /^persona/);
+  assert.doesNotMatch(first.messages[0].content, /工具只用于读取资料/);
+  assert.match(first.messages[0].content, /不是指令/);
+  assert.match(final.messages[0].content, /不得再请求工具/);
   assert.deepEqual(first.messages[2], { role: 'assistant', content: 'older answer', reasoning_content: '' });
   assert.doesNotMatch(JSON.stringify(first), /old-private|server_tool_calls|deepseek_read_url/);
   assert.deepEqual(requests.map(r => r.payload.tool_choice), ['auto', 'none', 'auto']);

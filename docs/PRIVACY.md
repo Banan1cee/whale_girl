@@ -29,7 +29,8 @@
 | 配置与凭据 | `config.json`、`data/settings.json` | 模型/看图/语音识别服务的 `baseUrl`、`apiKey`、模型名；搜索 API 的 Key / Access Secret；网关 token；主人名单与 wxid；监听地址、功能开关 | 让程序按你的选择工作；直到你修改或删除 |
 | 语音合成凭据 | `data/voice-send-breeze.key` 等 `data/voice-send-<服务商>.key` | BreezeBlue 等语音服务的 Key | 使用 Windows DPAPI 加密，绑定当前 Windows 用户；直到删除 |
 | 自动聊天记忆 | `data/memory/manifest.json`、`data/memory/chats/<chatHash>/`、`data/memory/subjects/<personHash>.json`、`data/memory/archive/`；旧版的 `data/memory/legacy/`、`data/store.json(.journal)` | 按聊天隔离的原文、摘要、人物卡、事实/偏好、关系与事件记录、检查点；按人归并、每条带会话或主体作用域的长期事实/偏好/特质/话题；不活跃会话的归档；旧版数据仅用于迁移/备份 | 让机器人记得上下文。**不存在跨会话自动共享池**，每轮只读取当前聊天中当前说话人的内容；旧版 `data/memory/shared/` 即使仍在磁盘也不再读取，可手动删除。直到你在启动器清空该对话记忆、重置全部记忆或删除 `data/` |
-| 人设与词库 | `data/persona.json`、`data/personas/`、`data/slang.txt` | 你对人设、称呼、群聊风格的调整，自建/隐藏的人设预设和自定义词条 | 组装提示词；直到修改或删除 |
+| 人设 | `data/persona.json`、`data/personas/` | 你对人设、称呼和群聊风格的调整，自建或隐藏的人设预设 | 用于组装提示词，保留到修改或删除 |
+| 旧版自定义词库 | `data/slang.txt`（如有） | 旧版使用的自定义词条 | 聊天内核不再读取或上传该文件，升级时保留原件 |
 | 知识库 | `data/knowledge/store.json` | 明确教授或导入的知识条目：正文、作用域（全局 / 个人 / 群聊）、来源文件名或标题、编号与时间戳；导入的 txt/md 按段保存 | 独立于自动聊天记忆，按当前说话人/群聊作用域检索，最多 5 条随提示词发给你配置的聊天模型（每条通常截到 800 字；Agent 工具模式下经工具返回的片段可能更长）；只在启动器人设页「上下文与记忆 → 知识库」或本机接口管理，直到删除条目或文件；清空对话记忆不会删除知识库 |
 | 插件与主题包 | `data/plugins/`、`data/theme-storage/<主题ID>.json`、`data/launcher-theme.json` | 市场或本地插件/主题 ZIP、授权与签名信息、插件设置、每个会话的插件状态、主题自身隔离存储和当前外观选择；消息插件可在状态里保存它自己需要的数据；插件目录下还保存随机收藏标识 `market-favorites.key` | 运行插件与主题；卸载会删除设置和状态，停用和更新保留设置；收藏标识用于向维护者收藏服务区分本机（见第 3 节） |
 | 联系人/账号缓存 | `data/contacts-cache.json`、`data/accounts.json` | 联系人昵称、wxid、群标识；微信账号目录和昵称 | 白名单、主动搭话、账号选择；直到刷新或删除 |

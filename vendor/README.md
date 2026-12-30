@@ -1,17 +1,17 @@
-# vendored wechatauto（上游 PyPI 包 wechatauto-replica 1.3.0.13）
+# vendored wechatauto（上游包 wechatauto-replica 1.3.0.14）
 
 这个目录是**上游源码树的逐字节副本**，不是本项目写的代码；本项目不在这里打补丁。
 
 ## 上游与版本
 
 - 包名：`wechatauto-replica`
-- 版本：`1.3.0.13`
-- 来源：PyPI（wheel 名 `wechatauto_replica-1.3.0.13-py3-none-any.whl`）
-- wheel SHA-256：`fa93f5e932b0126f2577753b0990694d60f550da3ca5801347eac0f70ed36d61`
-- 落库日期：2026-12-23
+- 版本：`1.3.0.14`
+- 来源为[上游正式发布 v1.3.0.14](https://github.com/fanyuantaier/wechatauto-replica/releases/tag/v1.3.0.14)（wheel 名 `wechatauto_replica-1.3.0.14-py3-none-any.whl`）
+- wheel SHA-256：`257e6c728d8b60cafc9c181e339ec5fb440f1285e919ce842aaf1b11b9552ec2`
+- 落库日期：2026-12-29
 - 内容：`wechatauto/` 是包本体（84 个文件，含 `.py`、资源与 `py.typed`），
   `wechatauto/dist-info/` 是从 wheel 里带出来的 `dist-info`（METADATA / WHEEL / RECORD /
-  entry_points.txt / top_level.txt / licenses/LICENSE），用于许可证合规与来源追溯。
+  entry_points.txt / top_level.txt / licenses/LICENSE / licenses/NOTICE），用于许可证合规与来源追溯。
 
 ## 补丁放在哪里
 
@@ -27,13 +27,12 @@
 
 ## 为什么固定
 
-1. **正确性**：`scripts/prepare-sticker-runtime.py` 要在构建期直接改这个包的内部实现
+1. **正确性**：`scripts/prepare-sticker-runtime.py` 只在打包暂存目录中适配已知的上游实现
    （`uia_driver.py` 的 `_search_button`、`accessibility.py` 的进程/模块探测）。
    它按源码结构做替换，布局一变就 `raise RuntimeError('unknown ... layout')` 停住。
    上游一改动，构建就会在不可预期的地方炸，固定版本才能让构建结果可复现。
-2. **可离线**：`runtime/` 被 `.gitignore` 忽略，仓库里不带运行时；以前换台机器必须联网
-   从 PyPI 拉这个包，断网或镜像挂掉就建不出来。源码入库后，构建只需装 psutil / pywin32 /
-   requests 等通用依赖。
+2. **可离线**。仓库保留 Windows `runtime/`，打包直接复用。重建运行库时，`scripts/build-runtime.ps1`
+   从本目录复制 wechatauto，其他依赖单独准备。
 3. **可审计**：源码进 Git，任何一次内容变化都能 diff 出来，而不是靠 wheel 哈希事后追。
 
 ## 规矩
@@ -50,7 +49,7 @@
 会逐文件核对：**任何文件哈希对不上、多一个或少一个都 fail**，并提示
 「vendor/wechatauto 被手改过，请还原」。`tests/vendor-wechatauto.test.js` 也会在 CI 里跑同一组校验。
 
-改完 vendored 文件后必须重新生成：
+整包升级后必须重新生成清单。
 
 ```powershell
 # 在仓库根目录执行（PowerShell）
@@ -66,10 +65,12 @@ $lines = Get-ChildItem "$root\wechatauto" -Recurse -File |
 
 ## 以后怎么升级
 
-1. `python -m pip download wechatauto-replica==<新版本> -d 临时目录`（wheel 即可，不要装进系统环境）。
+1. 下载上游正式发布的 wheel，核对发布页所列的 SHA-256 和包内 `RECORD`，并在本文档记录来源。
 2. 解压 wheel，整棵替换 `vendor/wechatauto`（`dist-info` 一起换，改目录名为 `dist-info`）。
-3. 重新生成 `MANIFEST.sha256`（上面那段命令）。
-4. 跑 `scripts/build-runtime.ps1` 与 `scripts/prepare-sticker-runtime.py`：
+3. 重新生成 `MANIFEST.sha256`，同步更新构建脚本和 `tests/vendor-wechatauto.test.js` 的版本断言。
+4. 用 `scripts/build-runtime.ps1` 更新随库包、元信息、`runtime/manifest.json` 与 `runtime/runtime-id.txt`。
+   执行 `node scripts/runtime-integrity.js --write` 和 `node tests/vendor-wechatauto.test.js` 校验两份包。
+5. 在打包暂存目录运行 `scripts/prepare-sticker-runtime.py`。
    如果它 `raise`「unknown ... layout」，说明上游改了内部结构 —— 先看 diff 再决定补丁怎么改，
    **不许猜**。
-5. 断网全量构建一次（或用不可达的 `-Mirror` 验证不依赖索引），再真机发一条消息确认。
+6. 断网全量构建一次（或用不可达的 `-Mirror` 验证不依赖索引），再真机发一条消息确认。

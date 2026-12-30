@@ -74,18 +74,17 @@ test('清空私聊后即使复用消息序号也不回放旧网页', async t => 
   assert.ok(decision.turns.every(turn => !turn.server_tool_calls));
 });
 
-test('复读重写沿用原生审核', async t => {
+test('原生搜索保留审核，模型回应原话时不重复调用', async t => {
   const { bot, message } = fixture(t);
   const attempts = [];
   bot.llm.complete = async options => {
     attempts.push(options);
-    const rewriting = attempts.filter(options => options.purpose === 'chat').length > 1;
-    options.onTitle(rewriting ? '采用的标题' : '丢弃的标题');
-    return rewriting ? '目前还没查到可靠的比分' : message.text;
+    options.onTitle('本场比分');
+    return message.text;
   };
-  assert.equal((await bot.handle(message)).action, 'reply');
+  assert.equal((await bot.handle(message)).reply, message.text);
   const chatAttempts = attempts.filter(options => options.purpose === 'chat');
-  assert.equal(chatAttempts.length, 2);
+  assert.equal(chatAttempts.length, 1);
   assert.ok(chatAttempts.every(options => options.safetyCheck && options.webSearch && options.latestReminder));
 });
 

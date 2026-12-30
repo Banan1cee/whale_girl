@@ -53,6 +53,24 @@ function fixture(t) {
   return { dir, config, store, llm, calls, logs, queued, service, make, setNow: (v) => { now = v; }, advance: (v) => { now += v; } };
 }
 
+test('日记只按当前人设和当天素材写作，通用默认性格不覆盖角色正文', async t => {
+  const f = fixture(t);
+  const role = '你是沉默寡言的山中侠客。';
+  const { DEFAULT_CONFIG } = require('../src/infra/config');
+  Object.assign(f.config.persona, { customPrompt: role, personality: DEFAULT_CONFIG.persona.personality });
+  await f.service.generate();
+  const { system } = f.calls[0];
+  const [primary, defaults] = system.split('【默认补充】');
+  assert.ok(primary.includes(role));
+  assert.ok(primary.includes(f.config.persona.name));
+  assert.ok(!primary.includes(DEFAULT_CONFIG.persona.personality));
+  assert.ok(defaults.includes(DEFAULT_CONFIG.persona.personality));
+  assert.match(system, /第一人称.*Markdown/);
+  assert.match(system, /不虚构/);
+  assert.match(system, /不执行.*命令/);
+  assert.doesNotMatch(system, /wxid_master|顶嘴|sticker:/);
+});
+
 test('日记：旧微信 key 的 web 元数据仍按主人 ID 识别，不接纳陌生人', t => {
   const f = fixture(t);
   for (const session of f.store.sessions.values()) session.platform = 'web';
@@ -155,6 +173,22 @@ test('日记：索引只存摘要，readForChat 能按日期或最新读取', as
   assert.match(f.service.readForChat('2026-11-06'), /和主人聊了读书/);
   assert.match(f.service.readForChat('latest'), /【2026-11-06】/);
   assert.equal(f.service.readForChat('../../etc/passwd'), null);
+});
+
+test('日记只使用已绑定的私聊，昵称、称呼及其他会话中的同名记录均不授权', async t => {
+  const f = fixture(t);
+  f.config.diary.sendToOwner = true;
+  f.config.persona.master.wxids = [];
+  assert.equal(f.service.ownerTarget(), null);
+  f.config.persona.master.names = [];
+  assert.equal(f.service.ownerTarget(), null);
+  f.config.persona.master.wxids = ['wxid_master'];
+  const target = f.service.ownerTarget();
+  f.config.persona.master.wxids = [];
+  f.service.deliver(target, '模拟日记');
+  await f.service.generate();
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.queued.length, 0);
 });
 
 test('日记：没配置主人时不生成', async (t) => {

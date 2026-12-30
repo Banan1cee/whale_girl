@@ -12,6 +12,10 @@ node scripts/theme-dev.js serve launcher_flutter/examples/html-full-theme 4173
 
 输出目录需要预先存在。为避免覆盖已有主题包，打包工具拒绝覆盖已有文件。工具只打包声明的文件，README、浏览器预览文件和其他源码不会进入 ZIP。它检查资源路径、链接、文件存在性、重复声明、类型、UTF-8 和体积限制。宿主的导入校验仍是安装兼容性的最终判断，当前工具不代替完整 Flutter 协议校验。
 
+## Windows 完整主题
+
+从 `node scripts/theme-dev.js init ../my-skin workspace` 开始。模板内置可搜索的目录、系统栏、命令菜单和弹窗。使用生成目录下的 `.whale-dev/theme-dev.js serve` 启动模拟预览，功能区需要由本地工具合并共享脚本。详见[主题功能区指南](../../docs/主题功能区.md)。
+
 ## 浏览器预览
 
 开发时可创建独立 preview.html，复制入口 HTML 的结构，在 body 末尾按顺序加载 [mock-sdk.js](../examples/theme-dev/mock-sdk.js) 和主题 app.js。模拟 SDK 提供应用与运行状态读取、事件模拟、首屏就绪、原生导航，以及内存版的运行控制、设置读写、人设选择、提醒列表与创建/取消和主题存储操作。运行控制、人设选择和设置更新会派发 `whale-preview:operation` 事件，主题可用 `whalePreview.onOperation()` 观察；模拟环境不会执行真实内核操作，也不模拟宿主权限确认、拒绝或写入失败。不要将预览脚本加入发布清单。
@@ -54,6 +58,7 @@ node scripts/theme-dev.js init ../my-html-theme full
 
 | 参数 | 内容 | 最低宿主 |
 |---|---|---|
+| `workspace` | 功能区与字段搜索、命令菜单及宿主工具栏 | Windows 4.10.0 / SDK 1.1 |
 | `minimal` | 最简完整 HTML 界面与 SDK 就绪流程 | 4.9.0 |
 | `color` | 纯颜色令牌，不含 HTML 或 JavaScript | 4.5.0 |
 | `partial` | 状态页替换、设置页叠加，其余保留原生 | 4.5.0 |

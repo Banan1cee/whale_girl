@@ -1,0 +1,12 @@
+{
+  "format": "whale-plugin/1",
+  "kind": "theme",
+  "id": "html-workspace-theme",
+  "name": "鲸鲸功能区示例",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "minAppVersion": "4.10.0",
+  "description": "自定义导航和布局，复用启动器的编辑器、操作和工具栏。需要支持 SDK 1.1 的配套启动器。",
+  "entry": "theme.json",
+  "runtime": "theme-runtime"
+}

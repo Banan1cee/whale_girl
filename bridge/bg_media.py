@@ -1,5 +1,7 @@
 """Windows 微信后台媒体操作。只对已绑定的窗口发消息。"""
 from contextlib import contextmanager
+import ctypes
+import re
 import time
 
 try:
@@ -31,7 +33,6 @@ def taskbar_button(nodes):
     if len(hits) > 1:
         raise ValueError('任务栏存在多个微信窗口组')
     if hits:
-        import re
         match = re.search(r'[-—]\s*(\d+)\s*(?:个)?窗口', str(hits[0].Name))
         if match and int(match.group(1)) != 1:
             raise ValueError('微信任务栏组包含多个窗口')
@@ -145,8 +146,10 @@ def center(node):
 
 
 def button(info, label):
+    # 同一版微信里同时有“发送表情(Alt+E)”与“发语音 ( 按住右 Alt )”。
+    pattern = re.compile(re.escape(label) + r'(?:\s*(?:\([^()]+\)|（[^（）]+）))?')
     control, = [n for n in info['nodes'] if n.ClassName == 'mmui::XButton'
-                and (n.Name == label or n.Name.startswith(label+' (')) and not n.IsOffscreen]
+                and pattern.fullmatch((n.Name or '').strip()) and not n.IsOffscreen]
     return center(control)
 
 
@@ -169,7 +172,6 @@ def record_buttons(nodes):
 
 def exact_chat(info):
     # 不能把联系人名称末尾的数字括号当成未读数去掉。
-    import re
     raw = str(getattr(info.get('edit'), 'Name', '') or '').strip()
     return re.sub(r'(?:(?:长按|按住)鼠标\s*)?语音输入(?:文字)?$', '', raw).strip()
 
@@ -249,75 +251,3 @@ def navigate(sender, aliases):
     if not exact_chat(info) or exact_chat(info) not in aliases or not bg._is_blank(info['value']):
         raise ValueError('目标或草稿校验失败')
     return info
-
-def choose_image(sender, path, verify):
-    import win32gui as gui
-    from win32process import GetWindowThreadProcessId as owner
-    hwnd = sender.hwnd
-    pid = owner(hwnd)[1]
-
-    def dialogs():
-        hits = []
-
-        def collect(h, _):
-            if (gui.IsWindowVisible(h) and gui.GetClassName(h) == '#32770'
-                    and gui.GetWindow(h, 4) == hwnd and owner(h)[1] == pid
-                    and gui.GetWindowText(h) == '选择文件'):
-                hits.append(h)
-
-        gui.EnumWindows(collect, None)
-        return hits
-
-    if dialogs():
-        raise ValueError('已有文件选择窗口')
-    info = verify()
-    check_window(sender)
-    sender.click_screen(*button(info, '发送文件'))
-    for _ in range(30):
-        time.sleep(.05)
-        hits = dialogs()
-        if hits:
-            break
-    dialog, = hits
-    submitted = False
-    try:
-        edits = []
-
-        def collect(h, _):
-            if gui.GetClassName(h) == 'Edit' and gui.IsWindowVisible(h):
-                edits.append(h)
-
-        gui.EnumChildWindows(dialog, collect, None)
-        edit, = edits
-        # 跨进程 GetWindowText 无法读取 Edit 的内容。
-        from ctypes import wintypes
-        send = bg.user32.SendMessageTimeoutW
-        def message(msg, count, data):
-            result = ctypes.c_size_t()
-            if not send(wintypes.HWND(edit), msg, count, data, 2, 500, ctypes.byref(result)):
-                raise TimeoutError('文件选择窗口未响应')
-            return result.value
-
-        buf = ctypes.create_unicode_buffer(len(path)+2)
-        if message(13, len(buf), buf) or not message(12, 0, ctypes.c_wchar_p(path)):
-            raise ValueError('文件名输入框不为空或不可写')
-        verify()
-        check_window(sender)
-        if (dialogs() != [dialog] or not gui.IsChild(dialog, edit)
-                or not message(13, len(buf), buf) or buf.value != path):
-            raise ValueError('附件路径回读不符')
-        gui.PostMessage(dialog, 273, 1, gui.GetDlgItem(dialog, 1))
-        submitted = True
-    finally:
-        if not submitted and dialogs() == [dialog]:
-            gui.PostMessage(dialog, 16, 0, 0)
-
-
-def submit_image(sender, chat):
-    info = bg.read_ui(sender.hwnd)
-    if exact_chat(info) != chat or str(info['value']).strip() != '\ufffc' or not info['send_xy']:
-        raise ValueError('附件或目标已变化')
-    check_window(sender)
-    sender.click_screen(*info['send_xy'])
-    # PostMessage 返回时微信尚未消费抬起事件，不能立即最小化。
-    time.sleep(.4)

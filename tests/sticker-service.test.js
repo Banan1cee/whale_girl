@@ -90,9 +90,9 @@ test('预留任务取消必须匹配代次和会话，不能取消已领取任�
   assert.equal(service.jobs.get(job.id).status, 'sending');
 });
 
-async function live(t) {
-  const { root } = fixture(t, false);
-  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ server: { port: 0, openBrowser: false }, watchConfig: false,
+async function live(t, existingRoot) {
+  const root = existingRoot || fixture(t, false).root;
+  if (!existingRoot) fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ server: { port: 0, openBrowser: false }, watchConfig: false,
     sticker: { mode: 'category' },
     persona: { ownerName: '测试主人', master: { wxids: ['wxid-master'] } },
     gateway: { wechat: { enabled: true, inboundToken: 'sticker-test-token' } } }));
@@ -186,4 +186,133 @@ test('HTTP：可以删掉单张表情包；越界和未知情绪删不掉；能�
   const folder = await request('/api/stickers/open-folder', {});
   assert.equal(folder.status, 200);
   assert.ok(folder.body.dir.endsWith('stickers'));
+});
+
+test('普通配图按账号和会话 ID 预留，同名时回执各自独立', t => {
+  const { root, cfg } = fixture(t);
+  upload(cfg, root);
+  let account = 'sender-a';
+  const service = new StickerService(cfg, { account: () => account, rng: () => 0 });
+  const plan = (chatId, chatTitle = '同名') => service.plan({ platform: 'wechat', chatId, chatTitle }, '开心');
+  const a = plan('peer-a'), b = plan('peer-b');
+  assert.ok(a && b);
+  assert.notEqual(a.id, b.id);
+  assert.equal(plan('peer-a', '新备注'), null);
+  service.claim(b.id);
+  service.ack(b.id, 'confirmed');
+  assert.equal(service.jobs.get(a.id).status, 'reserved');
+  account = 'sender-b';
+  assert.notEqual(plan('peer-a').id, a.id);
+  assert.throws(() => service.claim(a.id), { statusCode: 409 });
+});
+
+test('插件本地和 URL 图按收件人 ID 隔离，改备注后保留在途防重', t => {
+  const { root, cfg } = fixture(t);
+  const dir = path.join(stickers.stickerDir(cfg, root), '梗Wiki');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'fixture.gif');
+  fs.writeFileSync(file, GIF);
+  for (const kind of ['url', 'file']) {
+    let account = 'sender-a';
+    const service = new StickerService(cfg, { account: () => account });
+    service.pluginAllowed = () => true;
+    const send = (id, display = '同名', owner = 'demo') => kind === 'url'
+      ? service.enqueueImage(file, display, { pluginId: owner }, id)
+      : service.enqueueFile(file, id, display, { pluginId: owner });
+    const a = send('peer-a'), b = send('peer-b');
+    assert.notEqual(a.id, b.id, kind);
+    assert.deepEqual([a.chat, a.chatUsername, b.chat, b.chatUsername], ['同名', 'peer-a', '同名', 'peer-b']);
+    assert.equal(send('peer-a', '改名').id, a.id);
+    assert.notEqual(send('peer-a', '同名', 'other').id, a.id);
+    service.claim(b.id);
+    service.ack(b.id, 'failed');
+    assert.equal(service.jobs.get(a.id).status, 'queued');
+    account = 'sender-b';
+    assert.deepEqual(service.pending(), []);
+    assert.deepEqual(service.gate().jobs, []);
+    assert.deepEqual(service.queueStatus().jobs, []);
+    assert.equal(service.queueStatus().pending, 0);
+    assert.notEqual(send('peer-a').id, a.id);
+  }
+});
+
+test('HTTP：附件回执保留已核验的失败阶段，旧版回执不能靠错误文案获得凭据', async t => {
+  const { root, inst, request, toggle } = await live(t);
+  await toggle(true);
+  upload(inst.runtime.config, root);
+  const service = inst.runtime.stickerService;
+  const delivery = {phase:'open',reason:'open_failed',attachmentStarted:false,submitAttempted:false,draftMayRemain:false};
+  const logs = [];
+  service.logger = {info: line => logs.push(line), warn: line => logs.push(line)};
+  for (const report of [delivery, undefined]) {
+    const item = service.plan({platform:'wechat',chatId:'peer-test'}, '开心');
+    service.claim(item.id);
+    const data = {id:item.id,status:'failed',error:'private-exception',delivery:report};
+    assert.equal((await request('/api/stickers/ack', data, 'bad-token')).status,403);
+    const response = await request('/api/stickers/ack', data, 'sticker-test-token');
+    assert.equal(response.status, 200);
+    assert.deepEqual(service.jobs.get(item.id).delivery,report);
+    const redacted = require('../src/infra/redact').redactSecrets(logs.join(' '));
+    assert.ok(redacted.includes('job=' + require('../src/infra/privacy').tagId(item.id)));
+    assert.equal((await request('/api/stickers/ack', data, 'sticker-test-token')).status,409);
+  }
+  assert.match(logs.join(' '), /phase=open.*reason=open_failed/);
+  assert.doesNotMatch(logs.join(' '), /private-exception/);
+});
+
+test('内核重启后同名失败保留，刷新唯一备注并手动补发只领取一次原图', async t => {
+  const account = 'fixture-sender';
+  const token = 'sticker-test-token';
+  const peer = 'fixture-a';
+  const hello = server => server.inst.runtime.gateways.get('wechat')
+    .heartbeat({account_wxid:account,account_ok:true});
+  const a = await live(t);
+  await a.toggle(true);
+  hello(a);
+  upload(a.inst.runtime.config,a.root,'happy');
+  const sync = (server, remark, refreshRequest = 0) =>
+    server.request('/api/wechat/contacts/sync', {account,complete:true,source:'database',refreshRequest,
+      items:[{wxid:peer,name:'小林',remark}, {wxid:'fixture-b',name:'小林'}]}, token);
+  assert.equal((await sync(a,'')).status,200);
+  const original = a.inst.runtime.stickerService.plan({platform:'wechat',chatId:peer,chatTitle:'小林'},'开心');
+  const id = original.id;
+  const claim = await a.request('/api/stickers/claim',{id},token);
+  assert.equal(claim.body.item.account,account);
+  const delivery = {phase:'resolve',reason:'ambiguous_title',attachmentStarted:false,
+    submitAttempted:false,draftMayRemain:false};
+  assert.equal((await a.request('/api/stickers/ack',{id,status:'failed',delivery},token)).status,200);
+  await a.inst.close();
+  const b = await live(t,a.root);
+  hello(b);
+  const recent = async () => (await b.request('/api/stickers/recent')).body.items[0];
+  const pending = async () => (await b.request('/api/stickers/pending',undefined,token)).body.items;
+  assert.equal((await recent()).blocked,'refresh_required');
+  assert.deepEqual(await pending(),[]);
+  const action = await b.request('/api/wechat/contacts/refresh',{});
+  assert.equal(action.status,202);
+  const marker = action.body.requestedAt;
+  assert.equal((await sync(b,'小林（常用）',marker)).status,200);
+  const current = (await b.request('/api/wechat/contacts?refreshStatus=1')).body;
+  assert.equal(current.refreshCompletedRequest,marker);
+  assert.equal((await recent()).label,'小林（常用）');
+  assert.equal((await recent()).trace,require('../src/infra/privacy').tagId(id));
+  assert.equal((await recent()).canRetry,true);
+  assert.deepEqual(await pending(),[]);
+  const retry = () => b.request('/api/stickers/retry',{id,attemptId:id});
+  const queued = await retry();
+  assert.equal(queued.status,202,JSON.stringify(queued.body));
+  assert.equal((await retry()).status,409);
+  assert.equal((await pending()).length,1);
+  const retryId = queued.body.item.id;
+  const child = (await b.request('/api/stickers/claim',{id:retryId},token)).body.item;
+  assert.equal(child.chatUsername,peer);
+  assert.equal(child.chat,'小林（常用）');
+  assert.equal(child.contentHash,original.contentHash);
+  assert.equal(child.retryOf,id);
+  assert.equal((await b.request('/api/stickers/claim',{id:retryId},token)).status,409);
+  assert.equal((await b.request('/api/stickers/ack',{id:retryId,status:'confirmed'},token)).status,200);
+  assert.equal((await recent()).status,'confirmed');
+  assert.equal((await recent()).canRetry,false);
+  assert.equal((await retry()).status,409);
+  assert.deepEqual(await pending(),[]);
 });

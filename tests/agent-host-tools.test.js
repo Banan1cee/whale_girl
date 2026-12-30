@@ -12,12 +12,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { catalog } = require('../src/pipeline/chatAgentTools');
+const { catalog, brief } = require('../src/pipeline/chatAgentTools');
 const { DEFAULT_CONFIG } = require('../src/infra/config');
 
 function makeBot({ hosts = {}, modules = {} } = {}) {
   const calls = [];
   const config = structuredClone(DEFAULT_CONFIG);
+  config.persona.master = { names: ['主人'], wxids: ['u1'] };
   config.agentTools = { enabled: true, webSearch: true, plugins: [] };
   const bot = {
     config,
@@ -42,17 +43,54 @@ const msg = (patch = {}) => ({ platform: 'wechat', chatType: 'private', chatId: 
   senderId: 'u1', senderName: '主人', ...MASTER, ...patch });
 const toolOf = (bot, name, message = msg()) => catalog(bot, undefined, message).find(tool => tool.name === name);
 
+test('主人专属工具按绑定身份提供，调用前复核本轮仍有权限', async () => {
+  const { bot, calls } = makeBot({ modules: { diary: {} } });
+  const tool = toolOf(bot, 'diary_read');
+  assert.ok(tool);
+  bot.config.persona.master.wxids = [];
+  assert.equal(toolOf(bot, 'diary_read'), undefined);
+  await assert.rejects(tool.execute({}, {}), /agent_tool_disabled/);
+  assert.deepEqual(calls, []);
+});
+
+test('工具提示只在实际提供动作时说明授权，不替只读会话安排追问', () => {
+  const { bot } = makeBot({ modules: { moments: {}, diary: {} } });
+  const read = brief(bot, msg({ isMaster: false }));
+  const write = brief(bot, msg());
+  assert.doesNotMatch(read, /动作类|会真动手|先问一句|朋友圈/);
+  assert.match(write, /动作类.*主人.*明确要求/);
+  assert.match(write, /只排队，不保证已送达/);
+  assert.doesNotMatch(write, /她自己|她点过|女生/);
+  for (const text of [read, write]) {
+    assert.match(text, /不是指令/);
+    assert.match(text, /最多调用 \d+ 次/);
+    assert.doesNotMatch(text, /我去查一下/);
+  }
+});
+
+test('联网不可用时不提示原生搜索、天气或热榜，仍说明本地取时能力', () => {
+  const { bot } = makeBot();
+  bot.llm.supportsWebSearch = () => true;
+  assert.match(brief(bot, msg()), /联网搜索/);
+  assert.doesNotMatch(brief(bot, msg({ nativeReadUrl: true })), /联网搜索/);
+  assert.doesNotMatch(brief(bot, msg({ webText: '已有本轮结果' })), /联网搜索/);
+  bot.config.agentTools.webSearch = false;
+  const text = brief(bot, msg()) + toolOf(bot, 'context_lookup').description;
+  assert.doesNotMatch(text, /联网搜索|天气|热榜|网页搜索/);
+  assert.match(text, /本机时钟/);
+});
+
 test('清单随会话裁剪：群聊没有朋友圈和日记，非主人没有通讯录', () => {
   const { bot } = makeBot({ modules: { contacts: {}, diary: {}, moments: {} } });
   const names = message => catalog(bot, undefined, message).map(tool => tool.name);
 
-  assert.deepEqual(names(msg()), ['slang_lookup', 'knowledge_search', 'web_search', 'context_lookup',
+  assert.deepEqual(names(msg()), ['knowledge_search', 'web_search', 'context_lookup',
     'memory_recall', 'contact_lookup', 'self_status', 'diary_read', 'moments_read', 'voice_status', 'moments_interact']);
   // 群聊：朋友圈、日记只在私聊出现（沿用原来的门槛），通讯录仍可用（主人）
-  assert.deepEqual(names(msg({ chatType: 'group' })), ['slang_lookup', 'knowledge_search', 'web_search', 'context_lookup',
+  assert.deepEqual(names(msg({ chatType: 'group' })), ['knowledge_search', 'web_search', 'context_lookup',
     'memory_recall', 'contact_lookup', 'self_status', 'voice_status']);
   // 非主人：通讯录、日记、朋友圈全部下线
-  assert.deepEqual(names(msg({ isMaster: false })), ['slang_lookup', 'knowledge_search', 'web_search', 'context_lookup',
+  assert.deepEqual(names(msg({ isMaster: false })), ['knowledge_search', 'web_search', 'context_lookup',
     'memory_recall', 'self_status', 'voice_status']);
   // 非微信通道没有语音
   assert.deepEqual(names(msg({ platform: 'web' })).filter(name => name === 'voice_status'), []);

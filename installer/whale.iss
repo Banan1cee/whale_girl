@@ -170,6 +170,9 @@ Type: filesandordirs; Name: "{app}\runtime\dotnet"
 ; 整目录删 —— 这两个目录完全由安装包提供，聊天记忆与配置不在其中。
 Type: filesandordirs; Name: "{app}\personas"
 Type: filesandordirs; Name: "{app}\resources"
+; 旧的内置词库不再随包分发。仅清理安装资源，保留用户数据目录。
+Type: files; Name: "{app}\assets\abbrev.txt"
+Type: files; Name: "{app}\assets\slang.txt"
 ; 4.0.1 之后删掉的两个模块（webkit 控制台入口与没人调用的 B 站适配器）
 Type: files; Name: "{app}\src\http\static.js"
 Type: files; Name: "{app}\src\adapters\bilibili.js"
@@ -221,7 +224,6 @@ Source: "{#DocsDir}\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdi
 Source: "..\src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
 Source: "..\bridge\*"; DestDir: "{app}\bridge"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc,*.md"
 Source: "..\assets\personas\*"; DestDir: "{app}\assets\personas"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "persona-fight.json,persona-tieba.json"
-      Source: "..\assets\*.txt"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\stickers\*"; DestDir: "{app}\assets\stickers"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\tools\remote-console\1 - 下载或安装 Tailscale.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
 Source: "..\tools\remote-console\2 - 一键打开控制台.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion

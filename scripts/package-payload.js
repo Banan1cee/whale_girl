@@ -42,8 +42,7 @@ function plan(profile, root = ROOT) {
   const add = (source, target = source) => result.push({ source, target });
   add('LICENSE', profile === 'windows' ? 'docs/LICENSE' : 'LICENSE');
   if (profile === 'windows') return result;
-  for (const file of ['server.js', 'package.json', 'config/config.example.json', 'config/plugin-contract.json',
-    'assets/abbrev.txt', 'assets/slang.txt']) add(file);
+  for (const file of ['server.js', 'package.json', 'config/config.example.json', 'config/plugin-contract.json']) add(file);
   function tree(dir, accept) {
     for (const file of files(path.join(root, dir))) if (accept(file)) add(dir + '/' + file);
   }

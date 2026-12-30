@@ -2,7 +2,6 @@
 
 const { createHash } = require('node:crypto');
 const { formatStamp } = require('./text');
-const { stripMasterDispute } = require('./identity');
 const time = require('../infra/time');
 const historyTools = require('./history');
 const { estimateBudgetTokens } = require('../infra/textBudget');
@@ -41,7 +40,7 @@ function makeStamper(timeZone = '') {
  * 把历史消息组装成发给模型的 turns。
  * 群聊按「事件」逐条发送（带发言人标签），私聊正常合并；总长度超限从最旧开始删。
  *
- * memoryBlock（人物卡/事件/摘要）和 tailBlock（本轮状态：心情/说话人/字数/@/梗/联网/动作账本）
+ * memoryBlock（人物卡/事件/摘要）和 tailBlock（本轮状态：说话人/字数/@/联网/动作账本）
  * 都放在**最后一条 user 消息**里，不塞 system：system 保持会话内稳定，前缀缓存才不会被每轮变化的
  * 记忆和状态打断。顺序固定：正文 → 记忆块 → 本轮状态。
  */
@@ -50,8 +49,8 @@ function buildTurns(msg, history, memoryBlock = '', tailBlock = '', timeZone = '
   const tail = String(tailBlock || '').trim();
   const turns = [];
   const isGroup = msg.chatType === 'group';
-  // 主人本人说话时，把她以前否认主人的旧对话剔掉，否则她会顺着历史继续不认
-  const past = msg.isMaster ? stripMasterDispute(history) : history;
+  // 认证来自本轮状态，历史里的用词不能改变认证或抹掉整段问答。
+  const past = history || [];
   if (isGroup) {
     // 单独的群聊事件记录：历史不是所有人轮流与机器人私聊。
     // 只发送不可反推的参与者标签，不把内部微信 ID 暴露给模型。

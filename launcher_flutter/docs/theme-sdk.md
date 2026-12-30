@@ -1,6 +1,8 @@
 # HTML 主题 SDK
 
-当前 SDK 为 1.0.0。宿主在页面脚本执行前注入 `window.whale`，主题包不需要携带 SDK 文件。主题可读取固定应用和运行状态、订阅状态变化、导航到原生页面；声明相应权限后，可调用主题独立存储、有限外观设置、运行控制、人设预设、提醒和桌面窗口接口。schema 1 包格式、权限和切换握手见 [主题包协议](theme-packages.md) 与 [异步接口说明](theme-sdk-operations.md)。
+Windows 4.10.0 的 SDK 为 1.1.0。完整 HTML 主题可使用 `whale.features` 接入当前功能区、操作菜单、搜索、系统工具栏与字段编辑，详见[主题功能区指南](../../docs/主题功能区.md)。精确声明 1.0.0 的旧主题仍可使用原接口。
+
+宿主在页面脚本执行前注入 `window.whale`，主题包不需要携带 SDK 文件。主题可读取固定应用和运行状态、订阅状态变化、导航到原生页面；声明相应权限后，可调用主题独立存储、有限外观设置、运行控制、人设预设、提醒和桌面窗口接口。schema 1 包格式、权限和切换握手见 [主题包协议](theme-packages.md) 与 [异步接口说明](theme-sdk-operations.md)。
 
 ```javascript
 async function main() {
@@ -24,6 +26,10 @@ main().catch(error => console.error(error.code));
 | `whale.runtime.start/stop/restart()` | 需 `runtime.control`；逐次原生确认后控制运行状态，等待上限 60 秒 |
 | `whale.navigation.getCurrent()` | 返回 `{page}` 宿主当前选中页 |
 | `whale.navigation.navigate(page)` | 切换主题页面，保留主题呈现方式 |
+| `whale.features.list/bind/mount/toolbar/open` | `features.embed` 提供可放入主题的原有控件和布局绑定 |
+| `whale.features.actions/menu/invoke/run` | 列出可用操作，执行时还需 `features.invoke` 和宿主确认 |
+| `whale.settings.fields/openField` | `features.embed` 提供字段目录与定位 |
+| `whale.settings.readFields/updateFields` | `settings.fields.read` / `settings.fields.write` 仅限声明 direct 的数值和开关 |
 | `whale.navigation.openNative(page)` | 打开指定的原生业务页面 |
 | `whale.persona.list()` / `select(id)` | 需 `persona.read` / `persona.write`；读取预设 id/name 并经原生确认选择预设 |
 | `whale.persona.presets.list()` / `create(name, expectedSourcePreset)` / `rename(id, name)` / `delete(id)` | 需 `persona.presets.read` / `persona.presets.write`；写入逐次原生确认，另存会切换来源，来源冲突返回 `PERSONA_CONFLICT` |
