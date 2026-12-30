@@ -49,7 +49,7 @@ main().catch(error => console.error(error.code));
 | `whale.diagnostics.summary()` | 需 `diagnostics.read`；返回固定状态、计数与有限桥接状态 |
 | `whale.plugins.list({limit?})` | 需 `plugins.read`；返回已安装插件和主题的精简信息 |
 | `whale.window.minimize/maximize/restore()` | 需 `window`；执行受限窗口操作 |
-| `whale.events.on/off(name, callback)` | 支持 `runtime.changed`、`settings.changed`、`storage.changed`、`navigation.changed`；`on` 返回取消订阅函数 |
+| `whale.events.on/off(name, callback)` | 支持 `runtime.changed`、`settings.changed`、`storage.changed`、`navigation.changed` 和 `plugins.changed`。`on` 返回取消订阅函数 |
 
 ```javascript
 const unsubscribe = whale.events.on('runtime.changed', status => {
@@ -59,7 +59,9 @@ const unsubscribe = whale.events.on('runtime.changed', status => {
 // unsubscribe();
 ```
 
-宿主在文档完成加载后发送首次运行状态和有权限读取的外观设置，之后只推送变化。较晚注册的订阅者可以分别调用 `runtime.getStatus()` 与 `settings.get()` 获取当前快照。运行状态事件不携带配置及日志正文。`storage.changed` 只包含递增序号、操作类型和可选键名，不包含值；主题可在事件后调用 `storage.get(key)` 读取自己的最新值。重复注册同一函数仅保留一份，回调拿到只读快照。回调抛错不会中断其他回调。重载、加载失败和销毁时宿主解除监听，主题失效时停止推送。
+宿主在文档完成加载后发送首次运行状态和有权限读取的外观设置，之后只推送变化。较晚注册的订阅者可以分别调用 `runtime.getStatus()` 与 `settings.get()` 获取当前快照。运行状态事件不携带配置及日志正文。`storage.changed` 只包含递增序号、操作类型和可选键名，不包含值。主题可在事件后调用 `storage.get(key)` 读取自己的最新值。重复注册同一函数仅保留一份，回调拿到只读快照。回调抛错不会中断其他回调。重载、加载失败和销毁时宿主解除监听，主题失效时停止推送。
+
+4.10.0 起，声明 `plugins.read` 的可见主题在完成就绪握手后可收到 `plugins.changed`。事件只携带当前启动器会话内的 `{revision}`，不含路径、插件设置或授权内容。安装、更新、授权、停用和卸载后可重新调用 `whale.plugins.list()` 获取当前列表。启动和重新显示时可能收到最近的序号，连续的变化可能合并。首次进入页面也应主动读取列表，退出时取消订阅。
 
 页面名沿用 `status`、`persona`、`stickers`、`voice`、`moments`、`reminders`、`bridge`、`diagnostics`、`plugins`、`themes`、`settings`。打开原生页面后，该页面在本次主题会话内使用原生实现，切换主题后清除这个覆盖。宿主导航仍然保留。`navigation.navigate(page)` 只改变宿主选中页，并保持目标页使用主题；局部主题会移除该页已有的原生覆盖。完整主题保持同一 HTML 文档，由主题监听 `navigation.changed` 后自行切换面板。`getCurrent()` 可在候选初始化期间读取，`navigate()` 必须在激活后调用；接口不维护 HTML 路由历史，也不恢复任意 DOM 草稿。
 

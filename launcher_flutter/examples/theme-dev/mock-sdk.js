@@ -1,7 +1,7 @@
 /* Browser preview only. Load before your theme script, never ship in a theme ZIP. */
 (() => {
   if (window.whale) return;
-  const listeners = new Map(['runtime.changed', 'settings.changed', 'storage.changed', 'navigation.changed']
+  const listeners = new Map(['runtime.changed', 'settings.changed', 'storage.changed', 'navigation.changed', 'plugins.changed']
     .map(name => [name, new Set()]));
   let status = {running: false, ready: false, bridgeConnected: false,
     wechatConnected: false, uptimeSeconds: 0, busy: false};

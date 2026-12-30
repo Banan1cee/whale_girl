@@ -62,6 +62,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
     this.featureSearch,
     this.stateChanges,
     this.readStorageChange,
+    this.readPluginRevision,
   });
 
   final LauncherExecutableTheme theme;
@@ -75,6 +76,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
   final Listenable? stateChanges;
   final Listenable? featureSearch;
   final Map<String, Object?>? Function()? readStorageChange;
+  final int? Function()? readPluginRevision;
 
   @override
   Widget build(BuildContext context) {
@@ -95,6 +97,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
           featureSearch: featureSearch,
           stateChanges: stateChanges,
           readStorageChange: readStorageChange,
+          readPluginRevision: readPluginRevision,
         ),
       LauncherThemeSurfaceEngine.widget => _WidgetSpecSurface(
           theme: theme,
@@ -158,6 +161,7 @@ class _HtmlSurface extends StatefulWidget {
       this.featureSearch,
       this.stateChanges,
       this.readStorageChange,
+      this.readPluginRevision,
       required this.page});
 
   final LauncherExecutableTheme theme;
@@ -172,6 +176,7 @@ class _HtmlSurface extends StatefulWidget {
   final Listenable? stateChanges;
   final Listenable? featureSearch;
   final Map<String, Object?>? Function()? readStorageChange;
+  final int? Function()? readPluginRevision;
 
   @override
   State<_HtmlSurface> createState() => _HtmlSurfaceState();
@@ -294,6 +299,15 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       readNavigation: () => widget.onThemeRequest!(
           {'method': 'navigation.getCurrent', 'params': <String, Object?>{}}),
       readStorageChange: () => widget.readStorageChange?.call(),
+      readPluginRevision: () => widget.readPluginRevision?.call(),
+      emitPluginChange: (revision) {
+        if (!mounted || !_visible || _failureReported) return;
+        controller
+            .evaluateJavascript(
+                source:
+                    "window.dispatchEvent(new CustomEvent('whale:plugins.changed', {detail: {revision: $revision}}));")
+            .catchError((Object _) => null);
+      },
       emit: (status) {
         if (!mounted) return;
         controller

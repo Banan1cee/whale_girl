@@ -400,38 +400,42 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     _fullThemeKeys.removeWhere((theme, _) =>
         !identical(theme, candidate) &&
         !identical(theme, controller.activeExecutableTheme));
-    if (candidate == null) return _buildActive(context);
+    // 试载期间保持现有页面的元素树与 WebView，失败时原表单、焦点和滚动位置不变。
+    return Stack(fit: StackFit.expand, children: [
+      _buildActive(context),
+      if (candidate != null)
+        Positioned.fill(
+            child: ExcludeFocus(
+                child: IgnorePointer(
+                    child: Opacity(
+                        opacity: 0, child: _pendingSurface(candidate))))),
+    ]);
+  }
+
+  Widget _pendingSurface(LauncherExecutableTheme candidate) {
     final bridge = ThemeBridge(controller,
         isActive: () =>
             mounted && identical(controller.pendingTheme, candidate),
         openNative: (_) {},
         initializationPackage: candidate.package,
         initializationOnly: true);
-    return Stack(children: [
-      _buildActive(context),
-      Positioned.fill(
-          child: IgnorePointer(
-              child: Opacity(
-                  opacity: 0,
-                  child: LauncherThemeSurfaceHost(
-                    key: _fullThemeKey(candidate),
-                    theme: candidate,
-                    surface: candidate.fullSurface!,
-                    page: controller.page.name,
-                    onNavigate: (_) {},
-                    onThemeRequest: bridge.call,
-                    onThemeAsyncRequest: bridge.callAsync,
-                    onThemeReady: () async {
-                      try {
-                        await controller.confirmPendingTheme(candidate);
-                      } catch (_) {
-                        controller.rejectPendingTheme(candidate);
-                      }
-                    },
-                    onThemeFailure: () =>
-                        controller.rejectPendingTheme(candidate),
-                  )))),
-    ]);
+    return LauncherThemeSurfaceHost(
+      key: _fullThemeKey(candidate),
+      theme: candidate,
+      surface: candidate.fullSurface!,
+      page: controller.page.name,
+      onNavigate: (_) {},
+      onThemeRequest: bridge.call,
+      onThemeAsyncRequest: bridge.callAsync,
+      onThemeReady: () async {
+        try {
+          await controller.confirmPendingTheme(candidate);
+        } catch (_) {
+          controller.rejectPendingTheme(candidate);
+        }
+      },
+      onThemeFailure: () => controller.rejectPendingTheme(candidate),
+    );
   }
 
   Widget _buildActive(BuildContext context) {
@@ -548,6 +552,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                   featureSearch: embedded ? _featureSearch : null,
                   readStorageChange: () =>
                       controller.themeStorageChange(executable.package.id),
+                  readPluginRevision: bridge.pluginRevision,
                   onThemeRequest: bridge.call,
                   onThemeAsyncRequest: bridge.callAsync,
                   onThemeReady: () => controller.themeStartupGuard
@@ -772,6 +777,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       page: page.name,
       readStorageChange: () =>
           controller.themeStorageChange(executable.package.id),
+      readPluginRevision: bridge.pluginRevision,
       onThemeRequest: bridge.call,
       onThemeAsyncRequest: bridge.callAsync,
       stateChanges: controller,

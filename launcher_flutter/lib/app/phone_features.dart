@@ -190,7 +190,7 @@ class _PhoneFeatures {
       String action, Map<String, dynamic> body) async {
     final service = c.pluginMarket;
     final installed = {
-      for (final item in await service.listInstalled()) item.id: item
+      for (final item in await service.installedSnapshot()) item.id: item
     };
     final catalog = <String, PluginCatalogEntry>{};
     if (action == 'market-read' || action == 'market-install') {
@@ -223,7 +223,7 @@ class _PhoneFeatures {
                   : 'tool',
           'installed': old != null,
           'enabled': manifest.isTheme
-              ? c.activeThemePluginId == id
+              ? old != null && c.isCurrentTheme(old)
               : old?.enabled == true,
           'canInstall': _installable(catalog[id], old),
           'fullAccess': _needsDesktop(manifest),
@@ -268,11 +268,10 @@ class _PhoneFeatures {
     }
     if (item == null) throw const FormatException('电脑上未找到这个插件');
     if (action == 'market-remove' || body['enabled'] == false) {
-      if (c.activeThemePluginId == id) await c.clearThemePackage();
       if (action == 'market-remove') {
-        await service.uninstall(id);
+        await service.uninstall(id, expectedSha256: item.bundle.packageSha256);
       } else {
-        await service.disable(id);
+        await service.disable(id, expectedSha256: item.bundle.packageSha256);
       }
     } else if (body['enabled'] == true) {
       if (_needsDesktop(item.manifest)) {
@@ -286,7 +285,8 @@ class _PhoneFeatures {
             packageSha256: item.bundle.packageSha256,
             installDirectory: item.installDirectory);
       } else {
-        await service.enableForHost(id, c.version);
+        await service.enableForHost(id, c.version,
+            const PluginInstallPermissions(), item.bundle.packageSha256);
       }
     } else {
       throw const FormatException('插件开关状态无效');

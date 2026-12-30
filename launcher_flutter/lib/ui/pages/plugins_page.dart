@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -62,6 +63,7 @@ class PluginsPage extends StatefulWidget {
 }
 
 class _PluginsPageState extends State<PluginsPage> {
+  late final StreamSubscription<PluginInstallationChange> _changes;
   final TextEditingController _search = TextEditingController();
   List<PluginCatalogEntry> _catalog = const <PluginCatalogEntry>[];
   List<InstalledPlugin> _installed = const <InstalledPlugin>[];
@@ -119,17 +121,41 @@ class _PluginsPageState extends State<PluginsPage> {
   @override
   void initState() {
     super.initState();
+    _changes = market.installationChanges.listen(_pluginChanged);
     _detailScroll.addListener(_updateDisclaimerReadState);
     _refresh();
   }
 
   @override
   void dispose() {
+    unawaited(_changes.cancel());
     _search.dispose();
     _listScroll.dispose();
     _detailScroll.removeListener(_updateDisclaimerReadState);
     _detailScroll.dispose();
     super.dispose();
+  }
+
+  void _pluginChanged(PluginInstallationChange change) {
+    if (!mounted) return;
+    setState(() {
+      _installed = change.applyTo(_installed);
+      _pluginResidualIds = [
+        for (final id in _pluginResidualIds)
+          if (id != change.id) id,
+        if (change.hasResidualData) change.id,
+      ]..sort();
+      if (change.item != null) {
+        _legacyInstalled =
+            _legacyInstalled.where((old) => old.id != change.id).toList();
+      }
+      if (_settingsItem?.id == change.id &&
+          _settingsItem?.bundle.packageSha256 !=
+              change.item?.bundle.packageSha256) {
+        _settingsItem = null;
+        _status = '插件已更改，请重新打开设置。';
+      }
+    });
   }
 
   Future<void> _refresh({bool forceCatalog = false}) async {
@@ -165,7 +191,7 @@ class _PluginsPageState extends State<PluginsPage> {
                 .where((local) => !value.any((entry) => entry.id == local.id))
           ];
         }),
-        load('本地插件', market.listInstalled(), (value) {
+        load('本地插件', market.installedSnapshot(), (value) {
           _installed = value;
           _pluginResidualIds = market.residualPluginDataIds();
         }),
@@ -1001,7 +1027,7 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   bool _effectiveEnabled(InstalledPlugin item) =>
-      item.manifest.isTheme ? c.activeThemePluginId == item.id : item.enabled;
+      item.manifest.isTheme ? c.isCurrentTheme(item) : item.enabled;
 
   static const _documents = <String>[
     '插件下载指南',
@@ -1171,10 +1197,6 @@ class _PluginsPageState extends State<PluginsPage> {
       if (installed.manifest.isTheme) {
         // 本地包已通过校验，确认应用无需等待在线目录。
         setState(() {
-          _installed = [
-            ..._installed.where((item) => item.id != installed.id),
-            installed
-          ];
           _installedView = true;
           if (_embeddedSection == null) _section = _MarketSection.themes;
           _status = '已安装 ${installed.manifest.name}。可在「外观与主题」中切换。';
@@ -1182,8 +1204,6 @@ class _PluginsPageState extends State<PluginsPage> {
         await _enablePlugin(installed);
         return;
       }
-      await _refresh();
-      if (!mounted) return;
       setState(() => _status = '已安装 ${bundle.manifest.name}。');
     } catch (error) {
       if (!mounted) return;
@@ -1268,9 +1288,8 @@ class _PluginsPageState extends State<PluginsPage> {
       final bundle =
           await market.downloadPackage(entry, hostVersion: c.version);
       if (!mounted) return;
-      await market.install(bundle,
+      final installed = await market.install(bundle,
           replaceExisting: existing != null, hostVersion: c.version);
-      await _refresh();
       if (!mounted) return;
       setState(() => _status = '已安装 ${entry.name}，当前未启用。');
       final enable = await showAppDialog(
@@ -1282,10 +1301,7 @@ class _PluginsPageState extends State<PluginsPage> {
         cancel: '稍后',
         danger: entry.manifest.level == 4,
       );
-      if (enable) {
-        final installed = _installedFor(entry.id);
-        if (installed != null) await _enablePlugin(installed);
-      }
+      if (enable && mounted) await _enablePlugin(installed);
     } catch (error) {
       if (!mounted) return;
       setState(() => _status = '安装失败：$error');
@@ -1320,7 +1336,6 @@ class _PluginsPageState extends State<PluginsPage> {
           item: item,
         );
         if (!applied || !mounted) return;
-        await _refresh();
         if (mounted) setState(() => _status = '已选中主题 ${manifest.name}。');
       } catch (error) {
         if (mounted) setState(() => _status = '应用主题失败：$error');
@@ -1334,8 +1349,7 @@ class _PluginsPageState extends State<PluginsPage> {
     if (permissions == null || !mounted) return;
     setState(() => _busyId = item.id);
     try {
-      await market.enableForHost(item.id, c.version, permissions);
-      await _refresh();
+      await market.enableForHost(item.id, c.version, permissions, item.bundle.packageSha256);
       if (mounted) setState(() => _status = '已启用 ${manifest.name}。');
     } catch (error) {
       if (!mounted) return;
@@ -1361,14 +1375,12 @@ class _PluginsPageState extends State<PluginsPage> {
     if (!mounted) return;
     setState(() => _busyId = item.id);
     try {
-      final restored = await market.rollbackTheme(item.id);
-      if (c.activeThemePluginId == item.id) {
-        await c.clearThemePackage();
-      }
-      await _refresh();
+      final restored = await market.rollbackTheme(item.id,
+          expectedSha256: item.bundle.packageSha256);
       if (mounted) {
-        setState(() => _status =
-            '已恢复 ${item.manifest.name} v${restored.manifest.version}，点击启用后应用。');
+        setState(() => _status = c.isCurrentTheme(restored)
+            ? '已恢复正在使用的主题版本。'
+            : '已恢复 ${item.manifest.name} v${restored.manifest.version}，点击启用后应用。');
       }
     } catch (error) {
       if (mounted) setState(() => _status = '恢复上一版失败：$error');
@@ -1385,11 +1397,7 @@ class _PluginsPageState extends State<PluginsPage> {
     }
     setState(() => _busyId = item.id);
     try {
-      await market.disable(item.id);
-      if (item.manifest.isTheme && c.activeThemePluginId == item.id) {
-        await c.clearThemePackage();
-      }
-      await _refresh();
+      await market.disable(item.id, expectedSha256: item.bundle.packageSha256);
       if (mounted) setState(() => _status = '已停用 ${item.manifest.name}。');
     } catch (error) {
       if (mounted) setState(() => _status = '停用失败：$error');
@@ -1416,11 +1424,7 @@ class _PluginsPageState extends State<PluginsPage> {
     }
     setState(() => _busyId = item.id);
     try {
-      if (item.manifest.isTheme && c.activeThemePluginId == item.id) {
-        await c.clearThemePackage();
-      }
-      await market.uninstall(item.id);
-      await _refresh();
+      await market.uninstall(item.id, expectedSha256: item.bundle.packageSha256);
       if (mounted) {
         setState(() {
           _status = '已卸载 ${item.manifest.name}。';
@@ -1437,6 +1441,9 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _openSettings(InstalledPlugin item) async {
     try {
       final current = await market.readSettings(item.id);
+      if (_installedFor(item.id)?.bundle.packageSha256 != item.bundle.packageSha256) {
+        throw const PluginMarketException('插件已更改，请重新打开设置。');
+      }
       if (mounted) {
         setState(() {
           _settingsItem = item;
@@ -2092,16 +2099,17 @@ class _PluginsPageState extends State<PluginsPage> {
                                         ],
                                       )))),
                   ]))),
-      if (_settingsItem != null)
+      if (_settingsItem case final editing?)
         Positioned.fill(
             child: _secondary(
                 PluginSettingsEditor(
                     key: _settingsKey,
-                    item: _settingsItem!,
+                    item: editing,
                     current: _settingsValue,
                     drafts: c.themeSettingsDrafts,
                     save: (settings) =>
-                        market.saveSettings(_settingsItem!.id, settings),
+                        market.saveSettings(editing.id, settings,
+                            expectedSha256: editing.bundle.packageSha256),
                     onClose: () {
                       _settingsKey.currentState?.discardDraft();
                       setState(() => _settingsItem = null);
@@ -2664,19 +2672,8 @@ class _PluginsPageState extends State<PluginsPage> {
       for (final preview in previews) {
         final name = preview.manifest.name;
         try {
-          final installed = await service.applyLegacyUpgrade(preview);
+          await service.applyLegacyUpgrade(preview);
           succeeded.add('$name：已升级，等待重新授权。');
-          if (mounted) {
-            setState(() {
-              _legacyInstalled = _legacyInstalled
-                  .where((item) => item != preview.source)
-                  .toList();
-              _installed = [
-                ..._installed.where((item) => item.id != installed.id),
-                installed,
-              ];
-            });
-          }
         } catch (error) {
           failed.add('$name：${_legacyUpgradeError(error)}');
         }

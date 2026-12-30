@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_controller.dart';
@@ -39,6 +41,7 @@ class _ThemesPageState extends State<ThemesPage> {
   String? _error;
   String? _busyId;
   late bool _visible;
+  late final StreamSubscription<PluginInstallationChange> _changes;
   int _loadRevision = 0;
 
   LauncherAppController get c => widget.controller;
@@ -47,12 +50,14 @@ class _ThemesPageState extends State<ThemesPage> {
   void initState() {
     super.initState();
     _visible = c.page == LauncherPage.themes;
+    _changes = c.pluginMarket.installationChanges.listen(_pluginChanged);
     c.addListener(_pageChanged);
     _load();
   }
 
   @override
   void dispose() {
+    unawaited(_changes.cancel());
     c.removeListener(_pageChanged);
     super.dispose();
   }
@@ -61,8 +66,44 @@ class _ThemesPageState extends State<ThemesPage> {
     final visible = c.page == LauncherPage.themes;
     if (visible == _visible) return;
     _visible = visible;
-    // IndexedStack 保留离开的管理页，回来时重新读取插件市场刚安装的包。
-    if (visible) _load();
+    if (visible &&
+        (widget.loadInstalledThemes != null ||
+            _error != null ||
+            !c.pluginMarket.watchingInstallations)) {
+      _load();
+    }
+  }
+
+  void _pluginChanged(PluginInstallationChange change) {
+    if (!mounted || widget.loadInstalledThemes != null) return;
+    if (change.item?.manifest.isTheme != true &&
+        !_themes.any((item) => item.id == change.id)) {
+      return;
+    }
+    setState(() {
+      _themes = _sortedThemes(change.applyTo(_themes));
+    });
+  }
+
+  List<InstalledPlugin> _sortedThemes(List<InstalledPlugin> installed) {
+    final themes = installed.where((item) => item.manifest.isTheme).toList();
+    themes.sort((a, b) {
+      String name(InstalledPlugin item) {
+        try {
+          return (item.bundle.theme ??
+                  LauncherThemePackage.parse(item.bundle.entryBytes,
+                      allowExecutable: true))
+              .name
+              .toLowerCase();
+        } catch (_) {
+          return item.manifest.name.toLowerCase();
+        }
+      }
+
+      final byName = name(a).compareTo(name(b));
+      return byName != 0 ? byName : a.id.compareTo(b.id);
+    });
+    return themes;
   }
 
   Future<void> _load() async {
@@ -73,27 +114,10 @@ class _ThemesPageState extends State<ThemesPage> {
     });
     try {
       final installed = await (widget.loadInstalledThemes?.call() ??
-          c.pluginMarket.listInstalled());
+          c.pluginMarket.installedSnapshot());
       if (!mounted || revision != _loadRevision) return;
-      final themes = installed.where((item) => item.manifest.isTheme).toList();
-      themes.sort((a, b) {
-        String name(InstalledPlugin item) {
-          try {
-            return (item.bundle.theme ??
-                    LauncherThemePackage.parse(item.bundle.entryBytes,
-                        allowExecutable: true))
-                .name
-                .toLowerCase();
-          } catch (_) {
-            return item.manifest.name.toLowerCase();
-          }
-        }
-
-        final byName = name(a).compareTo(name(b));
-        return byName != 0 ? byName : a.id.compareTo(b.id);
-      });
       setState(() {
-        _themes = themes;
+        _themes = _sortedThemes(installed);
       });
     } catch (error) {
       if (mounted && revision == _loadRevision) {
@@ -159,7 +183,7 @@ class _ThemesPageState extends State<ThemesPage> {
               ? null
               : () sync* {
                   for (final item in _themes) {
-                    if (item.id == c.activeThemePluginId) continue;
+                    if (c.isCurrentTheme(item)) continue;
                     yield ThemeActionChoice((
                       item.id,
                       item.bundle.packageSha256
@@ -271,7 +295,8 @@ class _ThemesPageState extends State<ThemesPage> {
           LauncherThemePackage.parse(item.bundle.entryBytes,
               allowExecutable: true);
       final description = theme.metadata['description'];
-      final active = item.id == activeId;
+      final active = c.isCurrentTheme(item);
+      final replacement = !active && item.id == activeId;
       return Card(
         key: ValueKey<String>(item.id),
         margin: const EdgeInsets.only(bottom: 12),
@@ -301,9 +326,18 @@ class _ThemesPageState extends State<ThemesPage> {
                 else
                   FilledButton.tonal(
                     onPressed: _busyId == null ? () => _apply(item) : null,
-                    child: Text(_busyId == item.id ? '正在切换…' : '应用主题'),
+                    child: Text(_busyId == item.id
+                        ? '正在切换…'
+                        : replacement
+                            ? '应用新版'
+                            : '应用主题'),
                   ),
               ]),
+              if (replacement) ...[
+                const SizedBox(height: 8),
+                Text('当前仍使用之前确认的版本。应用成功后才会切换。',
+                    style: TextStyle(color: colors.text2)),
+              ],
               if (description is String && description.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Text(description, style: TextStyle(color: colors.text2)),

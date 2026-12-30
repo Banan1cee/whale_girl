@@ -356,10 +356,12 @@ interface WhaleThemeSDK {
     on(name: 'runtime.changed', listener: (status: Readonly<WhaleRuntimeStatus>) => void): () => void;
     on(name: 'settings.changed', listener: (settings: Readonly<WhaleSettingsSnapshot>) => void): () => void;
     on(name: 'storage.changed', listener: (change: Readonly<WhaleStorageChange>) => void): () => void;
+    on(name: 'plugins.changed', listener: (change: Readonly<{revision: number}>) => void): () => void;
     on(name: 'navigation.changed', listener: (state: Readonly<WhaleNavigationState>) => void): () => void;
     off(name: 'runtime.changed', listener: (status: Readonly<WhaleRuntimeStatus>) => void): void;
     off(name: 'settings.changed', listener: (settings: Readonly<WhaleSettingsSnapshot>) => void): void;
     off(name: 'storage.changed', listener: (change: Readonly<WhaleStorageChange>) => void): void;
+    off(name: 'plugins.changed', listener: (change: Readonly<{revision: number}>) => void): void;
     off(name: 'navigation.changed', listener: (state: Readonly<WhaleNavigationState>) => void): void;
   };
 }

@@ -70,6 +70,11 @@ class ThemeBridge {
       _package?.metadata['permissions'] is List &&
       (_package!.metadata['permissions'] as List).contains(permission);
 
+  int? pluginRevision() =>
+      _isCurrent && !initializationOnly && _declared('plugins.read')
+          ? controller.pluginMarket.installationRevision
+          : null;
+
   Future<Map<String, Object?>> callAsync(Object? request) async {
     final result = await _dispatch(request);
     if (result['ok'] == true &&
@@ -595,7 +600,8 @@ class ThemeBridge {
     if (method == 'diagnostics.summary' || method == 'plugins.list') {
       final service = ThemeBusinessSummaryService(
           readSnapshot: () => controller.snapshot,
-          loadInstalled: controller.pluginMarket.listInstalled,
+          loadInstalled: controller.pluginMarket.installedSnapshot,
+          isCurrentTheme: controller.isCurrentTheme,
           hasPermission: _declared,
           isActive: () => _isCurrent);
       if (method == 'diagnostics.summary' && params.isNotEmpty) {

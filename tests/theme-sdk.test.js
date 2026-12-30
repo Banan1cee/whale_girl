@@ -88,6 +88,12 @@ async function main() {
     changedStorage.push(value);
   };
   const stopStorage = window.whale.events.on('storage.changed', storageListener);
+  const revisions = [];
+  const stopPlugins = window.whale.events.on('plugins.changed', event => revisions.push(event.revision));
+  events.get('whale:plugins.changed')({detail: {revision: 1}});
+  stopPlugins();
+  events.get('whale:plugins.changed')({detail: {revision: 2}});
+  assert.deepEqual(revisions, [1]);
   events.get('whale:settings.changed')({detail: {theme: 'light'}});
   events.get('whale:storage.changed')({detail: {revision: 1, operation: 'set', key: 'density'}});
   stopSettings();
