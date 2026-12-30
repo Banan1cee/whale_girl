@@ -80,4 +80,48 @@ void main() {
             'windows'),
         isNull);
   });
+
+  test('合法 force_after_hours（0 与正常正数）在两个入口仍按原时间闸策略处理', () {
+    final base = <String, dynamic>{
+      'latest': '4.9.3',
+      'epoch': 1,
+      'released_at': '2026-01-01T00:00:00Z',
+    };
+    final beforeWindow = DateTime.utc(2026, 1, 1, 2);
+    final afterWindow = DateTime.utc(2026, 1, 1, 13);
+
+    for (final hours in <num>[0, 12]) {
+      final direct =
+          LauncherUpdate.parse(jsonEncode({...base, 'force_after_hours': hours}));
+      final feed = LauncherUpdate.fromFeed(
+          jsonEncode({
+            ...base,
+            'platform': 'windows',
+            'tag': 'windows-v4.9.3',
+            'files': ['whale-girl-4.9.3-setup.exe'],
+            'force_after_hours': hours,
+          }),
+          'windows');
+
+      expect(direct, isNotNull, reason: '直接清单 force_after_hours=$hours 不应被拒绝');
+      expect(feed, isNotNull, reason: '平台清单 force_after_hours=$hours 不应被拒绝');
+
+      // 0 小时立即到期；12 小时在 2 小时时点未到闸、13 小时时点已到闸。
+      expect(direct!.evaluate('4.6.4', 1, now: afterWindow).policy,
+          LauncherUpdatePolicy.force);
+      expect(feed!.evaluate('4.6.4', 0, now: afterWindow).policy,
+          LauncherUpdatePolicy.force);
+
+      final earlyDirect = direct.evaluate('4.6.4', 1, now: beforeWindow).policy;
+      final earlyFeed = feed.evaluate('4.6.4', 0, now: beforeWindow).policy;
+      if (hours == 0) {
+        expect(earlyDirect, LauncherUpdatePolicy.force);
+        expect(earlyFeed, LauncherUpdatePolicy.force);
+      } else {
+        expect(earlyDirect, LauncherUpdatePolicy.notify);
+        expect(earlyFeed, LauncherUpdatePolicy.notify);
+      }
+    }
+  });
+
 }
