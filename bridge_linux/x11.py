@@ -149,7 +149,7 @@ def active_xid() -> int:
 
 
 class X11WindowController:
-    def find_main_window(self, pid: int, title: str = "") -> WindowInfo:
+    def find_main_window(self, pid: int, title: str = "", *, frame_bounds: tuple[int, int, int, int] | None = None) -> WindowInfo:
         wanted_pid = int(pid)
         wanted_title = str(title or "").strip()
         matches = []
@@ -165,6 +165,12 @@ class X11WindowController:
             matches.append(info)
         if not matches:
             raise X11WindowError("main_window_missing", "找不到属于当前微信 PID 的主窗口")
+        if len(matches) > 1 and frame_bounds and len(frame_bounds) == 4 and min(frame_bounds[2:]) > 0:
+            # Match all four AT-SPI frame coordinates against standard 1x/2x X11 scaling.
+            # Never guess based on window size, order, or the PID alone.
+            proven = [info for info in matches if any(all(abs(p - scale * a) <= 4 for p, a in zip(info.bounds, frame_bounds)) for scale in (1, 2))]
+            if len(proven) == 1:
+                return proven[0]
         if len(matches) > 1:
             raise X11WindowError("main_window_ambiguous", "当前微信 PID 对应多个候选主窗口")
         return matches[0]

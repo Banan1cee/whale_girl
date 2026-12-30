@@ -99,7 +99,11 @@ class AtspiNavigationAdapter:
         else:
             application = self.client.find_application()
             controller = X11WindowController()
-            window = controller.activate(controller.find_main_window(application.get_process_id()))
+            target = matches[0]
+            frames = [item for item in _walk(application) if item.role == "frame" and _visible(item.node) and target.path[:len(item.path)] == item.path]
+            if len(frames) != 1:
+                raise AtspiBridgeError("session_frame_ambiguous", "conversation frame is not unique")
+            window = controller.activate(controller.find_main_window(application.get_process_id(), frame_bounds=_bounds(frames[0].node)))
             matches = exact()
             if len(matches) != 1:
                 raise AtspiBridgeError('session_changed', 'conversation changed before activation')

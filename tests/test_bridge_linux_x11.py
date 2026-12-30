@@ -66,6 +66,16 @@ class BridgeLinuxX11Tests(unittest.TestCase):
         ):
             self.assertEqual(X11WindowController().find_main_window(200, 'File Transfer').xid, 2)
 
+    def test_weixin_window_requires_unique_scaled_frame_match(self):
+        windows = [x11.WindowInfo(1, 200, "Weixin", (439, 229, 560, 440)), x11.WindowInfo(2, 200, "Weixin", (0, 86, 1440, 814))]
+        with mock.patch.object(x11, "client_window_ids", return_value=(1, 2)), mock.patch.object(x11, "window_info", side_effect=lambda i: windows[i-1]):
+            self.assertEqual(X11WindowController().find_main_window(200, "File Transfer", frame_bounds=(0,43,722,408)).xid, 2)
+            with self.assertRaises(X11WindowError):
+                X11WindowController().find_main_window(200, "File Transfer", frame_bounds=(20,20,300,300))
+            windows[0] = x11.WindowInfo(1, 200, "Weixin", (0,86,1440,814))
+            with self.assertRaises(X11WindowError):
+                X11WindowController().find_main_window(200, "File Transfer", frame_bounds=(0,43,722,408))
+
     def test_two_weixin_windows_are_rejected(self):
         with mock.patch.object(x11, 'client_window_ids', return_value=(1, 2)), mock.patch.object(
             x11, 'window_info', side_effect=[

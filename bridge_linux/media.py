@@ -108,7 +108,7 @@ class ImageClipboardSender:
         try:
             pid = int(nodes.application.get_process_id())
             controller = X11WindowController()
-            window = controller.find_main_window(pid, target)
+            window = controller.find_main_window(pid, target, frame_bounds=nodes.frame_bounds)
             window = controller.activate(window)
             if nodes.input_node.get_component_iface().grab_focus() is False:
                 raise MediaError('editor_focus_failed', 'image editor could not receive focus')
@@ -269,7 +269,7 @@ class VoicePressSender:
         try:
             pid = int(nodes.application.get_process_id())
             controller = X11WindowController()
-            window = controller.find_main_window(pid, target)
+            window = controller.find_main_window(pid, target, frame_bounds=nodes.frame_bounds)
             window = controller.activate(window)
         except (X11WindowError, OSError, ValueError) as exc:
             raise MediaError(

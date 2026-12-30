@@ -609,7 +609,7 @@ class AtspiWechat:
             raise AtspiBridgeError("window_pid_unavailable", "无法取得微信 PID，拒绝鼠标点击") from exc
         controller = X11WindowController()
         try:
-            window = controller.find_main_window(pid, nodes.title)
+            window = controller.find_main_window(pid, nodes.title, frame_bounds=nodes.frame_bounds)
             window = controller.activate(window)
             fresh = self.nodes(wanted)
             if fresh.title != nodes.title or _text_value(fresh.input_node) != payload:
