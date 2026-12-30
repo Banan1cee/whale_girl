@@ -78,6 +78,10 @@ function runProcess(command, args, options = {}) {
 function runPowerShell(file, args = [], options = {}) {
   const env = { ...(options.env || process.env) };
   delete env.PSModulePath;
+  if (!options.env && ['stop-all.ps1', 'probe.ps1'].includes(path.basename(file))) {
+    delete env.WHALE_DATA_HOME;
+    delete env.WHALE_CONFIG_HOME;
+  }
   return runProcess('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { ...options, env });
 }
 
@@ -386,6 +390,160 @@ test('Windows 短路径保留中文和空格目录的实际归属', t => {
   assert.equal(fs.realpathSync.native(shortPathFor(dir)), fs.realpathSync.native(dir));
 });
 
+function isolatedStop(t, desktop, mode = 'both') {
+  const folder = makeFixture(t, 'ws-');
+  const app = path.join(folder, '应用 A');
+  const env = { ...process.env, LOCALAPPDATA: folder, USERPROFILE: folder,
+    WHALE_DATA_HOME: '', WHALE_CONFIG_HOME: '', XDG_DATA_HOME: '', XDG_CONFIG_HOME: '' };
+  const dataOnly = mode.startsWith('data-');
+  const configOnly = mode.startsWith('config-');
+  const xdg = mode.endsWith('-xdg');
+  const data = mode === 'default' ? path.join(app, 'data') : configOnly
+    ? path.join(folder, xdg ? 'xdg-data' : '.local/share', 'whale-girl') : path.join(folder, '数据 B');
+  const config = mode === 'default' ? data : dataOnly
+    ? path.join(folder, xdg ? 'xdg-config' : '.config', 'whale-girl') : path.join(folder, '配置 C');
+  if (mode === 'both') Object.assign(env, { WHALE_DATA_HOME: data, WHALE_CONFIG_HOME: config });
+  if (dataOnly) env.WHALE_DATA_HOME = '~/数据 B';
+  if (configOnly) env.WHALE_CONFIG_HOME = '~/配置 C';
+  if (xdg) Object.assign(env, { XDG_DATA_HOME: '~/xdg-data', XDG_CONFIG_HOME: '~/xdg-config' });
+  const pid = 789123;
+  const harness = path.join(folder, 'isolated-stop.ps1');
+  copyScript('stop-all.ps1', app);
+  // 枚举、进程查询与终止均由夹具接管，真实脚本只对临时管道或回环测试服务器发请求。
+  writeFile(harness, String.raw`
+$app = Join-Path $PSScriptRoot '应用 A'
+function Get-CimInstance {
+  if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'gone')) { return }
+  [pscustomobject]@{ Name='node.exe'; ProcessId=789123; CommandLine=$env:FIXTURE_CMD }
+}
+function Get-Process { [pscustomobject]@{ Id=789123 } }
+function Start-Sleep {}
+function taskkill.exe {
+  [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'gone'), 'simulated')
+  $global:LASTEXITCODE = 0
+}
+& (Join-Path $app 'scripts\stop-all.ps1') -AppRoot $app
+exit $LASTEXITCODE
+`, true);
+  const entry = 'node.exe "' + path.join(app, 'server.js') + '"' + (desktop ? ' --desktop-pipe' : '');
+  const owner = { version: 1, purpose: 'server', pid, host: os.hostname() };
+  const lock = extra => writeFile(path.join(data, '.data.lock'), JSON.stringify({ ...owner, ...extra }));
+  const run = (cmd = entry) => runPowerShell(harness, [], { cwd: folder, env: { ...env, FIXTURE_CMD: cmd } });
+  const paused = path.join(data, 'PAUSED');
+  const gone = path.join(folder, 'gone');
+  return { folder, app, data, config, pid, lock, run, paused, gone, entry };
+}
+
+test('stop-all 隔离自定义数据目录的本机管道，校验入口和锁后才请求原启动器', async t => {
+  if (!isWindows) return t.skip('Windows PowerShell');
+  const f = isolatedStop(t, true);
+  const id = require('node:crypto').createHash('sha256').update(f.app.toUpperCase()).digest('hex').toUpperCase();
+  const key = 'B'.repeat(64);
+  const pipe = 'whale-launcher-' + id + '-' + require('node:crypto').randomBytes(16).toString('hex').toUpperCase();
+  const requests = [];
+  const control = require('node:net').createServer(socket => {
+    let text = '';
+    socket.on('data', chunk => {
+      text += chunk;
+      if (!text.includes('\n')) return;
+      if (!text.startsWith(key + ' ')) return socket.destroy();
+      requests.push(JSON.parse(text.slice(key.length + 1)));
+      writeFile(f.gone, 'launcher');
+      socket.end(JSON.stringify({ ok: true, pid: f.pid }));
+    });
+  });
+  await new Promise((resolve, reject) => control.once('error', reject).listen('\\\\.\\pipe\\' + pipe, resolve));
+  t.after(() => control.close());
+  writeFile(path.join(f.folder, 'WhaleGirlRemoteConsole', 'launcher-' + id + '.json'), JSON.stringify({ key, pipe }));
+  f.lock({ pid: f.pid + 1 });
+  assert.notEqual((await f.run()).status, 0);
+  f.lock({});
+  assert.notEqual((await f.run('node.exe "C:\\elsewhere\\server.js" --desktop-pipe')).status, 0);
+  assert.notEqual((await f.run(f.entry.replace('node.exe ', 'node.exe unrelated.js '))).status, 0);
+  assert.equal(requests.length, 0);
+  assert.equal(fs.existsSync(f.paused), false);
+  const result = await f.run();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(requests, [{ action: 'stop-owned-kernel', payload: { pid: f.pid } }]);
+  assert.equal(fs.readFileSync(f.gone, 'utf8'), 'launcher');
+  assert.equal(fs.existsSync(f.paused), true);
+  assert.equal(fs.existsSync(path.join(f.app, 'data', 'PAUSED')), false);
+});
+
+for (const mode of ['both', 'default', 'data-xdg', 'data-home', 'config-xdg', 'config-home', 'data-legacy']) {
+  test('stop-all 隔离 HTTP 保存校验 ' + mode, async t => {
+    if (!isWindows) return t.skip('Windows PowerShell');
+    const custom = mode !== 'default';
+    const f = isolatedStop(t, false, mode);
+    const id = '1'.repeat(32);
+    const posts = [];
+    let changed = mode === 'both';
+    let wrongHealth = false;
+    let replaceOwner = false;
+    const server = await listen((req, res) => {
+      const expected = req.headers['x-whale-expected-instance'];
+      if (custom) res.setHeader('X-Whale-Instance', wrongHealth ? '2'.repeat(32) : id);
+      if (req.url === '/healthz') {
+        assert.equal(req.headers['x-bot-token'], undefined);
+        if (replaceOwner) f.lock({ transport: 'http', instanceId: '3'.repeat(32) });
+        return sendJson(res, 200, { ok: true, up: true, service: 'whale-girl', pid: f.pid });
+      }
+      if (req.url !== '/api/runtime/prepare-stop' || req.method !== 'POST') return sendJson(res, 404, {});
+      posts.push([expected, req.headers['x-bot-token']]);
+      if (changed && expected === id) return sendJson(res, 409, { ok: false });
+      sendJson(res, 200, { ok: true });
+    });
+    t.after(() => server.close());
+    writeFile(path.join(f.data, 'server-port.txt'), String(server.port));
+    const current = path.join(f.config, 'config.json');
+    writeFile(path.join(f.app, 'config.json'), JSON.stringify({ gateway: { wechat: { inboundToken: 'legacy' } } }));
+    if (mode !== 'data-legacy') writeFile(current, JSON.stringify({ gateway: { wechat: { inboundToken: 'fixture' } } }));
+    const identity = custom ? { transport: 'http', instanceId: id } : {};
+    if (mode === 'both' || !custom) {
+      f.lock({ ...identity, pid: f.pid + 1 });
+      assert.notEqual((await f.run()).status, 0);
+      assert.equal(posts.length, 0);
+    }
+    if (mode === 'config-xdg') {
+      writeDataLock(f.app, f.pid);
+      writeFile(path.join(f.app, 'data', 'server-port.txt'), String(server.port));
+      assert.notEqual((await f.run()).status, 0);
+      assert.equal(posts.length, 0);
+      assert.equal(fs.existsSync(f.paused), false);
+    }
+    f.lock(identity);
+    if (mode === 'data-legacy') {
+      writeFile(current, '{"broken":"do-not-log"');
+      const broken = await f.run();
+      assert.notEqual(broken.status, 0);
+      assert.doesNotMatch(broken.stdout + broken.stderr, /do-not-log/);
+      fs.unlinkSync(current);
+      replaceOwner = true;
+      assert.notEqual((await f.run()).status, 0);
+      assert.equal(posts.length, 0);
+      assert.equal(fs.existsSync(f.paused), false);
+      replaceOwner = false;
+      f.lock(identity);
+    }
+    if (mode === 'both') {
+      wrongHealth = true;
+      assert.notEqual((await f.run()).status, 0);
+      assert.equal(posts.length, 0);
+      wrongHealth = false;
+      assert.notEqual((await f.run()).status, 0);
+      assert.deepEqual(posts, [[id, 'fixture']]);
+      assert.equal(fs.existsSync(f.paused), false);
+      assert.equal(fs.existsSync(f.gone), false);
+      changed = false;
+    }
+    const result = await f.run();
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(posts.at(-1), [custom ? id : undefined, mode === 'data-legacy' ? 'legacy' : 'fixture']);
+    assert.equal(fs.existsSync(f.paused), true);
+    assert.equal(fs.readFileSync(f.gone, 'utf8'), 'simulated');
+  });
+}
+
 test('stop-all 桌面管道只接受原启动器的保存停止确认，不强杀或回退旧端口', { timeout: 45000 }, async t => {
   if (!isWindows) return t.skip('Windows PowerShell');
   // 控制文件带 64 位目录标识，放在用户目录下，避免再叠加安装目录的长度。
@@ -402,7 +560,7 @@ test('stop-all 桌面管道只接受原启动器的保存停止确认，不强�
   // 启动器可能从短路径启动，而 PowerShell 的 GetFullPath 会展开它。
   const alias = shortPathFor(fixture);
   const id = crypto.createHash('sha256').update(alias.toUpperCase()).digest('hex').toUpperCase();
-  const env = { ...process.env, LOCALAPPDATA: localAppData };
+  const env = { ...process.env, LOCALAPPDATA: localAppData, WHALE_DATA_HOME: '', WHALE_CONFIG_HOME: '' };
   const file = path.join(fixture, 'server.js');
   writeFile(file, "console.log('READY fixture');process.stdin.once('data', () => process.exit(0));");
   // 不把模拟服务的 cwd 放在待删除目录，避免 Windows 在失败用例清理时锁目录。

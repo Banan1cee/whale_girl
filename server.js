@@ -83,7 +83,9 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
   // 与离线迁移共用同一把 data 目录排他锁：先拿到所有权，再 recoverRestore / 开 Store。
   // 这样「服务先起 / 迁移先跑」两个方向都靠原子锁排序，而不是读一下锁再各自开库。
   const dataDir = runtimePaths.dataDir;
-  const lock = dataLock.acquire({ dataDir, purpose: 'server' });
+  const lock = dataLock.acquire({
+    dataDir, purpose: 'server', serverTransport: session ? 'ipc' : 'http',
+  });
   let lockReleased = false;
   const releaseLock = () => {
     if (lockReleased) return;
@@ -196,6 +198,13 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
     if (session) {
       res.setHeader('Connection', 'close');
       if (!localIpc.authorize(req, session)) return json(res, 403, { ok: false, error: '本地会话无效' });
+    } else if (req.headers['x-whale-expected-instance'] !== undefined) {
+      // 健康检查后端口可能已换主。对每个带目标的 HTTP 请求先验收件实例，
+      // 再走原有鉴权与路由。兼容外部 HTTP 调用，实例标识本身不授予任何权限。
+      if (req.headers['x-whale-expected-instance'] !== lock.owner.instanceId) {
+        return json(res, 409, { ok: false, code: 'kernel_instance_mismatch', error: '目标内核已切换，请重新确认连接' });
+      }
+      res.setHeader('X-Whale-Instance', lock.owner.instanceId);
     }
     handler(req, res);
   });

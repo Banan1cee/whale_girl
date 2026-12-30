@@ -9,9 +9,17 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 224 | Windows 内核在收完请求后立即断开，启动器仍等到超时 | 同步读写失败时状态字段仍可能显示为等待中，客户端误等不会到来的完成事件 | 按本次读写的返回状态识别断开，只等待确实挂起的操作，不重放请求 | 4.10.0 | `launcher_flutter/test/desktop_pipe_client_test.dart` |
 | 223 | 微信能收消息但 UIA 一直待命，自检偶尔误报正常 | 以缓存代替会话树、失败后永久暂停、自检未绑定进程 | 只读复核账号和控件、超时隔离、定期复查，区分监听和权限 | 4.10.0 | tests/test_uia.py、tests/test_uia_passive_check.py、tests/bridge-status-display.test.js、launcher_flutter/test/bridge_status_display_test.dart |
 | 222 | 多开时账号列表超时、登录窗口迟迟无法确认 | 辅助窗口消耗时限，昵称读取阻塞，用户目录模块可能干扰运行库 | 先筛选主窗，再按进程分配时限，隔离便携 Python 的用户依赖 | 4.10.0 | tests/test_account_open_files.py、tests/test_account_list_budget.py、tests/test_portable_python.py |
 | 221 | 切换聊天或微信重开后仍使用旧驱动，回读失败后继续下一段 | 检查输入框后没有复核目标，提交后读取异常被当作已提交 | 输入前后核对绑定、进程与会话，异步清空只等待，不再次输入 | 4.10.0 | tests/test_refactor_t14_attempts.py、tests/test_uia_sender_binding.py、tests/test_uia.py、tests/test_sticker_transport.py、tests/test_user_flows.py |
+| 220 | Linux 组件重启后可能继承旧发送许可，失败回滚还可能丢失已保存的提醒设置 | 控制路径从待生效的配置重新推导，回滚使用了旧的全量快照 | 桥接沿用当前服务控制路径，组件更换前暂停自动发送，只回滚运行参数 | Linux 未发布 | `tests/test_bridge_linux_supervisor.py`、`tests/test_bridge_linux_kernel_ipc.py` |
+| 219 | 仅指定数据或配置目录时，内核在线但桌面找不到它、桥接鉴权失败或无法停机 | 启动器、桥接和停机脚本对另一目录的默认位置选择不同 | 对齐内核目录解析及旧版配置兼容规则，按实际目录发现、鉴权、读写账号缓存和安全停机 | 4.10.0 | `tests/test_bridge_runtime_paths.py`、`tests/windows-script-endpoint.test.js`、`launcher_flutter/test/desktop_http_identity_test.dart` |
+| 218 | 第二个窗口启动的内核无法从停机脚本正常关闭，并发关闭控制连接可能导致启动器退出 | 停机登记与启动权分离，异步管道完成回调可能提前释放 | 同目录窗口协调启动权，释放后可接管，等待管道取消完成再释放回调 | 4.10.0 | `launcher_flutter/test/bridge_phone_test.dart`、`launcher_flutter/test/windows_phone_control_test.dart`、`tests/windows-phone-control.test.js` |
+| 217 | 在线关闭提醒后立即离线修改其他字段，旧开关可能重新生效 | 离线快照和迟到的读取结果覆盖新配置，保存时提交整张旧表 | 写入及切换会话后使缓存失效，保留当前草稿，仅提交变更的字段 | 4.10.0 | `launcher_flutter/test/launcher_local_config_test.dart`、`launcher_flutter/test/reminders_page_test.dart` |
+| 216 | 自定义数据目录时记忆导出或恢复落在默认目录，旧端口也可能阻止离线操作 | 维护工具单独拼接路径、探测端口 | 复用运行时目录解析和对应目录的数据锁 | 4.10.0 | `tests/memory-backup.test.js`、`tests/user-experience.test.js` |
+| 215 | 切换内核后旧桥接仍连接原端口，或上一次心跳使新会话提前显示在线 | 沿用旧进程、心跳和在途状态查询 | 重新绑定桥接并核对当前内核和桥接进程，隔离切换前的状态 | 4.10.0 | `launcher_flutter/test/launcher_lifecycle_test.dart`、`tests/test_bridge_http_identity.py` |
+| 214 | 两份安装使用相同端口时，一方启动失败，仍可将设置保存到另一方 | 只检查服务在线，未核对数据目录与本次内核实例 | 本地 HTTP 在健康检查和业务请求中校验实例，身份不符时拒绝，连接中断后不重放写入 | 4.10.0 / Linux 未发布 | `tests/server.test.js`、`tests/test_bridge_linux_http_identity.py`、`launcher_flutter/test/desktop_http_identity_test.dart` |
 | 213 | 搜索工具格式混入说明文字或字段顺序变化后截断时，内部 JSON 会作为微信回复发出 | 文本工具解析只检查回复开头，且原生接口缺少最终正文边界检查 | 在文本解析和最终回答处拒绝混合、截断及缺字段的调用；普通协议说明与完整独立调用保持可用 | 4.10.0 | `tests/chat-agent-client.test.js`、`tests/agent-loop.test.js`、`tests/agent-llm.test.js`（真实 Agent 闭环、工具执行计数、原生与文本接口） |
 | 212 | 后台文字落字较慢或发送按钮晚启用时，消息留下草稿并取消后续表情 | WM_CHAR 整段异步投递后只用固定短轮询，正文不全或按钮暂未启用就立即终止 | 逐字输入时每 32 字确认回读后再继续，在原预算内等待完整原文和按钮；超时、接管或目标变化时保留草稿，不重写、不重复提交 | 4.10.0 | `tests/test_bg_live_encoding.py`（分段、延迟、预算及草稿保护）、`tests/test_reply_sticker_cancel.py`（文字完成继续表情、不确定时取消） |
 | 211 | 微信 4.2.2.13 文字留在输入框，图片粘贴使微信抢到前台 | 逐字符输入可能丢失代理对。微信处理图片时能主动置前，粘贴后中止已无法保护用户正在输入的内容 | 整段写入并确认正文，中断时仅清理可核实的本次文字。自动和后台严格模式在粘贴前拒绝图片与表情包，保留已发送的文字并返回失败原因 | 4.10.0 | tests/test_uia.py、tests/test_sticker_transport.py、tests/test_bg_media.py，文件传输助手核对后台文字气泡、草稿和前台归属 |

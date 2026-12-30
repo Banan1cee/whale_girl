@@ -7,6 +7,8 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:whale_launcher/data/api/launcher_api.dart';
 
+const _identity = '1234567890abcdef1234567890abcdef';
+
 class _TestNode {
   _TestNode(this.server, this.pid);
 
@@ -31,6 +33,7 @@ Future<_TestNode> _startNode({
     node.paths.add(request.uri.path);
     if (request.method == 'POST') await request.drain<void>();
     request.response.headers.contentType = ContentType.json;
+    request.response.headers.set('X-Whale-Instance', _identity);
     final Object body;
     switch (request.uri.path) {
       case '/healthz':
@@ -76,6 +79,8 @@ void _writeLock(
       'startedAt': DateTime.now().millisecondsSinceEpoch,
       'host': host ?? Platform.localHostname,
       'purpose': purpose,
+      'transport': 'http',
+      'instanceId': _identity,
     }),
   );
 }
@@ -318,6 +323,7 @@ void main() {
               'pid': pid,
             }),
             200,
+            headers: const {'x-whale-instance': _identity},
           );
         }
         if (request.method == 'POST' && request.url.path == '/api/config') {
@@ -340,6 +346,59 @@ void main() {
     expect(writes, 0);
     expect(api.isOffline, isFalse);
     expect(api.endpointVerified, isFalse);
+  });
+
+  test('health, writes and binary reads carry the same directory instance', () async {
+    _writeLock(dataDir, pid: pid);
+    _writePort(dataDir, 19191);
+    final seen = <String>[];
+    var reject = false;
+    var localWrites = 0;
+    final api = LauncherApi(
+      windowsDataDirectory: dataDir.path,
+      client: MockClient((request) async {
+        seen.add(request.url.path);
+        expect(request.headers['x-whale-expected-instance'], _identity);
+        expect(request.followRedirects, isFalse);
+        return http.Response(
+          jsonEncode({'ok': true, 'service': 'whale-girl', 'up': true, 'pid': pid}),
+          200,
+          headers: {'x-whale-instance': reject && request.url.path != '/healthz' ? '0' * 32 : _identity},
+        );
+      }),
+      localWrite: (_, __) async {
+        localWrites++;
+        return {'ok': true};
+      },
+    );
+    addTearDown(api.close);
+    await api.patchConfig({'enabled': true});
+    await api.getBytes('/api/stickers/image');
+    expect(seen, ['/healthz', '/api/config', '/healthz', '/api/stickers/image']);
+    reject = true;
+    await expectLater(api.patchConfig({'enabled': false}), throwsA(isA<LauncherApiException>()));
+    expect(api.endpointVerified, isFalse);
+    expect(localWrites, 0);
+  });
+
+  test('another IPC owner blocks startup without using a stale port', () async {
+    final other = await _startNode(pid: pid);
+    addTearDown(other.close);
+    _writeLock(dataDir, pid: pid);
+    final file = File(p.join(dataDir.path, '.data.lock'));
+    final lock = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    file.writeAsStringSync(jsonEncode({...lock, 'transport': 'ipc'}));
+    _writePort(dataDir, other.port);
+    final api = LauncherApi(windowsDataDirectory: dataDir.path);
+    addTearDown(api.close);
+    final status = await api.status();
+    expect(status.nodeUp, false);
+    expect(api.blockedStartReason, contains('其他窗口'));
+    expect(await api.canUseOfflineData(), isFalse);
+    expect(other.paths, isEmpty);
+    file.deleteSync();
+    await api.status();
+    expect(api.blockedStartReason, isNull);
   });
 
   test('offline maintenance checks the owner and recovery guard, not a port',

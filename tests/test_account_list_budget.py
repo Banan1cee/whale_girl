@@ -20,7 +20,7 @@ class AccountListTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='account-list-')))
         self.db = self.home / 'fixture-db'
-        self.cache = self.home / 'data' / 'accounts.json'
+        self.cache = self.home / 'custom-data' / 'accounts.json'
         self.cache.parent.mkdir()
         self.names = ['first', 'chosen_1234']
         for index, name in enumerate(self.names):
@@ -32,6 +32,7 @@ class AccountListTests(unittest.TestCase):
         self.source = SimpleNamespace(WeChatDB=self.lookup)
         self.enterContext(patch.dict(sys.modules, {'wechatauto': self.source}))
         self.scope = {
+            'ACCOUNTS_PATH': str(self.cache),
             'ROOT': str(self.home), 'os': os, 'time': time, 'threading': threading, 'json': json,
             'ACCOUNT_WANTED': 'chosen', 'find_account_dirs': lambda _: self.names,
             'resolve_db_dir': lambda: str(self.db), 'account_wxid': lambda n: n.split('_')[0],

@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * 命令行记忆工具（不依赖服务是否在跑）：
+ * 命令行记忆工具（可用 --data <目录> 显式指定数据根）：
  *
  *   node scripts/memory-tool.js list              列出已有快照
- *   node scripts/memory-tool.js backup            立刻备份一份到 data\backups
+ *   node scripts/memory-tool.js backup            在数据目录的 backups 下创建快照
  *   node scripts/memory-tool.js export <文件>     导出到指定位置（比如桌面）
  *   node scripts/memory-tool.js restore <文件>    从备份文件恢复（会先备份当前记忆）
  *   node scripts/memory-tool.js import <文件>     把 3.x 旧记忆（store.json / memory.json / 旧备份包）灌进 v2
@@ -12,36 +12,48 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const net = require('node:net');
+const { parseArgs } = require('node:util');
+const { resolveRuntimePaths } = require('../src/infra/platform');
 const backup = require('../src/memory/backup');
-const migrate = require('../scripts/migrate/import-4.0');
+const migrate = require('./migrate/import-4.0');
 const { ChatStore } = require('../src/memory/chatStore');
 const dataLock = require('../src/memory/dataLock');
 const { describeError } = require('../src/infra/errors');
 
-const root = path.resolve(__dirname, '..');
-const [cmd = 'info', arg = '', ...rest] = process.argv.slice(2);
-const withSecrets = rest.includes('--secrets') || arg === '--secrets';
-const asJson = rest.includes('--json') || arg === '--json';
-const dryRun = rest.includes('--dry-run') || arg === '--dry-run';
-
-/** 服务在跑的时候写记忆会被内存里的旧状态盖回去，导入前先探一下端口 */
-async function serverRunning() {
-  const serverUp = await new Promise((resolve) => {
-    let port;
-    try {
-      const saved = Number(fs.readFileSync(path.join(root, 'data', 'server-port.txt'), 'utf8'));
-      if (Number.isInteger(saved) && saved > 0 && saved < 65536) port = saved;
-    } catch { /* IPC 模式不发布端口，数据锁仍然有效。 */ }
-    if (!port) return resolve(false);
-    const probe = net.connect({ host: '127.0.0.1', port });
-    probe.setTimeout(600, () => { probe.destroy(); resolve(false); });
-    probe.once('connect', () => { probe.destroy(); resolve(true); });
-    probe.once('error', () => resolve(false));
-  });
-  return serverUp;
+// 旧端口可能已被别的进程复用。只有持有内核共用的数据锁才能修改该目录。
+function withDataLock(dataDir, purpose, action) {
+  let lock;
+  try {
+    lock = dataLock.acquire({ dataDir, purpose });
+  } catch (err) {
+    const label = { backup: '备份', import: '导入', restore: '恢复' }[purpose];
+    console.error('不能' + label + '：无法独占数据目录，未写入记忆。');
+    throw err;
+  }
+  try { return action(); } finally { lock.releaseSync(); }
 }
 
+// ChatStore 的默认初始化会创建目录，load 结束还会重写 manifest。预览只能读。
+class PreviewChatStore extends ChatStore {
+  init() { this.load(); }
+  _refreshManifestStats() {}
+}
+
+function importSessions(paths, loaded, dryRun) {
+  if (!dryRun) backup.writeSnapshot(paths, 'before-import');
+  const Store = dryRun ? PreviewChatStore : ChatStore;
+  const chatStore = new Store({ dir: path.join(paths.dataDir, 'memory') });
+  try {
+    return migrate.migrateSessions({
+      chatStore,
+      sessions: loaded.sessions,
+      sourceName: loaded.name + '（' + loaded.format + '）',
+      dryRun,
+    });
+  } finally {
+    if (!dryRun) chatStore.close();
+  }
+}
 
 function fmtTime(d) {
   const t = new Date(d);
@@ -49,9 +61,28 @@ function fmtTime(d) {
   return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;
 }
 
-async function main() {
+function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      data: { type: 'string', multiple: true },
+      json: { type: 'boolean' },
+      secrets: { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+    },
+  });
+  const [cmd = 'info', arg] = positionals;
+  const { json: asJson, secrets: withSecrets = false, 'dry-run': dryRun = false } = values;
+  if (values.data && (values.data.length !== 1 || !values.data[0].trim())) {
+    throw new Error('--data 需要指定一个非空数据目录');
+  }
+  if (dryRun && cmd !== 'import') throw new Error('--dry-run 仅支持 import');
+  if (positionals.length > 2) throw new Error('只能指定一个文件');
+  const env = values.data ? { ...process.env, WHALE_DATA_HOME: values.data[0] } : process.env;
+  const paths = resolveRuntimePaths(path.resolve(__dirname, '..'), env);
+
   if (cmd === 'list') {
-    const items = backup.listBackups(root);
+    const items = backup.listBackups(paths);
     if (asJson) {
       // 给启动器「恢复记忆」读的：只给元数据，不带正文
       console.log(JSON.stringify(items.map((it) => ({
@@ -72,15 +103,15 @@ async function main() {
   }
 
   if (cmd === 'info') {
-    const b = backup.collect(root);
+    const b = backup.collect(paths);
     const s = backup.summarize(b);
     console.log(`当前记忆：${s.sessions} 个聊天 / ${s.messages} 条消息 / ${s.notes} 条偏好`);
-    console.log(`数据目录：${path.join(root, 'data', 'memory')}`);
+    console.log(`数据目录：${path.join(paths.dataDir, 'memory')}`);
     return 0;
   }
 
   if (cmd === 'backup') {
-    const file = backup.writeSnapshot(root, 'manual');
+    const file = withDataLock(paths.dataDir, 'backup', () => backup.writeSnapshot(paths, 'manual'));
     if (!file) {
       console.log('还没有任何记忆，不用备份。');
       return 0;
@@ -91,16 +122,11 @@ async function main() {
 
   if (cmd === 'export') {
     if (!arg) {
-      console.error('用法：node scripts/memory-tool.js export <目标文件>');
-      return 1;
-    }
-    const target = arg === '--secrets' ? (rest.find((x) => x !== '--secrets') || '') : arg;
-    if (!target) {
       console.error('用法：node scripts/memory-tool.js export <目标文件> [--secrets]');
       return 1;
     }
-    const dest = path.isAbsolute(target) ? target : path.resolve(process.cwd(), target);
-    const info = backup.exportTo(root, dest, { withSecrets });
+    const dest = path.resolve(arg);
+    const info = backup.exportTo(paths, dest, { withSecrets });
     console.log(`已导出：${info.file}`);
     console.log(`内容：${info.sessions} 个聊天 / ${info.messages} 条消息 / ${info.notes} 条偏好`);
     console.log(withSecrets ? '（这次连 Key 一起导出了，别发给别人）' : '（已自动去掉 API Key，可以放心发人；要连 Key 一起带走加 --secrets）');
@@ -109,12 +135,11 @@ async function main() {
   }
 
   if (cmd === 'import') {
-    const target = arg === '--dry-run' ? (rest.find((x) => x !== '--dry-run') || '') : arg;
-    if (!target) {
+    if (!arg) {
       console.error('用法：node scripts/memory-tool.js import <store.json|memory.json|旧备份包> [--dry-run]');
       return 1;
     }
-    const file = path.isAbsolute(target) ? target : path.resolve(process.cwd(), target);
+    const file = path.resolve(arg);
     if (!fs.existsSync(file)) {
       console.error('找不到文件：' + file);
       return 1;
@@ -124,41 +149,9 @@ async function main() {
       console.error('认不出这个文件（要 3.x 的 store.json / memory.json，或旧版备份包）：' + file);
       return 1;
     }
-    if (!dryRun && await serverRunning()) {
-      console.log('提示：服务在跑，直接写记忆会被内存里的旧状态盖回去。');
-      console.log('      请先停止服务（关掉启动器，或运行 scripts\\stop-all.ps1）再导入。');
-      return 1;
-    }
-    let lock;
-    if (!dryRun) {
-      try {
-        lock = dataLock.acquire({ dataDir: path.join(root, 'data'), purpose: 'import' });
-      } catch (err) {
-        console.error('不能导入：无法独占数据目录，未写入记忆。');
-        console.error(describeError(err));
-        return 1;
-      }
-    }
-    let chatStore = null;
-    let report = null;
-    try {
-      // 导入会合并/重排原文，先给当前记忆留一份快照（空记忆时返回 null）
-      if (!dryRun) backup.writeSnapshot(root, 'before-import');
-      chatStore = new ChatStore({ dir: path.join(root, 'data', 'memory') });
-      report = migrate.migrateSessions({
-        chatStore,
-        sessions: loaded.sessions,
-        sourceName: `${loaded.name}（${loaded.format}）`,
-        dryRun,
-      });
-    } finally {
-      // dry-run 不落盘，连 flush 都省掉
-      try {
-        if (chatStore && !dryRun) chatStore.close();
-      } finally {
-        lock?.releaseSync();
-      }
-    }
+    const report = dryRun
+      ? importSessions(paths, loaded, true)
+      : withDataLock(paths.dataDir, 'import', () => importSessions(paths, loaded, false));
     if (asJson) {
       console.log(JSON.stringify({ file, format: loaded.format, dryRun, ...report }, null, 2));
       return 0;
@@ -173,57 +166,37 @@ async function main() {
     }
     if (report.plan.length > 20) console.log(`  …还有 ${report.plan.length - 20} 个聊天`);
     if (dryRun) console.log('这是 dry-run：什么都没写。去掉 --dry-run 才会真的导入。');
-    else console.log('导入前的记忆已另存到 data\\backups\\（当时没有记忆就跳过）；旧文件本身没有改动。');
+    else console.log('导入前的记忆已另存到 ' + backup.backupDir(paths) + '（当时没有记忆就跳过）。旧文件本身没有改动。');
     return 0;
   }
 
   if (cmd === 'restore') {
-    // 服务在跑，直接改文件的话，内存里的旧记忆会在下次写盘时把文件盖回去
-    const serverUp = await serverRunning();
-    if (serverUp) {
-      console.log('提示：服务在跑，直接改文件的话，内存里的旧记忆可能把文件盖回去。');
-      console.log('      请先停止服务再恢复；记忆 v2 不提供网页或启动器正文恢复入口。');
-      return 1;
-    }
     if (!arg) {
       console.error('用法：node scripts/memory-tool.js restore <备份文件>');
       return 1;
     }
-    const file = path.isAbsolute(arg) ? arg : path.resolve(process.cwd(), arg);
+    const file = path.resolve(arg);
     if (!fs.existsSync(file)) {
       console.error('找不到文件：' + file);
       return 1;
     }
-    let lock;
-    try {
-      // 端口探测可能因短暂不可达而假阴性；数据锁才是内核是否仍占用记忆的最终闸门。
-      lock = dataLock.acquire({ dataDir: path.join(root, 'data'), purpose: 'restore' });
-    } catch (err) {
-      console.error('不能恢复：无法确认服务已经停止，未写入记忆。');
-      console.error(describeError(err));
-      return 1;
-    }
-    let info;
-    try {
-      info = backup.restoreFromFile(root, file);
-    } finally {
-      if (lock) lock.releaseSync();
-    }
+    const info = withDataLock(paths.dataDir, 'restore', () => backup.restoreFromFile(paths, file));
     console.log('已恢复：' + info.restored.join('、'));
     console.log(`现在有 ${info.sessions} 个聊天 / ${info.messages} 条消息 / ${info.notes} 条偏好`);
     console.log(info.snapshotCreated
-      ? '恢复前的旧记忆已另存到 data\\backups\\，可用 restore 回退。'
+      ? '恢复前的旧记忆已另存到 ' + backup.backupDir(paths) + '，可用 restore 回退。'
       : '没有需要覆盖的旧记忆，无需创建恢复前快照。');
-    console.log('如果服务正在运行，重启一下（关掉启动器再打开）才生效。');
     return 0;
   }
 
   console.error('未知命令：' + cmd);
-  console.error('可用：list / info / backup / export <文件> / restore <文件> / import <文件> [--dry-run]');
+  console.error('可用：[--data <目录>] list / info / backup / export <文件> / restore <文件> / import <文件> [--dry-run]');
   return 1;
 }
 
-main().then((code) => { process.exitCode = code; }).catch((err) => {
+try {
+  process.exitCode = main();
+} catch (err) {
   console.error('出错了：' + describeError(err));
   process.exitCode = 1;
-});
+}

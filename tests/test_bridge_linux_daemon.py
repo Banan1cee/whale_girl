@@ -207,7 +207,7 @@ class BridgeLinuxDaemonTests(unittest.TestCase):
 
     def test_kernel_post_carries_token_and_local_bridge_marker(self):
         opener = FakeOpener(FakeResponse({"ok": True}))
-        with mock.patch.object(daemon, "kernel_base_url", return_value="http://127.0.0.1:9999"), \
+        with mock.patch.dict(os.environ, {"WHALE_BOT_URL": "http://127.0.0.1:9999"}), \
              mock.patch.object(daemon.urllib.request, "build_opener", return_value=opener):
             result = daemon._post("/webhook/wechat", {"text": "x"}, token="secret")
         self.assertEqual(result, {"ok": True})

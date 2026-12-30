@@ -62,24 +62,23 @@ except Exception:
         import uia_boot
     except Exception:
         uia_boot = None
+import config as bridge_config
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CONFIG_PATH = os.path.join(ROOT, 'data', 'config.json')
-if not os.path.exists(CONFIG_PATH) and os.path.exists(os.path.join(ROOT, 'config.json')):
-    CONFIG_PATH = os.path.join(ROOT, 'config.json')
+DATA_DIR, CONFIG_PATH = bridge_config.runtime_paths(ROOT)
+ACCOUNTS_PATH = os.path.join(DATA_DIR, 'accounts.json')
 try:
     CONFIG_MTIME_AT_START = os.path.getmtime(CONFIG_PATH)
 except OSError:
     CONFIG_MTIME_AT_START = 0.0
-LOG_FILE = os.path.join(ROOT, 'data', 'wechat-bridge-4x.log')
+LOG_FILE = os.path.join(DATA_DIR, 'wechat-bridge-4x.log')
 LOG_LEVEL = 'info'
 import bridge_log
 from bridge_log import (log, log_debug, log_warn, log_error, boot, log_window_problem,
                         safe_id, safe_name, safe_text, safe_path, safe_url)
 from guards import is_system_notice, duplicate_guard, rate_guard, set_system_senders
-import config as bridge_config
 from config import read_config, build_bot_url, wait_for_server as _wait_for_server, ensure_ffmpeg_env as _ensure_ffmpeg_env
 from voice import resolve_voice_key as _resolve_voice_key, resolve_voice_config, asr_transcribe, clean_transcript
-bridge_log.configure(log_file=LOG_FILE, boot_log=os.path.join(ROOT, 'data', 'bridge-boot.log'), level=LOG_LEVEL)
+bridge_log.configure(log_file=LOG_FILE, boot_log=os.path.join(DATA_DIR, 'bridge-boot.log'), level=LOG_LEVEL)
 bridge_config.configure(ROOT, CONFIG_PATH)
 ONLY_CHATS = []
 SKIP_OLDER_THAN = 10
@@ -283,7 +282,7 @@ def _fill_account_nicknames(rows, db_dir, preferred, deadline):
     """昵称只作展示。先查选中账号，超时保留同一根目录、同一账号的旧昵称。"""
     cached = {}
     try:
-        with open(os.path.join(ROOT, 'data', 'accounts.json'), encoding='utf-8-sig') as source:
+        with open(ACCOUNTS_PATH, encoding='utf-8-sig') as source:
             old = json.load(source)
         root = old.get('dbDir')
         if (root and os.path.normcase(os.path.normpath(root))
@@ -342,7 +341,7 @@ def _fill_account_nicknames(rows, db_dir, preferred, deadline):
         row['nick'] = found.get(row['account'], row['nick'])
 
 def list_accounts_cli():
-    """--list-accounts：扫描本机所有微信账号，写 data/accounts.json 给启动器下拉用。
+    """--list-accounts：扫描本机所有微信账号，将 accounts.json 写入当前数据目录，供启动器下拉列表使用。
 
     昵称要开库读 contact.db（必须微信在登录、能取到密钥），所以是「尽力而为」：
     整批昵称共用 20 秒时限，读不到也保留完整的账号目录列表。
@@ -368,7 +367,7 @@ def list_accounts_cli():
     if rows:
         _fill_account_nicknames(rows, db_dir, ACCOUNT_WANTED, deadline)
     payload = {'dbDir': db_dir or '', 'generatedAt': int(time.time() * 1000), 'accounts': rows}
-    path = os.path.join(ROOT, 'data', 'accounts.json')
+    path = ACCOUNTS_PATH
     try:
         from runtime_json import atomic_write_json
         atomic_write_json(path, payload, indent=2)
@@ -379,7 +378,7 @@ def list_accounts_cli():
     return 0
 
 def write_accounts_cache(db_dir, account='', nick='', probe_others=True, deadline_sec=8):
-    """桥接自己补写 data/accounts.json（启动器「微信桥接」页的账号卡从这读）。
+    """桥接在当前数据目录补写 accounts.json（启动器「微信桥接」页的账号卡从这读）。
 
     为什么要写：用户删掉 data/ 之后缓存就没了，而旧版启动器的「刷新账号」按钮
     只重新读缓存、不会再扫一次，双开用户就只剩桥接上报的那一张兜底卡。
@@ -413,7 +412,7 @@ def write_accounts_cache(db_dir, account='', nick='', probe_others=True, deadlin
         if probe_others:
             _fill_account_nicknames(rows, db_dir, account or ACCOUNT_WANTED, deadline)
         payload = {'dbDir': db_dir, 'generatedAt': int(time.time() * 1000), 'accounts': rows}
-        path = os.path.join(ROOT, 'data', 'accounts.json')
+        path = ACCOUNTS_PATH
         from runtime_json import atomic_write_json
         atomic_write_json(path, payload, indent=2)
         log('账号缓存已补写：%d 个号（%s）' % (len(rows), '、'.join((safe_name(r['nick']) if r['nick'] else safe_id(r['account']) for r in rows))))

@@ -192,6 +192,8 @@ class _LifecycleApi extends LauncherApi {
         );
 
   final Future<LauncherRuntimeSnapshot> Function() _status;
+  @override
+  String? blockedStartReason;
 
   @override
   Future<LauncherRuntimeSnapshot> status() => _status();
@@ -266,6 +268,94 @@ class _CapturePlatform extends LauncherPlatform {
   }
 }
 
+class _SessionPlatform extends _CapturePlatform {
+  _SessionPlatform(super.root)
+      : super(environment: {'WHALE_DATA_HOME': p.join(root, 'data')});
+
+  final bridges = <_FakeProcess>[];
+  int memoryChecks = 0;
+  Future<void> Function()? preparing;
+
+  @override
+  Future<Map<String, dynamic>> memoryUpgradeStatus() async {
+    memoryChecks++;
+    await preparing?.call();
+    return {'ok': true, 'status': 'idle'};
+  }
+
+  @override
+  Future<LauncherProcessInfo> startBridge() async {
+    final info = await super.startBridge();
+    bridges.add(info.process! as _FakeProcess);
+    return info;
+  }
+}
+
+class _ManagedPlatform extends LauncherPlatform {
+  _ManagedPlatform(super.rootDirectory)
+      : super(hostPlatform: LinuxHostPlatform(), environment: const {});
+
+  int kernel = 151;
+  int bridge = 251;
+  int stops = 0;
+  int restarts = 0;
+  int shutdowns = 0;
+  bool ignoreStop = false;
+  int? reportedKernel;
+
+  LauncherRuntimeSnapshot get status => LauncherRuntimeSnapshot(
+        nodeUp: kernel > 0,
+        nodeReady: kernel > 0,
+        kernelPid: kernel,
+        bridgeOnline: bridge > 0,
+        bridgeLastSeenSeconds: bridge > 0 ? 4 : -1,
+      );
+
+  Map<String, dynamic> get response => {
+        // 顶层是 Supervisor 的 PID，内核停止后整体状态可能是 degraded。
+        'pid': 51,
+        'ok': kernel != 0,
+        'components': {
+          'kernel': {'running': kernel > 0, 'pid': reportedKernel ?? kernel},
+          'bridge': {'running': bridge > 0, 'pid': bridge},
+        },
+      };
+
+  @override
+  Future<String> linuxCloseAction() async => 'keep-running';
+
+  @override
+  Future<LauncherProcessInfo> startLinuxRuntime() async =>
+      LauncherProcessInfo.remote(label: 'Linux runtime');
+
+  @override
+  Future<Map<String, dynamic>> stopLinuxRuntime() async {
+    stops++;
+    if (!ignoreStop) kernel = bridge = 0;
+    return response;
+  }
+
+  @override
+  Future<Map<String, dynamic>> shutdownLinuxRuntime() async {
+    shutdowns++;
+    return {};
+  }
+
+  @override
+  Future<Map<String, dynamic>> restartLinuxKernel() async {
+    restarts++;
+    kernel++;
+    bridge++;
+    return response;
+  }
+
+  @override
+  Future<Map<String, dynamic>> restartLinuxBridge() async {
+    bridge++;
+    return response;
+  }
+}
+
 Future<Directory> _createLifecycleRoot() async {
   final root = await Directory.systemTemp.createTemp('wg-lifecycle-ipc-');
   addTearDown(() async {
@@ -310,6 +400,312 @@ void _expectDesktopEnvironmentAbsent(Map<String, String>? environment) {
 }
 
 void main() {
+  group('控制器会话 · Windows', () {
+    test('外部 HTTP 退出后只启动一份绑定新管道的桥接', () async {
+      final root = await _createLifecycleRoot();
+      final platform = _SessionPlatform(root.path);
+      var external = true;
+      final api = _LifecycleApi(() async {
+        final endpoint = platform.desktopEndpoint;
+        final up = external || endpoint != null;
+        return LauncherRuntimeSnapshot(
+          nodeUp: up,
+          nodeReady: up,
+          kernelPid: external ? 40001 : endpoint?.pid ?? 0,
+          bridgeOnline: up && platform.bridges.isNotEmpty &&
+              !platform.bridges.last.exited &&
+              platform.launches.last.environment?[DesktopEndpoint.pidEnvironment] ==
+                  endpoint?.pid.toString(),
+        );
+      });
+      final app = LauncherAppController(platform: platform, api: api);
+      addTearDown(app.dispose);
+      await app.startAll();
+      expect(app.snapshot.externalNode, isTrue);
+      expect(app.snapshot.bridgeOnline, isTrue);
+      _expectDesktopEnvironmentAbsent(platform.launches.single.environment);
+      final old = platform.bridges.single;
+      external = false;
+      await app.refreshStatus();
+      await Future.wait([app.startAll(), app.startAll()]);
+      await app.startAll();
+
+      expect(old.kills, [ProcessSignal.sigterm]);
+      expect(platform.bridges, hasLength(2));
+      expect(platform.launches, hasLength(3));
+      expect(platform.launches.last.environment,
+          containsPair(DesktopEndpoint.pidEnvironment, '${app.snapshot.kernelPid}'));
+      expect(platform.launches.last.environment,
+          containsPair(DesktopEndpoint.pipeEnvironment, platform.desktopEndpoint!.path));
+      expect(app.api.usesDesktopIpc, isTrue);
+      expect(app.snapshot.ownedNode, isTrue);
+      expect(app.snapshot.bridgeOnline, isTrue);
+      await app.stopAll(force: true);
+    });
+
+    test('同端口外部内核换 PID 后轮询只重建一次自管桥接，保留独立桥接', () async {
+      final root = await _createLifecycleRoot();
+      final platform = _SessionPlatform(root.path);
+      var current = const LauncherRuntimeSnapshot(
+          nodeUp: true, nodeReady: true, kernelPid: 41001);
+      final app = LauncherAppController(
+          platform: platform, api: _LifecycleApi(() async => current));
+      addTearDown(app.dispose);
+      await app.startAll();
+      final first = platform.bridges.single;
+      current = current.copyWith(kernelPid: 41002);
+      await Future.wait([app.refreshStatus(), app.refreshStatus()]);
+      expect(first.kills, [ProcessSignal.sigterm]);
+      expect(platform.bridges, hasLength(2));
+      expect(app.snapshot.bridgeOwned, isTrue);
+      await app.startAll();
+      expect(platform.bridges, hasLength(2));
+      current = current.copyWith(kernelPid: 41003, bridgeOnline: true);
+      await app.refreshStatus();
+      await app.startAll();
+      expect(platform.bridges.last.kills, [ProcessSignal.sigterm]);
+      expect(app.bridgeOwned, isFalse);
+      expect(app.snapshot.bridgeOnline, isTrue);
+      await expectLater(app.restartBridge(strict: true), throwsStateError);
+      await app.stopAll();
+      expect(platform.launches, hasLength(2));
+      expect(app.snapshot.kernelPid, 41003);
+      expect(app.snapshot.externalNode, isTrue);
+    });
+
+    test('保留外部内核重启时拒用旧心跳，等新心跳确认账号和在线状态', () async {
+      final root = await _createLifecycleRoot();
+      final platform = _SessionPlatform(root.path);
+      var current = const LauncherRuntimeSnapshot(
+          nodeUp: true, nodeReady: true, kernelPid: 41201, uptimeSeconds: 100);
+      final app = LauncherAppController(
+          platform: platform, api: _LifecycleApi(() async => current));
+      addTearDown(app.dispose);
+      await app.startAll();
+      current = current.copyWith(
+          bridgeOnline: true, bridgeLastSeenSeconds: 5, wechatOnline: true,
+          bridgeWechatPid: 88, verifiedWechatAccount: 'fixture');
+      await app.refreshStatus();
+      expect(app.snapshot.wechatOnline, isTrue);
+      await app.restartAll();
+
+      expect(platform.bridges, hasLength(2));
+      expect(platform.bridges.first.exited, isTrue);
+      expect(app.bridgeOwned, isTrue);
+      expect(app.snapshot.externalNode, isTrue);
+      expect(app.snapshot.bridgeOnline, isFalse);
+      expect(app.snapshot.wechatOnline, isFalse);
+      expect(app.snapshot.verifiedWechatAccount, isEmpty);
+      expect(app.snapshot.bridgeWechatPid, 0);
+      await app.startAll();
+      expect(platform.bridges, hasLength(2));
+      current = current.copyWith(uptimeSeconds: 103, bridgeLastSeenSeconds: 0);
+      await app.refreshStatus();
+      expect(app.snapshot.bridgeOnline, isTrue);
+      expect(app.snapshot.verifiedWechatAccount, 'fixture');
+
+      await app.stopAll();
+      expect(app.snapshot.bridgeOnline, isFalse);
+      await app.restartBridge(strict: true);
+      expect(platform.bridges, hasLength(3));
+      expect(platform.launches, hasLength(3));
+    });
+
+    testWidgets('切到新管道后不能等待或采纳创建进程前的 HTTP 轮询', (tester) async {
+      final root = Directory.systemTemp.createTempSync('wg-switch-');
+      addTearDown(() => root.deleteSync());
+      final old = Completer<LauncherRuntimeSnapshot>();
+      late final Future<void> pending;
+      late final LauncherAppController app;
+      var duringSpawn = false;
+      final platform = _LifecyclePlatform(
+        root: root.path,
+        desktopIpc: true,
+        createKernel: (_) {
+          duringSpawn = true;
+          pending = app.refreshStatus();
+          duringSpawn = false;
+          return _FakeProcess(label: 'new', pidValue: 41401);
+        },
+        createBridge: (_) => _FakeProcess(label: 'bridge'),
+      );
+      final api = _LifecycleApi(() async {
+        if (duringSpawn) return old.future;
+        final up = platform.endpoints.isNotEmpty;
+        return LauncherRuntimeSnapshot(
+            nodeUp: up, nodeReady: up, kernelPid: up ? 41401 : 0);
+      });
+      app = LauncherAppController(platform: platform, api: api);
+      addTearDown(app.dispose);
+
+      final start = app.startAll();
+      await tester.pump();
+      final before = (app.snapshot.kernelPid, app.snapshot.ownedNode, app.starting);
+      old.complete(const LauncherRuntimeSnapshot(
+          nodeUp: true, nodeReady: true, kernelPid: 41400, bridgeOnline: true));
+      await tester.pump();
+      await Future.wait([pending, start]);
+      expect(before, (41401, true, false));
+      expect(app.snapshot.kernelPid, 41401);
+      expect(app.snapshot.ownedNode, isTrue);
+      expect(platform.bridges, hasLength(1));
+    });
+
+    for (final automatic in [true, false]) {
+      testWidgets('主动停止使在途的${automatic ? '自动重连' : '手动重启桥接'}失效', (tester) async {
+        final root = Directory.systemTemp.createTempSync('wg-reconnect-');
+        addTearDown(() => root.deleteSync());
+        const current = LauncherRuntimeSnapshot(
+            nodeUp: true, nodeReady: true, kernelPid: 41501);
+        final old = Completer<LauncherRuntimeSnapshot>();
+        var blockOnce = false;
+        final platform = _LifecyclePlatform(
+          root: root.path,
+          createKernel: (_) => throw StateError('unexpected kernel'),
+          createBridge: (index) => _FakeProcess(label: 'bridge$index'),
+        );
+        final app = LauncherAppController(
+          platform: platform,
+          api: _LifecycleApi(() async {
+            if (!blockOnce) return current;
+            blockOnce = false;
+            return old.future;
+          }),
+        );
+        addTearDown(app.dispose);
+        await app.startAll();
+        blockOnce = true;
+        Future<void>? manual;
+        if (automatic) {
+          platform.bridges.single.exitWith(7);
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 3));
+        } else {
+          manual = app.restartBridge();
+          await tester.pump();
+        }
+        expect(app.loadingStatus, isTrue);
+        await app.stopAll();
+        old.complete(current);
+        await tester.pump();
+        await manual;
+        await tester.pump(const Duration(seconds: 5));
+        expect(platform.bridges, hasLength(1));
+        expect(app.bridgeOwned, isFalse);
+        expect(app.snapshot.externalNode, isTrue);
+        expect(app.statusText, contains('外部内核仍在运行'));
+      });
+    }
+
+    test('数据目录身份未确认时不执行离线准备或启动第二个内核', () async {
+      final root = await _createLifecycleRoot();
+      final platform = _SessionPlatform(root.path);
+      final api = _LifecycleApi(() async {
+        final pid = platform.desktopEndpoint?.pid;
+        return LauncherRuntimeSnapshot(nodeUp: pid != null, nodeReady: pid != null, kernelPid: pid ?? 0);
+      })..blockedStartReason = '测试目录已由另一窗口使用';
+      final app = LauncherAppController(platform: platform, api: api);
+      addTearDown(app.dispose);
+      await app.startAll();
+      expect(platform.launches, isEmpty);
+      expect(platform.memoryChecks, 0);
+      expect(app.statusText, api.blockedStartReason);
+      expect(app.canRetryLoopback, isFalse);
+
+      api.blockedStartReason = null;
+      platform.preparing = () async {
+        api.blockedStartReason = '准备期间另一窗口已启动内核';
+        await app.refreshStatus();
+      };
+      await app.startAll();
+      expect(platform.memoryChecks, 1);
+      expect(platform.launches, isEmpty);
+      expect(app.statusText, api.blockedStartReason);
+    });
+  });
+
+  group('控制器会话 · Linux', () {
+    late _ManagedPlatform platform;
+    late LauncherAppController app;
+    Future<LauncherRuntimeSnapshot>? pendingPoll;
+    var queries = 0;
+
+    setUp(() async {
+      platform = _ManagedPlatform((await _createLifecycleRoot()).path);
+      queries = 0;
+      pendingPoll = null;
+      app = LauncherAppController(
+        platform: platform,
+        api: _LifecycleApi(() async {
+          queries++;
+          final poll = pendingPoll;
+          pendingPoll = null;
+          return poll == null ? platform.status : await poll;
+        }),
+      );
+      addTearDown(app.dispose);
+      await app.refreshStatus();
+    });
+
+    test('重开窗口后显式停止只发一次 stop-kernel，保留后台的关闭策略不变', () async {
+      expect(app.runtimeOwned, isFalse);
+      expect(app.snapshot.nodeReady, isTrue);
+      await Future.wait([app.stopAll(), app.stopAll()]);
+      expect(platform.stops, 1);
+      expect(app.snapshot.nodeUp, isFalse);
+      expect(app.statusText, contains('已停止'));
+      await app.shutdownForExit();
+      expect(platform.shutdowns, 0);
+      expect(platform.stops, 1);
+    });
+
+    test('停止后内核仍在线时不报成功，也不丢失已有托管状态', () async {
+      await app.startAll();
+      platform.ignoreStop = true;
+      await app.stopAll();
+      expect(platform.stops, 1);
+      expect(app.snapshot.nodeUp, isTrue);
+      expect(app.statusText, isNot(contains('已停止')));
+      expect(app.runtimeOwned, isTrue);
+    });
+
+    for (final restart in [true, false]) {
+      test('${restart ? '重启' : '停止'}独立查询新状态，旧轮询迟到不回写', () async {
+        final old = Completer<LauncherRuntimeSnapshot>();
+        final before = platform.status;
+        pendingPoll = old.future;
+        final first = app.refreshStatus();
+        final samePoll = app.refreshStatus();
+        expect(queries, 2);
+        final action = restart ? app.restartAll() : app.stopAll();
+        await Future<void>.delayed(Duration.zero);
+        final afterCommand = (queries, app.snapshot.kernelPid, app.loadingStatus);
+        old.complete(before);
+        await Future.wait([first, samePoll, action]);
+        expect(afterCommand, (3, restart ? 152 : 0, false));
+        expect(app.snapshot.kernelPid, platform.kernel);
+        expect(app.snapshot.nodeReady, restart);
+        expect(app.statusText, contains(restart ? '已重启' : '已停止'));
+      });
+    }
+
+    test('重启后按组件 PID 核对，不能用 Supervisor 或其他内核的响应报成功', () async {
+      platform.reportedKernel = 900;
+      await Future.wait([app.restartAll(), app.restartAll()]);
+      expect(platform.restarts, 1);
+      expect(app.snapshot.kernelPid, 152);
+      expect(app.statusText, isNot(contains('已重启')));
+      expect(app.isBusy, isFalse);
+    });
+
+    test('桥接重启后旧心跳不能用来确认新进程在线', () async {
+      await app.restartBridge();
+      expect(platform.bridge, 252);
+      expect(app.snapshot.bridgeOnline, isFalse);
+      expect(app.statusText, contains('心跳'));
+    });
+  });
+
   test('启动等待正在进行的更新检查，强制升级时拒绝启动、重启和桥接', () async {
     final platform = _LifecyclePlatform(
         createKernel: (_) => throw StateError('unexpected kernel'));
@@ -821,6 +1217,11 @@ void main() {
     final bridge = platform.launches[1];
     final bridgeScript =
         p.normalize(p.absolute(p.join(root.path, 'bridge', '__main__.py')));
+    for (final request in [kernel, bridge]) {
+      expect(request.environment?['WHALE_DATA_HOME'], customData);
+      expect(request.environment?['WHALE_CONFIG_HOME'],
+          p.join(root.path, 'isolated-config'));
+    }
     expect(bridge.arguments, ['-s', '-u', bridgeScript]);
     expect(p.isAbsolute(bridge.arguments.last), isTrue);
     expect(bridge.environment?['PYTHONNOUSERSITE'], '1');

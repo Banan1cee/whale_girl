@@ -93,3 +93,62 @@ test('Linux server stage contains only Linux runtime files and its documentation
   assert.equal(fs.existsSync(path.join(payload, 'bridge_linux/supervisor.py')), true);
   assert.equal(fs.existsSync(path.join(payload, 'tools/remote-console/linux-adapter.js')), true);
 });
+
+test('Linux desktop 暂存包按 XDG 导入、备份、恢复，列举与导出无需写入安装目录', t => {
+  const { spawnSync } = require('node:child_process');
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-desktop-memory-'));
+  const payload = path.join(temporary, 'payload');
+  t.after(() => {
+    if (process.platform === 'linux' && fs.existsSync(payload)) fs.chmodSync(payload, 0o755);
+    fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 5 });
+  });
+  stage('linux-desktop', payload, root);
+  const workspace = path.join(temporary, 'workspace');
+  fs.mkdirSync(workspace);
+  const env = { ...process.env, WHALE_DATA_HOME: '', WHALE_CONFIG_HOME: path.join(workspace, 'cfg'),
+    XDG_DATA_HOME: path.join(workspace, 'xdg') };
+  // 非 root 的 Linux 作业直接走只读安装路径。其他环境由单独设置的配置根触发 XDG 规则。
+  if (process.platform === 'linux') {
+    fs.chmodSync(payload, 0o555);
+    try { fs.accessSync(payload, fs.constants.W_OK); } catch { env.WHALE_CONFIG_HOME = ''; }
+  }
+  const data = path.join(env.XDG_DATA_HOME, 'whale-girl');
+  const permission = process.allowedNodeEnvironmentFlags.has('--permission') ? '--permission' : '--experimental-permission';
+  const run = (...args) => {
+    // Node 权限模式会禁用 fsync，修改数据的命令必须用正常进程验证写盘。
+    const flags = ['import', 'restore', 'backup'].includes(args[0]) ? []
+      : [permission, '--allow-fs-read=*', '--allow-fs-write=' + workspace];
+    const result = spawnSync(process.execPath, [
+      ...flags,
+      'scripts/memory-tool.js', ...args,
+    ], { cwd: payload, env, encoding: 'utf8', windowsHide: true, timeout: 10000 });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return result.stdout;
+  };
+
+  assert.deepEqual(JSON.parse(run('list', '--json')), []);
+  const legacy = path.join(workspace, 'legacy.json');
+  const exported = path.join(workspace, 'backup.json');
+  const seed = id => fs.writeFileSync(legacy, JSON.stringify({ sessions: { [id]: { messages: [{ text: id, ts: 1 }] } } }));
+  seed('first');
+  assert.equal(JSON.parse(run('import', legacy, '--json')).messages, 1);
+  run('backup');
+  const [snapshot] = JSON.parse(run('list', '--json'));
+  assert.equal(path.dirname(snapshot.file), path.join(data, 'backups'));
+  assert.equal(snapshot.messages, 1);
+  run('export', exported);
+  const readMemory = file => JSON.parse(fs.readFileSync(file, 'utf8')).files.memory;
+  assert.deepEqual(readMemory(exported), readMemory(snapshot.file));
+  seed('second');
+  assert.equal(JSON.parse(run('import', legacy, '--json')).imported, 1);
+  assert.match(run('info'), /2 个聊天 \/ 2 条消息/);
+  const original = fs.readFileSync(exported);
+  fs.chmodSync(exported, 0o444);
+  try { run('restore', exported); } finally { fs.chmodSync(exported, 0o600); }
+  assert.deepEqual(fs.readFileSync(exported), original);
+  assert.match(run('info'), /1 个聊天 \/ 1 条消息/);
+  const restored = path.join(workspace, 'restored.json');
+  run('export', restored);
+  assert.deepEqual(readMemory(restored), readMemory(exported));
+  assert.equal(fs.existsSync(path.join(payload, 'data')), false);
+});

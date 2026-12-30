@@ -48,7 +48,7 @@ class AccountMixin:
 
     def _heal_accounts_cache(self):
         try:
-            path = G.os.path.join(G.ROOT, 'data', 'accounts.json')
+            path = G.ACCOUNTS_PATH
             stale = True
             if G.os.path.exists(path):
                 try:
@@ -487,7 +487,7 @@ class AccountMixin:
             return '（未指定）'
         nick = ''
         try:
-            path = G.os.path.join(G.ROOT, 'data', 'accounts.json')
+            path = G.ACCOUNTS_PATH
             with open(path, 'r', encoding='utf-8') as f:
                 rows = (G.json.load(f) or {}).get('accounts') or []
             for row in rows:

@@ -14,13 +14,14 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, 'bridge'))
 
 # account_mixin 顶部是 `import engine as G`；engine 会拉起整条运行时（requests / win32），
-# 单元测试只需要 G.os / G.json / G.ROOT，所以先塞一个最小替身。
+# 单元测试只需要 G.os / G.json / G.ACCOUNTS_PATH，所以先塞一个最小替身。
 #
 # 用完必须把 sys.modules['engine'] 还原：unittest discover 是同一个进程跑完所有
 # test_*.py，替身留在全局会污染后面的 bridge_ast（它 import engine 拿真实模块，
@@ -30,7 +31,6 @@ if _prev_engine is None:
     _stub = types.ModuleType('engine')
     _stub.os = os
     _stub.json = json
-    _stub.ROOT = ROOT
     sys.modules['engine'] = _stub
 
 import account_mixin  # noqa: E402
@@ -98,30 +98,23 @@ class ExplainUnverifiedTest(unittest.TestCase):
 class AccountLabelTest(unittest.TestCase):
     def test_label_uses_nick_from_accounts_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
-            os.makedirs(os.path.join(tmp, 'data'))
-            with open(os.path.join(tmp, 'data', 'accounts.json'), 'w', encoding='utf-8') as f:
+            cache = os.path.join(tmp, 'accounts.json')
+            with open(cache, 'w', encoding='utf-8') as f:
                 json.dump({'accounts': [{'account': 'wxid_aaa_111', 'nick': '鲸鲸'}]}, f)
-            old = account_mixin.G.ROOT
-            account_mixin.G.ROOT = tmp
-            try:
+            with patch.object(account_mixin.G, 'ACCOUNTS_PATH', cache, create=True):
                 self.assertEqual(
                     account_mixin.AccountMixin()._account_label('wxid_aaa_111'),
                     '鲸鲸(wxid_aaa)',
                 )
-            finally:
-                account_mixin.G.ROOT = old
 
     def test_label_falls_back_to_wxid(self):
         with tempfile.TemporaryDirectory() as tmp:
-            old = account_mixin.G.ROOT
-            account_mixin.G.ROOT = tmp  # 没有 accounts.json
-            try:
+            cache = os.path.join(tmp, 'accounts.json')
+            with patch.object(account_mixin.G, 'ACCOUNTS_PATH', cache, create=True):
                 self.assertEqual(
                     account_mixin.AccountMixin()._account_label('wxid_aaa_111'),
                     'wxid_aaa',
                 )
-            finally:
-                account_mixin.G.ROOT = old
 
 
 if __name__ == '__main__':

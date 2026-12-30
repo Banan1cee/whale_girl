@@ -5,6 +5,7 @@ on:
     paths:
       - 'server.js'
       - 'src/infra/localIpc.js'
+      - 'src/memory/dataLock.js'
       - 'tests/localIpc.test.js'
       - 'launcher_flutter/lib/platform/linux_runtime_client.dart'
       - 'launcher_flutter/lib/platform/launcher_platform.dart'
@@ -13,6 +14,7 @@ on:
       - 'launcher_flutter/lib/data/api/**'
       - 'launcher_flutter/test/**/*ipc*'
       - 'launcher_flutter/test/*kernel_integration_test.dart'
+      - 'launcher_flutter/test/desktop_http_identity_test.dart'
       - 'launcher_flutter/test/unix_socket_client_test.dart'
       - 'bridge_linux/**'
       - 'scripts/ffmpeg/**'
@@ -32,6 +34,7 @@ on:
     paths:
       - 'server.js'
       - 'src/infra/localIpc.js'
+      - 'src/memory/dataLock.js'
       - 'tests/localIpc.test.js'
       - 'launcher_flutter/lib/platform/linux_runtime_client.dart'
       - 'launcher_flutter/lib/platform/launcher_platform.dart'
@@ -40,6 +43,7 @@ on:
       - 'launcher_flutter/lib/data/api/**'
       - 'launcher_flutter/test/**/*ipc*'
       - 'launcher_flutter/test/*kernel_integration_test.dart'
+      - 'launcher_flutter/test/desktop_http_identity_test.dart'
       - 'launcher_flutter/test/unix_socket_client_test.dart'
       - 'bridge_linux/**'
       - 'scripts/ffmpeg/**'
@@ -137,6 +141,32 @@ jobs:
           flutter pub get
           flutter analyze
           flutter test
+
+  # 手动运行跨平台测试时，在原生 macOS 上验证内核的启动、切换和退出。
+  desktop-macos:
+    if: github.event_name == 'workflow_dispatch' && inputs.platform == 'tests'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      WHALE_TEST_DESKTOP_KERNEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Check local socket ownership and cleanup
+        run: node tests/localIpc.test.js
+      - name: Test desktop HTTP and Unix socket sessions
+        working-directory: launcher_flutter
+        run: |
+          flutter pub get
+          flutter test --no-pub test/desktop_kernel_integration_test.dart \
+            test/desktop_http_identity_test.dart test/launcher_api_ipc_test.dart \
+            test/unix_socket_client_test.dart
 
   certification:
     if: startsWith(github.ref, 'refs/tags/linux-v') || (github.ref_type == 'branch' && (inputs.platform == 'linux' || inputs.platform == 'all'))

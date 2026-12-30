@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
+import '../../app/theme/theme_settings_drafts.dart';
 import '../../data/api/launcher_api.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 import '../../ui/widgets/contact_picker.dart';
@@ -14,8 +16,8 @@ class RemindersPage extends StatefulWidget {
 }
 
 class _RemindersPageState extends State<RemindersPage> {
-  final _form = GlobalKey<AutoSaveFormState>();
   static const _draftScope = 'launcher/settings/reminders';
+  final _form = GlobalKey<AutoSaveFormState>();
   final _time = TextEditingController();
   final _max = TextEditingController();
   final _quiet = TextEditingController();
@@ -36,6 +38,8 @@ class _RemindersPageState extends State<RemindersPage> {
   String _status = '';
   String _diaryProgress = '';
   List<Map<String, dynamic>> _items = [];
+  int _loadSequence = 0;
+  int _saveSequence = 0;
   bool _draftReady = false;
   bool _restoringDraft = false;
   LauncherAppController get c => widget.controller;
@@ -78,8 +82,35 @@ class _RemindersPageState extends State<RemindersPage> {
     _stageDraft();
   }
 
+  // 基线跟随宿主草稿，不能随旧页面的迟到回包一起回退。宿主只提供恢复基线的
+  // 接口，在同一同步调用内取出它并还原草稿，不在两者之间等待网络或刷新页面。
+  static (Map<String, Object?>, Map<String, Object?>) _readDraft(
+      ThemeSettingsDrafts drafts) {
+    final values = drafts.read(_draftScope);
+    drafts.discard(_draftScope);
+    try {
+      return (drafts.read(_draftScope), values);
+    } finally {
+      drafts.update(_draftScope, values);
+    }
+  }
+
   void _restoreDraft() {
-    final draft = c.themeSettingsDrafts.read(_draftScope);
+    final drafts = c.themeSettingsDrafts;
+    final persisted = _draftSnapshot();
+    drafts.open(_draftScope, persisted);
+    if (drafts.isDirty(_draftScope)) {
+      // 页面重建时只恢复用户改过的字段，其他开关采用刚读到的值。
+      final (previous, edits) = _readDraft(drafts);
+      // 仅改分隔符或数字前导零，不应在刷新后变成对新配置的覆盖。
+      edits.removeWhere((key, value) =>
+          previous[key] == value ||
+          _sameConfigValue(
+              _configValue(key, value), _configValue(key, previous[key])));
+      drafts.commit(_draftScope, persisted);
+      drafts.update(_draftScope, edits);
+    }
+    final draft = drafts.read(_draftScope);
     for (final entry in _draftFields.entries) {
       entry.value.text = draft[entry.key] as String;
     }
@@ -125,13 +156,17 @@ class _RemindersPageState extends State<RemindersPage> {
   }
 
   Future<void> _load() async {
+    final sequence = ++_loadSequence;
     final form = _form.currentState;
-    if (_draftReady && form != null && !await form.flush()) return;
     final revision = form?.revision;
+    if (_draftReady && form != null && !await form.flush()) return;
+    if (!mounted || sequence != _loadSequence) return;
+    final saved = _saveSequence;
     try {
       final (response, items) = await (c.api.config(), c.api.reminders()).wait;
-      if (!mounted) return;
-      if (form != null && form.revision != revision) {
+      if (!mounted || sequence != _loadSequence) return;
+      // 读取期间产生的新输入或成功保存只使旧配置失效，仍可更新提醒列表。
+      if (saved != _saveSequence || form?.revision != revision) {
         setState(() => _items = items);
         return;
       }
@@ -168,7 +203,6 @@ class _RemindersPageState extends State<RemindersPage> {
             idle['windows'] is List ? (idle['windows'] as List).join('\n') : '';
         _idleGroups.text =
             idle['groups'] is List ? (idle['groups'] as List).join('\n') : '';
-        c.themeSettingsDrafts.open(_draftScope, _draftSnapshot());
         _restoreDraft();
         _draftReady = true;
         _restoringDraft = false;
@@ -177,7 +211,7 @@ class _RemindersPageState extends State<RemindersPage> {
         _status = '';
       });
     } catch (error) {
-      if (mounted) {
+      if (mounted && sequence == _loadSequence) {
         setState(() {
           _loading = false;
           _status = '读取失败：$error';
@@ -196,61 +230,65 @@ class _RemindersPageState extends State<RemindersPage> {
     await form.submit();
   }
 
+  Object? _configValue(String key, Object? value) {
+    if (value is bool) return value;
+    final text = (value as String).trim();
+    if (key == 'diary.time') return text;
+    final separator = switch (key) {
+      'care.windows' => RegExp(r'[,，\n]'),
+      'groupIdle.windows' => RegExp(r'[\r\n]'),
+      'groupIdle.groups' => RegExp(r'[\r\n,，]'),
+      _ => null,
+    };
+    if (separator == null) return int.tryParse(text);
+    return text
+        .split(separator)
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty)
+        .toList();
+  }
+
+  bool _sameConfigValue(Object? value, Object? previous) =>
+      value != null &&
+      (value == previous ||
+          (value is List<String> &&
+              previous is List<String> &&
+              listEquals(value, previous)));
+
   Future<void> _save() async {
     if (!_draftReady) throw StateError('请先读取提醒设置');
     _stageDraft();
-    final savedDraft = _draftSnapshot();
-    final patch = <String, dynamic>{
-      'diary.enabled': _diary,
-      'diary.sendToOwner': _send,
-      'diary.time': _time.text.trim(),
-      'reminder.enabled': _reminder,
-      'care.enabled': _care,
-      'care.windows': _windows.text
-          .split(RegExp(r'[,，\n]'))
-          .map((v) => v.trim())
-          .where((v) => v.isNotEmpty)
-          .toList(),
-      'care.onlyMaster': _onlyMaster,
-      'care.allowGroups': _groups,
-      'care.allowOthers': _others,
-      'groupIdle.enabled': _idle,
-      'groupIdle.windows': _idleWindows.text
-          .split(RegExp(r'[\r\n]'))
-          .map((value) => value.trim())
-          .where((value) => value.isNotEmpty)
-          .toList(),
-      'groupIdle.groups': _idleGroups.text
-          .split(RegExp(r'[\r\n,，]'))
-          .map((value) => value.trim())
-          .where((value) => value.isNotEmpty)
-          .toList(),
-    };
-    for (final entry in {
-      'reminder.maxPerDay': _max,
-      'reminder.quietAfterMinutes': _quiet,
-      'care.everyMinutes': _every,
-      'care.jitterMinutes': _jitter,
-      'care.maxPerDay': _careMax,
-      'care.quietAfterMinutes': _careQuiet,
-      'groupIdle.silenceMinutes': _idleSilence,
-      'groupIdle.cooldownMinutes': _idleCooldown,
-      'groupIdle.maxPerDay': _idleMax,
-    }.entries) {
-      final number = int.tryParse(entry.value.text.trim());
-      if (number == null || number < 0) {
+    final controller = c;
+    final drafts = controller.themeSettingsDrafts;
+    final (baseline, edits) = _readDraft(drafts);
+    edits.removeWhere((key, value) => baseline[key] == value);
+    final patch = <String, dynamic>{};
+    for (final entry in edits.entries) {
+      final key = entry.key;
+      final value = _configValue(key, entry.value);
+      if (value == null || (value is int && value < 0)) {
         if (mounted) setState(() => _status = '次数与分钟数须为非负整数');
         throw const FormatException('次数与分钟数须为非负整数');
       }
-      patch[entry.key] = number;
+      final previous = _configValue(key, baseline[key]);
+      if (_sameConfigValue(value, previous)) continue;
+      patch[key] = value;
     }
-    final ok = await c.savePatch(patch, done: '主动与提醒设置已保存');
-    if (!ok) throw StateError(c.statusText);
-    // 保存期间的新输入仍是草稿，不应被较早请求的成功响应清掉。
-    final latestDraft = c.themeSettingsDrafts.read(_draftScope);
-    c.themeSettingsDrafts.commit(_draftScope, savedDraft);
-    c.themeSettingsDrafts.update(_draftScope, latestDraft);
-    if (mounted) setState(() => _status = c.statusText);
+    if (patch.isNotEmpty) {
+      final ok = await controller.savePatch(patch, done: '主动与提醒设置已保存');
+      if (!ok) throw StateError(controller.statusText);
+      _saveSequence++;
+    }
+    // 仅推进本次提交的字段，保留请求发出后的输入和刷新带来的其他配置。
+    final (current, latestDraft) = _readDraft(drafts);
+    // 刷新可能已替换仅格式有差异的字段，它们并未随本次请求写入。
+    edits.removeWhere((key, value) =>
+        !patch.containsKey(key) && current[key] != baseline[key]);
+    drafts.commit(_draftScope, current..addAll(edits));
+    drafts.update(_draftScope, latestDraft);
+    if (mounted) {
+      setState(() => _status = patch.isEmpty ? '' : controller.statusText);
+    }
   }
 
   Future<void> _generate() async {
@@ -345,6 +383,7 @@ class _RemindersPageState extends State<RemindersPage> {
           label: label,
           controller: controller,
           keyboardType: TextInputType.number));
+
   @override
   Widget build(BuildContext context) {
     final scope = ThemeFeatureScope.of(context);
@@ -367,24 +406,36 @@ class _RemindersPageState extends State<RemindersPage> {
                   }
                 }
               : null),
-      'save': ThemeFeatureAction('保存主动与提醒设置', _submit),
+      'save': ThemeFeatureAction('保存主动与提醒设置', _draftReady ? _submit : null),
       'generate': ThemeFeatureAction(
           '生成日记', c.snapshot.nodeUp && !_generating ? _generate : null),
       'refresh': ThemeFeatureAction('刷新提醒', _load),
-      'pickGroups': ThemeFeatureAction('选择群聊', _pickGroups),
+      'pickGroups':
+          ThemeFeatureAction('选择群聊', _draftReady ? _pickGroups : null),
     });
+    final header = PageHeader(
+        title: '主动与提醒',
+        subtitle: '到点自动发送；发送失败 5 分钟后重试一次；过期的不会补发。',
+        actions: [RefreshButton(onPressed: _load)]);
+    // 首次读取成功前没有可比较的基线，避免用户操作表单后被静默丢弃。
+    if (!_draftReady) {
+      return PageScroll(
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          header,
+          const SizedBox(height: 12),
+          if (_loading) const LinearProgressIndicator() else Small(_status),
+        ]),
+      );
+    }
     return AutoSaveForm(
         key: _form,
         save: _save,
         child: PageScroll(
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            PageHeader(
-                title: '主动与提醒',
-                subtitle: '到点自动发送；发送失败 5 分钟后重试一次；过期的不会补发。',
-                actions: [RefreshButton(onPressed: _load)]),
+            header,
             const SizedBox(height: 12),
-            if (_loading) const LinearProgressIndicator(),
             if (section == null || section == 'diary') ...<Widget>[
               LauncherCard(
                   child: Column(

@@ -45,34 +45,48 @@ abstract class HostPlatformBase implements HostPlatform {
   @override
   bool get desktopPortFallback => false;
 
-  @override
-  String dataDirectory(String rootDirectory, Map<String, String> environment) {
-    final configured = environment['WHALE_DATA_HOME'];
-    return configured != null && configured.isNotEmpty
-        ? configured
-        : p.join(rootDirectory, 'data');
+  // 与 Node resolveRuntimePaths 保持一致。只设置一项覆盖时，另一项也会转到 XDG。
+  String _runtimeDirectory(String root, Map<String, String> env,
+      {required bool data}) {
+    final home = (isWindows ? env['USERPROFILE'] : env['HOME']) ??
+        env['HOME'] ??
+        env['USERPROFILE'] ??
+        '';
+    String expand(String key) {
+      final value = env[key]?.trim() ?? '';
+      if (value.isEmpty) return '';
+      if (value == '~') return home;
+      if (value.startsWith('~/')) {
+        return p.normalize(p.join(home, value.substring(2)));
+      }
+      return p.normalize(p.isAbsolute(value) ? value : p.join(root, value));
+    }
+
+    final dataHome = expand('WHALE_DATA_HOME');
+    final configHome = expand('WHALE_CONFIG_HOME');
+    final override = data ? dataHome : configHome;
+    if (override.isNotEmpty) return override;
+    if (usesManagedRuntime || dataHome.isNotEmpty || configHome.isNotEmpty) {
+      final xdg = expand(data ? 'XDG_DATA_HOME' : 'XDG_CONFIG_HOME');
+      if (xdg.isNotEmpty) return p.join(xdg, 'whale-girl');
+      if (home.isNotEmpty) {
+        return data
+            ? p.join(home, '.local', 'share', 'whale-girl')
+            : p.join(home, '.config', 'whale-girl');
+      }
+    }
+    return p.join(root, 'data');
   }
 
   @override
+  String dataDirectory(String rootDirectory, Map<String, String> environment) =>
+      _runtimeDirectory(rootDirectory, environment, data: true);
+
+  @override
   File runtimeConfigFile(
-      String rootDirectory, Map<String, String> environment) {
-    final configHome = environment['WHALE_CONFIG_HOME']?.trim() ?? '';
-    if (configHome.isNotEmpty) return File(p.join(configHome, 'config.json'));
-    final dataHome = environment['WHALE_DATA_HOME']?.trim() ?? '';
-    if (dataHome.isNotEmpty) {
-      final xdgConfig = environment['XDG_CONFIG_HOME']?.trim() ?? '';
-      final home = environment['HOME']?.trim() ??
-          environment['USERPROFILE']?.trim() ??
-          '';
-      final configRoot = xdgConfig.isNotEmpty
-          ? xdgConfig
-          : (home.isNotEmpty ? p.join(home, '.config') : '');
-      if (configRoot.isNotEmpty) {
-        return File(p.join(configRoot, 'whale-girl', 'config.json'));
-      }
-    }
-    return File(p.join(rootDirectory, 'data', 'config.json'));
-  }
+          String rootDirectory, Map<String, String> environment) =>
+      File(p.join(_runtimeDirectory(rootDirectory, environment, data: false),
+          'config.json'));
 
   @override
   String kernelBaseUrl(String linuxUrl) => 'http://127.0.0.1:8787';
