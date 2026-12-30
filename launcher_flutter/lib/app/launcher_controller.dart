@@ -14,6 +14,7 @@ import '../data/theme/theme_storage.dart';
 import '../data/api/launcher_api.dart';
 import '../data/config/launcher_ui_config.dart';
 import '../data/plugins/plugin_market_service.dart';
+import '../data/theme/bundled_themes.dart';
 import '../data/theme/launcher_executable_theme.dart';
 import '../data/theme/launcher_theme_package.dart';
 import '../data/api/launcher_update.dart';
@@ -127,6 +128,8 @@ class LauncherAppController extends ChangeNotifier {
   final PluginMarketService pluginMarket;
   late final StreamSubscription<PluginInstallationChange> _installationChanges;
   LauncherUiConfig _config;
+  final bundledThemes = BundledThemes();
+  bool themeRecovery = false;
   LauncherThemePackage? activeTheme;
   LauncherExecutableTheme? activeExecutableTheme;
   String activeThemePluginId = '';
@@ -137,6 +140,12 @@ class LauncherAppController extends ChangeNotifier {
   Completer<void>? _themeActivation;
   Future<void> _themeWrites = Future<void>.value();
   LauncherExecutableTheme? _confirmingTheme;
+
+  // 市场操作只保护下载包。与内置主题同 ID 的文件仍可独立管理。
+  bool themeFileInUse(String id) =>
+      activeThemePluginId == id ||
+      (pendingTheme?.package.isBundled == false &&
+          pendingTheme?.package.id == id);
 
   bool isCurrentTheme(InstalledPlugin item) =>
       item.manifest.isTheme &&
@@ -150,6 +159,7 @@ class LauncherAppController extends ChangeNotifier {
         change.kind == PluginChangeKind.disabled;
     final candidate = pendingTheme;
     if (candidate != null &&
+        !candidate.package.isBundled &&
         candidate.package.id == change.id &&
         (removed ||
             candidate.packageSha256 != change.item?.bundle.packageSha256)) {
@@ -175,9 +185,9 @@ class LauncherAppController extends ChangeNotifier {
       {bool cancelled = false}) {
     if (!identical(pendingTheme, candidate)) return;
     if (_keepPreviousOnFailure || cancelled) {
-      themeStartupGuard?.markReady(activeThemePluginId);
+      themeStartupGuard?.markReady(activeTheme?.storageId ?? '');
     } else {
-      themeStartupGuard?.markFailed(candidate.package.id);
+      themeStartupGuard?.markFailed(candidate.package.storageId);
     }
     pendingTheme = null;
     final activation = _themeActivation;
@@ -220,14 +230,16 @@ class LauncherAppController extends ChangeNotifier {
       if (identical(_confirmingTheme, candidate)) _confirmingTheme = null;
     }
     if (_disposed || !identical(pendingTheme, candidate)) return;
-    themeStartupGuard?.markReady(candidate.package.id);
-    // 从插件市场应用时，避免完整主题首屏停在插件列表。
+    themeStartupGuard?.markReady(candidate.package.storageId);
+    themeRecovery = false;
+    // 完整主题首次展示工作台，避免切换后停在主题管理页。
     if (page == LauncherPage.plugins || page == LauncherPage.themes) {
       page = LauncherPage.status;
     }
     activeTheme = candidate.package;
     activeExecutableTheme = candidate;
-    activeThemePluginId = candidate.package.id;
+    activeThemePluginId =
+        candidate.package.isBundled ? '' : candidate.package.id;
     _activeThemeSha256 = candidate.packageSha256;
     pendingTheme = null;
     statusText = '已应用主题 ${candidate.package.name}';
@@ -363,7 +375,7 @@ class LauncherAppController extends ChangeNotifier {
     } catch (error) {
       _appendLog('W', '主机电源配置恢复失败：$error');
     }
-    await restoreThemeSelection(skipThirdPartyThemes:skipThirdPartyThemes);
+    await restoreThemeSelection(skipThirdPartyThemes: skipThirdPartyThemes);
     if (_disposed || _exiting) return;
     await _registerPhoneControl();
     if (_disposed || _exiting) return;
@@ -641,8 +653,22 @@ class LauncherAppController extends ChangeNotifier {
         : {'ok': false, 'error': statusText};
   }
 
+  bool _themeMarketRequested = false;
+
+  void openThemeMarket() {
+    _themeMarketRequested = true;
+    selectPage(LauncherPage.plugins);
+  }
+
+  bool takeThemeMarketRequest() {
+    if (!_themeMarketRequested || page != LauncherPage.plugins) return false;
+    _themeMarketRequested = false;
+    return true;
+  }
+
   void selectPage(LauncherPage value) {
     if (page == value) return;
+    if (value != LauncherPage.plugins) _themeMarketRequested = false;
     page = value;
     statusText = '${value.label} · 已切换';
     notifyListeners();
@@ -1618,43 +1644,57 @@ class LauncherAppController extends ChangeNotifier {
     activeExecutableTheme = null;
     activeThemePluginId = '';
     _activeThemeSha256 = null;
-    if (skipThirdPartyThemes) return;
     final store = LauncherThemeStore(platform.dataDirectory);
     final theme = store.loadSelection();
-    if (theme == null) return;
-    final revision = pluginMarket.revisionOf(theme.pluginId);
+    themeRecovery = skipThirdPartyThemes &&
+        (theme != null || themeStartupGuard?.needsRecovery == true);
+    if (skipThirdPartyThemes || theme == null) return;
+    final bundled = theme.package.isBundled;
+    final revision = bundled ? null : pluginMarket.revisionOf(theme.pluginId);
     bool current() =>
         !_disposed &&
         _themeRequest == request &&
-        revision == pluginMarket.revisionOf(theme.pluginId);
+        (bundled || revision == pluginMarket.revisionOf(theme.pluginId));
     try {
-      validateThemeCompatibility(theme.package);
-      validateThemeAgainstPalette(theme.package);
-      if (theme.package.hasResources || theme.packageSha256 != null) {
+      // 内置主题只从本版资源清单恢复，不执行用户配置或同名插件里的内容。
+      LauncherExecutableTheme? executable;
+      if (bundled) {
+        executable = await bundledThemes.load(theme.pluginId, version);
+        if (!current()) return;
+      }
+      final package = executable?.package ?? theme.package;
+      validateThemeCompatibility(package);
+      validateThemeAgainstPalette(package);
+      if (!bundled && (package.hasResources || theme.packageSha256 != null)) {
         final item = await _verifiedTheme(theme.pluginId,
             selectedThemeSha256: theme.packageSha256);
         if (!current()) return;
         if (jsonEncode(item.bundle.theme!.toJson()) !=
-            jsonEncode(theme.package.toJson())) {
+            jsonEncode(package.toJson())) {
           throw const LauncherThemeException('已安装主题已变化，请重新应用。');
         }
         // 旧版本仅保存 theme.json。首次通过完整校验后补记包摘要。
         if (theme.packageSha256 == null) {
-          await _saveTheme(theme.package, item.bundle.packageSha256, current);
+          await _saveTheme(package, item.bundle.packageSha256, current);
           if (!current()) return;
         }
-        activeExecutableTheme = item.preparedTheme;
+        executable = item.preparedTheme;
         _activeThemeSha256 = item.bundle.packageSha256;
-        if (activeExecutableTheme?.fullSurface != null) {
-          themeStartupGuard?.begin(theme.package.id);
-        }
       }
-      activeTheme = theme.package;
-      activeThemePluginId = theme.pluginId;
+      if (executable?.fullSurface != null) {
+        themeStartupGuard?.begin(package.storageId);
+      }
+      activeExecutableTheme = executable;
+      activeTheme = package;
+      activeThemePluginId = bundled ? '' : theme.pluginId;
     } on LauncherThemeException catch (error) {
-      if (current()) _appendLog('W', '已保存主题未通过校验，使用内置外观：$error');
+      if (!current()) return;
+      themeRecovery = true;
+      _appendLog('W', '已保存主题未通过校验，使用原生外观：$error');
     } on FileSystemException catch (error) {
-      if (current()) _appendLog('W', '无法读取已保存主题，使用内置外观：$error');
+      if (!current()) return;
+      themeRecovery = true;
+      _appendLog('W', '无法读取已保存主题，使用原生外观：$error');
     }
   }
 
@@ -1677,6 +1717,27 @@ class LauncherAppController extends ChangeNotifier {
     }
   }
 
+  int _beginThemeRequest() {
+    if (_disposed || pendingTheme != null) {
+      throw const LauncherThemeException('已有主题正在加载，请稍后重试。');
+    }
+    return ++_themeRequest;
+  }
+
+  void _checkThemeRequest(bool Function() current) {
+    if (!current()) throw const LauncherThemeException('已取消切换或主题已更新，请重新确认。');
+  }
+
+  Future<void> applyBundledTheme(String id) async {
+    final request = _beginThemeRequest();
+    bool current() => !_disposed && request == _themeRequest;
+    final executable = await bundledThemes.load(id, version);
+    _checkThemeRequest(current);
+    validateThemeCompatibility(executable.package);
+    validateThemeAgainstPalette(executable.package);
+    await _activateTheme(executable.package, executable, current);
+  }
+
   Future<void> applyThemePackage(
     String pluginId,
     List<int> bytes, {
@@ -1689,24 +1750,18 @@ class LauncherAppController extends ChangeNotifier {
     }
     validateThemeCompatibility(package);
     validateThemeAgainstPalette(package);
-    if (_disposed || pendingTheme != null) {
-      throw const LauncherThemeException('已有主题正在加载，请稍后重试。');
-    }
-    final request = ++_themeRequest;
+    final request = _beginThemeRequest();
     final revision = pluginMarket.revisionOf(pluginId);
     bool current() =>
         !_disposed &&
         request == _themeRequest &&
         revision == pluginMarket.revisionOf(pluginId);
-    void checkRequest() {
-      if (!current()) throw const LauncherThemeException('已取消切换或主题已更新，请重新确认。');
-    }
 
     LauncherExecutableTheme? executable;
     String? digest;
     if (package.hasResources || packageSha256 != null) {
       final item = await _verifiedTheme(pluginId);
-      checkRequest();
+      _checkThemeRequest(current);
       if (!listEquals(bytes, item.bundle.entryBytes) ||
           (packageSha256 != null &&
               item.bundle.packageSha256 != packageSha256) ||
@@ -1718,10 +1773,16 @@ class LauncherAppController extends ChangeNotifier {
       executable = item.preparedTheme;
       digest = item.bundle.packageSha256;
     }
+    await _activateTheme(package, executable, current, digest: digest);
+  }
+
+  Future<void> _activateTheme(LauncherThemePackage package,
+      LauncherExecutableTheme? executable, bool Function() current,
+      {String? digest}) async {
     if (executable?.fullSurface != null) {
       _keepPreviousOnFailure =
           activeTheme != null && !(themeStartupGuard?.needsRecovery ?? false);
-      themeStartupGuard?.begin(executable!.package.id);
+      themeStartupGuard?.begin(package.storageId);
       pendingTheme = executable;
       final activation = Completer<void>();
       _themeActivation = activation;
@@ -1729,13 +1790,21 @@ class LauncherAppController extends ChangeNotifier {
       return activation.future;
     }
     await _saveTheme(package, digest, current);
-    checkRequest();
+    _checkThemeRequest(current);
+    _finishRecovery();
     activeTheme = package;
     activeExecutableTheme = executable;
-    activeThemePluginId = pluginId;
+    activeThemePluginId = package.isBundled ? '' : package.id;
     _activeThemeSha256 = digest;
     statusText = '已应用主题 ${package.name}';
     notifyListeners();
+  }
+
+  void _finishRecovery() {
+    if (themeStartupGuard?.needsRecovery == true) {
+      themeStartupGuard?.markReady('');
+    }
+    themeRecovery = false;
   }
 
   Future<void> clearThemePackage() {
@@ -1747,11 +1816,12 @@ class LauncherAppController extends ChangeNotifier {
   }
 
   Future<void> _deactivateTheme() {
+    _finishRecovery();
     activeTheme = null;
     activeExecutableTheme = null;
     activeThemePluginId = '';
     _activeThemeSha256 = null;
-    statusText = '已恢复内置外观';
+    statusText = '已恢复鲸鲸原生外观';
     final saved = _serializeThemeWrite(
         () => LauncherThemeStore(platform.dataDirectory).clear());
     if (!_disposed) notifyListeners();

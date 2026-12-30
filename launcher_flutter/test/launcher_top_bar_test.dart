@@ -71,9 +71,11 @@ Future<(_Controller, LauncherAnnouncementInbox)> _pump(
     WidgetTester tester, double width,
     {bool light = false,
     double ratio = 1,
+    double height = 900,
+    bool useApp = false,
     ThemeTopBar? skin,
     bool appearancePage = false}) async {
-  tester.view.physicalSize = Size(width * ratio, 900 * ratio);
+  tester.view.physicalSize = Size(width * ratio, height * ratio);
   tester.view.devicePixelRatio = ratio;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -104,7 +106,7 @@ Future<(_Controller, LauncherAnnouncementInbox)> _pump(
     inbox.dispose();
     root.deleteSync(recursive: true);
   });
-  if (appearancePage || skin != null) {
+  if (useApp || appearancePage || skin != null) {
     if (appearancePage) controller.page = LauncherPage.themes;
     await tester.pumpWidget(LauncherApp(controller: controller));
     await tester.pumpAndSettle();
@@ -124,6 +126,20 @@ Future<(_Controller, LauncherAnnouncementInbox)> _pump(
 }
 
 void main() {
+  testWidgets('Appearance and Settings stay reachable at short desktop heights',
+      (tester) async {
+    final (controller, _) =
+        await _pump(tester, 1266, height: 680, useApp: true);
+    final appearance = find.byIcon(Icons.palette_outlined);
+    expect(appearance.hitTestable(), findsOneWidget);
+    expect(find.text('设置').hitTestable(), findsOneWidget);
+    await tester.tap(appearance);
+    await tester.pumpAndSettle();
+    expect(controller.page, LauncherPage.themes);
+    expect(find.text('自定义内置外观'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('4.6.1 wide top bar uses content widths and original typography',
       (tester) async {
     await _pump(tester, 1440);

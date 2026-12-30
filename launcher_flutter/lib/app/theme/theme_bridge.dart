@@ -861,7 +861,7 @@ class ThemeBridge {
     }
     if (method.startsWith('storage.')) {
       if (!_declared('storage')) return failure('PERMISSION_DENIED');
-      final id = _package?.id;
+      final id = _package?.storageId;
       if (id == null) return failure('THEME_INACTIVE');
       final store = controller.storageForTheme(id);
       try {

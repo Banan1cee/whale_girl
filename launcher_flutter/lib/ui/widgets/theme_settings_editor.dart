@@ -42,7 +42,7 @@ class _ThemeSettingsEditorState extends State<ThemeSettingsEditor> {
         .convert(utf8.encode(jsonEncode(_definitions)))
         .toString()
         .substring(0, 16);
-    return 'launcher/theme-settings/${widget.theme.id}/$digest';
+    return 'launcher/theme-settings/${widget.theme.storageId}/$digest';
   }
 
   List<Map<String, dynamic>> get _definitions {
@@ -62,7 +62,7 @@ class _ThemeSettingsEditorState extends State<ThemeSettingsEditor> {
     try {
       final model = ThemeDeclaredSettings(
         definitions: _definitions,
-        storage: widget.controller.storageForTheme(widget.theme.id),
+        storage: widget.controller.storageForTheme(widget.theme.storageId),
       );
       final values = await model.load();
       if (mounted) {
@@ -95,7 +95,7 @@ class _ThemeSettingsEditorState extends State<ThemeSettingsEditor> {
     try {
       final model = ThemeDeclaredSettings(
         definitions: _definitions,
-        storage: widget.controller.storageForTheme(widget.theme.id),
+        storage: widget.controller.storageForTheme(widget.theme.storageId),
       );
       final previous = await model.load();
       final submitted = Map<String, Object?>.from(_values);
@@ -104,10 +104,10 @@ class _ThemeSettingsEditorState extends State<ThemeSettingsEditor> {
       widget.controller.themeSettingsDrafts.commit(_draftScope, submitted);
       widget.controller.themeSettingsDrafts.update(_draftScope, latest);
       if (changed) {
-        final changedKeys = themeSettingChangedKeys(
-            _definitions, previous, submitted);
+        final changedKeys =
+            themeSettingChangedKeys(_definitions, previous, submitted);
         if (changedKeys.isNotEmpty) {
-          widget.controller.announceThemeStorageChange(widget.theme.id,
+          widget.controller.announceThemeStorageChange(widget.theme.storageId,
               operation: 'set', keys: changedKeys);
         }
       }

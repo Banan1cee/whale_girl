@@ -19,6 +19,7 @@ class LauncherThemeException implements Exception {
 class LauncherThemePackage {
   const LauncherThemePackage({
     required this.schema,
+    this.isBundled = false,
     required this.id,
     required this.name,
     required this.author,
@@ -66,6 +67,10 @@ class LauncherThemePackage {
   static const double accentContrast = 3.0;
 
   final Map<String, dynamic> metadata;
+
+  // 来源只由宿主赋值，不接受来自 theme.json 的声明。
+  final bool isBundled;
+  String get storageId => isBundled ? 'bundled_$id' : id;
 
   final int schema;
   final String id;
@@ -224,6 +229,7 @@ class LauncherThemePackage {
   static LauncherThemePackage parse(
     List<int> bytes, {
     bool allowExecutable = false,
+    bool isBundled = false,
   }) {
     if (bytes.isEmpty) {
       throw const LauncherThemeException('主题包是空文件。');
@@ -444,6 +450,7 @@ class LauncherThemePackage {
 
     final package = LauncherThemePackage(
       schema: schema,
+      isBundled: isBundled,
       metadata: metadata,
       id: id,
       name: name,
@@ -1395,13 +1402,17 @@ class LauncherThemeStore {
     try {
       final decoded = jsonDecode(file.readAsStringSync());
       if (decoded is! Map<String, dynamic>) return null;
-      if (decoded.keys.toSet().containsAll(<String>{'pluginId', 'theme'})) {
+      final bundled = decoded.containsKey('bundledId');
+      if (bundled && decoded.containsKey('pluginId')) return null;
+      if (bundled || decoded.containsKey('pluginId')) {
         final theme = decoded['theme'];
         final package = LauncherThemePackage.parse(
           utf8.encode(jsonEncode(theme)),
           allowExecutable: true,
+          isBundled: bundled,
         );
-        final pluginId = decoded['pluginId'];
+        final pluginId = decoded[bundled ? 'bundledId' : 'pluginId'];
+        if (bundled && decoded.containsKey('packageSha256')) return null;
         final digest = decoded['packageSha256'];
         if (decoded.containsKey('packageSha256') &&
             (digest is! String ||
@@ -1464,7 +1475,10 @@ class LauncherThemeStore {
     try {
       await staging.writeAsString(
         jsonEncode(<String, dynamic>{
-          'pluginId': pluginId,
+          if (package.isBundled)
+            'bundledId': pluginId
+          else
+            'pluginId': pluginId,
           if (packageSha256 != null) 'packageSha256': packageSha256,
           'theme': package.toJson(),
         }),

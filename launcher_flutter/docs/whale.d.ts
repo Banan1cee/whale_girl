@@ -89,8 +89,8 @@ interface WhaleFeatureCommands {
   'plugins.plugins': 'refresh' | 'install' | 'toggle' | 'terms' | 'discover' | 'installed' | 'details' | 'manage' | 'settings' | 'toggleItem' | 'uninstall' | 'installFromMarket' | 'favorite' | 'discuss' | 'document' | 'clearSearch';
   'plugins.personas': 'refresh' | 'install' | 'toggle' | 'terms' | 'discover' | 'installed' | 'details' | 'managePersona' | 'document' | 'clearSearch';
   'plugins.stickers': 'refresh' | 'install' | 'terms' | 'discover' | 'installed' | 'details' | 'manage' | 'toggleItem' | 'rebuild' | 'uninstall' | 'document' | 'clearSearch';
-  'plugins.themes': 'refresh' | 'install' | 'toggle' | 'terms' | 'discover' | 'installed' | 'details' | 'manage' | 'toggleItem' | 'uninstall' | 'installFromMarket' | 'favorite' | 'discuss' | 'rollback' | 'document' | 'clearSearch';
-  'themes.installed': 'refresh' | 'apply';
+  'plugins.themes': 'refresh' | 'install' | 'terms' | 'discover' | 'installed' | 'details' | 'manage' | 'uninstall' | 'installFromMarket' | 'favorite' | 'discuss' | 'rollback' | 'document' | 'clearSearch';
+  'themes.installed': 'refresh' | 'apply' | 'restore';
   'themes.builtin': 'refresh' | 'restore' | 'backdrop' | 'clearBackdrop' | 'save';
   'settings.api.chat': 'refresh' | 'test' | 'save' | 'defaults';
   'settings.api.vision': 'refresh' | 'test' | 'save' | 'copyChat';

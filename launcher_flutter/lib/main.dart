@@ -56,7 +56,7 @@ Future<void> main(List<String> arguments) async {
   );
   await controller.initialize(skipThirdPartyThemes: safeMode);
   if (safeMode) {
-    controller.statusText = '主题安全模式：已跳过第三方主题，可在原生页面重新应用主题';
+    controller.statusText = '主题安全模式：已恢复原生界面，请在「外观与主题」重新选择';
   }
   final requestedPage = Platform.environment['WHALE_LAUNCHER_PAGE'];
   if (requestedPage != null) {

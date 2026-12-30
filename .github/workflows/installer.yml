@@ -200,7 +200,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: launcher_flutter/build/windows/x64/runner/Release
-          key: launcher-win2022-x64-${{ env.FLUTTER_VERSION }}-${{ steps.ver.outputs.version }}-${{ hashFiles('launcher_flutter/lib/**', 'launcher_flutter/assets/**', 'launcher_flutter/windows/**', 'launcher_flutter/pubspec.*', 'launcher_flutter/scripts/build-windows.ps1', 'launcher_flutter/scripts/setup-windows-ci.ps1') }}
+          key: launcher-win2022-x64-${{ env.FLUTTER_VERSION }}-${{ steps.ver.outputs.version }}-${{ hashFiles('launcher_flutter/lib/**', 'launcher_flutter/assets/**', 'launcher_flutter/examples/whalehaus/**', 'launcher_flutter/windows/**', 'launcher_flutter/pubspec.*', 'launcher_flutter/scripts/build-windows.ps1', 'launcher_flutter/scripts/setup-windows-ci.ps1') }}
 
       - name: 构建 Flutter 启动器
         shell: pwsh
@@ -231,10 +231,22 @@ jobs:
             'flutter_windows.dll',
             'launcher_runtime\icudtl.dat',
             'launcher_runtime\app.so',
-            'launcher_runtime\flutter_assets\AssetManifest.bin'
+            'launcher_runtime\flutter_assets\AssetManifest.bin',
+            'launcher_runtime\flutter_assets\examples\whalehaus\theme.json'
           )
           $missing = $required | Where-Object { -not (Test-Path (Join-Path $release $_)) }
           if ($missing) { throw "Flutter 产物不完整：$($missing -join '、')" }
+          # 缓存命中也要核对主题脚本和图片，避免把旧版主题打入新版启动器。
+          $source = (Resolve-Path 'launcher_flutter/examples/whalehaus').Path
+          $bundled = Join-Path $release 'launcher_runtime/flutter_assets/examples/whalehaus'
+          foreach ($file in Get-ChildItem -LiteralPath $source -File -Recurse) {
+            $name = [IO.Path]::GetRelativePath($source, $file.FullName)
+            $copy = Join-Path $bundled $name
+            if (!(Test-Path -LiteralPath $copy -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+              throw "内置主题资源缺失或版本不一致：$name"
+            }
+          }
           $voiceFiles = @('bridge\voice_host.py', 'bridge\voice_worker.py', 'bridge\voice_media.py')
           $missingVoice = $voiceFiles | Where-Object { -not (Test-Path $_) }
           if ($missingVoice) { throw "语音适配器源码不完整：$($missingVoice -join '、')" }
@@ -514,6 +526,7 @@ jobs:
             'launcher_runtime\icudtl.dat',
             'launcher_runtime\app.so',
             'launcher_runtime\flutter_assets\AssetManifest.bin',
+            'launcher_runtime\flutter_assets\examples\whalehaus\theme.json',
             'bridge\voice_host.py',
             'bridge\voice_worker.py',
             'bridge\voice_media.py',

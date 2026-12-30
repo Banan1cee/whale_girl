@@ -797,9 +797,17 @@ function marketPanel(market) {
       title.textContent = item.label;
       meta.textContent = [item.author, item.version, item.enabled ? '已启用' : item.installed ? '已安装' : ''].filter(Boolean).join(' · ');
       description.textContent = item.description;
-      if (item.canInstall) controls.append(marketButton(item.installed ? '更新' : '安装', 'market-install', { id: item.id }));
+      const theme = item.kind === 'theme';
+      const inUse = theme && (item.inUse || item.enabled);
+      if (item.canInstall && !inUse) controls.append(marketButton(item.installed ? '更新' : '安装', 'market-install', { id: item.id }));
       if (item.installed) {
-        if (item.fullAccess && !item.enabled) {
+        if (theme) {
+          const guidance = document.createElement('small');
+          guidance.textContent = inUse
+            ? '当前主题正在使用，请先在电脑「外观与主题」中切换，再管理文件。'
+            : '请在电脑「外观与主题」中切换。';
+          controls.append(guidance);
+        } else if (item.fullAccess && !item.enabled) {
           const authorization = document.createElement('small');
           authorization.textContent = '请在电脑上查看并确认插件权限。';
           controls.append(authorization);
@@ -808,7 +816,8 @@ function marketPanel(market) {
           controls.append(marketButton(item.enabled ? '停用' : '启用', 'market-enabled',
             { id: item.id, enabled: !item.enabled }, confirmation));
         }
-        controls.append(marketButton('卸载', 'market-remove', { id: item.id }, '确定卸载此插件？插件设置和插件会话状态也会被清除。'));
+        if (!inUse) controls.append(marketButton('卸载', 'market-remove', { id: item.id },
+          theme ? '确定移除已下载的主题文件？' : '确定卸载此插件？插件设置和插件会话状态也会被清除。'));
       }
       card.append(title, meta, description, controls);
       return card;

@@ -588,17 +588,15 @@
       "id": "plugins.themes",
       "page": "plugins",
       "label": "主题包",
-      "keywords": "安装 详情",
+      "keywords": "安装 下载 更新 卸载 详情",
       "actions": [
         "refresh",
         "install",
-        "toggle",
         "terms",
         "discover",
         "installed",
         "details",
         "manage",
-        "toggleItem",
         "uninstall",
         "installFromMarket",
         "favorite",
@@ -611,11 +609,12 @@
     {
       "id": "themes.installed",
       "page": "themes",
-      "label": "我的主题",
-      "keywords": "启用 配置 预览",
+      "label": "切换主题",
+      "keywords": "我的主题 内置 下载 启用 配置 预览",
       "actions": [
         "refresh",
-        "apply"
+        "apply",
+        "restore"
       ]
     },
     {

@@ -29,8 +29,9 @@ Windows 运行包保留 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，Flu
   安装、设置、启停、卸载和可回滚快照。“从本地安装…”在插件市场页；已安装主题在「外观与主题」
   页切换与恢复。主题是独立的 `kind: "theme"` 包，支持全局颜色/字体/尺寸 token、HTML/动态壁纸、
   声明式 Flutter Widget、Dart Flutter Widget、HTML 页面、包内脚本与主题 SDK 权限。
-  4.10.0 支持导入单个 HTML 壁纸、JSON 样式和多文件 ZIP。完整示例使用
-  [Whalehaus 2.0.2](examples/whalehaus)。该主题需 Windows 和 SDK 1.1，通用 HTML 主题仍可声明其他平台。
+  Windows 版在「外观与主题」提供原生外观与内置的[鲸鲸 · 玻璃构成](examples/whalehaus)。
+  内置资源直接随 Flutter 发布，与市场下载的同名包分别保存偏好。插件市场管理主题文件。
+  4.10.0 支持导入单个 HTML 壁纸、JSON 样式和多文件 ZIP。通用 HTML 主题仍可声明其他平台。
   安装、启停和卸载插件后，市场和主题页会同步更新。插件换包后需重新授权。
   完整主题可以保留当前界面试载新版，失败时仍可操作原页面。
 - 状态、提醒、朋友圈、诊断与更新检查均已接线；更新检查优先读取正式 Release 清单并短暂复用

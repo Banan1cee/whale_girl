@@ -1452,7 +1452,54 @@ class PluginMarketService {
     if (expectedSha256 != null && packageHash != expectedSha256) {
       throw const PluginMarketException('插件包 SHA-256 校验失败。');
     }
-    final archive = opened ?? _openZip(bytes);
+    final data = _validateArchive(opened ?? _openZip(bytes));
+    return PluginPackageBundle(
+      archiveBytes: Uint8List.fromList(bytes),
+      theme: data.theme,
+      manifestBytes: data.manifestBytes,
+      entryBytes: data.entryBytes,
+      manifest: data.manifest,
+      packageSha256: packageHash,
+      manifestSha256: _sha256(data.manifestBytes),
+      entrySha256: _sha256(data.entryBytes),
+      files: data.files,
+    );
+  }
+
+  // 随应用发布的资源沿用插件格式校验，免去运行时压缩、解压和安装副本。
+  static Future<LauncherExecutableTheme> prepareBundledTheme(
+          String id, Map<String, Uint8List> assets, String hostVersion) =>
+      Isolate.run(() {
+        final archive = Archive();
+        for (final asset in assets.entries) {
+          archive.addFile(ArchiveFile.bytes(asset.key, asset.value));
+        }
+        final data = _validateArchive(archive, bundled: true);
+        final theme = data.theme;
+        if (theme == null ||
+            theme.id != id ||
+            !data.manifest.isExecutableTheme ||
+            theme.version != data.manifest.version) {
+          throw const LauncherThemeException('内置主题与清单不一致。');
+        }
+        if (hostVersion.isNotEmpty) {
+          data.manifest.ensureHostCompatible(hostVersion);
+        }
+        return LauncherExecutableTheme.parse(
+          package: theme,
+          installDirectory: '',
+          archiveFiles: assets.keys.toSet(),
+          verifiedFiles: data.files,
+        );
+      });
+
+  static ({
+    PluginManifest manifest,
+    Uint8List manifestBytes,
+    Uint8List entryBytes,
+    LauncherThemePackage? theme,
+    Map<String, Uint8List> files,
+  }) _validateArchive(Archive archive, {bool bundled = false}) {
     if (archive.length > 62) {
       throw const PluginMarketException('ZIP 最多允许 62 个条目。');
     }
@@ -1536,6 +1583,7 @@ class PluginMarketService {
         final theme = LauncherThemePackage.parse(
           entryBytes,
           allowExecutable: manifest.isExecutableTheme,
+          isBundled: bundled,
         );
         parsedTheme = theme;
         if (theme.id != manifest.id) {
@@ -1656,15 +1704,11 @@ class PluginMarketService {
         '安装 ZIP 根目录只能包含 plugin.json 和该等级入口。',
       );
     }
-    return PluginPackageBundle(
-      archiveBytes: Uint8List.fromList(bytes),
+    return (
       theme: parsedTheme,
       manifestBytes: manifestBytes,
       entryBytes: entryBytes,
       manifest: manifest,
-      packageSha256: packageHash,
-      manifestSha256: _sha256(manifestBytes),
-      entrySha256: _sha256(entryBytes),
       files: Map<String, Uint8List>.unmodifiable(bundleFiles),
     );
   }

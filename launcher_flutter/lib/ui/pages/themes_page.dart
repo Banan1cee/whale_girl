@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/plugins/plugin_market_service.dart';
+import '../../data/theme/bundled_themes.dart';
 import '../../data/theme/launcher_theme_package.dart';
+import '../widgets/appearance_choice.dart';
 import 'built_in_appearance_editor.dart';
 import 'theme_application_flow.dart';
 import '../../ui/widgets/theme_package_preview.dart';
@@ -37,6 +39,9 @@ class ThemesPage extends StatefulWidget {
 
 class _ThemesPageState extends State<ThemesPage> {
   List<InstalledPlugin> _themes = const [];
+  List<BundledTheme> _bundled = const [];
+  String? _bundledError;
+  bool get _native => c.activeTheme == null && !c.themeRecovery;
   bool _loading = true;
   String? _error;
   String? _busyId;
@@ -52,6 +57,7 @@ class _ThemesPageState extends State<ThemesPage> {
     _visible = c.page == LauncherPage.themes;
     _changes = c.pluginMarket.installationChanges.listen(_pluginChanged);
     c.addListener(_pageChanged);
+    _loadBundled();
     _load();
   }
 
@@ -106,6 +112,25 @@ class _ThemesPageState extends State<ThemesPage> {
     return themes;
   }
 
+  Future<void> _loadBundled() async {
+    try {
+      final entries = c.bundledThemes.cached ?? await c.bundledThemes.entries;
+      if (!mounted) return;
+      setState(() {
+        _bundled = entries.where((entry) {
+          try {
+            c.validateThemeCompatibility(entry.package);
+            return true;
+          } on LauncherThemeException {
+            return false;
+          }
+        }).toList();
+      });
+    } catch (_) {
+      if (mounted) setState(() => _bundledError = '内置主题资源无法读取，请检查启动器文件。');
+    }
+  }
+
   Future<void> _load() async {
     final revision = ++_loadRevision;
     setState(() {
@@ -127,6 +152,24 @@ class _ThemesPageState extends State<ThemesPage> {
       if (mounted && revision == _loadRevision) {
         setState(() => _loading = false);
       }
+    }
+  }
+
+  Future<void> _applyBundled(BundledTheme item) async {
+    if (_busyId != null || c.activeTheme?.storageId == item.package.storageId) {
+      return;
+    }
+    setState(() => _busyId = item.package.storageId);
+    try {
+      if (!await AutoSaveForm.flushAll() || !mounted) return;
+      await c.applyBundledTheme(item.package.id);
+    } catch (error) {
+      if (mounted) {
+        await showAppDialog(context,
+            title: '无法切换内置主题', body: '$error', confirm: '知道了');
+      }
+    } finally {
+      if (mounted) setState(() => _busyId = null);
     }
   }
 
@@ -178,10 +221,16 @@ class _ThemesPageState extends State<ThemesPage> {
     final section = scope?.section;
     scope?.bind({
       'apply': ThemeFeatureAction.choose(
-          '应用已安装主题',
+          '切换主题',
           _busyId != null || _loading
               ? null
               : () sync* {
+                  for (final item in _bundled) {
+                    final theme = item.package;
+                    if (theme.storageId == c.activeTheme?.storageId) continue;
+                    yield ThemeActionChoice(theme.storageId,
+                        '${theme.name} · 内置', () => _applyBundled(item));
+                  }
                   for (final item in _themes) {
                     if (c.isCurrentTheme(item)) continue;
                     yield ThemeActionChoice((
@@ -192,20 +241,20 @@ class _ThemesPageState extends State<ThemesPage> {
                   }
                 }),
       'restore': ThemeFeatureAction(
-          '恢复内置外观',
-          _busyId == null && c.activeThemePluginId.isNotEmpty
-              ? _restoreBuiltIn
-              : null),
+          '恢复内置外观', _busyId == null && !_native ? _restoreBuiltIn : null),
       'refresh': ThemeFeatureAction('刷新主题', _loading ? null : _load),
     });
     final colors = LauncherTheme.of(context).colors;
     return LauncherSelector(
       controller: c,
-      select: (c) => (c.activeThemePluginId, c.activeTheme, c.config),
+      select: (c) =>
+          (c.activeThemePluginId, c.activeTheme, c.config, c.themeRecovery),
       builder: (context) {
         final selectedId = c.activeThemePluginId;
         return ListView(
-          padding: EdgeInsets.all(section == null ? 24 : 8),
+          padding: section == null
+              ? const EdgeInsets.fromLTRB(24, 14, 24, 24)
+              : const EdgeInsets.all(8),
           children: [
             if (section == 'installed')
               Align(
@@ -215,49 +264,81 @@ class _ThemesPageState extends State<ThemesPage> {
             if (section == null) ...<Widget>[
               Row(children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('外观与主题',
-                          style: TextStyle(
-                              color: colors.text,
-                              fontSize: 24,
-                              fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 6),
-                      Text('一次使用一套外观。恢复内置后会保留原来的背景和配色。',
-                          style: TextStyle(color: colors.text2)),
-                    ],
-                  ),
+                  child: Text('外观与主题',
+                      style: TextStyle(
+                          color: colors.text,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700)),
                 ),
                 IconButton(
                     tooltip: '刷新已安装主题',
                     onPressed: _loading ? null : _load,
                     icon: const Icon(Icons.refresh_rounded)),
               ]),
-              const SizedBox(height: 18),
+              const SizedBox(height: 8),
             ],
-            if (section == null || section == 'builtin') ...<Widget>[
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.palette_outlined),
-                  title: const Text('鲸鲸内置外观'),
-                  subtitle: Text(selectedId.isEmpty ? '当前使用中' : '恢复之前的背景和配色'),
-                  trailing: selectedId.isEmpty
-                      ? const Chip(label: Text('正在使用'))
-                      : OutlinedButton(
-                          onPressed: _busyId == null ? _restoreBuiltIn : null,
-                          child: const Text('恢复内置')),
+            if (section == null || section == 'installed') ...[
+              Text('切换主题',
+                  style: TextStyle(
+                      color: colors.text,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              if (c.themeRecovery)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 10),
+                  child: Text('已临时使用原生外观。可选择恢复内置以清除旧选择，或重新切换主题。'),
                 ),
-              ),
-              if (section == 'builtin')
-                BuiltInAppearanceEditor(controller: c)
-              else if (selectedId.isEmpty)
+              _choices(),
+              if (_bundledError != null) Text(_bundledError!),
+              const SizedBox(height: 4),
+              if (c.activeTheme?.isBundled == true)
                 ExpansionTile(
-                  title: const Text('自定义内置外观'),
-                  children: [BuiltInAppearanceEditor(controller: c)],
+                  title: const Text('自定义当前主题'),
+                  children: [
+                    ThemeSettingsEditor(
+                      key: ValueKey(c.activeTheme!.storageId),
+                      controller: c,
+                      theme: c.activeTheme!,
+                    ),
+                  ],
                 ),
             ],
+            if (section == 'builtin') ...[
+              if (!_native)
+                Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton(
+                        onPressed: _busyId == null ? _restoreBuiltIn : null,
+                        child: const Text('恢复内置'))),
+              BuiltInAppearanceEditor(controller: c),
+            ] else if (section == null && _native)
+              ExpansionTile(
+                title: const Text('自定义内置外观'),
+                children: [BuiltInAppearanceEditor(controller: c)],
+              ),
             if (section == null || section == 'installed') ...<Widget>[
+              const SizedBox(height: 18),
+              Row(children: [
+                Expanded(
+                    child: Text('已下载主题',
+                        style: TextStyle(
+                            color: colors.text,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700))),
+                if (section == null)
+                  TextButton.icon(
+                    icon: const Icon(Icons.download_outlined, size: 18),
+                    label: const Text('获取主题'),
+                    onPressed: _busyId != null
+                        ? null
+                        : () async {
+                            if (await AutoSaveForm.flushAll() && mounted) {
+                              c.openThemeMarket();
+                            }
+                          },
+                  ),
+              ]),
               const SizedBox(height: 10),
               if (_loading && _themes.isNotEmpty)
                 const LinearProgressIndicator(),
@@ -276,7 +357,7 @@ class _ThemesPageState extends State<ThemesPage> {
                 const Card(
                   child: Padding(
                     padding: EdgeInsets.all(20),
-                    child: Text('还没有安装主题。可以在「插件市场 → 启动器主题」中浏览和安装。'),
+                    child: Text('暂无下载的主题。前往「插件市场 → 启动器主题」下载和管理主题文件。'),
                   ),
                 )
               else
@@ -287,6 +368,38 @@ class _ThemesPageState extends State<ThemesPage> {
       },
     );
   }
+
+  Widget _choices() => LayoutBuilder(builder: (context, constraints) {
+        const gap = 14.0;
+        final columns =
+            constraints.maxWidth >= 560 && _bundled.isNotEmpty ? 2 : 1;
+        final width = (constraints.maxWidth - gap * (columns - 1)) / columns;
+        return Wrap(spacing: gap, runSpacing: gap, children: [
+          SizedBox(
+              width: width,
+              child: AppearanceChoice(
+                key: const ValueKey('theme:native'),
+                title: '鲸鲸原生外观',
+                subtitle: '默认 · 自定义背景与配色',
+                selected: _native,
+                busy: _busyId == '__builtin__',
+                action: '恢复内置',
+                onSelect: _busyId == null ? _restoreBuiltIn : null,
+              )),
+          for (final item in _bundled)
+            SizedBox(
+                width: width,
+                child: AppearanceChoice(
+                  key: ValueKey('theme:${item.package.storageId}'),
+                  title: item.package.name,
+                  subtitle: '内置 · v${item.package.version}',
+                  preview: item.preview,
+                  selected: c.activeTheme?.storageId == item.package.storageId,
+                  busy: _busyId == item.package.storageId,
+                  onSelect: _busyId == null ? () => _applyBundled(item) : null,
+                )),
+        ]);
+      });
 
   Widget _themeCard(InstalledPlugin item, String activeId) {
     final colors = LauncherTheme.of(context).colors;

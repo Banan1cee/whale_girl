@@ -629,7 +629,7 @@ class LauncherButton extends StatelessWidget {
               children: <Widget>[
                 if (icon != null) ...<Widget>[
                   Icon(icon, size: 15, color: fg),
-                  const SizedBox(width: 6),
+                  if (showLabel) const SizedBox(width: 6),
                 ],
                 if (showLabel)
                   Flexible(

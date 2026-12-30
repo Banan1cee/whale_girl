@@ -550,13 +550,13 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                   page: controller.page.name,
                   stateChanges: controller,
                   featureSearch: embedded ? _featureSearch : null,
-                  readStorageChange: () =>
-                      controller.themeStorageChange(executable.package.id),
+                  readStorageChange: () => controller
+                      .themeStorageChange(executable.package.storageId),
                   readPluginRevision: bridge.pluginRevision,
                   onThemeRequest: bridge.call,
                   onThemeAsyncRequest: bridge.callAsync,
                   onThemeReady: () => controller.themeStartupGuard
-                      ?.markReady(executable.package.id),
+                      ?.markReady(executable.package.storageId),
                   onThemeFailure: () {
                     if (!mounted ||
                         _fullThemeBypassed ||
@@ -565,7 +565,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                       return;
                     }
                     controller.themeStartupGuard
-                        ?.markFailed(executable.package.id);
+                        ?.markFailed(executable.package.storageId);
                     setState(() => _fullThemeBypassed = true);
                     controller.selectPage(LauncherPage.settings);
                   },
@@ -776,7 +776,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       surface: surface,
       page: page.name,
       readStorageChange: () =>
-          controller.themeStorageChange(executable.package.id),
+          controller.themeStorageChange(executable.package.storageId),
       readPluginRevision: bridge.pluginRevision,
       onThemeRequest: bridge.call,
       onThemeAsyncRequest: bridge.callAsync,
@@ -1010,6 +1010,11 @@ class _TopBar extends StatelessWidget {
       );
     }
 
+    // 主题给系统按钮预留的是固定区域。空间不足时整组适配，避免电源键滚到视口外。
+    Widget fitActions({required Widget child}) => integrated
+        ? FittedBox(fit: BoxFit.scaleDown, child: child)
+        : SingleChildScrollView(scrollDirection: Axis.horizontal, child: child);
+
     return Container(
       key: const ValueKey('launcher-top-bar'),
       height: integrated ? null : LauncherTokens.topBarHeight,
@@ -1020,8 +1025,7 @@ class _TopBar extends StatelessWidget {
               color: bar.background ?? colors.bgTop,
               border: Border(bottom: BorderSide(color: colors.line))),
       child: LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+          builder: (context, constraints) => fitActions(
               child: ConstrainedBox(
                   constraints: BoxConstraints(
                       minWidth: !integrated && constraints.maxWidth < 480
@@ -1108,9 +1112,11 @@ class _TopBar extends StatelessWidget {
                                               : colors.idle,
                                       title: '桥接',
                                       value: snap.bridgeLabel,
-                                      detail: controller.platform.bridgeSupported
+                                      detail: controller
+                                              .platform.bridgeSupported
                                           ? snap.bridgeSummary(
-                                              windows: controller.platform.isWindows)
+                                              windows:
+                                                  controller.platform.isWindows)
                                           : '当前平台暂无成熟桥接',
                                     ),
                                     const SizedBox(height: 12),
@@ -1144,7 +1150,8 @@ class _TopBar extends StatelessWidget {
                           ],
                           child: Container(
                             height: 32,
-                            padding: const EdgeInsets.symmetric(horizontal: 11),
+                            padding: EdgeInsets.symmetric(
+                                horizontal: integrated ? 5 : 11),
                             decoration: BoxDecoration(
                               color: integrated
                                   ? Colors.transparent
@@ -1169,7 +1176,7 @@ class _TopBar extends StatelessWidget {
                                     shape: BoxShape.circle,
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                SizedBox(width: integrated ? 4 : 8),
                                 Text(
                                     dense
                                         ? (running ? '运行中' : '未启动')
@@ -1186,7 +1193,7 @@ class _TopBar extends StatelessWidget {
                                                     colors.ghostBg, base)),
                                         fontSize: LauncherTokens.body,
                                         fontWeight: FontWeight.w600)),
-                                const SizedBox(width: 8),
+                                SizedBox(width: integrated ? 4 : 8),
                                 Icon(Icons.keyboard_arrow_down,
                                     size: 14, color: colors.muted),
                               ],
@@ -1280,9 +1287,13 @@ class _TopBar extends StatelessWidget {
         );
       case 'power':
         return Padding(
-          padding: const EdgeInsets.only(left: 8),
+          padding: EdgeInsets.only(left: integrated ? 4 : 8),
           child: _TopIcon(
-            paint: paint,
+            paint: integrated
+                ? controller.activeExecutableTheme
+                        ?.topBar[running ? 'stop' : 'power'] ??
+                    paint
+                : paint,
             base: skin['bar'].background ??
                 LauncherTheme.of(context).colors.bgTop,
             primary: true,
@@ -1385,6 +1396,10 @@ class _TopIcon extends StatelessWidget {
           icon: icon,
           kind: LauncherButtonKind.primary,
           showLabel: label != null,
+          padding: label == null
+              ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
+              : null,
+          minWidth: label == null ? 34 : null,
           backgroundColor: background,
           foregroundColor: _readableInk(
               paint.color ?? foreground ?? colors.primaryFg,
@@ -1492,7 +1507,8 @@ class _Sidebar extends StatelessWidget {
     final chrome = LauncherTheme.of(context).tokens;
     final width =
         compact ? LauncherTokens.compactSidebarWidth : chrome.navigationWidth;
-    final denseDesktop = MediaQuery.sizeOf(context).height >= 900;
+    final height = MediaQuery.sizeOf(context).height;
+    final denseDesktop = height < 800 || height >= 900;
     String groupKey(String group) => switch (group) {
           '工作台' => 'workspace',
           '连接' => 'connection',
@@ -1584,9 +1600,11 @@ class _Sidebar extends StatelessWidget {
                       const SizedBox(height: 6),
                       Row(children: <Widget>[
                         Expanded(
+                            flex: 2,
                             child: LauncherChip(label: '赞助', onTap: sponsor)),
                         const SizedBox(width: 6),
                         Expanded(
+                            flex: 3,
                             child: LauncherChip(label: '检查更新', onTap: update)),
                       ]),
                     ],
@@ -1654,11 +1672,13 @@ class _NavItem extends StatelessWidget {
             customBorder: shape,
             hoverColor: colors.hover,
             child: SizedBox(
-              height: compact
-                  ? 46
-                  : dense
-                      ? 38
-                      : 42,
+              height: MediaQuery.sizeOf(context).height < 730
+                  ? 34
+                  : compact
+                      ? 46
+                      : dense
+                          ? 38
+                          : 42,
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 11),
                 child: Row(

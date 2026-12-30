@@ -225,7 +225,9 @@ class _PhoneFeatures {
           'enabled': manifest.isTheme
               ? old != null && c.isCurrentTheme(old)
               : old?.enabled == true,
-          'canInstall': _installable(catalog[id], old),
+          if (manifest.isTheme) 'inUse': c.themeFileInUse(id),
+          'canInstall': _installable(catalog[id], old) &&
+              !(manifest.isTheme && c.themeFileInUse(id)),
           'fullAccess': _needsDesktop(manifest),
         });
       }
@@ -234,6 +236,14 @@ class _PhoneFeatures {
     final id = body['id'];
     if (id is! String || id.isEmpty) throw const FormatException('插件编号无效');
     final item = installed[id];
+    if (item?.manifest.isTheme == true) {
+      if (action == 'market-enabled') {
+        throw const FormatException('请在电脑「外观与主题」中切换主题。');
+      }
+      if (c.themeFileInUse(id)) {
+        throw const FormatException('请先在电脑「外观与主题」中切换，再管理主题文件。');
+      }
+    }
     if (action == 'market-install' ||
         (action == 'market-enabled' && body['enabled'] == true)) {
       final features = (await c.api.get('/api/features')).data['features'];
@@ -264,7 +274,12 @@ class _PhoneFeatures {
         replaceExisting: item != null,
         hostVersion: c.version,
       );
-      return {'ok': true, 'message': '插件已安装，请按需确认权限。'};
+      return {
+        'ok': true,
+        'message': listing.manifest.isTheme
+            ? '主题已下载，请在电脑「外观与主题」中切换。'
+            : '插件已安装，请按需确认权限。'
+      };
     }
     if (item == null) throw const FormatException('电脑上未找到这个插件');
     if (action == 'market-remove' || body['enabled'] == false) {
@@ -280,14 +295,8 @@ class _PhoneFeatures {
       final incompatibility = item.manifest
           .hostCompatibilityError(c.version, appEpoch: pluginHostAppEpoch);
       if (incompatibility != null) throw FormatException(incompatibility);
-      if (item.manifest.isTheme) {
-        await c.applyThemePackage(id, item.bundle.entryBytes,
-            packageSha256: item.bundle.packageSha256,
-            installDirectory: item.installDirectory);
-      } else {
-        await service.enableForHost(id, c.version,
-            const PluginInstallPermissions(), item.bundle.packageSha256);
-      }
+      await service.enableForHost(id, c.version,
+          const PluginInstallPermissions(), item.bundle.packageSha256);
     } else {
       throw const FormatException('插件开关状态无效');
     }
