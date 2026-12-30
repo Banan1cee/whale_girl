@@ -56,7 +56,7 @@ function(whale_configure_webview_lifetime target capture output)
   string(REPLACE "${init}" "    whale_theme::WatchWebViews(this);\n" adapted "${original}")
   string(REPLACE "${create}" "${create}
       if (!*whale_theme::webview_windows.at(this).open) {
-        result->Error(\"0\", \"Window closed\");
+        result->Error(\"whale.window_closed\", \"Window closing\");
         return;
       }
       [this]() {
@@ -67,8 +67,12 @@ function(whale_configure_webview_lifetime target capture output)
         }
       }();" adapted "${adapted}")
   string(REPLACE "${request}"
-    "auto whaleOpen = whale_theme::webview_windows.at(this).open;\n    ${request}" adapted "${adapted}")
-  string(REPLACE "${callback}" "if (!*whaleOpen) return;\n        ${callback}" adapted "${adapted}")
+    "auto whaleOpen = whale_theme::webview_windows.at(this).open;
+    whale_theme::webview_windows.at(this).Track(result_);
+    ${request}" adapted "${adapted}")
+  string(REPLACE "${callback}" "if (!*whaleOpen) return;
+        if (!whale_theme::webview_windows.at(this).pending.erase(result_.get())) return;
+        ${callback}" adapted "${adapted}")
   string(REPLACE "${release}" "${release}
     if (whale_theme::ForgetWebViews(this)) {
       valid_ = false;

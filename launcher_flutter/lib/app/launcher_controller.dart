@@ -289,6 +289,7 @@ class LauncherAppController extends ChangeNotifier {
       _bridge?.process != null && !_bridge!.remote && _bridge!.exitCode == null;
   bool get runtimeOwned => _runtime != null && _runtime!.exitCode == null;
   bool get isBusy => starting || shuttingDown;
+  bool get exiting => _exiting;
 
   LauncherUpdateDecision? _updateDecision;
   Future<LauncherUpdateDecision>? _pendingUpdateCheck;
@@ -1351,6 +1352,16 @@ class LauncherAppController extends ChangeNotifier {
 
   Future<void> shutdownForExit({bool stopLinuxRuntime = false}) async {
     _exiting = true;
+    _themeRequest++;
+    try {
+      final candidate = pendingTheme;
+      if (candidate != null) {
+        rejectPendingTheme(candidate, cancelled: true);
+      }
+      themeStartupGuard?.cancelLoading();
+    } on FileSystemException {
+      // 无法更新标记时保留安全恢复，不阻塞内核和窗口退出。
+    }
     _cancelRecovery();
     _pollTimer?.cancel();
     _logTimer?.cancel();
@@ -1366,6 +1377,7 @@ class LauncherAppController extends ChangeNotifier {
         _appendLog('W', '关闭手机控制通道失败：$error');
       }
     }
+    await _themeWrites;
     if (platform.usesManagedRuntime) {
       final closeAction = await platform.linuxCloseAction();
       if (closeAction == 'stop-runtime' || stopLinuxRuntime) {
@@ -1689,7 +1701,7 @@ class LauncherAppController extends ChangeNotifier {
     }
     validateThemeCompatibility(package);
     validateThemeAgainstPalette(package);
-    if (_disposed || pendingTheme != null) {
+    if (_disposed || _exiting || pendingTheme != null) {
       throw const LauncherThemeException('已有主题正在加载，请稍后重试。');
     }
     final request = ++_themeRequest;

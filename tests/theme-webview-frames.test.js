@@ -8,6 +8,10 @@ const {execFileSync, spawnSync} = require('node:child_process');
 // Only the build tree may receive the integration. The package may be shared
 // by other projects or read-only on CI.
 const windows = path.resolve(__dirname, '../launcher_flutter/windows');
+const runner = fs.readFileSync(path.join(windows, 'runner/main.cpp'), 'utf8');
+const windowProc = fs.readFileSync(path.join(windows, 'runner/flutter_window.cpp'), 'utf8');
+assert.match(windowProc, /if \(result\) \{\s*return \*result;\s*\}[\s\S]*message == WM_CLOSE[\s\S]*whale_theme::kClosingWindow/);
+assert.match(runner, /PreferSeparateUiThread\(&project\);[\s\S]*FlutterWindow window\(project\)/);
 const rules = fs.readFileSync(path.join(windows, 'CMakeLists.txt'), 'utf8');
 assert.match(rules, /include\(theme_webview_frames\.cmake\)/);
 assert.match(rules, /whale_configure_webview_frames\(flutter_inappwebview_windows_plugin\)/);
@@ -23,9 +27,10 @@ const compiler = ['g++', 'clang++'].find(name =>
 if (compiler) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'theme-lifetime-'));
   try {
-    for (const name of ['theme_webview_texture.h', 'theme_webview_lifetime.h']) {
+    for (const name of ['theme_webview_texture.h', 'theme_webview_lifetime.h', 'theme_window_messages.h']) {
       fs.copyFileSync(path.join(windows, name), path.join(temp, name));
     }
+    fs.copyFileSync(path.join(windows, 'runner/ui_thread_policy.h'), path.join(temp, 'ui_thread_policy.h'));
     fs.copyFileSync(path.join(__dirname, 'fixtures/theme-webview-lifetime.cpp'), path.join(temp, 'test.cpp'));
     const output = process.platform === 'win32' ? 'lifetime.exe' : 'lifetime';
     const options = {cwd: temp, windowsHide: true, stdio: 'pipe'};

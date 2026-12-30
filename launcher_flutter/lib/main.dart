@@ -19,9 +19,12 @@ import 'ui/widgets/launcher_selector.dart';
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   final runningInTest = Platform.environment.containsKey('FLUTTER_TEST');
+  if (Platform.isWindows ||
+      (!runningInTest && (Platform.isLinux || Platform.isMacOS))) {
+    await windowManager.ensureInitialized();
+  }
   if (!runningInTest &&
       (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
-    await windowManager.ensureInitialized();
     final display = await screenRetriever.getPrimaryDisplay();
     final visible = display.visibleSize ?? display.size;
     final options = WindowOptions(
@@ -36,8 +39,7 @@ Future<void> main(List<String> arguments) async {
       backgroundColor: Platform.isWindows ? null : Colors.transparent,
       skipTaskbar: false,
     );
-    // Windows keeps the native close path. Linux intercepts once so the
-    // configured keep-running/stop-runtime choice can be applied before exit.
+    // Linux 需在关闭前询问是否保留后台运行。
     await windowManager.setPreventClose(Platform.isLinux);
     await windowManager.waitUntilReadyToShow(options, () async {
       await windowManager.show();
@@ -70,6 +72,11 @@ Future<void> main(List<String> arguments) async {
   runApp(LauncherApp(controller: controller));
   // 首帧无需等待目录监听就绪，程序内的变更从创建控制器起即可收到。
   unawaited(controller.pluginMarket.watchInstallations());
+  if (Platform.isWindows) {
+    // 等窗口监听器就绪才拦截关闭，否则启动失败的窗口可能无法退出。
+    await WidgetsBinding.instance.endOfFrame;
+    await windowManager.setPreventClose(true);
+  }
 }
 
 class LauncherApp extends StatelessWidget {

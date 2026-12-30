@@ -2,9 +2,11 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "theme_webview_texture.h"
+#include "ui_thread_policy.h"
 
 // 用可控回调重现关窗后仍有一帧等待绘制的情况，无需显卡和桌面会话。
 using HWND = void*;
@@ -14,6 +16,7 @@ using LPARAM = long;
 using LRESULT = long;
 constexpr UINT WM_CLOSE = 0x10;
 constexpr UINT WM_DESTROY = 2;
+constexpr UINT WM_APP = 0x8000;
 
 struct Registrar {
   std::function<std::optional<LRESULT>(HWND, UINT, WPARAM, LPARAM)> on_message;
@@ -36,6 +39,13 @@ struct Registrar {
 struct Plugin {
   Registrar* registrar;
 };
+struct Reply {
+  int calls = 0;
+  void Error(std::string code, std::string) {
+    assert(code == "whale.window_closed");
+    ++calls;
+  }
+};
 namespace flutter_inappwebview_plugin {
 struct InAppWebViewManager {
   Plugin* plugin;
@@ -52,16 +62,34 @@ struct Bridge {
   ~Bridge() { assert(stopped); destroyed = true; }
 };
 
+struct Project {
+  enum class Policy { Default, RunOnSeparateThread };
+  Policy policy = Policy::Default;
+  Policy ui_thread_policy() const { return policy; }
+  void set_ui_thread_policy(Policy requested) { policy = requested; }
+};
+
 int main() {
+  Project project;
+  whale_theme::PreferSeparateUiThread(&project);
+  assert(project.policy == Project::Policy::RunOnSeparateThread);
+  struct WithoutPolicy {} newer;
+  whale_theme::PreferSeparateUiThread(&newer);
+
   Registrar first, second;
   Plugin a{&first}, b{&second};
   whale_theme::WebViewManager main{&a}, other{&b};
   whale_theme::WatchWebViews(&main);
   whale_theme::WatchWebViews(&other);
   auto pending = whale_theme::webview_windows.at(&main).open;
+  auto reply = std::make_shared<Reply>();
+  whale_theme::webview_windows.at(&main).Track(reply);
   first.on_message(nullptr, WM_CLOSE, 0, 0);
-  assert(*pending && !main.webViews.empty());
+  assert(*pending && !main.webViews.empty() && !reply->calls);
+  first.on_message(nullptr, whale_theme::kClosingWindow, 0, 0);
+  assert(!*pending && !main.webViews.empty());
   first.on_message(nullptr, WM_DESTROY, 0, 0);
+  assert(reply->calls == 1);
   assert(!*pending && main.webViews.empty() && main.keepAliveWebViews.empty()
          && main.windowWebViews.empty() && !other.webViews.empty());
   assert(!whale_theme::ForgetWebViews(&main) && !first.on_message);
