@@ -269,6 +269,16 @@ class LauncherExecutableTheme {
         throw const LauncherThemeException('Dart 主题 class 名无效。');
       }
       final mode = _text(raw['mode'] ?? 'replace');
+      if (pages.contains('startup') &&
+          (rawSurfaces.length != 1 ||
+              pages.length != 1 ||
+              engine != LauncherThemeSurfaceEngine.html ||
+              mode != 'replace' ||
+              hasBackground ||
+              hasChrome ||
+              (package.metadata['permissions'] as List?)?.isNotEmpty == true)) {
+        throw const LauncherThemeException('启动动画须是独立、无权限的 HTML 局部页面。');
+      }
       if (mode != 'replace' && mode != 'overlay') {
         throw const LauncherThemeException('主题界面 mode 只支持 replace/overlay。');
       }
@@ -485,7 +495,7 @@ class LauncherExecutableTheme {
 
   static String _page(Object? value, String field) {
     final page = _text(value);
-    if (page != '*' && !pageNames.contains(page)) {
+    if (page != '*' && page != 'startup' && !pageNames.contains(page)) {
       throw LauncherThemeException('$field 不是已知页面：$page');
     }
     return page;

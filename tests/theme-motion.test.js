@@ -23,12 +23,23 @@ async function main() {
     call:async(method,params)=>{calls.push({method,params});}
   });
   const api=vm.runInContext(sdk.split('// <feature-sdk>')[1].split('// </feature-sdk>')[0]+'\nfeatureApi',ctx);
-  const tick=async()=>{
+  const tick=async(time=0)=>{
     const tasks=[...ticks.values()];
     ticks.clear();
-    for(const cb of tasks)cb(0);
+    for(const cb of tasks)cb(time);
     await new Promise(resolve=>setImmediate(resolve));
   };
+  for (const fps of [29,481,30.5]) assert.throws(()=>api.animate(()=>{},{fps}),{code:'INVALID_PARAMS'});
+  for (const fps of [30,60,120,240,480]) {
+    const values=[];
+    api.animate(t=>values.push(t),{ms:1000,fps});
+    for(let i=0;i<=480;i++)await tick(i*1000/480);
+    assert.equal(values.length,fps+1);
+    assert.equal(values.at(-1),1);
+    assert.equal(calls.length,0);
+  }
+  const cancel=api.animate(()=>{throw new Error('cancelled frame');});
+  cancel();await tick();
   const motion={ms:300,frames:[[0,.1,.98,0],[0,0,1,1]],reflow:[0,1]};
   const mount=()=>api.prepare(new Element(),'persona.profile',{motion});
   const pending=await mount();

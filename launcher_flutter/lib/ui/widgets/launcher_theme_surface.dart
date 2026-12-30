@@ -10,6 +10,7 @@ import '../../app/theme/theme_runtime_subscription.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/theme_web_document.dart';
 import 'theme_web_view.dart';
+import 'theme_presentation.dart';
 import 'launcher_widgets.dart';
 
 class ThemeHostRequest {
@@ -184,6 +185,7 @@ class _HtmlSurface extends StatefulWidget {
 
 class _HtmlSurfaceState extends State<_HtmlSurface> {
   InAppWebViewController? _controller;
+  bool _readyAccepted = false;
   Widget? _view;
   bool _visible = true;
   bool _loaded = false;
@@ -366,6 +368,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   @override
   Widget build(BuildContext context) {
     if (_error != null) {
+      if (widget.page == 'startup') return const SizedBox.shrink();
       return LauncherCard(
           child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -382,7 +385,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       ));
     }
     // WebView 的回调通过 State.widget 获取最新桥接。普通通知无需重配原生视图。
-    return _view ??= buildThemeWebView(
+    final view = _view ??= buildThemeWebView(
       document: _document,
       transparent: false,
       onLoadFailure: () {
@@ -413,8 +416,18 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
                 }
                 final id = request.id;
                 final payload = request.payload;
+                final params = payload['params'] as Map;
+                if (payload['method'] == 'theme.presented' &&
+                    params.isEmpty &&
+                    !_failureReported &&
+                    _readyAccepted) {
+                  ThemePresentation.signal(widget.theme);
+                  return {'id': id, 'ok': true, 'result': null};
+                }
                 if (payload['method'] == 'theme.ready' &&
-                    (payload['params'] as Map).isEmpty) {
+                    (params.isEmpty ||
+                        (params.length == 1 &&
+                            params['deferPresentation'] == true))) {
                   if (_failureReported) {
                     return {
                       'id': id,
@@ -424,6 +437,10 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
                   }
                   _loadDeadline.cancel();
                   await widget.onThemeReady?.call();
+                  _readyAccepted = true;
+                  if (params.isEmpty && mounted) {
+                    ThemePresentation.signal(widget.theme);
+                  }
                   // 激活后的第一批业务请求需要使用更新后的桥接权限。
                   if (mounted &&
                       widget.onThemeReady != null &&
@@ -456,6 +473,11 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         if (!mounted || _failureReported) return;
         if (widget.onThemeReady == null) _loadDeadline.cancel();
         _loaded = true;
+        if (widget.page == 'startup') {
+          await WidgetsBinding.instance.endOfFrame;
+          if (!mounted) return;
+          setState(() {});
+        }
         _syncVisibility();
       },
       onLoadStart: (controller, url) {
@@ -471,6 +493,15 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         }
       },
     );
+    if (widget.page == 'startup') {
+      return AnimatedOpacity(
+          opacity: _loaded ? 1 : 0,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 120),
+          child: view);
+    }
+    return view;
   }
 }
 

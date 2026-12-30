@@ -119,6 +119,10 @@ function validate(directory) {
     }
     if (surface.mode !== undefined && !['replace', 'overlay'].includes(surface.mode)) throw new Error('Partial surface mode is invalid');
     const pages = surface.pages || (surface.page ? [surface.page] : []);
+    if ((surface.page==='startup' || (Array.isArray(pages) && pages.includes('startup'))) &&
+        (surfaces.length!==1 || pages.length!==1 || (surface.pages && surface.page) ||
+         layout || theme.permissions?.length || ui.chrome || bg?.image || bg?.html ||
+         (surface.mode && surface.mode!=='replace'))) throw new Error('startup requires one standalone unprivileged replacement surface');
     if (!Array.isArray(pages) || pages.length === 0 || pages.some(page => typeof page !== 'string' || !/^[a-z][a-z0-9-]{1,31}$|^\*$/.test(page))) throw new Error('Partial surface pages are invalid');
     if (!files.has(surface.entry)) read(surface.entry);
     if (surface.script) {
@@ -234,7 +238,7 @@ function installTools(directory) {
 }
 
 function initialize(directory, variant = 'full') {
-  if (!['full', 'light', 'minimal', 'color', 'partial', 'workspace', 'whalehaus'].includes(variant)) throw new Error('Template must be full, light, minimal, color, partial, workspace or whalehaus');
+  if (!['full', 'light', 'minimal', 'color', 'partial', 'startup', 'workspace', 'whalehaus'].includes(variant)) throw new Error('Template must be full, light, minimal, color, startup, partial, workspace or whalehaus');
   const destination = path.resolve(directory);
   const id = path.basename(destination);
   if (!/^[a-z][a-z0-9-]{0,47}$/.test(id) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(id)) throw new Error('Directory basename must be a valid theme ID');
@@ -332,7 +336,7 @@ function run([command, directory, output]) {
     return;
   }
   if (command === 'init') {
-    if (!directory) throw new Error('init <new-directory> [full|light|minimal|color|partial|workspace]');
+    if (!directory) throw new Error('init <new-directory> [full|light|minimal|color|partial|startup|workspace]');
     console.log(initialize(directory, output));
     return;
   }

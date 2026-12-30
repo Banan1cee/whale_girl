@@ -512,7 +512,28 @@ const themeSdkScript = r'''
       throw error;
     }
   }
+  // Single local clock. Drop late samples instead of replaying a backlog.
+  function animate(draw,{ms=300,fps=480,still=false}={}) {
+    if(typeof draw!=='function'||!Number.isInteger(fps)||fps<30||fps>480||
+       !Number.isFinite(ms)||ms<0)throw invalid('INVALID_PARAMS');
+    let frame, first, previous=-1, stopped=false;
+    const cancel=()=>{stopped=true;cancelAnimationFrame(frame);};
+    if(!ms || still || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
+      draw(1);return ()=>{};
+    }
+    function tick(now){
+      if(stopped)return;
+      first??=now;
+      const elapsed=Math.max(0,now-first), index=Math.floor(elapsed*fps/1000+1e-5);
+      if(elapsed>=ms){draw(1);return;}
+      if(index!==previous){previous=index;draw(elapsed/ms);}
+      if(!stopped)frame=requestAnimationFrame(tick);
+    }
+    frame=requestAnimationFrame(tick);
+    return cancel;
+  }
   const featureApi = Object.freeze({
+    animate,
     prepare: preparePanel, profile,
     bind: bindFeatures,
     open: openFeature, run: runFeature,
@@ -529,7 +550,10 @@ const themeSdkScript = r'''
   Object.defineProperty(window, 'whale', {value: Object.freeze({
     features: featureApi,
     ready: () => call('app.getInfo'),
-    theme: Object.freeze({ready: () => call('theme.ready')}),
+    theme: Object.freeze({
+      ready: (options={}) => call('theme.ready',options),
+      presented: async () => { await paintTurn(); return call('theme.presented'); }
+    }),
     assets: Object.freeze({
       readText: path => call('assets.readText', {path}),
       readJson: async path => JSON.parse(await call('assets.readText', {path}))

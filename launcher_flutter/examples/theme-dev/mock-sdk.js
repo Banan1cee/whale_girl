@@ -209,7 +209,7 @@
       start: async () => { request('runtime.start', {}); status = {...status, running: true}; return null; },
       stop: async () => { request('runtime.stop', {}); status = {...status, running: false}; return null; },
       restart: async () => { request('runtime.restart', {}); return null; }}),
-    theme: Object.freeze({ready: async () => null}),
+    theme: Object.freeze({ready: async () => null,presented: async () => null}),
     assets: Object.freeze({readText, readJson: async path => JSON.parse(await readText(path))}),
     capabilities: Object.freeze({get: async () => ({runtimeRead: true, runtimeEvents: true,
       nativeNavigation: true, runtimeControl: true, storage: true,

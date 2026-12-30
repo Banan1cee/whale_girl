@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "glass-orbit",
+  "name": "玻璃轨道 · 启动动画",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "type": "partial",
+  "compatibility": {
+    "sdk": "^1.1.0",
+    "platforms": [
+      "windows"
+    ]
+  },
+  "permissions": [],
+  "ui": {
+    "surfaces": [
+      {
+        "page": "startup",
+        "engine": "html",
+        "entry": "ui/index.html",
+        "mode": "replace"
+      }
+    ]
+  }
+}

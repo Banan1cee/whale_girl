@@ -15,8 +15,9 @@ const header = fs.readFileSync(path.join(windows, 'theme_webview_frames.h'), 'ut
 assert.match(header, /QueryInterface\(/);
 assert.match(header, /put_MinUpdateInterval\(/);
 assert.match(header, /EnumDisplaySettingsW\(/);
-assert.match(header, /IntervalForRefreshRate\(60\) == 0/);
-assert.match(header, /IntervalForRefreshRate\(240\) == 40000/);
+for(const fps of [30,60,120,240,480,600]){
+  assert.ok(header.includes('IntervalForRefreshRate('+fps+') == '+Math.floor(1e7/Math.min(fps,480))));
+}
 
 if (spawnSync('cmake', ['--version'], {windowsHide:true}).status === 0) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'theme-frames-'));

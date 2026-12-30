@@ -106,7 +106,6 @@
       return;
     }
     if (prefs[key]===(value===true)) return;
-    const geometry=key==='compact'?railGeometry():undefined;
     prefs[key] = value === true;
     root.classList.toggle(key, prefs[key]);
     if (key === 'night') {
@@ -115,7 +114,7 @@
       $('#night').title = prefs.night ? '切换浅色模式' : '切换深色模式';
       $('#night').setAttribute('aria-pressed', String(prefs.night));
     }
-    if (key === 'compact') {narrow();slideRail(geometry);}
+    if (key === 'compact') narrow();
     if (key==='still' || (key==='night' && !dayTransition))syncStyle();
     if (key === 'still') {
       window.LiquidGlass?.setPreferences({motion:prefs.still ? 'reduced':'auto'});
@@ -139,7 +138,21 @@
   }
   async function savePref(key, value) {
     revisions[key] = (revisions[key] || 0) + 1;
-    updatePref(key,value);
+    if(key==='compact' && active && smooth() && !mobile.matches &&
+       !dayTransition && document.startViewTransition){
+      if(railTransition)return;
+      root.classList.add('rail-swap');
+      try {
+        railTransition=document.startViewTransition(()=>updatePref(key,value));
+        await railTransition.finished;
+      } catch {
+        updatePref(key,value);
+      } finally {
+        root.classList.remove('rail-swap');
+        railTransition=null;
+        backdrop?.refresh();
+      }
+    } else updatePref(key,value);
     if (capabilities.storage) {
       try { await sdk.storage.set(key,value); return; }
       catch { /* 保持当前视觉反馈，明确告知未持久化。 */ }
@@ -238,30 +251,7 @@
       {transform:at(y)+' scale(1,1)'}
     ],duration,'cubic-bezier(.24,.72,.26,1)');
   }
-  function railGeometry(){
-    if(!active || !smooth() || mobile.matches || !matchMedia('(min-width: 1025px)').matches)return;
-    // 记录一次旧布局，表单交给宿主根据同一段时长补间。
-    const elements=$$('#rail .glass-snapshot,#rail .nav-link .ic,.brand .logo,#title,.hero-body,.scene,.section-tabs,.work-lens,.work-heading,.panel');
-    return elements.filter(e=>e.offsetWidth).map(e=>[e,e.getBoundingClientRect()]);
-  }
-  function slideRail(previous){
-    if(!previous)return;
-    const pairs=previous.map(([e,old])=>[e,old,e.getBoundingClientRect()]);
-    for (const [e,old,box] of pairs) {
-      if(!box.width || !old.width)continue;
-      const dx=old.x-box.x;
-      const dy=old.y-box.y;
-      const ratio=e.matches('.work-lens,.glass-snapshot')?old.width/box.width:1;
-      if(Math.abs(dx)+Math.abs(dy)<.5 && ratio===1)continue;
-      play(e,[
-        {transform:'translate3d('+dx+'px,'+dy+'px,0) scaleX('+ratio+')'},
-        {transform:'translate3d(0,0,0) scaleX(1)'}
-      ],300,'cubic-bezier(.333333,1,.666667,1)');
-    }
-    if(!prefs.compact){
-      for(const e of $$('.brand-type,.nav-link span'))play(e,[{opacity:0},{opacity:0,offset:.23},{opacity:1}],225);
-    }
-  }
+  let railTransition;
   function drawer(open) {
     const show = mobile.matches && open;
     root.classList.toggle('drawer', show);
@@ -365,7 +355,7 @@
     }
     const edit = button('text-btn','编辑快捷入口','action','edit');
     edit.append(icon('right'));
-    const about = panel('鲸鲸 · 玻璃构成', rows([['主题版本','2.1.0'],['鲸鲸版本', app.version],
+    const about = panel('鲸鲸 · 玻璃构成', rows([['主题版本','2.2.0'],['鲸鲸版本', app.version],
       ['主题接口',app.sdkVersion],['原创角色','上善无形']]),edit);
     // The glass renderer owns both pseudo-elements. Allocate actual layout
     // space to the illustrations so neither can sit over a switch.
@@ -881,7 +871,7 @@
     const brush=scratch.getContext('2d');
     if (!brush || !('filter' in brush) || !window.LiquidGlass) return;
     const cache=new Map();
-    const targets='#rail,.portrait,.metrics,.health,.favorites';
+    const targets='.portrait,.metrics,.health,.favorites';
     let timer=0, frame=0, wallpaper, prepared, night, settleAt=0;
     const reducedGlass=matchMedia('(prefers-reduced-transparency: reduce)');
     const contrast=matchMedia('(forced-colors: active), (prefers-contrast: more)');
@@ -907,7 +897,7 @@
     function refresh(){
       const images=$$(targets);
       // 高频切换只更新编辑区内容，等导航动效结束再合成尚未生效的壁纸裁片。
-      settleAt=dayTransition ? now()+510 : 0;
+      settleAt=dayTransition || root.classList.contains('rail-swap') ? now()+450 : 0;
       if (images.length!==watched.length || images.some((e,i)=>e!==watched[i])) {
         watched=images;
         layout.disconnect();
@@ -1147,7 +1137,7 @@
       drawPage('status',true);
       bind();
       // 候选阶段只绘制已获得的运行快照，所有业务请求和交互在激活后开启。
-      await sdk.theme.ready();
+      await sdk.theme.ready(sdk.theme.presented ? {deferPresentation:true}:{});
       if (events.signal.aborted) return;
       // 预加载阶段无确认回调，实际激活后再决定哪些写入动作可用。
       try { capabilities = await sdk.capabilities.get() || caps; } catch { capabilities = caps; }
@@ -1186,6 +1176,7 @@
       requestAnimationFrame(()=>{
         if (events.signal.aborted)return;
         window.LiquidGlass?.init(window.LiquidGlassConfig);
+        sdk.theme.presented?.().catch(()=>{});
         // 第二张壁纸只在初始控件就绪后解码，首次换色不再等待读取大图。
         const warm=()=>{if(!events.signal.aborted && !prefs.solid)backdrop?.warm();};
         if(window.requestIdleCallback)requestIdleCallback(warm,{timeout:1800});

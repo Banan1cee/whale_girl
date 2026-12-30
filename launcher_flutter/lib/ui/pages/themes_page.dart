@@ -173,6 +173,43 @@ class _ThemesPageState extends State<ThemesPage> {
     }
   }
 
+  Widget _startupChoices() {
+    final pages = _themes.where((i) => i.bundle.theme?.isStartupPage == true);
+    final builtin = !pages.any(c.usesStartup);
+    Widget option(InstalledPlugin? item, bool current) {
+      return ListTile(
+          key: ValueKey('startup:${item?.id ?? 'default'}'),
+          leading: Icon(current
+              ? Icons.radio_button_checked
+              : Icons.radio_button_unchecked),
+          title: Text(item?.bundle.theme?.name ?? '鲸鲸默认动画'),
+          selected: current,
+          onTap: current || _busyId != null
+              ? null
+              : () async {
+                  setState(() => _busyId = '__startup__');
+                  try {
+                    await c.selectStartupPage(item);
+                  } catch (error) {
+                    if (mounted) {
+                      await showAppDialog(context,
+                          title: '无法设置启动动画', body: '$error', confirm: '知道了');
+                    }
+                  } finally {
+                    if (mounted) setState(() => _busyId = null);
+                  }
+                });
+    }
+
+    return ExpansionTile(
+        title: const Text('启动动画'),
+        subtitle: Text(pages.isEmpty ? '使用默认动画，可从插件市场下载启动页' : '下次启动生效，不改变当前主题'),
+        children: [
+          option(null, builtin),
+          for (final item in pages) option(item, c.usesStartup(item))
+        ]);
+  }
+
   Future<void> _apply(InstalledPlugin item) async {
     setState(() => _busyId = item.id);
     try {
@@ -318,6 +355,7 @@ class _ThemesPageState extends State<ThemesPage> {
                 children: [BuiltInAppearanceEditor(controller: c)],
               ),
             if (section == null || section == 'installed') ...<Widget>[
+              _startupChoices(),
               const SizedBox(height: 18),
               Row(children: [
                 Expanded(
@@ -353,7 +391,8 @@ class _ThemesPageState extends State<ThemesPage> {
                         TextButton(onPressed: _load, child: const Text('重试')),
                   ),
                 )
-              else if (_themes.isEmpty)
+              else if (_themes
+                  .every((item) => item.bundle.theme?.isStartupPage == true))
                 const Card(
                   child: Padding(
                     padding: EdgeInsets.all(20),
@@ -361,7 +400,9 @@ class _ThemesPageState extends State<ThemesPage> {
                   ),
                 )
               else
-                for (final item in _themes) _themeCard(item, selectedId),
+                for (final item in _themes)
+                  if (item.bundle.theme?.isStartupPage != true)
+                    _themeCard(item, selectedId),
             ],
           ],
         );

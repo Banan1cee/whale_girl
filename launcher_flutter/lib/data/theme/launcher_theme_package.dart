@@ -135,6 +135,17 @@ class LauncherThemePackage {
         : currentSdk;
   }
 
+  bool get isStartupPage {
+    final slots = runtime['surfaces'];
+    if (slots is! List || slots.length != 1 || slots.single is! Map) {
+      return false;
+    }
+    final slot = slots.single as Map;
+    final pages = slot['pages'];
+    return slot['page'] == 'startup' ||
+        (pages is List && pages.contains('startup'));
+  }
+
   bool get embedsFeatures {
     final permissions = metadata['permissions'];
     return permissions is List && permissions.contains('features.embed');

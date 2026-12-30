@@ -64,9 +64,9 @@ async function main() {
     assert.throws(() => validate(dir));
     const example = validate(path.join(__dirname, '../launcher_flutter/examples/whalehaus'));
     assert.equal(example.files.size, 15);
-    assert.equal(example.manifest.version, '2.1.0');
+    assert.equal(example.manifest.version, '2.2.0');
     assert.equal(createHash('sha256').update(zip(example.files)).digest('hex'),
-      '6dfee1bdf4a31adb10980c5db786d94bb633bf7bad96d561a2f36e19992baa61');
+      '17f12dd6d45f7b1edfd7325d0e6f40f912a74c2f519c39ac02c99ebe3a9de828');
     const project = path.join(dir, 'my-glass');
     initialize(project, 'whalehaus');
     const files = validate(project).files;

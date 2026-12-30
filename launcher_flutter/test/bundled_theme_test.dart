@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:whale_launcher/ui/widgets/launcher_startup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:whale_launcher/app/launcher_controller.dart';
 import 'package:whale_launcher/app/launcher_theme.dart';
@@ -43,6 +45,52 @@ void main() {
     addTearDown(() => root.deleteSync(recursive: true));
     host = createHost();
     store = LauncherThemeStore(host.platform.dataDirectory);
+  });
+
+  test('startup partial installs independently and fails closed after removal',
+      () async {
+    final service = host.pluginMarket;
+    final archive = Archive();
+    for (final name in ['plugin.json', 'theme.json', 'ui/index.html']) {
+      archive.addFile(ArchiveFile.bytes(
+          name, File('examples/html-startup-theme/$name').readAsBytesSync()));
+    }
+    final pack = service.validatePackage(ZipEncoder().encodeBytes(archive));
+    expect(pack.theme?.isStartupPage, true);
+    final item = await service.install(pack, hostVersion: host.version);
+    expect(await host.loadStartupPage(), isNull);
+    await host.selectStartupPage(item);
+    expect(host.usesStartup(item), true);
+    expect(host.activeTheme, isNull);
+    expect(store.loadSelection(), isNull);
+    final next = createHost();
+    final page = await next.loadStartupPage();
+    expect(page?.surfaces.single.pages, {'startup'});
+    expect(page?.fullSurface, isNull);
+    await host.selectStartupPage(null);
+    expect(await next.loadStartupPage(), isNull);
+    await host.selectStartupPage(item);
+    await service.uninstall(item.id, expectedSha256: pack.packageSha256);
+    expect(await next.loadStartupPage(), isNull);
+  });
+
+  testWidgets(
+      'startup covers initialization and leaves after render, no fixed delay',
+      (tester) async {
+    final ready = Completer<void>();
+    await tester.pumpWidget(LauncherStartup(
+        initialize: () => ready.future,
+        loadPage: () async => null,
+        activeTheme: () => null,
+        child: const SizedBox(key: ValueKey('workbench'))));
+    expect(find.text('正在准备工作台'), findsOneWidget);
+    expect(find.byKey(const ValueKey('workbench')), findsNothing);
+    ready.complete();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('workbench')), findsOneWidget);
+    expect(find.text('正在准备工作台'), findsNothing);
   });
 
   Future<LauncherExecutableTheme> stage({bool reject = false}) async {

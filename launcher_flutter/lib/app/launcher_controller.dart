@@ -1728,6 +1728,71 @@ class LauncherAppController extends ChangeNotifier {
     if (!current()) throw const LauncherThemeException('已取消切换或主题已更新，请重新确认。');
   }
 
+  // 启动页与主主题分开选择。摘要变化后不自动执行新版本。
+  File get _splashFile =>
+      File(p.join(platform.dataDirectory, 'startup-page.json'));
+
+  (String, String)? get _startupSelection {
+    try {
+      if (!_splashFile.existsSync() || _splashFile.lengthSync() > 1024) {
+        return null;
+      }
+      final value = jsonDecode(_splashFile.readAsStringSync());
+      if (value is Map &&
+          value['id'] is String &&
+          value['sha'] is String &&
+          RegExp(r'^[a-f0-9]{64}$').hasMatch(value['sha'] as String)) {
+        return (value['id'] as String, value['sha'] as String);
+      }
+    } on Object {
+      // 损坏的选择记录不得阻碍启动。
+    }
+    return null;
+  }
+
+  bool usesStartup(InstalledPlugin item) =>
+      _startupSelection == (item.id, item.bundle.packageSha256);
+
+  Future<LauncherExecutableTheme?> loadStartupPage() async {
+    final selected = _startupSelection;
+    if (selected == null) return null;
+    try {
+      final item =
+          await _verifiedTheme(selected.$1, selectedThemeSha256: selected.$2);
+      if (!usesStartup(item) || item.bundle.theme?.isStartupPage != true) {
+        return null;
+      }
+      validateThemeCompatibility(item.bundle.theme!);
+      return item.preparedTheme;
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<void> selectStartupPage(InstalledPlugin? item) =>
+      _serializeThemeWrite(() async {
+        final file = _splashFile;
+        if (item == null) {
+          if (await file.exists()) await file.delete();
+        } else {
+          final verified = await _verifiedTheme(item.id,
+              selectedThemeSha256: item.bundle.packageSha256);
+          if (verified.preparedTheme == null ||
+              verified.bundle.theme?.isStartupPage != true ||
+              verified.bundle.packageSha256 != item.bundle.packageSha256) {
+            throw const LauncherThemeException('请重新选择有效的启动动画。');
+          }
+          validateThemeCompatibility(verified.bundle.theme!);
+          await file.parent.create(recursive: true);
+          final temp = File('${file.path}.tmp');
+          await temp.writeAsString(
+              jsonEncode({'id': item.id, 'sha': item.bundle.packageSha256}),
+              flush: true);
+          await temp.rename(file.path);
+        }
+        if (!_disposed) notifyListeners();
+      });
+
   Future<void> applyBundledTheme(String id) async {
     final request = _beginThemeRequest();
     bool current() => !_disposed && request == _themeRequest;
@@ -1772,6 +1837,11 @@ class LauncherAppController extends ChangeNotifier {
       }
       executable = item.preparedTheme;
       digest = item.bundle.packageSha256;
+    }
+    if (package.isStartupPage) {
+      await selectStartupPage(
+          await _verifiedTheme(pluginId, selectedThemeSha256: digest));
+      return;
     }
     await _activateTheme(package, executable, current, digest: digest);
   }

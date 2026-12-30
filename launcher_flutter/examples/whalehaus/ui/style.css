@@ -611,3 +611,30 @@ textarea.field { resize:vertical; min-height:80px }
 @media (prefers-reduced-transparency:reduce),(forced-colors:active),(prefers-contrast:more) {
   .glass-snapshot { display:none }
 }
+
+/* 侧栏用稳定的整层材质。收展时由浏览器在新旧布局之间补间，避免画布重采样。 */
+#rail {
+  background:linear-gradient(135deg,#ffffff35,transparent 60%),color-mix(in srgb,var(--card) 74%,transparent);
+  backdrop-filter:blur(18px) saturate(135%);
+  box-shadow:inset 0 1px 1px #fffd,inset 1px 0 0 #fff7,inset -1px -1px 1px #2446941f,0 12px 30px #132f6614;
+  isolation:isolate;
+}
+.night #rail { background:color-mix(in srgb,var(--card) 80%,transparent);box-shadow:inset 0 1px 1px #fff4,0 12px 30px #0205152e }
+.solid #rail {background:var(--card);backdrop-filter:none}
+@media (prefers-reduced-transparency:reduce){#rail{background:var(--card);backdrop-filter:none}}
+.rail-swap #rail {view-transition-name:rail}
+.rail-swap #workspace {view-transition-name:workspace}
+.rail-swap::view-transition-group(rail),.rail-swap::view-transition-group(workspace) {
+  animation-duration:300ms;animation-timing-function:cubic-bezier(.333333,1,.666667,1)
+}
+.rail-swap::view-transition-image-pair(rail),.rail-swap::view-transition-image-pair(workspace){
+  isolation:isolate;overflow:hidden;
+}
+.rail-swap::view-transition-image-pair(rail){border-radius:calc(var(--round) + 6px)}
+.rail-swap::view-transition-old(rail),.rail-swap::view-transition-new(rail) {
+  height:100%;object-fit:cover;object-position:left center;
+}
+.rail-swap::view-transition-old(workspace),.rail-swap::view-transition-new(workspace) {
+  height:100%;object-fit:fill;
+}
+.rail-swap::view-transition-new(root){animation:none}

@@ -15,6 +15,8 @@ import 'platform/launcher_platform.dart';
 import 'ui/shell/launcher_shell.dart';
 import 'ui/tokens/launcher_tokens.dart';
 import 'ui/widgets/launcher_selector.dart';
+import 'ui/widgets/launcher_startup.dart';
+import 'ui/widgets/theme_presentation.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -54,22 +56,28 @@ Future<void> main(List<String> arguments) async {
     platform: platform,
     themeStartupGuard: startupGuard,
   );
-  await controller.initialize(skipThirdPartyThemes: safeMode);
-  if (safeMode) {
-    controller.statusText = '主题安全模式：已恢复原生界面，请在「外观与主题」重新选择';
-  }
-  final requestedPage = Platform.environment['WHALE_LAUNCHER_PAGE'];
-  if (requestedPage != null) {
-    for (final page in LauncherPage.values) {
-      if (page.name == requestedPage) {
-        controller.selectPage(page);
-        break;
+  runApp(LauncherStartup(
+    initialize: () async {
+      await controller.initialize(skipThirdPartyThemes: safeMode);
+      if (safeMode) {
+        controller.statusText = '主题安全模式：已恢复原生界面，请在「外观与主题」重新选择';
       }
-    }
-  }
-  runApp(LauncherApp(controller: controller));
-  // 首帧无需等待目录监听就绪，程序内的变更从创建控制器起即可收到。
-  unawaited(controller.pluginMarket.watchInstallations());
+      final requestedPage = Platform.environment['WHALE_LAUNCHER_PAGE'];
+      if (requestedPage != null) {
+        for (final page in LauncherPage.values) {
+          if (page.name == requestedPage) {
+            controller.selectPage(page);
+            break;
+          }
+        }
+      }
+
+      unawaited(controller.pluginMarket.watchInstallations());
+    },
+    loadPage: () async => safeMode ? null : await controller.loadStartupPage(),
+    activeTheme: () => controller.activeExecutableTheme,
+    child: LauncherApp(controller: controller),
+  ));
 }
 
 class LauncherApp extends StatelessWidget {
@@ -145,6 +153,7 @@ class LauncherApp extends StatelessWidget {
             title: '鲸鲸',
             debugShowCheckedModeBanner: false,
             theme: material,
+            themeAnimationDuration: Duration.zero,
             builder: (context, child) {
               final media = MediaQuery.of(context);
               final content = child ?? const SizedBox.shrink();
@@ -175,7 +184,10 @@ class LauncherApp extends StatelessWidget {
                 c.snapshot.nodeReady,
                 c.isBusy,
               ),
-              builder: (_) => LauncherShell(controller: controller),
+              builder: (_) => ThemeCurtain(
+                  identity: controller.activeTheme,
+                  target: controller.activeExecutableTheme,
+                  child: LauncherShell(controller: controller)),
             ),
           ),
         );

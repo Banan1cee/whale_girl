@@ -73,7 +73,7 @@ remindersTab.onclick = () => whale.navigation.navigate('reminders');
 // 组件卸载后 stopNavigation();
 ```
 
-完整主题示例使用 [Whalehaus 2.1.0](../examples/whalehaus)。HTML 用相对路径加载样式、资源和模块，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。候选完整主题先预加载，待 `whale.theme.ready()` 后再保存并激活。主题入口、脚本、主文档或就绪超时失败时保留旧主题。启动时若上次主题未能完成就绪握手，宿主进入原生安全模式。
+完整主题示例使用 [Whalehaus 2.2.0](../examples/whalehaus)。HTML 用相对路径加载样式、资源和模块，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。候选完整主题先预加载，待 `whale.theme.ready()` 后再保存并激活。主题入口、脚本、主文档或就绪超时失败时保留旧主题。启动时若上次主题未能完成就绪握手，宿主进入原生安全模式。
 
 每次调用返回 Promise；默认等待上限为 5 秒；运行控制、设置/人设/提醒规则写入、人设选择与预设管理、提醒创建/取消、表情重扫及语音目录查询为 60 秒。超时后不会补发请求。常见错误码包括 `INVALID_REQUEST`、`INVALID_PARAMS`、`METHOD_NOT_ALLOWED`、`THEME_INACTIVE`、`PERMISSION_DENIED`、`BUSY`、`THEME_TIMEOUT`、`UNSUPPORTED_PLATFORM`、`PERSONA_CONFLICT`，以及 `BUSINESS_OPERATION_FAILED`、`PERSONA_OPERATION_FAILED`、`VOICE_OPERATION_FAILED`、`MOMENTS_OPERATION_FAILED`、`REMINDERS_OPERATION_FAILED`、`BRIDGE_OPERATION_FAILED`、`STICKERS_OPERATION_FAILED`、`DIAGNOSTICS_OPERATION_FAILED`、`PLUGINS_OPERATION_FAILED`、`STORAGE_FAILED` 等领域错误。过期主题不能调用宿主。
 
@@ -121,3 +121,24 @@ async function attach(slot, id, stillCurrent) {
 - 侧栏收展一次性设置最终布局。可选 `reflow` 与样本等长，值域 0–1，首尾为 0、1。宿主按该进度插值两次布局。装饰在旁边单独做变换，避免每帧修改槽位或祖先几何。
 - 可见面板可短时 `await panel.update({frozen:true})`，在 `finally` 里解除冻结。宿主尽可能缓存画面，暂停交互，不向网页返回像素。不要跨权限确认或长时间冻结。
 - 验收时在切页前启动 `const sample = whale.features.profile?.(2000)`，操作完成后再等待结果。250–3000 毫秒内只允许一个采样。对照网页帧间隔、Flutter 构建和光栅耗时的 P95 及样本数。没有样本不能判定流畅。浏览器预览返回 `mock:true`，只可用于调试时序，实际交付还要测配套客户端的连续点击、弹窗、输入、缩放、减少动态效果和恢复原生。
+
+## 启动动画和首屏交接
+
+Windows 4.10 配套版支持独立的启动动画。进入「外观与主题 → 启动动画」选择，下次启动生效。市场只管理文件。只加载已选中且摘要匹配的本地包。包更新后需要重新选择，卸载、校验失败及安全模式均回退。初始化先完成时不等待插件，也不设置最短播放时长。
+
+使用 `type: "partial"`，权限数组为空，`ui.surfaces` 只包含一项 `{"page":"startup","engine":"html","entry":"ui/index.html","mode":"replace"}`。页面不可混用其他页面、壁纸和 chrome。启动期间没有业务桥接权限，不依赖点击、联网、读配置或业务加载回调。用本地 HTML、CSS 动画和随包脚本，尊重减少动态效果。宿主决定何时移除页面。用时间驱动动画，即使被任意截断也应完整可读。
+
+完整主题可将权限激活与首屏绘制分开。先初始化背景与布局，再执行以下流程。没有等待原生控件的主题仍可直接使用 `whale.theme.ready()`。
+
+```js
+const deferred = typeof whale.theme.presented === 'function'
+await whale.theme.ready(deferred ? {deferPresentation:true} : {})
+await renderFirstPage() // 作者自己的初始化逻辑，勿等待后台轮询
+if (deferred) await whale.theme.presented()
+```
+
+切换时宿主尽可能保留上一帧，等新界面可见再淡出。信号迟到有超时保护，不能用来无限期遮挡用户界面。
+
+自绘脚本可调用 `const cancel = whale.features.animate?.(t => draw(t), {ms:360, fps:120})`。进度范围 0–1。整数目标帧率 30–480，默认上限 480。取消时调用 `cancel?.()`。支持系统减少动态效果和 `still:true`。按浏览器时钟抽样，落后时跳过旧样本，不能承诺设备最低帧率。CSS、Web Animations 和原生合成仍由各自的显示时钟调度。
+
+创建独立示例用 `node scripts/theme-dev.js init glass-orbit startup`。

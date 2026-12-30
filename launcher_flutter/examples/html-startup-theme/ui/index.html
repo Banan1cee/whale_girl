@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>玻璃轨道</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;color:#10234a;font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:radial-gradient(at 20% 20%,#caddff,transparent 60%),radial-gradient(at 80% 100%,#ffd5bd,transparent 55%),#f9faf6}
+main{text-align:center}
+.orbit{position:relative;width:128px;aspect-ratio:1;margin:auto;border-radius:50%;background:linear-gradient(145deg,#ffffffb8,#ffffff20);box-shadow:inset 1px 2px 3px #fff,0 20px 40px #123d9920}
+.track{position:absolute;inset:13px;border-radius:50%;border:1px solid #173c852e;animation:spin 1.6s linear infinite}
+.track:before,.track:after{content:"";position:absolute;background:#fa5631;width:22px;height:22px;border-radius:50%;top:-8px;left:32px}
+.track:after{width:13px;height:13px;background:#ffbb19;top:92px;left:56px}
+b{position:absolute;inset:35px;border-radius:50%;background:linear-gradient(140deg,#529fff,#1344d3 69%);box-shadow:inset 2px 2px 5px #fff7,0 10px 14px #2e58cc33;animation:pulse 1.6s ease-in-out infinite alternate}
+h1{font-weight:650;font-size:28px;margin:28px 0 6px;letter-spacing:.12em}
+p{margin:0;font-size:14px;color:#4f6084}
+@keyframes spin{to{transform:rotate(1turn)}}@keyframes pulse{to{transform:scale(.82)}}
+@media(prefers-reduced-motion:reduce){.track,b{animation:none}}
+</style></head><body><main>
+<div class="orbit" aria-hidden="true"><div class="track"></div><b></b></div>
+<h1>鲸鲸</h1><p role="status">正在准备工作台</p>
+</main></body></html>
