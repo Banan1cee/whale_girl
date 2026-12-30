@@ -69,6 +69,11 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
   @override
   Widget build(BuildContext context) => AutoSaveForm(
       key: _form,
+      rules: {
+        _accentColor: colorError,
+        _tintColor: colorError,
+        _textColor: colorError,
+      },
       save: _saveAppearance,
       child: _appearanceCard(LauncherTheme.of(context).colors));
   void _restoreAppearanceDraft() {
