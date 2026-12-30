@@ -919,6 +919,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ThemeFeatureAction('打开赞助页', () => openLauncherSponsor(context)),
       };
       scope!.bind(commands);
+      if (scope.document) return const SizedBox.shrink();
       return PageScroll(
           child: LauncherCard(
               child: Column(
@@ -956,6 +957,10 @@ class _SettingsPageState extends State<SettingsPage> {
       'importMemory': ThemeFeatureAction(
           '检查旧版记忆', _memoryBusy ? null : _importLegacyMemory),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _loading);
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     return PageScroll(
       child: Column(

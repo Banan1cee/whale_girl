@@ -29,6 +29,8 @@ class ThemeBridge {
       this.onFeatureChanged,
       this.invokeFeature,
       this.featureActions,
+      this.describeFeature,
+      this.executeFeature,
       this.confirmRuntimeControl,
       this.confirmSettingsUpdate,
       this.windowOperation,
@@ -49,6 +51,8 @@ class ThemeBridge {
   final Future<bool> Function(Map<String, String>)? confirmFieldPatch;
   final Future<void> Function(LauncherPage page)? onFeatureChanged;
   final ThemeFeatureInvoker? invokeFeature;
+  final ThemeFeatureInvoker? executeFeature;
+  final Map<String, Object?>? Function(ThemeFeature, bool)? describeFeature;
   final List<Map<String, Object?>>? Function(ThemeFeature)? featureActions;
   final Future<bool> Function(String method)? confirmRuntimeControl;
   final Future<bool> Function(Map<String, Object?> patch)?
@@ -245,6 +249,36 @@ class ThemeBridge {
               return failure('INVALID_PARAMS');
             }
             error = await presentToolbar!(view, () => _isCurrent);
+          case 'features.describe':
+          case 'features.execute':
+            final execute = method == 'features.execute';
+            final feature = ThemeFeature.byId[params['id']];
+            final action = params['action'];
+            if (feature == null ||
+                params.length != (execute ? 2 : 1) ||
+                (execute &&
+                    (action is! String || !feature.canRequest(action)))) {
+              return failure('INVALID_PARAMS');
+            }
+            bool active() => _isCurrent && controller.page.name == feature.page;
+            if (!active()) return failure('FEATURE_INACTIVE');
+            if (execute) {
+              if (!_declared('features.invoke')) {
+                return failure('PERMISSION_DENIED');
+              }
+              if (executeFeature == null) return failure('METHOD_NOT_ALLOWED');
+              error = await executeFeature!(feature, action as String, active);
+            } else {
+              if (describeFeature == null) return failure('METHOD_NOT_ALLOWED');
+              error = await presentFeature!(
+                  ThemeFeatureViewport.forDocument(feature), active);
+              if (error != null) return failure(error);
+              if (!active()) return failure('FEATURE_INACTIVE');
+              final model =
+                  describeFeature!(feature, _declared(feature.readPermission));
+              if (model == null) return failure('FEATURE_INACTIVE');
+              return {'ok': true, 'result': model};
+            }
           case 'features.present':
             final view = ThemeFeatureViewport.parse(params);
             if (view == null) return failure('INVALID_PARAMS');
@@ -1023,6 +1057,10 @@ class ThemeBridge {
           'nativeNavigation': true,
           'featuresEmbed': _declared('features.embed') &&
               presentFeature != null &&
+              !initializationOnly,
+          'pageModels': _declared('features.embed') &&
+              presentFeature != null &&
+              describeFeature != null &&
               !initializationOnly,
           'featuresToolbar': _declared('features.embed') &&
               presentToolbar != null &&

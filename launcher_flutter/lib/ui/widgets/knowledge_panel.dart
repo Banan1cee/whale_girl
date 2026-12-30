@@ -213,6 +213,11 @@ class _KnowledgePanelState extends State<KnowledgePanel> {
       'import': ThemeFeatureAction(
           '导入 TXT 或 Markdown', _busy ? null : () => _run(_import)),
     });
+    final scope = ThemeFeatureScope.of(context);
+    if (scope != null && scope.document) {
+      scope.project(loading: _busy, summary: {'knowledge': _entries.length});
+      return const SizedBox.shrink();
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Divider(),
       const Label('知识库'),

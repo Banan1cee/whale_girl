@@ -254,6 +254,15 @@ class _StatusPageState extends State<StatusPage> {
         await Future.wait([c.refreshStatus(), _refreshRecent()]);
       }),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _loading, summary: {
+        'running': c.snapshot.nodeUp,
+        'ready': c.snapshot.nodeReady,
+        'bridgeConnected': c.snapshot.bridgeOnline,
+        'wechatConnected': c.snapshot.wechatOnline
+      });
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     final snap = c.snapshot;
     return PageScroll(

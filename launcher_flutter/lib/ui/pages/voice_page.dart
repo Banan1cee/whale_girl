@@ -531,6 +531,15 @@ class _VoicePageState extends State<VoicePage> {
       'preview':
           ThemeFeatureAction('试听语音', _busy ? null : () => _action('preview')),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _loading, summary: {
+        'devices': _devices.length,
+        'providers': _providers.length,
+        'hasDeviceError': _deviceError.isNotEmpty,
+        'testing': _testId != null
+      });
+      return const SizedBox.shrink();
+    }
     return AutoSaveForm(
         key: _form,
         save: _save,

@@ -125,7 +125,30 @@ const themeSdkScript = r'''
       release(){released=true;data=undefined;}
     });
   }
-  const pages=Object.freeze({prepare:preparePage});
+  // 同一个表面只有一个活动业务分区。查询只返回可展示的数据，
+  // 编辑器打开期间不允许自绘请求改写它的分区或覆盖尚未保存的草稿。
+  let documentId;
+  const pages=Object.freeze({
+    prepare:preparePage,
+    describe:(id,{signal}={})=>serialize(async()=>{
+      if(signal?.aborted)throw invalid('FEATURE_CANCELLED');
+      if(slots.panel||popup)throw invalid('FEATURE_BUSY');
+      const model=await measuredCall('features.describe',{id},20000);
+      documentId=id;
+      if(signal?.aborted)throw invalid('FEATURE_CANCELLED');
+      return model;
+    }),
+    execute:(id,action)=>serialize(()=>{
+      if(slots.panel||popup||id!==documentId)throw invalid('FEATURE_INACTIVE');
+      return measuredCall('features.execute',{id,action},120000);
+    }),
+    leave:()=>serialize(async()=>{
+      if(!documentId)return;
+      if(slots.panel||popup)throw invalid('FEATURE_BUSY');
+      await measuredCall('features.dismiss',{},60000);
+      documentId=undefined;
+    })
+  });
   // 同一舞台只提交最后一次选择。不同布局可各自创建舞台，复用同一份功能目录。
   function createStage() {
     let pending;
@@ -242,6 +265,7 @@ const themeSdkScript = r'''
     const key = JSON.stringify(params);
     if (key === slot.last) return;
     await measuredCall(slot.type === 'toolbar' ? 'features.toolbar' : 'features.present', params, 60000);
+    if (slot.type==='panel') documentId=undefined;
     slot.last = key;
   }
   function observe(slot) {
@@ -674,6 +698,7 @@ const themeSdkScript = r'''
       remove: key => measuredCall('storage.remove', {key}), clear: () => measuredCall('storage.clear')}),
     settings: Object.freeze({get: () => measuredCall('settings.get'),
       fields: () => measuredCall('settings.fields'),
+      describe: async id => (await measuredCall('settings.fields')).filter(field=>field.feature===id),
       openField,
       readFields: paths => measuredCall('settings.readFields', {paths}, 20000),
       updateFields: patch => measuredCall('settings.updateFields', {patch}, 120000),

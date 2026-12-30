@@ -281,6 +281,28 @@ class _ThemesPageState extends State<ThemesPage> {
           '恢复内置外观', _busyId == null && !_native ? _restoreBuiltIn : null),
       'refresh': ThemeFeatureAction('刷新主题', _loading ? null : _load),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _loading, summary: {
+        'native': _native
+      }, items: [
+        for (final item in _bundled)
+          {
+            'name': item.package.name,
+            'version': item.package.version,
+            'builtIn': true,
+            'selected': item.package.storageId == c.activeTheme?.storageId
+          },
+        for (final item in _themes)
+          {
+            'name': item.manifest.name,
+            'version': item.manifest.version,
+            'builtIn': false,
+            'selected': c.isCurrentTheme(item)
+          }
+      ]);
+      if (section == 'builtin') return BuiltInAppearanceEditor(controller: c);
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     return LauncherSelector(
       controller: c,

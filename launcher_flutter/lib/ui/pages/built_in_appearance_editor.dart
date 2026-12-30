@@ -137,6 +137,9 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
           '清除背景', _appearance.backdrop.isEmpty ? null : _clearBackdrop),
       'save': ThemeFeatureAction('保存内置外观', () => _form.currentState?.submit()),
     });
+    if (ThemeFeatureScope.of(context)?.document == true) {
+      return const SizedBox.shrink();
+    }
     return LauncherCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

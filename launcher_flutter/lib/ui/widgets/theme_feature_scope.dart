@@ -26,6 +26,9 @@ class ThemeActionChoice {
 }
 
 class ThemeFeatureBindings {
+  bool loading = false;
+  Map<String, Object> summary = const {};
+  List<Map<String, Object>> items = const [];
   ThemeFeatureAction? refresh;
   Map<String, ThemeFeatureAction> commands = const {};
 }
@@ -36,6 +39,7 @@ class ThemeFeatureScope extends InheritedWidget {
     required this.feature,
     this.field,
     this.flat = false,
+    this.document = false,
     this.headerActions = const {},
     required this.bindings,
     required super.child,
@@ -43,12 +47,23 @@ class ThemeFeatureScope extends InheritedWidget {
 
   final ThemeFeature feature;
   final String? field;
-  final bool flat;
+  final bool flat, document;
   final Set<String> headerActions;
   final ThemeFeatureBindings bindings;
   String get section => feature.section;
   static ThemeFeatureScope? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ThemeFeatureScope>();
+
+  // 投影仅包含显式列出的状态和目录摘要。不能使用原始配置和操作目标。
+  void project(
+      {bool loading = false,
+      Map<String, Object> summary = const {},
+      Iterable<Map<String, Object>> items = const []}) {
+    if (!document) return;
+    bindings.loading = loading;
+    bindings.summary = summary;
+    bindings.items = items.take(300).toList(growable: false);
+  }
 
   void bind(Map<String, ThemeFeatureAction> actions) {
     bindings.refresh = actions['refresh'];
@@ -71,6 +86,7 @@ class ThemeFeatureScope extends InheritedWidget {
       oldWidget.feature != feature ||
       oldWidget.bindings != bindings ||
       oldWidget.field != field ||
+      oldWidget.document != document ||
       oldWidget.flat != flat ||
       !setEquals(oldWidget.headerActions, headerActions);
 }

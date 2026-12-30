@@ -762,6 +762,18 @@ class _PersonaPageState extends State<PersonaPage> {
       'memoryChats':
           ThemeFeatureAction('加载记忆会话', _memoryBusy ? null : _loadMemoryChats),
     });
+    if (scope != null && scope.document) {
+      if (section == 'knowledge') {
+        return KnowledgePanel(api: c.api, drafts: c.themeSettingsDrafts);
+      }
+      scope.project(loading: _loading, summary: {
+        'presets': _presets.length,
+        'owners': _masterAccounts.length,
+        'conversations': _memoryChats.length,
+        'fromPreset': _sourcePreset.isNotEmpty
+      });
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     return AutoSaveForm(
         key: _formKey,

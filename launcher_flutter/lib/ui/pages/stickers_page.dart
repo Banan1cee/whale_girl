@@ -1854,6 +1854,19 @@ class _StickersPageState extends State<StickersPage> {
               ? _upload
               : null),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _loading || _packsLoading, summary: {
+        'categories': _groups.length,
+        'installed': _installedPacks.length,
+        'online': _online,
+        'enabled': _enabled,
+        'pending': _pendingJobs,
+        'fallback': _fallback,
+        'ensureSend': _ensureSend,
+        'collectReceived': _collectReceived
+      });
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     return PageScroll(
       child: Column(
@@ -1881,9 +1894,10 @@ class _StickersPageState extends State<StickersPage> {
                 icon: Icons.history,
                 onPressed: _online && _enabled && !_busy
                     ? () => showDialog<void>(
-                        context: context,
-                        builder: (_) => _StickerDeliveriesDialog(controller: c),
-                      )
+                          context: context,
+                          builder: (_) =>
+                              _StickerDeliveriesDialog(controller: c),
+                        )
                     : null,
               ),
               LauncherButton(

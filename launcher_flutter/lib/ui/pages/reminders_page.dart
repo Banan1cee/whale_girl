@@ -429,6 +429,23 @@ class _RemindersPageState extends State<RemindersPage> {
       'pickGroups':
           ThemeFeatureAction('选择群聊', _draftReady ? _pickGroups : null),
     });
+    if (scope != null && scope.document) {
+      scope.project(
+          loading: _loading,
+          summary: section == 'list'
+              ? {'reminders': _items.length}
+              : {
+                  'diary': _diary,
+                  'send': _send,
+                  'care': _care,
+                  'idle': _idle,
+                  'onlyMaster': _onlyMaster,
+                  'groups': _groups,
+                  'others': _others,
+                  'configured': _draftReady
+                });
+      return const SizedBox.shrink();
+    }
     final header = PageHeader(
         title: '主动与提醒',
         subtitle: '到点自动发送；发送失败 5 分钟后重试一次；过期的不会补发。',

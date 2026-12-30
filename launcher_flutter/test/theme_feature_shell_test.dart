@@ -90,7 +90,7 @@ void main() {
           headers: {'content-type': 'application/json'}));
       final host = LauncherAppController(
         platform: _Desktop(dir.path),
-        initialVersion: '4.9.3',
+        initialVersion: '4.10.0',
         api: LauncherApi(client: mock),
         pluginMarket: PluginMarketService(
             rootDirectory: dir.path,
@@ -253,6 +253,58 @@ void main() {
       await tester.tap(find.byTooltip('设置'));
       expect(host.page, LauncherPage.settings);
       expect(tester.element(surface), same(original));
+      if (compact) {
+        expect((await request('dismiss', {}))['ok'], true);
+        expect((await request('describe', {'id': 'status.overview'}))['error'],
+            {'code': 'FEATURE_INACTIVE'});
+        for (final feature in ThemeFeature.catalog) {
+          host.selectPage(LauncherPage.values.byName(feature.page));
+          await tester.pump();
+          final arg = {'id': feature.id};
+          final response = await request('describe', arg);
+          expect(response['ok'], true, reason: '${feature.id} $response');
+          final model = response['result'] as Map;
+          expect(model['id'], feature.id);
+          expect(model['loading'], isA<bool>());
+          expect(model['summary'], isEmpty, reason: 'No business grants');
+          expect(model['items'], isEmpty);
+          expect((model['actions'] as List).map((e) => e['action']),
+              orderedEquals(feature.actions),
+              reason: feature.id);
+          expect(find.byType(ThemeFeatureScope), findsNothing);
+          expect((await request('actions', arg))['ok'], false);
+          expect(
+              (await request('invoke',
+                  {...arg, 'action': feature.actions.first}))['error'],
+              {'code': 'FEATURE_UNAVAILABLE'});
+          expect(tester.takeException(), isNull, reason: feature.id);
+        }
+        expect(
+            (await request(
+                'describe', {'id': 'settings.system', 'visible': true}))['ok'],
+            false);
+        expect(
+            (await request('execute',
+                {'id': 'settings.api.chat', 'action': 'save'}))['ok'],
+            false);
+        host.selectPage(LauncherPage.status);
+        await tester.pump();
+        const args = {'id': 'status.overview'};
+        expect((await request('describe', args))['ok'], true);
+        final pending = Future.value(tester
+            .widget<LauncherThemeSurfaceHost>(surface)
+            .onThemeAsyncRequest!({
+          'method': 'features.execute',
+          'params': {...args, 'action': 'refresh'}
+        }));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(AlertDialog), findsOneWidget);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect((await pending)['error'], {'code': 'USER_CANCELLED'});
+        expect((await request('dismiss', {}))['ok'], true);
+      }
       for (final f in ThemeFeature.catalog) {
         final view = {
           ...rect,

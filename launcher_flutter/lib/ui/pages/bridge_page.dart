@@ -536,6 +536,20 @@ class _BridgePageState extends State<BridgePage> {
               ? null
               : _bindManually),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _loadingAccounts || _scanningAccounts, summary: {
+        'accounts': _accounts.length,
+        'switching': _switchLocked,
+        'whitelistOnly': _whitelistOnly,
+        'logs': c.logs.length,
+        'paused': c.logPaused,
+        'configured': _configLoaded,
+        'unhide': _unhide,
+        'verify': _verify,
+        'strip': _strip
+      });
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     final logs = _filteredLogs;
     return AutoSaveForm(

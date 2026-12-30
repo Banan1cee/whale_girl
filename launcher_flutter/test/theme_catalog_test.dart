@@ -15,6 +15,13 @@ void main() {
       'sdk': LauncherThemePackage.currentSdk,
       'permissions': LauncherThemePackage.permissionNames.toList(),
       'features': [for (final f in ThemeFeature.catalog) f.describe()],
+      'models': {
+        for (final f in ThemeFeature.catalog)
+          f.id: {
+            'permission': f.readPermission,
+            'requests': f.actions.where(f.canRequest).toList()
+          }
+      },
       'fields': fields.describe(),
     };
     final file = File('examples/theme-dev/catalog.json');

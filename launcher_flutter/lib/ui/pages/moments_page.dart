@@ -1364,6 +1364,18 @@ class _MomentsPageState extends State<MomentsPage> {
       'refresh': ThemeFeatureAction('刷新朋友圈设置', _loadSettings),
       'read': ThemeFeatureAction('读取朋友圈缓存', _reading ? null : _read),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _reading || _commentBusy, summary: {
+        'enabled': _enabled,
+        'autoLike': _autoLike,
+        'autoReadHours': _autoReadHours,
+        'pending': _pendingComments.length,
+        'contacts': _whitelist.length,
+        'posts': _posts.length,
+        'configured': _policyReady
+      });
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     return PageScroll(
       child: Column(

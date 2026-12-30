@@ -495,6 +495,17 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                 setState(() => _toolbar = view);
                 return null;
               },
+        describeFeature: !embedded
+            ? null
+            : (feature, canRead) =>
+                features.currentState?.describe(feature, canRead),
+        executeFeature: !embedded
+            ? null
+            : (feature, action, active) async {
+                final layer = features.currentState;
+                if (layer == null) return 'THEME_INACTIVE';
+                return layer.invoke(feature, action, active, document: true);
+              },
         featureActions: !embedded
             ? null
             : (feature) => features.currentState?.actions(feature),
@@ -556,7 +567,8 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                     }
                   },
                   onThemeFailure: () {
-                    if (!mounted || controller.exiting ||
+                    if (!mounted ||
+                        controller.exiting ||
                         _fullThemeBypassed ||
                         !identical(
                             controller.activeExecutableTheme, executable)) {

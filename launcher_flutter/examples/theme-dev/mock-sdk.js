@@ -156,6 +156,26 @@
       await new Promise(resolve=>setTimeout(resolve,params.ms));
       return {mock:true,windowMs:params.ms,frames:0,buildP95Ms:0,rasterP95Ms:0,totalP95Ms:0};
     }
+    if (method==='features.describe'||method==='features.execute') {
+      const descriptor=schema.features.find(f=>f.id===params.id);
+      if(!descriptor)fail('INVALID_PARAMS');
+      if(descriptor.page!==currentPage)fail('FEATURE_INACTIVE');
+      if(current)fail('FEATURE_BUSY');
+      const access=schema.models?.[descriptor.id];
+      const canRead=access && allowed(access.permission);
+      if(method==='features.execute'){
+        if(!allowed('features.invoke'))fail('PERMISSION_DENIED');
+        if(!access?.requests.includes(params.action))fail('INVALID_PARAMS');
+        request(method,params);
+        return null;
+      }
+      const market=canRead && (descriptor.page==='plugins'||descriptor.id==='themes.installed');
+      return {id:descriptor.id,loading:false,
+        summary:market?{accepted:true,enabled:true}:{},
+        items:market?previewPlugins.map(p=>({...p,installed:true,builtIn:false,selected:p.enabled})):[],
+        actions:descriptor.actions.map(action=>({action,label:action,enabled:true,
+          editor:!access?.requests.includes(action)}))};
+    }
     if (method==='features.list') return copy(schema.features);
     if (method==='settings.fields') return copy(schema.fields);
     if (method==='features.dismiss'||method==='features.resetToolbar') {
@@ -182,6 +202,7 @@
   }
   const extraSettings=shared && {
     fields:()=>callFeature('settings.fields'),
+    describe:async id=>(await callFeature('settings.fields')).filter(f=>f.feature===id),
     openField: shared.openField,
     readFields:async paths=>{
       if(!allowed('settings.fields.read'))fail('PERMISSION_DENIED');
@@ -214,7 +235,7 @@
     assets: Object.freeze({readText, readJson: async path => JSON.parse(await readText(path))}),
     capabilities: Object.freeze({get: async () => ({runtimeRead: true, runtimeEvents: true,
       nativeNavigation: true, runtimeControl: true, storage: true,
-      featuresEmbed:embed, featuresToolbar:embed, featuresInvoke:embed&&allowed('features.invoke'),
+      pageModels:embed,featuresEmbed:embed, featuresToolbar:embed, featuresInvoke:embed&&allowed('features.invoke'),
       settingsFields:embed,settingsFieldsRead:allowed('settings.fields.read'),settingsFieldsWrite:allowed('settings.fields.write'),
       themeNavigation: true, navigationEvents: true,
       window: true, personaRead: true, personaWrite: true, settingsRead: true, settingsWrite: true,

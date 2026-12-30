@@ -53,6 +53,14 @@ async function main() {
       assert.equal((await api.ready()).sdkVersion,'1.1.0');
       assert.equal((await api.features.list()).length,entries.features.length);
       assert.equal((await api.settings.fields()).length,entries.fields.length);
+      const chatFields=await api.settings.describe('settings.api.vision');
+      assert.ok(chatFields.some(field=>field.visibleWhen?.field==='visionProvider'));
+      const state=await api.pages.describe('status.overview');
+      assert.equal(state.id,'status.overview');
+      assert.equal(state.actions[0].editor,false);
+      await assert.rejects(api.pages.describe('persona.profile'),{code:'FEATURE_INACTIVE'});
+      await assert.rejects(api.pages.describe('status.host',{signal:{aborted:true}}),{code:'FEATURE_CANCELLED'});
+      await assert.rejects(api.pages.execute('status.host','refresh'),{code:'FEATURE_INACTIVE'});
       assert.equal(typeof api.features.bind,'function');
       assert.equal(typeof api.features.run,'function');
       await assert.rejects(api.settings.updateFields({'deepseek.temperature':1}),{code:'PERMISSION_DENIED'});

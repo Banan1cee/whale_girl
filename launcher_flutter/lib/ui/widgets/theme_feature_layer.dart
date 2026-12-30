@@ -72,7 +72,16 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
     _switching = true;
     try {
       final old = _view;
-      final changed = next?.feature != old?.feature;
+      if (next?.document == true && old != null && !old.document) {
+        return 'FEATURE_BUSY';
+      }
+      if (next?.document == true &&
+          old?.document == true &&
+          next?.feature == old?.feature) {
+        return null;
+      }
+      final changed =
+          next?.feature != old?.feature || next?.document != old?.document;
       final reveal = old?.staged == true && next?.staged == false;
       final moved = old != null &&
           next != null &&
@@ -83,7 +92,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
           (changed || old?.visible != true || old?.staged == true)) {
         return 'FEATURE_INACTIVE';
       }
-      if (_view != null && changed) {
+      if (old != null && !old.document && changed) {
         FocusManager.instance.primaryFocus?.unfocus();
         if (!await AutoSaveForm.flushAll(
             timeout: const Duration(seconds: 15))) {
@@ -98,7 +107,8 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
         if (next?.visible == true) _lastVisible = next;
         if (next != null) {
           final page = LauncherPage.values.byName(next.feature.page);
-          if (_visited[page] != next.feature) {
+          if (_visited[page] != next.feature ||
+              old?.document != next.document) {
             _rendered = null;
             _visited[page] = next.feature;
             _bindings[page] = ThemeFeatureBindings();
@@ -145,6 +155,30 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
     }
   }
 
+  bool _inDocument(ThemeFeature feature) =>
+      mounted && _view?.document == true && _view?.feature == feature;
+
+  Map<String, Object?>? describe(ThemeFeature feature, bool canRead) {
+    if (!_inDocument(feature) || _switching) return null;
+    final data = _bindings[LauncherPage.values.byName(feature.page)]!;
+    return {
+      'id': feature.id,
+      'loading': data.loading,
+      'summary': canRead ? data.summary : const <String, Object>{},
+      'items': canRead ? data.items : const <Map<String, Object>>[],
+      'actions': [
+        for (final key in feature.actions)
+          if (data.commands[key] case final command?)
+            {
+              'action': key,
+              'label': command.label,
+              'enabled': !_invoking && command.enabled,
+              'editor': !feature.canRequest(key)
+            },
+      ],
+    };
+  }
+
   bool _isVisible(ThemeFeature feature) {
     final view = _view;
     if (!mounted ||
@@ -181,12 +215,16 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
   }
 
   Future<String?> invoke(
-      ThemeFeature feature, String action, bool Function() active) async {
+      ThemeFeature feature, String action, bool Function() active,
+      {bool document = false}) async {
     if (!mounted || !active()) return 'THEME_INACTIVE';
     if (_invoking || _switching) return 'FEATURE_BUSY';
     final page = LauncherPage.values.byName(feature.page);
-    ThemeFeatureAction? current() =>
-        _isVisible(feature) ? _bindings[page]?.commands[action] : null;
+    ThemeFeatureAction? current() => (document
+            ? _inDocument(feature) && feature.canRequest(action)
+            : _isVisible(feature))
+        ? _bindings[page]?.commands[action]
+        : null;
     final command = current();
     if (command == null || !command.enabled) return 'FEATURE_UNAVAILABLE';
     _invoking = true;
@@ -264,6 +302,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
     final old = _rendered;
     return old != null &&
         old.feature == view.feature &&
+        old.document == view.document &&
         old.flat == view.flat &&
         old.field == view.field &&
         old.dark == view.dark &&
@@ -303,6 +342,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
           child: ThemeFeatureScope(
             feature: view.feature,
             bindings: _bindings[page]!,
+            document: view.document,
             flat: view.flat,
             headerActions: view.headerActions,
             field: view.field,
@@ -323,7 +363,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
   @override
   Widget build(BuildContext context) {
     final view = _view;
-    if (view != null && view.visible) {
+    if (view != null && (view.visible || view.document)) {
       if (!_sameEditor(view)) {
         final page = LauncherPage.values.byName(view.feature.page);
         _editors[page] = _editor(context, page, view);

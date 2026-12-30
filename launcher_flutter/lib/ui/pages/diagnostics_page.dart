@@ -560,6 +560,14 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       'export': ThemeFeatureAction('导出日志', _busy ? null : _exportLogs),
       'data': ThemeFeatureAction('打开数据目录', c.openDataDirectory),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _busy, summary: {
+        'logs': c.logs.length,
+        'onlyErrors': _onlyErrors,
+        'paused': c.logPaused
+      });
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     return PageScroll(
       child: Column(
@@ -628,8 +636,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 return Stack(
                   children: <Widget>[
                     ConstrainedBox(
-                      constraints: BoxConstraints(
-                          minHeight: compactDesktop ? 370 : 480),
+                      constraints:
+                          BoxConstraints(minHeight: compactDesktop ? 370 : 480),
                       child: SizedBox(width: 330, child: checks),
                     ),
                     Positioned.fill(left: 342, child: logs),
@@ -733,7 +741,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               title: '窗口自动化',
               detail: snap.automationDetail(windows: c.platform.isWindows),
             ),
-            if (c.platform.isWindows && snap.bridgeOnline &&
+            if (c.platform.isWindows &&
+                snap.bridgeOnline &&
                 (snap.bridgeIntegrity != 'unknown' ||
                     snap.wechatIntegrity != 'unknown'))
               _CheckRow(

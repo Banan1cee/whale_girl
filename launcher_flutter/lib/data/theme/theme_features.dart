@@ -17,6 +17,75 @@ class ThemeFeature {
         'actions': actions,
       };
 
+  // 只允许无需在表单里继续编辑的动作直接发起宿主确认。
+  // 依赖当前输入、选择、草稿的动作一律在受保护的编辑器里完成。
+  bool canRequest(String action) =>
+      actions.contains(action) &&
+      (action == 'refresh' ||
+          switch (page) {
+            'themes' => const {'apply', 'restore'}.contains(action),
+            'status' =>
+              const {'refreshHost', 'guide', 'displayOff'}.contains(action),
+            'plugins' => const {
+                'install',
+                'toggle',
+                'toggleItem',
+                'uninstall',
+                'installFromMarket',
+                'favorite',
+                'discuss',
+                'rollback',
+                'rebuild',
+                'managePersona'
+              }.contains(action),
+            'stickers' => const {
+                'add',
+                'directory',
+                'rescan',
+                'data',
+                'openFolder',
+                'importMeanings',
+                'exportMeanings',
+                'share',
+                'previewPack',
+                'uninstallPack',
+                'togglePack',
+                'rebuildPack'
+              }.contains(action),
+            'bridge' => const {
+                'restart',
+                'data',
+                'logFile',
+                'switchAccount',
+                'pause',
+                'clear',
+                'copy',
+                'contacts',
+                'bind'
+              }.contains(action),
+            'diagnostics' => const {
+                'backup',
+                'restore',
+                'reset',
+                'export',
+                'data',
+                'clear',
+                'copy'
+              }.contains(action),
+            'settings' => section == 'system' || action == 'importMemory',
+            'persona' => const {'export', 'exportPrompt'}.contains(action),
+            'reminders' => action == 'folder',
+            'voice' => action == 'keyPage',
+            _ => false,
+          });
+  String get readPermission => switch (page) {
+        'status' => 'runtime.read',
+        'themes' when section == 'installed' => 'plugins.read',
+        'themes' || 'settings' => 'settings.read',
+        'reminders' when section != 'list' => 'reminders.settings.read',
+        _ => '$page.read'
+      };
+
   static const toolbar =
       ThemeFeature('system.toolbar', '系统工具栏', '状态 通知 设置 重启 启停');
   static const catalog = <ThemeFeature>[
@@ -364,7 +433,14 @@ class ThemeFeatureViewport {
       this.headerActions,
       this.motion,
       this.staged,
-      this.frozen);
+      this.frozen,
+      {this.document = false});
+  // 外部传入的坐标不能创建自绘会话。两种调用通道互斥。
+  factory ThemeFeatureViewport.forDocument(ThemeFeature feature) =>
+      ThemeFeatureViewport._(feature, 0, 0, 1, 1, false, true, false, null,
+          null, false, const {}, null, false, false,
+          document: true);
+  final bool document;
   final ThemeFramePlan? motion;
   final bool staged, frozen;
   final ThemeFeature feature;

@@ -231,6 +231,8 @@ interface WhaleSettingDescriptor {
   readonly kind: string;
   readonly unit: string;
   readonly direct: boolean;
+  readonly hint?: string;
+  readonly visibleWhen?: Readonly<Record<string, string | number | boolean>>;
   readonly min?: number | null;
   readonly max?: number | null;
   readonly step?: number | null;
@@ -302,6 +304,20 @@ interface WhalePreparedPage<T = unknown> {
   activate<R>(draw:(entry:WhaleFeatureDescription,data:T)=>R):R;
   release():void;
 }
+interface WhalePageModel<T extends WhaleFeatureId = WhaleFeatureId> {
+  readonly id: T;
+  readonly loading: boolean;
+  readonly summary: Readonly<Record<string, string | number | boolean>>;
+  readonly items: readonly Readonly<Record<string, string | number | boolean>>[];
+  readonly actions: readonly (WhaleAction & {readonly action: WhaleFeatureCommands[T]; readonly editor: boolean})[];
+}
+interface WhalePages extends WhalePageLoader {
+  /** Current section only. A protected editor and a document never share the panel. */
+  describe<T extends WhaleFeatureId>(id:T, options?:{signal?:AbortSignal}):Promise<WhalePageModel<T>>;
+  /** For actions marked editor:false. The host chooses targets and requests confirmation. */
+  execute<T extends WhaleFeatureId>(id:T, action:WhaleFeatureCommands[T]):Promise<null>;
+  leave():Promise<void>;
+}
 interface WhalePageLoader {
   prepare<T=undefined>(id:WhaleFeatureId,options?:{load?:(entry:WhaleFeatureDescription, signal?:AbortSignal)=>T|Promise<T>; signal?:AbortSignal}):Promise<WhalePreparedPage<T>>;
 }
@@ -310,7 +326,7 @@ interface WhaleStage {
   cancel():void;
 }
 interface WhaleFeatureSDK {
-  readonly pages?: WhalePageLoader;
+  readonly pages?: WhalePages;
   readonly render?: WhaleStage & {createStage():WhaleStage};
   /** Local progress callback. Integer target 30–480 Hz, capped by the display. Returns cancel. */
   animate?(draw: (progress:number)=>void, options?: {ms?:number;fps?:number;still?:boolean}): ()=>void;
@@ -333,7 +349,7 @@ interface WhaleFeatureSDK {
 type WhaleFieldPatch = Partial<Record<WhaleEditablePath, number | boolean>>;
 interface WhaleThemeSDK {
   readonly features: WhaleFeatureSDK;
-  readonly pages?: WhalePageLoader;
+  readonly pages?: WhalePages;
   readonly render?: WhaleStage & {createStage():WhaleStage};
   readonly performance?: {getMetrics(ms?:number):Promise<WhalePanelProfile>};
   ready(): Promise<WhaleAppInfo>;
@@ -355,7 +371,7 @@ interface WhaleThemeSDK {
   readonly capabilities: {
     get(): Promise<{runtimeRead: true; runtimeEvents: true; nativeNavigation: true;
       themeNavigation: true; navigationEvents: true;
-      featuresEmbed: boolean; featuresToolbar: boolean; featuresInvoke: boolean;
+      pageModels?: boolean; featuresEmbed: boolean; featuresToolbar: boolean; featuresInvoke: boolean;
       settingsFields: boolean; settingsFieldsRead: boolean; settingsFieldsWrite: boolean;
       runtimeControl: boolean; storage: boolean; window: boolean;
       settingsRead: boolean; settingsWrite: boolean;
@@ -402,6 +418,7 @@ interface WhaleThemeSDK {
   readonly window: { minimize(): Promise<null>; maximize(): Promise<null>; restore(): Promise<null> };
   readonly settings: { get(): Promise<Record<string, unknown>>;
     fields(): Promise<readonly WhaleSettingDescriptor[]>;
+    describe(id:WhaleFeatureId): Promise<readonly WhaleSettingDescriptor[]>;
     openField(path: WhaleSettingPath, options?: WhaleFeatureStyle): Promise<WhaleEditor>;
     readFields(paths: readonly WhaleEditablePath[]): Promise<Partial<Record<WhaleEditablePath, number | boolean | null>>>;
     updateFields(patch: WhaleFieldPatch): Promise<null>;

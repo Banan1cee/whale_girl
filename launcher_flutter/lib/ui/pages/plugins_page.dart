@@ -1425,7 +1425,7 @@ class _PluginsPageState extends State<PluginsPage> {
       body: item.manifest.isTheme
           ? '移除 ${item.manifest.name} 的下载文件？内置主题和原生外观不会受影响。'
           : '卸载 ${item.manifest.name}？\n\n'
-          '插件包、清单、入口、设置与授权会被移除；插件自己的 data 目录会保留。',
+              '插件包、清单、入口、设置与授权会被移除；插件自己的 data 目录会保留。',
       confirm: '卸载',
       cancel: '取消',
       danger: true,
@@ -1434,7 +1434,8 @@ class _PluginsPageState extends State<PluginsPage> {
     if (!_canManageFiles(item.manifest)) return;
     setState(() => _busyId = item.id);
     try {
-      await market.uninstall(item.id, expectedSha256: item.bundle.packageSha256);
+      await market.uninstall(item.id,
+          expectedSha256: item.bundle.packageSha256);
       if (mounted) {
         setState(() {
           _status = '已卸载 ${item.manifest.name}。';
@@ -1451,7 +1452,8 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _openSettings(InstalledPlugin item) async {
     try {
       final current = await market.readSettings(item.id);
-      if (_installedFor(item.id)?.bundle.packageSha256 != item.bundle.packageSha256) {
+      if (_installedFor(item.id)?.bundle.packageSha256 !=
+          item.bundle.packageSha256) {
         throw const PluginMarketException('插件已更改，请重新打开设置。');
       }
       if (mounted) {
@@ -1797,6 +1799,70 @@ class _PluginsPageState extends State<PluginsPage> {
     });
   }
 
+  // 目录仅提供已公开的包元数据。安装路径、配置和包操作目标留在宿主。
+  Iterable<Map<String, Object>> _themeCatalog() sync* {
+    if (_section == _MarketSection.personas) {
+      for (final entry in _visiblePersonas(false)) {
+        yield {
+          'name': entry.name,
+          'author': entry.author,
+          'version': entry.version,
+          'installed': market.personaInstalled(entry.id)
+        };
+      }
+      return;
+    }
+    if (_showStickerPacks) {
+      final local = {
+        for (final p in _visibleStickerInstalled) p.manifest.id: p
+      };
+      for (final item in _visibleStickerCatalog) {
+        final p = item.manifest;
+        yield {
+          'name': p.name,
+          'author': p.author,
+          'version': p.version,
+          'installed': local.remove(p.id) != null
+        };
+      }
+      for (final item in local.values) {
+        final p = item.manifest;
+        yield {
+          'name': p.name,
+          'author': p.author,
+          'version': p.version,
+          'installed': true
+        };
+      }
+      return;
+    }
+    final local = {for (final p in _visibleInstalled) p.id: p};
+    for (final entry in _visibleCatalog) {
+      final installed = local.remove(entry.id);
+      yield {
+        'name': entry.name,
+        'author': entry.author,
+        'version': entry.version,
+        'installed': installed != null,
+        'theme': entry.manifest.isTheme,
+        'enabled': installed != null && _effectiveEnabled(installed),
+        'compatible': _compatible(entry.manifest)
+      };
+    }
+    for (final item in local.values) {
+      final p = item.manifest;
+      yield {
+        'name': p.name,
+        'author': p.author,
+        'version': p.version,
+        'installed': true,
+        'theme': p.isTheme,
+        'enabled': _effectiveEnabled(item),
+        'compatible': _compatible(p)
+      };
+    }
+  }
+
   Iterable<ThemeActionChoice> _marketTargets(String action) sync* {
     if (!_disclaimerAccepted ||
         _loading ||
@@ -1996,6 +2062,17 @@ class _PluginsPageState extends State<PluginsPage> {
       'install': ThemeFeatureAction('从本地安装',
           _busyId != null || _stickerBusyId != null ? null : _pickLocalPackage),
     });
+    if (scope != null && scope.document) {
+      scope.project(
+          loading: _loading || _stickerLoading,
+          summary: {
+            'accepted': _disclaimerAccepted,
+            'enabled': _pluginsEnabled,
+            'offline': _pluginCatalogUnavailable,
+          },
+          items: _disclaimerAccepted ? _themeCatalog() : const []);
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     final packView = _showStickerPacks;
     final visibleStatus = packView ? _stickerStatus : _status;
@@ -2153,9 +2230,9 @@ class _PluginsPageState extends State<PluginsPage> {
                     item: editing,
                     current: _settingsValue,
                     drafts: c.themeSettingsDrafts,
-                    save: (settings) =>
-                        market.saveSettings(editing.id, settings,
-                            expectedSha256: editing.bundle.packageSha256),
+                    save: (settings) => market.saveSettings(
+                        editing.id, settings,
+                        expectedSha256: editing.bundle.packageSha256),
                     onClose: () {
                       _settingsKey.currentState?.discardDraft();
                       setState(() => _settingsItem = null);
