@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 226 | 第二天早上开机，她发的第一条还是「晚安，今天聊得挺好」，分不清昨晚和今天；模型也不知道现在几点、两条消息隔了多久 | 4.6.4 把消息时间戳和当前时刻都从提示词里拿掉了，只剩 system 里一行「今天是…」 | 私聊 buildTurns 用 makeStamper 按需给消息加 `[MM-DD HH:mm]`（首条 / 隔 5 分钟 / 跨天；群聊早就带「时间」字段）；本轮状态加「现在时刻：HH:mm（时段）」；TIME_RULES 说明方括号前缀是消息发出时间、不写进回复 | 4.10.0 | tests/chat-time-awareness.test.js |
 | 224 | Windows 内核在收完请求后立即断开，启动器仍等到超时 | 同步读写失败时状态字段仍可能显示为等待中，客户端误等不会到来的完成事件 | 按本次读写的返回状态识别断开，只等待确实挂起的操作，不重放请求 | 4.10.0 | `launcher_flutter/test/desktop_pipe_client_test.dart` |
 | 223 | 微信能收消息但 UIA 一直待命，自检偶尔误报正常 | 以缓存代替会话树、失败后永久暂停、自检未绑定进程 | 只读复核账号和控件、超时隔离、定期复查，区分监听和权限 | 4.10.0 | tests/test_uia.py、tests/test_uia_passive_check.py、tests/bridge-status-display.test.js、launcher_flutter/test/bridge_status_display_test.dart |
 | 222 | 多开时账号列表超时、登录窗口迟迟无法确认 | 辅助窗口消耗时限，昵称读取阻塞，用户目录模块可能干扰运行库 | 先筛选主窗，再按进程分配时限，隔离便携 Python 的用户依赖 | 4.10.0 | tests/test_account_open_files.py、tests/test_account_list_budget.py、tests/test_portable_python.py |
