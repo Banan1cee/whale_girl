@@ -8,6 +8,7 @@ import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_update.dart';
 import '../../data/api/launcher_update_policy.dart';
 import '../../data/api/windows_update.dart';
+import '../../platform/launcher_window.dart';
 import '../tokens/launcher_tokens.dart';
 import 'launcher_links.dart';
 import 'launcher_markdown.dart';
@@ -120,7 +121,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
       // 强制退出不应被未保存的表单卡住；正常关闭路径仍会等待保存结果。
     }
     await widget.controller.shutdownForExit();
-    exit(0);
+    await closeLauncherWindow(widget.controller.platform);
   }
 
   Future<void> _apply(LauncherUpdate release, {bool full = false}) async {
@@ -166,7 +167,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
         await WidgetsBinding.instance.endOfFrame;
       }
       await widget.controller.shutdownForExit();
-      exit(0);
+      await closeLauncherWindow(widget.controller.platform);
     } on FormatException catch (error) {
       _downloadFailed = !_installing;
       if (!_cancelled) _message = error.message;

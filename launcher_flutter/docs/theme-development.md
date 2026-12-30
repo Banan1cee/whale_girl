@@ -2,7 +2,6 @@
 
 完整示例采用 [Whalehaus 2.0.2 · 鲸鲸 · 玻璃构成](../examples/whalehaus)。目录保留原包的 15 个文件，包含内嵌的 Liquid Glass for the Web 许可。该示例声明 Windows、主题 SDK 1.1 和 `features.embed`。原清单的 4.9.3 是配套客户端的版本下限，普通 SDK 1.0 启动器不能运行。公开开发线请使用支持 SDK 1.1 的 4.10.0 启动器。应用时请核对权限。
 
-
 在仓库根目录运行以下命令，只需要 Node 22 或更新版本，无需安装 npm 依赖。
 
 ```sh

@@ -1,6 +1,6 @@
 # 鲸鲸 Flutter 启动器
 
-当前源码版本为 `4.9.0`（`package.json` 与 `launcher_flutter/pubspec.yaml` 一致）。
+启动器版本以仓库根目录的 [package.json](../package.json) 为准。
 Windows 安装包入口已切换到 Flutter；仓库根的旧 WPF 源码停止功能维护，仅保留作历史参考。
 Linux 平台工程继续保留，macOS 只保留应用壳（当前没有 macOS 微信桥接，界面会明确显示不可用）。
 
@@ -45,7 +45,7 @@ Windows 运行包保留 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，Flu
 - [HTML 主题 SDK](docs/theme-sdk.md) 与 [SDK 操作说明](docs/theme-sdk-operations.md)：接口、事件、
   权限、原生确认、错误与验证边界；编辑器类型声明见 [`docs/whale.d.ts`](docs/whale.d.ts)。
 - [业务页面与主题接口映射](docs/theme-business-interfaces.md)：各原生页面已实现的主题能力与限制。
-- 示例主题采用 [Whalehaus 2.2.0](examples/whalehaus)。跨平台工程模板、校验与打包命令见开发文档。
+- 内置 [Whalehaus 2.2.0](examples/whalehaus) 的资源结构、校验方法和打包命令见[开发文档](docs/theme-development.md)。
 
 ## 验证
 
@@ -61,6 +61,7 @@ node scripts/test-local-configuration.cjs
 
 ```powershell
 node tests/flutter-settings-contract.test.js
+node tests/theme-webview-frames.test.js
 node scripts/check-layers.js
 ```
 
@@ -68,6 +69,11 @@ node scripts/check-layers.js
 串行保存。
 
 ## Windows 构建
+
+Windows 启动器在第一次打开网页时创建图形设备。Flutter 3.50.2 会提示独立界面线程选项将来可能移除。
+当前构建用它隔离 WebView2 初始化期间的平台线程等待。若 SDK 缺少该选项，启动器沿用引擎默认调度。
+升级引擎或网页插件时，请复测首次应用主题、隐藏与恢复页面、加载途中关窗和就绪后立即关窗。
+Windows 专用处理都在 `windows/`，通用 HTML 主题按平台选择资源通道。
 
 从仓库根目录构建 Windows 启动器，版本读取本地 `package.json`：
 

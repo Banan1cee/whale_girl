@@ -13,6 +13,7 @@ import '../../data/theme/theme_top_bar.dart';
 import '../../data/theme/theme_features.dart';
 import '../../data/theme/launcher_theme_package.dart';
 import '../../data/api/launcher_announcements.dart';
+import '../../platform/launcher_window.dart';
 import '../widgets/announcement_dialog.dart';
 import '../widgets/update_dialog.dart';
 import '../widgets/launcher_links.dart';
@@ -67,7 +68,10 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     final desktop = platform.isWindows || platform.isLinux || platform.isMacOS;
     if (desktop && !platform.environment.containsKey('FLUTTER_TEST')) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_runStartupChecks());
+        // 只有工作台已经接管关闭事件后，才拦截系统关闭。启动出错仍能直接退出。
+        if (!mounted) return;
+        if (platform.isWindows) unawaited(windowManager.setPreventClose(true));
+        unawaited(_runStartupChecks());
       });
     }
   }
@@ -89,21 +93,11 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     }
     _announcementInbox.startPeriodicRefresh();
     if (_announcementInbox.startupPopupBatch.isEmpty) return;
-    // Windows 默认直接销毁窗口。仅在弹窗期间拦截关闭，以便写完已读记录。
-    final guardClose = Platform.isWindows &&
-        !Platform.environment.containsKey('FLUTTER_TEST') &&
-        !await windowManager.isPreventClose();
-    if (guardClose) await windowManager.setPreventClose(true);
-    try {
-      if (!mounted || _closing) return;
-      await showStartupAnnouncementPopups(
-        context,
-        _announcementInbox,
-        onCheckUpdate: () => showUpdateDialog(context, controller),
-      );
-    } finally {
-      if (guardClose && !_closing) await windowManager.setPreventClose(false);
-    }
+    await showStartupAnnouncementPopups(
+      context,
+      _announcementInbox,
+      onCheckUpdate: () => showUpdateDialog(context, controller),
+    );
   }
 
   Future<void> _openAnnouncements() => showAnnouncementCenter(
@@ -131,7 +125,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
 
   @override
   void onWindowClose() async {
-    if (_closing) return;
+    if (_closing || controller.exiting) return;
     _closing = true;
     await _announcementInbox.flushReadState().timeout(
           const Duration(seconds: 3),
@@ -172,7 +166,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       return;
     }
     await controller.shutdownForExit(stopLinuxRuntime: stopLinuxRuntime);
-    exit(0);
+    await closeLauncherWindow(controller.platform);
   }
 
   Future<bool> _confirmPersonaSelect(String id) async {
@@ -555,10 +549,14 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                   readPluginRevision: bridge.pluginRevision,
                   onThemeRequest: bridge.call,
                   onThemeAsyncRequest: bridge.callAsync,
-                  onThemeReady: () => controller.themeStartupGuard
-                      ?.markReady(executable.package.storageId),
+                  onThemeReady: () {
+                    if (!controller.exiting) {
+                      controller.themeStartupGuard
+                          ?.markReady(executable.package.storageId);
+                    }
+                  },
                   onThemeFailure: () {
-                    if (!mounted ||
+                    if (!mounted || controller.exiting ||
                         _fullThemeBypassed ||
                         !identical(
                             controller.activeExecutableTheme, executable)) {

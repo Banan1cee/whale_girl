@@ -59,10 +59,8 @@ include(flutter/generated_plugins.cmake)
 
 # Reuse the Windows SDK headers across the WebView plugin's C++ sources.
 if(MSVC AND TARGET flutter_inappwebview_windows_plugin AND COMMAND target_precompile_headers)
-  if(NOT FLUTTER_WEBVIEW_WINDOWS_USE_TEXTURE_FALLBACK)
-    include(theme_webview_frames.cmake)
-    whale_configure_webview_frames(flutter_inappwebview_windows_plugin)
-  endif()
+  include(theme_webview_frames.cmake)
+  whale_configure_webview_frames(flutter_inappwebview_windows_plugin)
   # WIL level 3 embeds absolute header paths, including the builder's home
   # directory. Keep line numbers in release diagnostics without those paths.
   target_compile_definitions(flutter_inappwebview_windows_plugin PRIVATE

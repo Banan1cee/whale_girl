@@ -1,4 +1,5 @@
 #include "flutter_window.h"
+#include "../theme_window_messages.h"
 
 #include <optional>
 #include <flutter/method_channel.h>
@@ -192,6 +193,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                                                       lparam);
     if (result) {
       return *result;
+    }
+    // 只有未被插件拦截的关闭请求才会进入 DefWindowProc。销毁子窗口时
+    // WebView2 可能同步触发创建失败回调，不能等到 WM_DESTROY 才停止接收。
+    if (message == WM_CLOSE) {
+      flutter_controller_->HandleTopLevelWindowProc(
+          hwnd, whale_theme::kClosingWindow, 0, 0);
     }
   }
 

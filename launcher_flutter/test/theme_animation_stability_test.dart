@@ -71,6 +71,8 @@ void main() {
     final builtIn = theme();
     final beforeLog = tester.widget<LauncherShell>(find.byType(LauncherShell));
     controller.appendUiLog('I', 'shell refresh probe');
+    // 写入单条日志不会主动发通知，切换暂停状态才会触发实际监听器。
+    controller.setLogPaused(true);
     await tester.pump();
     expect(tester.widget<LauncherShell>(find.byType(LauncherShell)),
         same(beforeLog));
@@ -80,6 +82,17 @@ void main() {
         isNot(same(beforeLog)));
     expect(theme(), same(builtIn));
     expect(controller.page, LauncherPage.diagnostics);
+    final diagnostics =
+        tester.widget<LauncherShell>(find.byType(LauncherShell));
+    controller.appendUiLog('I', 'visible log update');
+    controller.setLogPaused(false);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('visible log update'), findsOneWidget);
+    expect(tester.widget<LauncherShell>(find.byType(LauncherShell)),
+        same(diagnostics));
+    controller.clearLogs();
+    await tester.pump();
+    expect(find.textContaining('visible log update'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
