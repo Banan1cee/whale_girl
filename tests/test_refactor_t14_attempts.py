@@ -506,12 +506,14 @@ class AttemptTests(SafeFixture):
 
     def test_keyboard_requires_own_account_database_evidence_for_confirmed(self):
         module = importlib.import_module('send_attempt')
-        for own, account_changes, expected in ((True, False, 'confirmed'),
-                                               (False, False, 'uncertain'), (True, True, 'uncertain')):
-            with self.subTest(own=own, account_changes=account_changes):
+        for own, account_changes, pasted, expected in (
+                (True, False, 'fixture text', 'confirmed'), (False, False, 'fixture text', 'uncertain'),
+                (True, True, 'fixture text', 'uncertain'), (True, False, 'fixture tex', 'uncertain')):
+            with self.subTest(own=own, account_changes=account_changes, pasted=pasted):
                 runtime, g, uia, methods = self.runtime()
                 runtime.ACCOUNT['hwnd'] = 123
                 runtime.gui._get_uia.return_value = uia
+                uia._chat_input.side_effect = [SimpleNamespace(value=''), SimpleNamespace(value=pasted)]
                 db = SimpleNamespace(account='fixture-account', wxid='fixture-self')
                 def messages(*args, **kwargs):
                     if account_changes:
@@ -530,7 +532,7 @@ class AttemptTests(SafeFixture):
                     self.assertTrue(methods['keyboard_send'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
                 self.assertEqual(module.last_result().status, expected)
                 enters = [call for call in keys.call_args_list if call.args[0] == 13 and call.args[2] == 0]
-                self.assertEqual(len(enters), 2, 'one search Enter and one composer Enter only')
+                self.assertEqual(len(enters), 2 if pasted == 'fixture text' else 1)
                 clipboard.SetClipboardData.assert_any_call(13, 'fixture-old-clipboard')
 
 

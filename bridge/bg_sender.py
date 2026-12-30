@@ -6,7 +6,7 @@
 
     物化  节点 ≤ 1 先按 Ctrl+Alt+W 唤醒；再 SPI_SETSCREENREADER / gate 热激活
     读    UIA FindAll(Descendants)，认 AutomationId=chat_input_field / Name=发送
-    写    后台用 WM_CHAR 投递并回读校验；目标窗口本来就在前台时可用 UIA SetValue
+    写    单行用 WM_CHAR，多行整段写入并核对正文，后台不调用会抢前台的 ValuePattern
 
 全程不调用 `SetForegroundWindow` / `SetWindowPos` / `SetFocus` / `SendInput` /
 `keybd_event`，所以是**结构上不碰前台**，不是「碰完再还原」。
@@ -34,8 +34,10 @@ import time
 from ctypes import wintypes
 try:
     from bridge_log import safe_name, safe_text
+    from send_input import matches_text
 except ImportError:  # 测试里按 `bridge.bg_sender` 导入时走包内相对路径
     from .bridge_log import safe_name, safe_text
+    from .send_input import matches_text
 
 # 后台通道里的「固定等待」（秒）。这些都是防丢字/等控件就绪的保险，默认值来自线上实测；
 # 想快一点不用改代码：在 config.json 的 wechat.bgSend.timing 里覆盖同名键即可
@@ -574,6 +576,10 @@ class WeChatSender:
         time.sleep(settle)
         self._post(WM_LBUTTONUP, 0, lp)
 
+    def begin_input(self):
+        self._post(WM_SETFOCUS, 0, 0)
+        time.sleep(TIMING["focusGap"])
+
     def type_bytes(self, payload, char_gap=0.04):
         """把已经编码好的 GBK 字节逐个投递。（文档 §4.5 / §4.7）
 
@@ -581,8 +587,7 @@ class WeChatSender:
         直接发 UTF-16 码点会乱码（`鲸` U+9CB8 → `笢`），所以调用方必须
         先 `encode("gbk")` 再逐字节发。
         """
-        self._post(WM_SETFOCUS, 0, 0)              # 伪焦点（§4.5）
-        time.sleep(TIMING["focusGap"])
+        self.begin_input()
         for b in payload:
             self._post(WM_CHAR, b, 1)
             time.sleep(char_gap)
@@ -590,8 +595,7 @@ class WeChatSender:
 
     def type_units(self, units, char_gap=0.04):
         """逐个投递 UTF-16 码元（微信 4.2+ 的 WM_CHAR 语义）。"""
-        self._post(WM_SETFOCUS, 0, 0)
-        time.sleep(TIMING["focusGap"])
+        self.begin_input()
         for u in units:
             self._post(WM_CHAR, u, 1)
             time.sleep(char_gap)
@@ -1464,9 +1468,9 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
     operation = operation_for_call(len(str(text or '')))
     if not operation.can_continue():
         raise SendPreparationStopped('background preparation stopped')
-    # WM_CHAR 里的 CR/LF 可能被当作按键或被吞掉。后台每个气泡用空格保留段落分隔，
-    # 前台剪贴板通道仍可原样粘贴多行；不要把格式差异当作编码失效。
-    text = re.sub(r"[ \t]*\n[ \t\n]*", " ", _composer_text("" if text is None else str(text)))
+    # 逐字投递 CR/LF 可能提前提交。多行必须整段写入，不能把换行改成空格后再校验。
+    text = _composer_text("" if text is None else str(text))
+    multiline = "\n" in text
     if not text:
         return False, "empty"
 
@@ -1547,7 +1551,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 # 用户主动改选项才重置候选；同一个设置不能每条消息都盖掉实测结果。
                 _DETECTED_MODES.pop(int(hwnd), None)
             _CONFIGURED_MODES[int(hwnd)] = configured
-            mode = _DETECTED_MODES.get(int(hwnd), configured)
+            mode = "utf16" if multiline else _DETECTED_MODES.get(int(hwnd), configured)
             if mode in (None, "", "auto"):
                 mode = detect_char_mode(hwnd, log=log, chat=chat)
                 if _DETECT_DIRTY:
@@ -1564,7 +1568,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if not confirmed:
                     return False, "gbk_unsupported"
                 mode = confirmed
-            if mode not in _MODE_LOGGED:
+            if not multiline and mode not in _MODE_LOGGED:
                 _MODE_LOGGED.add(mode)
                 log("后台通道：打字编码 = %s（后台使用 WM_CHAR）" % mode)
             # 校验失败本身无法区分丢字、格式差异和乱码。只有短探测读回正确，才重写正文。
@@ -1580,11 +1584,31 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if not expected:
                     return False, "content_mismatch" if attempt else "gbk_unsupported"
                 input_before = _input_snapshot()
+                legacy = None
+                if multiline and input_before[0] != hwnd:
+                    try:
+                        legacy = current["edit"].GetLegacyIAccessiblePattern()
+                        write = legacy.SetValue
+                        value = legacy.Value
+                    except Exception:
+                        return False, "foreground_required"
+                    if not _is_blank(value):
+                        return False, "input_not_empty"
+                if not operation.can_continue():
+                    raise SendPreparationStopped('background input stopped')
                 draft_dirty = True
                 operation.record('input_started', 'background_input')
-                ok, skipped = _type_text(sender, current.get("edit"), text,
-                                         mode=mode, char_gap=char_gap,
-                                         strip_unencodable=strip_unencodable, log=log)
+                if multiline:
+                    if legacy is not None:
+                        write(text)
+                        sender.begin_input()
+                    elif not _has_foreground(hwnd) or not _uia_write(current["edit"], text):
+                        return False, "foreground_required"
+                    ok, skipped = True, []
+                else:
+                    ok, skipped = _type_text(sender, current.get("edit"), text,
+                                             mode=mode, char_gap=char_gap,
+                                             strip_unencodable=strip_unencodable, log=log)
                 if not ok:
                     sender.end_input()
                     return False, "input_dirty"
@@ -1593,13 +1617,13 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if chat and not _chat_is_target(info.get("chat"), chat)[0]:
                     sender.end_input()
                     return False, "chat_mismatch"
-                if observed == expected:
+                if matches_text(info.get("value"), expected):
                     break
                 sender.end_input()
                 log("后台通道：正文校验不符（编码=%s，预期长度=%d，回读长度=%s，稳定=%s）"
                     % (mode, len(expected), len(observed) if observed is not None else "未知", stable))
                 # 窗口消息可能只到达一部分。正文前缀不能当作编码错误清空重写。
-                if input_before[0] != hwnd and observed and expected.startswith(observed):
+                if multiline or (input_before[0] != hwnd and observed and expected.startswith(observed)):
                     return False, "input_dirty"
                 if not stable or not _reset_typed_composer(hwnd, chat, info.get("value"), input_before):
                     log("后台通道：无法确认本次输入已清空，停止发送")
@@ -1620,7 +1644,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 mode = confirmed
 
             info = read_ui(hwnd)
-            if not _target_composer(info, chat) or _composer_text(info.get("value")) != expected:
+            if not _target_composer(info, chat) or not matches_text(info.get("value"), expected):
                 sender.end_input()
                 return False, "input_dirty"
             if skipped:
@@ -1657,7 +1681,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             else:
                 sender.click_screen(*xy)
             operation.record('submitted', stage)
-            if not expected.isascii():
+            if not multiline and not expected.isascii():
                 _remember_char_mode(hwnd, mode, log)
             time.sleep(TIMING["afterClick"])
             sender.end_input()
@@ -1688,7 +1712,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 return False, "input_dirty"
             return False, "uipi_denied"
         except Exception as e:                     # noqa: BLE001
-            log("后台通道异常：%r" % (e,))
+            log("后台通道异常：%s" % type(e).__name__)
             if draft_dirty:
                 sender.end_input()
                 log("后台通道：打字中断，草稿可能残留在输入框")

@@ -71,12 +71,23 @@ class SenderBindingTests(SafeFixture):
         self.edit.GetValuePattern.side_effect = read
         self.assert_no_input()
 
+    def test_similar_prefix_is_not_enough_to_press_enter_or_clear_a_draft(self):
+        from send_attempt import last_result
+        self.driver._paste_into.side_effect = lambda *a, **kw: setattr(
+            self.edit.GetValuePattern.return_value, 'Value', 'fixture tex')
+        self.send()
+        self.edit.SendKeys.assert_not_called()
+        self.driver._paste_into.assert_called_once()
+        self.assertEqual(last_result().status, 'uncertain')
+        self.bot.recover_uia.assert_not_called()
+
     def test_delayed_empty_composer_never_replays_enter(self):
         from send_attempt import last_result
         for delayed in (False, True):
             with self.subTest(expired=delayed):
                 def values():
                     yield SimpleNamespace(Value='')
+                    yield SimpleNamespace(Value='fixture text')
                     yield SimpleNamespace(Value='fixture text')
                     if delayed:
                         self.mono[0] += 41

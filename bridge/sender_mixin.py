@@ -129,7 +129,7 @@ class SenderMixin:
     def uia_send(self, text, who, username='', *, require_foreground=False):
         """UIA 单次不透明调用；True 表示已处理，不等于确认送达。"""
         from send_attempt import operation_for_call, bind_runtime_identity
-        from send_input import is_blank, input_value, pending_reply
+        from send_input import is_blank, input_value, matches_text, send_checked
         operation = operation_for_call(len(text))
         if not operation.reserve('uia'):
             return operation.result.handled
@@ -240,7 +240,13 @@ class SenderMixin:
                 return False
             if not same_window():
                 return reject_window()
-            handled = operation.opaque('uia_send_text', lambda: u.send_text(text))
+            def still_target():
+                window = self.snapshot_win_state()
+                return (not operation.expired() and same_window() and window['hwnd']
+                        and window['fg'] == window['hwnd'] and u.current_chat() == verified_chat
+                        and same_window())
+
+            handled = operation.opaque('uia_send_text', lambda: send_checked(u, text, still_target, G.time.sleep))
             if operation.result.status == 'submitted':
                 # 只认同一会话的空输入框。切窗、异常和残留都不能放行下一段或附件。
                 cleared = False
@@ -255,7 +261,7 @@ class SenderMixin:
                             cleared = (not operation.expired() and same_window()
                                        and u.current_chat() == verified_chat and not operation.expired())
                             break
-                        if not pending_reply(remaining, text):
+                        if not matches_text(remaining, text):
                             break
                 except Exception:
                     pass
@@ -309,7 +315,7 @@ class SenderMixin:
         代价：会抢前台、慢一些，所以只在 UIA 真的发不出去时用。
         """
         from send_attempt import operation_for_call, bind_runtime_identity
-        from send_input import is_blank, input_value
+        from send_input import is_blank, input_value, matches_text
         operation = operation_for_call(len(text))
         if not operation.reserve('keyboard'):
             return operation.result.handled
@@ -461,6 +467,11 @@ class SenderMixin:
                 set_clip(text)
                 tap(ord('V'), (win32con.VK_CONTROL,))
                 G.time.sleep(0.4)
+                u = self.gui._get_uia()
+                if (u is None or not matches_text(input_value(u), text) or u.current_chat() != cur
+                        or fg() != hwnd or operation.expired()):
+                    G.log('键盘通道：无法确认完整正文或目标会话，保留草稿，不回车')
+                    return False
                 tap(win32con.VK_RETURN)
                 want = str(text).strip()
                 for _ in range(8):
