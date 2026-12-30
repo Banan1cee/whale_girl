@@ -142,8 +142,14 @@ class _PersonaPageState extends State<PersonaPage> {
     super.dispose();
   }
 
+  Future<void> _refresh() async {
+    if (await _formKey.currentState?.flush() != true || !mounted) return;
+    await _load();
+  }
+
   Future<void> _load({bool discardDraft = false}) async {
     final sequence = ++_loadSequence;
+    final revision = _formKey.currentState?.revision;
     setState(() => _loading = true);
     try {
       final presetsFuture = c.api.personPresets().then<Map<String, dynamic>?>(
@@ -161,6 +167,13 @@ class _PersonaPageState extends State<PersonaPage> {
       }
       final data = personaResult.data;
       if (!mounted || sequence != _loadSequence) return;
+      if (_draftReady &&
+          !_applyingPreset &&
+          !discardDraft &&
+          revision != _formKey.currentState?.revision) {
+        setState(() => _loading = false);
+        return;
+      }
       final persona = data['persona'] is Map<String, dynamic>
           ? data['persona'] as Map<String, dynamic>
           : data;
@@ -437,7 +450,7 @@ class _PersonaPageState extends State<PersonaPage> {
             initial: _name.text,
             maxLength: 40);
         if (name == null || name.isEmpty) return;
-        await _save();
+        if (await _formKey.currentState?.submit() != true) return;
         final result =
             await c.api.post('/api/persona/preset/save', {'name': name});
         if (!result.ok) throw LauncherApiException(result.error ?? '创建失败');
@@ -457,7 +470,7 @@ class _PersonaPageState extends State<PersonaPage> {
             return;
           }
         } else if (action == 'update') {
-          await _save();
+          if (await _formKey.currentState?.submit() != true) return;
           action = 'save';
           body['name'] = _preset;
         }
@@ -517,7 +530,7 @@ class _PersonaPageState extends State<PersonaPage> {
             XTypeGroup(label: '人设插件包', extensions: ['zip'])
           ]);
       if (location == null) return;
-      await _save();
+      if (await _formKey.currentState?.submit() != true) return;
       final result = await c.api.post('/api/persona/export', {});
       if (!result.ok) throw LauncherApiException(result.error ?? '导出失败');
       final original = result.data['persona'];
@@ -672,6 +685,71 @@ class _PersonaPageState extends State<PersonaPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scope = ThemeFeatureScope.of(context);
+    final section = scope?.section;
+    scope?.bind({
+      'editTitle':
+          ThemeFeatureAction('编辑人设名称', _loading ? null : _editPersonaTitle),
+      'apply': ThemeFeatureAction(
+          '应用选中预设', _preset.isEmpty || _applyingPreset ? null : _applyPreset),
+      for (final op
+          in const {'editOwner': '更换主人账号', 'removeOwner': '删除主人账号'}.entries)
+        op.key: ThemeFeatureAction.choose(
+            op.value,
+            !_canEditOwners
+                ? null
+                : () sync* {
+                    for (final entry in _masterAccounts.asMap().entries) {
+                      final item = entry.value;
+                      final label = ['name', 'wechatId', 'wxid']
+                          .map((key) => item[key] ?? '')
+                          .where((v) => v.isNotEmpty)
+                          .toSet()
+                          .join(' · ');
+                      yield ThemeActionChoice(
+                          (item, entry.key),
+                          label,
+                          op.key == 'editOwner'
+                              ? () => _editMasterAccount(entry.key)
+                              : () => _removeMasterAccount(entry.key));
+                    }
+                  }),
+      'create': ThemeFeatureAction(
+          '创建自定义人设', _loading ? null : () => _presetAction('save')),
+      'rename': ThemeFeatureAction(
+          '重命名预设',
+          _presetInfo[_presetIds[_preset]]?['source'] == 'user'
+              ? () => _presetAction('rename')
+              : null),
+      'update': ThemeFeatureAction(
+          '更新此预设', _preset.isEmpty ? null : () => _presetAction('update')),
+      'resetMarket': ThemeFeatureAction(
+          '恢复作者版本',
+          _presetSource == 'market'
+              ? () => _presetAction('reset-market')
+              : null),
+      'delete': ThemeFeatureAction(
+          '删除所选预设',
+          _preset.isEmpty || _presetIds[_preset] == _sourcePreset
+              ? null
+              : () => _presetAction('delete')),
+      'exportPrompt': ThemeFeatureAction('仅分享提示词', () => _export(true)),
+      'clearMemory': ThemeFeatureAction(
+          '清空选中会话的内部记忆',
+          _memoryBusy || _memorySelection.isEmpty
+              ? null
+              : _resetSelectedMemory),
+      'discard': ThemeFeatureAction('撤销未保存的人设修改',
+          _loading || _saving ? null : () => _load(discardDraft: true)),
+      'refresh': ThemeFeatureAction('刷新人设', _loading ? null : _refresh),
+      'save': ThemeFeatureAction(
+          '保存人设', _saving ? null : () => _formKey.currentState?.submit()),
+      'addOwner': ThemeFeatureAction(
+          '添加主人', _canEditOwners ? () => _editMasterAccount() : null),
+      'export': ThemeFeatureAction('打包分享', () => _export(false)),
+      'memoryChats':
+          ThemeFeatureAction('加载记忆会话', _memoryBusy ? null : _loadMemoryChats),
+    });
     final colors = LauncherTheme.of(context).colors;
     return AutoSaveForm(
         key: _formKey,
@@ -684,7 +762,7 @@ class _PersonaPageState extends State<PersonaPage> {
                 title: '人设',
                 subtitle: '先设定内心，再选择表达。自动保存成功后，下一轮对话生效。',
                 actions: <Widget>[
-                  RefreshButton(onPressed: _loading ? null : _load),
+                  RefreshButton(onPressed: _loading ? null : _refresh),
                 ],
               ),
               const SizedBox(height: 12),
@@ -696,339 +774,366 @@ class _PersonaPageState extends State<PersonaPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    const H2('人设与预设'),
-                    Small(_sourcePreset.isEmpty
-                        ? '人设：手写/默认'
-                        : '人设：来自 $_sourcePreset'),
-                    const SizedBox(height: 10),
-                    Row(children: <Widget>[
-                      Expanded(
-                        child: LauncherButton(
-                          _preset.isEmpty ? '点击编辑人设名称' : _preset,
-                          onPressed: _loading ? null : _editPersonaTitle,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: PersonaPresetPicker(
-                          value: _preset,
-                          items: _presets,
-                          onChanged: (value) => setState(() {
-                            _preset = value;
-                            _error = null;
-                          }),
-                        ),
-                      ),
-                    ]),
-                    const SizedBox(height: 10),
-                    Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
-                      LauncherButton('应用选中预设',
-                          onPressed: _preset.isEmpty || _applyingPreset
-                              ? null
-                              : _applyPreset),
-                      LauncherButton('创建自定义人设',
-                          onPressed: () => _presetAction('save')),
-                      LauncherButton('打包分享', onPressed: () => _export(false)),
-                      LauncherButton('仅分享提示词', onPressed: () => _export(true)),
-                      LauncherButton('更新此预设',
-                          onPressed: _preset.isEmpty
-                              ? null
-                              : () => _presetAction('update')),
-                      LauncherButton('恢复作者版本',
-                          onPressed: _presetSource == 'market'
-                              ? () => _presetAction('reset-market')
-                              : null),
-                      LauncherButton('重命名',
-                          onPressed: _presetInfo[_presetIds[_preset]]
-                                      ?['source'] ==
-                                  'user'
-                              ? () => _presetAction('rename')
-                              : null),
-                      LauncherButton('删除预设',
-                          danger: true,
-                          onPressed: _preset.isEmpty ||
-                                  _presetIds[_preset] == _sourcePreset
-                              ? null
-                              : () => _presetAction('delete')),
-                    ]),
-                    const SizedBox(height: 18),
-                    Divider(color: colors.line, height: 1),
-                    const SizedBox(height: 16),
-                    const H2('内在性格'),
-                    const SizedBox(height: 5),
-                    const Small('这些基础字段决定它是不是。自定义内容用于补充，冲突时以当前基础字段为准。'),
-                    const SizedBox(height: 14),
-                    ResponsiveColumns(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Expanded(
-                            flex: 4,
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  const Label('名字'),
-                                  const SizedBox(height: 6),
-                                  Small(
-                                      '请务必与当前登录微信账号的昵称保持一致，避免群聊中因名称识别不一致而漏回消息。',
-                                      color: colors.bad),
-                                  const SizedBox(height: 7),
-                                  LauncherField(controller: _name),
-                                ]),
-                          ),
-                          const SizedBox(width: 12),
-                          SizedBox(
-                              width: 120,
-                              child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    const Label('年龄'),
-                                    const SizedBox(height: 23),
-                                    LauncherField(controller: _age),
-                                  ])),
-                        ]),
-                    const SizedBox(height: 14),
-                    LauncherField(label: '职业', controller: _job),
-                    const SizedBox(height: 14),
-                    LauncherField(
-                        label: '性格',
-                        controller: _personality,
-                        minLines: 5,
-                        maxLines: 8),
-                    const SizedBox(height: 14),
-                    LauncherField(
-                      label: '她怎么叫你',
-                      controller: _owner,
-                    ),
-                    const SizedBox(height: 14),
-                    LauncherField(
-                      label: '她的别名 / 外号（一行一个）',
-                      controller: _aliases,
-                      minLines: 3,
-                      maxLines: 6,
-                    ),
-                    const SizedBox(height: 16),
-                    Row(children: <Widget>[
-                      const Expanded(child: H2('主人账号（可添加多位）')),
-                      LauncherButton(
-                        '添加主人',
-                        onPressed:
-                            _canEditOwners ? () => _editMasterAccount() : null,
-                      ),
-                    ]),
-                    const SizedBox(height: 6),
-                    const Small('从微信私聊中选择，可一次绑定多位主人。授权时按微信内部 ID 核对。'),
-                    if (_masterAccounts.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 8),
-                        child: Small('尚未添加主人账号。'),
-                      )
-                    else
-                      for (var index = 0;
-                          index < _masterAccounts.length;
-                          index++)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Container(
-                            padding: const EdgeInsets.all(9),
-                            decoration: BoxDecoration(
-                              border: Border.all(color: colors.line),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: <Widget>[
-                                ValueText(
-                                  ['name', 'wechatId', 'wxid']
-                                      .map((key) =>
-                                          _masterAccounts[index][key] ?? '')
-                                      .where((value) => value.isNotEmpty)
-                                      .toSet()
-                                      .join(' · '),
-                                  bold: false,
-                                ),
-                                LauncherButton(
-                                  '更换',
-                                  onPressed: _canEditOwners
-                                      ? () => _editMasterAccount(index)
-                                      : null,
-                                ),
-                                LauncherButton(
-                                  '删除',
-                                  danger: true,
-                                  onPressed: _canEditOwners
-                                      ? () => _removeMasterAccount(index)
-                                      : null,
-                                ),
-                              ],
-                            ),
+                    if (section == 'knowledge')
+                      KnowledgePanel(api: c.api, drafts: c.themeSettingsDrafts),
+                    if (section == null || section == 'presets') ...<Widget>[
+                      const H2('人设与预设'),
+                      Small(_sourcePreset.isEmpty
+                          ? '人设：手写/默认'
+                          : '人设：来自 $_sourcePreset'),
+                      const SizedBox(height: 10),
+                      Row(children: <Widget>[
+                        Expanded(
+                          child: LauncherButton(
+                            _preset.isEmpty ? '点击编辑人设名称' : _preset,
+                            onPressed: _loading ? null : _editPersonaTitle,
                           ),
                         ),
-                    const SizedBox(height: 14),
-                    _ExpandedSection(
-                      icon: Icons.face_retouching_natural,
-                      title: '外观与经历',
-                      child: Column(children: <Widget>[
-                        LauncherField(
-                            label: '外观',
-                            controller: _appearance,
-                            minLines: 3,
-                            maxLines: 6),
-                        const SizedBox(height: 12),
-                        LauncherField(
-                            label: '经历',
-                            controller: _experience,
-                            minLines: 3,
-                            maxLines: 6),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: PersonaPresetPicker(
+                            value: _preset,
+                            items: _presets,
+                            onChanged: (value) => setState(() {
+                              _preset = value;
+                              _error = null;
+                            }),
+                          ),
+                        ),
                       ]),
-                    ),
-                    const SizedBox(height: 10),
-                    _ExpandedSection(
-                      icon: Icons.record_voice_over_outlined,
-                      title: '表达方式与自定义补充',
-                      initiallyExpanded: true,
-                      child: Column(children: <Widget>[
-                        ResponsiveColumns(
+                      const SizedBox(height: 10),
+                      Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
+                        LauncherButton('应用选中预设',
+                            onPressed: _preset.isEmpty || _applyingPreset
+                                ? null
+                                : _applyPreset),
+                        LauncherButton('创建自定义人设',
+                            onPressed: () => _presetAction('save')),
+                        LauncherButton('打包分享', onPressed: () => _export(false)),
+                        LauncherButton('仅分享提示词',
+                            onPressed: () => _export(true)),
+                        LauncherButton('更新此预设',
+                            onPressed: _preset.isEmpty
+                                ? null
+                                : () => _presetAction('update')),
+                        LauncherButton('恢复作者版本',
+                            onPressed: _presetSource == 'market'
+                                ? () => _presetAction('reset-market')
+                                : null),
+                        LauncherButton('重命名',
+                            onPressed: _presetInfo[_presetIds[_preset]]
+                                        ?['source'] ==
+                                    'user'
+                                ? () => _presetAction('rename')
+                                : null),
+                        LauncherButton('删除预设',
+                            danger: true,
+                            onPressed: _preset.isEmpty ||
+                                    _presetIds[_preset] == _sourcePreset
+                                ? null
+                                : () => _presetAction('delete')),
+                      ]),
+                    ],
+                    if (section == null) ...<Widget>[
+                      const SizedBox(height: 18),
+                      Divider(color: colors.line, height: 1),
+                      const SizedBox(height: 16),
+                    ],
+                    if (section == null || section == 'profile') ...<Widget>[
+                      const H2('内在性格'),
+                      const SizedBox(height: 5),
+                      const Small('这些基础字段决定它是不是。自定义内容用于补充，冲突时以当前基础字段为准。'),
+                      const SizedBox(height: 14),
+                      ResponsiveColumns(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Expanded(
-                              child: LauncherField(
-                                label: '私聊字数上限',
-                                controller: _privateMaxChars,
-                              ),
+                              flex: 4,
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    const Label('名字'),
+                                    const SizedBox(height: 6),
+                                    Small(
+                                        '请务必与当前登录微信账号的昵称保持一致，避免群聊中因名称识别不一致而漏回消息。',
+                                        color: colors.bad),
+                                    const SizedBox(height: 7),
+                                    LauncherField(controller: _name),
+                                  ]),
                             ),
                             const SizedBox(width: 12),
-                            Expanded(
-                              child: LauncherField(
-                                label: '群聊字数上限',
-                                controller: _groupMaxChars,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: LauncherField(
-                                label: '最多分几条消息',
-                                controller: _maxBubbles,
-                              ),
-                            ),
-                          ],
+                            SizedBox(
+                                width: 120,
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      const Label('年龄'),
+                                      const SizedBox(height: 23),
+                                      LauncherField(controller: _age),
+                                    ])),
+                          ]),
+                      const SizedBox(height: 14),
+                      LauncherField(label: '职业', controller: _job),
+                      const SizedBox(height: 14),
+                      LauncherField(
+                          label: '性格',
+                          controller: _personality,
+                          minLines: 5,
+                          maxLines: 8),
+                      const SizedBox(height: 14),
+                      LauncherField(
+                        label: '她怎么叫你',
+                        controller: _owner,
+                      ),
+                      const SizedBox(height: 14),
+                      LauncherField(
+                        label: '她的别名 / 外号（一行一个）',
+                        controller: _aliases,
+                        minLines: 3,
+                        maxLines: 6,
+                      ),
+                    ],
+                    if (section == null) const SizedBox(height: 16),
+                    if (section == null || section == 'owners') ...<Widget>[
+                      Row(children: <Widget>[
+                        const Expanded(child: H2('主人账号（可添加多位）')),
+                        LauncherButton(
+                          '添加主人',
+                          onPressed: _canEditOwners
+                              ? () => _editMasterAccount()
+                              : null,
                         ),
-                        const SizedBox(height: 12),
-                        Row(children: <Widget>[
-                          const Label('颜文字用量'),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Slider(
-                              min: 0,
-                              max: 100,
-                              divisions: 20,
-                              value: _emojiChance,
-                              onChanged: (value) {
-                                setState(() => _emojiChance = value);
-                                _stageDraft();
-                                _formKey.currentState?.changed();
-                              },
-                              onChangeEnd: (_) =>
-                                  _formKey.currentState?.flush(),
+                      ]),
+                      const SizedBox(height: 6),
+                      const Small('从微信私聊中选择，可一次绑定多位主人。授权时按微信内部 ID 核对。'),
+                      if (_masterAccounts.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: Small('尚未添加主人账号。'),
+                        )
+                      else
+                        for (var index = 0;
+                            index < _masterAccounts.length;
+                            index++)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Container(
+                              padding: const EdgeInsets.all(9),
+                              decoration: BoxDecoration(
+                                border: Border.all(color: colors.line),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: <Widget>[
+                                  ValueText(
+                                    ['name', 'wechatId', 'wxid']
+                                        .map((key) =>
+                                            _masterAccounts[index][key] ?? '')
+                                        .where((value) => value.isNotEmpty)
+                                        .toSet()
+                                        .join(' · '),
+                                    bold: false,
+                                  ),
+                                  LauncherButton(
+                                    '更换',
+                                    onPressed: _canEditOwners
+                                        ? () => _editMasterAccount(index)
+                                        : null,
+                                  ),
+                                  LauncherButton(
+                                    '删除',
+                                    danger: true,
+                                    onPressed: _canEditOwners
+                                        ? () => _removeMasterAccount(index)
+                                        : null,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          SizedBox(
-                            width: 44,
-                            child: Small('${_emojiChance.round()}%'),
-                          ),
+                    ],
+                    if (section == null) const SizedBox(height: 14),
+                    if (section == null || section == 'appearance') ...<Widget>[
+                      _ExpandedSection(
+                        icon: Icons.face_retouching_natural,
+                        title: '外观与经历',
+                        child: Column(children: <Widget>[
+                          LauncherField(
+                              label: '外观',
+                              controller: _appearance,
+                              minLines: 3,
+                              maxLines: 6),
+                          const SizedBox(height: 12),
+                          LauncherField(
+                              label: '经历',
+                              controller: _experience,
+                              minLines: 3,
+                              maxLines: 6),
                         ]),
-                        const SizedBox(height: 12),
-                        LauncherField(
-                            label: '自定义补充',
-                            controller: _custom,
-                            minLines: 4,
-                            maxLines: 8),
-                      ]),
-                    ),
-                    const SizedBox(height: 10),
-                    _ExpandedSection(
-                      icon: Icons.manage_search_outlined,
-                      title: '上下文与记忆',
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          const Small(
-                            '决定每轮带入多少历史，不改变人设。实际还受对话预算限制，越大通常越耗输入 token。',
-                          ),
-                          const SizedBox(height: 10),
+                      ),
+                    ],
+                    if (section == null) const SizedBox(height: 10),
+                    if (section == null || section == 'expression') ...<Widget>[
+                      _ExpandedSection(
+                        icon: Icons.record_voice_over_outlined,
+                        title: '表达方式与自定义补充',
+                        initiallyExpanded: true,
+                        child: Column(children: <Widget>[
                           ResponsiveColumns(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               Expanded(
                                 child: LauncherField(
-                                  label: '私聊历史条数',
-                                  controller: _historyTurns,
+                                  label: '私聊字数上限',
+                                  controller: _privateMaxChars,
                                 ),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: LauncherField(
-                                  label: '群聊历史条数',
-                                  controller: _groupHistoryTurns,
+                                  label: '群聊字数上限',
+                                  controller: _groupMaxChars,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: LauncherField(
+                                  label: '最多分几条消息',
+                                  controller: _maxBubbles,
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
-                          KnowledgePanel(
-                            api: c.api,
-                            drafts: c.themeSettingsDrafts,
-                          ),
-                          const SizedBox(height: 16),
-                          const H2('清空指定对话记忆'),
-                          const SizedBox(height: 6),
-                          const Small(
-                            '清除所选会话的内部历史、摘要和人物记忆；不删微信聊天记录、人设或其他会话。',
-                          ),
-                          const SizedBox(height: 10),
-                          LauncherCombo(
-                            value: _memorySelection,
-                            items: _memoryChats
-                                .map(_memoryKey)
-                                .where((key) => key.isNotEmpty)
-                                .toList(growable: false),
-                            itemLabels: {
-                              for (final chat in _memoryChats)
-                                _memoryKey(chat): _memoryLabel(chat)
-                            },
-                            autoSave: false,
-                            onChanged: (value) =>
-                                setState(() => _memorySelection = value ?? ''),
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
-                            LauncherButton(
-                              '刷新对话列表',
-                              onPressed: _memoryBusy ? null : _loadMemoryChats,
+                          const SizedBox(height: 12),
+                          Row(children: <Widget>[
+                            const Label('颜文字用量'),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Slider(
+                                min: 0,
+                                max: 100,
+                                divisions: 20,
+                                value: _emojiChance,
+                                onChanged: (value) {
+                                  setState(() => _emojiChance = value);
+                                  _stageDraft();
+                                  _formKey.currentState?.changed();
+                                },
+                                onChangeEnd: (_) =>
+                                    _formKey.currentState?.flush(),
+                              ),
                             ),
-                            LauncherButton(
-                              '清空该对话记忆',
-                              danger: true,
-                              onPressed: _memoryBusy || _memorySelection.isEmpty
-                                  ? null
-                                  : _resetSelectedMemory,
+                            SizedBox(
+                              width: 44,
+                              child: Small('${_emojiChance.round()}%'),
                             ),
                           ]),
-                          const SizedBox(height: 8),
-                          Small(_memoryStatus),
-                        ],
+                          const SizedBox(height: 12),
+                          LauncherField(
+                              label: '自定义补充',
+                              controller: _custom,
+                              minLines: 4,
+                              maxLines: 8),
+                        ]),
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(children: <Widget>[
-                      LauncherButton(_saving ? '保存中…' : '保存人设',
-                          kind: LauncherButtonKind.primary,
-                          onPressed: _saving ? null : _save),
-                      const SizedBox(width: 8),
-                      LauncherButton('撤销未保存',
-                          onPressed: () => _load(discardDraft: true)),
-                    ]),
+                    ],
+                    if (section == null) const SizedBox(height: 10),
+                    if (section == null || section == 'memory') ...<Widget>[
+                      _ExpandedSection(
+                        icon: Icons.manage_search_outlined,
+                        title: '上下文与记忆',
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            const Small(
+                              '决定每轮带入多少历史，不改变人设。实际还受对话预算限制，越大通常越耗输入 token。',
+                            ),
+                            const SizedBox(height: 10),
+                            ResponsiveColumns(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Expanded(
+                                  child: LauncherField(
+                                    label: '私聊历史条数',
+                                    controller: _historyTurns,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: LauncherField(
+                                    label: '群聊历史条数',
+                                    controller: _groupHistoryTurns,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (section == null) ...<Widget>[
+                              const SizedBox(height: 8),
+                              KnowledgePanel(
+                                api: c.api,
+                                drafts: c.themeSettingsDrafts,
+                              ),
+                            ],
+                            const SizedBox(height: 16),
+                            const H2('清空指定对话记忆'),
+                            const SizedBox(height: 6),
+                            const Small(
+                              '清除所选会话的内部历史、摘要和人物记忆；不删微信聊天记录、人设或其他会话。',
+                            ),
+                            const SizedBox(height: 10),
+                            LauncherCombo(
+                              value: _memorySelection,
+                              items: _memoryChats
+                                  .map(_memoryKey)
+                                  .where((key) => key.isNotEmpty)
+                                  .toList(growable: false),
+                              itemLabels: {
+                                for (final chat in _memoryChats)
+                                  _memoryKey(chat): _memoryLabel(chat)
+                              },
+                              autoSave: false,
+                              onChanged: (value) => setState(
+                                  () => _memorySelection = value ?? ''),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
+                              LauncherButton(
+                                '刷新对话列表',
+                                onPressed:
+                                    _memoryBusy ? null : _loadMemoryChats,
+                              ),
+                              LauncherButton(
+                                '清空该对话记忆',
+                                danger: true,
+                                onPressed:
+                                    _memoryBusy || _memorySelection.isEmpty
+                                        ? null
+                                        : _resetSelectedMemory,
+                              ),
+                            ]),
+                            const SizedBox(height: 8),
+                            Small(_memoryStatus),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (section != 'knowledge') ...<Widget>[
+                      const SizedBox(height: 16),
+                      Row(children: <Widget>[
+                        LauncherButton(_saving ? '保存中…' : '保存人设',
+                            kind: LauncherButtonKind.primary,
+                            onPressed: _saving
+                                ? null
+                                : () => _formKey.currentState?.submit()),
+                        const SizedBox(width: 8),
+                        LauncherButton('撤销未保存',
+                            onPressed: () => _load(discardDraft: true)),
+                      ]),
+                    ],
                   ],
                 ),
               ),
@@ -1052,6 +1157,7 @@ class _ExpandedSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (ThemeFeatureScope.of(context) != null) return child;
     final colors = LauncherTheme.of(context).colors;
     return Container(
       decoration:

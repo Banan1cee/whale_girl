@@ -84,6 +84,15 @@ test('whale.iss：[InstallDelete] 清掉 4.0.1 才有的文件', () => {
   );
 });
 
+test('whale.iss：升级只清理旧内置词库，不打包空通配或清理用户词库', () => {
+  const del = section('InstallDelete');
+  assert.doesNotMatch(section('Files'), /\\assets\\(?:\*|slang|abbrev)\.txt/i);
+  for (const name of ['slang.txt', 'abbrev.txt']) {
+    assert.ok(del.includes('Type: files; Name: "{app}\\assets\\' + name + '"'));
+    assert.ok(!del.includes('{app}\\data\\' + name));
+  }
+});
+
 test('whale.iss：[InstallDelete] 不碰用户数据与运行期库', () => {
   const del = section('InstallDelete').toLowerCase();
   assert.doesNotMatch(del, /name:\s*"\{app\}\\data"/, '[InstallDelete] 整目录删了 data，升级会删用户数据');

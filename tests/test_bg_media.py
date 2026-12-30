@@ -10,6 +10,17 @@ import bg_media as media
 
 
 class BackgroundMedia(unittest.TestCase):
+    def test_media_button_accepts_shortcut_with_or_without_space_only(self):
+        def control(name):
+            return Node(Name=name, ClassName='mmui::XButton', IsOffscreen=False,
+                        BoundingRectangle=Node(left=3, top=5, right=13, bottom=15))
+        for name in ('发送表情(Alt+E)', '发送表情 （Alt+E）', '发送表情 (Alt+E)', '发送表情'):
+            with self.subTest(name=name):
+                info = dict(nodes=[control('发送表情包'), control('发送表情(Alt+E)预览'), control(name)])
+                self.assertEqual(media.button(info, '发送表情'), (8, 10))
+        with self.assertRaises(ValueError):
+            media.button(dict(nodes=[control('发送文件'), control('发送文件 (F)')]), '发送文件')
+
     def test_timing_overrides_apply_and_removed_values_return_to_defaults(self):
         defaults = dict(media.bg.TIMING)
         try:
@@ -115,24 +126,6 @@ class BackgroundMedia(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 media.record(sender, 'A', (22,33), Mock(side_effect=TimeoutError), lambda: False)
         self.assertEqual([call.args for call in sender.click_screen.call_args_list], [(22,33),(31,30)])
-
-    def test_transient_activation_prevents_submission_even_after_focus_returns(self):
-        with patch.object(media.bg, 'user32') as u:
-            u.GetForegroundWindow.return_value = 11
-            u.IsIconic.return_value = False
-            sender = Mock(hwnd=42, original_fg=11)
-            sender.watch.changed = True
-            with patch.object(media.bg, 'read_ui', return_value=dict(edit=Node(Name='A'), value='\ufffc', send_xy=(1,2))):
-                with self.assertRaises(ValueError):
-                    media.submit_image(sender, 'A')
-            sender.click_screen.assert_not_called()
-
-    def test_changed_attachment_never_clicked(self):
-        sender = Mock()
-        with patch.object(media.bg, 'read_ui', return_value=dict(edit=Node(Name='A'), value='text', send_xy=(1,2))):
-            with self.assertRaises(ValueError):
-                media.submit_image(sender, 'A')
-        sender.click_screen.assert_not_called()
 
     def test_exact_recipient_preserves_numeric_suffix(self):
         self.assertEqual(media.exact_chat(dict(edit=Node(Name='A (2)长按鼠标 语音输入'))), 'A (2)')

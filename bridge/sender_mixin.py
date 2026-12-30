@@ -14,7 +14,7 @@ PAT_FAIL_BACKOFF = 20.0    # 秒：失败后同一会话的退避，避免连续
 class SenderMixin:
 
     def bg_send(self, text, chat_display_name, chat_username=''):
-        """零焦点通道：用窗口消息打字 + 点发送，全程不抢前台。
+        """后台通道：用已绑定的编辑框或窗口消息输入，再点击发送。
 
         见 `bridge/bg_sender.py` 与 `docs/微信消息后台发送.md`。只有确认未输入才可回退；
         不透明或可能已发送的结果按 handled 终止。**不动 gui、不碰 win32gui**，
@@ -36,9 +36,6 @@ class SenderMixin:
             operation.record('cancelled', 'uia_search_busy')
             return False
         allow_foreground = G.BG_SEND.get('fallback', True)
-        if allow_foreground and self.BG_STATS.get('residueHwnd') == hwnd:
-            operation.record('not_sent', 'background_residue_session')
-            return False
         if clock() < self.BG_STATS['cooldownUntil']:
             return False
         if not operation.reserve('background'):
@@ -52,6 +49,12 @@ class SenderMixin:
                 self.BG_STATS['disabled'] = True
                 G.log('后台通道：模块导入失败，本次运行内关闭这条通道：', repr(e))
                 return False
+        if allow_foreground and self.BG_STATS.get('residueHwnd') == hwnd:
+            # 4.2.2.13 每次都会核对实际草稿。一次残留不能让后面的整段写入永久改走前台。
+            version = getattr(bg_sender, '_running_wechat_version', lambda _: ())(hwnd)
+            if version != (4, 2, 2, 13):
+                operation.record('not_sent', 'background_residue_session')
+                return False
         try:
             bg_sender.configure(G.BG_SEND, state_file=G.os.path.join(G.ROOT, 'data', 'wechat-encoding.json'))
         except Exception:
@@ -64,6 +67,16 @@ class SenderMixin:
                 return False
         else:
             keys = [chat_display_name]
+
+        def account_guard():
+            return (bind_runtime_identity(operation, self, chat_username)
+                    and self.account_send_allowed('后台窗口复核') and self._bg_hwnd() == hwnd)
+
+        def background_guard():
+            return (G.BACKGROUND_SEND and G.BG_SEND.get('enabled', True) and account_guard()
+                    and self.send_policy_allows(chat_username, chat_display_name)
+                    and self.sticker_quarantine_allows(chat_username, chat_display_name))
+
         t0 = clock()
         try:
             ok, why = bg_sender.send(text, chat=keys, hwnd=hwnd, log=G.log,
@@ -71,7 +84,9 @@ class SenderMixin:
                                      strip_unencodable=G.BG_SEND.get('strip', True),
                                      verify=G.BG_SEND.get('verify', True), unhide=G.BG_SEND.get('unhide', True),
                                      char_mode=G.BG_SEND.get('charMode') or 'auto',
-                                     allow_legacy_invoke=not allow_foreground)
+                                     allow_legacy_invoke=not allow_foreground,
+                                     allow_tray=allow_foreground, draft_guard=account_guard,
+                                     background_guard=background_guard)
         except Exception as e:
             ok, why = (False, 'exception:' + type(e).__name__)
             G.log_warn('后台通道异常：', repr(e))
@@ -80,7 +95,7 @@ class SenderMixin:
         self.BG_STATS['lastAt'] = G.time.time()
         status = 'uncertain' if why == 'sent_unverified' else 'submitted' if ok else 'failed'
         G.log('[delivery] stage=background result=%s reason=%s' % (status, why))
-        if why == 'foreground_changed':
+        if why in ('foreground_changed', 'gate_changed', 'draft_cleared'):
             operation.record('cancelled', why)
             return False
         if why == 'chat_mismatch':
@@ -96,13 +111,14 @@ class SenderMixin:
             operation.record('draft_dirty', why)
             raise G.DraftDirtyError('本次输入中断或清理未确认，已暂停发送，请检查目标输入框（input_dirty）')
         if why == 'residue_left':
-            # 等待不会修好同一窗口的后台提交。前台兜底只适用于后续新消息。
+            # 这次提交不能重放。旧版的前台兜底只适用于后续新消息。
             self.BG_STATS['residueHwnd'] = hwnd
             if not allow_foreground:
                 self.BG_STATS['cooldownUntil'] = clock() + 120
             operation.record('draft_dirty', why)
             raise G.DraftDirtyError('已尝试点击发送但输入框未清空，请先核对微信是否已收到，避免重复补发（residue_left）')
         if ok:
+            self.BG_STATS.pop('residueHwnd', None)
             operation.effect_started = True
             operation.record('uncertain' if why == 'sent_unverified' else 'submitted', why)
             self.BG_STATS['ok'] += 1
@@ -138,7 +154,7 @@ class SenderMixin:
         return False
 
     def uia_send(self, text, who, username='', *, require_foreground=False):
-        """UIA 单次不透明调用；True 表示已处理，不等于确认送达。"""
+        """UIA 发送一次。True 表示已处理，不等于确认送达。"""
         from send_attempt import operation_for_call, bind_runtime_identity
         from send_input import is_blank, input_value
         operation = operation_for_call(len(text))
@@ -151,15 +167,15 @@ class SenderMixin:
             with self.gui_lock:
                 self.UIA_CACHE['u'] = None
             return False
-        u = self.UIA_CACHE['u']
-        try:
-            with self.gui_lock:
-                fresh = self.gui._get_uia() if self.gui is not None else None
-            if fresh is not None:
-                u = fresh
+        from keyboard_guard import send_driver
+        # 当前窗口已失效时，旧缓存不能作为另一条发送路径。
+        with self.gui_lock:
+            owner = self.gui
+            try:
+                u = send_driver(owner)
+            except Exception:
+                u = None
             self.UIA_CACHE['u'] = u
-        except Exception:
-            u = self.UIA_CACHE['u']
         if u is None:
             operation.record('not_sent', 'uia_unavailable')
             return False
@@ -169,6 +185,16 @@ class SenderMixin:
             return False
         if G.BACKGROUND_SEND:
             self.install_quiet_uia(u)
+        # 后台通道结束后，UIA 切会话本身可能点击窗口，必须先完成前台准备。
+        window = self.snapshot_win_state()
+        if not window['hwnd'] or window['fg'] != window['hwnd']:
+            forced = require_foreground or not G.BACKGROUND_SEND or getattr(G, 'MOMENTS_FORCE_FOREGROUND', False)
+            operation.record('cancelled' if forced else 'not_sent', 'uia_foreground_lost')
+            return False
+        from uia_submit import prepare, submit
+        composer = prepare(self, u, operation, G.time.sleep)
+        if composer is None:
+            return False
         keys = self.aliases_for(username, who) if username else [who]
         try:
             cur = None
@@ -195,7 +221,7 @@ class SenderMixin:
                         G.log('UIA 已切到会话：', G.safe_name(self.open_cache[username]))
                     except Exception:
                         pass
-            self._require_chat_identity(u, who, keys, 'UIA')
+            verified_chat = self._require_chat_identity(u, who, keys, 'UIA')
             if not bind_runtime_identity(operation, self, username):
                 raise G.ChatIdentityError('UIA 准备期间账号或目标改变')
             if (not self.account_send_allowed('UIA 复核') or not self.send_policy_allows(username, who)
@@ -204,24 +230,36 @@ class SenderMixin:
                 return False
             if not is_blank(input_value(u)):
                 raise G.DraftDirtyError('UIA 输入框有草稿或不可读，本条不输入')
+            current = self.snapshot_win_state()
+            if current['hwnd'] != window['hwnd'] or current['fg'] != window['hwnd']:
+                operation.record('cancelled', 'uia_foreground_lost')
+                return False
             if require_foreground or not G.BACKGROUND_SEND or getattr(G, 'MOMENTS_FORCE_FOREGROUND', False):
-                window = self.snapshot_win_state()
-                if not window['hwnd'] or window['fg'] != window['hwnd']:
-                    operation.record('cancelled', 'uia_foreground_lost')
-                    return False
-            handled = operation.opaque('uia_send_text', lambda: u.send_text(text))
-            if operation.result.status == 'submitted':
-                # 微信清空输入框是异步的。只读等待本行原文消失，不清草稿、不补按回车。
-                remaining = input_value(u)
-                for _ in range(3):
-                    if not isinstance(remaining, str) or remaining.rstrip('\r\n') != text.rstrip('\r\n'):
-                        break
-                    G.time.sleep(0.08)
-                    if u.current_chat() not in keys:
-                        break
-                    remaining = input_value(u)
-                if not is_blank(remaining):
-                    operation.record('uncertain', 'uia_composer_unverified_after_submit')
+                # 4.2.2.13 的前台通道按已核验的目标整段写入，避免依赖微信的回车设置。
+                # 不再搜索、不借用其他窗口，也不在失败后再交给上游按一次回车。
+                root = getattr(u, '_win', None)
+                hwnd = int(getattr(root, 'NativeWindowHandle', 0) or 0)
+                if hwnd:
+                    import bg_sender
+                    if bg_sender._running_wechat_version(hwnd) == (4, 2, 2, 13):
+                        def guard():
+                            state = self.snapshot_win_state()
+                            return (state['hwnd'] == state['fg'] == hwnd and not state['iconic']
+                                    and int(getattr(u._find_main(), 'NativeWindowHandle', 0) or 0) == hwnd
+                                    and u.current_chat() == verified_chat
+                                    and bind_runtime_identity(operation, self, username)
+                                    and self.account_send_allowed('UIA 提交复核')
+                                    and self.send_policy_allows(username, who)
+                                    and self.sticker_quarantine_allows(username, who))
+
+                        ok, reason = bg_sender.send(text, chat=[verified_chat], hwnd=hwnd, log=G.log,
+                                                    unhide=False, foreground_guard=guard)
+                        if not operation.result.terminal:
+                            operation.record('submitted' if ok else 'cancelled', reason)
+                        G.log('[delivery] stage=foreground_value result=%s reason=%s'
+                              % (operation.result.status, reason))
+                        return ok
+            handled = submit(composer, verified_chat, text, operation, G.time.sleep)
             G.log('UIA 发送阶段=%s（不确定结果不重发）' % operation.result.status)
             return handled
         except (G.ChatIdentityError, G.DraftDirtyError) as exc:
@@ -248,7 +286,8 @@ class SenderMixin:
                 return False
             with self.gui_lock:
                 self.UIA_CACHE['u'] = None
-                u = self.gui._get_uia(refresh=True)
+                from keyboard_guard import send_driver
+                u = send_driver(self.gui, refresh=True)
                 if self.uia_driver_ready(u):
                     self.UIA_CACHE['u'] = u
                 else:
@@ -262,198 +301,82 @@ class SenderMixin:
         return False
 
     def keyboard_send(self, text, chat_display_name, chat_username=''):
-        """键盘输入通道：只读核对会话/草稿 → 粘贴 → 回车 → 回读数据库确认。
-
-        为什么需要它：UIA 依赖微信的 accessibility gate，微信跑久了/窗口状态怪的时候
-        整条路都会挂（见 recover_uia 的注释）。键盘通道只用 Win32 按键 + 剪贴板，
-        输入走微信搜索框；发送前仍须取得只读身份和空输入框证据。
-        代价：会抢前台、慢一些，所以只在 UIA 真的发不出去时用。
-        """
+        """全局热键必须同时核对窗口和具体控件；正文粘贴后只允许一次提交。"""
         from send_attempt import operation_for_call, bind_runtime_identity
-        from send_input import is_blank, input_value
+        from keyboard_guard import KeyboardGuard, KeyboardStopped
+        from sticker_transport import _outgoing
         operation = operation_for_call(len(text))
         if not operation.reserve('keyboard'):
             return operation.result.handled
-        if not self.account_send_allowed('键盘通道'):
+        if not self.account_send_allowed('键盘通道') or not bind_runtime_identity(operation, self, chat_username):
             operation.record('identity_mismatch', 'keyboard_account')
             return False
+        guard = None
         try:
-            import ctypes
-            import win32api
-            import win32clipboard
             import win32con
-            import win32gui
-            user32 = ctypes.windll.user32
-        except Exception as e:
-            G.log('键盘通道不可用（缺少 win32 模块）：', repr(e))
-            return False
-        hwnd = int(self.ACCOUNT.get('hwnd') or 0) or self.find_weixin_hwnd()
-        if not hwnd:
-            G.log('键盘通道：找不到微信主窗')
-            return False
-
-        def fg():
-            return user32.GetForegroundWindow()
-        if fg() != hwnd:
-            user32.keybd_event(win32con.VK_MENU, 0, 0, 0)
-            G.time.sleep(0.05)
-            user32.SetForegroundWindow(hwnd)
-            G.time.sleep(0.2)
-            user32.keybd_event(win32con.VK_MENU, 0, 2, 0)
-            G.time.sleep(0.2)
-        if fg() != hwnd:
-            try:
-                user32.SwitchToThisWindow(hwnd, True)
-                G.time.sleep(0.3)
-            except Exception:
-                pass
-        if fg() != hwnd:
-            G.log('键盘通道：抢不到前台，放弃这次（UIA 也不可用时这条就发不出去了）')
-            return False
-
-        def set_clip(t):
-            opened = False
-            for _ in range(5):
-                try:
-                    win32clipboard.OpenClipboard()
-                    opened = True
-                    break
-                except Exception:
-                    G.time.sleep(0.1)
-            if not opened:
-                raise RuntimeError('剪贴板打不开（可能被别的程序占用）')
-            try:
-                win32clipboard.EmptyClipboard()
-                win32clipboard.SetClipboardData(win32clipboard.CF_UNICODETEXT, t)
-            finally:
-                win32clipboard.CloseClipboard()
-
-        def get_clip():
-            """读出剪贴板当前文本；没有文本/读不到返回 None（M6 还原用）。"""
-            for _ in range(5):
-                try:
-                    win32clipboard.OpenClipboard()
-                    try:
-                        return win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT)
-                    finally:
-                        win32clipboard.CloseClipboard()
-                except Exception:
-                    G.time.sleep(0.1)
-            return None
-
-        def restore_clip(saved):
-            """发完把用户剪贴板还回去（M6）：以前发完剪贴板里一直留着要发的内容。"""
-            if saved is None:
-                return
-            try:
-                set_clip(saved)
-            except Exception as e:
-                G.log('键盘通道：还原剪贴板失败：', repr(e))
-
-        def tap(vk, mods=()):
-            for m in mods:
-                user32.keybd_event(m, 0, 0, 0)
-            user32.keybd_event(vk, 0, 0, 0)
-            user32.keybd_event(vk, 0, 2, 0)
-            for m in reversed(mods):
-                user32.keybd_event(m, 0, 2, 0)
-            G.time.sleep(0.12)
-
-        def confirmed_target():
-            """打开会话后确认「现在开着的到底是谁」。
-
-            键盘通道是模拟按键，搜不到人时回车会落到「当前那个会话」上，
-            正文就直接发给别人了 —— 2026-10-25 12:21 的日志里就出现过
-            「键盘通道：按键发了，但数据库里没确认到（可能发到了别的会话）」。
-            这里用 UIA 的只读能力核对（读会话名在「能读不能发」的假死状态下依然可用）；
-            读不到就宁可这条失败，也不盲发 —— 私聊内容发错人比晚回一条严重得多。
-            返回 (是否匹配, 当前会话名)。
-            """
-            try:
-                u = self.gui._get_uia() if self.gui is not None else None
-                cur = u.current_chat() if u is not None else None
-            except Exception:
-                cur = None
-            if not cur:
-                return (None, None)
-            cands = {chat_display_name}
-            try:
-                if chat_username:
-                    cands.update(self.aliases_for(chat_username, chat_display_name))
-                    cached = self.open_cache.get(chat_username)
-                    if cached:
-                        cands.add(cached)
-            except Exception:
-                pass
-            self._require_chat_identity(u, chat_display_name, cands, '键盘')
-            matched = G._chat_identity_level(cur, cands) is not None
-            if matched and not is_blank(input_value(u)):
-                raise G.DraftDirtyError('键盘通道输入框有草稿或不可读')
-            return (matched, cur)
-        t_start = G.time.time()
-        from sticker_transport import db_identity, _outgoing
-        try:
-            database_identity = db_identity(self.db)
-        except Exception:
-            database_identity = None
-        saved_clip = get_clip()
-        try:
-            tap(ord('F'), (win32con.VK_CONTROL,))
+            guard = KeyboardGuard(self, operation, G.time.sleep)
+            aliases = self.aliases_for(chat_username, chat_display_name) if chat_username else [chat_display_name]
+            if not aliases:
+                raise G.ChatIdentityError('键盘通道没有可核对的目标标题')
+            t_start = G.time.time()
+            guard.tap(ord('F'), ctrl=True)
             G.time.sleep(0.5)
-            set_clip(chat_display_name)
-            tap(ord('V'), (win32con.VK_CONTROL,))
+            guard.search('')
+            guard.write_clipboard(chat_display_name)
+            guard.tap(ord('V'), lambda: guard.search(''), paste=chat_display_name, ctrl=True)
             G.time.sleep(0.8)
-            tap(win32con.VK_RETURN)
+            guard.tap(win32con.VK_RETURN, lambda: guard.search(chat_display_name))
             G.time.sleep(0.9)
-            matched, cur = confirmed_target()
-            if matched is None:
-                G.log('键盘通道：读不到当前会话名，为防发错人这次不发')
-                raise G.ChatIdentityError('键盘通道读不到当前会话名')
-            if not matched:
-                G.log('键盘通道：打开的是「%s」而不是「%s」，为防发错人这次不发' % (G.safe_name(cur), G.safe_name(chat_display_name)))
-                raise G.ChatIdentityError('键盘通道打开的是 %s 而不是 %s' % (G.safe_name(cur), G.safe_name(chat_display_name)))
-            if not bind_runtime_identity(operation, self, chat_username):
-                raise G.ChatIdentityError('键盘准备期间账号或目标改变')
-            if (not self.account_send_allowed('键盘复核') or not self.send_policy_allows(chat_username, chat_display_name)
+            guard.window()
+            chat = self._require_chat_identity(guard.uia, chat_display_name, aliases, '键盘')
+            if (not bind_runtime_identity(operation, self, chat_username)
+                    or not self.account_send_allowed('键盘复核')
+                    or not self.send_policy_allows(chat_username, chat_display_name)
                     or not self.sticker_quarantine_allows(chat_username, chat_display_name)):
                 operation.record('cancelled', 'keyboard_gate_changed')
                 return False
-            def paste_and_confirm():
-                set_clip(text)
-                tap(ord('V'), (win32con.VK_CONTROL,))
-                G.time.sleep(0.4)
-                tap(win32con.VK_RETURN)
-                want = str(text).strip()
-                for _ in range(8):
-                    G.time.sleep(0.5)
+            guard.composer(chat)
+            guard.write_clipboard(text)
+            guard.composer(chat)
+            if not operation.begin_effect('keyboard_paste'):
+                return operation.result.handled
+            # 发送授权复核可能阻塞。焦点、会话、草稿和剪贴板均须重新读取。
+            guard.tap(ord('V'), lambda: guard.composer(chat), paste=text, ctrl=True)
+            G.time.sleep(0.4)
+            guard.tap(win32con.VK_RETURN, lambda: guard.composer(chat, text))
+            for _ in range(8):
+                G.time.sleep(0.5)
+                guard.window()
+                try:
+                    msgs = self.db.get_messages(chat_username or chat_display_name, limit=5) or []
+                except Exception:
+                    continue
+                for m in msgs:
                     try:
-                        msgs = self.db.get_messages(chat_username or chat_display_name, limit=5) or []
-                    except Exception:
-                        msgs = []
-                    for m in msgs:
-                        try:
-                            if float(m.get('create_time') or 0) <= t_start:
-                                continue
-                        except Exception:
+                        if float(m.get('create_time') or 0) <= t_start:
                             continue
-                        if (database_identity is not None and db_identity(self.db) == database_identity
-                                and _outgoing(self.db, m, database_identity[1])
-                                and str(m.get('content') or '').strip() == want):
-                            return True
-                G.log_error('键盘通道：按键发了，但数据库里没确认到，结果不确定且禁止重发')
-                return False
-            return operation.opaque('keyboard_paste', paste_and_confirm, true_status='confirmed')
-        except (G.ChatIdentityError, G.DraftDirtyError) as exc:
-            operation.record('identity_mismatch' if isinstance(exc, G.ChatIdentityError) else 'draft_dirty', type(exc).__name__)
+                    except (TypeError, ValueError):
+                        continue
+                    if (_outgoing(self.db, m, guard.identity[1])
+                            and str(m.get('content') or '').strip() == str(text).strip()):
+                        guard.composer(chat)
+                        operation.record('confirmed', 'keyboard_paste')
+                        return True
+            raise KeyboardStopped('keyboard_not_confirmed')
+        except G.ChatIdentityError:
+            if operation.effect_started:
+                operation.record('uncertain', 'keyboard_target_changed')
+                return True
+            operation.record('identity_mismatch', 'keyboard_target_changed')
             raise
         except Exception as e:
-            if operation.effect_started:
-                operation.record('uncertain', 'keyboard_exception')
-                return True
-            G.log('键盘通道按键失败：', repr(e))
-            return False
+            reason = str(e) if isinstance(e, KeyboardStopped) else 'keyboard_exception:' + type(e).__name__
+            operation.record('uncertain' if operation.effect_started else 'cancelled', reason)
+            G.log('键盘通道已停止，禁止重发，阶段=%s 原因=%s' % (operation.result.status, reason))
+            return operation.result.handled
         finally:
-            restore_clip(saved_clip)
+            if guard is not None:
+                guard.restore_clipboard()
 
     # 连续发送失败只是暂时停发：以前一旦停掉就永久跳过，要重启桥接才恢复。
     def chat_paused(self, chat_username):
@@ -856,7 +779,9 @@ class SenderMixin:
             self.bind_gui_window(self.gui)
             uia_available = False
             try:
-                uia_available = self.gui._get_uia() is not None
+                from keyboard_guard import send_driver
+                with self.gui_lock:
+                    uia_available = send_driver(self.gui) is not None
             except Exception:
                 uia_available = False
 
@@ -883,7 +808,7 @@ class SenderMixin:
                 G.log('UIA 准备未完成：', type(e).__name__)
             if not operation.can_continue():
                 return operation.result.handled
-            if operation.reserve('recovery'):
+            if operation.result.reason != 'uia_foreground_lost' and operation.reserve('recovery'):
                 if self.recover_uia('发送失败'):
                     try:
                         if self.with_window_on_top(lambda: prepared_adapter(operation, 'uia_recovery', send_uia),
@@ -927,10 +852,10 @@ class SenderMixin:
             if not operation.can_continue():
                 return operation.result.handled
             if uia_available:
-                G.log('UIA 发不出去，跳过 OCR 兜底：', display)
+                G.log('UIA 已可用，跳过驱动重建：', display)
             else:
                 G.log_throttled('uia-unavailable', 'UIA 不可用：先试键盘通道；如果一直这样，到启动器「诊断」页点「UIA 自检」看原因（常见：微信需要重新登录、鲸鱼娘不是管理员而微信是、微信缩在托盘）', ttl=600)
-                G.log('UIA 不可用，走 OCR 兜底')
+                G.log('UIA 不可用，键盘通道未输入时尝试重建窗口驱动')
             if G.KEYBOARD_FALLBACK:
                 G.SEND_STATE['start'] = G.time.time()
                 try:
@@ -956,15 +881,16 @@ class SenderMixin:
                             G.log('重建窗口驱动失败：', repr(e))
                     self.bind_gui_window(self.gui)
                     target_gui = self.gui
-                    u = target_gui._get_uia()
+                    with self.gui_lock:
+                        u = send_driver(target_gui)
                     if u is None:
-                        raise G.ChatIdentityError('OCR 准备后仍读不到当前会话，本条不输入')
-                    self._require_chat_identity(u, chat_display_name, self.aliases_for(chat_username, chat_display_name), 'OCR')
+                        raise G.ChatIdentityError('重建后仍读不到当前会话，本条不输入')
+                    chat = self._require_chat_identity(u, chat_display_name, self.aliases_for(chat_username, chat_display_name), '重建驱动')
                     if not is_blank(input_value(u)):
-                        raise G.DraftDirtyError('OCR 输入框有草稿或不可读')
+                        raise G.DraftDirtyError('重建后输入框有草稿或不可读')
                     if not bind_runtime_identity(operation, self, chat_username):
-                        raise G.ChatIdentityError('OCR 准备期间账号或目标改变')
-                    if (not self.account_send_allowed('OCR 复核') or not self.send_policy_allows(chat_username, chat_display_name)
+                        raise G.ChatIdentityError('重建期间账号或目标改变')
+                    if (not self.account_send_allowed('重建后复核') or not self.send_policy_allows(chat_username, chat_display_name)
                             or not self.sticker_quarantine_allows(chat_username, chat_display_name)):
                         operation.record('cancelled', 'ocr_gate_changed')
                         return False
@@ -975,8 +901,19 @@ class SenderMixin:
                         try:
                             if _ocr_cancel.is_set():
                                 return
-                            _box['r'] = self.with_window_on_top(lambda: not _ocr_cancel.is_set() and operation.opaque(
-                                'ocr_send', lambda: target_gui.send_msg(text, chat_display_name, True)))
+                            # 重建后已经能读取会话。沿用同一条受控输入路径，不再按名称重新导航。
+                            from uia_submit import prepare, submit
+                            with self.gui_lock:
+                                driver = send_driver(target_gui) if self.gui is target_gui else None
+                            if driver is None or _ocr_cancel.is_set():
+                                return
+                            def send_rebuilt():
+                                if _ocr_cancel.is_set():
+                                    return False
+                                composer = prepare(self, driver, operation, G.time.sleep, _ocr_cancel.is_set)
+                                return submit(composer, chat, text, operation, G.time.sleep, stage='ocr_send')
+
+                            _box['r'] = self.with_window_on_top(send_rebuilt, require_foreground=True)
                         except Exception as _e:
                             _box['e'] = _e
                         finally:
@@ -991,7 +928,7 @@ class SenderMixin:
                         raise
                     _th.join(min(8.0, max(0.0, operation.budget - (operation.clock() - operation.started))))
                     if _th.is_alive():
-                        G.log('OCR 兜底未返回，结果不确定；禁止重复及并行发送')
+                        G.log('重建后的发送未返回，结果不确定，禁止重复及并行发送')
                         _ocr_cancel.set()
                         operation.record('uncertain', 'ocr_inflight_timeout')
                         return True
@@ -1038,6 +975,12 @@ class SenderMixin:
             return False
         if not member or not text:
             return False
+        strict = G.BACKGROUND_SEND and G.BG_SEND.get('enabled', True) and not G.BG_SEND.get('fallback', True)
+        if strict:
+            window = self.snapshot_win_state()
+            if not window['hwnd'] or window['fg'] != window['hwnd']:
+                # 尚未输入，普通群回复可沿用后台文字通道。
+                return False
         # 和 send_text 同一道闸：群名/成员名可能是 wxid，@ 的时候同样搜不到。
         chat_display_name = self.ui_chat_name(chat_username, chat_display_name)
         if not chat_display_name:
@@ -1064,10 +1007,12 @@ class SenderMixin:
             try:
                 if not operation.reserve('mention'):
                     return operation.result.handled
-                u = self.gui._get_uia()
+                from keyboard_guard import send_driver
+                with self.gui_lock:
+                    u = send_driver(self.gui)
                 if u is None:
                     raise G.ChatIdentityError('@ 读不到当前会话')
-                self._require_chat_identity(u, chat_display_name, self.aliases_for(chat_username, chat_display_name), '@')
+                chat = self._require_chat_identity(u, chat_display_name, self.aliases_for(chat_username, chat_display_name), '@')
                 if not is_blank(input_value(u)):
                     raise G.DraftDirtyError('@ 输入框有草稿或不可读')
                 if not bind_runtime_identity(operation, self, chat_username):
@@ -1076,7 +1021,13 @@ class SenderMixin:
                         or not self.sticker_quarantine_allows(chat_username, chat_display_name)):
                     operation.record('cancelled', 'mention_gate_changed')
                     return False
-                ok = bool(self.with_window_on_top(lambda: operation.opaque('mention', lambda: self.gui.at_member(member, text, who=chat_display_name, verify=False))))
+                from uia_submit import prepare, submit
+
+                def send_mention():
+                    composer = prepare(self, u, operation, G.time.sleep)
+                    return submit(composer, chat, text, operation, G.time.sleep, stage='mention', member=member)
+
+                ok = bool(self.with_window_on_top(send_mention, require_foreground=not strict))
                 if ok:
                     G.log('@ 已处理，阶段=%s → %s' % (operation.result.status, G.safe_name(chat_display_name)))
                     return True

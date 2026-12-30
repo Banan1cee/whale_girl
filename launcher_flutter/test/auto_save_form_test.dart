@@ -157,6 +157,32 @@ void main() {
     expect(find.textContaining('save failed'), findsNothing);
   });
 
+  testWidgets('切页超时后旧任务不能提交后续输入', (tester) async {
+    final editor = TextEditingController();
+    addTearDown(editor.dispose);
+    final response = Completer<void>();
+    final saves = <String>[];
+    await tester.pumpWidget(form(() async {
+      saves.add(editor.text);
+      await response.future;
+    }, [LauncherField(controller: editor)]));
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'first');
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'second');
+    final leaving =
+        AutoSaveForm.flushAll(timeout: const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(await leaving, isFalse);
+    await tester.enterText(field, 'third');
+    response.complete();
+    await tester.pump(const Duration(seconds: 1));
+    expect(saves, ['first']);
+    expect(await AutoSaveForm.flushAll(), isTrue);
+    expect(saves, ['first', 'third']);
+  });
+
   testWidgets('checkbox edits still save without an active text editor',
       (tester) async {
     var saves = 0;

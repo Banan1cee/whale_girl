@@ -1,5 +1,20 @@
 # -*- coding: utf-8 -*-
 """不合并输入队列的窗口激活兼容层。"""
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+
+_probing = ContextVar('uia_probing', default=False)
+
+
+@contextmanager
+def probing_driver():
+    """驱动构造也会调用 ensure_window，必须等发送方记录原前台后才能激活。"""
+    token = _probing.set(True)
+    try:
+        yield
+    finally:
+        _probing.reset(token)
 
 
 def activate(hwnd):
@@ -71,6 +86,20 @@ def prepare_text_window(runtime, hwnd, *, normalize, pause):
     return 'foreground_timeout'
 
 
+def install_uia(driver):
+    # 主桥接先装激活层，回拍和朋友圈的顺序相反。不能覆盖已安装的搜索取消保护。
+    if driver.__dict__.get('_whale_safe_activation'):
+        return
+
+    def activate_control(self, win):
+        if not _probing.get() and not getattr(self, 'quiet_mode', False):
+            return activate(win.NativeWindowHandle)
+
+    driver._force_foreground = staticmethod(activate)
+    driver._activate = activate_control
+    driver._whale_safe_activation = True
+
+
 def install():
     from wechatauto.guia import WeChatGUI
     from wechatauto.uia_driver import WeChatUIA
@@ -80,10 +109,4 @@ def install():
         return activate(self.main_hwnd)
 
     WeChatGUI.bring_to_front = bring_to_front
-    WeChatUIA._force_foreground = staticmethod(activate)
-
-    def activate_control(self, win):
-        # 原来的 _activate 在失败后还会同步 ShowWindow/SetActive，不能再落回旧路径。
-        return activate(win.NativeWindowHandle)
-
-    WeChatUIA._activate = activate_control
+    install_uia(WeChatUIA)

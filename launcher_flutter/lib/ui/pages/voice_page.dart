@@ -13,19 +13,18 @@ class VoicePage extends StatefulWidget {
 
 class _VoicePageState extends State<VoicePage> {
   static const _scope = 'launcher/settings/voice';
+  final _form = GlobalKey<AutoSaveFormState>();
   bool _draftReady = false;
   bool _restoringDraft = false;
   Map<String, TextEditingController> get _draftFields => {
         'key': _key,
         'model': _model,
         'voice': _voice,
-        'preview': _preview,
         'speed': _speed,
         'instructions': _instructions,
         'hotkey': _hotkey,
         'timeout': _timeout,
         'probability': _probability,
-        'search': _search,
       };
   Map<String, Object?> _draftSnapshot() => {
         'settings': Map<String, dynamic>.from(_settings),
@@ -49,8 +48,7 @@ class _VoicePageState extends State<VoicePage> {
     }
   }
 
-  late final host =
-      widget.voiceHost ?? VoiceHost(widget.controller.platform.rootDirectory);
+  late final host = widget.voiceHost ?? widget.controller.platform.voiceHost;
   final _key = TextEditingController();
   final _model = TextEditingController();
   final _voice = TextEditingController();
@@ -109,10 +107,17 @@ class _VoicePageState extends State<VoicePage> {
   List<Map<String, dynamic>> _maps(dynamic raw) =>
       raw is List ? raw.whereType<Map<String, dynamic>>().toList() : [];
 
+  Future<void> _refresh() async {
+    if (await _form.currentState?.flush() != true || !mounted) return;
+    await _load();
+  }
+
   Future<void> _load() async {
+    final revision = _form.currentState?.revision;
     try {
       final result = await host.call('load');
       if (!mounted) return;
+      if (revision != null && revision != _form.currentState?.revision) return;
       _change(() {
         _restoringDraft = true;
         _settings = Map<String, dynamic>.from(result['settings'] as Map);
@@ -138,6 +143,9 @@ class _VoicePageState extends State<VoicePage> {
         _probability.text = '${_settings['Probability'] ?? 25}';
         widget.controller.themeSettingsDrafts.open(_scope, _draftSnapshot());
         _restoreDraft();
+        if (widget.controller.themeSettingsDrafts.isDirty(_scope)) {
+          _form.currentState?.restoreDraft();
+        }
         _draftReady = true;
         _restoringDraft = false;
         _loading = false;
@@ -190,25 +198,28 @@ class _VoicePageState extends State<VoicePage> {
   }
 
   Future<void> _save() async {
-    if (_loading || !host.supported || _settings.isEmpty) return;
+    if (_loading || !host.supported || _settings.isEmpty) {
+      throw StateError('请先读取语音配置');
+    }
     _stageDraft();
     _rememberModelVoice();
     final savedDraft = _draftSnapshot();
     final snapshot = _snapshot();
     final key = _key.text;
+    final drafts = widget.controller.themeSettingsDrafts;
     try {
       final result =
           await host.call('save', {'settings': snapshot, 'key': key});
       if (result['ok'] == false) throw StateError('语音设置保存失败');
-      final latest = widget.controller.themeSettingsDrafts.read(_scope);
+      final latest = drafts.read(_scope);
       // 成功写入的密钥无需继续留在内存草稿；飞行中新输入仍归用户所有。
       final baseline = Map<String, Object?>.from(savedDraft)..['key'] = '';
       if (latest['key'] == key) latest['key'] = '';
-      widget.controller.themeSettingsDrafts.commit(_scope, baseline);
-      widget.controller.themeSettingsDrafts.update(_scope, latest);
+      drafts.commit(_scope, baseline);
+      drafts.update(_scope, latest);
       if (mounted) {
         _change(() {
-          if (_key.text == key) _key.clear();
+          AutoSaveForm.clearSavedSecret(_key, key);
           _status = '语音发送设置已保存。';
         });
       }
@@ -235,7 +246,9 @@ class _VoicePageState extends State<VoicePage> {
       });
     }
     try {
-      if (action == 'test') await _save();
+      if (action == 'test' && await _form.currentState?.submit() != true) {
+        return;
+      }
       final providerAtStart = provider;
       final revision = (_requestRevision[action] ?? 0) + 1;
       _requestRevision[action] = revision;
@@ -258,7 +271,9 @@ class _VoicePageState extends State<VoicePage> {
               'search': _search.text
             });
       if (!mounted) return;
-      if (_requestRevision[action] != revision || provider != providerAtStart) return;
+      if (_requestRevision[action] != revision || provider != providerAtStart) {
+        return;
+      }
       _change(() {
         if (action == 'models') _models = _maps(result['choices']);
         if (action == 'voices') _voices = _maps(result['choices']);
@@ -279,9 +294,12 @@ class _VoicePageState extends State<VoicePage> {
 
   void _rememberModelVoice() {
     if (provider == 'volcengine') return;
-    final profiles = Map<String, dynamic>.from((_settings['Profiles'] as Map?) ?? {});
-    final profile = Map<String, dynamic>.from((profiles[provider] as Map?) ?? {});
-    final voices = Map<String, dynamic>.from((profile['ModelVoices'] as Map?) ?? {});
+    final profiles =
+        Map<String, dynamic>.from((_settings['Profiles'] as Map?) ?? {});
+    final profile =
+        Map<String, dynamic>.from((profiles[provider] as Map?) ?? {});
+    final voices =
+        Map<String, dynamic>.from((profile['ModelVoices'] as Map?) ?? {});
     if (_model.text.trim().isNotEmpty && _voice.text.trim().isNotEmpty) {
       voices[_model.text.trim()] = _voice.text.trim();
     }
@@ -290,20 +308,29 @@ class _VoicePageState extends State<VoicePage> {
   }
 
   void _changeModel(String id) {
-    if (provider == 'volcengine' || id.trim().isEmpty || id.trim() == _model.text.trim()) return;
+    if (provider == 'volcengine' ||
+        id.trim().isEmpty ||
+        id.trim() == _model.text.trim()) {
+      return;
+    }
     _rememberModelVoice();
-    final profiles = Map<String, dynamic>.from((_settings['Profiles'] as Map?) ?? {});
-    final profile = Map<String, dynamic>.from((profiles[provider] as Map?) ?? {});
-    final voices = Map<String, dynamic>.from((profile['ModelVoices'] as Map?) ?? {});
+    final profiles =
+        Map<String, dynamic>.from((_settings['Profiles'] as Map?) ?? {});
+    final profile =
+        Map<String, dynamic>.from((profiles[provider] as Map?) ?? {});
+    final voices =
+        Map<String, dynamic>.from((profile['ModelVoices'] as Map?) ?? {});
     final defaults = providerInfo?['defaults'] as Map? ?? const {};
     _change(() {
       _model.text = id.trim();
       _voice.text = '${voices[id.trim()] ?? defaults['Voice'] ?? ''}';
       _voices = [];
-      _settings['Profiles'] = {...profiles, provider: {...profile, 'ModelVoices': voices}};
+      _settings['Profiles'] = {
+        ...profiles,
+        provider: {...profile, 'ModelVoices': voices}
+      };
       _search.clear();
     });
-    AutoSaveForm.of(context)?.changed(immediate: true);
   }
 
   Future<void> _cancelTest() async {
@@ -360,8 +387,8 @@ class _VoicePageState extends State<VoicePage> {
       _voices = _maps(next['voices']);
       if (profile is Map) {
         _model.text = '${profile['Model'] ?? ''}';
-        final modelVoices = Map<String, dynamic>.from(
-            (profile['ModelVoices'] as Map?) ?? {});
+        final modelVoices =
+            Map<String, dynamic>.from((profile['ModelVoices'] as Map?) ?? {});
         _voice.text = '${modelVoices[_model.text] ?? profile['Voice'] ?? ''}';
         _instructions.text = '${profile['Instructions'] ?? ''}';
       }
@@ -411,217 +438,281 @@ class _VoicePageState extends State<VoicePage> {
                     _changeModel('${picked['Id']}');
                   } else {
                     _change(() => editor.text = '${picked['Id']}');
-                    AutoSaveForm.of(context)?.changed(immediate: true);
                   }
                 }),
           LauncherField(controller: editor, hint: '$label ID'),
         ]));
   }
 
+  Future<void> _installDriver() async {
+    if (!await showAppDialog(context,
+        title: '安装虚拟声卡',
+        body: '将启动已校验的 VB-CABLE 官方安装程序；按提示安装并重启电脑。',
+        confirm: '打开安装程序')) {
+      return;
+    }
+    try {
+      await widget.controller.openVoiceDriver();
+      if (mounted) {
+        _change(() => _status = '请完成驱动安装并重启，然后刷新声卡。');
+      }
+    } catch (error) {
+      if (mounted) {
+        _change(() => _status = '打开驱动安装程序失败：$error');
+      }
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => AutoSaveForm(
-      save: _save,
-      child: PageScroll(
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        PageHeader(
-            title: '语音发送',
-            actions: [RefreshButton(onPressed: _busy ? null : _load)]),
-        const SizedBox(height: 12),
-        Small(_status),
-        const SizedBox(height: 12),
-        if (_loading) const LinearProgressIndicator(),
-        if (!_loading && _settings.isNotEmpty) ...[
-          LauncherCard(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                const H2('语音发送（实验性）'),
-                const SizedBox(height: 8),
-                LauncherCheckbox(
-                    value: _settings['Enabled'] == true,
-                    label: '启用语音发送（实验性）',
-                    enabled: host.supported,
-                    onChanged: (value) =>
-                        _change(() => _settings['Enabled'] = value)),
-                const Small('录音需要微信前台和虚拟声卡。失败转文字；已发送的消息不会撤回。'),
-                const SizedBox(height: 10),
-                LauncherField(label: '自动发送概率（%）', controller: _probability),
-                Wrap(spacing: 16, children: [
-                  LauncherCheckbox(
-                      value: _settings['Groups'] == true,
-                      label: '群聊',
-                      onChanged: (v) => _change(() => _settings['Groups'] = v)),
-                  LauncherCheckbox(
-                      value: _settings['Private'] == true,
-                      label: '私聊',
-                      onChanged: (v) =>
-                          _change(() => _settings['Private'] = v)),
-                ]),
-                LauncherField(label: '微信录音快捷键', controller: _hotkey),
-                const SizedBox(height: 10),
-                LauncherField(label: '合成超时（5～90 秒）', controller: _timeout),
-              ])),
-          const SizedBox(height: 12),
-          LauncherCard(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                const H2('模型与音色'),
-                const SizedBox(height: 10),
-                FieldRow(
-                    label: '语音厂商',
-                    child: LauncherCombo(
-                        value: '${providerInfo?['Name'] ?? ''}',
-                        items: _providers.map((p) => '${p['Name']}').toList(),
-                        onChanged: _changeProvider)),
-                const SizedBox(height: 10),
-                LauncherField(
-                    label: '当前厂商 API Key（留空保留）',
-                    controller: _key,
-                    obscure: true),
-                Small(providerInfo?['hasKey'] == true
-                    ? '当前厂商已保存 Key'
-                    : '当前厂商未保存 Key'),
-                const SizedBox(height: 10),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  LauncherButton('打开当前厂商的 Key 页面',
-                      onPressed: () => widget.controller.platform
-                          .openPath('${providerInfo?['KeyUrl']}')),
-                  if (provider != 'volcengine')
-                    LauncherButton('测试 API Key 连接',
-                        onPressed: _busy ? null : () => _action('check-key')),
-                  if (provider != 'volcengine')
-                    LauncherButton('刷新模型',
-                        onPressed: _busy ? null : () => _action('models')),
-                  if (provider != 'volcengine')
-                    LauncherButton('刷新音色',
-                        onPressed: _busy ? null : () => _action('voices')),
-                ]),
-                const SizedBox(height: 10),
-                if (provider == 'volcengine') ...[
-                  FieldRow(
-                      label: '合成模式',
-                      child: LauncherCombo(
-                          value: _model.text,
-                          items: const ['standard', 'clone'],
-                          itemLabels: const {
-                            'standard': '标准音色 2.0',
-                            'clone': '已有复刻音色 2.0',
-                          },
-                          onChanged: (mode) {
-                            if (mode == null) return;
-                            _change(() {
-                              _settings[_model.text == 'clone'
-                                  ? 'CloneVoice'
-                                  : 'StandardVoice'] = _voice.text;
-                              _model.text = mode;
-                              _voice.text =
-                                  '${_settings[mode == 'clone' ? 'CloneVoice' : 'StandardVoice'] ?? ''}';
-                            });
-                            AutoSaveForm.of(context)?.changed(immediate: true);
-                          })),
-                  if (_model.text == 'clone')
-                    const Small('复刻音色需先在火山引擎控制台完成训练并取得音色 ID。'),
-                  if (_model.text == 'clone')
-                    LauncherField(label: '复刻音色 ID', controller: _voice)
-                  else ...[
-                    LauncherField(
-                        label: '音色搜索',
-                        controller: _search,
-                        hint: '输入名称或 ID，留空查看所有预设'),
-                    LauncherButton('查询标准音色',
-                        onPressed: _busy ? null : () => _action('voices')),
-                    _choices('标准音色 ID', _voices, _voice),
-                  ],
-                  LauncherField(
-                      label: '语速倍率（0.5～2.0）',
-                      controller: _speed,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true)),
-                  LauncherField(label: '试听文本', controller: _preview),
-                  const Small('试听会调用火山引擎并消耗合成额度，仅在本机播放。'),
-                  LauncherButton('本地试听',
-                      onPressed: _busy ? null : () => _action('preview')),
-                ] else ...[
-                  _choices('模型', _models, _model),
-                  const SizedBox(height: 10),
-                  LauncherField(label: '音色搜索', controller: _search),
-                  const SizedBox(height: 10),
-                  _choices('音色', _voices, _voice),
+  Widget build(BuildContext context) {
+    final scope = ThemeFeatureScope.of(context);
+    final section = scope?.section;
+    scope?.bind({
+      'keyPage': ThemeFeatureAction(
+          '打开当前厂商的密钥页面',
+          _busy ||
+                  _loading ||
+                  (providerInfo?['KeyUrl'] ?? '').toString().isEmpty
+              ? null
+              : () => widget.controller.platform
+                  .openPath('${providerInfo?['KeyUrl']}')),
+      'save': ThemeFeatureAction(
+          '保存语音配置',
+          _busy || _loading || _settings.isEmpty
+              ? null
+              : () => _form.currentState?.submit()),
+      'checkKey': ThemeFeatureAction(
+          '测试语音服务密钥', _busy || _loading ? null : () => _action('check-key')),
+      'test': ThemeFeatureAction(
+          '向文件传输助手发送测试语音',
+          _busy || _testId != null || _settings['Enabled'] != true
+              ? null
+              : () => _action('test')),
+      'cancelTest': ThemeFeatureAction(
+          '取消语音测试', _testId == null || _cancelling ? null : _cancelTest),
+      'driver': ThemeFeatureAction(
+          '打开官方驱动安装程序', _busy || _loading ? null : _installDriver),
+      'refresh': ThemeFeatureAction('刷新语音配置', _busy ? null : _refresh),
+      'models':
+          ThemeFeatureAction('获取模型', _busy ? null : () => _action('models')),
+      'voices':
+          ThemeFeatureAction('获取音色', _busy ? null : () => _action('voices')),
+      'preview':
+          ThemeFeatureAction('试听语音', _busy ? null : () => _action('preview')),
+    });
+    return AutoSaveForm(
+        key: _form,
+        save: _save,
+        child: PageScroll(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+              PageHeader(
+                  title: '语音发送',
+                  actions: [RefreshButton(onPressed: _busy ? null : _refresh)]),
+              const SizedBox(height: 12),
+              Small(_status),
+              const SizedBox(height: 12),
+              if (_loading) const LinearProgressIndicator(),
+              if (!_loading && _settings.isNotEmpty) ...[
+                if (section == null || section == 'delivery') ...<Widget>[
+                  LauncherCard(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                        const H2('语音发送（实验性）'),
+                        const SizedBox(height: 8),
+                        LauncherCheckbox(
+                            value: _settings['Enabled'] == true,
+                            label: '启用语音发送（实验性）',
+                            enabled: host.supported,
+                            onChanged: (value) =>
+                                _change(() => _settings['Enabled'] = value)),
+                        const Small('录音需要微信前台和虚拟声卡。失败转文字；已发送的消息不会撤回。'),
+                        const SizedBox(height: 10),
+                        LauncherField(
+                            label: '自动发送概率（%）', controller: _probability),
+                        Wrap(spacing: 16, children: [
+                          LauncherCheckbox(
+                              value: _settings['Groups'] == true,
+                              label: '群聊',
+                              onChanged: (v) =>
+                                  _change(() => _settings['Groups'] = v)),
+                          LauncherCheckbox(
+                              value: _settings['Private'] == true,
+                              label: '私聊',
+                              onChanged: (v) =>
+                                  _change(() => _settings['Private'] = v)),
+                        ]),
+                        LauncherField(label: '微信录音快捷键', controller: _hotkey),
+                        const SizedBox(height: 10),
+                        LauncherField(
+                            label: '合成超时（5～90 秒）', controller: _timeout),
+                      ])),
                 ],
-                const SizedBox(height: 10),
-                if (provider != 'volcengine')
-                  LauncherField(
-                      label: '语气指令', controller: _instructions, maxLines: 3),
-              ])),
-          const SizedBox(height: 12),
-          LauncherCard(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                const H2('声卡与测试'),
-                if (!_loading && _devices.isEmpty)
-                  Small(_deviceError.isEmpty
-                      ? '未读到播放设备。请检查 VB-CABLE 驱动并点「刷新声卡」。'
-                      : '读取播放设备失败：$_deviceError'),
-                const SizedBox(height: 8),
-                const Small('微信麦克风选 CABLE Output，播放端选 CABLE Input。录音时切换会话会中止。'),
-                const SizedBox(height: 10),
-                LauncherCombo(
-                    value: _devices
-                            .where((d) => d['id'] == _settings['Device'])
-                            .map((d) => '${d['name']}（${d['id']}）')
-                            .firstOrNull ??
-                        '',
-                    items: _devices
-                        .map((d) => '${d['name']}（${d['id']}）')
-                        .toList(),
-                    onChanged: (label) => _change(() => _settings['Device'] =
-                        _devices.firstWhere(
-                            (d) => '${d['name']}（${d['id']}）' == label)['id'])),
-                const SizedBox(height: 10),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  LauncherButton('刷新声卡', onPressed: _load),
-                  LauncherButton('安装 VB-CABLE 官方驱动', onPressed: () async {
-                    if (!await showAppDialog(context,
-                        title: '安装虚拟声卡',
-                        body: '将启动已校验的 VB-CABLE 官方安装程序；按提示安装并重启电脑。',
-                        confirm: '打开安装程序')) {
-                      return;
-                    }
-                    try {
-                      final result = await widget.controller.handlePhoneAction(
-                          'voice-install-driver', {'confirm': true});
-                      if (result['ok'] != true) {
-                        throw StateError('${result['error'] ?? '驱动安装程序未能启动'}');
-                      }
-                      if (mounted) {
-                        _change(() => _status = '请完成驱动安装并重启，然后刷新声卡。');
-                      }
-                    } catch (error) {
-                      if (mounted) _change(() => _status = '打开驱动安装程序失败：$error');
-                    }
-                  }),
-                  LauncherButton('保存语音配置',
-                      kind: LauncherButtonKind.primary,
-                      onPressed: _busy
-                          ? null
-                          : () async {
-                              try {
-                                await _save();
-                              } catch (_) {/* Error is shown in status. */}
-                            }),
-                  if (_testId != null)
-                    LauncherButton('取消本次测试',
-                        onPressed: _cancelling ? null : _cancelTest)
-                  else
-                    LauncherButton('发送测试语音到文件传输助手',
-                        onPressed: _busy || _settings['Enabled'] != true
-                            ? null
-                            : () => _action('test')),
-                ]),
-              ])),
-        ],
-      ])));
+                if (section == null) const SizedBox(height: 12),
+                if (section == null || section == 'model') ...<Widget>[
+                  LauncherCard(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                        const H2('模型与音色'),
+                        const SizedBox(height: 10),
+                        FieldRow(
+                            label: '语音厂商',
+                            child: LauncherCombo(
+                                value: '${providerInfo?['Name'] ?? ''}',
+                                saveBeforeChange: true,
+                                items: _providers
+                                    .map((p) => '${p['Name']}')
+                                    .toList(),
+                                onChanged: _changeProvider)),
+                        const SizedBox(height: 10),
+                        LauncherField(
+                            label: '当前厂商 API Key（留空保留）',
+                            controller: _key,
+                            obscure: true),
+                        Small(providerInfo?['hasKey'] == true
+                            ? '当前厂商已保存 Key'
+                            : '当前厂商未保存 Key'),
+                        const SizedBox(height: 10),
+                        Wrap(spacing: 8, runSpacing: 8, children: [
+                          LauncherButton('打开当前厂商的 Key 页面',
+                              onPressed: () => widget.controller.platform
+                                  .openPath('${providerInfo?['KeyUrl']}')),
+                          if (provider != 'volcengine')
+                            LauncherButton('测试 API Key 连接',
+                                onPressed:
+                                    _busy ? null : () => _action('check-key')),
+                          if (provider != 'volcengine')
+                            LauncherButton('刷新模型',
+                                onPressed:
+                                    _busy ? null : () => _action('models')),
+                          if (provider != 'volcengine')
+                            LauncherButton('刷新音色',
+                                onPressed:
+                                    _busy ? null : () => _action('voices')),
+                        ]),
+                        const SizedBox(height: 10),
+                        if (provider == 'volcengine') ...[
+                          FieldRow(
+                              label: '合成模式',
+                              child: LauncherCombo(
+                                  value: _model.text,
+                                  items: const ['standard', 'clone'],
+                                  itemLabels: const {
+                                    'standard': '标准音色 2.0',
+                                    'clone': '已有复刻音色 2.0',
+                                  },
+                                  onChanged: (mode) {
+                                    if (mode == null) return;
+                                    _change(() {
+                                      _settings[_model.text == 'clone'
+                                          ? 'CloneVoice'
+                                          : 'StandardVoice'] = _voice.text;
+                                      _model.text = mode;
+                                      _voice.text =
+                                          '${_settings[mode == 'clone' ? 'CloneVoice' : 'StandardVoice'] ?? ''}';
+                                    });
+                                  })),
+                          if (_model.text == 'clone')
+                            const Small('复刻音色需先在火山引擎控制台完成训练并取得音色 ID。'),
+                          if (_model.text == 'clone')
+                            LauncherField(label: '复刻音色 ID', controller: _voice)
+                          else ...[
+                            LauncherField(
+                                label: '音色搜索',
+                                autoSave: false,
+                                controller: _search,
+                                hint: '输入名称或 ID，留空查看所有预设'),
+                            LauncherButton('查询标准音色',
+                                onPressed:
+                                    _busy ? null : () => _action('voices')),
+                            _choices('标准音色 ID', _voices, _voice),
+                          ],
+                          LauncherField(
+                              label: '语速倍率（0.5～2.0）',
+                              controller: _speed,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true)),
+                          LauncherField(
+                              label: '试听文本',
+                              autoSave: false,
+                              controller: _preview),
+                          const Small('试听会调用火山引擎并消耗合成额度，仅在本机播放。'),
+                          LauncherButton('本地试听',
+                              onPressed:
+                                  _busy ? null : () => _action('preview')),
+                        ] else ...[
+                          _choices('模型', _models, _model),
+                          const SizedBox(height: 10),
+                          LauncherField(
+                              label: '音色搜索',
+                              autoSave: false,
+                              controller: _search),
+                          const SizedBox(height: 10),
+                          _choices('音色', _voices, _voice),
+                        ],
+                        const SizedBox(height: 10),
+                        if (provider != 'volcengine')
+                          LauncherField(
+                              label: '语气指令',
+                              controller: _instructions,
+                              maxLines: 3),
+                      ])),
+                ],
+                if (section == null) const SizedBox(height: 12),
+                if (section == null || section == 'devices') ...<Widget>[
+                  LauncherCard(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                        const H2('声卡与测试'),
+                        if (!_loading && _devices.isEmpty)
+                          Small(_deviceError.isEmpty
+                              ? '未读到播放设备。请检查 VB-CABLE 驱动并点「刷新声卡」。'
+                              : '读取播放设备失败：$_deviceError'),
+                        const SizedBox(height: 8),
+                        const Small(
+                            '微信麦克风选 CABLE Output，播放端选 CABLE Input。录音时切换会话会中止。'),
+                        const SizedBox(height: 10),
+                        LauncherCombo(
+                            value: _devices
+                                    .where(
+                                        (d) => d['id'] == _settings['Device'])
+                                    .map((d) => '${d['name']}（${d['id']}）')
+                                    .firstOrNull ??
+                                '',
+                            items: _devices
+                                .map((d) => '${d['name']}（${d['id']}）')
+                                .toList(),
+                            onChanged: (label) => _change(() =>
+                                _settings['Device'] = _devices.firstWhere((d) =>
+                                    '${d['name']}（${d['id']}）' ==
+                                    label)['id'])),
+                        const SizedBox(height: 10),
+                        Wrap(spacing: 8, runSpacing: 8, children: [
+                          LauncherButton('刷新声卡', onPressed: _refresh),
+                          LauncherButton('安装 VB-CABLE 官方驱动',
+                              onPressed: _installDriver),
+                          LauncherButton('保存语音配置',
+                              kind: LauncherButtonKind.primary,
+                              onPressed: _busy
+                                  ? null
+                                  : () => _form.currentState?.submit()),
+                          if (_testId != null)
+                            LauncherButton('取消本次测试',
+                                onPressed: _cancelling ? null : _cancelTest)
+                          else
+                            LauncherButton('发送测试语音到文件传输助手',
+                                onPressed: _busy || _settings['Enabled'] != true
+                                    ? null
+                                    : () => _action('test')),
+                        ]),
+                      ])),
+                ],
+              ],
+            ])));
+  }
 }

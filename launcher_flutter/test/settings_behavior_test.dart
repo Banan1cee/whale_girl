@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -13,17 +16,25 @@ import 'package:whale_launcher/ui/pages/settings_page.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
-void main() {
-  testWidgets(
-      'provider changes preserve masked credentials and legacy import needs confirmation',
-      (tester) async {
+class _Settings {
+  final writes = <Map<String, dynamic>>[];
+  final memoryCalls = <String>[];
+  String provider = 'visual';
+  bool failMemory = true, rejectSave = false;
+  Completer<void>? save, reload;
+  late final LauncherAppController controller;
+  final key =
+      find.byWidgetPredicate((w) => w is TextField && w.obscureText).first;
+  List<Map<String, dynamic>> get requests => writes
+      .where((w) => w['path'] == '/api/settings')
+      .map((w) => w['body'] as Map<String, dynamic>)
+      .toList();
+
+  Future<void> show(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1240, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final writes = <Map<String, dynamic>>[];
-    final memoryCalls = <String>[];
-    var failMemory = true;
     final api = LauncherApi(client: MockClient((request) async {
       final key = '${request.method} ${request.url.path}';
       Map<String, dynamic> result;
@@ -81,9 +92,10 @@ void main() {
             'secrets': <String, dynamic>{}
           };
         case 'GET /api/settings':
+          await reload?.future;
           result = {
             'ok': true,
-            'provider': 'visual',
+            'provider': provider,
             'baseUrl': 'https://visual.test/v1',
             'model': 'see',
             'vision': {
@@ -138,6 +150,10 @@ void main() {
               }),
               isEmpty);
           writes.add({'path': request.url.path, 'body': body});
+          await save?.future;
+          if (rejectSave) {
+            return http.Response('{"ok":false,"error":"busy"}', 409);
+          }
           result = {'ok': true};
         case 'POST /api/config/reset':
           final body = jsonDecode(request.body) as Map<String, dynamic>;
@@ -152,12 +168,18 @@ void main() {
           });
           writes.add({'path': request.url.path, 'body': body});
           result = {'ok': true, 'unknown': <String>[]};
+        case 'POST /api/config/clear-secrets':
+          writes.add(
+              {'path': request.url.path, 'body': jsonDecode(request.body)});
+          await save?.future;
+          result = {'ok': true};
         case 'POST /api/config':
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           expectSync(body.keys, ['patch']);
           expectSync(
               (body['patch'] as Map).keys.every((key) =>
                   '$key'.startsWith('deepseek.') ||
+                  '$key'.startsWith('admin.') ||
                   key == 'vision.timeoutMs' ||
                   '$key'.startsWith('wechat.') ||
                   '$key'.startsWith('group.')),
@@ -170,9 +192,14 @@ void main() {
       return http.Response(jsonEncode(result), 200,
           headers: {'content-type': 'application/json; charset=utf-8'});
     }));
-    final controller = LauncherAppController(
+    controller = LauncherAppController(
         platform: LauncherPlatform(Directory.systemTemp.path), api: api);
     addTearDown(controller.dispose);
+    await mount(tester);
+  }
+
+  Future<void> mount(WidgetTester tester) async {
+    rootBundle.evict('assets/config/windows-settings.json');
     await tester.pumpWidget(LauncherTheme(
         colors: LauncherColors.dark(),
         config: const LauncherUiConfig(),
@@ -185,6 +212,140 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(writes, isEmpty, reason: 'programmatic loading must not save');
+  }
+}
+
+void main() {
+  for (final scenario in ['新输入', '恢复草稿', '保存失败']) {
+    testWidgets('快速切换厂商时密钥仍归原厂商（$scenario）', (tester) async {
+      final reject = scenario == '保存失败';
+      final page = _Settings()..rejectSave = reject;
+      await page.show(tester);
+      if (scenario == '恢复草稿') {
+        await tester.pumpWidget(const SizedBox.shrink());
+        page.provider = 'tju'; // 旧配置需要迁移时也不能顺带提交草稿。
+        page.controller.themeSettingsDrafts
+            .update('launcher/settings/business/chat', {'apiKey': 'synthetic'});
+        await page.mount(tester);
+      } else {
+        await tester.enterText(page.key, 'synthetic');
+      }
+      final combo = find.byType(LauncherCombo).first;
+      await tester.tap(combo, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tap(find.text('Text（text）').last);
+      await tester.pumpAndSettle();
+      expect(page.requests, isNotEmpty);
+      expect(page.requests.first['provider'], 'visual');
+      expect(page.requests.first['apiKey'], 'synthetic');
+      if (reject) {
+        expect(tester.widget<LauncherCombo>(combo).value, 'visual');
+        expect(
+            tester.widget<TextField>(page.key).controller!.text, 'synthetic');
+        final admin =
+            find.byWidgetPredicate((w) => w is TextField && w.obscureText).last;
+        await tester.ensureVisible(admin);
+        await tester.tap(admin);
+        await tester.pumpAndSettle();
+        expect(page.requests, hasLength(1), reason: '切换到其他表单不应重试');
+        page.rejectSave = false;
+        await tester.ensureVisible(find.text('重试保存'));
+        await tester.tap(find.text('重试保存'));
+        await tester.pumpAndSettle();
+        expect(page.requests.last['provider'], 'visual');
+      } else {
+        expect(page.requests.last['provider'], 'text');
+        expect(page.requests.last.containsKey('apiKey'), isFalse);
+      }
+      expect(page.requests, hasLength(2));
+    });
+  }
+
+  testWidgets('清除魔咒取消旧口令，清除期间的输入留到下一次保存', (tester) async {
+    final page = _Settings()..save = Completer<void>();
+    await page.show(tester);
+    final admin =
+        find.byWidgetPredicate((w) => w is TextField && w.obscureText).last;
+    await tester.ensureVisible(admin);
+    await tester.enterText(admin, 'old');
+    final clear = find.text('清除魔咒');
+    await tester.ensureVisible(clear);
+    await tester.tap(clear, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(page.writes, hasLength(1));
+    expect(page.writes.single['path'], '/api/config/clear-secrets');
+    expect(tester.widget<TextField>(admin).controller!.text, isEmpty);
+    await tester.enterText(admin, 'new');
+    page.save!.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(admin).controller!.text, 'new');
+    expect(await AutoSaveForm.flushAll(), isTrue);
+    expect(page.writes, hasLength(2));
+    expect(page.writes.last['body']['patch']['admin.spell'], 'new');
+  });
+
+  testWidgets('刷新前提交原值，刷新期间修改的密钥仍保留到下次提交', (tester) async {
+    final page = _Settings();
+    await page.show(tester);
+    page.reload = Completer<void>();
+    await tester.enterText(page.key, 'before');
+    final refresh = find.byType(RefreshButton).last;
+    await tester.ensureVisible(refresh);
+    await tester.tap(refresh, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(page.requests, hasLength(1));
+    expect(page.requests.single['apiKey'], 'before');
+    await tester.enterText(page.key, 'during');
+    page.reload!.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(page.key).controller!.text, 'during');
+    expect(await AutoSaveForm.flushAll(), isTrue);
+    expect(page.requests.map((r) => r['apiKey']), ['before', 'during']);
+  });
+
+  for (final edit in [false, true]) {
+    testWidgets('手动保存与失焦只写一次，聚焦时不清空密钥（重新输入=$edit）', (tester) async {
+      final page = _Settings()..save = Completer<void>();
+      await page.show(tester);
+      await tester.enterText(page.key, 'synthetic');
+      final button = find.text('保存 API 接入');
+      await tester.ensureVisible(button);
+      await tester.tap(button, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(page.requests, hasLength(1));
+      if (edit) {
+        await tester.enterText(page.key, 'changed');
+        await tester.enterText(page.key, 'synthetic');
+      } else {
+        await tester.ensureVisible(page.key);
+        await tester.tap(page.key);
+        await tester.pump();
+      }
+      page.save!.complete();
+      await tester.pumpAndSettle();
+      expect(
+          page.writes.map((w) => w['path']), ['/api/settings', '/api/config']);
+      expect(tester.widget<TextField>(page.key).controller!.text, 'synthetic');
+      FocusManager.instance.primaryFocus!.unfocus();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.widget<TextField>(page.key).controller!.text, isEmpty);
+      if (!edit) expect(page.requests, hasLength(1));
+    });
+  }
+
+  testWidgets(
+      'provider changes preserve masked credentials and legacy import needs confirmation',
+      (tester) async {
+    final page = _Settings();
+    await page.show(tester);
+    final writes = page.writes;
+    final memoryCalls = page.memoryCalls;
+    final controller = page.controller;
     final provider = find.byType(LauncherCombo).first;
     final dropdown = tester.widget<LauncherCombo>(provider);
     expect(dropdown.items.first, 'deepseek');
@@ -256,7 +417,7 @@ void main() {
     expect(memoryCalls.length, 3);
     expect(find.textContaining('旧版记忆操作失败'), findsOneWidget);
     expect(find.text('正在处理…'), findsNothing);
-    failMemory = false;
+    page.failMemory = false;
     await tester.ensureVisible(importButton);
     await tester.tap(importButton);
     await tester.pumpAndSettle();

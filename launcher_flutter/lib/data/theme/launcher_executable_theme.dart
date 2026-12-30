@@ -64,6 +64,11 @@ class LauncherExecutableTheme {
   LauncherThemeSurface? get fullSurface =>
       package.runtime['layout'] == 'full' ? surfaces.single : null;
 
+  bool get allowsLocalWorkers =>
+      fullSurface?.engine == LauncherThemeSurfaceEngine.html &&
+      package.embedsFeatures &&
+      package.negotiatedSdk != '1.0.0';
+
   String? get backgroundPath => package.backgroundImage.isEmpty
       ? null
       : p.join(installDirectory, package.backgroundImage);
@@ -104,7 +109,8 @@ class LauncherExecutableTheme {
     _rejectUnknown(
         ui,
         full
-            ? const <String>{
+            ? <String>{
+                if (package.embedsFeatures) 'chrome',
                 'layout',
                 'engine',
                 'entry',

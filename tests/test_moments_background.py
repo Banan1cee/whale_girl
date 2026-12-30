@@ -30,6 +30,28 @@ class BackgroundTests(unittest.TestCase):
         s.root = Mock()
         s.root.Control.return_value.Exists.return_value = False
 
+    def test_interaction_rechecks_ordinary_task_before_background_click(self):
+        session = self.session
+        sender, permission = Mock(), Mock(return_value=True)
+
+        def create(hwnd, pid, allowed):
+            session.allowed = allowed
+            return session
+
+        def interact(*args):
+            permission.return_value = False
+            session.click((10, 20))
+            return True
+
+        session.interact = interact
+        runtime = NS(ACCOUNT={'hwnd': 11, 'pid': 12, 'verified': True})
+        with patch.dict(sys.modules, win32process=NS(), bg_sender=NS(WeChatSender=sender)), \
+                patch.object(bg, 'Background', side_effect=create):
+            result = bg.run_interaction(runtime, Mock(), 'like', {'_permission_allowed': permission}, Mock())
+        sender.assert_not_called()
+        self.assertIsNot(result, True)
+        permission.assert_called()
+
     def test_guard_stops_before_input(self):
         s = self.session
         sender = Mock()

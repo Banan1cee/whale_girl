@@ -1,109 +1,42 @@
 'use strict';
 
-/**
- * 固定话术（canned）分支：命中就直接回一句，不调模型。
- *
- * 从 `pipeline/bot.js::decide()` 里原样搬出来的第一批。判断顺序、正则、返回字段
- * 都和原来一致 —— 这一步只挪位置，不改行为，所以 `tests/decide-snapshot.test.js`
- * 的快照能原样通过。
- *
- * 什么时候该放这里：**不需要模型、不需要上下文压缩、只靠一条正则就能决定**的回复。
- * 需要读历史/拼 prompt 的留在 decide() 里。
- *
- * 现在分成两步调用（M19）：
- *   dismissReply() —— 「让她滚/走吧/闭嘴」这类退场分支，chat.js 里**提前**调用：
- *       被赶走后直接进静默；只有主人能收到一句确认，不能退回台词库；
- *   cannedReply()  —— 其余固定话术，chat.js 里挪到**静音/禁言/限流闸门之后**调用：
- *       以前它们排在所有闸门前面，mute、禁言群、静默期、burst_limit 全挡不住。
- */
-
 const sessionState = require('../../core/sessionState');
 const addressing = require('../../core/addressing');
 
-/**
- * 退场分支：「让她滚 / 走吧 / 闭嘴 / 安静」→ 进静默，之后不再接。
- * 必须在静音/禁言等闸门**之前**处理，避免后续普通分支继续接话。
- *
- * @param {object} bot  需要 bot.store / bot.config / bot.rng / bot.logger
- * @param {object} ctx  同 cannedReply
- * @returns {object|null} decision
- */
-function dismissReply(bot, { msg, text, isGroup, isMaster, atMe, state, nowMs, key }) {
-  const askRaw = String(text || '').trim();
-  // 桥接已经确认「这条 @ 的是她」时，文本里那个 @ 名字是什么都不影响判断。
-  // 以前直接拿原文本做 ^闭嘴$ 匹配：桥接刚换了昵称、配置还没刷新时，
-  // `@新昵称 闭嘴` 会残留 @ 前缀，被当成普通搭话，怎么喊都不闭嘴。
-  const ask = (atMe || (msg && msg.replyToBot))
-    ? askRaw.replace(/^(?:[@＠][^\s\u2005]+[\s\u2005]*)+/, '').trim()
-    : askRaw;
-  // 叫她什么名字只认项目里的统一入口：人设名 / 别名 / 桥接上报的账号昵称、备注。
-  // 不在这里另起一套名字来源，否则退场、@ 判定、提示词三处会各认各的。
-  const selfNames = addressing.herNames(bot, msg)
-    .map((name) => String(name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length);
-  const nameAlt = selfNames.join('|') || '鲸鲸|小鲸|肥鱼';
+// 只有完整指令能改变会话状态。引用、翻译和讨论中的片段不应令全群静默。
+const DISMISS = /^(?:麻烦你?|请你?)?(?:你可以走了|你走吧|先退下|退下|下去|走吧|走了|快走|行了你走吧|滚|滚蛋|滚开|滚出去|你滚|爬|爬开|走开|走远点|一边去|一边凉快去|哪凉快哪待着|消失|去忙你的|忙你的去|你先去忙|别在这|别在这碍眼|别烦我|别烦了|少说两句|别说了|闭嘴|安静(?:一?点)?|别吵|不需要你|不用你|没你事儿?|没问你|不关你事|别接话|这里没你事)(?:吧|啊|呀|了|嘛|哦)*$/;
+const LEAVE = /^(?:没你事儿?|不用你|一边去)了?[，,、\s]*(?:快走|走了|走吧|散了|退下吧?)$/;
 
-  // 「没你事儿了，走吧」→ 回一句就退场，之后不再接
-  const dismissClean = ask.replace(/^[\s，,。.!！~～、]+|[\s，,。.!！~～、…]+$/g, '');
-  // 「不要叫机器人闭嘴」「别让她走」是在制止别人，不是在赶她走。
-  if (/(不要|别|不用|不许).{0,10}(让|叫|把|喊|请)?[^。！？\n]{0,10}(机器人|她|它|鲸鲸|小鲸|肥鱼)[^。！？\n]{0,10}(滚|闭嘴|安静|走开|消失|退下)/.test(dismissClean)) {
-    return null;
-  }
-  const dismissHit =
-    /(没你事儿|没你事了|没你事|这里没你事了|不关你事|不用你了|没问你|别接话)/.test(dismissClean) ||
-    /(退下吧|一边去|忙你的去吧|去忙你的吧|你先去忙)/.test(dismissClean) ||
-    (/(走了|走吧|散了|退下)/.test(dismissClean) && /(没你事|不用你|退下|一边去)/.test(dismissClean)) ||
-    /^(你可以走了|你走吧|先退下吧|退下吧|退下|下去吧|走吧|走了|快走|行了你走吧)$/.test(dismissClean) ||
-    /^(滚|滚蛋|滚开|滚出去|你滚|爬|爬开|走开|走远点|一边去|一边凉快去|哪凉快哪待着|消失|退下|下去|去忙你的|忙你的去|别在这|别在这碍眼|别烦我|别烦了|少说两句|别说了|闭嘴|安静|安静点|别吵|不需要你|不用你|没你事|没你事了|别接话|没问你)(?:吧|啊|呀|了|嘛|哦)*$/.test(dismissClean) ||
-    // 第三人称：群里说「让她滚」「叫它闭嘴」「把机器人赶走」——也是在赶她走。
-    // 以前只认「你滚/滚」这种直接命令，「让她滚」完全识别不到，于是不静默、还接着说话。
-    // 只用「她 / 它 / 鲸鲸」这类明确指向她的词，别把「让他滚」（指别的男生）也当成赶她。
-    new RegExp(`(让|叫|把|喊|请)(?:她|它|这货|这家伙|这玩意|这玩意儿|机器人|${nameAlt}|鲸)(?:赶紧|快点|马上)?(?:滚|滚蛋|滚开|滚出去|爬|走开|消失|退下|下去|闭嘴|安静|别说话|少说话|别接话|别插嘴|别吵|歇着)`).test(dismissClean);
-  // 群友也能让她闭嘴（不用 @）：只要是在赶她走，就认。
-  const dismissByGroup = isGroup && new RegExp(`(让她|叫她|让它|叫它|机器人|${nameAlt})`).test(dismissClean);
-  if (dismissHit && (isMaster || atMe || msg.replyToBot || !isGroup || dismissByGroup)) {
-    sessionState.clearEngagement(state);
-    state.dismissedAt = nowMs;
-    state.silentUntil = nowMs + Math.max(1, Number(bot.config.group.silentMinutes) || 10) * 60000;
-    if (!isMaster) return { action: 'ignore', reason: 'dismissed', key, msg, atMe };
-    return { action: 'reply', key, msg, atMe, canned: '好的主人，我走了', reason: 'dismissed' };
-  }
-  return null;
+function dismissReply(bot, { msg, text, isGroup, isMaster, atMe, state, nowMs, key }) {
+  let ask = String(text || '').trim();
+  // 桥接知道刚换的新昵称时，配置里的称呼可能还没同步。
+  if (atMe || msg.replyToBot) ask = ask.replace(/^[@＠][^\s]+\s+/, '');
+  ask = ask.replace(/^[\s，,。.!！~～、]+|[\s，,。.!！~～、…]+$/g, '');
+  if (!ask) return null;
+  const names = addressing.herNames(bot, msg).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const targets = ['她', '它', '机器人', ...names].join('|');
+  const directed = new RegExp('^(?:请)?(?:让|叫|把|喊|请)(?:' + targets +
+    ')(?:赶紧|快点|马上)?(?:滚|滚蛋|滚开|滚出去|爬|走开|消失|退下|下去|闭嘴|安静|别说话|少说话|别接话|别插嘴|别吵|歇着|赶走)(?:吧|啊|呀|了)?$').test(ask);
+  if (!directed && !(DISMISS.test(ask) || LEAVE.test(ask))) return null;
+  if (isGroup && !directed && !isMaster && !atMe && !msg.replyToBot) return null;
+
+  sessionState.clearEngagement(state);
+  state.dismissedAt = nowMs;
+  const minutes = Math.max(1, Number(bot.config.group.silentMinutes) || 10);
+  state.silentUntil = nowMs + minutes * 60000;
+  if (!isMaster) return { action: 'ignore', reason: 'dismissed', key, msg, atMe };
+  const canned = isGroup ? '已暂停群聊回复 ' + minutes + ' 分钟。' : '好，先不打扰了。';
+  return { action: 'reply', key, msg, atMe, canned, reason: 'dismissed' };
 }
 
-/**
- * @param {object} bot  需要 bot.store / bot.config / bot.rng / bot.logger
- * @param {object} ctx
- * @param {object} ctx.msg
- * @param {string} ctx.text        清洗后的正文
- * @param {boolean} ctx.isGroup
- * @param {boolean} ctx.isMaster
- * @param {boolean} ctx.atMe
- * @param {object} ctx.state       会话状态（会写 silentUntil 等）
- * @param {number} ctx.nowMs
- * @param {string} ctx.key
- * @returns {object|null} decision
- */
-function cannedReply(bot, { msg, text, isGroup, isMaster, atMe, state, nowMs, key }) {
+// 群里只提示查询渠道，账号信息只在已认证主人的私聊中返回。
+function cannedReply({ msg, text, isGroup, isMaster, atMe, key }) {
+  if (isGroup && !atMe) return null;
   const ask = String(text || '').trim();
-  // 这些分支不看 atMe 就能触发，群里旁人随口一句话（子串就命中）会被误登记/误回答。
-  // 群聊没 @ 不接，私聊照旧。
-  const canAnswer = Boolean(atMe) || !isGroup;
-
-  // 群成员发言次数排名已按用户要求删除：不再统计任何人说了几句，
-  // 「群里都有谁 / 谁最活跃」交给模型正常回答。
-
-  // 查自己的微信号（只告诉主人）
-  if (canAnswer && /我(的)?微信(号)?(是)?(多少|啥|什么)/.test(ask)) {
-    const canned = isMaster ? `你的微信号是 ${msg.senderId || '未知'}` : '这个不告诉你';
-    return { action: 'reply', key, msg, atMe, canned, reason: 'self_wxid' };
-  }
-
-  // 「休息模式」（我去玩了 / 我回来了 / away.json 排队补发）已按用户要求整段删除：
-  // 桥接不再因游戏或离开而暂停发送，也不再排队补发。
-
-  return null;
+  if (!/^(?:请问[，, ]*)?我的?微信(?:号)?是?(?:多少|啥|什么)(?:呀|啊|呢)?[?？。！!]*$/.test(ask)) return null;
+  const canned = !isMaster ? '仅限已绑定的主人查询。'
+    : isGroup ? '请在私聊中查询。' : '你的微信内部 ID 是 ' + msg.senderId;
+  return { action: 'reply', key, msg, atMe, canned, reason: 'self_wxid' };
 }
 
 module.exports = { cannedReply, dismissReply };

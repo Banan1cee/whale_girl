@@ -41,11 +41,6 @@ function formatStamp(ts, timeZone = '') {
   return time.formatStamp(t, timeZone);
 }
 
-/** 只留文字，用来比较「是不是把对方的话重复了一遍」 */
-function normalizeForCompare(s) {
-  return String(s || '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
-}
-
 function clampInt(v, min, max, fallback) {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
@@ -62,7 +57,6 @@ module.exports = {
   sanitizeForModel,
   nameMatches,
   formatStamp,
-  normalizeForCompare,
   clampInt,
   stripInternalTimestamps,
 };

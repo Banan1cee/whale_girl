@@ -667,6 +667,13 @@
       "requiresConsent": false,
       "enabled": true
     },
+    "stickers.retry@1": {
+      "inputSchema": "stickers.retry.input@1",
+      "outputSchema": "stickers.retry.output@1",
+      "sideEffect": "external-message",
+      "requiresConsent": true,
+      "enabled": true
+    },
     "stickers.ack@1": {
       "inputSchema": "stickers.ack.input@1",
       "outputSchema": "json",
@@ -4404,6 +4411,54 @@
       ],
       "additionalProperties": false
     },
+    "stickers.retry.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "attemptId": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
+      },
+      "required": [
+        "id",
+        "attemptId"
+      ],
+      "additionalProperties": false
+    },
+    "stickers.retry.output@1": {
+      "type": "object",
+      "properties": {
+        "item": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 36,
+              "maxLength": 36
+            },
+            "status": {
+              "type": "string",
+              "const": "queued"
+            }
+          },
+          "required": [
+            "id",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "additionalProperties": false
+    },
     "stickers.ack.input@1": {
       "type": "object",
       "properties": {
@@ -4420,6 +4475,66 @@
         "error": {
           "type": "string",
           "maxLength": 500
+        },
+        "delivery": {
+          "type": "object",
+          "properties": {
+            "phase": {
+              "type": "string",
+              "enum": [
+                "resolve",
+                "open",
+                "title",
+                "prepare",
+                "attachment",
+                "submit",
+                "receipt"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "ambiguous_title",
+                "no_searchable_alias",
+                "target_unresolved",
+                "open_failed",
+                "window_unavailable",
+                "title_mismatch",
+                "account_changed",
+                "account_unverified",
+                "activity_blocked",
+                "precheck_failed",
+                "clipboard_unavailable",
+                "draft_present",
+                "image_invalid",
+                "action_uncertain",
+                "confirmed",
+                "receipt_missing"
+              ]
+            },
+            "attachmentStarted": {
+              "type": "boolean"
+            },
+            "submitAttempted": {
+              "type": "boolean"
+            },
+            "draftMayRemain": {
+              "type": "boolean"
+            },
+            "resolvedId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "phase",
+            "reason",
+            "attachmentStarted",
+            "submitAttempted",
+            "draftMayRemain"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -5229,6 +5344,15 @@
             "label": {
               "type": "string",
               "maxLength": 120
+            },
+            "relationship": {
+              "type": "string",
+              "enum": [
+                "unknown",
+                "friend",
+                "group",
+                "service"
+              ]
             }
           },
           "required": [
@@ -5316,6 +5440,15 @@
               "label": {
                 "type": "string",
                 "maxLength": 120
+              },
+              "relationship": {
+                "type": "string",
+                "enum": [
+                  "unknown",
+                  "friend",
+                  "group",
+                  "service"
+                ]
               }
             },
             "required": [
@@ -5328,6 +5461,47 @@
             "additionalProperties": false
           },
           "maxItems": 2000
+        },
+        "matched": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "users": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "groups": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "services": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unknown": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "excluded": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "database",
+            "search_fallback"
+          ]
         }
       },
       "required": [
@@ -5358,6 +5532,22 @@
         },
         "complete": {
           "type": "boolean"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "database",
+            "search_fallback"
+          ]
+        },
+        "excluded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "refreshRequest": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
@@ -5382,6 +5572,24 @@
         "account": {
           "type": "string",
           "maxLength": 120
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "database",
+            "search_fallback"
+          ]
+        },
+        "excluded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stale": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -5856,7 +6064,8 @@
         "stickers.read", "stickers.write", "diagnostics.read", "plugins.read",
         "voice.read", "voice.write", "moments.read", "moments.write", "persona.content.read", "persona.content.write", "bridge.read", "reminders.settings.read", "reminders.settings.write",
         "persona.presets.read", "persona.presets.write", "bridge.control", "moments.content.read",
-        "navigation", "storage", "window"
+        "navigation", "storage", "window",
+        "features.embed", "features.invoke", "settings.fields.read", "settings.fields.write"
       ],
       "settings": {
         "maxItems": 50,

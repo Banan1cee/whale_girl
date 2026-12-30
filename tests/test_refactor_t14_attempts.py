@@ -54,7 +54,19 @@ class SafeFixture(unittest.TestCase):
         for effect in self.effects:
             effect.assert_not_called()
 
-    def runtime(self, background=False):
+    def runtime(self, background=False, *, native_composer=False):
+        if not native_composer:
+            # 这里验证发送预算与回执，原生按键和焦点由 test_uia_submission 单独验证。
+            from send_input import input_value
+            def inert(runtime, driver, operation, pause, cancelled):
+                def send(text, member):
+                    writer.expected = text
+                    if member:
+                        return runtime.gui.at_member(member, text, who=None, verify=False)
+                    return driver.send_text(text)
+                writer = SimpleNamespace(verify_chat=Mock(), send=send, value=lambda: input_value(driver))
+                return writer
+            self.enterContext(patch('uia_submit.Composer', inert))
         self.state.SEND_STATE.update(active=False, start=0.0, budget=40.0)
         g = SimpleNamespace(time=SimpleNamespace(time=lambda: self.wall[0], monotonic=lambda: self.mono[0], sleep=Mock()),
             BACKGROUND_SEND=True, STICKER_TEST_ON=False, BG_SEND={'enabled': background, 'fallback': True},
@@ -401,33 +413,25 @@ class AttemptTests(SafeFixture):
         fresh.send_msg.assert_not_called()
 
     def test_keyboard_requires_own_account_database_evidence_for_confirmed(self):
+        from keyboard_fixture import KeyboardFixture
         module = importlib.import_module('send_attempt')
         for own, account_changes, expected in ((True, False, 'confirmed'),
                                                (False, False, 'uncertain'), (True, True, 'uncertain')):
             with self.subTest(own=own, account_changes=account_changes):
                 runtime, g, uia, methods = self.runtime()
-                runtime.ACCOUNT['hwnd'] = 123
-                runtime.gui._get_uia.return_value = uia
-                db = SimpleNamespace(account='fixture-account', wxid='fixture-self')
+                desktop = KeyboardFixture(self, runtime, uia)
+                db = runtime.db
                 def messages(*args, **kwargs):
                     if account_changes:
                         db.wxid = 'fixture-other-account'
                     return [{'create_time': 10001, 'content': 'fixture text',
                              'sender_username': 'fixture-self' if own else 'fixture-other'}]
                 db.get_messages = Mock(side_effect=messages)
-                runtime.db = db
-                keys = Mock()
-                native = SimpleNamespace(GetForegroundWindow=lambda: 123, keybd_event=keys)
-                clipboard = SimpleNamespace(OpenClipboard=Mock(), CloseClipboard=Mock(), EmptyClipboard=Mock(),
-                    GetClipboardData=Mock(return_value='fixture-old-clipboard'), SetClipboardData=Mock(), CF_UNICODETEXT=13)
-                modules = {'win32api': SimpleNamespace(), 'win32gui': SimpleNamespace(),
-                           'win32con': SimpleNamespace(VK_CONTROL=17, VK_RETURN=13), 'win32clipboard': clipboard}
-                with patch.dict(sys.modules, modules), patch.object(ctypes, 'windll', SimpleNamespace(user32=native), create=True):
-                    self.assertTrue(methods['keyboard_send'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+                self.assertTrue(methods['keyboard_send'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
                 self.assertEqual(module.last_result().status, expected)
-                enters = [call for call in keys.call_args_list if call.args[0] == 13 and call.args[2] == 0]
+                enters = [call for call in desktop.native.keybd_event.call_args_list if call.args[0] == 13 and call.args[2] == 0]
                 self.assertEqual(len(enters), 2, 'one search Enter and one composer Enter only')
-                clipboard.SetClipboardData.assert_any_call(13, 'fixture-old-clipboard')
+                desktop.clipboard.SetClipboardData.assert_any_call(13, 'fixture-old-clipboard')
 
 
 class BudgetTests(SafeFixture):

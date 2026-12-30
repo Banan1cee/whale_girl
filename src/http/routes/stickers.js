@@ -66,6 +66,24 @@ module.exports = function register(router) {
       })();
     }
 
+    if (pathname === '/api/stickers/recent' && method === 'GET') {
+      return json(res, 200, { ok: true, ...service.recentDeliveries() });
+    }
+
+    if (pathname === '/api/stickers/retry' && method === 'POST') {
+      return (async () => {
+        const body = await readBody(req, 1024);
+        if (!body || Object.keys(body).length !== 2 ||
+            ![body.id, body.attemptId].every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id))) {
+          return json(res, 400, { ok:false, error:'仅接受原任务和当前尝试的编号' });
+        }
+        service.requireEnabled();
+        if (generation !== service.generation) return json(res, 409, { ok:false, error:'开关已变化，请刷新' });
+        const out = await hostCall(runtime, 'stickers.retry@1', body);
+        return json(res, 202, { ok:true, ...out });
+      })();
+    }
+
     if (pathname === '/api/stickers/status' && method === 'GET') {
       // 异步扫描 + 1.5s 结果缓存：启动器 2s 拉一次，别每次都全量同步扫库
       return service.statusAsync(info.url.searchParams.get('queueOnly') === '1')
@@ -310,6 +328,7 @@ module.exports = function register(router) {
           id: body && body.id,
           status: body && body.status,
           error: body && body.error,
+          delivery: body?.delivery,
         });
         return json(res, 200, { ok: true, ...out });
       })();

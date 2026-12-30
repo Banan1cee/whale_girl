@@ -10,6 +10,7 @@ import 'package:whale_launcher/app/launcher_controller.dart';
 import 'package:whale_launcher/app/launcher_theme.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/config/launcher_ui_config.dart';
+import 'package:whale_launcher/data/theme/theme_features.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/pages/stickers_page.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
@@ -79,6 +80,7 @@ class _PackHarness {
     WidgetTester tester, {
     Future<XFile?> Function()? pickPackFile,
     Future<String?> Function(String suggestedName)? choosePackSavePath,
+    bool embedded = false,
     double width = 1440,
   }) async {
     tester.view.physicalSize = Size(width, 1200);
@@ -127,17 +129,25 @@ class _PackHarness {
         nodeReady: true,
       );
     addTearDown(controller.dispose);
+    final page = StickersPage(
+      controller: controller,
+      pickPackFile: pickPackFile,
+      choosePackSavePath: choosePackSavePath,
+    );
     await tester.pumpWidget(
       LauncherTheme(
         colors: LauncherColors.dark(),
         config: const LauncherUiConfig(),
         child: MaterialApp(
           home: Scaffold(
-            body: StickersPage(
-              controller: controller,
-              pickPackFile: pickPackFile,
-              choosePackSavePath: choosePackSavePath,
-            ),
+            body: embedded
+                ? ThemeFeatureScope(
+                    feature: ThemeFeature.byId['stickers.packs']!,
+                    bindings: ThemeFeatureBindings(),
+                    flat: true,
+                    child: page,
+                  )
+                : page,
           ),
         ),
       ),
@@ -151,8 +161,11 @@ class _PackHarness {
       ];
 }
 
-Future<void> settleIo(WidgetTester tester) async {
-  for (var index = 0; index < 10; index++) {
+Future<void> settleIo(WidgetTester tester, {Finder? until}) async {
+  // A real Windows file read may finish after the fake frame clock has
+  // settled. Wait for the actual preview before checking the request body.
+  for (var index = 0; index < (until == null ? 10 : 200); index++) {
+    if (until != null && until.evaluate().isNotEmpty) break;
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 20)),
     );
@@ -161,11 +174,12 @@ Future<void> settleIo(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> tapAndSettle(WidgetTester tester, Finder finder) async {
+Future<void> tapAndSettle(WidgetTester tester, Finder finder,
+    {Finder? until}) async {
   await tester.ensureVisible(finder);
   await tester.pumpAndSettle();
   await tester.tap(finder);
-  await settleIo(tester);
+  await settleIo(tester, until: until);
 }
 
 Finder button(String label) => find.widgetWithText(LauncherButton, label);
@@ -405,77 +419,94 @@ void main() {
     expect(find.textContaining('已安装「示例表情包」'), findsOneWidget);
   });
 
-  testWidgets(
-      'local ZIP import previews and confirms without requesting the market',
-      (tester) async {
-    final temp = Directory.systemTemp.createTempSync('sticker-pack-test-');
-    addTearDown(() => temp.delete(recursive: true));
-    final file = File('${temp.path}/local.zip')
-      ..writeAsBytesSync(<int>[80, 75, 3, 4, 1, 2, 3]);
-    final encoded = base64Encode(file.readAsBytesSync());
-    const previewSha = 'cccccccccccccccccccccccccccccccc'
-        'cccccccccccccccccccccccccccccccc';
-    final harness = _PackHarness(
-      status: <String, dynamic>{
-        'ok': true,
-        'enabled': true,
-        'mode': 'smart',
-        'dir': '',
-        'emotions': const <Object>[],
-      },
-      onRequest: (path, body) async {
-        if (path == '/api/stickers/packs/preview') {
-          return <String, dynamic>{
-            'ok': true,
-            'manifest': _manifest(id: 'local-demo', name: '本地导入包'),
-            'images': <_Json>[
-              <String, dynamic>{
-                'data': _pngBase64,
-                'mime': 'image/png',
-                'summary': '本地图片',
-                'meaning': '本地含义',
-              },
-            ],
-            'rebuilt': 1,
-            'sha256': previewSha,
-          };
-        }
-        if (path == '/api/stickers/packs/install') {
-          return <String, dynamic>{
-            'ok': true,
-            'manifest': _manifest(id: 'local-demo', name: '本地导入包'),
-            'rebuilt': 1,
-          };
-        }
-        return <String, dynamic>{'ok': false, 'error': 'unexpected $path'};
-      },
-    );
-    await harness.mount(
-      tester,
-      pickPackFile: () async => XFile(file.path),
-    );
-    expect(harness.catalogCalls, 0);
+  for (final mode in ['native', 'embedded', 'command']) {
+    final embedded = mode != 'native';
+    testWidgets(
+        'local ZIP import previews and confirms without requesting the market, mode = $mode',
+        (tester) async {
+      final temp = Directory.systemTemp.createTempSync('sticker-pack-test-');
+      addTearDown(() => temp.delete(recursive: true));
+      final file = File('${temp.path}/local.zip')
+        ..writeAsBytesSync(<int>[80, 75, 3, 4, 1, 2, 3]);
+      final encoded = base64Encode(file.readAsBytesSync());
+      const previewSha = 'cccccccccccccccccccccccccccccccc'
+          'cccccccccccccccccccccccccccccccc';
+      final harness = _PackHarness(
+        status: <String, dynamic>{
+          'ok': true,
+          'enabled': true,
+          'mode': 'smart',
+          'dir': '',
+          'emotions': const <Object>[],
+        },
+        onRequest: (path, body) async {
+          if (path == '/api/stickers/packs/preview') {
+            return <String, dynamic>{
+              'ok': true,
+              'manifest': _manifest(id: 'local-demo', name: '本地导入包'),
+              'images': <_Json>[
+                <String, dynamic>{
+                  'data': _pngBase64,
+                  'mime': 'image/png',
+                  'summary': '本地图片',
+                  'meaning': '本地含义',
+                },
+              ],
+              'rebuilt': 1,
+              'sha256': previewSha,
+            };
+          }
+          if (path == '/api/stickers/packs/install') {
+            return <String, dynamic>{
+              'ok': true,
+              'manifest': _manifest(id: 'local-demo', name: '本地导入包'),
+              'rebuilt': 1,
+            };
+          }
+          return <String, dynamic>{'ok': false, 'error': 'unexpected $path'};
+        },
+      );
+      await harness.mount(
+        tester,
+        embedded: embedded,
+        pickPackFile: () async => XFile(file.path),
+      );
+      expect(harness.catalogCalls, 0);
 
-    await tapAndSettle(tester, button('导入本地ZIP'));
-    expect(harness.catalogCalls, 0,
-        reason: 'local import must remain fully local to list/preview/install');
-    expect(harness.bodiesFor('/api/stickers/packs/preview'), <_Json>[
-      <String, dynamic>{'data': encoded},
-    ]);
-    expect(find.text('本地图片'), findsOneWidget);
-    expect(find.text('确认安装'), findsOneWidget);
+      Future<void>? importing;
+      if (mode == 'command') {
+        final scope =
+            tester.widget<ThemeFeatureScope>(find.byType(ThemeFeatureScope));
+        final action = scope.bindings.commands['importLocal'];
+        expect(action?.run, isNotNull,
+            reason: 'Expose local ZIP import in the theme');
+        importing = Future.sync(action!.run!);
+        await settleIo(tester, until: find.text('确认安装'));
+      } else {
+        await tapAndSettle(tester, button('导入本地ZIP'), until: find.text('确认安装'));
+      }
+      expect(harness.catalogCalls, 0,
+          reason:
+              'local import must remain fully local to list/preview/install');
+      expect(harness.bodiesFor('/api/stickers/packs/preview'), <_Json>[
+        <String, dynamic>{'data': encoded},
+      ]);
+      expect(find.text('本地图片'), findsOneWidget);
+      expect(find.text('确认安装'), findsOneWidget);
 
-    await tapAndSettle(tester, button('确认安装'));
-    expect(harness.bodiesFor('/api/stickers/packs/install'), <_Json>[
-      <String, dynamic>{
-        'data': encoded,
-        'confirm': true,
-        'sha256': previewSha,
-      },
-    ]);
-    expect(harness.catalogCalls, 0);
-    expect(find.textContaining('已安装「本地导入包」'), findsOneWidget);
-  });
+      await tapAndSettle(tester, button('确认安装'));
+      await importing;
+      expect(harness.bodiesFor('/api/stickers/packs/install'), <_Json>[
+        <String, dynamic>{
+          'data': encoded,
+          'confirm': true,
+          'sha256': previewSha,
+        },
+      ]);
+      expect(harness.catalogCalls, 0);
+      expect(find.textContaining('已安装「本地导入包」'), findsOneWidget);
+    });
+  }
 
   testWidgets(
       'installed packs toggle, rebuild, uninstall, and damaged packs only uninstall',

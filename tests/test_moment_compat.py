@@ -28,6 +28,98 @@ except Exception as exc:  # CI 的纯 Python 环境可能没装 pywin32
 
 @unittest.skipUnless(AVAILABLE, SKIP_REASON)
 class MomentCompatTest(unittest.TestCase):
+    def test_partial_install_is_retryable_and_limits_only_affected_actions(self):
+        def restored(self, content):
+            return True
+
+        with patch.object(Moment, '_type_comment', None):
+            self.assertFalse(moment_compat.install())
+            self.assertFalse(moment_compat.install('comment'))
+            self.assertFalse(moment_compat.install('comments_reply'))
+            self.assertTrue(moment_compat.install('like'))
+            self.assertTrue(moment_compat.install('comment', background=True))
+            Moment._type_comment = restored
+            self.assertTrue(moment_compat.install())
+            self.assertTrue(Moment._type_comment._whale_clear)
+            repaired = Moment._type_comment
+            self.assertTrue(moment_compat.install())
+            self.assertIs(Moment._type_comment, repaired)
+
+    def test_missing_no_right_click_guard_disables_foreground_like_and_comment(self):
+        with patch.object(Moment, '_invoke_action_menu', None):
+            self.assertFalse(moment_compat.install())
+            self.assertFalse(moment_compat.install('like'))
+            self.assertFalse(moment_compat.install('comment'))
+            self.assertTrue(moment_compat.install('reply'))
+            self.assertTrue(moment_compat.install('like', background=True))
+
+    def test_contiguous_wrapper_delegates_only_the_roi_and_restores_coordinates(self):
+        calls = []
+
+        def upstream(self, screen, template, x, y, w, h, scales=None, min_ncc=0.65):
+            calls.append((screen.shape, screen.flags.c_contiguous, template.flags.c_contiguous,
+                          x, y, w, h, scales, min_ncc))
+            return (0.95, 7, 9, 1.2) if min_ncc < .95 else None
+
+        with patch.object(Moment, '_match_template_multi', upstream):
+            self.assertTrue(moment_compat._install_contiguous_patch())
+            pixels = np.zeros((40, 50, 3), dtype=np.uint8)[:, :, ::-1]
+            template = pixels[5:16, 4:15]
+            match = Moment._match_template_multi
+            self.assertEqual(match(None, pixels, template, 13, 8, 24, 22, (1.2,), .85), (.95, 20, 17, 1.2))
+            self.assertEqual(calls, [((22, 24, 3), True, True, 0, 0, 24, 22, (1.2,), .85)])
+            self.assertIsNone(match(None, pixels, template, 13, 8, 24, 22, min_ncc=.99))
+
+    def test_incompatible_template_signature_is_detected_at_install(self):
+        with patch.object(Moment, '_match_template_multi', lambda self, screen: None):
+            self.assertFalse(moment_compat.install())
+            self.assertFalse(moment_compat.install('like', background=True))
+            self.assertTrue(moment_compat.install('reply', background=True))
+
+    def test_like_rechecks_after_upstream_button_lookup(self):
+        moment = object.__new__(Moment)
+        mouse, permission = Mock(), Mock(return_value=True)
+        moment._locate_more_click = Mock(return_value=True)
+
+        def lookup(*args, **kwargs):
+            permission.return_value = False
+            return SimpleNamespace(BoundingRectangle=SimpleNamespace(left=10, right=40, top=20, bottom=40))
+
+        moment._find_float_button = lookup
+        self.assertTrue(moment_compat.bind_permission(moment, 'like', permission))
+        with patch.dict(sys.modules, pyautogui=mouse), patch('wechatauto.rhythm.gate'):
+            self.assertFalse(moment.Like(Mock()))
+        mouse.click.assert_not_called()
+
+    def test_comment_revoked_during_ocr_neither_clicks_nor_presses_enter(self):
+        moment = object.__new__(Moment)
+        mouse, permission = Mock(), Mock(return_value=True)
+        self.assertTrue(moment_compat.bind_permission(moment, 'comment', permission))
+
+        def ocr(*args, **kwargs):
+            permission.return_value = False
+            return SimpleNamespace(returncode=0, stdout='[{"text":"发送","x":10,"y":10,"w":80,"h":20}]')
+
+        with patch.object(Moment, '_click_comment_send', lambda self: WxResponse.failure('no match')), \
+                patch.object(moment_compat, '_comment_region', return_value=(0, 0, 100, 100)), \
+                patch.dict(sys.modules, pyautogui=mouse), patch('PIL.ImageGrab.grab', side_effect=OSError), \
+                patch('subprocess.run', side_effect=ocr) as run:
+            self.assertTrue(moment_compat.install('comment'))
+            self.assertFalse(moment._click_comment_send())
+        run.assert_called_once()
+        mouse.click.assert_not_called()
+        mouse.press.assert_not_called()
+
+    def test_comment_clear_error_stops_before_pasting(self):
+        moment = object.__new__(Moment)
+        keyboard, paste = Mock(), Mock()
+        keyboard.hotkey.side_effect = OSError
+        with patch.object(Moment, '_type_comment', lambda self, content: paste(content)), \
+                patch.dict(sys.modules, pyautogui=keyboard):
+            self.assertTrue(moment_compat.install('comment'))
+            self.assertFalse(moment._type_comment('new comment'))
+        paste.assert_not_called()
+
     def test_publisher_and_keyword_must_both_match(self):
         posts = [
             {'nickname': 'Peer', 'text': 'winter'},

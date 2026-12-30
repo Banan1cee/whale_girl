@@ -88,6 +88,53 @@ class LauncherThemePackage {
   final double backgroundOpacity;
   final Map<String, dynamic> runtime;
 
+  static const currentSdk = '1.1.0';
+  static const permissionNames = {
+    'runtime.read',
+    'runtime.control',
+    'settings.read',
+    'settings.write',
+    'persona.read',
+    'persona.write',
+    'reminders.read',
+    'reminders.write',
+    'stickers.read',
+    'stickers.write',
+    'diagnostics.read',
+    'plugins.read',
+    'voice.read',
+    'voice.write',
+    'moments.read',
+    'moments.write',
+    'persona.content.read',
+    'persona.content.write',
+    'bridge.read',
+    'reminders.settings.read',
+    'reminders.settings.write',
+    'persona.presets.read',
+    'persona.presets.write',
+    'bridge.control',
+    'moments.content.read',
+    'navigation',
+    'features.embed',
+    'features.invoke',
+    'settings.fields.read',
+    'settings.fields.write',
+    'storage',
+    'window'
+  };
+  String get negotiatedSdk {
+    final compatibility = metadata['compatibility'];
+    return compatibility is Map && compatibility['sdk'] == '1.0.0'
+        ? '1.0.0'
+        : currentSdk;
+  }
+
+  bool get embedsFeatures {
+    final permissions = metadata['permissions'];
+    return permissions is List && permissions.contains('features.embed');
+  }
+
   bool supportsHost({required String platform, required String sdkVersion}) {
     final compatibility = metadata['compatibility'];
     if (compatibility is! Map) return true;
@@ -449,36 +496,7 @@ class LauncherThemePackage {
       }
     }
     final permissions = result['permissions'];
-    const allowed = {
-      'runtime.read',
-      'runtime.control',
-      'settings.read',
-      'settings.write',
-      'persona.read',
-      'persona.write',
-      'reminders.read',
-      'reminders.write',
-      'stickers.read',
-      'stickers.write',
-      'diagnostics.read',
-      'plugins.read',
-      'voice.read',
-      'voice.write',
-      'moments.read',
-      'moments.write',
-      'persona.content.read',
-      'persona.content.write',
-      'bridge.read',
-      'reminders.settings.read',
-      'reminders.settings.write',
-      'persona.presets.read',
-      'persona.presets.write',
-      'bridge.control',
-      'moments.content.read',
-      'navigation',
-      'storage',
-      'window'
-    };
+    const allowed = permissionNames;
     if (permissions != null &&
         (permissions is! List ||
             permissions.toSet().length != permissions.length ||
@@ -835,7 +853,13 @@ class LauncherThemePackage {
             'controls.${entry.key}',
             entry.key == 'switch'
                 ? const {'padding', 'tapTarget'}
-                : entry.value.keys.toSet());
+                : {...entry.value.keys, if (entry.key == 'checkbox') 'style'});
+        if (entry.key == 'checkbox' &&
+            item is Map<String, dynamic> &&
+            item['style'] != null &&
+            !const {'box', 'switch'}.contains(item['style'])) {
+          throw const LauncherThemeException('controls.checkbox.style 无效。');
+        }
         if (item is Map<String, dynamic>) {
           for (final field in entry.value.entries) {
             if (item[field.key] != null) {
@@ -1082,6 +1106,7 @@ class LauncherChromeTokens {
     this.topBarShowStatus = true,
     this.topBarActions = const <String>[
       'announcement',
+      'theme',
       'settings',
       'restart',
       'power'
@@ -1092,6 +1117,7 @@ class LauncherChromeTokens {
     this.inputStyle = 'filled',
     this.inputHeight = 40,
     this.inputRadius = LauncherTokens.radiusField,
+    this.checkboxAsSwitch = false,
     this.checkboxSize = 16,
     this.checkboxRadius = 4,
     this.checkboxGap = 7,
@@ -1123,7 +1149,10 @@ class LauncherChromeTokens {
       topBarBrandIcon,
       buttonStyle,
       inputStyle;
-  final bool navigationLabels, topBarShowVersion, topBarShowStatus;
+  final bool navigationLabels,
+      topBarShowVersion,
+      topBarShowStatus,
+      checkboxAsSwitch;
   final double navigationWidth,
       topBarHeight,
       buttonHeight,
@@ -1192,6 +1221,7 @@ class LauncherChromeTokens {
       inputHeight: _chromeNum(package, 'input', 'height', 40),
       inputRadius:
           _chromeNum(package, 'input', 'radius', LauncherTokens.radiusField),
+      checkboxAsSwitch: _controlMap(package, 'checkbox')['style'] == 'switch',
       checkboxSize: _controlNum(package, 'checkbox', 'size', 16),
       checkboxRadius: _controlNum(package, 'checkbox', 'radius', 4),
       checkboxGap: _controlNum(package, 'checkbox', 'gap', 7),

@@ -996,7 +996,6 @@ class ReceiverMixin:
             _mention = G.mention.analyze(
                 mention_text, _names, self.display_name(username) if is_group else '')
             addressed = bool(_mention['addressed']) or at_me_pat
-            _structured = None
             if is_group and '@' in mention_text:
                 # 优先用 source 里的 atuserlist（wxid），昵称改名也不会漏；
                 # 读不到再退回显示名匹配。
@@ -1004,24 +1003,7 @@ class ReceiverMixin:
                     self.db, username, msg, self.self_identity_ids())
                 if _structured is not None:
                     addressed = bool(_structured)
-            _bare_mention = _mention['bare_any'] if _structured else _mention['bare_self']
-            if username.endswith('@chatroom') and addressed and _bare_mention and quote is None:
-                try:
-                    for m in self.db.get_messages(username, limit=12):
-                        if m.get('type') != '文本':
-                            continue
-                        if (m.get('sender_username') or '') != sender:
-                            continue
-                        prev = G.fix_garbled((m.get('content') or '').strip())
-                        prev = __import__('re').sub('^[A-Za-z0-9_\\-]{4,}:\\s*', '', prev).strip()
-                        # 上一条如果已经叫过她，就不是「裸 @ 补问题」的素材。
-                        # 这里必须用和 @ 解析同一套名字/归一化，不能用短别名的子串匹配。
-                        if prev and not G.mention.contains_name(prev, _names):
-                            content = prev
-                            G.log('补上一条问题：', G.safe_text(prev))
-                            break
-                except Exception as e:
-                    G.log('补问题失败：', repr(e))
+            # 只上报本条原文，旧消息由内核按发言人纳入历史，不能重放成新指令。
             _mentioned_names = list(_mention['mentioned_names'])
             if is_group and not addressed and '@' in mention_text:
                 # 同一组「@对象」在每个群只提醒一次，避免正常 @ 别人也刷屏。

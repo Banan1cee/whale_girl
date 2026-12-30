@@ -356,8 +356,17 @@ class MomentsReader:
             return
         action = job.get('action', 'read')
         result = {'id': job['id'], 'account': account}
+        # 定位、OCR 和限流可能跨过撤权或换号。一次拒绝应结束本次任务，不能被后续兜底恢复。
+        denied = False
+
+        def permitted():
+            nonlocal denied
+            if not denied:
+                denied = self._account() != account or not self._permission_allowed(job['id'], account)
+            return not denied
+
         try:
-            if action != 'publish' and not self._permission_allowed(job['id'], account):
+            if action != 'publish' and not permitted():
                 # 复核失败时不执行，也不把未执行的取消伪装成互动失败。
                 return
             if action == 'read':
@@ -374,12 +383,12 @@ class MomentsReader:
                 if not requested_account or requested_account != account:
                     result.update(status='failed', error='account_mismatch')
                 # 前面的 permission 是领取时闸口。发送动作前再读一次状态，避免排队期间设置、账号或任务授权变化。
-                elif not self._permission_allowed(job['id'], account):
+                elif not permitted():
                     return
                 else:
                     # 另把权限门传到 GUI 执行器，在目标复核完成、发送调用紧前再确认一次。
                     query = dict(job['query'])
-                    query['_permission_allowed'] = lambda: self._permission_allowed(job['id'], account)
+                    query['_permission_allowed'] = permitted
                     outcome = self.interact(action, query) if self.interact else 'unsupported'
                     if isinstance(outcome, dict):
                         result.update(outcome)
@@ -400,11 +409,12 @@ class MomentsReader:
                 result.update(publishStatus=status, error=code)
             elif self.interact:
                 query = dict(job['query'])
-                if action == 'comment' and query.get('autoComment') is True:
-                    query['_permission_allowed'] = lambda: self._permission_allowed(job['id'], account)
+                query['_permission_allowed'] = permitted
                 outcome = self.interact(action, query)
                 # perform() 成功返回 True；失败返回固定错误码，便于内核给出准确提示。
-                if outcome is True:
+                if denied:
+                    result['error'] = 'permission_denied'
+                elif outcome is True:
                     result['performed'] = True
                 else:
                     result['error'] = outcome if isinstance(outcome, str) else 'interaction_failed'

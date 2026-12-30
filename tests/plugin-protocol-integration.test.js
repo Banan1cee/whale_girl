@@ -130,9 +130,6 @@ test('takeover replies go through host bubbles, store and per-session quota', as
   config.chat.groupMaxChars = 20;
   config.chat.maxBubbles = 1;
   config.group.maxRepliesPerMinute = 5;
-  // 关闭随机补表情：否则纯标点可能被宿主补一个 emoji 气泡，就不构成「清理后无正文」。
-  // （persona 存储会把 emojiLevel 覆盖成空串，所以这里显式给一个趋近 0 的正概率。）
-  config.chat.emojiChance = 1e-9;
   config.gateway.wechat.inboundToken = 'test-govern-token';
   fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify(config));
   installPlugin(root, {
@@ -157,10 +154,10 @@ test('takeover replies go through host bubbles, store and per-session quota', as
     return res.json();
   };
 
-  // 空回复：插件只回了标点，宿主清理后没有可发正文，结果阶段直接忽略，不落库、不占配额。
+  // 空回复：插件只回了内部时间标记，宿主清理后没有可发正文，结果阶段直接忽略，不落库、不占配额。
   // （reply 为空串会在输出契约层被判 invalid_capability_output，那是失败语义，不在本卡范围。）
   pluginReply.action = 'reply';
-  pluginReply.reply = '。';
+  pluginReply.reply = '[01-02 03:04]';
   const empty = await receive('govern-empty');
   assert.deepEqual([empty.action, empty.reason], ['ignore', 'empty_reply']);
   const key = 'wechat:u:govern-chat';
@@ -177,17 +174,14 @@ test('takeover replies go through host bubbles, store and per-session quota', as
   assert.ok(Array.from(replied.reply).length <= 20, '回复要受 privateMaxChars 约束：' + replied.reply);
   assert.notEqual(replied.reply, pluginReply.reply);
   assert.ok(replied.reply.endsWith('…'));
-  // finalize 会把气泡末尾的省略号再剥掉，所以气泡是最终正文的前缀，不是逐字相等。
   assert.equal(replied.bubbles.length, 1);
-  assert.ok(replied.reply.startsWith(replied.bubbles[0]));
+  assert.equal(replied.reply, replied.bubbles[0]);
   assert.equal(replied.bubbles[0], replied.bubbles[0].trim());
   assert.ok(!replied.bubbles.includes('插件自带气泡'));
 
-  // 接管回复也进正常记忆。落库发生在字数截断之前（与普通回复一致），
-  // 所以存的是清理后的原正文，长度不小于发出去的截断正文。
+  // 接管回复与普通回复一样，只记录最终可发正文。
   assert.equal(assistantCount(), 1);
-  assert.ok(storedText().startsWith(replied.bubbles[0]));
-  assert.ok(Array.from(storedText()).length >= Array.from(replied.reply).length);
+  assert.equal(storedText(), replied.reply);
 
   // 群聊走同一套结果阶段：groupMaxChars 同样生效，气泡仍由宿主决定。
   const groupReplied = await receive('govern-group', {

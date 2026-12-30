@@ -41,7 +41,6 @@ const { INSULT_RE } = require('../core/trigger');
 const addressing = require('../core/addressing');
 const sessionState = require('../core/sessionState');
 const context = require('../core/context');
-const { isEcho } = require('../core/echo');
 const { extractMentionNames } = require('../core/mentions');
 const { cannedReply, dismissReply } = require('./stages/canned');
 const reminderCore = require('../core/reminder');
@@ -49,7 +48,6 @@ const stickers = require('../adapters/stickers');
 const stickerMeanings = require('../adapters/stickerMeanings');
 const voiceReply = require('../core/voiceReply');
 const envInfo = require('../services/envInfo');
-const { LIMITS } = require('../memory/constants');
 const memory = require('../memory');
 const tokenCalibration = require('../memory/calibration');
 const budgetPricing = require('../services/budget');
@@ -111,7 +109,7 @@ const usage = require('./usage').createUsage({ memoryBudget, budgetPricing });
 const { createFinalizer, splitActionControlMarks, stripActionControlMarks } = require('./finalize');
 const ACTION_MARK_STRIPPERS = { stripSilenceMark, stripStickerMarks, stripPatMark };
 const HOST_MODEL_ACTIONS = Symbol('hostModelActions');
-const finalizer = createFinalizer({ persona, LIMITS, isEcho, stripInternalTimestamps, stripSilenceMark, stripStickerMarks, stripPatMark, isFeatureOn: features.isOn, textMeta, describeError });
+const finalizer = createFinalizer({ persona, stripInternalTimestamps, stripSilenceMark, stripStickerMarks, stripPatMark, isFeatureOn: features.isOn, describeError });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -519,7 +517,7 @@ class Bot {
     }
   }
 
-  /** 最近别人说过的原话（含当前这条），用来判断她是不是在复读 */
+  /** 最近的用户原话，供联网搜索理解追问 */
   recentHeard(decision, limit = 6) {
     const msg = (decision && decision.msg) || {};
     const list = [];
@@ -536,20 +534,6 @@ class Bot {
       }
     } catch { /* ignore */ }
     return list;
-  }
-
-  /** 她最近说过的几句，用来避免自己复读自己 */
-  recentOwn(decision, limit = 4) {
-    try {
-      const key = decision && decision.key;
-      if (!key) return [];
-      return this.store.messages(key, 20)
-        .filter((m) => m.role === 'assistant' && m.text && !m.error)
-        .map((m) => String(m.text).trim())
-        .slice(-limit);
-    } catch {
-      return [];
-    }
   }
 
   normalize(msg) {
@@ -1036,32 +1020,9 @@ class Bot {
     }
 
     // 2) 记录收到的话（被忽略的也记，让它知道群里在聊什么）
-    // 只 @ 不说话时：看看这个人刚才是不是问过什么，直接接着回答上一个问题。
-    // 回填的是旧问题：标成 msg.recycled（M27），只拿它组装回复 —— 以前它会被当成新消息
-    // 再落一次库、再抽一遍事实、再登记一遍提醒、再执行一遍命令（副作用全部重放）。
-    // 纯「？」不要回填上一条问题：没 @ 她时它按不接处理（trigger 里的 question_mark），
-    // @ 她时也只当成「叫了一声没说事」；先回填会把原始问号吃掉，
-    // 用户 @ 她只发一个「？」却收到旧问题的答案。
-    if (isGroup && addressing.isAddressed(atMe, msg) && !String(clean.text || '').trim()) {
-      try {
-        const recent = this.store
-          .messages(key, 8)
-          .filter((m) => m.role === 'user' && m.text && String(m.text).trim().length > 1)
-          .filter((m) => String(m.text).trim() !== String(rawText).trim())
-          .filter((m) => {
-            if (msg.senderId && m.uid) return String(m.uid) === String(msg.senderId);
-            return !msg.senderName || String(m.name || '') === String(msg.senderName);
-          });
-        const last = recent[recent.length - 1];
-        if (last && this.now().getTime() - Number(last.ts || 0) < 180000) {
-          clean.text = String(last.text).trim();
-          msg.cleanText = clean.text;
-          msg.recycled = true; // 回填的旧问题：只用于组装回复，不重放副作用
-        }
-      } catch { /* ignore */ }
-    }
-
-    const hasText = Boolean(clean.text);
+    // 点名也是当前发言。旧问题只出现在带发言人的历史中，避免重放旧指令。
+    if (!clean.text && clean.hadAlias) msg.cleanText = rawText.trim();
+    const hasText = Boolean(msg.cleanText);
     // 入库之后末条就是本条，必须先取上一位发言人。
     if (isGroup && features.isOn(this.config, 'groupAddressGuard')) {
       let previous;
@@ -1070,7 +1031,7 @@ class Bot {
       msg.groupTarget = addressing.groupTarget({ msg, text: msg.spokenText ?? clean.text, previous, nowMs });
     }
     let appended = null;
-    if (hasText && !msg.recycled) {
+    if (hasText) {
       // 落库失败不能拖死这一轮：记忆/原文是加分项，回复本身要继续。
       // 以前这里没兜底，磁盘满 / 文件被占用时整条消息直接变成「不回话」。
       try {
@@ -1078,7 +1039,7 @@ class Bot {
           role: 'user',
           name: msg.senderName,
           uid: msg.senderId,
-          text: clean.text,
+          text: msg.cleanText,
           ts: nowMs,
           msgId: msg.msgId,
           addressedToBot: msg.addressedToBot,
@@ -1108,7 +1069,6 @@ class Bot {
       : (profile.nickname || msg.senderName || '');
     // 自述 / 纠正 / 手动记住的抽取在 Store.appendMessage 里同步完成：
     // 只写「当前 chat + 当前说话人」的卡，跨 chat 写入会直接抛错。
-    // 回填的旧问题（recycled）在上面的 appendMessage 处整体跳过，不会重复抽事实。
     let state = session.state;
     const muted = sessionState.isMuted(state, nowMs);
     // 基础检查通过后、触发判定前 observe 一次；失败不影响后续。
@@ -1131,7 +1091,7 @@ class Bot {
     }
     // 昵称对上了、senderId 却没对上：八成是 master.wxids 里填了微信号或昵称，微信里认不出来。
     // 每个 id 只提醒一次，别刷日志。
-    if (!isMaster && msg.platform === 'wechat' && masterHit.nameHit) {
+    if (masterHit.reason === 'name_blocked' && msg.platform === 'wechat') {
       const sid = String(msg.senderId || '(没有 id)');
       this._masterWarned = this._masterWarned || new Set();
       if (!this._masterWarned.has(sid) && this.logger) {
@@ -1143,14 +1103,14 @@ class Bot {
         );
       }
     }
-    // 后面生成的文本要判断「是不是在对主人说话」（例如不许带脏字回骂）
+    // 触发、工具及动作共用认证结果，昵称只通过 masterReason 传给称呼提示。
     msg.isMaster = isMaster;
 
     // 提醒：任何会话、任何人都能设（「十点半提醒我开会」）。
     // 放在最前面：群里没 @ 她也要能设，且不能被后面的静默/忽略逻辑挡掉。
-    // 回填的旧问题（recycled）不再登记一遍，否则只 @ 一下就多出一条重复提醒（M27）。
-    if (hasText && !msg.recycled) {
-      const reminderReply = await this.tryReminder({ msg, clean, key, now, nowMs, isGroup, atMe, signal: turn.signal });
+    const triggerClean = clean.replyText == null ? clean : { ...clean, text: clean.replyText };
+    if (triggerClean.text) {
+      const reminderReply = await this.tryReminder({ msg, clean: triggerClean, key, now, nowMs, isGroup, atMe, signal: turn.signal });
       if (reminderReply) return reminderReply;
     }
 
@@ -1158,7 +1118,6 @@ class Bot {
     // 显式 @/回复她、主人说话、正叫她的名字、明确骂她时不能被 60 秒前的
     // 旧 @ 记录一票否决，否则主人刚 @ 过同事下一句就被无视。
     const _earlyNames = addressing.herNames(this, msg);
-    const triggerClean = clean.replyText == null ? clean : { ...clean, text: clean.replyText };
     const _earlyForHer = addressing.isAddressed(atMe, msg)
       || isMaster
       || addressing.namedHerIn(triggerClean.text || '', _earlyNames)
@@ -1169,8 +1128,7 @@ class Bot {
     }
 
 
-    // 固定话术 · 退场分支：「让她滚 / 走吧 / 闭嘴」这类要先应一声再进静默，
-    // 必须排在静音/禁言闸门之前（被赶走也得有交代）；实现见 pipeline/stages/canned.js。
+    // 明确的退场指令先于普通接话处理。
     const dismiss = dismissReply(this, {
       msg,
       text: triggerClean.text,
@@ -1185,9 +1143,7 @@ class Bot {
 
     // 魔咒 / 管理员权限（只有绑定 ID 的主人在验证魔咒后可用）。
     // 非主人根本不进管理通道，连提示都不给，随后照常被静音/触发闸拦下。
-    // 这里用 isVerifiedOwner 而不是 matchMaster 的 isMaster：昵称命中不算绑定，
-    // 不能凭昵称给未绑定者发管理提示（权限判定仍在 handleAdmin 内，不在这里改）。
-    const adminReply = !isVerifiedOwner(this.config, msg) ? null : this.handleAdmin({ msg, clean, key, state, isMaster, nowMs });
+    const adminReply = isMaster ? this.handleAdmin({ msg, clean, key, state, isMaster, nowMs }) : null;
     if (adminReply) return adminReply;
 
     // 静音消息属于宿主基础闸：不触发、不进入插件门禁、不产生接话窗口副作用。
@@ -1227,7 +1183,7 @@ class Bot {
 
     try {
       const knowledge = require('../memory/knowledge');
-      const result = knowledge.command(this.config, msg, clean.text);
+      const result = knowledge.command(this.config, msg, triggerClean.text);
       if (result) return { action: 'reply', key, msg, atMe, canned: result, reason: 'knowledge_command' };
       msg.knowledge = knowledge.recall(this.config, msg, String(clean.text || '').slice(0, 500));
     } catch (error) {
@@ -1237,53 +1193,9 @@ class Bot {
       }
     }
 
-    // 固定话术：查自己的号等（canned.js）。
-    // 以前这些排在所有闸门前面（M19）：mute、禁言群、静默期、burst_limit 全挡不住；
-    // 现在挪到静音/禁言/限流之后 —— 被静音时一律不接，self_wxid 等分支
-    // 在 canned.js 里还补了「群聊没 @ 不接」的门。
-    const canned = cannedReply(this, {
-      msg,
-      text: clean.text,
-      isGroup,
-      isMaster,
-      atMe,
-      state,
-      nowMs,
-      key,
-    });
+    // 账号查询受静音、触发和限流约束，普通点名和标点交给当前角色。
+    const canned = cannedReply({ msg, text: triggerClean.text, isGroup, isMaster, atMe, key });
     if (canned) return canned;
-
-    // 整条就是已知缩写时走固定短回法，保证 kskbl 只回 zdjd，不让模型多发挥。
-    const fixedAbbrev = hasText && persona.abbrevReply ? persona.abbrevReply(clean.text) : '';
-    if (fixedAbbrev) {
-      return { action: 'reply', key, msg, atMe, canned: fixedAbbrev, reason: 'abbrev' };
-    }
-
-    // 5) 只 @ 了一下、没说话（或只发了一串省略号/感叹号）
-    // 纯「？」不算「没说事」：它交给模型正常接，不再走固定话术。
-    const questionOnly = hasText && /^[?？\s]+$/.test(String(clean.text || '').trim());
-    if (!questionOnly && (!hasText || /^[?？!！.。…~～\s]+$/.test(clean.text || ''))) {
-      const rawText = String(msg.text || '');
-      // 被用「乐乐 / 小乐乐」这种外号点名 → 当挑衅
-      if (/乐乐/.test(rawText)) {
-        return {
-          action: 'reply',
-          key,
-          msg,
-          atMe,
-          canned: isMaster ? `${this.config.persona.ownerName || '主人'}你叫谁乐乐呢，哼` : '乐乐你叫谁呢',
-          reason: 'nickname_provoke',
-        };
-      }
-      return {
-        action: 'reply',
-        key,
-        msg,
-        atMe,
-        canned: isGroup ? '在，怎么啦' : (isMaster ? `在呢${this.config.persona.ownerName || '主人'}，怎么啦` : '在，怎么了'),
-        reason: 'bare_mention',
-      };
-    }
 
     // 群里被叫到一次后，接下来继续聊就接着回；换话题/沉默超时就不接了
     const engagedMinutes = Math.max(1, Number(this.config.group.engagedMinutes) || 6);
@@ -1361,7 +1273,8 @@ class Bot {
     const modelInfo = this.modelContext();
     const trimScale = this.calibrationEngine().trimScale(modelInfo);
     const mem = this.loadMemoryContext({ key, msg, clean, displayName, isGroup, mentionedNames, nowMs, tokenScale: trimScale });
-    const decision = await buildPromptDecision(this, { msg, key, clean, atMe, isGroup, mentionedNames, voiceRequested, now, nowMs, session, profile, displayName, appended, triggerResult, linkText, isMaster, state, mem, relationsOn, modelInfo, trimScale, useAgent });
+    const decision = await buildPromptDecision(this, { msg, key, clean, atMe, isGroup, mentionedNames, voiceRequested, now, nowMs, session, profile,
+      displayName, appended, triggerResult, linkText, isMaster, masterReason: masterHit.reason, state, mem, relationsOn, modelInfo, trimScale, useAgent });
     if (useAgent && decision.action === 'reply') agentDecisions.add(decision);
     return decision;
   }
@@ -1503,10 +1416,8 @@ class Bot {
       const admission = this._replyQuota.reserve(decision.key, recent, Number(this.config.group.maxRepliesPerMinute));
       if (admission.reason) return { action: 'ignore', reason: admission.reason };
       turn.lease = admission.lease;
-      // finalize 内部会 activate 这个租约，再按正常回复提交；落库、群聊输出兜底、
-      // 气泡与字数上限也都走同一份实现。deferStore：先确认还有可发气泡再落库，
-      // 避免「清理后没正文」仍留下一条助手记录（普通回复的存档顺序不受影响）。
-      const bubbles = this.finalize(decision, text, { deferStore: true });
+      // 普通和接管回复统一在确认有可发正文后落库。
+      const bubbles = this.finalize(decision, text);
       if (!bubbles.length) {
         // finalize 在「没东西可发」时会自己 releaseReply（turn.cancelled 会被置位），
         // 所以这里只看真实取消信号，别把「清空后没有正文」误报成取消。
@@ -1581,7 +1492,7 @@ class Bot {
   }
 
   /**
-   * 一轮回复从判定到收尾（含复读重写、半窗/降级重试与 Agent 多步工具调用）共用
+   * 一轮回复从判定到收尾（含半窗/降级重试与 Agent 多步工具调用）共用
    * 一个 requestContext；结算时按它过滤，别的会话或后台调用才不会混进本轮用量。
    * 旧假客户端没有 createRequestContext 时返回 undefined，保留旧的用量口径。
    */
@@ -1599,8 +1510,8 @@ class Bot {
   /**
    * 流式生成回复文本片段（含演示模式）。
    */
-  async completeChat(decision, { signal, system = decision.system, turns = decision.turns, accept = () => true, requestContext = this.requestContextFor(decision) } = {}) {
-    // 同一回复的复读重写、半窗或供应商重试不重新执行工具。
+  async completeChat(decision, { signal, system = decision.system, turns = decision.turns, requestContext = this.requestContextFor(decision) } = {}) {
+    // 同一回复的半窗或供应商重试不重新执行工具。
     if (agentDecisions.delete(decision) && chatAgentTools.eligible(this)) {
       let used = false;
       const onUse = name => {
@@ -1620,12 +1531,10 @@ class Bot {
       decision.nativeLinkCalls = metadata.nativeLinkCalls;
       this.logger?.info?.('[agent] stage=final usedTools=' + used);
       // 第三方工具的描述本身也会进入模型输入，不能用描述诱导未授权的微信动作。
-      const text = used || tools.some(tool => tool.name.startsWith('plugin_')) ? this.sanitizePluginReplyText(answer) : answer;
-      return accept(text) ? text : null;
+      return used || tools.some(tool => tool.name.startsWith('plugin_')) ? this.sanitizePluginReplyText(answer) : answer;
     }
     const metadata = {};
     const text = await this.llm.complete({ system, turns, signal, purpose: 'chat', requestContext, ...this.chatModelOptions(decision, metadata) });
-    if (!accept(text)) return null;
     decision.generatedTitle = metadata.generatedTitle;
     decision.nativeLinkCalls = metadata.nativeLinkCalls;
     return text;
@@ -1726,9 +1635,10 @@ class Bot {
    */
   expandDiaryMark(decision, text) {
     const msg = (decision && decision.msg) || {};
-    const allowed = Boolean(this.diary && msg.isMaster && msg.chatType === 'private');
+    const allowed = this.diary && msg.isMaster && msg.chatType === 'private' && isVerifiedOwner(this.config, msg);
     return String(text == null ? '' : text).replace(/\[\[diary:([^\]]{1,32})\]\]/gi, (all, token) => {
       if (!allowed) return '';
+      decision.diaryExpanded = true;
       try {
         return this.diary.readForChat(String(token || '').trim()) || '（没找到那天的日记）';
       } catch {
@@ -1820,7 +1730,6 @@ class Bot {
     clean = await this.applyBeforeSend(decision, clean, { signal });
     if (signal?.aborted) return { cancelled: true, text: '', bubbles: [] };
     const bubbles = this.finalize(decision, clean, { hostActions: decision[HOST_MODEL_ACTIONS] });
-    // finalize 可能把正文清空（例如「米饭」在非吃饭话题里被整条丢弃），此时没有可发内容。
     // 拍一拍没有正文也算有效结果：交回 pat/patId，让网关去执行那一下。
     const pat = decision.pat ? { pat: true, ...(decision.patId ? { patId: decision.patId } : {}) } : {};
     if (!bubbles.length) return { text: '', bubbles, reason: decision.reason, ...pat };
@@ -1832,7 +1741,7 @@ class Bot {
     const previous = this._finalReplies.get(decision);
     if (previous) return [...previous];
     if (!this.activateReply(decision)) return [];
-    const bubbles = this._guardGroupReply(decision, finalizer.finalize.call(this, decision, text, options));
+    const bubbles = finalizer.finalize.call(this, decision, text, options);
     const turn = this._replyTurns.get(decision);
     if (bubbles.length) {
       this._replyQuota.commit(turn?.lease, decision.key);
@@ -1877,6 +1786,7 @@ class Bot {
     const guarded = this.guardGroupText(decision, bubbles.join('\n'));
     if (!guarded.leak) return bubbles;
     bubbles.length = 0;
+    decision.finalText = guarded.text;
     bubbles.push(guarded.text);
     return bubbles;
   }
@@ -2043,7 +1953,7 @@ class Bot {
     if (decision.action === 'command') {
       const text = await this.applyBeforeSend(decision, decision.text, { signal });
       const bubbles = this.finalize(decision, text);
-      return { action: 'reply', reply: text, bubbles, reason: 'command', commandType: decision.commandType };
+      return { action: 'reply', reply: decision.finalText ?? text, bubbles, reason: 'command', commandType: decision.commandType };
     }
     // 私聊的直接请求由程序处理，避免模型漏写标记或误报已送达。
     const msg = decision.msg;
@@ -2064,10 +1974,10 @@ class Bot {
       const reply = sticker ? '给你挑了一张' : '这次没能排上表情包，可能没图或上一张还在发送';
       const text = await this.applyBeforeSend(decision, reply, { signal });
       const bubbles = this.finalize(decision, text);
-      return { action: 'reply', reply: text, bubbles, reason: 'sticker_request', ...(sticker ? { sticker } : {}) };
+      return { action: 'reply', reply: decision.finalText ?? text, bubbles, reason: 'sticker_request', ...(sticker ? { sticker } : {}) };
     }
     let text = '';
-    // 本轮从哪个 usage 水位开始：复读重写 / 半窗 / 降级重试都会再调一次模型，
+    // 本轮从哪个 usage 水位开始：半窗 / 降级重试都会再调一次模型，
     // 结束时按水位累加，只记最后一次会把前几次的钱漏掉。
     const requestContext = this.requestContextFor(decision);
     const requestId = requestContext && requestContext.id;
@@ -2079,29 +1989,6 @@ class Bot {
         text = decision.text;
       } else {
         text = await this.completeChat(decision, { signal });
-        // 模型有时候只会把别人说过的话复读一遍，或者重复自己上一句，这种重写一次
-        const heardList = this.recentHeard(decision);
-        const ownList = this.recentOwn(decision);
-        decision.heardList = heardList;
-        decision.ownList = ownList;
-        const repeatsSomeone = heardList.some((h) => isEcho(text, h));
-        const repeatsSelf = ownList.some((h) => isEcho(text, h));
-        if (repeatsSomeone || repeatsSelf) {
-          const why = repeatsSelf ? '在重复你自己刚才说过的话' : '在复读别人的话';
-          this.logger && this.logger.warn('回复' + why + '，重写一次：' + textMeta(text));
-          try {
-            const retry = await this.completeChat(decision, {
-              system: decision.system + '\n\n【重写要求】你刚才的回答' + why + '，不合格。现在重写：换一个说法，给出新的信息或明确态度；不能出现对方原句，也不能重复你上面说过的话。',
-              turns: decision.turns,
-              signal,
-              accept: value => Boolean(value && !heardList.some(h => isEcho(value, h)) && !ownList.some(h => isEcho(value, h))),
-             });
-            // 只有重写合格才采用（M18）：以前不合格时 `else text = retry || text` 照样把
-            // 还在复读的 retry 发出去，这道校验形同虚设；不合格就保留原文，finalize 里
-            // 还有第二道 echo 兜底。
-            if (retry) text = retry;
-          } catch { /* 重写失败就沿用原文，后面还有兜底 */ }
-        }
       }
     } catch (err) {
       if (signal?.aborted) return { action: 'ignore', reason: 'cancelled' };
@@ -2200,7 +2087,7 @@ class Bot {
 
   /**
    * 一轮结束：把这一轮所有模型调用的 usage 换算成「本轮用量」写到 bot.lastUsage，并打一条 INFO。
-   * 复读重写 / 上下文半窗 / 降级重试都会再调一次模型，这里拿的是总和，不是最后一次。
+   * 上下文半窗 / 降级重试都会再调一次模型，这里拿的是总和，不是最后一次。
    * 估算走 calibration 按 provider|model 学到的 scale；演示模式、固定话术、接口没回 usage 时不动。
    */
   recordUsage(...args) { return usage.recordUsage.call(this, ...args); }

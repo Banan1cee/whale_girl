@@ -36,10 +36,14 @@ test('platform payload plans include runtime dependencies and exclude other syst
     for (const file of ['server.js', 'src/app.js', 'bridge_linux/cli.py', 'linux/bin/whale-linux',
       'linux/scripts/plugin-manager.js', 'scripts/check-platform-update.js', 'scripts/migrate-memory.js',
       'tools/remote-console/linux-adapter.js', 'installer/linux/selkies/start.sh',
-      'installer/linux/selkies/install.sh', 'config/plugin-contract.json', 'assets/slang.txt']) {
+      'installer/linux/selkies/install.sh', 'config/plugin-contract.json']) {
       assert.ok(payload.has(file), `${profile} missing ${file}`);
     }
     assert.ok(payload.has('bridge/ffmpeg_runtime.py'));
+    for (const removed of ['assets/slang.txt', 'assets/abbrev.txt']) {
+      assert.ok(!payload.has(removed), profile + ' still bundles ' + removed);
+      assert.ok(!fs.existsSync(path.join(root, removed)), removed);
+    }
     assert.ok(!payload.has('bridge/__main__.py'));
     assert.ok(!payload.has('vendor/wechatauto/README.md'));
     assert.ok(!payload.has('scripts/release-check.js'));

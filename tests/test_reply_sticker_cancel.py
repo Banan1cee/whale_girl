@@ -27,7 +27,7 @@ class ReplyStickerCancelTests(unittest.TestCase):
         init(self.env)
         load_function('cancel_reply_sticker', self.env)
 
-    def run_branch(self, kind):
+    def run_branch(self, kind, *, include_sticker=False):
         source = ROOT / 'bridge' / 'receiver_mixin.py'
         tree = ast.parse(source.read_text(encoding='utf-8'))
         if kind == 'text':
@@ -46,6 +46,12 @@ class ReplyStickerCancelTests(unittest.TestCase):
                      and any(isinstance(t, ast.Name) and t.id == 'first' for t in n.targets)
                      and isinstance(n.value, ast.Constant) and n.value.value is True)
         wrapper.body = [first, node]
+        if include_sticker:
+            pending = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                           and any(isinstance(t, ast.Name) and t.id == '_stk' for t in n.targets))
+            dispatch = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
+                            and '_stk' in ast.unparse(n.test) and 'STICKER_TEST_ON' in ast.unparse(n.test))
+            wrapper.body.extend([pending, dispatch])
         if kind == 'voice':
             outcome = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
                            and any(isinstance(t, ast.Name) and t.id == 'voice_outcome' for t in n.targets))
@@ -60,6 +66,29 @@ class ReplyStickerCancelTests(unittest.TestCase):
         self.http.assert_called_once_with('http://test.invalid/api/stickers/cancel',
             json={'id': 'reply-job', 'generation': 'generation-one', 'chatUsername': 'peer-test'},
             headers=self.env['sticker_headers'], timeout=3)
+
+    def test_completed_text_continues_to_the_reserved_sticker_once(self):
+        self.env.update(STICKER_TEST_ON=True, claim_and_send_sticker=Mock(return_value={'status': 'confirmed'}))
+        self.env['send_text'].return_value = True
+        self.run_branch('text', include_sticker=True)
+        self.assertEqual(self.env['send_text'].call_count, 2)
+        self.env['claim_and_send_sticker'].assert_called_once_with(
+            self.item, expected_chat='测试会话', expected_username='peer-test')
+        self.http.assert_not_called()
+
+    def test_uncertain_text_stops_the_reserved_sticker_even_when_handled_is_true(self):
+        from send_attempt import logical_operation
+
+        def uncertain(*_args):
+            with logical_operation() as operation:
+                operation.record('uncertain', 'fixture_no_receipt')
+            return True
+
+        self.env.update(STICKER_TEST_ON=True, claim_and_send_sticker=Mock(), send_text=Mock(side_effect=uncertain))
+        self.run_branch('text', include_sticker=True)
+        self.env['send_text'].assert_called_once()
+        self.env['claim_and_send_sticker'].assert_not_called()
+        self.http.assert_called_once()
 
     def test_failed_text_and_sticker_cancellation_share_diagnostic_flow(self):
         lines = []
