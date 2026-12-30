@@ -1,3 +1,6 @@
+import errno
+import json
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -10,7 +13,7 @@ from bridge_linux.kernel_ipc import KernelEndpoint
 from bridge_linux.session import BaseSession, SessionStatus
 from bridge_linux.state_store import write_json
 from bridge_linux.supervisor import Supervisor, SupervisorError, _job_counts
-from bridge_linux.runtime_control import ControlError
+from bridge_linux.runtime_control import ControlError, ControlLease, RECOVERY_CHECKS
 from bridge_linux.ui_jobs import UiJobStore
 
 
@@ -92,6 +95,100 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
         self.assertNotIn('pass_fds', spawned.call_args.kwargs)
         self.assertNotIn('WHALE_WECHAT_MEMORY_FD', spawned.call_args.kwargs['env'])
 
+    def test_replacement_pauses_before_termination_and_rejects_previous_checks(self):
+        for action in ('restart-kernel', 'restart-bridge', 'stop-kernel',
+                       'kernel-exit', 'bridge-exit', 'both-exit', 'start-after-kernel-exit',
+                       'start-after-bridge-exit', 'shutdown'):
+            with self.subTest(action=action):
+                runtime, _, now = self.make_runtime(profile='desktop')
+                runtime.environ['WHALE_DESKTOP_IPC'] = '1'
+                checks = dict.fromkeys(RECOVERY_CHECKS, True)
+                reader = ControlLease(runtime.lease.path)
+                observed = []
+                with mock.patch.object(KernelEndpoint, 'create', side_effect=[
+                    KernelEndpoint(str(runtime.root / suffix / 'kernel.sock'), suffix * 64)
+                    for suffix in ('a', 'b')
+                ]):
+                    runtime.start_components()
+                    epoch = runtime.lease.recover(checks)['epoch']
+                    old_bridge = runtime._components['bridge'].process
+                    kernel = runtime._components['kernel'].process
+                    original_terminate = old_bridge.terminate
+
+                    def observe_stop():
+                        observed.append(reader.auto_allowed())
+                        original_terminate()
+
+                    old_bridge.terminate = observe_stop
+                    if action.endswith('-exit'):
+                        if action in ('kernel-exit', 'both-exit', 'start-after-kernel-exit'):
+                            kernel.returncode = 1
+                        if action in ('bridge-exit', 'both-exit', 'start-after-bridge-exit'):
+                            old_bridge.returncode = 1
+                        if action.startswith('start-after'):
+                            runtime.dispatch('start', {})
+                        else:
+                            runtime._recover_components()
+                            self.assertFalse(reader.auto_allowed(), 'retry interval')
+                            now[0] += 30
+                            runtime._recover_components()
+                    elif action == 'shutdown':
+                        runtime._stop_component('bridge', reason='shutdown')
+                        runtime._stop_component('kernel', reason='shutdown')
+                    else:
+                        runtime.dispatch(action, {})
+                        if action == 'stop-kernel':
+                            runtime.dispatch('start', {})
+                    if action != 'shutdown':
+                        self.assertIsNot(runtime._components['bridge'].process, old_bridge)
+                    self.assertNotIn(True, observed, 'old bridge stopped before revocation')
+                    state = reader.snapshot()
+                    self.assertTrue(state['recoveryRequired'])
+                    self.assertFalse(state['autoAllowed'])
+                    self.assertGreater(state['epoch'], epoch)
+                    with self.assertRaises(ControlError) as stale:
+                        reader.recover(checks, expected_epoch=epoch)
+                    self.assertEqual(stale.exception.code, 'control_changed')
+                    if action != 'shutdown':
+                        with mock.patch.object(runtime, '_recovery_checks', return_value=checks):
+                            self.assertTrue(runtime.dispatch('control-recover', {})['autoAllowed'])
+
+    def test_recovery_cannot_resume_if_a_process_exits_inside_probe(self):
+        for component in ('kernel', 'bridge'):
+            with self.subTest(component=component):
+                runtime, _, _ = self.make_runtime(profile='desktop')
+                runtime.start_components()
+                runtime.lease.mark_recovery(reason='fixture')
+
+                def probe():
+                    runtime._components[component].process.returncode = 1
+                    return dict.fromkeys(RECOVERY_CHECKS, True)
+
+                with mock.patch.object(runtime, '_recovery_checks', side_effect=probe):
+                    with self.assertRaises(ControlError):
+                        runtime.dispatch('control-recover', {})
+                self.assertFalse(ControlLease(runtime.lease.path).auto_allowed())
+
+    def test_failed_stop_pauses_without_releasing_an_existing_manual_owner(self):
+        runtime, _, _ = self.make_runtime(profile='desktop')
+        runtime.start_components()
+        runtime.lease.claim('web')
+        with mock.patch.object(runtime, '_terminate_process', return_value=False):
+            with self.assertRaises(SupervisorError):
+                runtime.dispatch('restart-kernel', {})
+        state = ControlLease(runtime.lease.path).snapshot()
+        self.assertTrue(state['recoveryRequired'])
+        self.assertEqual(state['owner'], 'web')
+        self.assertFalse(state['autoAllowed'])
+
+    def test_duplicate_start_and_web_rotation_keep_valid_permission(self):
+        runtime, _, _ = self.make_runtime()
+        runtime.start_components()
+        allowed = runtime.lease.recover(dict.fromkeys(RECOVERY_CHECKS, True))
+        runtime.dispatch('start', {})
+        runtime.dispatch('pairing-create', {})
+        self.assertEqual(runtime.lease.snapshot(), allowed)
+
     def test_recovery_rejects_control_changes_during_probe(self):
         runtime, _, _ = self.make_runtime()
         runtime.lease.mark_recovery(reason='fixture')
@@ -147,6 +244,109 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
         self.assertEqual(patch['linux.wechat.mode'], 'managed')
         self.assertTrue(patch['linux.browserDesktop'])
 
+    def test_ipc_incompatible_config_never_reaches_online_or_offline_writer(self):
+        runtime, _, _ = self.make_runtime(profile='desktop')
+        runtime.environ['WHALE_DESKTOP_IPC'] = '1'
+        write_json(runtime.config_path, runtime.full_config)
+        original = runtime.config_path.read_bytes()
+        runtime.root = Path(__file__).resolve().parents[1]
+        runtime.environ = {**os.environ, **runtime.environ, 'WHALE_BOT_URL': ''}
+        payload = {'path': '/api/config', 'body': {'patch': {
+            'server.allowRemote': True, 'reminder.maxPerDay': 12,
+        }}}
+        # 没有活动端点时走实际 Node 离线保存，整批补丁都必须留在盘外。
+        with self.assertRaises(ControlError) as blocked:
+            runtime.dispatch('config-save', payload)
+        self.assertEqual(blocked.exception.code, 'ipc_mode_conflict')
+        self.assertEqual(runtime.config_path.read_bytes(), original)
+        self.assertFalse(runtime.status()['restartRequired'])
+        saved = runtime.dispatch('config-save', {'path': '/api/config',
+            'body': {'patch': {'server.allowRemote': 'false', 'reminder.maxPerDay': 8}}})
+        self.assertTrue(saved['ok'])
+        disk = json.loads(runtime.config_path.read_text('utf-8'))
+        self.assertIs(disk['server']['allowRemote'], False)
+        self.assertEqual(disk['reminder']['maxPerDay'], 8)
+
+    def test_ipc_config_checks_nested_dotted_and_profile_changes_as_a_batch(self):
+        runtime, _, _ = self.make_runtime(profile='desktop')
+        runtime.environ['WHALE_DESKTOP_IPC'] = '1'
+        write_json(runtime.config_path, runtime.full_config)
+        runtime._configuration = mock.Mock(return_value={'ok': True})
+        for patch in (
+            {'server': {'allowRemote': 'yes'}},
+            {' server.allowRemote ': 1},
+            {'server..allowRemote': True},
+            {'server': '{"allowRemote": true}'},
+            {'server.allowRemote': True, 'linux.restart.maxAttempts': 4},
+            {'linux.web.enabled': True},
+            {'linux.web': {'enabled': True}},
+            {'linux': {'profile': 'desktop', 'web': {'enabled': True}}},
+            {'linux.profile': 'server-headless'},
+        ):
+            with self.subTest(patch=patch):
+                with self.assertRaises(ControlError) as blocked:
+                    runtime.dispatch('config-save', {'path': '/api/config', 'body': {'patch': patch}})
+                self.assertEqual(blocked.exception.code, 'ipc_mode_conflict')
+                runtime._configuration.assert_not_called()
+                self.assertFalse(runtime.status()['restartRequired'])
+        runtime.environ['WHALE_DESKTOP_IPC'] = '0'
+        self.assertTrue(runtime.dispatch('config-save', {'path': '/api/config',
+            'body': {'patch': {'server.allowRemote': True}}})['ok'])
+        runtime._configuration.assert_called_once()
+
+    def test_ipc_disk_conflict_keeps_original_components_and_lease(self):
+        for key in ('remote', 'web'):
+            with self.subTest(key=key):
+                runtime, _, _ = self.make_runtime(profile='desktop')
+                runtime.environ['WHALE_DESKTOP_IPC'] = '1'
+                with mock.patch.object(KernelEndpoint, 'create', return_value=KernelEndpoint(
+                        str(runtime.root / 'session' / 'kernel.sock'), 'a' * 64)):
+                    runtime.start_components()
+                    old = dict(runtime._components)
+                    endpoint = runtime._endpoint
+                    allowed = runtime.lease.recover(dict.fromkeys(RECOVERY_CHECKS, True))
+                    conf = {'linux': {'profile': 'desktop', 'web': {'enabled': key == 'web'}},
+                            'server': {'allowRemote': key == 'remote'}}
+                    write_json(runtime.config_path, conf)
+                    runtime._reload_runtime_from_disk()
+                    self.assertEqual(runtime._reload_error, 'ipc_mode_conflict')
+                    self.assertFalse(runtime._fatal)
+                    with self.assertRaises(ControlError) as blocked:
+                        runtime.dispatch('restart-kernel', {})
+                    self.assertEqual(blocked.exception.code, 'ipc_mode_conflict')
+                    for name, component in old.items():
+                        self.assertIs(runtime._components[name], component)
+                        self.assertIsNone(component.process.poll())
+                    self.assertIs(runtime._endpoint, endpoint)
+                    self.assertEqual(runtime.lease.snapshot(), allowed)
+
+    def test_ipc_failed_reload_restores_entire_working_config_and_rechecks_readiness(self):
+        runtime, _, _ = self.make_runtime(profile='desktop')
+        runtime.environ['WHALE_DESKTOP_IPC'] = '1'
+        original = {'server': {'allowRemote': False, 'port': 8777}, 'linux': {'profile': 'desktop'},
+                    'reminder': {'maxPerDay': 8}}
+        runtime.full_config = original
+        write_json(runtime.config_path, original)
+        with mock.patch.object(KernelEndpoint, 'create', side_effect=[
+                KernelEndpoint(str(runtime.root / suffix / 'kernel.sock'), suffix * 64)
+                for suffix in ('a', 'b', 'c')]):
+            runtime.start_components()
+            old = runtime._endpoint
+            write_json(runtime.config_path, {'linux': {'profile': 'desktop', 'restart': {'maxAttempts': 5}},
+                                             'server': {'port': 8888}, 'reminder': {'maxPerDay': 10}})
+            runtime._wait_kernel = mock.Mock(side_effect=[False, True])
+            runtime._wait_bridge = mock.Mock(return_value='running')
+            runtime._reload_runtime_from_disk()
+            self.assertEqual(runtime._reload_error, 'component_not_ready')
+            self.assertFalse(runtime._fatal)
+            self.assertEqual(runtime.full_config, original)
+            self.assertEqual(json.loads(runtime.config_path.read_text('utf-8')), original)
+            self.assertIsNot(runtime._endpoint, old)
+            self.assertEqual(runtime._wait_kernel.call_count, 2)
+            runtime._wait_bridge.assert_called_once()
+            self.assertTrue(runtime.status()['ok'])
+            self.assertFalse(runtime.lease.auto_allowed())
+
     def test_failed_profile_restart_restores_previous_runtime_and_config(self):
         runtime, _, _ = self.make_runtime()
         runtime.start_components()
@@ -182,7 +382,9 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
     def make_runtime(self, *, profile='server-headless'):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
+        # 仅展开临时根目录的 Windows 短名，再在其下创建受检的运行目录。
+        root = Path(directory.name).resolve()
+        (root / 'run').mkdir(mode=0o700)
         now = [100.0]
         runtime = Supervisor(root, environ={
             'WHALE_DATA_HOME': str(root / 'data'), 'WHALE_CONFIG_HOME': str(root / 'config'),
@@ -199,6 +401,62 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
     def make_endpoint(directory: Path, key: str) -> KernelEndpoint:
         directory.mkdir(parents=True)
         return KernelEndpoint(str(directory / "kernel.sock"), key)
+
+    def test_ipc_endpoint_survives_readonly_tmp_and_is_cleaned_on_shutdown(self):
+        runtime, root, _ = self.make_runtime(profile='desktop')
+        runtime.environ['WHALE_DESKTOP_IPC'] = '1'
+        real_mkdir = os.mkdir
+
+        def readonly_tmp(path, *args, **kwargs):
+            if Path(path).parent == Path('/tmp'):
+                raise OSError(errno.EROFS, 'read-only /tmp')
+            return real_mkdir(path, *args, **kwargs)
+
+        with mock.patch('os.mkdir', side_effect=readonly_tmp):
+            runtime._start_component('kernel')
+        path = Path(runtime.dispatch('kernel-endpoint', {})['path'])
+        self.assertEqual(path.parent.parent, root / 'run' / 'whale-girl')
+        self.assertLessEqual(len(os.fsencode(path)), 103)
+        self.assertTrue(path.parent.is_dir())
+        runtime._stop_component('kernel')
+        self.assertFalse(path.parent.exists())
+
+    def test_stdin_guard_belongs_only_to_kernel_and_closes_on_exit(self):
+        runtime, _, _ = self.make_runtime(profile='server-browser')
+        runtime.config['stream']['manager'] = 'supervisor'
+        runtime.environ['WHALE_CONTROL_STDIN'] = '1'
+        calls = []
+
+        def spawn(_argv, **kwargs):
+            calls.append(kwargs)
+            process = FakeProcess(1000 + len(calls))
+            process.stdin = mock.Mock(closed=False) if kwargs['stdin'] == subprocess.PIPE else None
+            return process
+
+        runtime.popen = spawn
+        with mock.patch('bridge_linux.session.wechat_pids', return_value=[]):
+            runtime.start_components()
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(calls[0]['stdin'], subprocess.PIPE)
+        self.assertEqual(calls[0]['env']['WHALE_CONTROL_STDIN'], '1')
+        for child in calls[1:]:
+            self.assertEqual(child['stdin'], subprocess.DEVNULL)
+            self.assertNotIn('WHALE_CONTROL_STDIN', child['env'])
+        self.assertNotIn('WHALE_CONTROL_STDIN', runtime._base_env())
+        kernel = runtime._components['kernel']
+        kernel.process.returncode = 1
+        runtime._recover_components()
+        kernel.process.stdin.close.assert_called_once()
+        self.assertIsNone(kernel.log_handle)
+
+    def test_restart_not_ready_stops_unhealthy_kernel_and_closes_pipe(self):
+        runtime, _, _ = self.make_runtime(profile='desktop')
+        runtime.start_components()
+        runtime._wait_kernel = lambda: False
+        with self.assertRaises(ControlError):
+            runtime.dispatch('restart-kernel', {})
+        self.assertIsNotNone(runtime._components['kernel'].process.poll())
+        self.assertFalse(runtime.lease.auto_allowed())
 
     def test_private_kernel_session_rotates_and_does_not_leak_to_status(self):
         runtime, root, _ = self.make_runtime(profile="desktop")
