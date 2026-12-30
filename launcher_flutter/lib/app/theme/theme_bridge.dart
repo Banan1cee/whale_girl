@@ -69,6 +69,7 @@ class ThemeBridge {
   final LauncherThemePackage? initializationPackage;
   final bool initializationOnly;
   bool _disposed = false;
+  bool _previewing = false;
   bool get _isCurrent => !_disposed && isActive();
   LauncherThemePackage? get _package =>
       initializationPackage ?? controller.activeExecutableTheme?.package;
@@ -676,6 +677,29 @@ class ThemeBridge {
           return failure('STICKERS_OPERATION_FAILED');
         }
       }
+      if (method == 'stickers.thumbnails') {
+        if (!_declared('stickers.read') || !_declared('stickers.preview')) {
+          return failure('PERMISSION_DENIED');
+        }
+        final ids = params['ids'];
+        if (params.length != 1 ||
+            ids is! List ||
+            ids.length > 8 ||
+            ids.any((e) => e is! String)) {
+          return failure('INVALID_PARAMS');
+        }
+        if (_previewing) return failure('BUSY');
+        _previewing = true;
+        try {
+          final result = await service.thumbnails(ids.cast<String>());
+          if (!_isCurrent) return failure('THEME_INACTIVE');
+          return {'ok': true, 'result': result};
+        } on LauncherApiException catch (error) {
+          return failure(error.code ?? 'STICKERS_OPERATION_FAILED');
+        } finally {
+          _previewing = false;
+        }
+      }
       if (method != 'stickers.rescan') return failure('METHOD_NOT_ALLOWED');
       if (!_declared('stickers.write') || confirmStickerRescan == null) {
         return failure('PERMISSION_DENIED');
@@ -1165,6 +1189,9 @@ class ThemeBridge {
               controller.platform.bridgeSupported,
           'momentsContentRead': _declared('moments.content.read'),
           'stickersRead': _declared('stickers.read'),
+          'stickersPreview': _declared('stickers.preview') &&
+              _declared('stickers.read') &&
+              !initializationOnly,
           'stickersWrite':
               _declared('stickers.write') && confirmStickerRescan != null,
           'diagnosticsRead': _declared('diagnostics.read'),

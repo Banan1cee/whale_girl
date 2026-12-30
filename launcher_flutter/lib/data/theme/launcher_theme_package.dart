@@ -104,6 +104,7 @@ class LauncherThemePackage {
     'reminders.read',
     'reminders.write',
     'stickers.read',
+    'stickers.preview',
     'stickers.write',
     'diagnostics.read',
     'plugins.read',

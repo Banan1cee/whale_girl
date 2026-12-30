@@ -400,7 +400,7 @@ interface WhaleThemeSDK {
       reminderSettingsRead: boolean;
       reminderSettingsWrite: boolean;
       personaPresetsRead: boolean; personaPresetsWrite: boolean; bridgeControl: boolean; momentsContentRead: boolean;
-      stickersRead: boolean; stickersWrite: boolean; diagnosticsRead: boolean; pluginsRead: boolean}>;
+      stickersRead: boolean; stickersPreview?: boolean; stickersWrite: boolean; diagnosticsRead: boolean; pluginsRead: boolean}>;
   };
   readonly navigation: { getCurrent(): Promise<Readonly<WhaleNavigationState>>;
     navigate(page: WhalePage): Promise<null>;
@@ -424,6 +424,8 @@ interface WhaleThemeSDK {
     cancel(id: string): Promise<null>;
   };
   readonly stickers: { getStatus(): Promise<Readonly<WhaleStickerStatus>>;
+    /** stickers.read + stickers.preview. 1 to 8 listed IDs, PNG data URIs up to 96 px. */
+    thumbnails(ids:readonly string[]):Promise<Readonly<Record<string,string>>>;
     list(options?: {limit?: number; category?: string}): Promise<ReadonlyArray<Readonly<WhaleSticker>>>;
     rescan(): Promise<null> };
   readonly diagnostics: {summary(): Promise<Readonly<WhaleDiagnosticsSummary>>};

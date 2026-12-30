@@ -6061,7 +6061,7 @@
       "permissions": [
         "runtime.read", "runtime.control", "settings.read", "settings.write",
         "persona.read", "persona.write", "reminders.read", "reminders.write",
-        "stickers.read", "stickers.write", "diagnostics.read", "plugins.read",
+        "stickers.read", "stickers.preview", "stickers.write", "diagnostics.read", "plugins.read",
         "voice.read", "voice.write", "moments.read", "moments.write", "persona.content.read", "persona.content.write", "bridge.read", "reminders.settings.read", "reminders.settings.write",
         "persona.presets.read", "persona.presets.write", "bridge.control", "moments.content.read",
         "navigation", "storage", "window",

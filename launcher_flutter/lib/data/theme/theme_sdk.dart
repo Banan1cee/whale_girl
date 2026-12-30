@@ -720,6 +720,7 @@ const themeSdkScript = r'''
     bridge: Object.freeze({restart: () => measuredCall('bridge.restart', {}, 60000), getStatus: () => measuredCall('bridge.getStatus')}),
     stickers: Object.freeze({getStatus: () => measuredCall('stickers.getStatus'),
       list: (options = {}) => measuredCall('stickers.list', options),
+      thumbnails: ids=>measuredCall('stickers.thumbnails',{ids},45000),
       rescan: () => measuredCall('stickers.rescan', {}, 60000)}),
     diagnostics: Object.freeze({summary: () => measuredCall('diagnostics.summary')}),
     plugins: Object.freeze({list: (options = {}) => measuredCall('plugins.list', options)}),

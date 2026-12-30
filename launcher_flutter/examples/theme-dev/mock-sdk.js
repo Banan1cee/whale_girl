@@ -261,7 +261,7 @@
       themeNavigation: true, navigationEvents: true,
       window: true, personaRead: true, personaWrite: true, settingsRead: true, settingsWrite: true,
       personaPresetsRead:true,personaPresetsWrite:true,momentsContentRead:true,bridgeControl:true,voiceRead: true, voiceWrite: true, momentsRead: true, momentsWrite: true, personaContentRead: true, personaContentWrite: true, bridgeRead: true, reminderSettingsRead: true, reminderSettingsWrite: true,
-      stickersRead: true, stickersWrite: true, diagnosticsRead: true, pluginsRead: true,
+      stickersRead: true, stickersPreview:allowed('stickers.read')&&allowed('stickers.preview'),stickersWrite: true, diagnosticsRead: true, pluginsRead: true,
       remindersRead: true, remindersWrite: true})}),
     storage: Object.freeze({get: async key => storage.get(key) ?? null,
       set: async (key, value) => { storage.set(key, value);
@@ -333,6 +333,11 @@
     bridge: Object.freeze({restart:async()=>{request('bridge.restart',{});return null;},getStatus: async () => ({connected:status.bridgeConnected,wechatConnected:status.wechatConnected,uiaReady:false,listenerReady:false,lastSeenSeconds:-1,accountIssue:false})}),
     stickers: Object.freeze({getStatus: async () => ({enabled: true, total: previewStickers.length,
       categories: [{id: 'happy', label: '开心', count: previewStickers.length}]}),
+      thumbnails:async ids=>{
+        if(!allowed('stickers.read')||!allowed('stickers.preview'))fail('PERMISSION_DENIED');
+        if(!Array.isArray(ids)||!ids.length||ids.length>8||ids.some(x=>typeof x!=='string'||!x)||new Set(ids).size!==ids.length)fail('INVALID_PARAMS');
+        return {};
+      },
       list: async (options = {}) => {
         const limit = listOptions(options, ['limit', 'category']);
         if ('category' in options && (typeof options.category !== 'string' || !options.category ||
