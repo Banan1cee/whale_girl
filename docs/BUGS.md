@@ -9,8 +9,12 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 224 | Windows 内核在收完请求后立即断开，启动器仍等到超时 | 同步读写失败时状态字段仍可能显示为等待中，客户端误等不会到来的完成事件 | 按本次读写的返回状态识别断开，只等待确实挂起的操作，不重放请求 | 4.10.0 | `launcher_flutter/test/desktop_pipe_client_test.dart` |
+| 223 | 微信能收消息但 UIA 一直待命，自检偶尔误报正常 | 以缓存代替会话树、失败后永久暂停、自检未绑定进程 | 只读复核账号和控件、超时隔离、定期复查，区分监听和权限 | 4.10.0 | tests/test_uia.py、tests/test_uia_passive_check.py、tests/bridge-status-display.test.js、launcher_flutter/test/bridge_status_display_test.dart |
+| 222 | 多开时账号列表超时、登录窗口迟迟无法确认 | 辅助窗口消耗时限，昵称读取阻塞，用户目录模块可能干扰运行库 | 先筛选主窗，再按进程分配时限，隔离便携 Python 的用户依赖 | 4.10.0 | tests/test_account_open_files.py、tests/test_account_list_budget.py、tests/test_portable_python.py |
+| 221 | 切换聊天或微信重开后仍使用旧驱动，回读失败后继续下一段 | 检查输入框后没有复核目标，提交后读取异常被当作已提交 | 输入前后核对绑定、进程与会话，异步清空只等待，不再次输入 | 4.10.0 | tests/test_refactor_t14_attempts.py、tests/test_uia_sender_binding.py、tests/test_uia.py、tests/test_sticker_transport.py、tests/test_user_flows.py |
 | 220 | Linux 组件重启后可能继承旧发送许可，失败回滚还可能丢失已保存的提醒设置 | 控制路径从待生效的配置重新推导，回滚使用了旧的全量快照 | 桥接沿用当前服务控制路径，组件更换前暂停自动发送，只回滚运行参数 | Linux 未发布 | `tests/test_bridge_linux_supervisor.py`、`tests/test_bridge_linux_kernel_ipc.py` |
-| 219 | 仅指定数据或配置目录时，内核在线但桌面找不到它、桥接鉴权失败或无法停机 | 启动器、桥接和停机脚本对另一目录的默认位置选择不同 | 对齐内核目录解析及旧版配置兼容规则，按实际目录发现、鉴权和安全停机 | 4.10.0 | `tests/test_bridge_runtime_paths.py`、`tests/windows-script-endpoint.test.js`、`launcher_flutter/test/desktop_http_identity_test.dart` |
+| 219 | 仅指定数据或配置目录时，内核在线但桌面找不到它、桥接鉴权失败或无法停机 | 启动器、桥接和停机脚本对另一目录的默认位置选择不同 | 对齐内核目录解析及旧版配置兼容规则，按实际目录发现、鉴权、读写账号缓存和安全停机 | 4.10.0 | `tests/test_bridge_runtime_paths.py`、`tests/windows-script-endpoint.test.js`、`launcher_flutter/test/desktop_http_identity_test.dart` |
 | 218 | 第二个窗口启动的内核无法从停机脚本正常关闭，并发关闭控制连接可能导致启动器退出 | 停机登记与启动权分离，异步管道完成回调可能提前释放 | 同目录窗口协调启动权，释放后可接管，等待管道取消完成再释放回调 | 4.10.0 | `launcher_flutter/test/bridge_phone_test.dart`、`launcher_flutter/test/windows_phone_control_test.dart`、`tests/windows-phone-control.test.js` |
 | 217 | 在线关闭提醒后立即离线修改其他字段，旧开关可能重新生效 | 离线快照和迟到的读取结果覆盖新配置，保存时提交整张旧表 | 写入及切换会话后使缓存失效，保留当前草稿，仅提交变更的字段 | 4.10.0 | `launcher_flutter/test/launcher_local_config_test.dart`、`launcher_flutter/test/reminders_page_test.dart` |
 | 216 | 自定义数据目录时记忆导出或恢复落在默认目录，旧端口也可能阻止离线操作 | 维护工具单独拼接路径、探测端口 | 复用运行时目录解析和对应目录的数据锁 | 4.10.0 | `tests/memory-backup.test.js`、`tests/user-experience.test.js` |

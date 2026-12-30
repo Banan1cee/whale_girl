@@ -22,6 +22,10 @@ sys.modules['bg_sender'] = types.SimpleNamespace(configure=lambda *a, **kw: None
 import engine as g
 g.log('synthetic startup')
 cfg = g.bridge_config
+if len(sys.argv) == 3:
+    g.find_account_dirs = lambda _: ['account-fixture']
+    g.account_wxid = lambda name: name
+    assert g.write_accounts_cache(g.DATA_DIR, account='account-fixture', nick='fixture', probe_others=False)
 if len(sys.argv) > 3:
     import ast
     from pathlib import Path
@@ -80,6 +84,10 @@ class RuntimePathTests(unittest.TestCase):
             result = subprocess.check_output(command, cwd=root, env=env, encoding='utf8', timeout=15)
             observed = json.loads(result.splitlines()[-1])
             self.assertEqual(observed[:3], expected)
+            cache = json.loads((data / 'accounts.json').read_text(encoding='utf8'))
+            self.assertEqual(cache['accounts'][0]['nick'], 'fixture')
+            if data != root / 'data':
+                self.assertFalse((root / 'data/accounts.json').exists())
             self.assertEqual(observed[3:5], [str(data / 'wechat-bridge-4x.log'), str(data / 'bridge-boot.log')])
             self.assertTrue(all(Path(f).is_file() for f in observed[3:5]))
             self.assertEqual(observed[5:], ['http://127.0.0.1:9191/webhook/wechat', [42, 'a' * 32]])

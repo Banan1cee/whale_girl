@@ -22,12 +22,14 @@ test('桥接预热失败时会解释属于哪一类原因', () => {
   assert.match(bridge, /explain_uia_failure\(\)/, '预热失败时要调用它');
 });
 
-test('诊断工具存在，且能只读地报告版本/候选 RVA', () => {
+test('诊断工具只读核对指定客户端的会话树，版本信息仅辅助排查', () => {
   assert.ok(fs.existsSync(diagPath), '缺少 scripts/tools/uia-diag.py');
   const tool = fs.readFileSync(diagPath, 'utf8');
   assert.match(tool, /QACCESSIBLE_ACTIVE_RVA_BY_VERSION/, '要能读库内置版本表');
-  assert.match(tool, /--probe/, '要支持真的热激活一次');
+  assert.match(tool, /--probe/, '保留旧命令的只读兼容入口');
+  assert.doesNotMatch(tool, /_hot_activate_accessibility|ensure_materialized|_qaccessible_candidate_rvas/);
   assert.match(tool, /非 ASCII/, '要能提示中文路径这个坑');
   assert.match(tool, /ffmpeg/, '顺手报一下 ffmpeg（看图要用）');
-  assert.match(tool, /is_wechat_main_title\(win32gui\.GetWindowText\(h\)\)/, '自检复用桥接的中英文主窗标题规则');
+  assert.match(tool, /account_window_candidates\(win32gui, win32process, handles\)/, '复用主窗标题、进程和尺寸规则');
+  assert.match(tool, /tree_state\(hwnd, .*account_window=True\)/, '成功需要可读的会话控件');
 });

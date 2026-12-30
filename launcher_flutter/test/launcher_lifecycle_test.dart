@@ -1222,8 +1222,11 @@ void main() {
       expect(request.environment?['WHALE_CONFIG_HOME'],
           p.join(root.path, 'isolated-config'));
     }
-    expect(bridge.arguments[1], bridgeScript);
-    expect(p.isAbsolute(bridge.arguments[1]), isTrue);
+    expect(bridge.arguments, ['-s', '-u', bridgeScript]);
+    expect(p.isAbsolute(bridge.arguments.last), isTrue);
+    expect(bridge.environment?['PYTHONNOUSERSITE'], '1');
+    expect(kernel.environment, isNot(contains('PYTHONNOUSERSITE')));
+    expect(kernel.arguments, isNot(contains('-s')));
     expect(bridge.arguments.join(' '), isNot(contains(endpoint.path)));
     expect(bridge.arguments.join(' '), isNot(contains(endpoint.key)));
     expect(bridge.environment?['WHALE_CONTROL_STDIN'], '1');

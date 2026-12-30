@@ -267,7 +267,7 @@ class TransportTest(unittest.TestCase):
 
     def run_reply_sequence(self, *, group=False, sticker_only=False, fail_text=False,
                            lose_focus=False, draft='', receipt=True, wechat_version=(4, 2, 0, 53),
-                           foreground_text=False, delayed_foreground=False):
+                           foreground_text=False, delayed_foreground=False, pid_changed=False):
         """Exercise the reply, text, claim and attachment code on one fake window."""
         from contextlib import nullcontext
         from send_state import ChatIdentityError, DraftDirtyError
@@ -347,7 +347,7 @@ class TransportTest(unittest.TestCase):
                 *a, **k, sleep=sleep, confirm_timeout=0, image_check=lambda *_: None),
             new_window_driver=Mock(side_effect=AssertionError('unexpected foreground text route')),
         )
-        bridge_functions({'on_message_inner', 'send_text', 'bg_send', 'sticker_config_now', 'sticker_gate',
+        bridge_functions({'on_message_inner', 'send_text', 'bg_send', 'verified_wechat_pid', 'sticker_config_now', 'sticker_gate',
                           'claim_and_send_sticker', 'cancel_reply_sticker', 'send_sticker',
                           'sticker_quarantine_allows', 'sticker_activity_allowed'}, env)
         if foreground_text:
@@ -377,7 +377,7 @@ class TransportTest(unittest.TestCase):
         background_sticker = wechat_version == (4, 2, 2, 13)
         if background_sticker:
             import bg_media
-            env.update(verified_wechat_pid=lambda: 42, gui=None)
+            env.update(gui=None)
             env['BG_SEND']['fallback'] = False
             sender = SimpleNamespace(hwnd=hwnd, pid=42)
             root = SimpleNamespace(NativeWindowHandle=hwnd, ProcessId=42)
@@ -401,18 +401,24 @@ class TransportTest(unittest.TestCase):
             env['force_foreground'] = Mock(return_value=False)
             self.enterContext(patch('sticker_window.time', SimpleNamespace(
                 monotonic=lambda: clock.elapsed, sleep=advance)))
+        def process_for_window(_):
+            return (1, 43 if pid_changed and window['clicks'] else 42)
+
         with patch.dict(sys.modules, bg_sender=bg, win32gui=win,
-                        win32process=SimpleNamespace(GetWindowThreadProcessId=lambda _: (1, 42))), \
+                        win32process=SimpleNamespace(GetWindowThreadProcessId=process_for_window)), \
                 patch.object(bg, 'configure'), patch.object(bg, '_running_wechat_version', return_value=wechat_version):
             env['on_message_inner'](dict(BridgeUserFlows.message(self), username=username), None)
 
         self.assertEqual([entry[0] for entry in posts],
-                         ['wechat', 'cancel'] if fail_text or draft else ['wechat', 'claim', 'ack'], logs)
+                         ['wechat', 'cancel'] if fail_text or draft or pid_changed else ['wechat', 'claim', 'ack'], logs)
         self.assertEqual(window['clicks'], 0 if sticker_only or draft or foreground_text else 1, logs)
         invoke.assert_not_called()
         env['new_window_driver'].assert_not_called()
-        if fail_text or draft:
-            self.assertEqual(window['text'], draft or '收到')
+        if fail_text or draft or pid_changed:
+            if pid_changed:
+                self.assertEqual((window['text'], window['sent']), ('', ['收到']))
+            else:
+                self.assertEqual(window['text'], draft or '收到')
             self.assertEqual(self.keys, [])
             self.gui.copy_files_to_clipboard.assert_not_called()
             env['force_foreground'].assert_not_called()
@@ -443,6 +449,11 @@ class TransportTest(unittest.TestCase):
 
     def test_reply_sequence_private_text_then_sticker(self):
         self.run_reply_sequence()
+
+    def test_reused_handle_after_text_never_authorizes_a_sticker_or_replay(self):
+        for version in ((4, 2, 0, 53), (4, 2, 2, 13)):
+            with self.subTest(version=version):
+                self.run_reply_sequence(wechat_version=version, pid_changed=True)
 
     def test_reply_sequence_group_text_then_delayed_sticker(self):
         self.run_reply_sequence(group=True)

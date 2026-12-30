@@ -48,7 +48,7 @@ class AccountMixin:
 
     def _heal_accounts_cache(self):
         try:
-            path = G.os.path.join(G.ROOT, 'data', 'accounts.json')
+            path = G.ACCOUNTS_PATH
             stale = True
             if G.os.path.exists(path):
                 try:
@@ -487,7 +487,7 @@ class AccountMixin:
             return '（未指定）'
         nick = ''
         try:
-            path = G.os.path.join(G.ROOT, 'data', 'accounts.json')
+            path = G.ACCOUNTS_PATH
             with open(path, 'r', encoding='utf-8') as f:
                 rows = (G.json.load(f) or {}).get('accounts') or []
             for row in rows:
@@ -524,33 +524,43 @@ class AccountMixin:
             self._account_label(selected), fallback)
 
 
-    def _probe_wechat_windows(self):
+    def _probe_wechat_windows(self, *, passive=False):
         """先识别进程账号归属，再按需读取会话行。"""
         import win32gui
         import win32process
-        from wechatauto.uia_driver import WeChatUIA
         from proc_files import current_budget
+        self._window_probe_issue = ''
+        self._window_probe_pids = {}
         selected = bool(getattr(self, 'acct', '') or getattr(self.db, 'account_dir', ''))
-        if not selected:
-            self.ensure_uia_ready()
-        probe = WeChatUIA()
         if self.foreground_is_moments():
             # 切换朋友圈不代表账号失效，不在此时物化隐藏主窗的控件树。
-            return probe, [], []
+            return None, [], []
         out = []
-        try:
-            hwnds = list(probe._wechat_hwnds() or ())
-        except Exception:
+        if passive:
+            # 后台只复用原生主窗筛选和进程归属核验。连构造 UIA 驱动也会初始化 COM。
+            from wechatauto.accessibility import AccessibilityGate as probe
             hwnds = []
+            win32gui.EnumWindows(lambda h, _: hwnds.append(h) or True, None)
+        else:
+            from wechatauto.uia_driver import WeChatUIA
+            if not selected:
+                self.ensure_uia_ready()
+            probe = WeChatUIA()
+            try:
+                hwnds = list(probe._wechat_hwnds() or ())
+            except Exception:
+                hwnds = []
         # 朋友圈页面可能把主窗藏起来（或只剩 mmui::SNSWindow），
         # _wechat_hwnds 只看可见主窗时会一个都扫不到。只有在一个候选都没有时
         # 才补隐藏主窗，避免把另一个号的隐藏窗混进来造成“多候选无法确认”。
-        if not hwnds:
+        if not hwnds and not passive:
             fallback = self.find_weixin_hwnd()
             if fallback:
                 hwnds.append(fallback)
                 G.log('账号窗口：补入后台/隐藏主窗 hwnd=%s（朋友圈页面常见）' % fallback)
         pinned = int(self.ACCOUNT.get('hwnd') or 0) if self.ACCOUNT.get('verified') else 0
+        if passive:
+            pinned = 0
         if pinned:
             try:
                 _ppid = int(win32process.GetWindowThreadProcessId(pinned)[1] or 0)
@@ -561,28 +571,33 @@ class AccountMixin:
             except Exception:
                 self.ACCOUNT.update(hwnd=0, verified=False)
                 pinned = 0
-        unknown = []
-        matched = []
-        ownership = {}
-        candidates = list(G.uia_boot.account_window_candidates(win32gui, win32process, hwnds))
-        budget = current_budget()
-        budget.plan(pid for h, pid in candidates if not pinned or h == pinned)
-        for h, _cpid in candidates:
+        # 先排除失效进程和辅助窗，再分配本轮时限。过期的配置窗也不能算成双开。
+        candidates = []
+        modules = {}
+        for h, _cpid in G.uia_boot.account_window_candidates(win32gui, win32process, hwnds):
             if pinned and h != pinned:
                 continue
-            try:
-                if not _cpid or not probe._weixin_dll_module(_cpid):
-                    continue
-            except Exception:
+            if not _cpid:
                 continue
-            if selected:
-                if _cpid not in ownership:
-                    ownership[_cpid] = self._window_account_matches(_cpid)
-                if ownership[_cpid] is True:
-                    matched.append((h, _cpid))
-                if ownership[_cpid] is not None:
-                    continue
-            unknown.append((h, _cpid))
+            if _cpid not in modules:
+                try:
+                    modules[_cpid] = bool(probe._weixin_dll_module(_cpid))
+                except Exception:
+                    modules[_cpid] = False
+            if modules[_cpid]:
+                candidates.append((h, _cpid))
+        configured = G.WINDOW_HWND
+        if configured:
+            candidates.sort(key=lambda pair: pair[0] != configured)
+        budget = current_budget()
+        pids = dict.fromkeys(pid for _, pid in candidates)
+        budget.plan(pids)
+        ownership = {pid: self._window_account_matches(pid) if selected else None for pid in pids}
+        config_pid = next((pid for h, pid in candidates if h == configured), None)
+        if (config_pid and True not in ownership.values() and ownership[config_pid] is None
+                and budget.retry_unknown(config_pid)):
+            ownership[config_pid] = self._window_account_matches(config_pid)
+        matched = [(h, pid) for h, pid in candidates if ownership[pid] is True]
         if matched:
             # 探测期间窗口可能已关闭，句柄可能被别的进程复用。
             valid = []
@@ -592,10 +607,17 @@ class AccountMixin:
                         valid.append((h, pid))
                 except Exception:
                     continue
+            if not valid:
+                self._window_probe_issue = '微信窗口已变化，等待重新确认账号'
             return probe, [], valid
         # 多开时一旦有进程查不到归属，不能靠共同会话猜是哪个号。
-        if (len({pid for _, pid in candidates} | set(budget.cache)) > 1
-                and any(paths is None for paths in budget.cache.values())):
+        unknown = [(h, pid) for h, pid in candidates if ownership[pid] is None]
+        if selected and unknown and (passive or len(pids) > 1):
+            self._window_probe_issue = '已发现微信主窗，暂时无法确认账号归属，等待重试'
+            return probe, [], []
+        if candidates and not unknown:
+            self._window_probe_issue = '已发现微信主窗，但与所选账号的归属不符'
+        if passive:
             return probe, [], []
         for h, candidate_pid in unknown:
             # 文件句柄证据缺失时，先物化这个候选的控件树，再核对会话。
@@ -633,6 +655,7 @@ class AccountMixin:
                     and str(getattr(c, 'ClassName', '') or '').endswith('LoginWindow')):
                 G.log('账号窗口：hwnd=%s 停在登录页（这个号没登录），跳过' % h)
                 continue
+            self._window_probe_pids[h] = candidate_pid
             out.append((h, c, rows))
         return probe, out, matched
 
@@ -663,6 +686,55 @@ class AccountMixin:
             if self.configured_account_dir() not in ('', current):
                 return False
             return self.ensure_account_window()
+
+    def try_confirm_account_window_passive(self):
+        """供后台巡检恢复账号状态，不碰控件、驱动、前台或发送锁。"""
+        if proc_files.probe_active() or not self.account_lock.acquire(blocking=False):
+            return False
+        try:
+            with proc_files.probe_round():
+                return self._confirm_passive_locked()
+        except Exception as exc:
+            G.log('账号窗口：后台核验暂不可用 type=%s' % type(exc).__name__)
+            return False
+        finally:
+            self.account_lock.release()
+
+    def _confirm_passive_locked(self):
+        import win32gui
+        import win32process
+        previous = self.ACCOUNT.copy()
+        account = self.db.account
+        directory = getattr(self.db, 'account_dir', '')
+        if not account or not directory or (self.acct and self.acct != account):
+            return False
+
+        def still_selected():
+            # 复用启动时已解析的选择。不能为匹配昵称在心跳里再开其它账号的库。
+            section = G.read_config(strict=True).get('wechat') or {}
+            return (str(section.get('account') or '').strip() == G.ACCOUNT_WANTED
+                    and self.db.account == account and self.db.account_dir == directory)
+
+        def current_window(hwnd, pid):
+            return (hwnd and pid and win32gui.IsWindow(hwnd)
+                    and G.uia_boot.is_wechat_account_window(win32gui, hwnd)
+                    and win32process.GetWindowThreadProcessId(hwnd)[1] == pid)
+
+        if not still_selected() or self.foreground_is_moments():
+            return False
+        # 已核验的主窗沿用发送前的存活判据，正常心跳无需再启动归属查询。
+        if previous.get('verified') and current_window(previous.get('hwnd'), previous.get('pid')):
+            return self.ACCOUNT == previous
+        _, _, matches = self._probe_wechat_windows(passive=True)
+        if len(matches) != 1:
+            return False
+        hwnd, pid = matches[0]
+        if (not still_selected() or self.foreground_is_moments()
+                or not current_window(hwnd, pid) or self.ACCOUNT != previous):
+            return False
+        self.ACCOUNT.update(hwnd=hwnd, pid=pid, verified=True, label='hwnd=%s' % hwnd,
+                            why='微信进程持有该账号数据库')
+        return True
 
     def rebind_uia(self, hwnd, engine=None):
         """把 UIA 引擎 + uia_compat 的钉窗 + GUI 目标全部对齐到 hwnd。"""
@@ -706,25 +778,15 @@ class AccountMixin:
             return bool(self.ACCOUNT.get('verified'))
         if self.ACCOUNT['verified'] and (not force):
             return True
-        if G.WINDOW_HWND:
-            try:
-                import win32gui
-                import win32process
-                if win32gui.IsWindow(G.WINDOW_HWND):
-                    pid = win32process.GetWindowThreadProcessId(G.WINDOW_HWND)[1]
-                    # 自动选号时也要证明窗口确实持有当前账号的数据库；
-                    # 否则库是 A 号、windowHwnd 指向 B 号会把发送串到 B。
-                    if (self._window_account_matches(pid) is True
-                            and win32process.GetWindowThreadProcessId(G.WINDOW_HWND)[1] == pid):
-                        self.ACCOUNT.update(hwnd=G.WINDOW_HWND, pid=pid, verified=True, label='hwnd=%s（配置）' % G.WINDOW_HWND, why='config.wechat.windowHwnd')
-                        self.rebind_uia(G.WINDOW_HWND)
-                        if not quiet:
-                            G.log('账号窗口：按 config 的 wechat.windowHwnd=%s 直接锁定' % G.WINDOW_HWND)
-                        return True
-            except Exception:
-                pass
         probe, cands, matched = self._probe_wechat_windows()
         if matched:
+            for h, pid in matched:
+                if h == G.WINDOW_HWND:
+                    self.ACCOUNT.update(hwnd=h, pid=pid, verified=True, label='hwnd=%s（配置）' % h, why='config.wechat.windowHwnd')
+                    self.rebind_uia(h)
+                    if not quiet:
+                        G.log('账号窗口：按 config 的 wechat.windowHwnd=%s 直接锁定' % h)
+                    return True
             # 微信 4.2 会在同一个进程里再挂一个明显更小的隐藏 Qt 窗；先按面积
             # 去掉辅助窗，避免把「一大一小」误判成两个账号候选。跨进程不合并。
             try:
@@ -750,18 +812,35 @@ class AccountMixin:
             G.log('账号窗口：按数据库归属锁定 hwnd=%s' % h)
             return True
         if not cands:
-            self.ACCOUNT.update(verified=False, hwnd=0, why=self._explain_unverified('没扫到微信主窗'))
+            reason = getattr(self, '_window_probe_issue', '') or '没扫到微信主窗'
+            self.ACCOUNT.update(verified=False, hwnd=0, why=self._explain_unverified(reason))
             return False
-        if len(cands) == 1 and not getattr(self, 'acct', '') and not getattr(self.db, 'account_dir', ''):
-            h, _c, _rows = cands[0]
-            why = '已锁定窗口' if int(self.ACCOUNT.get('hwnd') or 0) == h else '本机只登了一个号'
-            self.ACCOUNT.update(hwnd=h, verified=True, label='hwnd=%s' % h, why=why)
+
+        def bind_candidate(h, why):
+            # 核对会话可能耗时，打分结束时必须仍是同一个进程的窗口。
+            pid = self._window_probe_pids.get(h)
+            try:
+                import win32process
+                current = win32process.GetWindowThreadProcessId(h)[1]
+            except Exception:
+                current = 0
+            if not pid or pid != current:
+                self.ACCOUNT.update(verified=False, hwnd=0, pid=0, why='微信窗口已变化，等待重新确认账号')
+                return False
+            self.ACCOUNT.update(hwnd=h, pid=pid, verified=True, label='hwnd=%s' % h, why=why)
             m = self._compat_mod()
             if m is not None:
                 try:
                     m.pin_window(h)
-                except Exception:
-                    pass
+                except Exception as e:
+                    G.log('账号窗口：pin_window 失败：', repr(e))
+            return True
+
+        if len(cands) == 1 and not getattr(self, 'acct', '') and not getattr(self.db, 'account_dir', ''):
+            h, _c, _rows = cands[0]
+            why = '已锁定窗口' if int(self.ACCOUNT.get('hwnd') or 0) == h else '本机只登了一个号'
+            if not bind_candidate(h, why):
+                return False
             if not quiet:
                 G.log('账号窗口：只有一个微信主窗（hwnd=%s），直接用它' % h)
             return True
@@ -805,13 +884,8 @@ class AccountMixin:
             if best_hits < 2 or len(tied) > 1:
                 self.ACCOUNT.update(verified=False, hwnd=0, why=self._explain_unverified('没有一个窗口对得上账号 %s 的最近会话' % G.safe_id(self.db.account)))
                 return False
-        self.ACCOUNT.update(hwnd=h, verified=True, label='hwnd=%s' % h, why='命中最近会话 %d 条' % nhit)
-        m = self._compat_mod()
-        if m is not None:
-            try:
-                m.pin_window(h)
-            except Exception as e:
-                G.log('账号窗口：pin_window 失败：', repr(e))
+        if not bind_candidate(h, '命中最近会话 %d 条' % nhit):
+            return False
         G.log('账号窗口：锁定 hwnd=%s（%d 个窗口里对上 %d 条最近会话%s）' % (h, len(scored), nhit, '，最新一条也在' if newest_ok else ''))
         return True
 

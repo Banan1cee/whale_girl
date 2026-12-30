@@ -179,7 +179,8 @@ def read_image_via_ui(request, log, *, timeout=CAPTURE_TIMEOUT, run=None):
             log('图片预览兜底跳过 reason=request_too_large')
             return b''
         result = (run or subprocess.run)(
-            [sys.executable, '-X', 'utf8', '-B', os.path.abspath(__file__), '--capture-preview'],
+            [sys.executable, '-X', 'utf8', '-B', *(['-s'] if sys.platform == 'win32' and sys.flags.isolated else []),
+             os.path.abspath(__file__), '--capture-preview'],
             input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )

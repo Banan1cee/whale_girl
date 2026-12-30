@@ -25,7 +25,7 @@ def function(path, name, scope):
 class ExistingPersistenceTests(unittest.TestCase):
     def account_writer(self, root):
         clock = SimpleNamespace(time=Mock(return_value=123), monotonic=Mock(return_value=10))
-        scope = {'ROOT': str(root), 'os': os, 'json': json, 'time': clock,
+        scope = {'ACCOUNTS_PATH': str(root / 'data/accounts.json'), 'os': os, 'json': json, 'time': clock,
                  'find_account_dirs': Mock(return_value=['fixture-account']),
                  'account_wxid': lambda _: 'fixture-self', 'log': Mock(),
                  'safe_name': lambda _: 'fixture-name', 'safe_id': lambda _: 'fixture-id'}
@@ -73,7 +73,7 @@ class ExistingPersistenceTests(unittest.TestCase):
             (root / 'data').mkdir()
             target = root / 'data/accounts.json'
             target.write_text('{"fixture-original":true}', encoding='utf-8')
-            scope = {'ROOT': str(root), 'os': os, 'json': json, 'time': SimpleNamespace(time=lambda: 123, monotonic=lambda: 10),
+            scope = {'ACCOUNTS_PATH': str(root / 'data/accounts.json'), 'os': os, 'json': json, 'time': SimpleNamespace(time=lambda: 123, monotonic=lambda: 10),
                 'resolve_db_dir': lambda: str(root / 'fixture-db'), 'find_account_dirs': lambda _: [],
                 'log': Mock(), 'print': Mock(), 'safe_path': lambda _: 'fixture-path'}
             cli = function('bridge/engine.py', 'list_accounts_cli', scope)

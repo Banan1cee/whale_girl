@@ -65,6 +65,7 @@ except Exception:
 import config as bridge_config
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR, CONFIG_PATH = bridge_config.runtime_paths(ROOT)
+ACCOUNTS_PATH = os.path.join(DATA_DIR, 'accounts.json')
 try:
     CONFIG_MTIME_AT_START = os.path.getmtime(CONFIG_PATH)
 except OSError:
@@ -277,21 +278,78 @@ def resolve_account_dir(db_dir, wanted):
     """兼容旧调用：实现在 wechat_db.py。"""
     return _resolve_account_dir(db_dir, wanted)
 
+def _fill_account_nicknames(rows, db_dir, preferred, deadline):
+    """昵称只作展示。先查选中账号，超时保留同一根目录、同一账号的旧昵称。"""
+    cached = {}
+    try:
+        with open(ACCOUNTS_PATH, encoding='utf-8-sig') as source:
+            old = json.load(source)
+        root = old.get('dbDir')
+        if (root and os.path.normcase(os.path.normpath(root))
+                == os.path.normcase(os.path.normpath(db_dir))):
+            cached = {r['account']: r['nick'] for r in old['accounts']
+                      if isinstance(r, dict) and isinstance(r.get('account'), str)
+                      and isinstance(r.get('nick'), str)}
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        pass
+    pending = [r for r in rows if not r['nick']]
+    for row in pending:
+        row['nick'] = cached.get(row['account'], '')
+    if not pending or time.monotonic() >= deadline:
+        return
+    # 列表仍按最近活跃展示，只有读取顺序优先选择指定账号，不能为解析昵称再开一次库。
+    if preferred:
+        pending.sort(key=lambda r: (r['account'] != preferred, r['wxid'] != preferred,
+                                    r['nick'] != preferred))
+    names = [r['account'] for r in pending]
+    found = {}
+    stop = threading.Event()
+
+    def collect():
+        try:
+            from wechatauto import WeChatDB
+        except Exception:
+            return
+        for name in names:
+            if stop.is_set() or time.monotonic() >= deadline:
+                return
+            try:
+                probe = WeChatDB(db_dir=db_dir, account=name)
+                if stop.is_set() or time.monotonic() >= deadline:
+                    return
+                if probe.account == name:
+                    info = probe.get_self_info() or {}
+                    value = str(info.get('nick_name') or info.get('remark') or '').strip()
+                    if value and probe.account == name and not stop.is_set() and time.monotonic() < deadline:
+                        found[name] = value
+            except Exception:
+                continue
+
+    # 每次扫描只启动一个串行读取线程。卡住的调用不能阻止账号列表返回，
+    # 迟到的结果也不能修改已经交给启动器的快照。
+    worker = threading.Thread(target=collect, daemon=True, name='account-nicknames')
+    try:
+        worker.start()
+    except (RuntimeError, OSError) as exc:
+        log('列账号：昵称读取线程未启动 type=%s' % type(exc).__name__)
+        return
+    worker.join(max(0, deadline - time.monotonic()))
+    stop.set()
+    if worker.is_alive():
+        log('列账号：昵称读取已超时，保留目录和已知昵称')
+    for row in pending:
+        row['nick'] = found.get(row['account'], row['nick'])
+
 def list_accounts_cli():
-    """--list-accounts：扫描本机所有微信账号，写 data/accounts.json 给启动器下拉用。
+    """--list-accounts：扫描本机所有微信账号，将 accounts.json 写入当前数据目录，供启动器下拉列表使用。
 
     昵称要开库读 contact.db（必须微信在登录、能取到密钥），所以是「尽力而为」：
-    单个账号失败就留空，整件事最多花 20 秒，绝不因为读不到昵称就报错。
+    整批昵称共用 20 秒时限，读不到也保留完整的账号目录列表。
     """
+    deadline = time.monotonic() + 20
     db_dir = resolve_db_dir()
     rows = []
     names = find_account_dirs(db_dir) if db_dir else []
-    deadline = time.monotonic() + 20
-    try:
-        from wechatauto import WeChatDB
-    except Exception as e:
-        log('列账号：wechatauto 不可用，只列目录名：', repr(e))
-        WeChatDB = None
     for n in names:
         item = {'account': n, 'wxid': account_wxid(n), 'nick': '', 'lastActive': 0}
         base = os.path.join(db_dir, n, 'db_storage')
@@ -304,18 +362,12 @@ def list_accounts_cli():
             item['lastActive'] = int(newest * 1000)
         except Exception:
             pass
-        if WeChatDB is not None and time.monotonic() < deadline:
-            try:
-                probe = WeChatDB(db_dir=db_dir, account=n)
-                if probe.account == n:
-                    info = probe.get_self_info() or {}
-                    item['nick'] = str(info.get('nick_name') or info.get('remark') or '').strip()
-            except Exception:
-                pass
         rows.append(item)
     rows.sort(key=lambda x: -x['lastActive'])
+    if rows:
+        _fill_account_nicknames(rows, db_dir, ACCOUNT_WANTED, deadline)
     payload = {'dbDir': db_dir or '', 'generatedAt': int(time.time() * 1000), 'accounts': rows}
-    path = os.path.join(ROOT, 'data', 'accounts.json')
+    path = ACCOUNTS_PATH
     try:
         from runtime_json import atomic_write_json
         atomic_write_json(path, payload, indent=2)
@@ -326,7 +378,7 @@ def list_accounts_cli():
     return 0
 
 def write_accounts_cache(db_dir, account='', nick='', probe_others=True, deadline_sec=8):
-    """桥接自己补写 data/accounts.json（启动器「微信桥接」页的账号卡从这读）。
+    """桥接在当前数据目录补写 accounts.json（启动器「微信桥接」页的账号卡从这读）。
 
     为什么要写：用户删掉 data/ 之后缓存就没了，而旧版启动器的「刷新账号」按钮
     只重新读缓存、不会再扫一次，双开用户就只剩桥接上报的那一张兜底卡。
@@ -340,13 +392,7 @@ def write_accounts_cache(db_dir, account='', nick='', probe_others=True, deadlin
         names = find_account_dirs(db_dir)
         if not names:
             return False
-        wechat_db = None
-        if probe_others:
-            try:
-                from wechatauto import WeChatDB as wechat_db
-            except Exception:
-                wechat_db = None
-        deadline = time.monotonic() + max(1, deadline_sec)
+        deadline = time.monotonic() + max(0, deadline_sec)
         rows = []
         for n in names:
             item = {'account': n, 'wxid': account_wxid(n), 'nick': '', 'lastActive': 0}
@@ -361,18 +407,12 @@ def write_accounts_cache(db_dir, account='', nick='', probe_others=True, deadlin
             except Exception:
                 pass
             item['lastActive'] = int(newest * 1000)
-            if not item['nick'] and wechat_db is not None and (time.monotonic() < deadline):
-                try:
-                    probe = wechat_db(db_dir=db_dir, account=n)
-                    if probe.account == n:
-                        info = probe.get_self_info() or {}
-                        item['nick'] = str(info.get('nick_name') or info.get('remark') or '').strip()
-                except Exception:
-                    pass
             rows.append(item)
         rows.sort(key=lambda x: -x['lastActive'])
+        if probe_others:
+            _fill_account_nicknames(rows, db_dir, account or ACCOUNT_WANTED, deadline)
         payload = {'dbDir': db_dir, 'generatedAt': int(time.time() * 1000), 'accounts': rows}
-        path = os.path.join(ROOT, 'data', 'accounts.json')
+        path = ACCOUNTS_PATH
         from runtime_json import atomic_write_json
         atomic_write_json(path, payload, indent=2)
         log('账号缓存已补写：%d 个号（%s）' % (len(rows), '、'.join((safe_name(r['nick']) if r['nick'] else safe_id(r['account']) for r in rows))))

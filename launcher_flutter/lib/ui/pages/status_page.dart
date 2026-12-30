@@ -11,6 +11,7 @@ import '../../data/api/launcher_api.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../widgets/launcher_links.dart';
 import '../../ui/widgets/launcher_widgets.dart';
+import '../bridge_status.dart';
 
 String formatRecentMessageTime(Object? raw) {
   final timestamp = raw is num ? raw.toInt() : int.tryParse('$raw') ?? 0;
@@ -279,9 +280,10 @@ class _StatusPageState extends State<StatusPage> {
                         : snap.nodeUp
                             ? 'warn'
                             : 'idle',
-                    meta: snap.bridgeOnline
-                        ? '心跳 ${snap.bridgeLastSeenSeconds < 0 ? '—' : '${snap.bridgeLastSeenSeconds} 秒前'} · UIA ${snap.bridgeUia ? '正常' : '不可用'} · 收消息 ${snap.bridgeListener ? '正常' : '已停止'}'
-                        : '启动内核后尝试连接',
+                    meta: c.platform.bridgeSupported
+                        ? snap.bridgeSummary(
+                            windows: c.platform.isWindows, showTime: true)
+                        : '当前平台暂无成熟桥接',
                   ),
                   StatusCard(
                     label: '微信',
@@ -289,7 +291,8 @@ class _StatusPageState extends State<StatusPage> {
                     state: snap.wechatOnline ? 'ok' : 'idle',
                     meta: snap.wechatOnline
                         ? '账号 ${snap.verifiedWechatAccountDisplay.isEmpty ? '已确认' : snap.verifiedWechatAccountDisplay} · 窗口 ${snap.wechatWindow.isEmpty ? '未知' : snap.wechatWindow} · 双开守卫 ${snap.wechatAccountGuard ? '已开' : '已关'}'
-                        : snap.wechatAccountIssue.isNotEmpty
+                        : snap.wechatAccountIssue.isNotEmpty &&
+                                !snap.bridgeLowIntegrity
                             ? '账号未确认：${snap.wechatAccountIssue}'
                             : '等待桥接识别',
                   ),
@@ -315,6 +318,10 @@ class _StatusPageState extends State<StatusPage> {
                 );
               },
             ),
+            if (c.platform.isWindows && snap.bridgeLowIntegrity) ...[
+              const SizedBox(height: 10),
+              Small(BridgeStatusDisplay.lowIntegrityHelp, color: colors.warn),
+            ],
           ],
           if (section == null) const SizedBox(height: 10),
           if (section == null || section == 'activity') ...<Widget>[
