@@ -43,7 +43,11 @@ class ThemePackagePreview extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: Image.memory(
-              Uint8List.fromList(previewBytes!),
+              previewBytes is Uint8List
+                  ? previewBytes! as Uint8List
+                  : Uint8List.fromList(previewBytes!),
+              cacheHeight:
+                  (120 * MediaQuery.devicePixelRatioOf(context)).ceil(),
               height: 120,
               width: double.infinity,
               fit: BoxFit.cover,

@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
 import 'launcher_theme_package.dart';
+import 'launcher_theme_html.dart';
+import 'theme_sdk.dart';
 import 'theme_top_bar.dart';
 
 enum LauncherThemeSurfaceEngine { dart, html, widget }
@@ -37,6 +40,10 @@ class LauncherExecutableTheme {
     required this.surfaces,
     this.topBar = const ThemeTopBar(),
     this.assets = const <String>[],
+    this.resources = const {},
+    this.sources = const {},
+    this.widgets = const {},
+    this.packageSha256,
   });
 
   static const int maxSurfaceBytes = 2 * 1024 * 1024;
@@ -60,6 +67,11 @@ class LauncherExecutableTheme {
   final List<LauncherThemeSurface> surfaces;
   final ThemeTopBar topBar;
   final List<String> assets;
+  // 当前文档独占已通过校验的内容。更新或卸载磁盘版本不改变正在显示的页面。
+  final Map<String, Uint8List> resources;
+  final Map<String, String> sources;
+  final Map<String, Object?> widgets;
+  final String? packageSha256;
 
   LauncherThemeSurface? get fullSurface =>
       package.runtime['layout'] == 'full' ? surfaces.single : null;
@@ -96,6 +108,8 @@ class LauncherExecutableTheme {
     required String installDirectory,
     required Set<String> archiveFiles,
     bool checkFiles = false,
+    Map<String, Uint8List>? verifiedFiles,
+    String? packageSha256,
   }) {
     final hasBackground =
         package.backgroundImage.isNotEmpty || package.backgroundHtml.isNotEmpty;
@@ -246,9 +260,6 @@ class LauncherExecutableTheme {
           _checkFileSize(installDirectory, script, maxSurfaceBytes);
         }
       }
-      if (checkFiles && engine == LauncherThemeSurfaceEngine.widget) {
-        _validateWidgetDocument(p.join(installDirectory, entry));
-      }
       surfaces.add(
         LauncherThemeSurface(
           pages: Set<String>.unmodifiable(pages),
@@ -314,18 +325,71 @@ class LauncherExecutableTheme {
     if (surfaces.isEmpty && !hasBackground && !hasChrome) {
       throw const LauncherThemeException('主题必须声明全局壁纸或页面界面。');
     }
-    // 仅在安装路径和大小检查通过后读取，避免每次状态刷新都解析文档。
+    final resources = <String, Uint8List>{};
+    final sources = <String, String>{};
+    final widgets = <String, Object?>{};
     var topBar = const ThemeTopBar();
-    if (checkFiles) {
+    if (checkFiles || verifiedFiles != null) {
+      Uint8List bytes(String name) {
+        if (verifiedFiles != null) {
+          return verifiedFiles[name] ??
+              (throw LauncherThemeException('主题资源缺失：$name'));
+        }
+        final root = Directory(installDirectory).resolveSymbolicLinksSync();
+        final file = File(p.join(installDirectory, name));
+        if (!p.isWithin(root, file.resolveSymbolicLinksSync())) {
+          throw LauncherThemeException('主题资源超出安装目录：$name');
+        }
+        return file.readAsBytesSync();
+      }
+
+      String text(String name) => utf8.decode(bytes(name));
+      for (final name in assets) {
+        resources[name] = bytes(name).asUnmodifiableView();
+      }
+      if (package.backgroundImage.isNotEmpty) {
+        resources[package.backgroundImage] =
+            bytes(package.backgroundImage).asUnmodifiableView();
+      }
+      if (package.backgroundHtml.isNotEmpty) {
+        sources[package.backgroundHtml] =
+            secureLauncherThemeHtml(text(package.backgroundHtml));
+        if (package.backgroundScript.isNotEmpty) {
+          sources[package.backgroundScript] = text(package.backgroundScript);
+        }
+      }
       for (final surface in surfaces) {
-        if (surface.engine != LauncherThemeSurfaceEngine.html) continue;
-        final file = File(p.join(installDirectory, surface.entry));
-        topBar = ThemeTopBar.parse(
-            utf8.decode(file.readAsBytesSync(), allowMalformed: true));
-        if (topBar.slots.isNotEmpty) break;
+        final entry = surface.entry;
+        if (surface.script.isNotEmpty) {
+          sources.putIfAbsent(surface.script, () => text(surface.script));
+        }
+        if (surface.engine == LauncherThemeSurfaceEngine.widget) {
+          widgets.putIfAbsent(
+              entry, () => validateWidgetDocument(bytes(entry)));
+        } else if (surface.engine == LauncherThemeSurfaceEngine.dart) {
+          sources.putIfAbsent(entry, () => text(entry));
+        } else if (!sources.containsKey(entry)) {
+          final html = text(entry);
+          if (topBar.slots.isEmpty) topBar = ThemeTopBar.parse(html);
+          final head = RegExp(r'<head\b[^>]*>', caseSensitive: false);
+          const sdk = '<script>$themeSdkScript</script>';
+          sources[entry] = secureLauncherThemeHtml(
+            head.hasMatch(html)
+                ? html.replaceFirstMapped(head, (m) => '${m[0]}$sdk')
+                : '$sdk$html',
+            localWorkers: Platform.isWindows &&
+                full &&
+                package.embedsFeatures &&
+                package.negotiatedSdk != '1.0.0',
+          );
+        }
       }
     }
     return LauncherExecutableTheme(
+      resources: Map.unmodifiable(resources),
+      sources: Map.unmodifiable(sources),
+      widgets: Map.unmodifiable(widgets),
+      packageSha256: packageSha256,
       topBar: topBar,
       package: package,
       installDirectory: installDirectory,
@@ -334,14 +398,15 @@ class LauncherExecutableTheme {
     );
   }
 
-  static void _validateWidgetDocument(String path) {
-    final decoded = jsonDecode(File(path).readAsStringSync());
+  static Map<String, dynamic> validateWidgetDocument(List<int> data) {
+    final decoded = jsonDecode(utf8.decode(data));
     if (decoded is! Map<String, dynamic> ||
         decoded['type'] is! String ||
         decoded['type'] == '') {
       throw const LauncherThemeException('Widget 主题根节点必须包含 type。');
     }
     _walkWidget(decoded, 0);
+    return decoded;
   }
 
   static void _walkWidget(Object? value, int depth) {

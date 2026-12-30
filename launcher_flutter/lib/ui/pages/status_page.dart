@@ -33,6 +33,8 @@ class _StatusPageState extends State<StatusPage> {
   bool _loading = true;
   String? _error;
   Timer? _timer;
+  bool _visible = false;
+  LauncherRuntimeSnapshot? _lastSnapshot;
   Map<String, dynamic> _host = {};
   String? _hostError;
   String _careText = '主动搭话  —';
@@ -42,18 +44,37 @@ class _StatusPageState extends State<StatusPage> {
   @override
   void initState() {
     super.initState();
-    _refreshRecent();
+    c.addListener(_onRuntimeChange);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (_visible == visible) return;
+    _visible = visible;
+    _timer?.cancel();
+    if (!visible) return;
+    _lastSnapshot = c.snapshot;
+    _refreshVisible();
+    _timer =
+        Timer.periodic(const Duration(seconds: 5), (_) => _refreshVisible());
+  }
+
+  void _onRuntimeChange() {
+    if (!_visible || identical(_lastSnapshot, c.snapshot)) return;
+    setState(() => _lastSnapshot = c.snapshot);
+  }
+
+  void _refreshVisible() {
+    _refreshRecent(silent: true);
     _refreshHost();
     _refreshCare();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
-      _refreshRecent(silent: true);
-      _refreshHost();
-      _refreshCare();
-    });
   }
 
   @override
   void dispose() {
+    c.removeListener(_onRuntimeChange);
     _timer?.cancel();
     super.dispose();
   }

@@ -283,6 +283,7 @@ class _PhoneFeatures {
       if (incompatibility != null) throw FormatException(incompatibility);
       if (item.manifest.isTheme) {
         await c.applyThemePackage(id, item.bundle.entryBytes,
+            packageSha256: item.bundle.packageSha256,
             installDirectory: item.installDirectory);
       } else {
         await service.enableForHost(id, c.version);

@@ -7,6 +7,7 @@ import '../../data/theme/launcher_theme_package.dart';
 import 'built_in_appearance_editor.dart';
 import 'theme_application_flow.dart';
 import '../../ui/widgets/theme_package_preview.dart';
+import '../../ui/widgets/launcher_selector.dart';
 import '../../ui/widgets/theme_settings_editor.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
@@ -78,8 +79,9 @@ class _ThemesPageState extends State<ThemesPage> {
       themes.sort((a, b) {
         String name(InstalledPlugin item) {
           try {
-            return LauncherThemePackage.parse(item.bundle.entryBytes,
-                    allowExecutable: true)
+            return (item.bundle.theme ??
+                    LauncherThemePackage.parse(item.bundle.entryBytes,
+                        allowExecutable: true))
                 .name
                 .toLowerCase();
           } catch (_) {
@@ -173,9 +175,10 @@ class _ThemesPageState extends State<ThemesPage> {
       'refresh': ThemeFeatureAction('刷新主题', _loading ? null : _load),
     });
     final colors = LauncherTheme.of(context).colors;
-    return ListenableBuilder(
-      listenable: c,
-      builder: (context, _) {
+    return LauncherSelector(
+      controller: c,
+      select: (c) => (c.activeThemePluginId, c.activeTheme, c.config),
+      builder: (context) {
         final selectedId = c.activeThemePluginId;
         return ListView(
           padding: EdgeInsets.all(section == null ? 24 : 8),
@@ -264,8 +267,9 @@ class _ThemesPageState extends State<ThemesPage> {
   Widget _themeCard(InstalledPlugin item, String activeId) {
     final colors = LauncherTheme.of(context).colors;
     try {
-      final theme = LauncherThemePackage.parse(item.bundle.entryBytes,
-          allowExecutable: true);
+      final theme = item.bundle.theme ??
+          LauncherThemePackage.parse(item.bundle.entryBytes,
+              allowExecutable: true);
       final description = theme.metadata['description'];
       final active = item.id == activeId;
       return Card(

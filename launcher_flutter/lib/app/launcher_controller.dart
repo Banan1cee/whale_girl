@@ -322,29 +322,19 @@ class LauncherAppController extends ChangeNotifier {
       try {
         validateThemeCompatibility(theme.package);
         validateThemeAgainstPalette(theme.package);
-        activeTheme = theme.package;
-        activeThemePluginId = theme.pluginId;
-        if (theme.package.runtime.isNotEmpty) {
-          final installed = (await pluginMarket.listInstalled())
-              .where((item) => item.id == theme.pluginId);
-          if (installed.isEmpty) {
-            throw const LauncherThemeException('可执行主题对应的插件已不存在。');
+        if (theme.package.hasResources) {
+          final item = await _verifiedTheme(theme.pluginId);
+          if (jsonEncode(item.bundle.theme!.toJson()) !=
+              jsonEncode(theme.package.toJson())) {
+            throw const LauncherThemeException('已安装主题已变化，请重新应用。');
           }
-          final item = installed.first;
-          activeExecutableTheme = LauncherExecutableTheme.parse(
-            package: theme.package,
-            installDirectory: item.installDirectory,
-            archiveFiles: <String>{
-              'plugin.json',
-              item.manifest.entry,
-              ...item.bundle.files.keys,
-            },
-            checkFiles: true,
-          );
+          activeExecutableTheme = item.preparedTheme;
           if (activeExecutableTheme?.fullSurface != null) {
             themeStartupGuard?.begin(theme.package.id);
           }
         }
+        activeTheme = theme.package;
+        activeThemePluginId = theme.pluginId;
       } on LauncherThemeException catch (error) {
         // Persisted selections must meet the same rules as a fresh application.
         activeTheme = null;
@@ -1596,46 +1586,48 @@ class LauncherAppController extends ChangeNotifier {
     }
   }
 
+  Future<InstalledPlugin> _verifiedTheme(String pluginId) async {
+    try {
+      final item =
+          await pluginMarket.findInstalled(pluginId, prepareTheme: true);
+      if (item == null || item.bundle.theme == null) {
+        throw const LauncherThemeException('主题未安装或资源校验失败。');
+      }
+      final host = version.isEmpty ? pluginMarket.hostVersion : version;
+      if (host.isNotEmpty) {
+        item.manifest
+            .ensureHostCompatible(host, appEpoch: pluginMarket.hostEpoch);
+      }
+      return item;
+    } on PluginMarketException catch (error) {
+      throw LauncherThemeException(error.message);
+    }
+  }
+
   Future<void> applyThemePackage(
     String pluginId,
     List<int> bytes, {
     String? installDirectory,
+    String? packageSha256,
   }) async {
-    final package = LauncherThemePackage.parse(
-      bytes,
-      allowExecutable: true,
-    );
+    final package = LauncherThemePackage.parse(bytes, allowExecutable: true);
     if (package.id != pluginId) {
       throw const LauncherThemeException('theme.json 的 id 必须与插件清单 id 一致。');
     }
     validateThemeCompatibility(package);
     validateThemeAgainstPalette(package);
     LauncherExecutableTheme? executable;
-    if (package.runtime.isNotEmpty) {
-      var directory = installDirectory;
-      if (directory == null || directory.isEmpty) {
-        final installed = (await pluginMarket.listInstalled())
-            .where((item) => item.id == pluginId);
-        if (installed.isEmpty) {
-          throw const LauncherThemeException('可执行主题尚未安装。');
-        }
-        directory = installed.first.installDirectory;
+    if (package.hasResources || packageSha256 != null) {
+      final item = await _verifiedTheme(pluginId);
+      if (!listEquals(bytes, item.bundle.entryBytes) ||
+          (packageSha256 != null &&
+              item.bundle.packageSha256 != packageSha256) ||
+          (installDirectory != null &&
+              installDirectory.isNotEmpty &&
+              !p.equals(installDirectory, item.installDirectory))) {
+        throw const LauncherThemeException('主题已更新，请刷新后重新确认。');
       }
-      final installed = (await pluginMarket.listInstalled())
-          .where((item) => item.id == pluginId);
-      if (installed.isEmpty) {
-        throw const LauncherThemeException('可执行主题尚未安装。');
-      }
-      executable = LauncherExecutableTheme.parse(
-        package: package,
-        installDirectory: directory,
-        archiveFiles: <String>{
-          'plugin.json',
-          installed.first.manifest.entry,
-          ...installed.first.bundle.files.keys,
-        },
-        checkFiles: true,
-      );
+      executable = item.preparedTheme;
     }
     if (executable?.fullSurface != null) {
       if (pendingTheme != null) {

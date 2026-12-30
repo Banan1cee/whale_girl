@@ -874,6 +874,11 @@ class LauncherThemePackage {
     }
   }
 
+  bool get hasResources =>
+      runtime.isNotEmpty ||
+      backgroundImage.isNotEmpty ||
+      backgroundHtml.isNotEmpty;
+
   bool get isEmpty =>
       colors.isEmpty &&
       fontFamily.isEmpty &&

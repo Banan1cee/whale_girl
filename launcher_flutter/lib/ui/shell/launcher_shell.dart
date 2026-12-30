@@ -13,7 +13,6 @@ import '../../app/launcher_controller.dart';
 import '../../app/theme/theme_bridge.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
-import '../../data/theme/launcher_theme_html.dart';
 import '../../data/theme/theme_web_document.dart';
 import '../../data/theme/theme_top_bar.dart';
 import '../../data/theme/theme_features.dart';
@@ -37,6 +36,7 @@ import '../pages/themes_page.dart';
 import '../pages/voice_page.dart';
 import '../widgets/launcher_widgets.dart';
 import '../widgets/launcher_theme_surface.dart';
+import '../widgets/launcher_selector.dart';
 import '../widgets/theme_feature_layer.dart';
 
 class LauncherShell extends StatefulWidget {
@@ -392,7 +392,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   ThemeFeatureViewport? _toolbar;
   final Set<LauncherPage> _nativePages = {};
   bool _fullThemeBypassed = false;
-  String _themePageKey = '';
+  (String, LauncherThemePackage?, LauncherExecutableTheme?)? _themePageKey;
   final Map<LauncherExecutableTheme, GlobalKey> _fullThemeKeys = {};
 
   GlobalKey _fullThemeKey(LauncherExecutableTheme theme) =>
@@ -439,10 +439,11 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   }
 
   Widget _buildActive(BuildContext context) {
-    final nextThemePageKey = '${controller.activeThemePluginId}:'
-        '${identityHashCode(controller.activeExecutableTheme)}:'
-        '${controller.activeTheme?.visualDigest() ?? ''}:'
-        '${controller.activeExecutableTheme?.surfaces.length ?? 0}';
+    final nextThemePageKey = (
+      controller.activeThemePluginId,
+      controller.activeTheme,
+      controller.activeExecutableTheme
+    );
     if (_themePageKey != nextThemePageKey) {
       _themePageKey = nextThemePageKey;
       _featureKey = GlobalKey<ThemeFeatureLayerState>();
@@ -621,8 +622,10 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       body: Stack(
         children: <Widget>[
           Positioned.fill(
-            child: LauncherThemeBackdrop(
-              executableTheme: controller.activeExecutableTheme,
+            child: RepaintBoundary(
+              child: LauncherThemeBackdrop(
+                executableTheme: controller.activeExecutableTheme,
+              ),
             ),
           ),
           Column(
@@ -767,7 +770,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       },
     );
     final themed = LauncherThemeSurfaceHost(
-      key: ValueKey('theme:${executable.package.id}:${page.name}'),
+      key: ValueKey((executable, page)),
       theme: executable,
       surface: surface,
       page: page.name,
@@ -812,7 +815,7 @@ class LauncherThemeBackdrop extends StatelessWidget {
     final colors = theme.colors;
     final executable = executableTheme;
     final htmlWallpaper = executable?.backgroundHtmlPath;
-    if (htmlWallpaper != null && File(htmlWallpaper).existsSync()) {
+    if (htmlWallpaper != null) {
       return Stack(
         fit: StackFit.expand,
         children: <Widget>[
@@ -820,9 +823,8 @@ class LauncherThemeBackdrop extends StatelessWidget {
             child: Opacity(
               opacity: executable!.package.backgroundOpacity,
               child: _ThemeHtmlWallpaper(
+                key: ObjectKey(executable),
                 theme: executable,
-                htmlPath: htmlWallpaper,
-                scriptPath: executable.backgroundScriptPath,
               ),
             ),
           ),
@@ -831,10 +833,11 @@ class LauncherThemeBackdrop extends StatelessWidget {
       );
     }
     final path = executable?.backgroundPath ?? config.backdrop as String;
-    final image = path.isNotEmpty && File(path).existsSync()
-        ? (imageProviderForPath?.call(path) ??
-            FileImage(File(path)) as ImageProvider<Object>)
-        : null;
+    final bytes = executable?.resources[executable.package.backgroundImage];
+    final ImageProvider<Object>? image = path.isEmpty
+        ? null
+        : imageProviderForPath?.call(path) ??
+            (bytes == null ? FileImage(File(path)) : MemoryImage(bytes));
     if (image == null) return ColoredBox(color: colors.bg);
     final fit = switch (config.backdropFit as String) {
       'fill' => BoxFit.cover,
@@ -868,7 +871,12 @@ class LauncherThemeBackdrop extends StatelessWidget {
                 sigmaY: (config.backdropBlur as num).toDouble() +
                     (executable?.package.backgroundBlur ?? 0),
               ),
-              child: Image(image: image, fit: themedFit),
+              enabled: (config.backdropBlur as num) > 0 ||
+                  (executable?.package.backgroundBlur ?? 0) > 0,
+              child: Image(
+                  image: image,
+                  fit: themedFit,
+                  errorBuilder: (_, __, ___) => ColoredBox(color: colors.bg)),
             ),
           ),
         ),
@@ -880,36 +888,24 @@ class LauncherThemeBackdrop extends StatelessWidget {
 
 class _ThemeHtmlWallpaper extends StatefulWidget {
   const _ThemeHtmlWallpaper({
+    super.key,
     required this.theme,
-    required this.htmlPath,
-    required this.scriptPath,
   });
 
   final LauncherExecutableTheme theme;
-  final String htmlPath;
-  final String? scriptPath;
 
   @override
   State<_ThemeHtmlWallpaper> createState() => _ThemeHtmlWallpaperState();
 }
 
 class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
-  String? _script;
-  late final String _html;
+  late final _script =
+      widget.theme.sources[widget.theme.package.backgroundScript];
+  late final _html = widget.theme.sources[widget.theme.package.backgroundHtml]!;
   late final _document = Platform.isWindows
       ? ThemeWebDocument(
           widget.theme, widget.theme.package.backgroundHtml, _html)
       : null;
-
-  @override
-  void initState() {
-    super.initState();
-    _html = secureLauncherThemeHtml(File(widget.htmlPath).readAsStringSync());
-    final path = widget.scriptPath;
-    if (path != null && File(path).existsSync()) {
-      _script = File(path).readAsStringSync();
-    }
-  }
 
   bool _insideTheme(String path) {
     final root =
@@ -935,62 +931,64 @@ class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
   }
 
   @override
-  Widget build(BuildContext context) => InAppWebView(
-        onWebViewCreated: (controller) async {
-          final document = _document;
-          if (document != null) {
-            await controller.loadUrl(
-                urlRequest: URLRequest(url: WebUri(document.url.toString())));
-          }
-        },
-        initialData: _document != null
-            ? null
-            : InAppWebViewInitialData(
-                data: _html,
-                baseUrl: WebUri(Uri.directory(
-                  p.normalize(
-                      Directory(widget.theme.installDirectory).absolute.path),
-                  windows: Platform.isWindows,
-                ).toString()),
-              ),
-        initialSettings: InAppWebViewSettings(
-          javaScriptEnabled: true,
-          javaScriptCanOpenWindowsAutomatically: false,
-          supportMultipleWindows: false,
-          allowFileAccess: true,
-          allowFileAccessFromFileURLs: false,
-          allowUniversalAccessFromFileURLs: false,
-          disableDefaultErrorPage: true,
-          cacheEnabled: false,
-          incognito: true,
-          transparentBackground: true,
-          useShouldInterceptRequest: true,
-        ),
-        shouldInterceptRequest: (controller, request) async {
-          if (_document != null) return _document.respond(request.url);
-          if (_allowsUri(request.url)) return null;
-          return WebResourceResponse(
-            data: Uint8List(0),
-            contentType: 'text/plain',
-            statusCode: 403,
-            reasonPhrase: 'Blocked by launcher',
-            headers: const <String, String>{'content-type': 'text/plain'},
-          );
-        },
-        shouldOverrideUrlLoading: (controller, action) async {
-          final uri = action.request.url;
-          return (_document?.isEntry(uri) ??
-                  (uri?.scheme == 'file' && _allowsUri(uri)))
-              ? NavigationActionPolicy.ALLOW
-              : NavigationActionPolicy.CANCEL;
-        },
-        onLoadStop: (controller, url) async {
-          final script = _script;
-          if (script != null && script.trim().isNotEmpty) {
-            await controller.evaluateJavascript(source: script);
-          }
-        },
+  Widget build(BuildContext context) => _view;
+
+  late final _view = InAppWebView(
+    onWebViewCreated: (controller) async {
+      final document = _document;
+      if (document != null) {
+        await controller.loadUrl(
+            urlRequest: URLRequest(url: WebUri(document.url.toString())));
+      }
+    },
+    initialData: _document != null
+        ? null
+        : InAppWebViewInitialData(
+            data: _html,
+            baseUrl: WebUri(Uri.directory(
+              p.normalize(
+                  Directory(widget.theme.installDirectory).absolute.path),
+              windows: Platform.isWindows,
+            ).toString()),
+          ),
+    initialSettings: InAppWebViewSettings(
+      javaScriptEnabled: true,
+      javaScriptCanOpenWindowsAutomatically: false,
+      supportMultipleWindows: false,
+      allowFileAccess: true,
+      allowFileAccessFromFileURLs: false,
+      allowUniversalAccessFromFileURLs: false,
+      disableDefaultErrorPage: true,
+      cacheEnabled: false,
+      incognito: true,
+      transparentBackground: true,
+      useShouldInterceptRequest: true,
+    ),
+    shouldInterceptRequest: (controller, request) async {
+      if (_document != null) return _document.respond(request.url);
+      if (_allowsUri(request.url)) return null;
+      return WebResourceResponse(
+        data: Uint8List(0),
+        contentType: 'text/plain',
+        statusCode: 403,
+        reasonPhrase: 'Blocked by launcher',
+        headers: const <String, String>{'content-type': 'text/plain'},
       );
+    },
+    shouldOverrideUrlLoading: (controller, action) async {
+      final uri = action.request.url;
+      return (_document?.isEntry(uri) ??
+              (uri?.scheme == 'file' && _allowsUri(uri)))
+          ? NavigationActionPolicy.ALLOW
+          : NavigationActionPolicy.CANCEL;
+    },
+    onLoadStop: (controller, url) async {
+      final script = _script;
+      if (script != null && script.trim().isNotEmpty) {
+        await controller.evaluateJavascript(source: script);
+      }
+    },
+  );
 }
 
 // 即使主题把前景和背景设为同色，固定操作也必须可辨认。
@@ -1018,7 +1016,20 @@ class _TopBar extends StatelessWidget {
   final VoidCallback? onAnnouncements;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LauncherSelector(
+        controller: controller,
+        select: (c) => (
+          c.snapshot,
+          c.isBusy,
+          c.kernelOwned,
+          c.config.isDark,
+          c.version,
+          c.api.usesDesktopIpc
+        ),
+        builder: _buildBar,
+      );
+
+  Widget _buildBar(BuildContext context) {
     final theme = LauncherTheme.of(context);
     final colors = theme.colors;
     final chrome = theme.tokens;
@@ -1839,7 +1850,13 @@ class _Footer extends StatelessWidget {
   final LauncherAppController controller;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LauncherSelector(
+        controller: controller,
+        select: (c) => (c.statusText, c.isBusy),
+        builder: _buildFooter,
+      );
+
+  Widget _buildFooter(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
     return Container(
       height: LauncherTokens.bottomBarHeight,

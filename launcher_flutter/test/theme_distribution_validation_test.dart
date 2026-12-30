@@ -11,6 +11,7 @@ import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 import 'package:whale_launcher/data/theme/launcher_executable_theme.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 import 'package:whale_launcher/data/theme/theme_storage.dart';
+import 'package:whale_launcher/data/theme/theme_web_document.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 
 Uint8List _package(String id, String layout, [String version = '1.0.0']) {
@@ -104,6 +105,86 @@ class _MappedHttpsClient extends http.BaseClient {
 }
 
 void main() {
+  test('a theme larger than one MiB is not rejected as a persona', () async {
+    final root = await Directory.systemTemp.createTemp('theme-large-');
+    final market = PluginMarketService(rootDirectory: root.path);
+    try {
+      final archive =
+          ZipDecoder().decodeBytes(_package('large-theme', 'partial'));
+      archive.addFile(ArchiveFile.noCompress(
+          'ui/app.js', 1100000, Uint8List(1100000)..fillRange(0, 1100000, 32)));
+      final bytes = ZipEncoder().encodeBytes(archive);
+      expect(bytes.length, greaterThan(1024 * 1024));
+      expect(market.localPersona(bytes), isNull);
+      final local =
+          await market.inspectLocalPackage(bytes, hostVersion: '4.10.0');
+      expect(local.bundle!.manifest.id, 'large-theme');
+      expect(local.persona, isNull);
+      expect(local.sticker, isNull);
+    } finally {
+      market.close();
+      await root.delete(recursive: true);
+    }
+  });
+
+  test('installed theme activation does not scan unrelated archives', () async {
+    final root = await Directory.systemTemp.createTemp('target-theme-');
+    final market = _CountingMarket(root.path);
+    final controller = LauncherAppController(
+        platform: LauncherPlatform(root.path), pluginMarket: market);
+    try {
+      final item = await market
+          .install(market.validatePackage(_package('chosen-theme', 'partial')));
+      market.scans = 0;
+      await controller.applyThemePackage(item.id, item.bundle.entryBytes);
+      expect(market.scans, 0);
+      expect(
+          controller.activeExecutableTheme!.surfaceFor('settings'), isNotNull);
+      File('${item.installDirectory}/ui/app.js').writeAsStringSync('changed');
+      await expectLater(
+          controller.applyThemePackage(item.id, item.bundle.entryBytes),
+          throwsA(isA<LauncherThemeException>()));
+    } finally {
+      controller.dispose();
+      await root.delete(recursive: true);
+    }
+  });
+
+  test('WebView keeps the verified resources across an on-disk change',
+      () async {
+    final root = await Directory.systemTemp.createTemp('theme-resources-');
+    final controller =
+        LauncherAppController(platform: LauncherPlatform(root.path));
+    try {
+      final market = controller.pluginMarket;
+      final archive =
+          ZipDecoder().decodeBytes(_package('cached-theme', 'full'));
+      final data =
+          jsonDecode(utf8.decode(archive.findFile('theme.json')!.content));
+      data['ui']['assets'] = ['ui/style.css'];
+      archive.addFile(ArchiveFile.string('theme.json', jsonEncode(data)));
+      archive.addFile(ArchiveFile.string('ui/style.css', 'body{color:red}'));
+      final item = await market
+          .install(market.validatePackage(ZipEncoder().encodeBytes(archive)));
+      final activation =
+          controller.applyThemePackage(item.id, item.bundle.entryBytes);
+      await _waitForCandidate(controller);
+      final theme = controller.pendingTheme!;
+      final doc = ThemeWebDocument(theme, theme.fullSurface!.entry, 'document');
+      await controller.confirmPendingTheme(theme);
+      await activation;
+      File('${item.installDirectory}/ui/style.css')
+          .writeAsStringSync('changed');
+      final css = await doc.respond(doc.url.resolve('style.css?v=1'));
+      expect(utf8.decode(css.data!), 'body{color:red}');
+      expect((await doc.respond(doc.url.resolve('../plugin.json'))).statusCode,
+          403);
+    } finally {
+      controller.dispose();
+      await root.delete(recursive: true);
+    }
+  });
+
   test(
       'trusted HTTPS catalog and package can be transported by a local HTTP server',
       () async {
@@ -284,4 +365,22 @@ void main() {
       await root.delete(recursive: true);
     }
   });
+}
+
+class _CountingMarket extends PluginMarketService {
+  _CountingMarket(String root) : super(rootDirectory: root);
+  int scans = 0;
+
+  @override
+  Future<List<InstalledPlugin>> listInstalled() {
+    scans++;
+    return super.listInstalled();
+  }
+}
+
+Future<void> _waitForCandidate(LauncherAppController controller) async {
+  for (var i = 0; i < 500 && controller.pendingTheme == null; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  expect(controller.pendingTheme, isNotNull);
 }

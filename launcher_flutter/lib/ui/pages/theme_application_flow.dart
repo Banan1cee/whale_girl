@@ -25,8 +25,8 @@ Future<bool> applyInstalledThemeFromUi({
   required LauncherAppController controller,
   required InstalledPlugin item,
 }) async {
-  final theme = LauncherThemePackage.parse(item.bundle.entryBytes,
-      allowExecutable: true);
+  final theme = item.bundle.theme ??
+      LauncherThemePackage.parse(item.bundle.entryBytes, allowExecutable: true);
   return runThemeApplicationFlow(
     requiresConfirmation: item.manifest.isExecutableTheme,
     confirm: () async {
@@ -45,13 +45,11 @@ Future<bool> applyInstalledThemeFromUi({
     },
     flushForms: AutoSaveForm.flushAll,
     apply: () async {
-      // Theme enable is currently a no-op in the plugin store. Keep the call
-      // here so both marketplace and appearance-page routes share one flow.
-      await controller.pluginMarket.enable(item.id);
       await controller.applyThemePackage(
         item.id,
         item.bundle.entryBytes,
         installDirectory: item.installDirectory,
+        packageSha256: item.bundle.packageSha256,
       );
     },
   );

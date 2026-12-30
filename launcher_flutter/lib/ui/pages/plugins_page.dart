@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
-import 'package:archive/archive.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:file_selector/file_selector.dart';
@@ -1069,11 +1068,19 @@ class _PluginsPageState extends State<PluginsPage> {
     );
     if (!mounted || file == null) return;
     try {
-      final bytes = await file.readAsBytes();
-      if (bytes.length > 16 * 1024 * 1024) {
+      if (await file.length() > pluginPackageLimit) {
         throw const _StickerPackException('安装包超过 16 MiB 限制。');
       }
-      if (_isStickerPackArchive(bytes)) {
+      if (!mounted) return;
+      setState(() {
+        _busyId = 'local';
+        _status = '正在校验本地安装包…';
+      });
+      final bytes = await file.readAsBytes();
+      final preview =
+          await market.inspectLocalPackage(bytes, hostVersion: c.version);
+      if (!mounted) return;
+      if (preview.sticker case final encoded?) {
         if (!_stickersEnabled) {
           await _showStickerPackError(
             '无法安装本地表情包',
@@ -1082,7 +1089,6 @@ class _PluginsPageState extends State<PluginsPage> {
           );
           return;
         }
-        final encoded = base64Encode(bytes);
         setState(() {
           _stickerBusyId = 'local';
           _stickerStatus = '正在预览本地表情包…';
@@ -1129,11 +1135,7 @@ class _PluginsPageState extends State<PluginsPage> {
         }
         return;
       }
-      setState(() {
-        _busyId = 'local';
-        _status = '正在校验本地插件包…';
-      });
-      final persona = market.localPersona(bytes);
+      final persona = preview.persona;
       if (persona != null) {
         if (!mounted ||
             !await showAppDialog(context,
@@ -1148,8 +1150,7 @@ class _PluginsPageState extends State<PluginsPage> {
         return;
       }
       if (!mounted) return;
-      final bundle =
-          market.validatePackageFile(file.path, hostVersion: c.version);
+      final bundle = preview.bundle!;
       final existing = _installedFor(bundle.manifest.id);
       final confirmed = await showAppDialog(
         context,
@@ -1517,8 +1518,9 @@ class _PluginsPageState extends State<PluginsPage> {
   Widget _detailPage(PluginCatalogEntry entry) {
     final installed = _installedFor(entry.id);
     final theme = installed != null && installed.manifest.isTheme
-        ? LauncherThemePackage.parse(installed.bundle.entryBytes,
-            allowExecutable: installed.manifest.isExecutableTheme)
+        ? installed.bundle.theme ??
+            LauncherThemePackage.parse(installed.bundle.entryBytes,
+                allowExecutable: installed.manifest.isExecutableTheme)
         : null;
     final compatible = _compatible(entry.manifest);
     final incompatibility = _incompatibility(entry.manifest);
