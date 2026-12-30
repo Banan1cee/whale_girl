@@ -12,6 +12,8 @@ class ThemeRuntimeSubscription {
       this.readNavigation,
       this.emitNavigation,
       this.readStorageChange,
+      this.readPluginRevision,
+      this.emitPluginChange,
       this.emitStorageChange});
 
   final Listenable source;
@@ -23,6 +25,9 @@ class ThemeRuntimeSubscription {
   final void Function(Map<String, Object?>)? emitNavigation;
   final Map<String, Object?>? Function()? readStorageChange;
   final void Function(Map<String, Object?>)? emitStorageChange;
+  final int? Function()? readPluginRevision;
+  final void Function(int)? emitPluginChange;
+  int _lastPluginRevision = 0;
   bool _listening = false;
   String? _last;
   String? _lastSettings;
@@ -52,6 +57,11 @@ class ThemeRuntimeSubscription {
     _changedSettings();
     _changedNavigation();
     _changedStorage();
+    final revision = readPluginRevision?.call();
+    if (_listening && revision != null && revision > _lastPluginRevision) {
+      _lastPluginRevision = revision;
+      emitPluginChange?.call(revision);
+    }
     final fingerprint = jsonEncode(result);
     if (fingerprint == _last) return;
     _last = fingerprint;

@@ -51,7 +51,11 @@ window.addEventListener('whale-preview:navigate', event => console.log(event.det
 
 鲸鲸仅使用 Schema 1。完整主题清单应声明 `minAppVersion: "4.9.0"`，省略功能插件专用的 `provides` 和 `calls`。清单、资源、HTML 布局、SDK 权限与打包校验以本目录的 [主题包协议](theme-packages.md)、[主题 SDK](theme-sdk.md) 和 [SDK 操作说明](theme-sdk-operations.md) 为准；主题制作与投稿流程另见 WG-plugins 的 [主题作者指南](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/references/authoring.md) 与 [投稿指南](https://github.com/Muzi0336/WG-plugins/blob/main/docs/submission.md)。
 
-同一 ID 的更新需要提高主题版本号，保留 ZIP 与测试记录。本地目录下载、校验失败保留旧版、成功升级和恢复上一版由自动化回归覆盖；本地模拟目录测试不等于正式在线市场安装或更新验收。
+发布同一 ID 的更新需要提高主题版本号，保留 ZIP 与测试记录。开发时可以从本地重新导入同版本的 ZIP。主题页按完整包的 SHA-256 区分版本，脚本或图片变化也会提示「应用新版」。完整主题在后台试载，新页面调用 `whale.theme.ready()` 后才接替原界面。如果试载超时，原界面仍可用。
+
+重启时只接受上次确认的包。已安装的版本发生变化时，启动器会核对留存的上一版及其资源。缺失或校验不符时使用内置外观。旧版启动器保存的主题选择没有摘要，首次通过完整校验时会补记。
+
+桌面和手机端完成的安装、启停和卸载会更新已打开的市场和主题页。支持目录通知时，另一实例提交的包或授权变更也会在校验后同步。文件系统不支持通知时可手动刷新。请通过安装入口更新，直接放入 ZIP 不会自动解包、授权或运行主题。
 
 ## 生成可独立开发的主题工程
 

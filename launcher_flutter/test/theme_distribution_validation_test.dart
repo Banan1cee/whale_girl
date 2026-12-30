@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:whale_launcher/app/launcher_controller.dart';
+import 'package:whale_launcher/app/theme/theme_startup_guard.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 import 'package:whale_launcher/data/theme/launcher_executable_theme.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
@@ -148,6 +149,141 @@ void main() {
       controller.dispose();
       await root.delete(recursive: true);
     }
+  });
+
+  group('live theme replacement', () {
+    late Directory root;
+    late _CountingMarket market;
+    late LauncherAppController c;
+    late ThemeStartupGuard guard;
+    late LauncherThemeStore store;
+
+    setUp(() async {
+      root = await Directory.systemTemp.createTemp('live-theme-');
+      market = _CountingMarket(root.path);
+      final platform = LauncherPlatform(root.path);
+      guard = ThemeStartupGuard(platform.dataDirectory);
+      store = LauncherThemeStore(platform.dataDirectory);
+      c = LauncherAppController(
+          platform: platform, pluginMarket: market, themeStartupGuard: guard);
+    });
+    tearDown(() async {
+      c.dispose();
+      await root.delete(recursive: true);
+    });
+    Future<InstalledPlugin> install(String layout,
+            [String version = '1.0.0']) =>
+        market.install(
+            market.validatePackage(_package('live-theme', layout, version)),
+            replaceExisting: true);
+    Future<void> apply(InstalledPlugin item) =>
+        c.applyThemePackage(item.id, item.bundle.entryBytes,
+            packageSha256: item.bundle.packageSha256);
+
+    test('install and update avoid scanning every archive', () async {
+      await install('partial');
+      await install('partial', '1.1.0');
+      expect(market.scans, 0);
+    });
+    test('a failed replacement preserves the last confirmed theme on restart',
+        () async {
+      final original = await install('partial');
+      await apply(original);
+      final update = await install('full', '1.1.0');
+      final failed =
+          expectLater(apply(update), throwsA(isA<LauncherThemeException>()));
+      await _waitForCandidate(c);
+      c.rejectPendingTheme(c.pendingTheme!);
+      await failed;
+      expect(c.activeExecutableTheme!.packageSha256,
+          original.bundle.packageSha256);
+      expect(store.loadSelection()!.package.version, '1.0.0');
+      expect(guard.needsRecovery, isFalse);
+    });
+    test('a same-version script update cannot bypass confirmation on restart',
+        () async {
+      final original = await install('partial');
+      await apply(original);
+      final archive = ZipDecoder().decodeBytes(original.bundle.archiveBytes)
+        ..addFile(ArchiveFile.string('ui/app.js', 'window.ready = 2;'));
+      final next = await market.install(
+          market.validatePackage(ZipEncoder().encodeBytes(archive)),
+          replaceExisting: true);
+      expect(original.bundle.entryBytes, orderedEquals(next.bundle.entryBytes));
+      expect(next.bundle.packageSha256, isNot(original.bundle.packageSha256));
+      expect(c.isCurrentTheme(next), isFalse);
+      expect(
+          store.loadSelection()?.packageSha256, original.bundle.packageSha256);
+      final reopened = LauncherAppController(platform: c.platform);
+      try {
+        await reopened.restoreThemeSelection();
+        expect(reopened.activeExecutableTheme?.packageSha256,
+            original.bundle.packageSha256);
+        expect(reopened.isCurrentTheme(next), isFalse);
+        await apply(next);
+        await reopened.restoreThemeSelection();
+        expect(reopened.activeExecutableTheme?.packageSha256,
+            next.bundle.packageSha256);
+        expect(reopened.isCurrentTheme(next), isTrue);
+      } finally {
+        reopened.dispose();
+      }
+    });
+    test(
+        'a missing pinned version falls back to built-in without executing another package',
+        () async {
+      final original = await install('partial');
+      await apply(original);
+      await install('partial', '1.1.0');
+      await File('${market.pluginsRoot}/live-theme.previous.zip').delete();
+      await c.restoreThemeSelection();
+      expect(c.activeTheme, isNull);
+      expect(c.activeExecutableTheme, isNull);
+    });
+    test('an unpinned legacy selection is verified and pinned once', () async {
+      final item = await install('partial');
+      await store.save(item.bundle.theme!, pluginId: item.id);
+      await c.restoreThemeSelection();
+      expect(c.isCurrentTheme(item), isTrue);
+      expect(store.loadSelection()?.packageSha256, item.bundle.packageSha256);
+      final json = jsonDecode(await File(store.path).readAsString());
+      json['packageSha256'] = 'broken';
+      await File(store.path).writeAsString(jsonEncode(json));
+      expect(store.loadSelection(), isNull);
+    });
+    test('a clear while verification is in flight wins', () async {
+      final original = await install('partial');
+      final attempt =
+          expectLater(apply(original), throwsA(isA<LauncherThemeException>()));
+      await c.clearThemePackage();
+      await attempt;
+      expect(c.activeTheme, isNull);
+      expect(store.loadSelection(), isNull);
+    });
+    test('uninstall through another page deactivates a running theme',
+        () async {
+      final original = await install('partial');
+      await apply(original);
+      await market.uninstall(original.id);
+      for (var i = 0; i < 100 && store.loadSelection() != null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(c.activeTheme, isNull);
+      expect(store.loadSelection(), isNull);
+    });
+    test('late ready from a replaced candidate cannot activate it', () async {
+      final item = await install('full');
+      final failed =
+          expectLater(apply(item), throwsA(isA<LauncherThemeException>()));
+      await _waitForCandidate(c);
+      final stale = c.pendingTheme!;
+      await install('full', '1.1.0');
+      await c.confirmPendingTheme(stale);
+      await failed;
+      expect(c.pendingTheme, isNull);
+      expect(c.activeTheme, isNull);
+      expect(store.loadSelection(), isNull);
+    });
   });
 
   test('WebView keeps the verified resources across an on-disk change',

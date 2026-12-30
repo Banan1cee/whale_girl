@@ -13,6 +13,7 @@ const themeSdkScript = r'''
     ['runtime.changed', new Set()],
     ['settings.changed', new Set()],
     ['navigation.changed', new Set()],
+    ['plugins.changed', new Set()],
     ['storage.changed', new Set()]
   ]);
   const requestPrefix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;

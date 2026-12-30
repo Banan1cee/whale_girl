@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -67,6 +68,8 @@ Future<void> main(List<String> arguments) async {
     }
   }
   runApp(LauncherApp(controller: controller));
+  // 首帧无需等待目录监听就绪，程序内的变更从创建控制器起即可收到。
+  unawaited(controller.pluginMarket.watchInstallations());
 }
 
 class LauncherApp extends StatelessWidget {

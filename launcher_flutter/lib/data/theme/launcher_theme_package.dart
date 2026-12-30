@@ -1402,12 +1402,21 @@ class LauncherThemeStore {
           allowExecutable: true,
         );
         final pluginId = decoded['pluginId'];
+        final digest = decoded['packageSha256'];
+        if (decoded.containsKey('packageSha256') &&
+            (digest is! String ||
+                !RegExp(r'^[0-9a-f]{64}$').hasMatch(digest))) {
+          return null;
+        }
         if (pluginId is! String ||
             !RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(pluginId) ||
             package.id != pluginId) {
           return null;
         }
-        return LauncherThemeSelection(package: package, pluginId: pluginId);
+        return LauncherThemeSelection(
+            package: package,
+            pluginId: pluginId,
+            packageSha256: digest as String?);
       }
       return LauncherThemeSelection(
         package: LauncherThemePackage.parse(file.readAsBytesSync()),
@@ -1423,7 +1432,12 @@ class LauncherThemeStore {
   Future<void> save(
     LauncherThemePackage package, {
     required String pluginId,
+    String? packageSha256,
   }) async {
+    if (packageSha256 != null &&
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(packageSha256)) {
+      throw const LauncherThemeException('主题包摘要无效。');
+    }
     if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(pluginId) ||
         package.id != pluginId) {
       throw const LauncherThemeException('主题插件 ID 无效。');
@@ -1449,8 +1463,9 @@ class LauncherThemeStore {
         File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
     try {
       await staging.writeAsString(
-        const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
+        jsonEncode(<String, dynamic>{
           'pluginId': pluginId,
+          if (packageSha256 != null) 'packageSha256': packageSha256,
           'theme': package.toJson(),
         }),
         flush: true,
@@ -1480,10 +1495,12 @@ class LauncherThemeSelection {
   const LauncherThemeSelection({
     required this.package,
     required this.pluginId,
+    this.packageSha256,
   });
 
   final LauncherThemePackage package;
   final String pluginId;
+  final String? packageSha256;
 }
 
 LauncherColors applyThemePackage(

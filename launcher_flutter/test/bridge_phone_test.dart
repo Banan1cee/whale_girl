@@ -36,12 +36,12 @@ class _Market extends PluginMarketService {
   Future<List<PluginCatalogEntry>> catalog({bool force = false}) async =>
       [marketEntry('future', minimum: '99.0.0')];
   @override
-  Future<void> disable(String id) async {
+  Future<void> disable(String id, {String? expectedSha256}) async {
     changes.add('disable');
   }
 
   @override
-  Future<void> uninstall(String id) async {
+  Future<void> uninstall(String id, {String? expectedSha256}) async {
     changes.add('uninstall');
   }
 }

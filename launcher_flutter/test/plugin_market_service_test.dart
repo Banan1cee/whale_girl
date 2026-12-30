@@ -55,6 +55,120 @@ void main() {
     expect(await service.listInstalled(), isEmpty);
   });
 
+  test('hot plug publishes committed changes in order and keeps plugin data',
+      () async {
+    final changes = <PluginInstallationChange>[];
+    var visible = <InstalledPlugin>[];
+    final subscription = service.installationChanges.listen((change) {
+      changes.add(change);
+      visible = change.applyTo(visible);
+    });
+    addTearDown(subscription.cancel);
+    final bundle = service.validatePackage(_pluginZip());
+    final first = await service.install(bundle);
+    expect(visible.single.id, first.id);
+    await expectLater(
+        service.install(bundle), throwsA(isA<PluginMarketException>()));
+    expect(changes, hasLength(1));
+    final data = File('${first.installDirectory}/data/preserved');
+    await data.writeAsString('kept');
+    await Future.wait([
+      service.enable(first.id),
+      service.saveSettings(first.id, {'value': 4})
+    ]);
+    expect(visible.single.enabled, isTrue);
+    await service.disable(first.id);
+    expect(visible.single.enabled, isFalse);
+    await service.uninstall(first.id);
+    expect(visible, isEmpty);
+    expect(changes.last.hasResidualData, isTrue);
+    expect(changes.map((item) => item.kind), [
+      PluginChangeKind.installed,
+      PluginChangeKind.enabled,
+      PluginChangeKind.settings,
+      PluginChangeKind.disabled,
+      PluginChangeKind.removed
+    ]);
+    expect(changes.map((item) => item.revision), [1, 2, 3, 4, 5]);
+    expect(await data.readAsString(), 'kept');
+    expect(await service.listInstalled(), isEmpty);
+  });
+
+  test('permissions confirmed for a previous build never grant the replacement',
+      () async {
+    final approved =
+        await service.install(service.validatePackage(_pluginZip()));
+    await service.enable(approved.id);
+    final archive = ZipDecoder().decodeBytes(_pluginZip())
+      ..addFile(
+          ArchiveFile.bytes('plugin.wasm', [0, 97, 115, 109, 1, 0, 0, 0]));
+    final update = service.validatePackage(ZipEncoder().encodeBytes(archive));
+    await service.install(update, replaceExisting: true);
+    await expectLater(
+        service.enableForHost(approved.id, '4.10.0',
+            const PluginInstallPermissions(), approved.bundle.packageSha256),
+        throwsA(isA<PluginMarketException>()));
+    expect((await service.listInstalled()).single.enabled, isFalse);
+    await service.enableForHost(approved.id, '4.10.0',
+        const PluginInstallPermissions(), update.packageSha256);
+    final stale = approved.bundle.packageSha256;
+    await expectLater(
+        service.saveSettings(approved.id, {'old': true}, expectedSha256: stale),
+        throwsA(isA<PluginMarketException>()));
+    await expectLater(service.disable(approved.id, expectedSha256: stale),
+        throwsA(isA<PluginMarketException>()));
+    await expectLater(service.uninstall(approved.id, expectedSha256: stale),
+        throwsA(isA<PluginMarketException>()));
+    expect(await service.readSettings(approved.id), isEmpty);
+    expect((await service.listInstalled()).single.enabled, isTrue);
+  });
+
+  test(
+      'directory notifications reconcile a second installer without duplicate events',
+      () async {
+    final other = PluginMarketService(rootDirectory: directory.path);
+    addTearDown(other.close);
+    await service.watchInstallations();
+    await service.watchInstallations();
+    expect(service.watchingInstallations, isTrue);
+    final changes = <PluginInstallationChange>[];
+    final sub = service.installationChanges.listen(changes.add);
+    addTearDown(sub.cancel);
+    Future<void> expectCount(int count) async {
+      for (var i = 0; i < 150 && changes.length < count; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(changes, hasLength(count));
+    }
+
+    final bundle = other.validatePackage(_pluginZip());
+    final root = service.pluginsRoot;
+    await File('$root/orphan.zip').writeAsBytes(bundle.archiveBytes);
+    await File('$root/test-tool.previous.zip')
+        .writeAsBytes(bundle.archiveBytes);
+    await File('$root/market-index-v5.json').writeAsString('{}');
+    final first = await other.install(bundle);
+    await expectCount(1);
+    expect(changes.single.item?.id, first.id);
+    expect(changes.single.item?.enabled, isFalse);
+    await other.enable(first.id);
+    await expectCount(2);
+    expect(changes.last.kind, PluginChangeKind.enabled);
+    await File('${first.installDirectory}/data/note').writeAsString('ignored');
+    await other.disable(first.id);
+    await expectCount(3);
+    expect(changes.last.kind, PluginChangeKind.disabled);
+    await other.uninstall(first.id);
+    await expectCount(4);
+    expect(changes.last.kind, PluginChangeKind.removed);
+    expect(changes.last.hasResidualData, isTrue);
+    await service.install(bundle);
+    await service.enable(first.id);
+    await Future<void>.delayed(const Duration(milliseconds: 650));
+    expect(changes, hasLength(6));
+    expect(changes.last.kind, PluginChangeKind.enabled);
+  });
+
   test('an explicit empty permission selection grants no optional capability',
       () async {
     await service.install(service.validatePackage(_pluginZip()));

@@ -8,6 +8,34 @@ class _Source extends ChangeNotifier {
 }
 
 void main() {
+  test('plugin events require permission and only notify once per revision',
+      () {
+    final source = _Source();
+    int? revision;
+    final observed = <int>[];
+    final updates = ThemeRuntimeSubscription(
+        source: source,
+        readStatus: () => {'ok': true, 'result': <String, Object?>{}},
+        emit: (_) {},
+        readPluginRevision: () => revision,
+        emitPluginChange: observed.add);
+    updates.start();
+    revision = 0;
+    source.change();
+    expect(observed, isEmpty);
+    revision = 1;
+    source.change();
+    source.change();
+    updates.stop();
+    revision = 2;
+    source.change();
+    expect(observed, [1]);
+    updates.start();
+    expect(observed, [1, 2]);
+    updates.stop();
+    source.dispose();
+  });
+
   test(
       'sends initial state, deduplicates unrelated updates and removes listener',
       () {
