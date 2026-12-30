@@ -6,7 +6,23 @@
 
 启动器在「外观与主题」统一选择内置外观或一个已安装的主题包。应用主题包时不继承内置背景、透明度、文字光晕和自定义颜色。恢复内置后原设置仍在。原生界面仅从侧栏进入「外观与主题」。完整主题下可先点顶栏原有的「设置」显示原生侧栏。
 
-HTML 入口引用的样式、字体、图标等资源必须列入 `ui.assets`，清单路径相对于包根目录，HTML 的相对链接从入口文件所在目录解析。Windows 通过 WebView2 请求拦截在内存中返回受限入口和声明的文件，不需要启动 HTTP 服务。入口脚本交给 `ui.script` 加载一次即可。
+从 4.10.0 起，可以在「插件市场 → 本地安装」中选择以下文件。
+
+| 选择的文件 | 效果 |
+| --- | --- |
+| 单个 `.html` 或 `.htm` | 动态壁纸，可使用内联脚本和样式，保留原生页面，不注入主题 SDK。按文件名识别更新，重名时先确认。 |
+| 单个 `.json` | Schema 1 独立配色、字体、间距和 `ui.chrome` 样式。须有 `id` 和 `name`，不含外部文件或额外权限。 |
+| `.zip` | 多文件壁纸、局部页面或完整工作台。根目录放两份清单，资源按清单路径存放。 |
+
+单文件导入只读取所选文件。独立 HTML 上限 2 MiB，独立 JSON 上限 64 KiB。需访问 SDK、引用其他文件或替换原生页面时使用 ZIP。导入后仍需确认应用，请只选择可信来源。
+
+## 通用 HTML 和 WebView2
+
+默认使用 `"engine": "html"`。Windows 通过 WebView2 拦截请求，Linux 和 macOS 的 WebKit 适配使用每个视图独立的自定义协议。三端都按包内相对路径读取已校验的内存快照，不开启本地 HTTP 服务，不提供安装目录访问。Linux、macOS 的原生渲染和模块加载仍需分别实机验证。
+
+若作品必须依赖 WebView2，可在完整布局的 `ui.engine` 或局部页面的 `ui.surfaces[].engine` 显式声明 `"webview2"`，并将 `compatibility.platforms` 设为 `["windows"]`。其他平台在应用前给出兼容性提示，保留原界面。嵌入业务编辑区仍受专用能力限制。
+
+完整、局部和壁纸主题可在 `ui.assets` 共用资源。清单路径从包根目录开始，HTML 相对链接从入口文件所在目录解析。入口脚本交给 `ui.script`、单页 `script` 或 `background.script` 加载一次，无需再列入 `assets`。多个局部页面可以复用一份入口或脚本。只含动态壁纸时也可以使用 `"ui": {"assets": ["ui/style.css", "ui/sky.svg"]}`。
 
 所有主题使用 `schema: 1`。通过 `type` 和 `ui.layout` 声明轻量、局部或完整 HTML 布局。协议不会分成不同代际，主题自己的 `version` 用于发布更新。
 
@@ -49,7 +65,9 @@ Windows 4.10.0 在完整 HTML 布局下支持 `features.embed`、`features.invok
 
 Schema 1 可选字段：`type` 可为 `light`、`partial` 或 `full`；`compatibility` 可声明 SDK 版本范围及 `windows`、`linux`、`macos` 平台；`permissions` 使用宿主白名单；`settings` 可提供最多 50 项布尔或数字设置定义。桌面启动器的“外观与主题”页会按定义生成控件，保存到当前主题隔离存储；HTML 主题从相同 key 调用 `whale.storage.get/set`。设置不会写入鲸鲸业务配置或其它主题空间。打包校验会拒绝未知权限、不支持的平台声明、重复或非法设置项。主题作者仍需在三端运行环境实测声明的平台。
 
-`entry` 必须是 HTML 文件；可选的 `script` 必须是 JS 文件。`assets` 是最多 50 个额外资源的显式清单，支持 CSS、JS、常见图片和字体文件。所有资源单项不超过 2 MiB，ZIP 不超过 16 MiB 且最多 62 个条目。CSS、JS、SVG 以 UTF-8 校验。资源路径相对主题安装目录，禁止绝对路径、反斜线、`..`、重复声明、链接和未声明文件。WebView CSP 与包目录限制仍然生效；HTML/JS 由主题作者提供，用户应用前需确认信任该主题。
+`entry` 使用 `.html` 或 `.htm`，宿主单独执行的 `script` 使用 `.js`。`ui.assets` 最多列出 50 个额外资源，支持 CSS、JS、MJS、PNG、JPEG、WebP、GIF、SVG、ICO、AVIF、WOFF、WOFF2、TTF 和 OTF。图片与字体的实际解码能力取决于运行环境。交互页还可以通过 [SDK](theme-sdk.md) 读取 HTML、HTM、JSON、TXT。文本文件必须是 UTF-8，JSON 必须能解析。扩展格式、指定 WebView2 或在局部页面和壁纸中使用共享清单时，`plugin.json` 的 `minAppVersion` 至少为 `4.10.0`。
+
+HTML 入口、脚本和一般资源每项最多 2 MiB，SDK 读取的每个文本片段最多 256 KiB，原生背景图片最多 5 MiB。ZIP 与解压后的文件总量各不超过 16 MiB，ZIP 最多 62 个条目。文件路径使用英文字母、数字、点、短横线、下划线和正斜线。禁止绝对路径、反斜线、上级目录、重复声明、链接和未声明文件。可包含已声明文件的父目录记录。WebView 继续禁止外网连接和页面内任意导航。
 
 SDK 接口、事件和状态字段见 [主题 SDK](theme-sdk.md)。HTML 完整布局仍由 Flutter 宿主保留系统窗口操作和异常自动恢复能力。主题包详情显示兼容范围、权限和调色板信息；安装更新保留前一版本资源并提供恢复操作。实际 WebView 文件占用和跨平台安装环境仍需客户端验收。
 

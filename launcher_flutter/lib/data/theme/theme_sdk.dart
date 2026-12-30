@@ -485,6 +485,10 @@ const themeSdkScript = r'''
     features: featureApi,
     ready: () => call('app.getInfo'),
     theme: Object.freeze({ready: () => call('theme.ready')}),
+    assets: Object.freeze({
+      readText: path => call('assets.readText', {path}),
+      readJson: async path => JSON.parse(await call('assets.readText', {path}))
+    }),
     app: Object.freeze({getInfo: () => call('app.getInfo')}),
     runtime: Object.freeze({getStatus: () => call('runtime.getStatus'),
       start: () => call('runtime.start', {}, 60000), stop: () => call('runtime.stop', {}, 60000),

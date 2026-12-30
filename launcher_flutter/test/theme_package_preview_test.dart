@@ -8,6 +8,27 @@ import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 import 'package:whale_launcher/ui/widgets/theme_package_preview.dart';
 
 void main() {
+  testWidgets('explicit WebView2 themes identify the required platform',
+      (tester) async {
+    final theme = LauncherThemePackage.parse(
+        utf8.encode(jsonEncode({
+          'schema': 1,
+          'id': 'webview-theme',
+          'name': 'Preview',
+          'ui': {
+            'layout': 'full',
+            'engine': 'webview2',
+            'entry': 'ui/index.htm',
+            'fallback': 'native',
+          }
+        })),
+        allowExecutable: true);
+    await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: ThemePackagePreview(theme: theme))));
+    expect(find.text('运行要求：Windows 和 WebView2'), findsOneWidget);
+    expect(find.text('平台声明：未限制'), findsNothing);
+  });
+
   testWidgets('preview shows declared compatibility permissions and colors',
       (tester) async {
     final theme = LauncherThemePackage.parse(utf8.encode(jsonEncode({

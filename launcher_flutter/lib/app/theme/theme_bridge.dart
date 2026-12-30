@@ -122,6 +122,21 @@ class ThemeBridge {
     }
     final method = request['method'] as String;
     final params = request['params'] as Map;
+    if (method == 'assets.readText') {
+      final path = params['path'];
+      if (params.length != 1 || path is! String) {
+        return failure('INVALID_PARAMS');
+      }
+      final theme = initializationOnly
+          ? controller.pendingTheme
+          : controller.activeExecutableTheme;
+      if (theme == null || !identical(theme.package, _package)) {
+        return failure('THEME_INACTIVE');
+      }
+      final text = theme.assetText(path);
+      if (text == null) return failure('ASSET_NOT_FOUND');
+      return {'ok': true, 'result': text};
+    }
     if (initializationOnly &&
         !{
           'persona.list',

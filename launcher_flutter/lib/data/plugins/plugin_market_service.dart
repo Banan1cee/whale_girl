@@ -12,11 +12,13 @@ import 'package:path/path.dart' as p;
 
 import '../theme/launcher_executable_theme.dart';
 import '../theme/launcher_theme_package.dart';
+import '../theme/theme_web_assets.dart';
 import 'plugin_market_category.dart';
 import 'plugin_settings_validation.dart';
 import 'official_plugin_records.dart';
 
 part 'legacy_plugin_upgrade.dart';
+part 'local_theme_import.dart';
 part 'plugin_permissions.g.dart';
 
 const String pluginCatalogUrl =
@@ -1348,8 +1350,14 @@ class PluginMarketService {
             PluginPackageBundle? bundle
           })>
       inspectLocalPackage(Uint8List bytes,
-          {required String hostVersion}) async {
+          {required String hostVersion, String? fileName}) async {
     final result = await Isolate.run(() {
+      if (fileName != null &&
+          const {'.html', '.htm', '.json'}
+              .contains(p.extension(fileName).toLowerCase())) {
+        final zip = _wrapLocalTheme(bytes, p.basename(fileName));
+        return (sticker: null, persona: null, bundle: _decodePackage(zip));
+      }
       final archive = _openZip(bytes);
       final file = archive.findFile('manifest.json');
       if (file != null &&
@@ -1385,6 +1393,10 @@ class PluginMarketService {
       if (decoder.directory.fileHeaders.length != archive.length) {
         throw const PluginMarketException('插件包包含重复条目。');
       }
+      if (decoder.directory.fileHeaders.any((header) =>
+          header.filename.endsWith('/') && header.uncompressedSize != 0)) {
+        throw const PluginMarketException('ZIP 目录记录不能包含数据。');
+      }
       return archive;
     } on PluginMarketException {
       rethrow;
@@ -1400,27 +1412,37 @@ class PluginMarketService {
       throw const PluginMarketException('插件包 SHA-256 校验失败。');
     }
     final archive = opened ?? _openZip(bytes);
+    if (archive.length > 62) {
+      throw const PluginMarketException('ZIP 最多允许 62 个条目。');
+    }
     ArchiveFile? manifestFile;
     var total = 0;
     final paths = <String>{};
+    final directories = <String>[];
     final files = <String, ArchiveFile>{};
     for (final file in archive) {
       final name = file.name;
-      if (!_safeArchivePath(name)) {
+      final directory = file.isDirectory && name.endsWith('/');
+      final path = directory ? name.substring(0, name.length - 1) : name;
+      if (!_safeArchivePath(path)) {
         throw PluginMarketException('插件包包含不安全路径：$name');
       }
       if (file.isSymbolicLink) {
         throw PluginMarketException('插件包包含符号链接：$name');
       }
+      if (!paths.add(path.toLowerCase())) {
+        throw PluginMarketException('插件包包含重复条目：$name');
+      }
+      if (directory && file.size == 0) {
+        directories.add(name);
+        continue;
+      }
       if (!file.isFile) {
         throw PluginMarketException('插件包根目录只允许普通文件：$name');
       }
       total += file.size;
-      if (file.size <= 0 || total > pluginPackageLimit || files.length >= 62) {
+      if (file.size <= 0 || total > pluginPackageLimit) {
         throw PluginMarketException('ZIP 条目过大：$name');
-      }
-      if (!paths.add(name.toLowerCase())) {
-        throw PluginMarketException('插件包包含重复条目：$name');
       }
       files[name] = file;
       if (name == 'plugin.json') {
@@ -1441,6 +1463,13 @@ class PluginMarketService {
       );
     } on FormatException catch (error) {
       throw PluginMarketException('插件清单不是 UTF-8 JSON：$error');
+    }
+    // 常见压缩工具会给 ui/ 等目录写入空记录。只允许已声明主题文件的父目录，
+    // 安装时仍根据文件清单建目录，忽略这些记录本身。
+    if (directories.any((path) =>
+        !manifest.isTheme ||
+        !files.keys.any((name) => name.startsWith(path)))) {
+      throw const PluginMarketException('ZIP 中含有未使用的目录。');
     }
     final entryFile = files[manifest.entry];
     if (entryFile == null) {
@@ -1487,6 +1516,14 @@ class PluginMarketService {
             throw const PluginMarketException(
                 '完整 HTML 主题要求 minAppVersion 至少为 $pluginFullThemeMinAppVersion。');
           }
+          if (executable.usesExtendedAssets &&
+              _compareNumericVersions(
+                      manifest.minAppVersion, ThemeWebAssets.minAppVersion) <
+                  0) {
+            throw const PluginMarketException(
+                'WebView2 声明和扩展主题资源要求 minAppVersion 至少为 4.10.0。');
+          }
+          final textEntries = <String>{};
           for (final surface in executable.surfaces) {
             expectedFiles.add(surface.entry);
             if (surface.script.isNotEmpty) expectedFiles.add(surface.script);
@@ -1499,8 +1536,11 @@ class PluginMarketService {
             }
             if (surface.engine == LauncherThemeSurfaceEngine.widget) {
               LauncherExecutableTheme.validateWidgetDocument(asset.content);
+            } else {
+              textEntries.add(surface.entry);
             }
             if (surface.script.isNotEmpty) {
+              textEntries.add(surface.script);
               final script = files[surface.script]!;
               if (script.size <= 0 ||
                   script.size > LauncherExecutableTheme.maxSurfaceBytes) {
@@ -1515,14 +1555,7 @@ class PluginMarketService {
                 file.size > LauncherExecutableTheme.maxSurfaceBytes) {
               throw PluginMarketException('主题附加资源大小无效：$resource');
             }
-            if (RegExp(r'\.(?:css|js|svg)$', caseSensitive: false)
-                .hasMatch(resource)) {
-              try {
-                utf8.decode(file.content);
-              } on FormatException {
-                throw PluginMarketException('主题文本资源必须为 UTF-8：$resource');
-              }
-            }
+            ThemeWebAssets.validate(resource, file.content);
           }
           if (theme.backgroundImage.isNotEmpty) {
             expectedFiles.add(theme.backgroundImage);
@@ -1533,6 +1566,7 @@ class PluginMarketService {
             }
           }
           if (theme.backgroundHtml.isNotEmpty) {
+            textEntries.add(theme.backgroundHtml);
             expectedFiles.add(theme.backgroundHtml);
             final wallpaper = files[theme.backgroundHtml]!;
             if (wallpaper.size <= 0 ||
@@ -1542,12 +1576,16 @@ class PluginMarketService {
             }
           }
           if (theme.backgroundScript.isNotEmpty) {
+            textEntries.add(theme.backgroundScript);
             expectedFiles.add(theme.backgroundScript);
             final script = files[theme.backgroundScript]!;
             if (script.size <= 0 ||
                 script.size > LauncherExecutableTheme.maxSurfaceBytes) {
               throw PluginMarketException('壁纸脚本大小无效：${theme.backgroundScript}');
             }
+          }
+          for (final name in textEntries) {
+            utf8.decode(files[name]!.content);
           }
         }
         if (files.keys.toSet().length != expectedFiles.length ||

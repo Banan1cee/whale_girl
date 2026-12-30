@@ -1,0 +1,175 @@
+{
+  "schema": 1,
+  "id": "whalehaus",
+  "name": "鲸鲸 · 玻璃构成",
+  "author": "Codex",
+  "version": "2.0.2",
+  "type": "full",
+  "preview": "ui/cover.png",
+  "compatibility": {
+    "sdk": "^1.1.0",
+    "platforms": [
+      "windows"
+    ]
+  },
+  "colors": {
+    "accent": "#194EDC",
+    "background": "#EDF3FB",
+    "surface": "#FAFCFF",
+    "field": "#F2F6FE",
+    "text": "#10234A",
+    "muted": "#52637B",
+    "border": "#CFDCEB"
+  },
+  "font": {
+    "family": "Microsoft YaHei UI",
+    "scale": 1.06
+  },
+  "metrics": {
+    "corner": 22,
+    "spacing": 1
+  },
+  "dialog": {
+    "corner": 20,
+    "surface": "#FCFDFF",
+    "border": "#CAD8ED"
+  },
+  "permissions": [
+    "runtime.read",
+    "navigation",
+    "storage",
+    "diagnostics.read",
+    "persona.read",
+    "voice.read",
+    "moments.read",
+    "reminders.settings.read",
+    "runtime.control",
+    "settings.read",
+    "settings.write",
+    "bridge.control",
+    "stickers.write",
+    "voice.write",
+    "moments.write",
+    "moments.content.read",
+    "reminders.read",
+    "reminders.write",
+    "reminders.settings.write",
+    "persona.write",
+    "persona.presets.read",
+    "persona.presets.write",
+    "persona.content.read",
+    "persona.content.write",
+    "features.embed",
+    "features.invoke",
+    "settings.fields.read",
+    "settings.fields.write"
+  ],
+  "settings": [
+    {
+      "key": "night",
+      "type": "boolean",
+      "label": "深色模式",
+      "default": false
+    },
+    {
+      "key": "still",
+      "type": "boolean",
+      "label": "减少动态效果",
+      "default": false
+    },
+    {
+      "key": "solid",
+      "type": "boolean",
+      "label": "降低透明度",
+      "default": false
+    },
+    {
+      "key": "compact",
+      "type": "boolean",
+      "label": "收起侧栏文字",
+      "default": false
+    },
+    {
+      "key": "glassStyle",
+      "type": "number",
+      "label": "玻璃样式（0 晶透、1 柔雾）",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    }
+  ],
+  "ui": {
+    "layout": "full",
+    "engine": "html",
+    "entry": "ui/index.html",
+    "script": "ui/app.js",
+    "fallback": "native",
+    "assets": [
+      "ui/style.css",
+      "ui/jingjing.png",
+      "ui/working.webp",
+      "ui/preferences.webp",
+      "ui/cover.png",
+      "ui/daylight.png",
+      "ui/midnight.png",
+      "ui/liquid-glass.js",
+      "ui/liquid-glass.css",
+      "ui/controls.js",
+      "ui/workspace.css"
+    ],
+    "chrome": {
+      "controls": {
+        "button": {
+          "style": "filled",
+          "radius": 18,
+          "height": 34
+        },
+        "input": {
+          "style": "filled",
+          "radius": 14,
+          "height": 46
+        },
+        "checkbox": {
+          "style": "switch",
+          "size": 21,
+          "gap": 9
+        },
+        "dropdown": {
+          "height": 38,
+          "radius": 14,
+          "padding": 14
+        },
+        "chip": {
+          "height": 32,
+          "radius": 16
+        },
+        "slider": {
+          "trackHeight": 5,
+          "thumbRadius": 9
+        }
+      },
+      "typography": {
+        "label": {
+          "size": 13,
+          "weight": 600
+        },
+        "input": {
+          "size": 13
+        },
+        "caption": {
+          "size": 12
+        },
+        "control": {
+          "size": 13,
+          "weight": 600
+        },
+        "body": {
+          "size": 13
+        },
+        "value": {
+          "size": 14
+        }
+      }
+    }
+  }
+}

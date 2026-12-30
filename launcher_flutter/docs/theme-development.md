@@ -1,16 +1,23 @@
 # 开发和打包 HTML 主题
 
-当前工具适用于 Schema 1 纯配色、局部 HTML 和完整 HTML 主题。先复制 [完整示例](../examples/html-full-theme)，修改 plugin.json 与 theme.json 的 id、名称和版本，保持两个 id 一致。布局入口是 ui/index.html，样式和图片通过相对路径加载，ui.script 由宿主加载后执行，HTML 不要再重复引用该脚本。
+完整示例采用 [Whalehaus 2.0.2 · 鲸鲸 · 玻璃构成](../examples/whalehaus)。目录保留原包的 15 个文件，包含内嵌的 Liquid Glass for the Web 许可。该示例声明 Windows、主题 SDK 1.1 和 `features.embed`。原清单的 4.9.3 是配套客户端的版本下限，普通 SDK 1.0 启动器不能运行。公开开发线请使用支持 SDK 1.1 的 4.10.0 启动器。应用时请核对权限。
+
 
 在仓库根目录运行以下命令，只需要 Node 22 或更新版本，无需安装 npm 依赖。
 
 ```sh
-node scripts/theme-dev.js validate launcher_flutter/examples/html-full-theme
-node scripts/theme-dev.js pack launcher_flutter/examples/html-full-theme artifacts/my-theme.zip
-node scripts/theme-dev.js serve launcher_flutter/examples/html-full-theme 4173
+node scripts/theme-dev.js validate launcher_flutter/examples/whalehaus
+node scripts/theme-dev.js pack launcher_flutter/examples/whalehaus artifacts/whalehaus-2.0.2.zip
+node scripts/theme-dev.js serve launcher_flutter/examples/whalehaus 4173
 ```
 
+原包 SHA-256 为 `6f562664af3bfe9d2a46bd833171c80c2558300de07f7d6ef130498cb401b4b4`。开发工具按包路径排序并固定 ZIP 日期，使用未改动的示例文件即可复现原包。另建自己的工程请运行 `node scripts/theme-dev.js init ../my-glass whalehaus`，新工程会使用新 ID。发布前请填写自己的名称、作者和版本，保留第三方许可。
+
 输出目录需要预先存在。为避免覆盖已有主题包，打包工具拒绝覆盖已有文件。工具只打包声明的文件，README、浏览器预览文件和其他源码不会进入 ZIP。它检查资源路径、链接、文件存在性、重复声明、类型、UTF-8 和体积限制。宿主的导入校验仍是安装兼容性的最终判断，当前工具不代替完整 Flutter 协议校验。
+
+## 跨平台多文件主题
+
+跨平台作品可从 `node scripts/theme-dev.js init ../my-skin full` 开始。完整主题和局部页面使用 `engine: "html"`，通过 `ui.assets` 声明依赖，在 HTML 里使用相对路径。单独执行的 `ui.script` 无需在 HTML 中再次引用。需要在运行时加载 HTML 片段和 JSON 时请使用 [主题 SDK](theme-sdk.md)，并在限制模块导入的运行环境中保留普通脚本入口。嵌入原生编辑区需要独立的平台能力，声明 `webview2` 会限制作品只在 Windows 运行。
 
 ## Windows 完整主题
 

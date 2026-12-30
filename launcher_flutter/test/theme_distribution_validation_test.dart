@@ -170,7 +170,7 @@ void main() {
           controller.applyThemePackage(item.id, item.bundle.entryBytes);
       await _waitForCandidate(controller);
       final theme = controller.pendingTheme!;
-      final doc = ThemeWebDocument(theme, theme.fullSurface!.entry, 'document');
+      final doc = ThemeWebDocument(theme, theme.fullSurface!.entry);
       await controller.confirmPendingTheme(theme);
       await activation;
       File('${item.installDirectory}/ui/style.css')

@@ -1573,12 +1573,15 @@ class LauncherAppController extends ChangeNotifier {
     }
     if (package.embedsFeatures &&
         (package.runtime['layout'] != 'full' ||
-            package.runtime['engine'] != 'html' ||
+            !LauncherThemePackage.isHtmlEngine(package.runtime['engine']) ||
             package.negotiatedSdk == '1.0.0')) {
       throw const LauncherThemeException('功能区需要完整 HTML 布局和主题 SDK 1.1。');
     }
     if (package.embedsFeatures && !platform.isWindows) {
       throw const LauncherThemeException('当前平台暂不支持嵌入主题功能区。');
+    }
+    if (package.requiresWebView2 && !platform.isWindows) {
+      throw const LauncherThemeException('此主题指定了 WebView2，请在 Windows 上应用。');
     }
     if (!package.supportsHost(
         platform: name, sdkVersion: package.negotiatedSdk)) {
