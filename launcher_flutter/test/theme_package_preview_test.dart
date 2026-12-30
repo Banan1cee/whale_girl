@@ -73,6 +73,20 @@ void main() {
                 previewBytes: Uint8List.fromList(base64Decode(
                     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZzSAAAAAASUVORK5CYII='))))));
     expect(find.byType(Image), findsOneWidget);
+    final preview = find.byType(Image);
+    expect(tester.widget<Image>(preview).fit, BoxFit.contain);
+    expect(tester.getRect(preview).width, lessThanOrEqualTo(340));
+    final palette = find.text('主题配色预览');
+    expect(tester.getRect(palette).left,
+        greaterThan(tester.getRect(preview).right));
+    tester.view.physicalSize = const Size(336, 710);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pump();
+    expect(tester.getRect(preview).right, lessThanOrEqualTo(336));
+    expect(tester.getRect(palette).top,
+        greaterThan(tester.getRect(preview).bottom));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('broken preview image falls back to theme metadata',
