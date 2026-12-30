@@ -173,6 +173,21 @@ class _ThemesPageState extends State<ThemesPage> {
     }
   }
 
+  Future<void> _selectStartup(InstalledPlugin? item) async {
+    if (_busyId != null) return;
+    setState(() => _busyId = '__startup__');
+    try {
+      await c.selectStartupPage(item);
+    } catch (error) {
+      if (mounted) {
+        await showAppDialog(context,
+            title: '无法设置启动动画', body: '$error', confirm: '知道了');
+      }
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
   Widget _startupChoices() {
     final pages = _themes.where((i) => i.bundle.theme?.isStartupPage == true);
     final builtin = !pages.any(c.usesStartup);
@@ -184,21 +199,8 @@ class _ThemesPageState extends State<ThemesPage> {
               : Icons.radio_button_unchecked),
           title: Text(item?.bundle.theme?.name ?? '鲸鲸默认动画'),
           selected: current,
-          onTap: current || _busyId != null
-              ? null
-              : () async {
-                  setState(() => _busyId = '__startup__');
-                  try {
-                    await c.selectStartupPage(item);
-                  } catch (error) {
-                    if (mounted) {
-                      await showAppDialog(context,
-                          title: '无法设置启动动画', body: '$error', confirm: '知道了');
-                    }
-                  } finally {
-                    if (mounted) setState(() => _busyId = null);
-                  }
-                });
+          onTap:
+              current || _busyId != null ? null : () => _selectStartup(item));
     }
 
     return ExpansionTile(
@@ -257,6 +259,27 @@ class _ThemesPageState extends State<ThemesPage> {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
     scope?.bind({
+      'startup': ThemeFeatureAction.choose(
+          '切换启动动画',
+          _busyId != null || _loading
+              ? null
+              : () sync* {
+                  final animations = _themes
+                      .where((i) => i.bundle.theme?.isStartupPage == true);
+                  if (animations.any(c.usesStartup)) {
+                    yield ThemeActionChoice(
+                        'native', '鲸鲸默认动画', () => _selectStartup(null),
+                        publicId: 'default:startup');
+                  }
+                  for (final item in animations) {
+                    if (c.usesStartup(item)) continue;
+                    yield ThemeActionChoice((
+                      item.id,
+                      item.bundle.packageSha256
+                    ), '${item.manifest.name} · ${item.id} · v${item.manifest.version}',
+                        () => _selectStartup(item), publicId: item.id);
+                  }
+                }),
       'apply': ThemeFeatureAction.choose(
           '切换主题',
           _busyId != null || _loading
@@ -266,15 +289,19 @@ class _ThemesPageState extends State<ThemesPage> {
                     final theme = item.package;
                     if (theme.storageId == c.activeTheme?.storageId) continue;
                     yield ThemeActionChoice(theme.storageId,
-                        '${theme.name} · 内置', () => _applyBundled(item));
+                        '${theme.name} · 内置', () => _applyBundled(item),
+                        publicId: theme.storageId);
                   }
                   for (final item in _themes) {
-                    if (c.isCurrentTheme(item)) continue;
+                    if (item.bundle.theme?.isStartupPage == true ||
+                        c.isCurrentTheme(item)) {
+                      continue;
+                    }
                     yield ThemeActionChoice((
                       item.id,
                       item.bundle.packageSha256
                     ), '${item.manifest.name} · ${item.id} · v${item.manifest.version}',
-                        () => _apply(item));
+                        () => _apply(item), publicId: item.id);
                   }
                 }),
       'restore': ThemeFeatureAction(
@@ -282,24 +309,42 @@ class _ThemesPageState extends State<ThemesPage> {
       'refresh': ThemeFeatureAction('刷新主题', _loading ? null : _load),
     });
     if (scope != null && scope.document) {
-      scope.project(loading: _loading, summary: {
-        'native': _native
-      }, items: [
-        for (final item in _bundled)
-          {
-            'name': item.package.name,
-            'version': item.package.version,
-            'builtIn': true,
-            'selected': item.package.storageId == c.activeTheme?.storageId
-          },
-        for (final item in _themes)
-          {
-            'name': item.manifest.name,
-            'version': item.manifest.version,
-            'builtIn': false,
-            'selected': c.isCurrentTheme(item)
-          }
-      ]);
+      scope.project(
+          loading: _loading,
+          summary: {'native': _native},
+          items: section != 'installed'
+              ? const []
+              : [
+                  {
+                    'id': 'default:startup',
+                    'name': '鲸鲸默认动画',
+                    'builtIn': true,
+                    'startup': true,
+                    'selected': !_themes
+                        .where((i) => i.bundle.theme?.isStartupPage == true)
+                        .any(c.usesStartup)
+                  },
+                  for (final item in _bundled)
+                    {
+                      'id': item.package.storageId,
+                      'name': item.package.name,
+                      'version': item.package.version,
+                      'builtIn': true,
+                      'selected':
+                          item.package.storageId == c.activeTheme?.storageId
+                    },
+                  for (final item in _themes)
+                    {
+                      'id': item.id,
+                      'name': item.manifest.name,
+                      'version': item.manifest.version,
+                      'builtIn': false,
+                      'startup': item.bundle.theme?.isStartupPage == true,
+                      'selected': item.bundle.theme?.isStartupPage == true
+                          ? c.usesStartup(item)
+                          : c.isCurrentTheme(item)
+                    }
+                ]);
       if (section == 'builtin') return BuiltInAppearanceEditor(controller: c);
       return const SizedBox.shrink();
     }

@@ -1804,6 +1804,7 @@ class _PluginsPageState extends State<PluginsPage> {
     if (_section == _MarketSection.personas) {
       for (final entry in _visiblePersonas(false)) {
         yield {
+          'id': entry.id,
           'name': entry.name,
           'author': entry.author,
           'version': entry.version,
@@ -1819,6 +1820,7 @@ class _PluginsPageState extends State<PluginsPage> {
       for (final item in _visibleStickerCatalog) {
         final p = item.manifest;
         yield {
+          'id': p.id,
           'name': p.name,
           'author': p.author,
           'version': p.version,
@@ -1828,6 +1830,7 @@ class _PluginsPageState extends State<PluginsPage> {
       for (final item in local.values) {
         final p = item.manifest;
         yield {
+          'id': p.id,
           'name': p.name,
           'author': p.author,
           'version': p.version,
@@ -1840,6 +1843,7 @@ class _PluginsPageState extends State<PluginsPage> {
     for (final entry in _visibleCatalog) {
       final installed = local.remove(entry.id);
       yield {
+        'id': entry.id,
         'name': entry.name,
         'author': entry.author,
         'version': entry.version,
@@ -1852,6 +1856,7 @@ class _PluginsPageState extends State<PluginsPage> {
     for (final item in local.values) {
       final p = item.manifest;
       yield {
+        'id': p.id,
         'name': p.name,
         'author': p.author,
         'version': p.version,
@@ -1886,7 +1891,8 @@ class _PluginsPageState extends State<PluginsPage> {
             '${entry.name} · ${entry.author} · ${installed ? "已安装" : "未安装"}',
             action == 'details'
                 ? () => setState(() => _detailPersona = entry)
-                : () => _managePersona(entry));
+                : () => _managePersona(entry),
+            publicId: entry.id);
       }
       return;
     }
@@ -1919,7 +1925,8 @@ class _PluginsPageState extends State<PluginsPage> {
                   'uninstall' => _uninstallStickerPack(item),
                   _ => _openStickerPackDetail(
                       _stickerCatalogFor(manifest.id)?.manifest ?? manifest),
-                });
+                },
+            publicId: manifest.id);
       }
       return;
     }
@@ -1957,7 +1964,8 @@ class _PluginsPageState extends State<PluginsPage> {
                   'favorite' => _favorite(entry),
                   'discuss' => _comment(entry),
                   _ => _openDetail(entry),
-                });
+                },
+            publicId: entry.id);
       }
       return;
     }
@@ -1990,7 +1998,8 @@ class _PluginsPageState extends State<PluginsPage> {
                 'rollback' => _rollbackTheme(item),
                 'uninstall' => _uninstallPlugin(item),
                 _ => _openInstalledDetail(item),
-              });
+              },
+          publicId: item.id);
     }
   }
 

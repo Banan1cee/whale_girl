@@ -52,7 +52,8 @@ class ThemeBridge {
   final Future<bool> Function(Map<String, String>)? confirmFieldPatch;
   final Future<void> Function(LauncherPage page)? onFeatureChanged;
   final ThemeFeatureInvoker? invokeFeature;
-  final ThemeFeatureInvoker? executeFeature;
+  final Future<String?> Function(
+      ThemeFeature, String, bool Function(), String?)? executeFeature;
   final Map<String, Object?>? Function(ThemeFeature, bool)? describeFeature;
   final List<Map<String, Object?>>? Function(ThemeFeature)? featureActions;
   final Future<bool> Function(String method)? confirmRuntimeControl;
@@ -310,8 +311,13 @@ class ThemeBridge {
             final execute = method == 'features.execute';
             final feature = ThemeFeature.byId[params['id']];
             final action = params['action'];
+            final target = params['target'];
             if (feature == null ||
-                params.length != (execute ? 2 : 1) ||
+                params.length != (execute ? (target == null ? 2 : 3) : 1) ||
+                (target != null &&
+                    (target is! String ||
+                        target.isEmpty ||
+                        target.length > 512)) ||
                 (execute &&
                     (action is! String || !feature.canRequest(action)))) {
               return failure('INVALID_PARAMS');
@@ -323,7 +329,11 @@ class ThemeBridge {
                 return failure('PERMISSION_DENIED');
               }
               if (executeFeature == null) return failure('METHOD_NOT_ALLOWED');
-              error = await executeFeature!(feature, action as String, active);
+              if (target != null && !_declared(feature.readPermission)) {
+                return failure('PERMISSION_DENIED');
+              }
+              error = await executeFeature!(
+                  feature, action as String, active, target as String?);
             } else {
               if (describeFeature == null) return failure('METHOD_NOT_ALLOWED');
               error = await presentFeature!(

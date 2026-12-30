@@ -30,6 +30,14 @@ void main() {
         onSearch: () {},
         panel: (_) => Builder(builder: (context) {
           ThemeFeatureScope.of(context)!.bind({
+            if (ThemeFeatureScope.of(context)!.document)
+              'toggleItem': ThemeFeatureAction.choose('切换已装插件', () sync* {
+                for (final name in ['alpha', 'beta', if (conflict) 'beta']) {
+                  yield ThemeActionChoice(
+                      (name, epoch), name, () => executed.add(name),
+                      publicId: name);
+                }
+              }),
             'settings': ThemeFeatureAction.choose('编辑插件设置', () sync* {
               if (!available) return;
               for (final name in [
@@ -117,5 +125,32 @@ void main() {
     expect(layer.actions(feature)!.single['enabled'], false);
     expect(await choose(), 'FEATURE_UNAVAILABLE');
     expect(executed, ['test beta']);
+    final dismissed = layer.present(null, () => active);
+    await tester.pumpAndSettle();
+    expect(await dismissed, isNull);
+    final doc =
+        layer.present(ThemeFeatureViewport.forDocument(feature), () => active);
+    await tester.pumpAndSettle();
+    expect(await doc, isNull);
+    Future<String?> requested(String id) =>
+        layer.invoke(feature, 'toggleItem', () => active,
+            document: true, target: id);
+    expect(await requested('unknown'), 'FEATURE_UNAVAILABLE');
+    expect(find.byType(AlertDialog), findsNothing);
+    final stale = requested('beta');
+    await tester.pumpAndSettle();
+    expect(find.text('beta'), findsOneWidget);
+    expect(find.text('alpha'), findsNothing);
+    epoch++;
+    await complete('继续');
+    expect(await stale, 'FEATURE_UNAVAILABLE');
+    conflict = true;
+    expect(await requested('beta'), 'FEATURE_UNAVAILABLE');
+    conflict = false;
+    final ok = requested('beta');
+    await tester.pumpAndSettle();
+    await complete('继续');
+    expect(await ok, isNull);
+    expect(executed, ['test beta', 'beta']);
   });
 }

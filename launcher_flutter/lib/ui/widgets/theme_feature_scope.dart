@@ -18,7 +18,10 @@ class ThemeFeatureAction {
 /// A target never crosses the theme bridge. Rebuild this list on confirmation
 /// so that a changed account, selection or installed version invalidates it.
 class ThemeActionChoice {
-  const ThemeActionChoice(this.key, this.label, this.run, {this.thumbnail});
+  const ThemeActionChoice(this.key, this.label, this.run,
+      {this.thumbnail, this.publicId});
+  // 仅限其他目录已授权公开的编号。版本、哈希和联系人仍由宿主独立核对。
+  final String? publicId;
   final Object key;
   final String label;
   final FutureOr<void> Function() run;

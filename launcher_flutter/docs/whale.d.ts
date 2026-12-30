@@ -60,7 +60,7 @@ interface WhaleFeatureCommands {
   'persona.expression': 'refresh' | 'save' | 'discard';
   'persona.memory': 'refresh' | 'save' | 'memoryChats' | 'clearMemory' | 'discard';
   'persona.knowledge': 'loadKnowledge' | 'pickTarget' | 'import' | 'saveKnowledge' | 'cancelEdit' | 'editKnowledge' | 'deleteKnowledge' | 'changeScope';
-  'stickers.gallery': 'refresh' | 'rescan' | 'add' | 'directory' | 'createCategory' | 'renameCategory' | 'removeCategory' | 'importPresets' | 'match' | 'importMeanings' | 'exportMeanings' | 'recognize' | 'commonTags' | 'categories' | 'select' | 'share' | 'recognizeSelected' | 'shareSelected' | 'openCategory' | 'openFolder' | 'editImage' | 'toggleImage' | 'deleteImage' | 'data';
+  'stickers.gallery': 'refresh' | 'recent' | 'rescan' | 'add' | 'directory' | 'createCategory' | 'renameCategory' | 'removeCategory' | 'importPresets' | 'match' | 'importMeanings' | 'exportMeanings' | 'recognize' | 'commonTags' | 'categories' | 'select' | 'share' | 'recognizeSelected' | 'shareSelected' | 'openCategory' | 'openFolder' | 'editImage' | 'toggleImage' | 'deleteImage' | 'data';
   'stickers.rules': 'refresh' | 'rescan' | 'directory' | 'pickDirectory' | 'testSend' | 'save' | 'data' | 'saveAndRefresh';
   'stickers.packs': 'refresh' | 'rescan' | 'directory' | 'importLocal' | 'share' | 'market' | 'refreshPacks' | 'refreshMarket' | 'previewPack' | 'togglePack' | 'rebuildPack' | 'uninstallPack';
   'voice.delivery': 'refresh' | 'save';
@@ -90,7 +90,7 @@ interface WhaleFeatureCommands {
   'plugins.personas': 'refresh' | 'install' | 'toggle' | 'terms' | 'discover' | 'installed' | 'details' | 'managePersona' | 'document' | 'clearSearch';
   'plugins.stickers': 'refresh' | 'install' | 'terms' | 'discover' | 'installed' | 'details' | 'manage' | 'toggleItem' | 'rebuild' | 'uninstall' | 'document' | 'clearSearch';
   'plugins.themes': 'refresh' | 'install' | 'terms' | 'discover' | 'installed' | 'details' | 'manage' | 'uninstall' | 'installFromMarket' | 'favorite' | 'discuss' | 'rollback' | 'document' | 'clearSearch';
-  'themes.installed': 'refresh' | 'apply' | 'restore';
+  'themes.installed': 'refresh' | 'apply' | 'restore' | 'startup';
   'themes.builtin': 'refresh' | 'restore' | 'backdrop' | 'clearBackdrop' | 'save';
   'settings.api.chat': 'refresh' | 'test' | 'save' | 'defaults';
   'settings.api.vision': 'refresh' | 'test' | 'save' | 'copyChat';
@@ -328,7 +328,7 @@ interface WhalePages extends WhalePageLoader {
   /** Current section only. A protected editor and a document never share the panel. */
   describe<T extends WhaleFeatureId>(id:T, options?:{signal?:AbortSignal}):Promise<WhalePageModel<T>>;
   /** For actions marked editor:false. The host chooses targets and requests confirmation. */
-  execute<T extends WhaleFeatureId>(id:T, action:WhaleFeatureCommands[T]):Promise<null>;
+  execute<T extends WhaleFeatureId>(id:T, action:WhaleFeatureCommands[T], target?:string):Promise<null>;
   leave():Promise<void>;
 }
 interface WhalePageLoader {

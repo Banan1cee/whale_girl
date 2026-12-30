@@ -16,6 +16,8 @@ async function main() {
     const {files,theme} = validate(project);
     assert.deepEqual([...entries.permissions].sort(),
       [...require('../src/services/pluginProtocolRegistry.json').themes.packageSchema.permissions].sort());
+    assert.ok(entries.models['stickers.gallery'].requests.includes('recent'));
+    assert.ok(entries.models['themes.installed'].requests.includes('startup'));
     assert.ok(entries.features.find(f => f.id === 'stickers.packs').actions.includes('importLocal'));
     assert.ok(entries.features.find(f => f.id === 'plugins.plugins').actions.includes('settings'));
     assert.equal(files.size,5);

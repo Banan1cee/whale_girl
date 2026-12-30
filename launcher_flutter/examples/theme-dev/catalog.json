@@ -175,9 +175,10 @@
       "id": "stickers.gallery",
       "page": "stickers",
       "label": "图库",
-      "keywords": "添加 编辑 图片 标签 重扫",
+      "keywords": "添加 编辑 图片 标签 重扫 最近发图 重试",
       "actions": [
         "refresh",
+        "recent",
         "rescan",
         "add",
         "directory",
@@ -611,11 +612,12 @@
       "id": "themes.installed",
       "page": "themes",
       "label": "切换主题",
-      "keywords": "我的主题 内置 下载 启用 配置 预览",
+      "keywords": "我的主题 内置 下载 启用 配置 预览 启动动画 开屏",
       "actions": [
         "refresh",
         "apply",
-        "restore"
+        "restore",
+        "startup"
       ]
     },
     {
@@ -831,6 +833,7 @@
       "permission": "stickers.read",
       "requests": [
         "refresh",
+        "recent",
         "rescan",
         "add",
         "directory",
@@ -838,6 +841,9 @@
         "exportMeanings",
         "share",
         "openFolder",
+        "editImage",
+        "toggleImage",
+        "deleteImage",
         "data"
       ]
     },
@@ -1076,7 +1082,8 @@
       "requests": [
         "refresh",
         "apply",
-        "restore"
+        "restore",
+        "startup"
       ]
     },
     "themes.builtin": {

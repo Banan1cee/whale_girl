@@ -140,9 +140,9 @@ const themeSdkScript = r'''
       if(signal?.aborted)throw invalid('FEATURE_CANCELLED');
       return model;
     }),
-    execute:(id,action)=>serialize(()=>{
+    execute:(id,action,target)=>serialize(()=>{
       if(slots.panel||popup||id!==documentId)throw invalid('FEATURE_INACTIVE');
-      return measuredCall('features.execute',{id,action},120000);
+      return measuredCall('features.execute',{id,action,...(target===undefined?{}:{target})},120000);
     }),
     leave:()=>serialize(async()=>{
       if(!documentId)return;

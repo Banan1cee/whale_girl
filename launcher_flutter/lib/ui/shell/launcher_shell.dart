@@ -501,10 +501,11 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                 features.currentState?.describe(feature, canRead),
         executeFeature: !embedded
             ? null
-            : (feature, action, active) async {
+            : (feature, action, active, target) async {
                 final layer = features.currentState;
                 if (layer == null) return 'THEME_INACTIVE';
-                return layer.invoke(feature, action, active, document: true);
+                return layer.invoke(feature, action, active,
+                    document: true, target: target);
               },
         featureActions: !embedded
             ? null

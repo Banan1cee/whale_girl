@@ -23,7 +23,7 @@ class ThemeFeature {
       actions.contains(action) &&
       (action == 'refresh' ||
           switch (page) {
-            'themes' => const {'apply', 'restore'}.contains(action),
+            'themes' => const {'apply', 'restore', 'startup'}.contains(action),
             'status' =>
               const {'refreshHost', 'guide', 'displayOff'}.contains(action),
             'plugins' => const {
@@ -39,6 +39,10 @@ class ThemeFeature {
                 'managePersona'
               }.contains(action),
             'stickers' => const {
+                'recent',
+                'editImage',
+                'toggleImage',
+                'deleteImage',
                 'add',
                 'directory',
                 'rescan',
@@ -128,8 +132,9 @@ class ThemeFeature {
       'deleteKnowledge',
       'changeScope'
     ]),
-    ThemeFeature('stickers.gallery', '图库', '添加 编辑 图片 标签 重扫', [
+    ThemeFeature('stickers.gallery', '图库', '添加 编辑 图片 标签 重扫 最近发图 重试', [
       'refresh',
+      'recent',
       'rescan',
       'add',
       'directory',
@@ -319,8 +324,8 @@ class ThemeFeature {
       'document',
       'clearSearch'
     ]),
-    ThemeFeature('themes.installed', '切换主题', '我的主题 内置 下载 启用 配置 预览',
-        ['refresh', 'apply', 'restore']),
+    ThemeFeature('themes.installed', '切换主题', '我的主题 内置 下载 启用 配置 预览 启动动画 开屏',
+        ['refresh', 'apply', 'restore', 'startup']),
     ThemeFeature('themes.builtin', '内置外观', '恢复 配色 背景',
         ['refresh', 'restore', 'backdrop', 'clearBackdrop', 'save']),
     ThemeFeature('settings.api.chat', '聊天接口', '模型 API 密钥 连接 测试',

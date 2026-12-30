@@ -216,7 +216,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
 
   Future<String?> invoke(
       ThemeFeature feature, String action, bool Function() active,
-      {bool document = false}) async {
+      {bool document = false, String? target}) async {
     if (!mounted || !active()) return 'THEME_INACTIVE';
     if (_invoking || _switching) return 'FEATURE_BUSY';
     final page = LauncherPage.values.byName(feature.page);
@@ -230,11 +230,38 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
     _invoking = true;
     try {
       final choices = command.choices;
+      if (target != null && (!document || choices == null)) {
+        return 'FEATURE_UNAVAILABLE';
+      }
       if (choices != null) {
+        final matches = target == null
+            ? null
+            : choices().where((item) => item.publicId == target).singleOrNull;
+        if (target != null && matches == null) return 'FEATURE_UNAVAILABLE';
         final selected = await showDialog<ThemeActionChoice>(
           context: context,
-          builder: (_) => _TargetPicker(
-              title: command.label, choices: choices().toList(growable: false)),
+          builder: (dialog) => matches == null
+              ? _TargetPicker(
+                  title: command.label,
+                  choices: choices().toList(growable: false))
+              : AlertDialog(
+                  title: Text('主题请求${command.label}'),
+                  content: Column(mainAxisSize: MainAxisSize.min, children: [
+                    if (matches.thumbnail != null)
+                      SizedBox(
+                          width: 112,
+                          height: 112,
+                          child: matches.thumbnail!(dialog)),
+                    Text(matches.label)
+                  ]),
+                  actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(dialog),
+                          child: const Text('取消')),
+                      FilledButton(
+                          onPressed: () => Navigator.pop(dialog, matches),
+                          child: const Text('继续')),
+                    ]),
         );
         if (!mounted || !active()) return 'THEME_INACTIVE';
         if (selected == null) return 'USER_CANCELLED';
@@ -242,8 +269,10 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
         if (confirmed?.label != command.label || confirmed?.choices == null) {
           return 'FEATURE_UNAVAILABLE';
         }
-        final fresh = confirmed!.choices!().where(
-            (item) => item.key == selected.key && item.label == selected.label);
+        final fresh = confirmed!.choices!().where((item) =>
+            item.key == selected.key &&
+            item.label == selected.label &&
+            (target == null || item.publicId == target));
         final chosen = fresh.singleOrNull;
         if (chosen == null) return 'FEATURE_UNAVAILABLE';
         await chosen.run();

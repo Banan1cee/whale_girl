@@ -48,7 +48,7 @@ window.addEventListener('whale-preview:navigate', event => console.log(event.det
 
 Windows 内置主题与完整示例共用 `examples/whalehaus/`，保持原始插件目录结构。将主题清单目录和资源子目录列入 `pubspec.yaml` 后，宿主从 Flutter 资源清单发现主题。启动器校验清单、版本、资源和 SDK 兼容性，不把内置主题解压到用户目录。维护内置资源时需要重新构建启动器，并同步 Windows 构建缓存的输入与校验路径。
 
-在完整主题里，`plugins.themes` 负责文件管理，`themes.installed` 的 `apply` 和 `restore` 负责切换与恢复原生外观。请通过宿主的选择器确认目标和权限。内置版与下载版即使 ID 相同，配置和脚本也相互独立。
+在完整主题里，`plugins.themes` 负责文件管理，`themes.installed` 的 `apply` 和 `restore` 负责切换与恢复原生外观。`startup` 单独切换启动动画，下次启动生效。请通过宿主的选择器确认目标和权限。内置版与下载版即使 ID 相同，配置和脚本也相互独立。
 
 ## 安装及发布
 
