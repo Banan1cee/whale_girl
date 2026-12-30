@@ -509,6 +509,17 @@ class HeartbeatPauseTests(unittest.TestCase):
         self.assertEqual(read.call_count, 4)
         runtime.new_window_driver.assert_not_called()
 
+    def test_restored_window_rechecks_the_tree_on_the_next_heartbeat(self):
+        gui = Obj(IsWindowVisible=lambda h: h == 123, IsIconic=Mock(side_effect=[True, False]))
+        read = Mock(side_effect=['shell'] * 3 + ['ok'])
+        with patch.dict(sys.modules, win32gui=gui):
+            runtime, g = heartbeat(rounds=5, read=read)
+        states = [c.kwargs['json']['uia_state'] for c in g.LOCAL_HTTP.post.call_args_list]
+        self.assertEqual(states, ['not_ready'] * 4 + ['ready'])
+        self.assertEqual(read.call_count, 4)
+        runtime.ensure_uia_ready.assert_not_called()
+        runtime.new_window_driver.assert_not_called()
+
     def test_missing_account_can_be_confirmed_after_warmup_and_backoff(self):
         def configure(r, _):
             r.gui = None
@@ -958,6 +969,121 @@ class WeChat42213Tests(unittest.TestCase):
         for title in ('登录微信', '微信 (2) 设置', '群聊 - 微信', '微信(1）'):
             self.assertFalse(boot.is_wechat_main_title(title))
 
+    def test_42216_main_window_with_nonstandard_title_needs_verified_process_and_ui(self):
+        gui = Obj(GetClassName=lambda _: 'Qt51514QWindowIcon', GetWindowText=lambda _: '昵称',
+                  GetWindowRect=lambda _: (0, 0, 900, 650), IsWindowVisible=lambda _: True,
+                  IsIconic=lambda _: False, GetAncestor=lambda h, _: h)
+        process = Obj(GetWindowThreadProcessId=lambda _: (1, self.pid))
+        exe = Obj(name=lambda: 'Weixin.exe')
+        with patch.dict(sys.modules, win32process=process, psutil=Obj(Process=lambda _: exe)):
+            pending = set()
+            self.assertEqual(boot.account_window_candidates(gui, process, [53]), [])
+            self.assertEqual(boot.account_window_candidates(gui, process, [53], pending), [(53, 72)])
+            self.assertEqual(pending, {(53, 72)})
+            def confirmed():
+                return boot.is_wechat_account_window(gui, 53, 72)
+            self.assertTrue(confirmed())
+            gui.GetWindowText = lambda _: ''
+            self.assertTrue(confirmed())
+            gui.GetWindowText = lambda _: '微信'
+            gui.GetWindowRect = lambda _: (0, 0, 245, 650)
+            self.assertTrue(confirmed())
+            for field, value in (('ClassName', 'mmui::ChatSingleWindow'),
+                                 ('ProcessId', 71), ('NativeWindowHandle', 99)):
+                with patch.object(self.root, field, value):
+                    self.assertFalse(confirmed())
+            with patch.object(self.auto, 'ControlFromHandle', return_value=main_window(self.edit)):
+                self.assertFalse(confirmed())
+            with patch.object(self.auto, 'ControlFromHandle', side_effect=AssertionError) as read:
+                for obj, field, fn in ((gui, 'IsWindowVisible', lambda _: False),
+                                       (gui, 'GetAncestor', lambda *_: 999),
+                                       (exe, 'name', lambda: 'demo.exe'),
+                                       (process, 'GetWindowThreadProcessId', lambda _: (1, 73))):
+                    with patch.object(obj, field, fn):
+                        self.assertFalse(confirmed())
+                read.assert_not_called()
+
+    def test_alternate_window_proof_never_masks_another_full_window_or_trusts_a_retitle(self):
+        gui = Obj(GetClassName=lambda _: 'Qt51514QWindowIcon', GetWindowText=lambda _: '微信',
+                  GetWindowRect=lambda _: (0, 0, 900, 650), IsWindowVisible=lambda h: h == 53,
+                  IsIconic=lambda _: False, GetAncestor=lambda h, _: h)
+        rows = [(52, 72), (53, 72)]
+        process = Obj(GetWindowThreadProcessId=lambda _: (1, 72))
+        with patch.dict(sys.modules, win32process=process, psutil=Obj(Process=lambda _: Obj(name=lambda: 'Weixin.exe'))):
+            self.assertCountEqual(boot.confirmed_main_windows(gui, rows, {rows[1]}), rows)
+            self.root.ClassName = 'mmui::ChatSingleWindow'
+            self.assertEqual(boot.confirmed_main_windows(gui, rows, {rows[1]}), rows[:1])
+
+    def test_passive_probe_reads_only_the_verified_process_and_removes_its_small_helper(self):
+        gui = Obj(EnumWindows=lambda cb, data: [cb(h, data) for h in (52, 53, 54)],
+                  GetClassName=lambda _: 'Qt51514QWindowIcon', GetWindowText=lambda h: '微信' if h == 52 else '',
+                  GetWindowRect=lambda h: (0, 0, 262, 296) if h == 52 else (0, 0, 900, 650),
+                  IsWindowVisible=lambda h: h != 52, IsIconic=lambda _: False, GetAncestor=lambda h, _: h)
+        modules = {'win32gui': gui, 'win32process': Obj(GetWindowThreadProcessId=lambda h: (1, 73 if h == 54 else 72)),
+                   'psutil': Obj(Process=lambda _: Obj(name=lambda: 'Weixin.exe')),
+                   'wechatauto.accessibility': Obj(AccessibilityGate=Obj(_weixin_dll_module=lambda _: True))}
+        env = dict(acct='selected', ACCOUNT={'verified': False}, WINDOW_HWND=0, uia_boot=boot,
+                   _window_account_matches=lambda pid: pid == 72)
+        with patch.dict(sys.modules, modules), patch.object(self.auto, 'ControlFromHandle', return_value=self.root) as read:
+            self.assertEqual(load_function('_probe_wechat_windows', env)(passive=True)[2], [(53, 72)])
+            read.assert_called_once_with(53)
+
+    def test_native_session_query_can_reach_a_list_missing_from_the_walker(self):
+        self.root = main_window()
+        found = Obj(CurrentClassName='mmui::ChatSessionList', CurrentProcessId=72, CurrentAutomationId='')
+        self.root.Element = Obj(FindFirst=Mock(return_value=found))
+        client = Mock()
+        props = Obj(ClassNameProperty=1, AutomationIdProperty=2)
+        api = Obj(_AutomationClient=Obj(instance=lambda: Obj(IUIAutomation=client)), PropertyId=props)
+        with patch.dict(sys.modules, {'uiautomation.uiautomation': api}):
+            self.assertEqual(boot.tree_state(53, account_window=True), 'ok')
+            self.root.Element.FindFirst.assert_called_once_with(4, client.CreateOrCondition.return_value)
+            found.CurrentProcessId = 73
+            self.assertNotEqual(boot.tree_state(53, account_window=True), 'ok')
+            found.CurrentProcessId, found.CurrentClassName = 72, 'mmui::XTableView'
+            self.assertNotEqual(boot.tree_state(53, account_window=True), 'ok')
+            self.root = main_window(self.wrapper)
+            self.root.Element = Obj(FindFirst=Mock(side_effect=OSError))
+            self.assertEqual(boot.tree_state(53, account_window=True), 'ok')
+
+    def test_visible_render_surface_retries_once_without_accepting_an_empty_shell(self):
+        gui = Obj(IsWindowVisible=lambda _: True, IsIconic=lambda _: False)
+        shell = main_window(Control('MMUIRenderSubWindowHW', '', '', 'PaneControl'))
+        with patch.dict(sys.modules, win32gui=gui), patch.object(boot.time, 'sleep'), \
+                patch.object(self.auto, 'ControlFromHandle', side_effect=[shell, self.root, shell, shell]) as root:
+            self.assertEqual(boot.tree_state(53, account_window=True), 'ok')
+            self.assertEqual(boot.tree_state(53, account_window=True), 'shell')
+            self.assertEqual(root.call_count, 4)
+
+    def test_42216_without_sidebar_requires_one_visible_chat_in_the_main_window(self):
+        messages = Control('mmui::RecyclerListView', 'chat_message_list', '', 'ListControl')
+        title = Control('mmui::XTextView', 'page.current_chat_name_label', '样例甲', 'TextControl')
+        panel = Control('mmui::ChatInputView', '', '', 'GroupControl', self.edit, self.send)
+        detail = Control('mmui::ChatDetailView', '', '', 'GroupControl',
+                         layer(messages, 6), layer(panel, 5), layer(title, 12))
+        self.root = main_window(layer(detail, 8))
+        self.assertEqual(boot.tree_state(53, account_window=True), 'ok')
+        for obj, attr, value in ((self.root, 'ClassName', 'mmui::SearchMsgUniqueChatWindow'),
+                                 (messages, 'AutomationId', 'other_list'), (title, 'IsOffscreen', True),
+                                 (self.edit, 'ProcessId', 73), (panel, 'ClassName', 'QWidget'),
+                                 (messages, 'parent', Control('mmui::ChatDetailView'))):
+            with self.subTest(attr=attr), patch.object(obj, attr, value):
+                self.assertNotEqual(boot.tree_state(53, account_window=True), 'ok')
+
+    def test_diagnostic_explains_hidden_empty_tree_without_activating_wechat(self):
+        from test_uia_passive_check import PassiveDiagnostics
+        tool = PassiveDiagnostics()
+        self.addCleanup(tool.doCleanups)
+        tool.setUp()
+        tool.tree.return_value = 'shell'
+        gui = sys.modules['win32gui']
+        for visible, iconic, hint in ((False, False, '托盘'), (True, True, '最小化'), (True, False, '点开一个会话')):
+            gui.IsWindowVisible = lambda _: visible
+            gui.IsIconic = lambda _: iconic
+            gui.GetWindowPlacement = lambda _: (0, 0, (), (), (0, 0, 800, 600))
+            self.assertNotEqual(tool.run_tool('--wechat-pid', '120'), 0)
+            self.assertIn(hint, tool.output)
+
     def test_composer_title_never_discards_part_of_a_recipient_name(self):
         for name in ('样例甲 (2)', '样例甲（3）', '样例甲按回车测试'):
             self.edit.Name = name + '长按鼠标 语音输入'
@@ -975,6 +1101,20 @@ class WeChat42213Tests(unittest.TestCase):
         self.assertIsNone(bg_sender.read_ui(53)['send_xy'])
         self.send.IsOffscreen = False
         self.root = main_window(other, self.edit, self.send)
+        self.assertIsNone(bg_sender.read_ui(53)['send_xy'])
+
+    def test_localized_send_requires_an_exact_unique_label_in_the_input_panel(self):
+        other = Control('mmui::XOutlineButton', '', '發送', 'ButtonControl')
+        panel = Control('mmui::ChatInputView', '', '', 'GroupControl', self.edit, self.send)
+        self.root = main_window(other, panel)
+        for name in ('Send', '發送', '发送'):
+            self.send.Name = name
+            self.assertIs(bg_sender.read_ui(53)['send_button'], self.send)
+        self.send.Name = 'Send file'
+        self.assertIsNone(bg_sender.read_ui(53)['send_xy'])
+        self.send.Name = 'Send'
+        self.root = main_window(Control('mmui::ChatInputView', '', '', 'GroupControl',
+                                         self.edit, other, self.send))
         self.assertIsNone(bg_sender.read_ui(53)['send_xy'])
 
     def test_stale_composer_or_two_visible_editors_block_submission(self):
@@ -1350,6 +1490,15 @@ class ComposerTests(BackgroundWindowFixture):
         self.assertEqual(self.state['modes'], [])
         self.assertEqual(bg_sender._DETECTED_MODES[4242], 'gbk')
 
+    def test_42216_background_writes_once_and_preserves_unicode(self):
+        write = self.background_editor()
+        body = '首行🐋\n次行𠮷'
+        with patch.object(bg_sender, '_running_wechat_version', return_value=(4, 2, 2, 16)):
+            self.assertEqual(self.send(body), (True, 'sent'))
+        write.assert_called_once_with(body)
+        self.assertEqual(self.state['sent'], [body])
+        self.assertEqual(self.state['modes'], [])
+
     def test_background_write_never_retries_or_clears_on_uncertain_result(self):
         def partial(body):
             self.state['text'] = '部分草稿'
@@ -1444,6 +1593,7 @@ class UiaFallbackTests(SafeFixture):
 
     def test_clean_background_send_after_old_residue_checks_account_and_policy(self):
         runtime, _, uia, methods = self.prepare()
+        self.bg._running_wechat_version.return_value = (4, 2, 2, 16)
         runtime.BG_STATS['residueHwnd'] = 123
 
         def deliver(text, **kwargs):
@@ -1502,8 +1652,9 @@ class UiaFallbackTests(SafeFixture):
         uia.send_text.assert_not_called()
         runtime.recover_uia.assert_not_called()
 
-    def test_42213_guarded_value_failure_after_preparation_never_sends_enter(self):
+    def test_42216_guarded_value_failure_after_preparation_never_sends_enter(self):
         runtime, _, uia, methods = self.prepare()
+        self.bg._running_wechat_version.return_value = (4, 2, 2, 16)
         self.bg.send.side_effect = [(False, 'foreground_required'), (False, 'input_dirty')]
         self.assertFalse(methods['send_text'](runtime, '文字🐋', 'fixture-room', 'fixture-peer'))
         uia.send_text.assert_not_called()
@@ -1546,11 +1697,13 @@ class BackgroundStickerTests(unittest.TestCase):
         self.env['force_foreground'].assert_not_called()
         return res
 
-    def test_42213_background_blocks_stickers_before_navigation_or_clipboard(self):
-        for fallback in (False, True):
+    def test_background_blocks_stickers_before_navigation_or_clipboard(self):
+        for patch_version, fallback in ((13, False), (13, True), (16, False), (16, True)):
+            self.media.bg._running_wechat_version.return_value = (4, 2, 2, patch_version)
             self.env['BG_SEND']['fallback'] = fallback
             outcome = self.send()
             self.assertEqual(outcome['status'], 'failed')
+            self.assertIn(f'4.2.2.{patch_version}', outcome['error'])
             self.assertIn('后台仅发送文字', outcome['error'])
             self.assertIn('仅前台', outcome['error'])
             self.assertEqual(outcome['delivery'], {
@@ -1570,6 +1723,7 @@ class BackgroundStickerTests(unittest.TestCase):
         self.env['guarded_sticker_send'].assert_not_called()
 
     def test_text_only_mode_does_not_open_voice_or_cover_recording(self):
+        self.media.bg._running_wechat_version.return_value = (4, 2, 2, 16)
         engine = Obj(BACKGROUND_SEND=True, BG_SEND={'enabled': True, 'fallback': True},
                      voice_reply=Mock(), log=Mock())
         cover = Mock()
@@ -1586,17 +1740,20 @@ class BackgroundStickerTests(unittest.TestCase):
             self.assertFalse(method(*args, outcome=outcome))
             self.assertEqual(outcome['Status'], 'failed')
             self.assertIn('后台仅发送文字', outcome['Error'])
+            self.assertIn('4.2.2.16', outcome['Error'])
         engine.voice_reply.deliver.assert_not_called()
         cover.deliver.assert_not_called()
         self.media.session.assert_not_called()
 
-    def test_42213_does_not_click_a_search_popup_that_can_activate_wechat(self):
+    def test_background_does_not_click_a_search_popup_that_can_activate_wechat(self):
         sender = Obj(hwnd=100)
         info = {'chat': '旧会话', 'rows': [('旧会话', Obj())], 'nodes': [Obj()], 'value': ''}
         with patch.object(bg_sender, 'read_ui', return_value=info), \
-                patch.object(bg_sender, '_running_wechat_version', return_value=(4, 2, 2, 13)), \
+                patch.object(bg_sender, '_running_wechat_version') as version, \
                 patch.object(bg_sender, '_search_chat', return_value=False) as search:
-            self.assertFalse(bg_sender.open_chat(sender, ['目标']))
+            for number in (13, 16):
+                version.return_value = (4, 2, 2, number)
+                self.assertFalse(bg_sender.open_chat(sender, ['目标']))
         search.assert_not_called()
 
 

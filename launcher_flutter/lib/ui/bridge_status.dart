@@ -54,6 +54,16 @@ extension BridgeStatusDisplay on LauncherRuntimeSnapshot {
     if (!bridgeOnline) return '等待桥接上线';
     final label = automationLabel(windows: windows);
     if (windows && bridgeLowIntegrity) return label;
+    if (windows && bridgeUiaState == 'not_ready') {
+      // 只给出已知窗口状态的操作提示，不把桥接返回的原始窗口文本显示在诊断页。
+      final action = switch (wechatWindow) {
+        '在托盘（窗口隐藏）' => '从托盘打开微信，点开一个会话',
+        '已最小化' => '从任务栏展开微信，点开一个会话',
+        '可见' => '在微信中点开一个会话',
+        _ => '展开微信，点开一个会话',
+      };
+      return '$label，请$action后重查';
+    }
     return switch (bridgeUiaState) {
       'permission_mismatch' => '$label，请用普通权限重新打开微信和鲸鲸',
       'window_unavailable' || 'not_ready' => '$label，请打开微信主窗口',

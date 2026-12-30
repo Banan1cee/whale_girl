@@ -355,8 +355,9 @@ class LiveEncodingTests(BackgroundWindowFixture):
 
     def test_multiline_without_safe_writer_requests_fallback_before_input(self):
         self.state.update(foreground=9876, actual='utf16')
-        with patch.object(bg, '_running_wechat_version', return_value=(4, 2, 2, 13)):
-            self.assertEqual(bg.send('一\n二', chat='测试群', hwnd=4242), (False, 'foreground_required'))
+        for version in ((4, 1, 13, 10), (4, 2, 2, 13), (4, 2, 2, 16)):
+            with self.subTest(version=version), patch.object(bg, '_running_wechat_version', return_value=version):
+                self.assertEqual(bg.send('一\n二', chat='测试群', hwnd=4242), (False, 'foreground_required'))
         self.assertEqual(self.state['modes'], [])
         self.assertEqual(self.state['clicks'], 0)
 
