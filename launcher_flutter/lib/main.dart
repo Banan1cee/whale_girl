@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +14,7 @@ import 'data/theme/launcher_theme_package.dart';
 import 'platform/launcher_platform.dart';
 import 'ui/shell/launcher_shell.dart';
 import 'ui/tokens/launcher_tokens.dart';
+import 'ui/widgets/launcher_selector.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -54,7 +56,7 @@ Future<void> main(List<String> arguments) async {
   );
   await controller.initialize(skipThirdPartyThemes: safeMode);
   if (safeMode) {
-    controller.statusText = '主题安全模式：已跳过第三方主题，可在原生页面重新应用主题';
+    controller.statusText = '主题安全模式：已恢复原生界面，请在「外观与主题」重新选择';
   }
   final requestedPage = Platform.environment['WHALE_LAUNCHER_PAGE'];
   if (requestedPage != null) {
@@ -66,6 +68,8 @@ Future<void> main(List<String> arguments) async {
     }
   }
   runApp(LauncherApp(controller: controller));
+  // 首帧无需等待目录监听就绪，程序内的变更从创建控制器起即可收到。
+  unawaited(controller.pluginMarket.watchInstallations());
 }
 
 class LauncherApp extends StatelessWidget {
@@ -76,72 +80,63 @@ class LauncherApp extends StatelessWidget {
   Widget build(BuildContext context) {
     // 主题包的配色和控件参数独立于业务状态。每次通知都重建 ThemeData
     // 会生成新的状态解析回调，MaterialApp 会把普通切页误判成换肤并插帧。
-    LauncherThemePackage? previous;
-    late LauncherUiConfig appearance;
-    late LauncherColors themed;
-    late LauncherChromeTokens tokens;
-    late ThemeData material;
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (context, _) {
+    return LauncherSelector(
+      controller: controller,
+      select: (c) => c.activeTheme ?? c.config,
+      builder: (context) {
         final package = controller.activeTheme;
-        if (package == null || !identical(previous, package)) {
-          // 内置偏好留在配置文件里，主题包从独立的基础色板开始绘制。
-          appearance = package == null
-              ? controller.config
-              : LauncherUiConfig(
-                  theme:
-                      (package.colors['background']?.computeLuminance() ?? 0) <
-                              .5
-                          ? 'dark'
-                          : 'light',
-                  backdropBlur: 0,
-                  surfaceOpacity: 1,
-                  monet: false,
-                  textHalo: false,
-                );
-          final colors = appearance.isDark
-              ? LauncherColors.dark()
-              : LauncherColors.light();
-          final merged = colors.copyWith(
-            accent: launcherColorFromHex(
-              appearance.accentColor,
-              fallback: colors.accent,
+        // 内置偏好留在配置文件里，主题包从独立的基础色板开始绘制。
+        final appearance = package == null
+            ? controller.config
+            : LauncherUiConfig(
+                theme:
+                    (package.colors['background']?.computeLuminance() ?? 0) < .5
+                        ? 'dark'
+                        : 'light',
+                backdropBlur: 0,
+                surfaceOpacity: 1,
+                monet: false,
+                textHalo: false,
+              );
+        final colors =
+            appearance.isDark ? LauncherColors.dark() : LauncherColors.light();
+        final merged = colors.copyWith(
+          accent: launcherColorFromHex(
+            appearance.accentColor,
+            fallback: colors.accent,
+          ),
+          text: launcherColorFromHex(
+            appearance.textColor,
+            fallback: colors.text,
+          ),
+          backdropTint: launcherColorFromHex(
+            appearance.tintColor,
+            fallback: colors.backdropTint.withValues(
+              alpha: appearance.backdropOpacity,
             ),
-            text: launcherColorFromHex(
-              appearance.textColor,
-              fallback: colors.text,
-            ),
-            backdropTint: launcherColorFromHex(
-              appearance.tintColor,
-              fallback: colors.backdropTint.withValues(
-                alpha: appearance.backdropOpacity,
-              ),
-            ),
-            cardBg: colors.cardBg.withValues(
-              alpha: appearance.surfaceOpacity,
-            ),
-            ghostBg: colors.ghostBg.withValues(
-              alpha: appearance.surfaceOpacity,
-            ),
-            fieldBg: colors.fieldBg.withValues(
-              alpha: appearance.surfaceOpacity,
-            ),
-            popupBg: colors.popupBg.withValues(
-              alpha: 1,
-            ),
-            surface3: colors.surface3.withValues(
-              alpha: appearance.surfaceOpacity,
-            ),
-          );
-          tokens = package == null
-              ? const LauncherChromeTokens()
-              : LauncherChromeTokens.fromPackage(package);
-          themed =
-              package == null ? merged : applyThemePackage(merged, package);
-          material = buildLauncherTheme(themed, tokens: tokens);
-          previous = package;
-        }
+          ),
+          cardBg: colors.cardBg.withValues(
+            alpha: appearance.surfaceOpacity,
+          ),
+          ghostBg: colors.ghostBg.withValues(
+            alpha: appearance.surfaceOpacity,
+          ),
+          fieldBg: colors.fieldBg.withValues(
+            alpha: appearance.surfaceOpacity,
+          ),
+          popupBg: colors.popupBg.withValues(
+            alpha: 1,
+          ),
+          surface3: colors.surface3.withValues(
+            alpha: appearance.surfaceOpacity,
+          ),
+        );
+        final tokens = package == null
+            ? const LauncherChromeTokens()
+            : LauncherChromeTokens.fromPackage(package);
+        final themed =
+            package == null ? merged : applyThemePackage(merged, package);
+        final material = buildLauncherTheme(themed, tokens: tokens);
         return LauncherTheme(
           colors: themed,
           config: appearance,
@@ -169,7 +164,19 @@ class LauncherApp extends StatelessWidget {
                     : content,
               );
             },
-            home: LauncherShell(controller: controller),
+            home: LauncherSelector(
+              controller: controller,
+              select: (c) => (
+                c.activeThemePluginId,
+                c.activeExecutableTheme,
+                c.pendingTheme,
+                c.page,
+                c.snapshot.nodeUp,
+                c.snapshot.nodeReady,
+                c.isBusy,
+              ),
+              builder: (_) => LauncherShell(controller: controller),
+            ),
           ),
         );
       },

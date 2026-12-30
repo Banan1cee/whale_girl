@@ -25,6 +25,7 @@ class DiagnosticsPage extends StatefulWidget {
 
 class _DiagnosticsPageState extends State<DiagnosticsPage> {
   final TextEditingController _search = TextEditingController();
+  final _logScroll = ScrollController();
   bool _onlyErrors = false;
   bool _includeRaw = false;
   int _tail = 500;
@@ -47,17 +48,26 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   void initState() {
     super.initState();
     c.addListener(_onControllerChanged);
-    unawaited(_checkIntegrity());
+  }
+
+  bool _visible = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = TickerMode.valuesOf(context).enabled;
+    if (_visible) unawaited(_checkIntegrity());
   }
 
   @override
   void dispose() {
     c.removeListener(_onControllerChanged);
+    _logScroll.dispose();
     _search.dispose();
     super.dispose();
   }
 
   void _onControllerChanged() {
+    if (!_visible) return;
     unawaited(_checkIntegrity());
     if (mounted) setState(() {});
   }
@@ -762,7 +772,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                     ),
                   )
                 : Scrollbar(
+                    controller: _logScroll,
                     child: ListView.builder(
+                      controller: _logScroll,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 6,

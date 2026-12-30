@@ -125,6 +125,8 @@ test('installer CI builds and signs the Flutter executable before Inno', () => {
   assert.match(sdk, /\$base\/releases_windows\.json/);
   assert.ok(sdk.indexOf('Get-FileHash') >= 0 && sdk.indexOf('Get-FileHash') < sdk.indexOf('& $sevenZip x'));
   assert.match(workflow, /!inputs\.cold_launcher && steps\.launcher\.outputs\.cache-hit/);
+  assert.match(workflow, /hashFiles\([^\n]*'launcher_flutter\/examples\/whalehaus\/\*\*'/);
+  assert.ok(workflow.includes('launcher_runtime\\flutter_assets\\examples\\whalehaus\\theme.json'));
   assert.match(workflow, /build-windows\.ps1 -Version \$env:version/);
   assert.match(workflow, /Copy-Item \.\\WhaleLauncher\.exe \(Join-Path \$release 'WhaleLauncher\.exe'\)/);
   for (const required of [

@@ -2,21 +2,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/theme/theme_resource_uri.dart';
 
 void main() {
-  test('Windows nested document resolves sibling CSS with escaped Unicode', () {
-    final base = themeDocumentBaseUri(
-      r'C:\主题目录\ui\index.html',
-      windows: true,
-    );
-    expect(base.resolve('style.css').toFilePath(windows: true),
-        r'C:\主题目录\ui\style.css');
-  });
-  test('Linux and macOS resolve sibling scripts beside nested document', () {
-    for (final root in ['/home/user/themes', '/Users/user/themes']) {
-      final base =
-          themeDocumentBaseUri('$root/ocean/ui/index.html', windows: false);
-      expect(base.resolve('js/app.js').path, '$root/ocean/ui/js/app.js');
-      expect(base.resolve('../assets/icon.svg').path,
-          '$root/ocean/assets/icon.svg');
-    }
-  });
+  for (final platform in ['windows', 'linux', 'macos']) {
+    test('$platform isolates nested resources and keeps relative URL semantics',
+        () {
+      final origin =
+          ThemeResourceOrigin('ui/views/index.html', platform: platform);
+      final other =
+          ThemeResourceOrigin('ui/views/index.html', platform: platform);
+      final base = origin.entry;
+      expect(origin.usesWebView2, platform == 'windows');
+      expect(base.scheme == 'https', platform == 'windows');
+      expect(base.scheme, isNot('file'));
+      expect(origin.customSchemes,
+          platform == 'windows' ? isEmpty : [base.scheme]);
+      expect(origin.resourcePath(base.resolve('style.css?v=1')),
+          'ui/views/style.css');
+      expect(
+          origin.resourcePath(base.resolve('js/app.js')), 'ui/views/js/app.js');
+      expect(origin.resourcePath(base.resolve('../assets/icon.svg')),
+          'ui/assets/icon.svg');
+      expect(origin.isEntry(base), true);
+      expect(origin.isEntry(base.resolve('style.css')), false);
+      expect(origin.isEntry(other.entry), false);
+      for (final uri in [
+        other.entry.resolve('js/app.js'),
+        base.resolve('js%2fapp.js'),
+        base.replace(scheme: 'file'),
+        base.replace(host: 'other.invalid'),
+        base.replace(userInfo: 'user'),
+        base.replace(port: 4321)
+      ]) {
+        expect(origin.resourcePath(uri), isNull);
+      }
+    });
+  }
 }

@@ -11,6 +11,7 @@ import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 import 'package:whale_launcher/main.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
+import 'package:whale_launcher/ui/shell/launcher_shell.dart';
 
 LauncherThemePackage _package(String accent) =>
     LauncherThemePackage.parse(utf8.encode(jsonEncode({
@@ -46,11 +47,16 @@ void main() {
     LauncherTheme palette() => tester.widget<LauncherTheme>(find.ancestor(
         of: find.byType(MaterialApp), matching: find.byType(LauncherTheme)));
     final original = theme();
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    final shell = tester.widget<LauncherShell>(find.byType(LauncherShell));
     final tokens = palette().tokens;
     final colors = palette().colors;
     controller.setCompact(!controller.compactSidebar);
     await tester.pump();
     expect(theme(), same(original));
+    expect(tester.widget<MaterialApp>(find.byType(MaterialApp)), same(app));
+    expect(
+        tester.widget<LauncherShell>(find.byType(LauncherShell)), same(shell));
     expect(palette().tokens, same(tokens));
     expect(palette().colors, same(colors));
     controller.activeTheme = _package('#DD542B');
@@ -62,6 +68,18 @@ void main() {
     controller.setCompact(!controller.compactSidebar);
     await tester.pumpAndSettle();
     expect(palette().colors.accent, isNot(const Color(0xffdd542b)));
+    final builtIn = theme();
+    final beforeLog = tester.widget<LauncherShell>(find.byType(LauncherShell));
+    controller.appendUiLog('I', 'shell refresh probe');
+    await tester.pump();
+    expect(tester.widget<LauncherShell>(find.byType(LauncherShell)),
+        same(beforeLog));
+    controller.selectPage(LauncherPage.diagnostics);
+    await tester.pump();
+    expect(tester.widget<LauncherShell>(find.byType(LauncherShell)),
+        isNot(same(beforeLog)));
+    expect(theme(), same(builtIn));
+    expect(controller.page, LauncherPage.diagnostics);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

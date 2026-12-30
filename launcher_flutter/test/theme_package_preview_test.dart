@@ -8,6 +8,27 @@ import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 import 'package:whale_launcher/ui/widgets/theme_package_preview.dart';
 
 void main() {
+  testWidgets('explicit WebView2 themes identify the required platform',
+      (tester) async {
+    final theme = LauncherThemePackage.parse(
+        utf8.encode(jsonEncode({
+          'schema': 1,
+          'id': 'webview-theme',
+          'name': 'Preview',
+          'ui': {
+            'layout': 'full',
+            'engine': 'webview2',
+            'entry': 'ui/index.htm',
+            'fallback': 'native',
+          }
+        })),
+        allowExecutable: true);
+    await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: ThemePackagePreview(theme: theme))));
+    expect(find.text('运行要求：Windows 和 WebView2'), findsOneWidget);
+    expect(find.text('平台声明：未限制'), findsNothing);
+  });
+
   testWidgets('preview shows declared compatibility permissions and colors',
       (tester) async {
     final theme = LauncherThemePackage.parse(utf8.encode(jsonEncode({
@@ -52,6 +73,20 @@ void main() {
                 previewBytes: Uint8List.fromList(base64Decode(
                     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZzSAAAAAASUVORK5CYII='))))));
     expect(find.byType(Image), findsOneWidget);
+    final preview = find.byType(Image);
+    expect(tester.widget<Image>(preview).fit, BoxFit.contain);
+    expect(tester.getRect(preview).width, lessThanOrEqualTo(340));
+    final palette = find.text('主题配色预览');
+    expect(tester.getRect(palette).left,
+        greaterThan(tester.getRect(preview).right));
+    tester.view.physicalSize = const Size(336, 710);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pump();
+    expect(tester.getRect(preview).right, lessThanOrEqualTo(336));
+    expect(tester.getRect(palette).top,
+        greaterThan(tester.getRect(preview).bottom));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('broken preview image falls back to theme metadata',

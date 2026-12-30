@@ -89,8 +89,8 @@ interface WhaleFeatureCommands {
   'plugins.plugins': 'refresh' | 'install' | 'toggle' | 'terms' | 'discover' | 'installed' | 'details' | 'manage' | 'settings' | 'toggleItem' | 'uninstall' | 'installFromMarket' | 'favorite' | 'discuss' | 'document' | 'clearSearch';
   'plugins.personas': 'refresh' | 'install' | 'toggle' | 'terms' | 'discover' | 'installed' | 'details' | 'managePersona' | 'document' | 'clearSearch';
   'plugins.stickers': 'refresh' | 'install' | 'terms' | 'discover' | 'installed' | 'details' | 'manage' | 'toggleItem' | 'rebuild' | 'uninstall' | 'document' | 'clearSearch';
-  'plugins.themes': 'refresh' | 'install' | 'toggle' | 'terms' | 'discover' | 'installed' | 'details' | 'manage' | 'toggleItem' | 'uninstall' | 'installFromMarket' | 'favorite' | 'discuss' | 'rollback' | 'document' | 'clearSearch';
-  'themes.installed': 'refresh' | 'apply';
+  'plugins.themes': 'refresh' | 'install' | 'terms' | 'discover' | 'installed' | 'details' | 'manage' | 'uninstall' | 'installFromMarket' | 'favorite' | 'discuss' | 'rollback' | 'document' | 'clearSearch';
+  'themes.installed': 'refresh' | 'apply' | 'restore';
   'themes.builtin': 'refresh' | 'restore' | 'backdrop' | 'clearBackdrop' | 'save';
   'settings.api.chat': 'refresh' | 'test' | 'save' | 'defaults';
   'settings.api.vision': 'refresh' | 'test' | 'save' | 'copyChat';
@@ -286,6 +286,11 @@ interface WhaleThemeSDK {
   readonly features: WhaleFeatureSDK;
   ready(): Promise<WhaleAppInfo>;
   readonly theme: { ready(): Promise<null> };
+  /** 4.10+ — read a declared HTML, JSON or TXT file by its package-relative path. */
+  readonly assets: {
+    readText(path: string): Promise<string>;
+    readJson<T = unknown>(path: string): Promise<T>;
+  };
   readonly app: { getInfo(): Promise<WhaleAppInfo> };
   readonly runtime: { getStatus(): Promise<WhaleRuntimeStatus>;
     start(): Promise<null>; stop(): Promise<null>; restart(): Promise<null> };
@@ -351,10 +356,12 @@ interface WhaleThemeSDK {
     on(name: 'runtime.changed', listener: (status: Readonly<WhaleRuntimeStatus>) => void): () => void;
     on(name: 'settings.changed', listener: (settings: Readonly<WhaleSettingsSnapshot>) => void): () => void;
     on(name: 'storage.changed', listener: (change: Readonly<WhaleStorageChange>) => void): () => void;
+    on(name: 'plugins.changed', listener: (change: Readonly<{revision: number}>) => void): () => void;
     on(name: 'navigation.changed', listener: (state: Readonly<WhaleNavigationState>) => void): () => void;
     off(name: 'runtime.changed', listener: (status: Readonly<WhaleRuntimeStatus>) => void): void;
     off(name: 'settings.changed', listener: (settings: Readonly<WhaleSettingsSnapshot>) => void): void;
     off(name: 'storage.changed', listener: (change: Readonly<WhaleStorageChange>) => void): void;
+    off(name: 'plugins.changed', listener: (change: Readonly<{revision: number}>) => void): void;
     off(name: 'navigation.changed', listener: (state: Readonly<WhaleNavigationState>) => void): void;
   };
 }

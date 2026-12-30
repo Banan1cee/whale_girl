@@ -1,7 +1,7 @@
 /* Browser preview only. Load before your theme script, never ship in a theme ZIP. */
 (() => {
   if (window.whale) return;
-  const listeners = new Map(['runtime.changed', 'settings.changed', 'storage.changed', 'navigation.changed']
+  const listeners = new Map(['runtime.changed', 'settings.changed', 'storage.changed', 'navigation.changed', 'plugins.changed']
     .map(name => [name, new Set()]));
   let status = {running: false, ready: false, bridgeConnected: false,
     wechatConnected: false, uptimeSeconds: 0, busy: false};
@@ -70,6 +70,14 @@
       try { listener(Object.freeze({...detail})); } catch (_) { /* Isolate listeners. */ }
     }
   };
+  async function readText(path) {
+    const files = window.whalePreviewAssets || {};
+    if (typeof path !== 'string' || !Object.hasOwn(files, path)) {
+      const code = typeof path === 'string' ? 'ASSET_NOT_FOUND' : 'INVALID_PARAMS';
+      throw Object.assign(new Error(code), {code});
+    }
+    return files[path];
+  }
   const schema = window.whalePreviewCatalog;
   const allowed = permission => !!schema && (window.whalePreviewPermissions||[]).includes(permission);
   const embed = allowed('features.embed');
@@ -178,6 +186,7 @@
       stop: async () => { request('runtime.stop', {}); status = {...status, running: false}; return null; },
       restart: async () => { request('runtime.restart', {}); return null; }}),
     theme: Object.freeze({ready: async () => null}),
+    assets: Object.freeze({readText, readJson: async path => JSON.parse(await readText(path))}),
     capabilities: Object.freeze({get: async () => ({runtimeRead: true, runtimeEvents: true,
       nativeNavigation: true, runtimeControl: true, storage: true,
       featuresEmbed:embed, featuresToolbar:embed, featuresInvoke:embed&&allowed('features.invoke'),

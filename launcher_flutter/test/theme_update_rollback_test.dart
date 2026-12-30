@@ -1,48 +1,10 @@
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 
-Uint8List themeZip(String version) {
-  final manifest = {
-    'format': 'whale-plugin/1',
-    'kind': 'theme',
-    'id': 'rollback-theme',
-    'name': 'Rollback',
-    'author': 'Test',
-    'version': version,
-    'minAppVersion': '4.9.0',
-    'description': 'Theme',
-    'entry': 'theme.json',
-    'runtime': 'theme-runtime',
-    'provides': <String, dynamic>{},
-    'calls': <String>[]
-  };
-  final theme = {
-    'schema': 1,
-    'id': 'rollback-theme',
-    'name': 'Rollback',
-    'version': version,
-    'ui': {
-      'layout': 'full',
-      'engine': 'html',
-      'entry': 'ui/index.html',
-      'fallback': 'native',
-      'assets': ['ui/style.css']
-    }
-  };
-  final archive = Archive()
-    ..addFile(ArchiveFile.string('plugin.json', jsonEncode(manifest)))
-    ..addFile(ArchiveFile.string('theme.json', jsonEncode(theme)))
-    ..addFile(ArchiveFile.string(
-        'ui/index.html', '<html><body>$version</body></html>'))
-    ..addFile(ArchiveFile.string('ui/style.css', '/* $version */'));
-  return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
-}
+import 'support/theme_zip.dart';
 
 void main() {
   late Directory root;

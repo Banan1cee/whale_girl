@@ -5874,6 +5874,15 @@
         "entryExtension": ".html",
         "scriptExtension": ".js",
         "maxAssets": 50
+      },
+      "webResources": {
+        "minAppVersion": "4.10.0",
+        "windowsEngine": "webview2",
+        "entryExtensions": [".html", ".htm"],
+        "layouts": ["full", "partial", "wallpaper"],
+        "additionalExtensions": [".mjs", ".otf", ".ico", ".avif"],
+        "textExtensions": [".html", ".htm", ".json", ".txt"],
+        "maxTextBytes": 262144
       }
     },
     "minAppVersion": "4.5.0",

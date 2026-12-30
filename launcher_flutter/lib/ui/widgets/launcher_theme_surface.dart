@@ -1,10 +1,5 @@
 import 'dart:convert';
 import 'dart:async';
-import 'dart:io';
-import 'dart:typed_data';
-
-import 'package:path/path.dart' as p;
-
 import 'package:flutter_eval/flutter_eval.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,10 +8,8 @@ import '../../app/launcher_theme.dart';
 import '../../app/theme/theme_load_deadline.dart';
 import '../../app/theme/theme_runtime_subscription.dart';
 import '../../data/theme/launcher_executable_theme.dart';
-import '../../data/theme/launcher_theme_html.dart';
 import '../../data/theme/theme_web_document.dart';
-import '../../data/theme/theme_resource_uri.dart';
-import '../../data/theme/theme_sdk.dart';
+import 'theme_web_view.dart';
 import 'launcher_widgets.dart';
 
 class ThemeHostRequest {
@@ -69,6 +62,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
     this.featureSearch,
     this.stateChanges,
     this.readStorageChange,
+    this.readPluginRevision,
   });
 
   final LauncherExecutableTheme theme;
@@ -82,6 +76,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
   final Listenable? stateChanges;
   final Listenable? featureSearch;
   final Map<String, Object?>? Function()? readStorageChange;
+  final int? Function()? readPluginRevision;
 
   @override
   Widget build(BuildContext context) {
@@ -102,6 +97,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
           featureSearch: featureSearch,
           stateChanges: stateChanges,
           readStorageChange: readStorageChange,
+          readPluginRevision: readPluginRevision,
         ),
       LauncherThemeSurfaceEngine.widget => _WidgetSpecSurface(
           theme: theme,
@@ -125,7 +121,8 @@ class _DartSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final source = File(theme.absolutePath(surface.entry)).readAsStringSync();
+    final source = theme.sources[surface.entry];
+    if (source == null) return const Small('主题界面无法读取');
     return CompilerWidget(
       key: ValueKey('${surface.entry}:$page'),
       packages: <String, Map<String, String>>{
@@ -164,6 +161,7 @@ class _HtmlSurface extends StatefulWidget {
       this.featureSearch,
       this.stateChanges,
       this.readStorageChange,
+      this.readPluginRevision,
       required this.page});
 
   final LauncherExecutableTheme theme;
@@ -178,6 +176,7 @@ class _HtmlSurface extends StatefulWidget {
   final Listenable? stateChanges;
   final Listenable? featureSearch;
   final Map<String, Object?>? Function()? readStorageChange;
+  final int? Function()? readPluginRevision;
 
   @override
   State<_HtmlSurface> createState() => _HtmlSurfaceState();
@@ -185,6 +184,51 @@ class _HtmlSurface extends StatefulWidget {
 
 class _HtmlSurfaceState extends State<_HtmlSurface> {
   InAppWebViewController? _controller;
+  Widget? _view;
+  bool _visible = true;
+  bool _loaded = false;
+  bool _paused = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (_visible == visible) return;
+    _visible = visible;
+    _syncVisibility();
+  }
+
+  // IndexedStack 保留离开的局部页面。等导航和脚本加载完，再暂停后台
+  // 文档，避免加载尚未完成就挂起，导致下一次打开时握手超时。
+  void _syncVisibility() {
+    final controller = _controller;
+    if (controller == null || !_loaded || _failureReported) return;
+    if (!_visible) _subscription?.stop();
+    if (_paused == _visible) {
+      _paused = !_visible;
+      if (_document.origin.usesWebView2) {
+        final request = _paused ? controller.pause() : controller.resume();
+        unawaited(request.catchError((Object _) {}));
+      } else {
+        // WebKit 没有桌面 pause 接口，仅恢复由本次切页暂停的动画。
+        final script = _paused
+            ? '''(() => {
+              const list = (document.getAnimations?.() || []).filter(a => a.playState === 'running');
+              list.forEach(a => a.pause());
+              window.__whalePaused = list;
+            })()'''
+            : '''(() => {
+              const list = window.__whalePaused || [];
+              list.forEach(a => { if (a.playState === 'paused') a.play(); });
+              delete window.__whalePaused;
+            })()''';
+        unawaited(controller
+            .evaluateJavascript(source: script)
+            .catchError((Object _) => null));
+      }
+    }
+    if (_visible) _subscribe(controller);
+  }
 
   @override
   void didUpdateWidget(covariant _HtmlSurface oldWidget) {
@@ -196,6 +240,8 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
     final controller = _controller;
     // 壳层每次重建都会生成桥接回调，订阅读取最新 widget 即可；重订阅会重复发送初始事件。
     if (controller != null &&
+        _loaded &&
+        _visible &&
         !_failureReported &&
         (oldWidget.stateChanges != widget.stateChanges ||
             (oldWidget.onThemeRequest == null) !=
@@ -207,10 +253,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   late final ThemeLoadDeadline _loadDeadline;
   ThemeRuntimeSubscription? _subscription;
   String? _script;
-  late final String _html;
-  late final _document = Platform.isWindows
-      ? ThemeWebDocument(widget.theme, widget.surface.entry, _html)
-      : null;
+  late final _document = ThemeWebDocument(widget.theme, widget.surface.entry);
   String? _error;
   bool _failureReported = false;
 
@@ -234,7 +277,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   }
 
   void _openSearch() {
-    if (!mounted || _failureReported) return;
+    if (!mounted || !_visible || _failureReported) return;
     _controller
         ?.evaluateJavascript(
             source:
@@ -256,6 +299,15 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       readNavigation: () => widget.onThemeRequest!(
           {'method': 'navigation.getCurrent', 'params': <String, Object?>{}}),
       readStorageChange: () => widget.readStorageChange?.call(),
+      readPluginRevision: () => widget.readPluginRevision?.call(),
+      emitPluginChange: (revision) {
+        if (!mounted || !_visible || _failureReported) return;
+        controller
+            .evaluateJavascript(
+                source:
+                    "window.dispatchEvent(new CustomEvent('whale:plugins.changed', {detail: {revision: $revision}}));")
+            .catchError((Object _) => null);
+      },
       emit: (status) {
         if (!mounted) return;
         controller
@@ -301,51 +353,13 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       setState(() => _error = '主题加载超时，请检查 WebView、入口及脚本');
       _reportFailure();
     })
-      ..start(creatingView: Platform.isWindows);
-    try {
-      var source = File(widget.theme.absolutePath(widget.surface.entry))
-          .readAsStringSync();
-      if (widget.onThemeRequest != null) {
-        final head = RegExp(r'<head\b[^>]*>', caseSensitive: false);
-        final sdk = '<script>$themeSdkScript</script>';
-        source = head.hasMatch(source)
-            ? source.replaceFirstMapped(head, (m) => '${m[0]}$sdk')
-            : '$sdk$source';
-      }
-      _html = secureLauncherThemeHtml(
-        source,
-        localWorkers: Platform.isWindows && widget.theme.allowsLocalWorkers,
-      );
-    } catch (error) {
-      _error = '$error';
-      _html = '';
+      ..start(creatingView: true);
+    final source = widget.theme.documents[widget.surface.entry];
+    _script = widget.theme.sources[widget.surface.script];
+    if (source == null ||
+        (widget.surface.script.isNotEmpty && _script == null)) {
+      _error = '缺少已校验的主题资源';
       _reportFailure();
-    }
-    if (widget.surface.script.isNotEmpty) {
-      try {
-        _script = File(widget.theme.absolutePath(widget.surface.script))
-            .readAsStringSync();
-      } catch (error) {
-        _error = '$error';
-        _reportFailure();
-      }
-    }
-  }
-
-  bool _allowsUri(Uri? uri) {
-    if (uri == null || uri.scheme == 'data') return true;
-    if (uri.scheme != 'file') return false;
-    try {
-      final root =
-          p.normalize(Directory(widget.theme.installDirectory).absolute.path);
-      final candidate = p.normalize(File(uri.toFilePath()).absolute.path);
-      final normalizedRoot = Platform.isWindows ? root.toLowerCase() : root;
-      final normalizedCandidate =
-          Platform.isWindows ? candidate.toLowerCase() : candidate;
-      return normalizedCandidate
-          .startsWith('$normalizedRoot${Platform.pathSeparator}');
-    } on FormatException {
-      return false;
     }
   }
 
@@ -367,9 +381,17 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         ],
       ));
     }
-    return InAppWebView(
-      onWebViewCreated: (controller) async {
+    // WebView 的回调通过 State.widget 获取最新桥接。普通通知无需重配原生视图。
+    return _view ??= buildThemeWebView(
+      document: _document,
+      transparent: false,
+      onLoadFailure: () {
         if (!mounted || _failureReported) return;
+        setState(() => _error = '无法打开主题入口');
+        _reportFailure();
+      },
+      onCreated: (controller) {
+        if (!mounted || _failureReported) return false;
         _controller = controller;
         _loadDeadline.start();
         if (widget.onThemeRequest != null) {
@@ -416,55 +438,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
                 return correlateThemeHostResponse(id, response);
               });
         }
-        // Windows 在创建原生视图时先导航后注册通道，首个资源请求会丢失。
-        final document = _document;
-        if (document != null) {
-          try {
-            await controller.loadUrl(
-                urlRequest: URLRequest(url: WebUri(document.url.toString())));
-          } catch (_) {
-            if (!mounted) return;
-            setState(() => _error = '无法打开主题入口');
-            _reportFailure();
-          }
-        }
-      },
-      initialData: _document != null
-          ? null
-          : InAppWebViewInitialData(
-              data: _html,
-              baseUrl: WebUri(themeDocumentBaseUri(
-                widget.theme.absolutePath(widget.surface.entry),
-                windows: Platform.isWindows,
-              ).toString()),
-            ),
-      initialSettings: InAppWebViewSettings(
-        javaScriptEnabled: true,
-        allowFileAccess: true,
-        allowFileAccessFromFileURLs: false,
-        allowUniversalAccessFromFileURLs: false,
-        cacheEnabled: false,
-        incognito: true,
-        transparentBackground: false,
-        useShouldInterceptRequest: true,
-      ),
-      shouldInterceptRequest: (controller, request) async {
-        if (_document != null) return _document.respond(request.url);
-        if (_allowsUri(request.url)) return null;
-        return WebResourceResponse(
-          data: Uint8List(0),
-          contentType: 'text/plain',
-          statusCode: 403,
-          reasonPhrase: 'Blocked by launcher',
-          headers: const <String, String>{'content-type': 'text/plain'},
-        );
-      },
-      shouldOverrideUrlLoading: (controller, action) async {
-        final uri = action.request.url;
-        return (_document?.isEntry(uri) ??
-                (uri?.scheme == 'file' && _allowsUri(uri)))
-            ? NavigationActionPolicy.ALLOW
-            : NavigationActionPolicy.CANCEL;
+        return true;
       },
       onLoadStop: (controller, url) async {
         final script = _script;
@@ -481,9 +455,11 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         }
         if (!mounted || _failureReported) return;
         if (widget.onThemeReady == null) _loadDeadline.cancel();
-        _subscribe(controller);
+        _loaded = true;
+        _syncVisibility();
       },
       onLoadStart: (controller, url) {
+        _loaded = false;
         _subscription?.stop();
         if (!_failureReported) _loadDeadline.start();
       },
@@ -511,9 +487,8 @@ class _WidgetSpecSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final decoded = jsonDecode(
-      File(theme.absolutePath(surface.entry)).readAsStringSync(),
-    );
+    final decoded = theme.widgets[surface.entry];
+    if (decoded == null) return const Small('主题界面无法读取');
     return _ThemeNode(
       value: decoded,
       theme: theme,
@@ -598,13 +573,14 @@ class _ThemeNode extends StatelessWidget {
         ),
       'spacer' => const Spacer(),
       'divider' => const Divider(height: 1),
-      'image' => Image.file(
-          File(theme.absolutePath('${data['src'] ?? ''}')),
+      'image' when theme.resources.containsKey(data['src']) => Image.memory(
+          theme.resources[data['src']]!,
           fit: _fit(data['fit']),
           width: _number(data['width']),
           height: _number(data['height']),
           errorBuilder: (_, __, ___) => const Small('主题图片无法读取'),
         ),
+      'image' => const Small('主题图片无法读取'),
       'button' => LauncherButton(
           '${data['text'] ?? '按钮'}',
           onPressed: data['page'] is String

@@ -78,8 +78,10 @@ class DialogMarket extends PluginMarketService {
   Future<Map<String, dynamic>> readSettings(String id) async =>
       {'value': 'invalid-old-value'};
   @override
-  Future<void> saveSettings(String id, Map<String, dynamic> settings) async {
+  Future<void> saveSettings(String id, Map<String, dynamic> settings,
+      {String? expectedSha256}) async {
     expect(id, 'dialog-test');
+    expect(expectedSha256, installed.bundle.packageSha256);
     if (failSave) throw const FileSystemException('test disk full');
     saved = settings;
   }

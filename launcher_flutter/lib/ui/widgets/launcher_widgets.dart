@@ -443,12 +443,14 @@ class LauncherChip extends StatelessWidget {
                 Icon(icon, size: tokens.font('icon', 14, 'size'), color: fg),
                 const SizedBox(width: 6),
               ],
-              Text(label,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: tokens.font('label', LauncherTokens.body, 'size'),
-                    fontWeight: tokens.fontWeight('label', 500),
-                  )),
+              Flexible(
+                  child: Text(label,
+                      style: TextStyle(
+                        color: fg,
+                        fontSize:
+                            tokens.font('label', LauncherTokens.body, 'size'),
+                        fontWeight: tokens.fontWeight('label', 500),
+                      ))),
             ],
           ),
         ),
@@ -468,6 +470,9 @@ class LauncherButton extends StatelessWidget {
     this.icon,
     this.padding,
     this.minWidth,
+    this.backgroundColor,
+    this.foregroundColor,
+    this.borderRadius,
     this.danger = false,
     this.showLabel = true,
     this.themeAction,
@@ -481,6 +486,8 @@ class LauncherButton extends StatelessWidget {
   final IconData? icon;
   final EdgeInsetsGeometry? padding;
   final double? minWidth;
+  final Color? backgroundColor, foregroundColor;
+  final double? borderRadius;
   final bool danger;
   final bool showLabel;
 
@@ -514,9 +521,10 @@ class LauncherButton extends StatelessWidget {
                 : LauncherTokens.padGhost);
     final scaledEdge = _scalePadding(edge, tokens);
     final chrome = tokens;
-    final scaledRadius = kind == LauncherButtonKind.top
-        ? tokens.radius(radius)
-        : chrome.buttonRadius;
+    final scaledRadius = borderRadius ??
+        (kind == LauncherButtonKind.top
+            ? tokens.radius(radius)
+            : chrome.buttonRadius);
     final style = chrome.buttonStyle;
     if (kind != LauncherButtonKind.top) {
       if (style == 'text') {
@@ -529,6 +537,8 @@ class LauncherButton extends StatelessWidget {
         bg = c.ghostBg;
       }
     }
+    bg = backgroundColor ?? bg;
+    fg = foregroundColor ?? fg;
     return Opacity(
       opacity: enabled ? 1 : 0.43,
       child: Material(
@@ -558,7 +568,7 @@ class LauncherButton extends StatelessWidget {
               children: <Widget>[
                 if (icon != null) ...<Widget>[
                   Icon(icon, size: 15, color: fg),
-                  const SizedBox(width: 6),
+                  if (showLabel) const SizedBox(width: 6),
                 ],
                 if (showLabel)
                   Flexible(

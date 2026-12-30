@@ -29,6 +29,11 @@ Windows 运行包保留 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，Flu
   安装、设置、启停、卸载和可回滚快照。“从本地安装…”在插件市场页；已安装主题在「外观与主题」
   页切换与恢复。主题是独立的 `kind: "theme"` 包，支持全局颜色/字体/尺寸 token、HTML/动态壁纸、
   声明式 Flutter Widget、Dart Flutter Widget、HTML 页面、包内脚本与主题 SDK 权限。
+  Windows 版在「外观与主题」提供原生外观与内置的[鲸鲸 · 玻璃构成](examples/whalehaus)。
+  内置资源直接随 Flutter 发布，与市场下载的同名包分别保存偏好。插件市场管理主题文件。
+  4.10.0 支持导入单个 HTML 壁纸、JSON 样式和多文件 ZIP。通用 HTML 主题仍可声明其他平台。
+  安装、启停和卸载插件后，市场和主题页会同步更新。插件换包后需重新授权。
+  完整主题可以保留当前界面试载新版，失败时仍可操作原页面。
 - 状态、提醒、朋友圈、诊断与更新检查均已接线；更新检查优先读取正式 Release 清单并短暂复用
   成功结果，应用版本读取安装目录 `package.json`。具体平台能力以 `lib/platform/` 的实现为准。
 - 系统拒绝写入原 `data/plugins` 时自动回退到用户可写目录，原配置目录仍优先读取。
@@ -40,8 +45,7 @@ Windows 运行包保留 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，Flu
 - [HTML 主题 SDK](docs/theme-sdk.md) 与 [SDK 操作说明](docs/theme-sdk-operations.md)：接口、事件、
   权限、原生确认、错误与验证边界；编辑器类型声明见 [`docs/whale.d.ts`](docs/whale.d.ts)。
 - [业务页面与主题接口映射](docs/theme-business-interfaces.md)：各原生页面已实现的主题能力与限制。
-- 示例：`examples/html-full-theme`、`html-light-theme`、`html-minimal-theme`、
-  `html-partial-theme`、`color-theme`。校验与打包命令见开发文档。
+- 示例主题采用 [Whalehaus 2.0.2](examples/whalehaus)。跨平台工程模板、校验与打包命令见开发文档。
 
 ## 验证
 

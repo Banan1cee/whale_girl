@@ -1,8 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
-import 'package:archive/archive.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:file_selector/file_selector.dart';
@@ -16,7 +16,6 @@ import '../../data/api/launcher_api.dart';
 import '../../data/plugins/plugin_market_category.dart';
 import '../../data/plugins/plugin_market_service.dart';
 import '../../data/theme/launcher_theme_package.dart';
-import 'theme_application_flow.dart';
 import '../../ui/widgets/theme_package_preview.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
@@ -62,6 +61,7 @@ class PluginsPage extends StatefulWidget {
 }
 
 class _PluginsPageState extends State<PluginsPage> {
+  late final StreamSubscription<PluginInstallationChange> _changes;
   final TextEditingController _search = TextEditingController();
   List<PluginCatalogEntry> _catalog = const <PluginCatalogEntry>[];
   List<InstalledPlugin> _installed = const <InstalledPlugin>[];
@@ -119,17 +119,56 @@ class _PluginsPageState extends State<PluginsPage> {
   @override
   void initState() {
     super.initState();
+    _changes = market.installationChanges.listen(_pluginChanged);
+    c.addListener(_openRequestedSection);
+    _openRequestedSection();
     _detailScroll.addListener(_updateDisclaimerReadState);
     _refresh();
   }
 
   @override
   void dispose() {
+    c.removeListener(_openRequestedSection);
+    unawaited(_changes.cancel());
     _search.dispose();
     _listScroll.dispose();
     _detailScroll.removeListener(_updateDisclaimerReadState);
     _detailScroll.dispose();
     super.dispose();
+  }
+
+  void _openRequestedSection() {
+    if (!c.takeThemeMarketRequest()) return;
+    _resetListScroll();
+    setState(() {
+      _closeDetails();
+      _settingsItem = null;
+      _section = _MarketSection.themes;
+      _installedView = false;
+      _search.clear();
+    });
+  }
+
+  void _pluginChanged(PluginInstallationChange change) {
+    if (!mounted) return;
+    setState(() {
+      _installed = change.applyTo(_installed);
+      _pluginResidualIds = [
+        for (final id in _pluginResidualIds)
+          if (id != change.id) id,
+        if (change.hasResidualData) change.id,
+      ]..sort();
+      if (change.item != null) {
+        _legacyInstalled =
+            _legacyInstalled.where((old) => old.id != change.id).toList();
+      }
+      if (_settingsItem?.id == change.id &&
+          _settingsItem?.bundle.packageSha256 !=
+              change.item?.bundle.packageSha256) {
+        _settingsItem = null;
+        _status = '插件已更改，请重新打开设置。';
+      }
+    });
   }
 
   Future<void> _refresh({bool forceCatalog = false}) async {
@@ -165,7 +204,7 @@ class _PluginsPageState extends State<PluginsPage> {
                 .where((local) => !value.any((entry) => entry.id == local.id))
           ];
         }),
-        load('本地插件', market.listInstalled(), (value) {
+        load('本地插件', market.installedSnapshot(), (value) {
           _installed = value;
           _pluginResidualIds = market.residualPluginDataIds();
         }),
@@ -866,13 +905,16 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _togglePlugins() async {
     if (_busyId != null || !_featuresLoaded) return;
     final target = !_pluginsEnabled;
+    if (!target && c.activeThemePluginId.isNotEmpty) {
+      setState(() => _status = '请先在「外观与主题」切换到内置主题，再关闭插件总开关。');
+      return;
+    }
     if (!target && !await AutoSaveForm.flushAll()) return;
     setState(() => _busyId = 'feature-switch');
     try {
       final result = await c.api
           .post('/api/features', {'key': 'plugins', 'value': target});
       if (!result.ok) throw StateError(result.error ?? '保存失败');
-      if (!target) await c.clearThemePackage();
       if (mounted) {
         setState(() {
           _pluginsEnabled = target;
@@ -1001,7 +1043,7 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   bool _effectiveEnabled(InstalledPlugin item) =>
-      item.manifest.isTheme ? c.activeThemePluginId == item.id : item.enabled;
+      item.manifest.isTheme ? c.isCurrentTheme(item) : item.enabled;
 
   static const _documents = <String>[
     '插件下载指南',
@@ -1060,19 +1102,27 @@ class _PluginsPageState extends State<PluginsPage> {
       if (!_disclaimerAccepted) return;
     }
     const typeGroup = XTypeGroup(
-      label: '鲸鲸插件安装包',
-      extensions: <String>['zip'],
+      label: '鲸鲸安装包、HTML 壁纸或 JSON 主题',
+      extensions: <String>['zip', 'html', 'htm', 'json'],
     );
     final file = await openFile(
       acceptedTypeGroups: const <XTypeGroup>[typeGroup],
     );
     if (!mounted || file == null) return;
     try {
-      final bytes = await file.readAsBytes();
-      if (bytes.length > 16 * 1024 * 1024) {
+      if (await file.length() > pluginPackageLimit) {
         throw const _StickerPackException('安装包超过 16 MiB 限制。');
       }
-      if (_isStickerPackArchive(bytes)) {
+      if (!mounted) return;
+      setState(() {
+        _busyId = 'local';
+        _status = '正在校验本地安装包…';
+      });
+      final bytes = await file.readAsBytes();
+      final preview = await market.inspectLocalPackage(bytes,
+          hostVersion: c.version, fileName: file.name);
+      if (!mounted) return;
+      if (preview.sticker case final encoded?) {
         if (!_stickersEnabled) {
           await _showStickerPackError(
             '无法安装本地表情包',
@@ -1081,7 +1131,6 @@ class _PluginsPageState extends State<PluginsPage> {
           );
           return;
         }
-        final encoded = base64Encode(bytes);
         setState(() {
           _stickerBusyId = 'local';
           _stickerStatus = '正在预览本地表情包…';
@@ -1128,11 +1177,7 @@ class _PluginsPageState extends State<PluginsPage> {
         }
         return;
       }
-      setState(() {
-        _busyId = 'local';
-        _status = '正在校验本地插件包…';
-      });
-      final persona = market.localPersona(bytes);
+      final persona = preview.persona;
       if (persona != null) {
         if (!mounted ||
             !await showAppDialog(context,
@@ -1147,12 +1192,14 @@ class _PluginsPageState extends State<PluginsPage> {
         return;
       }
       if (!mounted) return;
-      final bundle =
-          market.validatePackageFile(file.path, hostVersion: c.version);
+      final bundle = preview.bundle!;
       final existing = _installedFor(bundle.manifest.id);
+      if (!_canManageFiles(bundle.manifest)) return;
       final confirmed = await showAppDialog(
         context,
-        title: existing == null ? '安装本地插件' : '更新本地插件',
+        title: bundle.manifest.isTheme
+            ? (existing == null ? '安装本地主题' : '更新本地主题')
+            : (existing == null ? '安装本地插件' : '更新本地插件'),
         body: '${bundle.manifest.name} · v${bundle.manifest.version}\n'
             '${bundle.manifest.id} · ${bundle.manifest.levelLabel}\n\n'
             '${bundle.manifest.description.isEmpty ? '作者未提供简介。' : bundle.manifest.description}\n\n'
@@ -1160,26 +1207,19 @@ class _PluginsPageState extends State<PluginsPage> {
         confirm: existing == null ? '安装' : '更新',
         cancel: '取消',
       );
-      if (!confirmed) return;
+      if (!confirmed || !mounted || !_canManageFiles(bundle.manifest)) return;
       final installed = await market.install(bundle,
           replaceExisting: existing != null, hostVersion: c.version);
       if (!mounted) return;
       if (installed.manifest.isTheme) {
-        // 本地包已通过校验，确认应用无需等待在线目录。
+        // 文件安装完成后直接更新本地列表，切换统一由外观页处理。
         setState(() {
-          _installed = [
-            ..._installed.where((item) => item.id != installed.id),
-            installed
-          ];
           _installedView = true;
           if (_embeddedSection == null) _section = _MarketSection.themes;
           _status = '已安装 ${installed.manifest.name}。可在「外观与主题」中切换。';
         });
-        await _enablePlugin(installed);
         return;
       }
-      await _refresh();
-      if (!mounted) return;
       setState(() => _status = '已安装 ${bundle.manifest.name}。');
     } catch (error) {
       if (!mounted) return;
@@ -1217,7 +1257,16 @@ class _PluginsPageState extends State<PluginsPage> {
     if (accepted) await _acceptDisclaimer();
   }
 
+  bool _canManageFiles(PluginManifest manifest) {
+    if (!manifest.isTheme || !c.themeFileInUse(manifest.id)) return true;
+    if (mounted) {
+      setState(() => _status = '此主题正在使用，请先到「外观与主题」切换，再管理文件。');
+    }
+    return false;
+  }
+
   Future<void> _installCatalogEntry(PluginCatalogEntry entry) async {
+    if (!_canManageFiles(entry.manifest)) return;
     if (!_pluginsEnabled) {
       if (mounted) setState(() => _status = '请先启用插件、人设与主题总开关。');
       return;
@@ -1247,7 +1296,9 @@ class _PluginsPageState extends State<PluginsPage> {
     if (!mounted) return;
     final confirmed = await showAppDialog(
       context,
-      title: existing == null ? '安装插件' : '更新插件',
+      title: entry.manifest.isTheme
+          ? (existing == null ? '下载主题' : '更新主题')
+          : (existing == null ? '安装插件' : '更新插件'),
       body: '${entry.name} · v${entry.version}\n'
           '${entry.id} · ${entry.manifest.levelLabel} · ${entry.author}\n\n'
           '${entry.manifest.description.isEmpty ? '作者未提供简介。' : entry.manifest.description}\n\n'
@@ -1263,11 +1314,14 @@ class _PluginsPageState extends State<PluginsPage> {
     try {
       final bundle =
           await market.downloadPackage(entry, hostVersion: c.version);
-      if (!mounted) return;
-      await market.install(bundle,
+      if (!mounted || !_canManageFiles(bundle.manifest)) return;
+      final installed = await market.install(bundle,
           replaceExisting: existing != null, hostVersion: c.version);
-      await _refresh();
       if (!mounted) return;
+      if (entry.manifest.isTheme) {
+        setState(() => _status = '已安装 ${entry.name}。请在「外观与主题」中切换。');
+        return;
+      }
       setState(() => _status = '已安装 ${entry.name}，当前未启用。');
       final enable = await showAppDialog(
         context,
@@ -1278,10 +1332,7 @@ class _PluginsPageState extends State<PluginsPage> {
         cancel: '稍后',
         danger: entry.manifest.level == 4,
       );
-      if (enable) {
-        final installed = _installedFor(entry.id);
-        if (installed != null) await _enablePlugin(installed);
-      }
+      if (enable && mounted) await _enablePlugin(installed);
     } catch (error) {
       if (!mounted) return;
       setState(() => _status = '安装失败：$error');
@@ -1410,35 +1461,18 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _enablePlugin(InstalledPlugin item) async {
+    if (item.manifest.isTheme) return;
     if (!_pluginsEnabled) {
       if (mounted) setState(() => _status = '请先启用插件、人设与主题总开关。');
       return;
     }
     final manifest = item.manifest;
-    if (manifest.isTheme) {
-      setState(() => _busyId = item.id);
-      try {
-        final applied = await applyInstalledThemeFromUi(
-          context: context,
-          controller: c,
-          item: item,
-        );
-        if (!applied || !mounted) return;
-        await _refresh();
-        if (mounted) setState(() => _status = '已选中主题 ${manifest.name}。');
-      } catch (error) {
-        if (mounted) setState(() => _status = '应用主题失败：$error');
-      } finally {
-        if (mounted) setState(() => _busyId = null);
-      }
-      return;
-    }
     final permissions = await _choosePluginPermissions(item);
     if (permissions == null || !mounted) return;
     setState(() => _busyId = item.id);
     try {
-      await market.enableForHost(item.id, c.version, permissions);
-      await _refresh();
+      await market.enableForHost(
+          item.id, c.version, permissions, item.bundle.packageSha256);
       if (mounted) setState(() => _status = '已启用 ${manifest.name}。');
     } catch (error) {
       if (!mounted) return;
@@ -1449,29 +1483,25 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _rollbackTheme(InstalledPlugin item) async {
+    if (!_canManageFiles(item.manifest)) return;
     final confirmed = await showAppDialog(
       context,
       title: '恢复上一版主题',
       body: '恢复 ${item.manifest.name} 的上一版？主题偏好数据会保留。'
-          '恢复后可点击应用重新确认权限并显示界面。',
+          '恢复后可在「外观与主题」中切换。',
       confirm: '恢复上一版',
       cancel: '取消',
     );
     if (!confirmed || !mounted) return;
-    if (c.activeThemePluginId == item.id && !await AutoSaveForm.flushAll()) {
-      return;
-    }
-    if (!mounted) return;
+    if (!_canManageFiles(item.manifest)) return;
     setState(() => _busyId = item.id);
     try {
-      final restored = await market.rollbackTheme(item.id);
-      if (c.activeThemePluginId == item.id) {
-        await c.clearThemePackage();
-      }
-      await _refresh();
+      final restored = await market.rollbackTheme(item.id,
+          expectedSha256: item.bundle.packageSha256);
       if (mounted) {
-        setState(() => _status =
-            '已恢复 ${item.manifest.name} v${restored.manifest.version}，点击启用后应用。');
+        setState(() => _status = c.isCurrentTheme(restored)
+            ? '已恢复正在使用的主题版本。'
+            : '已恢复 ${item.manifest.name} v${restored.manifest.version}，请在「外观与主题」中切换。');
       }
     } catch (error) {
       if (mounted) setState(() => _status = '恢复上一版失败：$error');
@@ -1481,18 +1511,10 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _disablePlugin(InstalledPlugin item) async {
-    if (item.manifest.isTheme &&
-        c.activeThemePluginId == item.id &&
-        !await AutoSaveForm.flushAll()) {
-      return;
-    }
+    if (item.manifest.isTheme) return;
     setState(() => _busyId = item.id);
     try {
-      await market.disable(item.id);
-      if (item.manifest.isTheme && c.activeThemePluginId == item.id) {
-        await c.clearThemePackage();
-      }
-      await _refresh();
+      await market.disable(item.id, expectedSha256: item.bundle.packageSha256);
       if (mounted) setState(() => _status = '已停用 ${item.manifest.name}。');
     } catch (error) {
       if (mounted) setState(() => _status = '停用失败：$error');
@@ -1502,28 +1524,23 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _uninstallPlugin(InstalledPlugin item) async {
+    if (!_canManageFiles(item.manifest)) return;
     final confirmed = await showAppDialog(
       context,
-      title: '卸载插件',
-      body: '卸载 ${item.manifest.name}？\n\n'
+      title: item.manifest.isTheme ? '卸载主题' : '卸载插件',
+      body: item.manifest.isTheme
+          ? '移除 ${item.manifest.name} 的下载文件？内置主题和原生外观不会受影响。'
+          : '卸载 ${item.manifest.name}？\n\n'
           '插件包、清单、入口、设置与授权会被移除；插件自己的 data 目录会保留。',
       confirm: '卸载',
       cancel: '取消',
       danger: true,
     );
     if (!confirmed) return;
-    if (item.manifest.isTheme &&
-        c.activeThemePluginId == item.id &&
-        !await AutoSaveForm.flushAll()) {
-      return;
-    }
+    if (!_canManageFiles(item.manifest)) return;
     setState(() => _busyId = item.id);
     try {
-      if (item.manifest.isTheme && c.activeThemePluginId == item.id) {
-        await c.clearThemePackage();
-      }
-      await market.uninstall(item.id);
-      await _refresh();
+      await market.uninstall(item.id, expectedSha256: item.bundle.packageSha256);
       if (mounted) {
         setState(() {
           _status = '已卸载 ${item.manifest.name}。';
@@ -1540,6 +1557,9 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _openSettings(InstalledPlugin item) async {
     try {
       final current = await market.readSettings(item.id);
+      if (_installedFor(item.id)?.bundle.packageSha256 != item.bundle.packageSha256) {
+        throw const PluginMarketException('插件已更改，请重新打开设置。');
+      }
       if (mounted) {
         setState(() {
           _settingsItem = item;
@@ -1561,24 +1581,25 @@ class _PluginsPageState extends State<PluginsPage> {
     });
   }
 
+  void _closeDetails() {
+    _detailEntry = null;
+    _detailPersona = null;
+    _detailStickerPack = null;
+    _detailStickerPackData = null;
+    _stickerPreview = null;
+    _stickerPreviewError = null;
+    _stickerPreviewLoading = false;
+    _stickerPreviewRequest++;
+    _documentTitle = null;
+  }
+
   Widget _secondary(Widget content, {VoidCallback? onBack}) => Padding(
       padding: const EdgeInsets.fromLTRB(28, 24, 28, 20),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Align(
             alignment: Alignment.centerLeft,
             child: LauncherButton('← 返回插件市场',
-                onPressed: onBack ??
-                    () => setState(() {
-                          _detailEntry = null;
-                          _detailPersona = null;
-                          _detailStickerPack = null;
-                          _detailStickerPackData = null;
-                          _stickerPreview = null;
-                          _stickerPreviewError = null;
-                          _stickerPreviewLoading = false;
-                          _stickerPreviewRequest++;
-                          _documentTitle = null;
-                        }))),
+                onPressed: onBack ?? () => setState(_closeDetails))),
         const SizedBox(height: 10),
         Expanded(
             child: Scrollbar(
@@ -1623,8 +1644,9 @@ class _PluginsPageState extends State<PluginsPage> {
   Widget _detailPage(PluginCatalogEntry entry) {
     final installed = _installedFor(entry.id);
     final theme = installed != null && installed.manifest.isTheme
-        ? LauncherThemePackage.parse(installed.bundle.entryBytes,
-            allowExecutable: installed.manifest.isExecutableTheme)
+        ? installed.bundle.theme ??
+            LauncherThemePackage.parse(installed.bundle.entryBytes,
+                allowExecutable: installed.manifest.isExecutableTheme)
         : null;
     final compatible = _compatible(entry.manifest);
     final incompatibility = _incompatibility(entry.manifest);
@@ -1645,6 +1667,8 @@ class _PluginsPageState extends State<PluginsPage> {
           current: installed?.manifest.version,
           newer: installed != null &&
               _compareVersions(entry.version, installed.manifest.version) > 0),
+      if (installed != null && theme != null && c.themeFileInUse(installed.id))
+        const Small('此主题正在使用。更新、回退或卸载前，请先在「外观与主题」切换。'),
       if (installed != null && theme != null)
         ThemePackagePreview(
           theme: theme,
@@ -1652,28 +1676,36 @@ class _PluginsPageState extends State<PluginsPage> {
         ),
       Wrap(spacing: 8, runSpacing: 8, children: [
         _marketPrimary(entry),
-        LauncherButton('设置',
-            onPressed: installed == null ||
-                    !compatible ||
-                    entry.manifest.isTheme ||
-                    _busyId != null
-                ? null
-                : () => _openSettings(installed)),
-        LauncherButton(enabled ? '停用' : '启用',
-            onPressed: installed == null ||
-                    !compatible ||
-                    _busyId != null ||
-                    (!enabled && !_pluginsEnabled)
-                ? null
-                : () => enabled
-                    ? _disablePlugin(installed)
-                    : _enablePlugin(installed)),
+        if (entry.manifest.isTheme)
+          LauncherButton('前往外观与主题',
+              onPressed: _busyId == null
+                  ? () => c.selectPage(LauncherPage.themes)
+                  : null)
+        else ...[
+          LauncherButton('设置',
+              onPressed: installed == null || !compatible || _busyId != null
+                  ? null
+                  : () => _openSettings(installed)),
+          LauncherButton(enabled ? '停用' : '启用',
+              onPressed: installed == null ||
+                      !compatible ||
+                      _busyId != null ||
+                      (!enabled && !_pluginsEnabled)
+                  ? null
+                  : () => enabled
+                      ? _disablePlugin(installed)
+                      : _enablePlugin(installed)),
+        ],
         if (installed != null && installed.manifest.isTheme)
           LauncherButton('恢复上一版',
-              onPressed:
-                  _busyId != null ? null : () => _rollbackTheme(installed)),
+              onPressed: _busyId != null || c.themeFileInUse(installed.id)
+                  ? null
+                  : () => _rollbackTheme(installed)),
         LauncherButton('卸载',
-            onPressed: installed == null || _busyId != null
+            onPressed: installed == null ||
+                    _busyId != null ||
+                    (installed.manifest.isTheme &&
+                        c.themeFileInUse(installed.id))
                 ? null
                 : () => _uninstallPlugin(installed)),
       ]),
@@ -1937,6 +1969,7 @@ class _PluginsPageState extends State<PluginsPage> {
         final installed = _installedFor(entry.id);
         if (action == 'installFromMarket' &&
             (!_pluginsEnabled ||
+                (entry.manifest.isTheme && c.themeFileInUse(entry.id)) ||
                 !_compatible(entry.manifest) ||
                 (installed != null &&
                     (installed.manifest.author.trim().toLowerCase() !=
@@ -1970,6 +2003,12 @@ class _PluginsPageState extends State<PluginsPage> {
     }
     for (final item in _visibleInstalled) {
       final enabled = _effectiveEnabled(item);
+      if (item.manifest.isTheme &&
+          (action == 'toggleItem' ||
+              (c.themeFileInUse(item.id) &&
+                  (action == 'uninstall' || action == 'rollback')))) {
+        continue;
+      }
       if (action == 'settings' &&
           (item.manifest.isTheme || !_compatible(item.manifest))) {
         continue;
@@ -1981,7 +2020,9 @@ class _PluginsPageState extends State<PluginsPage> {
       }
       yield ThemeActionChoice(
           (item.id, item.bundle.packageSha256, enabled),
-          '${item.manifest.name} · ${item.id} · ${enabled ? "已启用" : "已停用"}',
+          item.manifest.isTheme
+              ? '${item.manifest.name} · ${item.id} · v${item.manifest.version}'
+              : '${item.manifest.name} · ${item.id} · ${enabled ? "已启用" : "已停用"}',
           () => switch (action) {
                 'settings' => _openSettings(item),
                 'toggleItem' =>
@@ -2165,6 +2206,22 @@ class _PluginsPageState extends State<PluginsPage> {
                           onAction: _busyId == null ? _togglePlugins : null,
                         ),
                       ),
+                    if (_section == _MarketSection.themes)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          children: [
+                            const Small('下载、更新和卸载主题文件。'),
+                            TextButton(
+                              onPressed: () =>
+                                  c.selectPage(LauncherPage.themes),
+                              child: const Text('前往外观与主题'),
+                            ),
+                          ],
+                        ),
+                      ),
                     if (visibleStatus.isNotEmpty || showProgress)
                       Padding(
                           padding: const EdgeInsets.only(top: 6, bottom: 8),
@@ -2194,16 +2251,17 @@ class _PluginsPageState extends State<PluginsPage> {
                                         ],
                                       )))),
                   ]))),
-      if (_settingsItem != null)
+      if (_settingsItem case final editing?)
         Positioned.fill(
             child: _secondary(
                 PluginSettingsEditor(
                     key: _settingsKey,
-                    item: _settingsItem!,
+                    item: editing,
                     current: _settingsValue,
                     drafts: c.themeSettingsDrafts,
                     save: (settings) =>
-                        market.saveSettings(_settingsItem!.id, settings),
+                        market.saveSettings(editing.id, settings,
+                            expectedSha256: editing.bundle.packageSha256),
                     onClose: () {
                       _settingsKey.currentState?.discardDraft();
                       setState(() => _settingsItem = null);
@@ -2556,6 +2614,9 @@ class _PluginsPageState extends State<PluginsPage> {
         _compareVersions(entry.version, installed.manifest.version) <= 0) {
       return const Small('已安装');
     }
+    if (entry.manifest.isTheme && c.themeFileInUse(entry.id)) {
+      return const Tooltip(message: '先在外观与主题中切换，再更新文件', child: Small('使用中'));
+    }
     return MarketAction(installed == null ? '安装' : '更新',
         primary: true,
         onPressed: !_pluginsEnabled || _busyId != null
@@ -2766,19 +2827,8 @@ class _PluginsPageState extends State<PluginsPage> {
       for (final preview in previews) {
         final name = preview.manifest.name;
         try {
-          final installed = await service.applyLegacyUpgrade(preview);
+          await service.applyLegacyUpgrade(preview);
           succeeded.add('$name：已升级，等待重新授权。');
-          if (mounted) {
-            setState(() {
-              _legacyInstalled = _legacyInstalled
-                  .where((item) => item != preview.source)
-                  .toList();
-              _installed = [
-                ..._installed.where((item) => item.id != installed.id),
-                installed,
-              ];
-            });
-          }
         } catch (error) {
           failed.add('$name：${_legacyUpgradeError(error)}');
         }
@@ -2933,8 +2983,8 @@ class _PluginsPageState extends State<PluginsPage> {
                 item.manifest, _catalogForInstalled(item)?.marketCategory),
             official: market.isOfficialPackage(item),
             activity: _installedActivity(item.id),
-            primary: Small(item.manifest.isTheme
-                ? (_effectiveEnabled(item) ? '已启用' : '已停用')
+            primary: Small(item.manifest.isTheme && _effectiveEnabled(item)
+                ? '使用中'
                 : '已安装'),
             onOpen: () => _openInstalledDetail(item)),
       for (final item in packs)

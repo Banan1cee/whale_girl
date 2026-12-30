@@ -25,8 +25,20 @@ Future<bool> applyInstalledThemeFromUi({
   required LauncherAppController controller,
   required InstalledPlugin item,
 }) async {
-  final theme = LauncherThemePackage.parse(item.bundle.entryBytes,
-      allowExecutable: true);
+  // 内置主题离线可用。市场包在点击时重新读取总开关，避免沿用安装时的授权状态。
+  final result = await controller.api.get('/api/features');
+  if (!context.mounted) return false;
+  final features = result.data['features'];
+  if (!result.ok ||
+      features is! List ||
+      !features.any((entry) =>
+          entry is Map &&
+          entry['key'] == 'plugins' &&
+          entry['value'] == true)) {
+    throw const LauncherThemeException('请先开启插件总开关，再应用已下载的主题。原生外观和内置主题可以直接使用。');
+  }
+  final theme = item.bundle.theme ??
+      LauncherThemePackage.parse(item.bundle.entryBytes, allowExecutable: true);
   return runThemeApplicationFlow(
     requiresConfirmation: item.manifest.isExecutableTheme,
     confirm: () async {
@@ -45,13 +57,11 @@ Future<bool> applyInstalledThemeFromUi({
     },
     flushForms: AutoSaveForm.flushAll,
     apply: () async {
-      // Theme enable is currently a no-op in the plugin store. Keep the call
-      // here so both marketplace and appearance-page routes share one flow.
-      await controller.pluginMarket.enable(item.id);
       await controller.applyThemePackage(
         item.id,
         item.bundle.entryBytes,
         installDirectory: item.installDirectory,
+        packageSha256: item.bundle.packageSha256,
       );
     },
   );

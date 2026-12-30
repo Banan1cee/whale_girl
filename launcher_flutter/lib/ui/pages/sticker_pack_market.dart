@@ -67,28 +67,6 @@ Uint8List? _decodeStickerPackThumbnail(String value) {
   return decoded.bytes;
 }
 
-bool _isStickerPackArchive(Uint8List bytes) {
-  try {
-    final archive = ZipDecoder().decodeBytes(bytes, verify: true);
-    for (final file in archive.files) {
-      if (file.name != 'manifest.json' ||
-          !file.isFile ||
-          file.isSymbolicLink ||
-          file.size > 128 * 1024) {
-        continue;
-      }
-      final decoded = jsonDecode(utf8.decode(file.content as List<int>));
-      if (decoded is Map<dynamic, dynamic> &&
-          decoded['format'] == 'whale-sticker-pack/1') {
-        return true;
-      }
-    }
-  } catch (_) {
-    return false;
-  }
-  return false;
-}
-
 class _StickerPackManifest {
   const _StickerPackManifest({
     required this.id,

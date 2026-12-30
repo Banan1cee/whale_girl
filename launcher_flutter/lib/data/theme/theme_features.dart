@@ -234,16 +234,14 @@ class ThemeFeature {
       'document',
       'clearSearch'
     ]),
-    ThemeFeature('plugins.themes', '主题包', '安装 详情', [
+    ThemeFeature('plugins.themes', '主题包', '安装 下载 更新 卸载 详情', [
       'refresh',
       'install',
-      'toggle',
       'terms',
       'discover',
       'installed',
       'details',
       'manage',
-      'toggleItem',
       'uninstall',
       'installFromMarket',
       'favorite',
@@ -252,7 +250,8 @@ class ThemeFeature {
       'document',
       'clearSearch'
     ]),
-    ThemeFeature('themes.installed', '我的主题', '启用 配置 预览', ['refresh', 'apply']),
+    ThemeFeature('themes.installed', '切换主题', '我的主题 内置 下载 启用 配置 预览',
+        ['refresh', 'apply', 'restore']),
     ThemeFeature('themes.builtin', '内置外观', '恢复 配色 背景',
         ['refresh', 'restore', 'backdrop', 'clearBackdrop', 'save']),
     ThemeFeature('settings.api.chat', '聊天接口', '模型 API 密钥 连接 测试',

@@ -70,6 +70,11 @@ class ThemeBridge {
       _package?.metadata['permissions'] is List &&
       (_package!.metadata['permissions'] as List).contains(permission);
 
+  int? pluginRevision() =>
+      _isCurrent && !initializationOnly && _declared('plugins.read')
+          ? controller.pluginMarket.installationRevision
+          : null;
+
   Future<Map<String, Object?>> callAsync(Object? request) async {
     final result = await _dispatch(request);
     if (result['ok'] == true &&
@@ -122,6 +127,21 @@ class ThemeBridge {
     }
     final method = request['method'] as String;
     final params = request['params'] as Map;
+    if (method == 'assets.readText') {
+      final path = params['path'];
+      if (params.length != 1 || path is! String) {
+        return failure('INVALID_PARAMS');
+      }
+      final theme = initializationOnly
+          ? controller.pendingTheme
+          : controller.activeExecutableTheme;
+      if (theme == null || !identical(theme.package, _package)) {
+        return failure('THEME_INACTIVE');
+      }
+      final text = theme.assetText(path);
+      if (text == null) return failure('ASSET_NOT_FOUND');
+      return {'ok': true, 'result': text};
+    }
     if (initializationOnly &&
         !{
           'persona.list',
@@ -580,7 +600,8 @@ class ThemeBridge {
     if (method == 'diagnostics.summary' || method == 'plugins.list') {
       final service = ThemeBusinessSummaryService(
           readSnapshot: () => controller.snapshot,
-          loadInstalled: controller.pluginMarket.listInstalled,
+          loadInstalled: controller.pluginMarket.installedSnapshot,
+          isCurrentTheme: controller.isCurrentTheme,
           hasPermission: _declared,
           isActive: () => _isCurrent);
       if (method == 'diagnostics.summary' && params.isNotEmpty) {
@@ -840,7 +861,7 @@ class ThemeBridge {
     }
     if (method.startsWith('storage.')) {
       if (!_declared('storage')) return failure('PERMISSION_DENIED');
-      final id = _package?.id;
+      final id = _package?.storageId;
       if (id == null) return failure('THEME_INACTIVE');
       final store = controller.storageForTheme(id);
       try {

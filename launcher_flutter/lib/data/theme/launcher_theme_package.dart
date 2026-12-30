@@ -19,6 +19,7 @@ class LauncherThemeException implements Exception {
 class LauncherThemePackage {
   const LauncherThemePackage({
     required this.schema,
+    this.isBundled = false,
     required this.id,
     required this.name,
     required this.author,
@@ -66,6 +67,10 @@ class LauncherThemePackage {
   static const double accentContrast = 3.0;
 
   final Map<String, dynamic> metadata;
+
+  // 来源只由宿主赋值，不接受来自 theme.json 的声明。
+  final bool isBundled;
+  String get storageId => isBundled ? 'bundled_$id' : id;
 
   final int schema;
   final String id;
@@ -135,7 +140,18 @@ class LauncherThemePackage {
     return permissions is List && permissions.contains('features.embed');
   }
 
+  static bool isHtmlEngine(Object? engine) =>
+      engine == 'html' || engine == 'webview2';
+
+  bool get requiresWebView2 {
+    final surfaces = runtime['surfaces'];
+    return runtime['engine'] == 'webview2' ||
+        (surfaces is List &&
+            surfaces.any((s) => s is Map && s['engine'] == 'webview2'));
+  }
+
   bool supportsHost({required String platform, required String sdkVersion}) {
+    if (requiresWebView2 && platform != 'windows') return false;
     final compatibility = metadata['compatibility'];
     if (compatibility is! Map) return true;
     final platforms = compatibility['platforms'];
@@ -213,6 +229,7 @@ class LauncherThemePackage {
   static LauncherThemePackage parse(
     List<int> bytes, {
     bool allowExecutable = false,
+    bool isBundled = false,
   }) {
     if (bytes.isEmpty) {
       throw const LauncherThemeException('主题包是空文件。');
@@ -375,16 +392,19 @@ class LauncherThemePackage {
       }
       if (background.containsKey('image')) {
         backgroundImage =
-            _themeAssetPath(background['image'], 'background.image');
+            assetPath(background['image'], 'background.image');
       } else {
-        backgroundHtml = _themeAssetPath(background['html'], 'background.html');
+        backgroundHtml = assetPath(background['html'], 'background.html');
         if (!RegExp(r'\.html?$', caseSensitive: false)
             .hasMatch(backgroundHtml)) {
           throw const LauncherThemeException('background.html 必须是 HTML 文件。');
         }
         if (background.containsKey('script')) {
           backgroundScript =
-              _themeAssetPath(background['script'], 'background.script');
+              assetPath(background['script'], 'background.script');
+          if (!backgroundScript.toLowerCase().endsWith('.js')) {
+            throw const LauncherThemeException('壁纸脚本必须是 JS 文件。');
+          }
         }
       }
       if (background.containsKey('fit')) {
@@ -430,6 +450,7 @@ class LauncherThemePackage {
 
     final package = LauncherThemePackage(
       schema: schema,
+      isBundled: isBundled,
       metadata: metadata,
       id: id,
       name: name,
@@ -874,6 +895,11 @@ class LauncherThemePackage {
     }
   }
 
+  bool get hasResources =>
+      runtime.isNotEmpty ||
+      backgroundImage.isNotEmpty ||
+      backgroundHtml.isNotEmpty;
+
   bool get isEmpty =>
       colors.isEmpty &&
       fontFamily.isEmpty &&
@@ -935,13 +961,15 @@ class LauncherThemePackage {
         'runtime=${jsonEncode(runtime)}',
       ].join('|');
 
-  static String _themeAssetPath(Object? value, String field) {
-    final path = _string(value, field).trim().replaceAll('\\', '/');
-    if (path.isEmpty ||
-        path.startsWith('/') ||
-        path.startsWith('../') ||
-        path.contains('/../') ||
-        !RegExp(r'^[A-Za-z0-9._/-]+$').hasMatch(path)) {
+  static String assetPath(Object? value, String field) {
+    final path = _string(value, field);
+    // 同一份声明会同时用作 ZIP 键、Windows 文件名和 URL，不能让三者解析到不同文件。
+    final device = RegExp(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)',
+        caseSensitive: false);
+    if (!RegExp(r'^[A-Za-z0-9._/-]+$').hasMatch(path) ||
+        path.split('/').any((part) =>
+            part.isEmpty || part.endsWith('.') || device.hasMatch(part)) ||
+        const {'plugin.json', 'theme.json'}.contains(path.toLowerCase())) {
       throw LauncherThemeException('$field 必须是包内安全相对路径。');
     }
     return path;
@@ -1106,6 +1134,7 @@ class LauncherChromeTokens {
     this.topBarShowStatus = true,
     this.topBarActions = const <String>[
       'announcement',
+      'theme',
       'settings',
       'restart',
       'power'
@@ -1373,19 +1402,32 @@ class LauncherThemeStore {
     try {
       final decoded = jsonDecode(file.readAsStringSync());
       if (decoded is! Map<String, dynamic>) return null;
-      if (decoded.keys.toSet().containsAll(<String>{'pluginId', 'theme'})) {
+      final bundled = decoded.containsKey('bundledId');
+      if (bundled && decoded.containsKey('pluginId')) return null;
+      if (bundled || decoded.containsKey('pluginId')) {
         final theme = decoded['theme'];
         final package = LauncherThemePackage.parse(
           utf8.encode(jsonEncode(theme)),
           allowExecutable: true,
+          isBundled: bundled,
         );
-        final pluginId = decoded['pluginId'];
+        final pluginId = decoded[bundled ? 'bundledId' : 'pluginId'];
+        if (bundled && decoded.containsKey('packageSha256')) return null;
+        final digest = decoded['packageSha256'];
+        if (decoded.containsKey('packageSha256') &&
+            (digest is! String ||
+                !RegExp(r'^[0-9a-f]{64}$').hasMatch(digest))) {
+          return null;
+        }
         if (pluginId is! String ||
             !RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(pluginId) ||
             package.id != pluginId) {
           return null;
         }
-        return LauncherThemeSelection(package: package, pluginId: pluginId);
+        return LauncherThemeSelection(
+            package: package,
+            pluginId: pluginId,
+            packageSha256: digest as String?);
       }
       return LauncherThemeSelection(
         package: LauncherThemePackage.parse(file.readAsBytesSync()),
@@ -1401,7 +1443,12 @@ class LauncherThemeStore {
   Future<void> save(
     LauncherThemePackage package, {
     required String pluginId,
+    String? packageSha256,
   }) async {
+    if (packageSha256 != null &&
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(packageSha256)) {
+      throw const LauncherThemeException('主题包摘要无效。');
+    }
     if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(pluginId) ||
         package.id != pluginId) {
       throw const LauncherThemeException('主题插件 ID 无效。');
@@ -1427,8 +1474,12 @@ class LauncherThemeStore {
         File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
     try {
       await staging.writeAsString(
-        const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
-          'pluginId': pluginId,
+        jsonEncode(<String, dynamic>{
+          if (package.isBundled)
+            'bundledId': pluginId
+          else
+            'pluginId': pluginId,
+          if (packageSha256 != null) 'packageSha256': packageSha256,
           'theme': package.toJson(),
         }),
         flush: true,
@@ -1458,10 +1509,12 @@ class LauncherThemeSelection {
   const LauncherThemeSelection({
     required this.package,
     required this.pluginId,
+    this.packageSha256,
   });
 
   final LauncherThemePackage package;
   final String pluginId;
+  final String? packageSha256;
 }
 
 LauncherColors applyThemePackage(
