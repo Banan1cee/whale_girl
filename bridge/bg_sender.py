@@ -6,7 +6,7 @@
 
     物化  后台发送不调用全局唤醒快捷键
     读    UIA FindAll(Descendants)，认 AutomationId=chat_input_field / Name=发送
-    写    4.2.2.13 后台用 LegacyIAccessible 整段写入，其他版本按窗口消息投递并回读
+    写    4.2.2.13 和 4.2.2.16 后台用 LegacyIAccessible 整段写入，其他版本按窗口消息投递并回读
 
 微信可能自行激活窗口，尤其不能在最小化时直接点击搜索结果。
 
@@ -37,10 +37,8 @@ else:
     import uia_tree
 try:
     from bridge_log import safe_name, safe_text
-    import uia_tree
 except ImportError:  # 测试里按 `bridge.bg_sender` 导入时走包内相对路径
     from .bridge_log import safe_name, safe_text
-    from . import uia_tree
 
 # 后台通道里的「固定等待」（秒）。这些都是防丢字/等控件就绪的保险，默认值来自线上实测；
 # 想快一点不用改代码：在 config.json 的 wechat.bgSend.timing 里覆盖同名键即可
@@ -1654,7 +1652,7 @@ def _search_chat(sender, info, query, operation, timeout):
 def open_chat(sender, aliases, timeout=6.0, log=None):
     """在会话列表里点开目标会话。返回是否已切过去。
 
-    优先会话行。4.2.2.13 的搜索浮层会激活微信，后台不点击该浮层。
+    优先会话行。搜索浮层可能激活微信，整段输入版本在后台不点击该浮层。
 
     只接受精确行名。已绑定群 ID 时允许完整成员名顺序不同，按共享的身份核对判断。
 
@@ -1693,7 +1691,7 @@ def open_chat(sender, aliases, timeout=6.0, log=None):
     if matches(info["chat"]):
         return True
     if not candidates:
-        if _running_wechat_version(sender.hwnd) == (4, 2, 2, 13):
+        if _running_wechat_version(sender.hwnd) in uia_tree.WHOLE_TEXT_VERSIONS:
             log("后台通道：目标不在可见会话列表，跳过可能激活微信的搜索浮层")
             return False
         if not _search_chat(sender, info, aliases[0], operation, timeout):
@@ -1853,7 +1851,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
         raise SendPreparationStopped('UIA navigation still running')
     version = _running_wechat_version(hwnd)
     # 4.2.2.13 的 ValuePattern 写入会激活微信，LegacyIAccessible 可在后台保留整段 Unicode。
-    use_value = foreground_guard is not None or version == (4, 2, 2, 13)
+    use_value = foreground_guard is not None or version in uia_tree.WHOLE_TEXT_VERSIONS
     foreground_value = foreground_guard is not None or (use_value and _has_foreground(hwnd))
     background_value = use_value and not foreground_value
     guard = foreground_guard or (background_guard if use_value else None)

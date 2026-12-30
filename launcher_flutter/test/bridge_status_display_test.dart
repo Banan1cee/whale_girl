@@ -171,6 +171,22 @@ void main() {
     expect(_read({'uia': true}).bridgeUiaState, 'ready');
   });
 
+  test('微信仍在运行时按窗口状态提示恢复聊天页，不回显原始窗口信息', () {
+    for (final entry in {
+      '在托盘（窗口隐藏）': '从托盘',
+      '已最小化': '从任务栏',
+      '可见': '点开一个会话',
+      'private-window': '展开微信',
+    }.entries) {
+      final snap = _read({'uiaState': 'not_ready', 'window': entry.key});
+      final hint = snap.automationDetail(windows: true);
+      expect(hint, contains(entry.value));
+      expect(hint, isNot(contains('private-window')));
+      expect(snap.automationReady, isFalse);
+      expect(snap.automationDetail(windows: false), 'AT-SPI 未就绪，请打开微信主窗口');
+    }
+  });
+
   testWidgets('Linux 旧布尔报告继续显示 AT-SPI，不提示 Windows UIA', (tester) async {
     await _diagnostics(tester, {'uia': true, 'listener': true}, windows: false);
     expect(find.textContaining('AT-SPI'), findsWidgets);

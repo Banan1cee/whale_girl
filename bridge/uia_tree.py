@@ -3,7 +3,10 @@ from collections import deque
 import time
 
 
-# 4.2.2.13 实机的会话行、输入框和发送按钮分别在第 15、18、20 层。
+# 这两个版本共用整段文字输入和后台媒体保护，其他版本仍走原来的发送路径。
+WHOLE_TEXT_VERSIONS = ((4, 2, 2, 13), (4, 2, 2, 16))
+
+# 4.2.2.13 和 4.2.2.16 实机的会话行、输入框和发送按钮分别在第 15、18、20 层。
 # 允许不同布局额外嵌套，仍由节点总数与截止时间约束遍历。
 CHAT_DEPTH = 30
 
@@ -55,11 +58,32 @@ def descendants(root, *, deadline, max_nodes=1200, max_depth=CHAT_DEPTH):
             continue
 
 
-def control_id_matches(control, identifier):
+def control_id(control):
     """只认路径末段，避免将 chat_input_field 下的滚动视口当成编辑框。"""
     try:
-        return (control.AutomationId or '').strip().casefold().rsplit('.', 1)[-1] == identifier
+        return (control.AutomationId or '').strip().casefold().rsplit('.', 1)[-1]
     except Exception:
+        return ''
+
+
+def control_id_matches(control, identifier):
+    return control_id(control) == identifier
+
+
+def native_session_list(root):
+    """Qt 刚展开时逐层枚举可能止于渲染窗。直接向同一根查询会话列表，不读取行内容。"""
+    try:
+        from uiautomation.uiautomation import _AutomationClient, PropertyId
+        ui = _AutomationClient.instance().IUIAutomation
+        condition = ui.CreateOrCondition(
+            ui.CreatePropertyCondition(PropertyId.ClassNameProperty, 'mmui::ChatSessionList'),
+            ui.CreatePropertyCondition(PropertyId.AutomationIdProperty, 'session_list'))
+        hit = root.Element.FindFirst(4, condition)  # TreeScope_Descendants
+        return bool(hit and root.ProcessId and hit.CurrentProcessId == root.ProcessId
+                    and (hit.CurrentClassName == 'mmui::ChatSessionList'
+                         or hit.CurrentAutomationId == 'session_list'))
+    except Exception:
+        # 较旧的 UIAutomation 包和正在重建的控件可能无法执行原生查询。
         return False
 
 
@@ -71,15 +95,41 @@ def is_chat_input(control):
         return False
 
 
-def _panel_id(node):
-    """UIA 每次查询可能生成不同包装对象，按 RuntimeId 核对共同的输入区域。"""
-    for _ in range(10):
+def _ancestor_id(node, class_name, depth=10):
+    """UIA 每次查询可能生成不同包装对象，按 RuntimeId 核对共同的父区域。"""
+    for _ in range(depth):
         node = node.GetParentControl()
         if node is None:
             break
-        if node.ClassName == 'mmui::ChatInputView':
+        if node.ClassName == class_name:
             return tuple(node.GetRuntimeId())
     return None
+
+
+CHAT_DETAIL_ROLES = {'current_chat_name_label': 'TextControl', 'chat_message_list': 'ListControl',
+                     'chat_input_field': 'EditControl'}
+
+
+def has_chat_detail(controls, pid, deadline):
+    """侧栏折叠时只接受同一聊天页的标题、消息列表和输入区，不读聊天正文。"""
+    found = {}
+    try:
+        for key, node in controls:
+            if time.monotonic() >= deadline:
+                return False
+            if node.ControlTypeName != CHAT_DETAIL_ROLES[key] or node.IsOffscreen:
+                continue
+            if key in found or node.ProcessId != pid:
+                return False
+            if key == 'chat_input_field' and not _ancestor_id(node, 'mmui::ChatInputView'):
+                return False
+            detail = _ancestor_id(node, 'mmui::ChatDetailView', CHAT_DEPTH)
+            if not detail:
+                return False
+            found[key] = detail
+        return len(found) == len(CHAT_DETAIL_ROLES) and len(set(found.values())) == 1
+    except Exception:
+        return False
 
 
 def composer(nodes, normalize, send_label):
@@ -95,7 +145,7 @@ def composer(nodes, normalize, send_label):
                 if is_chat_input(node) and not node.IsOffscreen:
                     edits.append(node)
             elif node.ControlTypeName == 'ButtonControl':
-                if (node.Name or '').strip() == send_label and not node.IsOffscreen:
+                if (node.Name or '').strip() in (send_label, 'Send', '發送') and not node.IsOffscreen:
                     buttons.append(node)
             elif cls == 'mmui::XTextView' and control_id_matches(node, 'current_chat_name_label'):
                 if not node.IsOffscreen:
@@ -109,10 +159,10 @@ def composer(nodes, normalize, send_label):
         if titles and titles != [normalize(edit.Name)]:
             return None, None
         if has_panel:
-            panel = _panel_id(edit)
+            panel = _ancestor_id(edit, 'mmui::ChatInputView')
             if not panel:
                 return None, None
-            buttons = [button for button in buttons if _panel_id(button) == panel]
+            buttons = [button for button in buttons if _ancestor_id(button, 'mmui::ChatInputView') == panel]
         return edit, buttons[0] if len(buttons) == 1 else None
     except Exception:
         return None, None

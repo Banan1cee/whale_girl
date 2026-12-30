@@ -537,7 +537,7 @@ class AccountMixin:
             return None, [], []
         out = []
         if passive:
-            # 后台只复用原生主窗筛选和进程归属核验。连构造 UIA 驱动也会初始化 COM。
+            # 先按原生窗口筛选，非标准标题只能在确认账号归属后只读复核，不构造发送驱动。
             from wechatauto.accessibility import AccessibilityGate as probe
             hwnds = []
             win32gui.EnumWindows(lambda h, _: hwnds.append(h) or True, None)
@@ -574,7 +574,8 @@ class AccountMixin:
         # 先排除失效进程和辅助窗，再分配本轮时限。过期的配置窗也不能算成双开。
         candidates = []
         modules = {}
-        for h, _cpid in G.uia_boot.account_window_candidates(win32gui, win32process, hwnds):
+        pending = set()
+        for h, _cpid in G.uia_boot.account_window_candidates(win32gui, win32process, hwnds, pending):
             if pinned and h != pinned:
                 continue
             if not _cpid:
@@ -599,6 +600,8 @@ class AccountMixin:
             ownership[config_pid] = self._window_account_matches(config_pid)
         matched = [(h, pid) for h, pid in candidates if ownership[pid] is True]
         if matched:
+            if pending:
+                matched = G.uia_boot.confirmed_main_windows(win32gui, matched, pending)
             # 探测期间窗口可能已关闭，句柄可能被别的进程复用。
             valid = []
             for h, pid in matched:
@@ -611,7 +614,7 @@ class AccountMixin:
                 self._window_probe_issue = '微信窗口已变化，等待重新确认账号'
             return probe, [], valid
         # 多开时一旦有进程查不到归属，不能靠共同会话猜是哪个号。
-        unknown = [(h, pid) for h, pid in candidates if ownership[pid] is None]
+        unknown = [(h, pid) for h, pid in candidates if ownership[pid] is None and (h, pid) not in pending]
         if selected and unknown and (passive or len(pids) > 1):
             self._window_probe_issue = '已发现微信主窗，暂时无法确认账号归属，等待重试'
             return probe, [], []
@@ -688,7 +691,7 @@ class AccountMixin:
             return self.ensure_account_window()
 
     def try_confirm_account_window_passive(self):
-        """供后台巡检恢复账号状态，不碰控件、驱动、前台或发送锁。"""
+        """供后台巡检只读恢复账号状态，不启动发送驱动、不切前台或占用发送锁。"""
         if proc_files.probe_active() or not self.account_lock.acquire(blocking=False):
             return False
         try:
@@ -717,7 +720,8 @@ class AccountMixin:
 
         def current_window(hwnd, pid):
             return (hwnd and pid and win32gui.IsWindow(hwnd)
-                    and G.uia_boot.is_wechat_account_window(win32gui, hwnd)
+                    and win32process.GetWindowThreadProcessId(hwnd)[1] == pid
+                    and G.uia_boot.is_wechat_account_window(win32gui, hwnd, pid)
                     and win32process.GetWindowThreadProcessId(hwnd)[1] == pid)
 
         if not still_selected() or self.foreground_is_moments():

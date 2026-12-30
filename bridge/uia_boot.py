@@ -71,8 +71,7 @@ def _account_window_size(win32gui, hwnd, minimized):
     return rect[2] - rect[0], rect[3] - rect[1]
 
 
-def is_wechat_account_window(win32gui, hwnd: int) -> bool:
-    """登录账号的主窗候选。微信 4.x 的隐藏辅助窗也可能用相同标题和 Qt 类名。"""
+def _native_main_window(win32gui, hwnd):
     try:
         cls = (win32gui.GetClassName(hwnd) or "").casefold()
         if "login" in cls or not ("qwindowicon" in cls or cls == "mmui::mainwindow"):
@@ -84,6 +83,56 @@ def is_wechat_account_window(win32gui, hwnd: int) -> bool:
         return width >= 250 and height >= 250
     except Exception:
         return False
+
+
+def _possible_main_window(win32gui, hwnd, pid):
+    """非标准标题或窄窗不能单凭外观认定。这里只收集可见、无所属窗口的微信候选。"""
+    try:
+        cls = (win32gui.GetClassName(hwnd) or '').casefold()
+        if not pid or not (re.fullmatch(r'qt\d+qwindowicon', cls) or cls == 'mmui::mainwindow'):
+            return False
+        if (win32gui.IsIconic(hwnd) or not win32gui.IsWindowVisible(hwnd)
+                or win32gui.GetAncestor(hwnd, 3) != hwnd):  # GA_ROOTOWNER
+            return False
+        width, height = _account_window_size(win32gui, hwnd, False)
+        if width <= 0 or height < 250 or width * height < 300 * 250:
+            return False
+        import psutil
+        return psutil.Process(pid).name().casefold() in ('weixin.exe', 'wechat.exe')
+    except Exception:
+        return False
+
+
+def is_wechat_account_window(win32gui, hwnd: int, expected_pid=0) -> bool:
+    """常规主窗只检查 Win32。备用候选须先确认进程，再验证同一句柄的主窗和聊天树。"""
+    return _native_main_window(win32gui, hwnd) or _verified_alternate(win32gui, hwnd, expected_pid)
+
+
+def _verified_alternate(win32gui, hwnd, expected_pid):
+    if not expected_pid or not _possible_main_window(win32gui, hwnd, expected_pid):
+        return False
+    try:
+        import win32process
+        return (win32process.GetWindowThreadProcessId(hwnd)[1] == expected_pid
+                and tree_state(hwnd, timeout=0.35, main_pid=expected_pid, account_window=True) == 'ok'
+                and win32process.GetWindowThreadProcessId(hwnd)[1] == expected_pid)
+    except Exception:
+        return False
+
+
+def confirmed_main_windows(win32gui, candidates, pending):
+    """只在账号已确认的进程内检查备用窗口，保留多个真实主窗的歧义。"""
+    extra = [pair for pair in candidates if pair in pending]
+    if not extra:
+        return candidates
+    if len(extra) > 6:
+        return []
+    # 标题可能在核对中变化，不能中途改走只看标题的快速路径。
+    confirmed = [pair for pair in extra if _verified_alternate(win32gui, *pair)]
+    regular = [pair for pair in candidates if pair not in pending]
+    # 只按原规则排除小型辅助窗，已实证的窄窗和尺寸相近的主窗都保留。
+    kept = prefer_main_windows(regular + confirmed, win32gui=win32gui)
+    return [pair for pair in regular if pair in kept] + confirmed
 
 
 def prefer_main_windows(candidates, *, ratio: float = AUX_WINDOW_RATIO, win32gui=None):
@@ -143,29 +192,32 @@ def prefer_main_windows(candidates, *, ratio: float = AUX_WINDOW_RATIO, win32gui
     return kept or rows
 
 
-def account_window_candidates(win32gui, win32process, hwnds):
-    """微信 4.2 的小型隐藏 Qt 窗也可能使用主窗标题和类名。"""
-    candidates = {}
+def account_window_candidates(win32gui, win32process, hwnds, pending=None):
+    """显式接收 pending 的调用方须在核对进程后复核这些窗口，枚举时不读任何账号的控件。"""
+    candidates, extra = [], []
+    visible_pids = set()
     for hwnd in dict.fromkeys(map(int, hwnds)):
-        if not is_wechat_account_window(win32gui, hwnd):
-            continue
         try:
             pid = int(win32process.GetWindowThreadProcessId(hwnd)[1] or 0)
         except Exception:
             pid = 0
+        if not _native_main_window(win32gui, hwnd):
+            if pending is not None and _possible_main_window(win32gui, hwnd, pid):
+                extra.append((hwnd, pid))
+            continue
+        candidates.append((hwnd, pid))
         try:
-            minimized = bool(win32gui.IsIconic(hwnd))
-            visible = bool(win32gui.IsWindowVisible(hwnd)) or minimized
-            width, height = _account_window_size(win32gui, hwnd, minimized)
-            candidates[hwnd] = (pid, visible, width * height)
+            if win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):
+                visible_pids.add(pid)
         except Exception:
-            candidates[hwnd] = (pid, None, 0)
-
-    # 独立进程和双开仍全部保留；只有同一 PID 内的面积辅助窗会被去掉。
-    return prefer_main_windows(
-        [(hwnd, pid) for hwnd, (pid, _v, _a) in candidates.items()],
-        win32gui=win32gui,
-    )
+            pass
+    # 大的独立聊天窗也可能通过外观检查，不能在核对聊天树前按面积挤掉主窗。
+    result = prefer_main_windows(candidates, win32gui=win32gui)
+    for pair in extra:
+        if pair[1] not in visible_pids:
+            pending.add(pair)
+            result.append(pair)
+    return result
 
 
 def _iter_windows() -> List[dict]:
@@ -298,15 +350,11 @@ def _ensure_com() -> bool:
     return True
 
 # ── 判据 ───────────────────────────────────────────────────────────
-def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *, account_window=False) -> str:
+def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *, account_window=False, main_pid=0) -> str:
     """看控件树到底物化了没有：'ok' / 'shell' / 'unreachable'。
 
-    账号择窗只接受指定句柄自己的会话列表，通用表格不能证明这是聊天主窗。
+    账号择窗需要指定句柄自己的会话列表或完整聊天页，通用表格不能证明这是聊天主窗。
     """
-    if __package__:
-        from .uia_tree import descendants, control_id_matches
-    else:
-        from uia_tree import descendants, control_id_matches
     try:
         import uiautomation as auto
     except Exception:
@@ -314,35 +362,77 @@ def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *, accoun
     if not _ensure_com():
         return "unreachable"
     deadline = time.monotonic() + max(0.2, timeout)
+    retried = False
     while True:
         try:
             root = auto.ControlFromHandle(hwnd)
         except Exception:
             root = None
         if root is not None:
-            break
+            try:
+                state = _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes)
+                if state != "render":
+                    return state
+                # 从托盘展开时 4.2.2.16 可能先只交出一个渲染窗。只在原预算里再取一次根，
+                # 不唤醒隐藏窗口，不把渲染窗本身当成会话控件。
+                if retried or deadline - time.monotonic() < 0.2:
+                    return "shell"
+                import win32gui
+                if not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):
+                    return "shell"
+                main_pid = root.ProcessId
+                retried = True
+                time.sleep(0.08)
+                continue
+            except Exception:
+                return "unreachable"
         if time.monotonic() >= deadline:
             return "unreachable"
         time.sleep(0.15)
 
+
+def _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes):
+    if __package__:
+        from . import uia_tree
+    else:
+        import uia_tree
+
     markers = TREE_MARKERS
-    if account_window:
+    is_main = False
+    if account_window or main_pid:
         try:
             if int(root.NativeWindowHandle or 0) != hwnd:
                 return "unreachable"
             if (root.ClassName or "").casefold().endswith("loginwindow"):
                 return "login"
+            is_main = root.ClassName == "mmui::MainWindow"
+            if main_pid and (not is_main or root.ProcessId != main_pid):
+                return "unreachable"
         except Exception:
             return "unreachable"
         markers = SESSION_MARKERS
 
-    for _, node in descendants(root, deadline=deadline, max_nodes=max_nodes):
+    if is_main and max_nodes > 0 and time.monotonic() < deadline and uia_tree.native_session_list(root):
+        return "ok" if time.monotonic() < deadline and root.NativeWindowHandle == hwnd else "unreachable"
+    detail_nodes, count, cn = [], 0, ""
+    for _, node in uia_tree.descendants(root, deadline=deadline, max_nodes=max_nodes):
+        count += 1
         try:
             cn = node.ClassName or ""
         except Exception:
             cn = ""
-        if cn in markers or control_id_matches(node, 'session_list'):
+        key = uia_tree.control_id(node)
+        if cn in markers or key == 'session_list':
+            if main_pid and node.ProcessId != main_pid:
+                return "unreachable"
             return "ok" if time.monotonic() < deadline else "unreachable"
+        if is_main and key in uia_tree.CHAT_DETAIL_ROLES:
+            detail_nodes.append((key, node))
+    if is_main and count == 1 and cn == 'MMUIRenderSubWindowHW':
+        return "render"
+    if (len(detail_nodes) >= len(uia_tree.CHAT_DETAIL_ROLES) and root.ProcessId
+            and uia_tree.has_chat_detail(detail_nodes, root.ProcessId, deadline)):
+        return "ok" if time.monotonic() < deadline else "unreachable"
     if time.monotonic() >= deadline:
         return "unreachable"
     return "shell"

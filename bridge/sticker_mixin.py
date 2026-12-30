@@ -88,11 +88,14 @@ class StickerMixin:
             window = None
             try:
                 desktop = G.WindowsDesktop()
-                # 4.2.2.13 接收剪贴板图片时会主动置前，等粘贴后再中止已来不及保护用户输入。
+                # 接收剪贴板图片时微信可能主动置前，等粘贴后再中止已来不及保护用户输入。
                 if G.BACKGROUND_SEND and G.BG_SEND.get('enabled', True):
                     import bg_media
-                    if bg_media.bg._running_wechat_version(hwnd) == (4, 2, 2, 13):
-                        return failed('prepare', 'precheck_failed', '微信 4.2.2.13 后台仅发送文字，图片和表情包未发送。如需发图，请切换到「仅前台」。')
+                    from uia_tree import WHOLE_TEXT_VERSIONS
+                    version = bg_media.bg._running_wechat_version(hwnd)
+                    if version in WHOLE_TEXT_VERSIONS:
+                        label = '.'.join(map(str, version))
+                        return failed('prepare', 'precheck_failed', f'微信 {label} 后台仅发送文字，图片和表情包未发送。如需发图，请切换到「仅前台」。')
                     if not G.BG_SEND.get('fallback', True) and not desktop.foreground(hwnd):
                         return failed('prepare', 'precheck_failed', '后台严格模式不切换前台，未发送图片或表情包。')
                 if not desktop.foreground(hwnd):

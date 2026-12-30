@@ -41,6 +41,14 @@ def _permissions(pid):
         return {}
 
 
+def _expanded(hwnd):
+    try:
+        import win32gui
+        return win32gui.IsWindowVisible(hwnd) and not win32gui.IsIconic(hwnd)
+    except Exception:
+        return False
+
+
 def own_integrity():
     """微信进程还未确认时，仅报告本进程的权限。"""
     try:
@@ -158,9 +166,14 @@ class PassiveUiaProbe:
             # 微信重启时 ACCOUNT 可能仍指向旧进程，旧窗口的读树退避不能挡住重新认窗。
             replaced = (not self._account_pending and target.verified and target.pid
                         and self.runtime.verified_wechat_pid() != target.pid)
-            if not replaced:
+            # 切回聊天页可能只重建控件，不换进程和句柄。窗口展开只允许提前复查，
+            # 权限、账号归属、读取超时等失败仍按原周期退避。
+            recheck = (self._last_failure.state == 'not_ready' and not self._account_pending
+                       and target.verified and target.hwnd and _expanded(target.hwnd))
+            if not replaced and not recheck:
                 return self._last_failure
-            self._retry_at = self._failures = 0
+            if replaced:
+                self._retry_at = self._failures = 0
         if self._thread is None:
             worker = threading.Thread(target=self._worker, daemon=True, name='uia-heartbeat')
             worker.start()
@@ -193,5 +206,7 @@ class PassiveUiaProbe:
                 waiting = status.state in ('account_pending', 'window_unavailable', 'timeout')
                 self._retry_at = now + (ACCOUNT_RETRY_SECONDS if waiting else RETRY_SECONDS)
                 if self._failures == 3:
-                    self.engine.log_warn('[!] UIA 连续三次未就绪，暂停后台检查后将自动重试。实际发送仍单独核验。')
+                    retry = ('窗口隐藏或最小化时暂停后台检查，展开聊天页后复查。'
+                             if status.state == 'not_ready' else '暂停后台检查后将自动重试。')
+                    self.engine.log_warn('[!] UIA 连续三次未就绪，' + retry + '实际发送仍单独核验。')
         return status

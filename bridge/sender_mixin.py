@@ -50,9 +50,10 @@ class SenderMixin:
                 G.log('后台通道：模块导入失败，本次运行内关闭这条通道：', repr(e))
                 return False
         if allow_foreground and self.BG_STATS.get('residueHwnd') == hwnd:
-            # 4.2.2.13 每次都会核对实际草稿。一次残留不能让后面的整段写入永久改走前台。
+            # 整段写入每次都会核对实际草稿。一次残留不能让后面的发送永久改走前台。
+            from uia_tree import WHOLE_TEXT_VERSIONS
             version = getattr(bg_sender, '_running_wechat_version', lambda _: ())(hwnd)
-            if version != (4, 2, 2, 13):
+            if version not in WHOLE_TEXT_VERSIONS:
                 operation.record('not_sent', 'background_residue_session')
                 return False
         try:
@@ -282,13 +283,14 @@ class SenderMixin:
                 operation.record('cancelled', 'uia_target_changed')
                 return False
             if require_foreground or not G.BACKGROUND_SEND or getattr(G, 'MOMENTS_FORCE_FOREGROUND', False):
-                # 4.2.2.13 的前台通道按已核验的目标整段写入，避免依赖微信的回车设置。
+                # 前台通道按已核验的目标整段写入，避免依赖微信的回车设置。
                 # 不再搜索、不借用其他窗口，也不在失败后再交给上游按一次回车。
                 root = getattr(u, '_win', None)
                 hwnd = int(getattr(root, 'NativeWindowHandle', 0) or 0)
                 if hwnd:
                     import bg_sender
-                    if bg_sender._running_wechat_version(hwnd) == (4, 2, 2, 13):
+                    from uia_tree import WHOLE_TEXT_VERSIONS
+                    if bg_sender._running_wechat_version(hwnd) in WHOLE_TEXT_VERSIONS:
                         def guard():
                             state = self.snapshot_win_state()
                             return (state['hwnd'] == state['fg'] == hwnd and not state['iconic']
