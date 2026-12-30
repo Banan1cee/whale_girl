@@ -8,6 +8,36 @@ import 'package:whale_launcher/platform/windows_host_platform.dart';
 void main() {
   final root = p.absolute('whale-girl');
 
+  test('只覆盖一个目录时，桌面端与 Node 使用相同的 XDG 回退路径', () {
+    final profile = p.join(root, 'profile');
+    final config = p.join(root, 'settings');
+    final data = p.join(root, 'files');
+    for (final host in [WindowsHostPlatform(), MacOSHostPlatform()]) {
+      final env = {'HOME': profile, 'USERPROFILE': profile};
+      expect(host.dataDirectory(root, env), p.join(root, 'data'));
+      expect(host.dataDirectory(root, {...env, 'WHALE_CONFIG_HOME': config}),
+          p.join(profile, '.local', 'share', 'whale-girl'));
+      expect(
+          host.dataDirectory(root, {
+            ...env,
+            'WHALE_CONFIG_HOME': config,
+            'XDG_DATA_HOME': data,
+          }),
+          p.join(data, 'whale-girl'));
+      expect(
+          host.runtimeConfigFile(root, {
+            ...env,
+            'WHALE_DATA_HOME': data,
+            'XDG_CONFIG_HOME': config,
+          }).path,
+          p.join(config, 'whale-girl', 'config.json'));
+      expect(host.dataDirectory(root, {...env, 'WHALE_DATA_HOME': '~/whale'}),
+          p.join(profile, 'whale'));
+      expect(
+          host.dataDirectory(root, {...env, 'WHALE_DATA_HOME': 'files'}), data);
+    }
+  });
+
   test('Windows adapter owns local process and bridge paths', () {
     final host = WindowsHostPlatform();
     expect(host.usesManagedRuntime, isFalse);

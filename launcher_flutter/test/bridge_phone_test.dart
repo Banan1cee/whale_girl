@@ -86,8 +86,8 @@ class _Process implements Process {
 }
 
 class _Platform extends LauncherPlatform {
-  _Platform([super.rootDirectory = 'build/isolated'])
-      : super(hostPlatform: WindowsHostPlatform());
+  _Platform([super.rootDirectory = 'build/isolated', Map<String, String>? env])
+      : super(hostPlatform: WindowsHostPlatform(), environment: env);
   final _host = _Host();
   final _voice = _Voice();
   @override
@@ -208,6 +208,32 @@ void main() {
       }
     }
   });
+  test('首窗空闲时次窗不抢启动权，首窗退出后次窗可以接管', () async {
+    final root = await Directory.systemTemp.createTemp('wg-two-launchers-');
+    addTearDown(() => root.delete(recursive: true));
+    final sandbox = {'LOCALAPPDATA': root.path};
+    final other = _Platform(root.path, sandbox);
+    final first = LauncherAppController(
+        platform: _Platform(root.path, sandbox), api: _Api());
+    final second = LauncherAppController(
+        platform: other, api: _Api()..state = const LauncherRuntimeSnapshot());
+    addTearDown(first.dispose);
+    addTearDown(second.dispose);
+    await first.initialize();
+    await second.initialize();
+    expect(first.phoneControlReady, isTrue);
+    expect(second.phoneControlReady, isFalse);
+    other.kernel.done.complete(1);
+    await second.startAll();
+    expect(other.calls, isEmpty);
+    expect(second.statusText, contains('原窗口'));
+    await first.shutdownForExit();
+    expect(first.phoneControlReady, isFalse);
+    await second.startAll();
+    expect(second.phoneControlReady, isTrue);
+    expect(other.calls, ['check', 'kernel']);
+    await second.shutdownForExit();
+  }, skip: !Platform.isWindows);
   test('phone actions require confirmed standard privileges on every call',
       () async {
     final host = env.hostControl;

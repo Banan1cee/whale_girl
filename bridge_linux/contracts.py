@@ -313,10 +313,8 @@ def _expand_control_path(value: str, environ: Mapping[str, str]) -> Path:
     text = str(value or "")
     runtime = str(environ.get("XDG_RUNTIME_DIR") or "").strip()
     home = str(environ.get("HOME") or str(Path.home()))
-    fallback_runtime = str(
-        Path(environ.get("WHALE_DATA_HOME") or Path(home) / ".local" / "share" / "whale-girl")
-        / "runtime"
-    )
+    data_root = Path(environ.get("XDG_DATA_HOME") or Path(home) / ".local" / "share")
+    fallback_runtime = str(Path(environ.get("WHALE_DATA_HOME") or data_root / "whale-girl") / "runtime")
     if runtime:
         text = text.replace("$XDG_RUNTIME_DIR", runtime).replace("${XDG_RUNTIME_DIR}", runtime)
     else:

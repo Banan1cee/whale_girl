@@ -10,6 +10,9 @@ import 'package:path/path.dart' as p;
 import 'desktop_pipe_client.dart';
 import 'unix_socket_client.dart';
 
+typedef DesktopIpcResolver = Future<({String path, String key, int pid})?> Function();
+typedef _HttpEndpoint = ({String url, int? pid, String? instance});
+
 class LauncherApiException implements Exception {
   const LauncherApiException(this.message, {this.code});
 
@@ -262,7 +265,7 @@ class LauncherRuntimeSnapshot {
     final rawPort = intOf(json['port']);
     final port = rawPort >= 1 && rawPort <= 65535
         ? rawPort
-        : (fallbackPort >= 1 && fallbackPort <= 65535 ? fallbackPort : 8787);
+        : (fallbackPort >= 0 && fallbackPort <= 65535 ? fallbackPort : 8787);
     final rawPid = intOf(json['pid']);
     final probe = obj(json['probe']);
     final wechat = obj(json['wechat']);
@@ -363,9 +366,14 @@ class LauncherApi {
     http.Client? client,
     this.localRead,
     this.localWrite,
-    this.windowsDataDirectory,
-    this.localIpcResolver,
-  })  : _baseUrl = _checkedKernelBaseUrl(baseUrl),
+    String? windowsDataDirectory,
+    String? desktopDataDirectory,
+    DesktopIpcResolver? localIpcResolver,
+    this.ipcResolverProvider,
+    this.onLocalConfigInvalidated,
+  })  : desktopDataDirectory = desktopDataDirectory ?? windowsDataDirectory,
+        _fixedResolver = localIpcResolver,
+        _baseUrl = _checkedKernelBaseUrl(baseUrl),
         _client = client ?? _createClient(baseUrl);
 
   static http.Client _createClient(String baseUrl) {
@@ -381,9 +389,13 @@ class LauncherApi {
   final Future<Map<String, dynamic>?> Function(String path)? localRead;
   final Future<Map<String, dynamic>?> Function(String path, Object? body)?
       localWrite;
-  final String? windowsDataDirectory;
-  final Future<({String path, String key, int pid})?> Function()?
-      localIpcResolver;
+  final String? desktopDataDirectory;
+  String? get windowsDataDirectory => desktopDataDirectory;
+  final DesktopIpcResolver? _fixedResolver;
+  final DesktopIpcResolver? Function()? ipcResolverProvider;
+  DesktopIpcResolver? get localIpcResolver => ipcResolverProvider?.call() ?? _fixedResolver;
+  final void Function()? onLocalConfigInvalidated;
+  _HttpEndpoint? _boundHttp;
 
   _IpcSession? _ipcSession;
   int _transportGeneration = 0;
@@ -401,9 +413,11 @@ class LauncherApi {
   int? get discoveredPort => _verifiedPort;
   bool get isOffline => _isOffline;
   bool get usesDesktopIpc => _ipcSession != null;
+  String? _blockedStartReason;
+  String? get blockedStartReason => _blockedStartReason;
   bool get endpointVerified {
     if (_isOffline) return false;
-    if (usesDesktopIpc || localIpcResolver != null || _usesWindowsDiscovery) {
+    if (usesDesktopIpc || localIpcResolver != null || _usesDataDiscovery) {
       return _endpointVerified;
     }
     return true;
@@ -442,6 +456,9 @@ class LauncherApi {
       );
     }
     _ipcSession = next;
+    _boundHttp = null;
+    _blockedStartReason = null;
+    onLocalConfigInvalidated?.call();
     _transportGeneration++;
     current?.retire();
     _verifiedPort = null;
@@ -455,6 +472,7 @@ class LauncherApi {
   void clearDesktopIpc() {
     final current = _ipcSession;
     _ipcSession = null;
+    onLocalConfigInvalidated?.call();
     _transportGeneration++;
     current?.close();
     _endpointVerified = false;
@@ -464,14 +482,16 @@ class LauncherApi {
     final current = _ipcSession;
     if (current == null) return;
     _ipcSession = null;
+    onLocalConfigInvalidated?.call();
     _transportGeneration++;
     current.close();
   }
 
-  bool get _usesWindowsDiscovery =>
-      windowsDataDirectory != null && windowsDataDirectory!.isNotEmpty;
+  bool get _usesDataDiscovery => desktopDataDirectory?.isNotEmpty == true;
+  bool get usesBoundTransport => _usesDataDiscovery || usesDesktopIpc || localIpcResolver != null;
 
   int get _fallbackPort {
+    if (usesDesktopIpc || localIpcResolver != null) return 0;
     final known = _verifiedPort;
     if (known != null) return known;
     final parsed = Uri.tryParse(_baseUrl)?.port ?? 0;
@@ -489,8 +509,9 @@ class LauncherApi {
     String path,
     Map<String, String>? queryParameters, {
     required bool ipc,
+    _HttpEndpoint? endpoint,
   }) {
-    final uri = Uri.parse(ipc ? 'http://localhost$path' : '$_baseUrl$path');
+    final uri = Uri.parse(ipc ? 'http://localhost$path' : '${endpoint?.url ?? _baseUrl}$path');
     return queryParameters == null
         ? uri
         : uri.replace(queryParameters: queryParameters);
@@ -518,8 +539,12 @@ class LauncherApi {
         ok: data['ok'] == true, data: data, error: data['error'] as String?);
   }
 
-  String? _goOffline({int? generation}) {
+  _HttpEndpoint? _goOffline({int? generation}) {
     if (generation != null && generation != _transportGeneration) return null;
+    if (_boundHttp != null) onLocalConfigInvalidated?.call();
+    _verifiedPort = null;
+    _boundHttp = null;
+    _blockedStartReason = null;
     _isOffline = true;
     _endpointVerified = false;
     return null;
@@ -536,13 +561,15 @@ class LauncherApi {
     if (current) {
       _isOffline = false;
       _endpointVerified = false;
+      _blockedStartReason = message;
+      _verifiedPort = null;
     }
     throw LauncherApiException(message, code: 'endpoint');
   }
 
   // 恢复、重置前保守判断。最终写入仍由工具自身检查数据目录锁。
   Future<bool> canUseOfflineData() async {
-    if (!_usesWindowsDiscovery) {
+    if (!_usesDataDiscovery) {
       if (localIpcResolver == null) {
         return !usesDesktopIpc && !(await status()).nodeUp;
       }
@@ -555,16 +582,18 @@ class LauncherApi {
       }
     }
     try {
-      if (await File(p.join(windowsDataDirectory!, '.data.lock.recover'))
+      if (await File(p.join(desktopDataDirectory!, '.data.lock.recover'))
           .exists()) {
         return false;
+      }
+      if (localIpcResolver != null) {
+        final transport = await _prepareTransport();
+        if (transport.kind != _LocalTransport.offline) return false;
+        return !await File(p.join(desktopDataDirectory!, '.data.lock')).exists();
       }
       final session = _ipcSession;
       if (session != null) {
         return await _checkIpcDataLock(session) == _IpcDataLockDecision.offline;
-      }
-      if (localIpcResolver != null) {
-        return (await _prepareTransport()).kind == _LocalTransport.offline;
       }
       final generation = _transportGeneration;
       final endpoint = await _resolveEndpoint();
@@ -577,7 +606,9 @@ class LauncherApi {
 
   Future<void> _applyLocalIpcResolver() async {
     final generation = _transportGeneration;
-    final session = await localIpcResolver!();
+    final resolver = localIpcResolver;
+    if (resolver == null) throw const LauncherApiException('本地连接模式已切换。', code: 'endpoint');
+    final session = await resolver();
     if (_transportGeneration != generation) return;
     if (session == null) {
       _dropIpcSession();
@@ -629,9 +660,12 @@ class LauncherApi {
       }
       final resolved = _ipcSession;
       if (resolved == null) {
+        final generation = _transportGeneration;
+        // 此窗口未取得 IPC 会话时，仍要排除其他窗口持锁。全程不探测 HTTP。
+        if (_usesDataDiscovery) await _resolveEndpoint(ipcOnly: true);
         return _PreparedTransport(
           kind: _LocalTransport.offline,
-          generation: _transportGeneration,
+          generation: generation,
         );
       }
       return _prepareIpcTransport(resolved);
@@ -659,6 +693,7 @@ class LauncherApi {
     return _PreparedTransport(
       kind: _LocalTransport.http,
       generation: generation,
+      endpoint: base,
     );
   }
 
@@ -676,7 +711,7 @@ class LauncherApi {
       );
     }
     final generation = _transportGeneration;
-    if (_usesWindowsDiscovery) {
+    if (_usesDataDiscovery) {
       final decision = await _checkIpcDataLock(
         session,
         generation: generation,
@@ -690,6 +725,9 @@ class LauncherApi {
       }
       if (decision == _IpcDataLockDecision.offline) {
         session.verified = false;
+        if (localIpcResolver != null) {
+          _endpointFailure('内核仍有托管会话，等待数据目录就绪。', session: session);
+        }
         return _PreparedTransport(
           kind: _LocalTransport.offline,
           generation: generation,
@@ -708,9 +746,9 @@ class LauncherApi {
     bool afterConnectFailure = false,
     int? generation,
   }) async {
-    if (!_usesWindowsDiscovery) return _IpcDataLockDecision.useIpc;
+    if (!_usesDataDiscovery) return _IpcDataLockDecision.useIpc;
     final requestGeneration = generation ?? _transportGeneration;
-    final dataDir = windowsDataDirectory!;
+    final dataDir = desktopDataDirectory!;
     final lockFile = File(p.join(dataDir, '.data.lock'));
     String rawLock;
     try {
@@ -737,7 +775,7 @@ class LauncherApi {
         session: session,
       );
     }
-    if (lock.pid != session.pid) {
+    if (lock.pid != session.pid || lock.transport == 'http') {
       if (await _lockHolderAlive(rawLock, lock.pid) == false) {
         return _IpcDataLockDecision.offline;
       }
@@ -763,10 +801,10 @@ class LauncherApi {
     return _IpcDataLockDecision.useIpc;
   }
 
-  Future<String?> _resolveEndpoint() async {
-    if (!_usesWindowsDiscovery) return _baseUrl;
+  Future<_HttpEndpoint?> _resolveEndpoint({bool ipcOnly = false}) async {
+    if (!_usesDataDiscovery) return (url: _baseUrl, pid: null, instance: null);
     final generation = _transportGeneration;
-    final dataDir = windowsDataDirectory!;
+    final dataDir = desktopDataDirectory!;
     final lockFile = File(p.join(dataDir, '.data.lock'));
     String rawLock;
     try {
@@ -794,6 +832,17 @@ class LauncherApi {
       return _goOffline(generation: generation);
     }
 
+    if (ipcOnly || lock.transport != 'http' || lock.instance == null) {
+      if (await _lockHolderAlive(rawLock, lock.pid) == false) {
+        return _goOffline(generation: generation);
+      }
+      _endpointFailure(
+        ipcOnly || lock.transport == 'ipc'
+            ? '内核正由其他窗口通过本地连接管理，请回到原窗口操作。'
+            : '无法核对当前内核版本和身份，请先从原入口停止内核。',
+        generation: generation,
+      );
+    }
     int? port;
     try {
       final rawPort =
@@ -804,7 +853,7 @@ class LauncherApi {
     }
 
     if (port != null) {
-      final healthPid = await _probeHealth(port);
+      final healthPid = await _probeHealth(port, lock.instance!);
       if (healthPid != null) {
         if (healthPid != lock.pid) {
           if (await _lockHolderAlive(rawLock, lock.pid) == false) {
@@ -812,15 +861,27 @@ class LauncherApi {
           }
           _endpointFailure('端口对应的是另一套鲸鲸服务，已停止连接。', generation: generation);
         }
+        // 健康检查和业务请求之间不能借用其他并发请求更新过的地址。
+        try {
+          if (await lockFile.readAsString() != rawLock) {
+            _endpointFailure('内核实例已切换，请重新确认连接。', generation: generation);
+          }
+        } on FileSystemException {
+          _endpointFailure('内核实例已退出，请重新确认连接。', generation: generation);
+        }
         if (_transportGeneration != generation) return null;
         _baseUrl = 'http://127.0.0.1:$port';
+        final target = (url: _baseUrl, pid: lock.pid, instance: lock.instance);
+        if (_boundHttp != target) onLocalConfigInvalidated?.call();
+        _boundHttp = target;
+        _blockedStartReason = null;
         _verifiedPort = port;
         _livenessLockRaw = null;
         _livenessAlive = null;
         _livenessCheckedAt = null;
         _isOffline = false;
         _endpointVerified = true;
-        return _baseUrl;
+        return target;
       }
       if (await _lockHolderAlive(rawLock, lock.pid) == false) {
         return _goOffline(generation: generation);
@@ -863,7 +924,11 @@ class LauncherApi {
     if (startedAt != null && (startedAt is! num || !startedAt.isFinite)) {
       return null;
     }
-    return _DataLock(pid: rawPid, purpose: purpose);
+    final transport = value['transport'];
+    final instance = value['instanceId'];
+    if (transport != null && transport != 'http' && transport != 'ipc') return null;
+    if (instance != null && (instance is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(instance))) return null;
+    return _DataLock(pid: rawPid, purpose: purpose, transport: transport as String?, instance: instance as String?);
   }
 
   int? _parsePort(String raw) {
@@ -874,11 +939,12 @@ class LauncherApi {
     return port;
   }
 
-  Future<int?> _probeHealth(int port) async {
+  Future<int?> _probeHealth(int port, String instance) async {
     final request = http.Request(
       'GET',
       Uri.parse('http://127.0.0.1:$port/healthz'),
     )
+      ..headers['X-Whale-Expected-Instance'] = instance
       ..followRedirects = false
       ..headers['Accept'] = 'application/json';
     try {
@@ -886,7 +952,7 @@ class LauncherApi {
           await _client.send(request).timeout(const Duration(seconds: 3));
       final response = await http.Response.fromStream(streamed)
           .timeout(const Duration(seconds: 3));
-      if (response.statusCode != 200) return null;
+      if (response.statusCode != 200 || response.headers['x-whale-instance'] != instance) return null;
       final value = jsonDecode(response.body);
       if (value is! Map) return null;
       if (value['ok'] != true ||
@@ -930,6 +996,18 @@ class LauncherApi {
           return null;
         }
         return false;
+      } catch (_) {
+        return null;
+      }
+    }
+    if (Platform.isMacOS) {
+      try {
+        final result = await Process.run('/bin/ps', ['-p', '$processId', '-o', 'pid='])
+            .timeout(const Duration(seconds: 3));
+        if ('${result.stderr}'.trim().isNotEmpty) return null;
+        final output = '${result.stdout}'.trim();
+        if (result.exitCode == 0 && output == '$processId') return true;
+        if (result.exitCode == 1 && output.isEmpty) return false;
       } catch (_) {
         return null;
       }
@@ -1024,18 +1102,23 @@ class LauncherApi {
       if (session != null && path != '/api/status') {
         await _ensureIpcVerified(session);
       }
-      final request = http.Request(method, _uriFor(path, null, ipc: ipc))
+      final request = http.Request(method, _uriFor(path, null, ipc: ipc, endpoint: transport.endpoint))
         ..headers['Accept'] = 'application/json';
       if (write) {
         request.headers['Content-Type'] = 'application/json; charset=utf-8';
         request.body = jsonEncode(body);
       }
-      final response = await _sendRequest(request, timeout, session: session);
+      final response = await _sendBound(request, timeout, transport);
       final result = _decode(response);
       source?.online = true;
       if (session != null) {
         _recordIpcResponse(session, path: path, result: result);
       } else {
+        final expected = transport.endpoint?.pid;
+        if (expected != null && path == '/api/status' && result.ok &&
+            result.data['pid'] != expected) {
+          _endpointFailure('内核状态与本目录进程不匹配。', generation: transport.generation);
+        }
         _markHttpSuccess(transport.generation);
       }
       return result;
@@ -1076,6 +1159,7 @@ class LauncherApi {
     if (!identical(_ipcSession, session)) return;
     _isOffline = false;
     if (path != '/api/status' || result.ok) {
+      _blockedStartReason = null;
       _endpointVerified = true;
     }
   }
@@ -1091,6 +1175,38 @@ class LauncherApi {
     if (generation != _transportGeneration) return;
     _endpointVerified = true;
     _isOffline = false;
+  }
+
+  Future<http.Response> _sendBound(
+    http.BaseRequest request,
+    Duration timeout,
+    _PreparedTransport transport,
+  ) async {
+    final target = transport.endpoint;
+    final id = target?.instance;
+    if (id != null) {
+      if (target != _boundHttp || transport.generation != _transportGeneration) {
+        throw const LauncherApiException('连接已切换，请重试。', code: 'endpoint');
+      }
+      request.followRedirects = false;
+      request.headers['X-Whale-Expected-Instance'] = id;
+    }
+    final http.Response response;
+    try {
+      response = await _sendRequest(request, timeout, session: transport.session);
+    } finally {
+      // 超时或断开时，写入也可能已经落盘，不能恢复之前的离线快照。
+      if (request.method == 'POST') onLocalConfigInvalidated?.call();
+    }
+    if (id != null) {
+      if (target != _boundHttp || transport.generation != _transportGeneration) {
+        throw const LauncherApiException('内核会话已变更，请刷新状态。', code: 'endpoint');
+      }
+      if (response.headers['x-whale-instance'] != id) {
+        _endpointFailure('内核响应与本次连接不匹配，已停止请求。', generation: transport.generation);
+      }
+    }
+    return response;
   }
 
   Future<http.Response> _sendRequest(
@@ -1204,13 +1320,9 @@ class LauncherApi {
       if (session != null) await _ensureIpcVerified(session);
       final request = http.Request(
         'GET',
-        _uriFor(path, queryParameters, ipc: session != null),
+        _uriFor(path, queryParameters, ipc: session != null, endpoint: transport.endpoint),
       )..headers['Accept'] = '*/*';
-      final response = await _sendRequest(
-        request,
-        Duration(seconds: timeoutSeconds),
-        session: session,
-      );
+      final response = await _sendBound(request, Duration(seconds: timeoutSeconds), transport);
       if (session != null) {
         session.verified = true;
         if (identical(_ipcSession, session)) {
@@ -1277,7 +1389,7 @@ class LauncherApi {
       if (write || localIpcResolver != null) {
         throw const LauncherApiException(refusedText, code: 'refused');
       }
-      if (_usesWindowsDiscovery) {
+      if (_usesDataDiscovery) {
         final generation = _transportGeneration;
         final decision = await _checkIpcDataLock(
           session,
@@ -1303,7 +1415,7 @@ class LauncherApi {
       throw const LauncherApiException(refusedText, code: 'refused');
     }
     _endpointVerified = false;
-    if (!_usesWindowsDiscovery) {
+    if (!_usesDataDiscovery) {
       return _offline(
         path,
         body,
@@ -1569,7 +1681,10 @@ class LauncherApi {
 }
 
 class _DataLock {
-  const _DataLock({required this.pid, required this.purpose});
+  const _DataLock({required this.pid, required this.purpose, this.transport, this.instance});
+
+  final String? transport;
+  final String? instance;
 
   final int pid;
   final String purpose;
@@ -1666,8 +1781,10 @@ class _PreparedTransport {
     required this.kind,
     required this.generation,
     this.session,
+    this.endpoint,
   });
 
+  final _HttpEndpoint? endpoint;
   final _LocalTransport kind;
   final int generation;
   final _IpcSession? session;

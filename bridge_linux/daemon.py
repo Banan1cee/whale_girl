@@ -18,6 +18,7 @@ from .capabilities import image_ffmpeg
 from .moments import poll as poll_moments
 from .catalog import CatalogError, ChatCatalog, contacts_from_workdir
 from .contracts import control_paths
+from .kernel_http import LocalKernel
 from .kernel_ipc import KernelEndpoint
 from .db import (
     Account,
@@ -38,6 +39,7 @@ from .paths import (
     bridge_outbox_file,
     bridge_ready_file,
     bridge_state_file,
+    data_home,
     kernel_base_url,
     secure_dir,
 )
@@ -241,6 +243,28 @@ def _ipc_json(method, path, data, headers, timeout):
     return result
 
 
+def _local_http_json(method, path, data, headers, timeout):
+    try:
+        expected_pid = int(os.environ.get("WHALE_MANAGED_KERNEL_PID") or 0) or None
+        expected_port = int(os.environ.get("WHALE_KERNEL_PORT") or 0) or None
+    except ValueError as exc:
+        raise RuntimeError("受管内核连接信息无效") from exc
+    instance = os.environ.get("WHALE_MANAGED_INSTANCE")
+    if "--supervised" in sys.argv and (not expected_pid or not instance):
+        raise RuntimeError("受管桥接缺少内核身份")
+    target = LocalKernel.discover(data_home(), pid=expected_pid, port=expected_port, instance=instance)
+    try:
+        status, raw = target.request(method, path, data, headers, timeout)
+    except OSError as exc:
+        raise RuntimeError(f"内核连接失败：{type(exc).__name__}") from exc
+    if not 200 <= status < 300:
+        raise KernelHttpError(status, path)
+    result = json.loads(raw)
+    if not isinstance(result, dict):
+        raise RuntimeError("内核返回非对象 JSON")
+    return result
+
+
 def _post(path: str, body: dict, token: str = "", base_url: str | None = None, timeout: float = 120):
     payload = dict(body)
     payload.setdefault("local", True)
@@ -255,6 +279,8 @@ def _post(path: str, body: dict, token: str = "", base_url: str | None = None, t
         return _ipc_json("POST", path, data, headers, timeout)
     if os.environ.get("WHALE_DESKTOP_IPC") == "1":
         raise RuntimeError("内核正处于本地 IPC 模式，但本地会话不可用")
+    if not base_url and not os.environ.get("WHALE_BOT_URL", "").strip():
+        return _local_http_json("POST", path, data, headers, timeout)
     base = str(base_url or kernel_base_url()).rstrip("/")
     request = urllib.request.Request(base + path, data=data, headers=headers, method="POST")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -285,6 +311,8 @@ def _get(path: str, token: str = "", base_url: str | None = None, timeout: float
         return _ipc_json("GET", path, None, headers, timeout)
     if os.environ.get("WHALE_DESKTOP_IPC") == "1":
         raise RuntimeError("内核正处于本地 IPC 模式，但本地会话不可用")
+    if not base_url and not os.environ.get("WHALE_BOT_URL", "").strip():
+        return _local_http_json("GET", path, None, headers, timeout)
     base = str(base_url or kernel_base_url()).rstrip("/")
     request = urllib.request.Request(base + path, headers=headers, method="GET")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

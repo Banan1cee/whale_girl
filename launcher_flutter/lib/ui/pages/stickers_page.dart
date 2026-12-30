@@ -930,7 +930,7 @@ class _StickersPageState extends State<StickersPage> {
     if (!c.api.endpointVerified) {
       return const Icon(Icons.broken_image_outlined, size: 34);
     }
-    if (c.api.usesDesktopIpc || c.api.localIpcResolver != null) {
+    if (c.api.usesBoundTransport) {
       return _StickerImage(
         api: c.api,
         emotion: emotion,

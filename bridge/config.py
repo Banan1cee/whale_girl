@@ -7,6 +7,8 @@ engine.py 不再需要把 ROOT、CONFIG_PATH、LOCAL_HTTP 隐式闭包进每个�
 
 import json
 import os
+import re
+import sys
 
 from bridge_log import log, log_error, log_warn
 from desktop_pipe import (
@@ -73,16 +75,52 @@ def wechat_token(cfg):
     return inbound_token(cfg)
 
 
+def _expanded_path(key):
+    value = os.environ.get(key, '').strip()
+    if value == '~' or value.startswith('~/'):
+        value = os.path.expanduser(value)
+    return os.path.abspath(value) if value else ''
+
+
+def _runtime_dirs(root):
+    # 同 src/infra/platform.js：只覆盖一个目录时，另一侧也切换到 XDG。
+    data = _expanded_path('WHALE_DATA_HOME')
+    config = _expanded_path('WHALE_CONFIG_HOME')
+    if not (data or config or (sys.platform == 'linux' and not os.access(root, os.W_OK))):
+        default = os.path.join(root, 'data')
+        return default, default
+    if not data:
+        base = _expanded_path('XDG_DATA_HOME') or os.path.expanduser('~/.local/share')
+        data = os.path.join(base, 'whale-girl')
+    if not config:
+        base = _expanded_path('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')
+        config = os.path.join(base, 'whale-girl')
+    return os.path.normpath(data), os.path.normpath(config)
+
+
+def runtime_paths(root):
+    data, config = _runtime_dirs(root)
+    current = os.path.join(config, 'config.json')
+    legacy = os.path.join(root, 'config.json')
+    if not os.path.exists(current) and os.path.exists(legacy):
+        current = legacy
+    return data, current
+
+
 def _data_dir():
-    return os.path.expanduser(os.environ.get('WHALE_DATA_HOME') or os.path.join(ROOT, 'data'))
+    return _runtime_dirs(ROOT)[0]
 
 
-def _matches_server(pid):
+def _http_owner():
     # 同机多份安装都能返回正确的服务名，必须先比对本目录数据锁。
     with open(os.path.join(_data_dir(), '.data.lock'), encoding='utf-8') as source:
         owner = json.load(source)
-    return (isinstance(owner, dict) and owner.get('purpose') == 'server'
-            and type(pid) is int and pid > 0 and owner.get('pid') == pid)
+    if (not isinstance(owner, dict) or owner.get('purpose') != 'server'
+            or owner.get('transport') != 'http' or type(owner.get('pid')) is not int
+            or owner['pid'] <= 0 or not isinstance(owner.get('instanceId'), str)
+            or not re.fullmatch('[0-9a-f]{32}', owner['instanceId'])):
+        raise ValueError('本地 HTTP 内核登记无效')
+    return owner['pid'], owner['instanceId']
 
 
 def build_bot_url(cfg):
@@ -132,6 +170,9 @@ def wait_for_server(url, timeout=30, *, cfg=None, token=None):
             url = build_bot_url(cfg)
         health = url.rsplit("/webhook", 1)[0] + "/healthz"
         try:
+            if local and not pipe_mode:
+                pid, instance = _http_owner()
+                LOCAL_HTTP.bind_local_http(url, pid, instance)
             r = LOCAL_HTTP.get(health, timeout=3, allow_redirects=False)
             body = r.json() if r.status_code == 200 else None
             if not (isinstance(body, dict) and body.get("ok") is True
@@ -142,7 +183,8 @@ def wait_for_server(url, timeout=30, *, cfg=None, token=None):
                     or type(body.get('pid')) is not int
                     or body.get('pid') != environment.endpoint.pid):
                 reason = '内核进程与启动器交付的 PID 不符'
-            elif local and not pipe_mode and not _matches_server(body.get('pid')):
+            elif local and not pipe_mode and (
+                    type(body.get('pid')) is not int or body['pid'] != pid):
                 reason = '内核进程与当前数据目录不符'
             else:
                 if local:

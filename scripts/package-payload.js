@@ -73,6 +73,7 @@ function plan(profile, root = ROOT) {
   } else {
     tree('installer/linux/server', file => file.endsWith('.sh'));
     if (profile === 'linux-desktop') {
+      add('scripts/memory-tool.js');
       tree('installer/linux/desktop', file => file.endsWith('.sh'));
       for (const file of ['local-stickers.cjs', 'diagnostic-report.cjs']) add('launcher_flutter/scripts/' + file);
     }

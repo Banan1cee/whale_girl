@@ -49,6 +49,39 @@ test('端口发现文件与状态返回实际端口和进程，关停后撤销�
   assert.equal(fs.existsSync(file), false);
 });
 
+test('同一 PID 下两套内核也能拒绝其他数据目录或上一次启动的请求', async t => {
+  const a = await boot();
+  const b = await boot();
+  t.after(() => Promise.all([a.close(), b.close()]));
+  const owner = app => JSON.parse(fs.readFileSync(path.join(app.runtime.config.paths.dataDir, '.data.lock'), 'utf8'));
+  const first = owner(a);
+  const second = owner(b);
+  assert.equal(first.pid, second.pid);
+  assert.equal(first.transport, 'http');
+  assert.match(first.instanceId, /^[a-f0-9]{32}$/);
+  assert.notEqual(first.instanceId, second.instanceId);
+  assert.notEqual(first.instanceId, first.token);
+  const headers = { 'X-Whale-Expected-Instance': first.instanceId };
+  const health = await fetch(a.url + '/healthz', { headers });
+  assert.equal(health.headers.get('x-whale-instance'), first.instanceId);
+  assert.equal((await health.json()).pid, first.pid);
+  const before = b.runtime.config.reminder.maxPerDay;
+  for (const expected of [first.instanceId, 'invalid', '']) {
+    const response = await fetch(b.url + '/api/config', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Whale-Expected-Instance': expected },
+      body: JSON.stringify({ patch: { 'reminder.maxPerDay': before === 8 ? 9 : 8 } }),
+    });
+    assert.equal(response.status, 409);
+    assert.equal(response.headers.has('x-whale-instance'), false);
+    assert.equal((await response.json()).code, 'kernel_instance_mismatch');
+    assert.equal(b.runtime.config.reminder.maxPerDay, before);
+  }
+  const unbound = await fetch(a.url + '/healthz');
+  assert.equal(unbound.status, 200);
+  assert.equal(unbound.headers.has('x-whale-instance'), false);
+});
+
 test('instance.close 与 server.close(callback) 共用 teardown 完成态', async () => {
   const app = await boot();
   let callbackDone = false;

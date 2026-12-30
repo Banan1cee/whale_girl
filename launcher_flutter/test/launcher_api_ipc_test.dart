@@ -457,6 +457,53 @@ void main() {
     expect(trap.paths, isEmpty);
   });
 
+  test('托管会话与数据锁不一致时，拒绝启动、离线保存和恢复，不探测旧端口', () async {
+    final home = await Directory.systemTemp.createTemp('whale-owner-');
+    addTearDown(() => home.delete(recursive: true));
+    final trap = await _TcpTrap.start();
+    addTearDown(trap.close);
+    await File(p.join(home.path, 'server-port.txt'))
+        .writeAsString('${trap.server.port}');
+    final fixture = await LocalIpcFixture.start();
+    addTearDown(fixture.close);
+    var attached = false;
+    var writes = 0;
+    final api = LauncherApi(
+      desktopDataDirectory: home.path,
+      localIpcResolver: () async => attached
+          ? (path: fixture.path, key: fixture.key, pid: fixture.serverPid)
+          : null,
+      localWrite: (_, __) async {
+        writes++;
+        return {'ok': true};
+      },
+    );
+    addTearDown(api.close);
+    _writeLock(home, fixture.serverPid);
+    final lock = File(p.join(home.path, '.data.lock'));
+    final owner = jsonDecode(await lock.readAsString()) as Map;
+    owner['transport'] = 'ipc';
+    await lock.writeAsString(jsonEncode(owner));
+    expect((await api.status()).nodeReady, isFalse);
+    expect(api.blockedStartReason, contains('其他窗口'));
+    expect(await api.canUseOfflineData(), isFalse);
+    await expectLater(api.patchConfig({'enabled': true}),
+        throwsA(isA<LauncherApiException>()));
+    attached = true;
+    expect((await api.status()).nodeReady, isTrue);
+    expect(api.blockedStartReason, isNull);
+    await lock.delete();
+    expect(await api.canUseOfflineData(), isFalse);
+    await expectLater(api.patchConfig({'enabled': true}),
+        throwsA(isA<LauncherApiException>()));
+    expect(writes, 0);
+    attached = false;
+    expect(await api.canUseOfflineData(), isTrue);
+    await api.patchConfig({'enabled': true});
+    expect(writes, 1);
+    expect(trap.paths, isEmpty);
+  });
+
   test('offline restore requires a confirmed absent IPC session', () async {
     final api = LauncherApi(
         localIpcResolver: () async => throw StateError('unavailable'));

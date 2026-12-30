@@ -292,7 +292,7 @@ function makeHandle(dataDir, owner) {
  * 拿 data 目录排他所有权。成功返回 handle；busy/unknown 抛 DataLockError。
  * purpose 只用于提示（server / migration / recovery）。
  */
-function acquire({ dataDir, purpose = 'unknown' } = {}) {
+function acquire({ dataDir, purpose = 'unknown', serverTransport } = {}) {
   if (!dataDir) throw new DataLockError('data_lock_unavailable', '没有数据目录，无法加锁');
   const dir = path.resolve(dataDir);
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
@@ -301,6 +301,11 @@ function acquire({ dataDir, purpose = 'unknown' } = {}) {
     const state = inspect(dir);
     if (state.state === 'idle') {
       const owner = newOwner(purpose);
+      if (purpose === 'server' && serverTransport) {
+        // 与锁一起原子发布。请求用独立的实例标识核对接收方，绝不传递锁的释放令牌。
+        owner.transport = serverTransport;
+        owner.instanceId = crypto.randomBytes(16).toString('hex');
+      }
       try {
         createWithOwner(lockFile(dir), owner);
         return makeHandle(dir, owner);

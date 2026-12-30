@@ -12,6 +12,8 @@ EnvironmentFile=-@ENV_FILE@
 Environment=WHALE_ROOT=@ROOT@
 Environment=PYTHONPATH=@ROOT@
 Environment=XDG_RUNTIME_DIR=%t
+RuntimeDirectory=whale-girl
+RuntimeDirectoryMode=0700
 Environment=WHALE_CONFIG_HOME=@CONFIG_HOME@
 Environment=WHALE_DATA_HOME=@DATA_HOME@
 Environment=DISPLAY=@DISPLAY@

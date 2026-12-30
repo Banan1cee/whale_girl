@@ -226,3 +226,25 @@ test('备份/恢复：自建人设预设和隐藏标记一起带走', () => {
   cleanup(fresh);
 });
 
+test('备份接受运行时路径、旧配置和项目根，显式选定的目录不随环境改变', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-backup-paths-'));
+  t.after(() => cleanup(root));
+  const previous = process.env.WHALE_DATA_HOME;
+  try {
+    process.env.WHALE_DATA_HOME = path.join(root, 'chosen');
+    const paths = require('../src/infra/platform').resolveRuntimePaths(root);
+    fs.mkdirSync(path.join(paths.dataDir, 'memory'), { recursive: true });
+    fs.writeFileSync(path.join(paths.dataDir, 'memory', 'marker.txt'), 'chosen');
+    assert.equal(backup.collect(root).files.memory?.['marker.txt'], 'chosen');
+    process.env.WHALE_DATA_HOME = path.join(root, 'other');
+    assert.throws(() => backup.backupDir({ paths: {} }), /数据目录/);
+    const snapshot = backup.writeSnapshot(paths);
+    assert.equal(path.dirname(snapshot), path.join(paths.dataDir, 'backups'));
+    assert.equal(backup.listBackups({ paths })[0].file, snapshot);
+    assert.deepEqual(backup.listBackups(root), []);
+    assert.equal(fs.existsSync(path.join(root, 'data')), false);
+  } finally {
+    if (previous === undefined) delete process.env.WHALE_DATA_HOME;
+    else process.env.WHALE_DATA_HOME = previous;
+  }
+});

@@ -44,6 +44,7 @@ const int _heapZeroMemory = 0x8;
 
 const int _waitObject0 = 0;
 const int _waitTimeout = 0x102;
+const int _infinite = 0xFFFFFFFF;
 
 const int _statusSuccess = 0;
 const int _statusPending = 0x103;
@@ -53,7 +54,6 @@ const int _statusPipeDisconnected = 0xC00000B0;
 const int _statusPipeClosing = 0xC00000B1;
 const int _statusCancelled = 0xC0000120;
 const int _statusPipeBroken = 0xC000014B;
-const int _overlappedSentinel = 0x7FFFFFFF;
 
 bool _isClosedStatus(int status) =>
     status == _statusEndOfFile ||
@@ -721,7 +721,7 @@ Future<void> _desktopPipeWorker(List<Object?> start) async {
     if (first is! List<Object?> || first.isEmpty || first.first != _opGo) {
       throw const _PipeCancelException();
     }
-    final _Kernel32 api = _Kernel32.instance;
+    final _WindowsPipeApi api = _WindowsPipeApi.instance;
     connection = await _PipeConnection.connect(
       api: api,
       path: path,
@@ -950,8 +950,8 @@ final class _WorkerChannel {
   }
 }
 
-final class _Kernel32 {
-  _Kernel32._() : _library = DynamicLibrary.open('kernel32.dll') {
+final class _WindowsPipeApi {
+  _WindowsPipeApi._() : _library = DynamicLibrary.open('kernel32.dll') {
     createFileW = _library.lookupFunction<_CreateFileWNative, _CreateFileWDart>(
       'CreateFileW',
     );
@@ -973,16 +973,10 @@ final class _Kernel32 {
         .lookupFunction<_WaitForSingleObjectNative, _WaitForSingleObjectDart>(
       'WaitForSingleObject',
     );
-    readFile = _library.lookupFunction<_ReadFileNative, _ReadFileDart>(
-      'ReadFile',
-    );
-    writeFile = _library.lookupFunction<_WriteFileNative, _WriteFileDart>(
-      'WriteFile',
-    );
-    getOverlappedResult = _library
-        .lookupFunction<_GetOverlappedResultNative, _GetOverlappedResultDart>(
-      'GetOverlappedResult',
-    );
+    // 直接取得本次调用的 NTSTATUS，避免跨 FFI 调用读取线程局部的错误码。
+    final ntdll = DynamicLibrary.open('ntdll.dll');
+    readFile = ntdll.lookupFunction<_PipeIoNative, _PipeIoDart>('NtReadFile');
+    writeFile = ntdll.lookupFunction<_PipeIoNative, _PipeIoDart>('NtWriteFile');
     cancelIoEx = _library.lookupFunction<_CancelIoExNative, _CancelIoExDart>(
       'CancelIoEx',
     );
@@ -1002,9 +996,9 @@ final class _Kernel32 {
     );
   }
 
-  static _Kernel32? _instance;
+  static _WindowsPipeApi? _instance;
 
-  static _Kernel32 get instance => _instance ??= _Kernel32._();
+  static _WindowsPipeApi get instance => _instance ??= _WindowsPipeApi._();
 
   final DynamicLibrary _library;
   late final _CreateFileWDart createFileW;
@@ -1013,9 +1007,8 @@ final class _Kernel32 {
   late final _CreateEventWDart createEventW;
   late final _ResetEventDart resetEvent;
   late final _WaitForSingleObjectDart waitForSingleObject;
-  late final _ReadFileDart readFile;
-  late final _WriteFileDart writeFile;
-  late final _GetOverlappedResultDart getOverlappedResult;
+  late final _PipeIoDart readFile;
+  late final _PipeIoDart writeFile;
   late final _CancelIoExDart cancelIoEx;
   late final _GetNamedPipeServerProcessIdDart getNamedPipeServerProcessId;
   late final _GetProcessHeapDart getProcessHeap;
@@ -1026,7 +1019,7 @@ final class _Kernel32 {
 final class _NativeMemory {
   _NativeMemory(this._api) : _heap = _api.getProcessHeap();
 
-  final _Kernel32 _api;
+  final _WindowsPipeApi _api;
   final int _heap;
 
   Pointer<T> allocate<T extends NativeType>(int byteLength) {
@@ -1051,12 +1044,11 @@ final class _NativeMemory {
 
 final class _PipeConnection {
   _PipeConnection._({
-    required _Kernel32 api,
+    required _WindowsPipeApi api,
     required _NativeMemory memory,
     required int handle,
     required int event,
-    required Pointer<_OVERLAPPED> overlapped,
-    required Pointer<Uint32> transferred,
+    required Pointer<_IoStatusBlock> ioStatus,
     required Pointer<Uint8> buffer,
     required Stopwatch stopwatch,
     required int timeoutMicros,
@@ -1065,30 +1057,28 @@ final class _PipeConnection {
         _memory = memory,
         _handle = handle,
         _event = event,
-        _overlapped = overlapped,
-        _transferred = transferred,
+        _ioStatus = ioStatus,
         _buffer = buffer,
         _stopwatch = stopwatch,
         _timeoutMicros = timeoutMicros,
         _channel = channel;
 
-  final _Kernel32 _api;
+  final _WindowsPipeApi _api;
   final _NativeMemory _memory;
   final int _handle;
   final int _event;
-  final Pointer<_OVERLAPPED> _overlapped;
-  final Pointer<Uint32> _transferred;
+  final Pointer<_IoStatusBlock> _ioStatus;
   final Pointer<Uint8> _buffer;
   final Stopwatch _stopwatch;
   final int _timeoutMicros;
   final _WorkerChannel _channel;
   final _ReadBuffer _readBuffer = _ReadBuffer();
 
-  bool _pendingOverlapped = false;
+  bool _ioPending = false;
   bool _closed = false;
 
   static Future<_PipeConnection> connect({
-    required _Kernel32 api,
+    required _WindowsPipeApi api,
     required String path,
     required int expectedPid,
     required Stopwatch stopwatch,
@@ -1099,8 +1089,7 @@ final class _PipeConnection {
     final Pointer<Uint16> pathPtr = _toNativeUtf16(memory, path);
     int handle = 0;
     int event = 0;
-    Pointer<_OVERLAPPED>? overlappedPtr;
-    Pointer<Uint32>? transferredPtr;
+    Pointer<_IoStatusBlock>? ioStatusPtr;
     Pointer<Uint8>? bufferPtr;
 
     try {
@@ -1124,8 +1113,7 @@ final class _PipeConnection {
         );
       }
 
-      overlappedPtr = memory.allocate<_OVERLAPPED>(sizeOf<_OVERLAPPED>());
-      transferredPtr = memory.allocate<Uint32>(4);
+      ioStatusPtr = memory.allocate<_IoStatusBlock>(sizeOf<_IoStatusBlock>());
       bufferPtr = memory.allocate<Uint8>(_nativeIoBufferSize);
 
       final Pointer<Uint32> serverPidPtr = memory.allocate<Uint32>(4);
@@ -1149,8 +1137,7 @@ final class _PipeConnection {
         memory: memory,
         handle: handle,
         event: event,
-        overlapped: overlappedPtr,
-        transferred: transferredPtr,
+        ioStatus: ioStatusPtr,
         buffer: bufferPtr,
         stopwatch: stopwatch,
         timeoutMicros: timeoutMicros,
@@ -1158,8 +1145,7 @@ final class _PipeConnection {
       );
     } catch (_) {
       if (bufferPtr != null) memory.free(bufferPtr);
-      if (transferredPtr != null) memory.free(transferredPtr);
-      if (overlappedPtr != null) memory.free(overlappedPtr);
+      if (ioStatusPtr != null) memory.free(ioStatusPtr);
       if (event != 0) api.closeHandle(event);
       if (handle != 0 && handle != -1) api.closeHandle(handle);
       rethrow;
@@ -1169,7 +1155,7 @@ final class _PipeConnection {
   }
 
   static Future<int> _openPipe({
-    required _Kernel32 api,
+    required _WindowsPipeApi api,
     required Pointer<Uint16> pathPtr,
     required Stopwatch stopwatch,
     required int timeoutMicros,
@@ -1225,7 +1211,7 @@ final class _PipeConnection {
       _ensureActive();
       final int length = math.min(bytes.length - offset, _nativeIoBufferSize);
       _buffer.asTypedList(length).setRange(0, length, bytes, offset);
-      final int written = await _writeRaw(length);
+      final int written = await _transfer(length, isWrite: true);
       if (written <= 0) {
         throw const _PipeDisconnectedException(
           'Desktop named pipe closed while sending the request; '
@@ -1236,50 +1222,36 @@ final class _PipeConnection {
     }
   }
 
-  Future<int> _writeRaw(int length) async {
-    _prepareOverlapped();
-    final int ok = _api.writeFile(
-      _handle,
-      _buffer,
-      length,
-      _transferred,
-      _overlapped,
-    );
-    if (ok != 0) {
-      return _transferred.value;
-    }
-
-    final int status = _overlappedStatus();
-    if (status == _statusPending) {
-      _pendingOverlapped = true;
-      return _waitOverlapped(isWrite: true);
-    }
-    return _completedResult(status, isWrite: true);
-  }
-
   Future<Uint8List> readRaw(int maxBytes) async {
     if (maxBytes <= 0) return Uint8List(0);
     _ensureActive();
     final int capacity = math.min(maxBytes, _nativeIoBufferSize);
-    _prepareOverlapped();
-    final int ok = _api.readFile(
-      _handle,
-      _buffer,
-      capacity,
-      _transferred,
-      _overlapped,
-    );
-    if (ok != 0) {
-      return _copyFromNative(_transferred.value);
-    }
+    return _copyFromNative(await _transfer(capacity, isWrite: false));
+  }
 
-    final int status = _overlappedStatus();
-    if (status == _statusPending) {
-      _pendingOverlapped = true;
-      final int count = await _waitOverlapped(isWrite: false);
-      return _copyFromNative(count);
+  Future<int> _transfer(int length, {required bool isWrite}) async {
+    if (_api.resetEvent(_event) == 0) {
+      throw const _PipeTransportException('Unable to reset named-pipe event.');
     }
-    return _copyFromNative(_completedResult(status, isWrite: false));
+    _ioStatus.ref.information = 0;
+    final operation = isWrite ? _api.writeFile : _api.readFile;
+    final int status = operation(
+      _handle,
+      _event,
+      nullptr,
+      nullptr,
+      _ioStatus,
+      _buffer,
+      length,
+      nullptr,
+      nullptr,
+    );
+    // 对端已经断开时，读写会同步失败。此时没有待完成的请求，也不会有事件通知。
+    if (status != _statusPending) {
+      return _completedResult(status, isWrite: isWrite);
+    }
+    _ioPending = true;
+    return _waitForIo(isWrite: isWrite);
   }
 
   Uint8List _copyFromNative(int count) {
@@ -1287,7 +1259,7 @@ final class _PipeConnection {
     return Uint8List.fromList(_buffer.asTypedList(count));
   }
 
-  Future<int> _waitOverlapped({required bool isWrite}) async {
+  Future<int> _waitForIo({required bool isWrite}) async {
     while (true) {
       if (_channel._cancelled) {
         _cancelAndReap();
@@ -1301,13 +1273,9 @@ final class _PipeConnection {
 
       final int wait = _api.waitForSingleObject(_event, 0);
       if (wait == _waitObject0) {
-        final int status = _overlappedStatus();
-        if (status == _statusPending) {
-          await Future<void>.delayed(const Duration(milliseconds: 1));
-          continue;
-        }
-        _pendingOverlapped = false;
-        return _completedResult(status, isWrite: isWrite);
+        _ioPending = false;
+        return _completedResult(_ioStatus.ref.status & 0xFFFFFFFF,
+            isWrite: isWrite);
       }
       if (wait != _waitTimeout) {
         _cancelAndReap();
@@ -1324,9 +1292,9 @@ final class _PipeConnection {
 
   int _completedResult(int status, {required bool isWrite}) {
     if (status == _statusSuccess || status == _statusBufferOverflow) {
-      return _overlappedTransferred();
+      return _ioStatus.ref.information;
     }
-    if (_isClosedStatus(status) || status == _overlappedSentinel) {
+    if (_isClosedStatus(status)) {
       if (isWrite) {
         throw const _PipeDisconnectedException(
           'Desktop named pipe closed while sending the request; '
@@ -1339,20 +1307,6 @@ final class _PipeConnection {
       'Named-pipe ${isWrite ? 'write' : 'read'} failed '
       '(NTSTATUS 0x${status.toRadixString(16)}).',
     );
-  }
-
-  int _overlappedStatus() => _overlapped.ref.internalValue & 0xFFFFFFFF;
-
-  int _overlappedTransferred() => _overlapped.ref.internalHigh & 0xFFFFFFFF;
-
-  void _prepareOverlapped() {
-    final _OVERLAPPED native = _overlapped.ref;
-    native.internalValue = _overlappedSentinel;
-    native.internalHigh = 0;
-    native.offset = 0;
-    native.offsetHigh = 0;
-    native.event = _event;
-    _api.resetEvent(_event);
   }
 
   void _ensureActive() {
@@ -1370,10 +1324,11 @@ final class _PipeConnection {
   }
 
   void _cancelAndReap() {
-    if (!_pendingOverlapped) return;
-    _pendingOverlapped = false;
-    _api.cancelIoEx(_handle, _overlapped);
-    _api.getOverlappedResult(_handle, _overlapped, _transferred, 1);
+    if (!_ioPending) return;
+    // 每个请求独占句柄，同一时刻只有一次读或写。取消后仍须等内核归还缓冲区。
+    _api.cancelIoEx(_handle, nullptr);
+    _api.waitForSingleObject(_event, _infinite);
+    _ioPending = false;
   }
 
   Future<Uint8List> readHeaderBlock(int maxBytes) async {
@@ -1461,8 +1416,7 @@ final class _PipeConnection {
     _api.closeHandle(_handle);
     _api.closeHandle(_event);
     _memory.free(_buffer);
-    _memory.free(_transferred);
-    _memory.free(_overlapped);
+    _memory.free(_ioStatus);
   }
 }
 
@@ -1523,21 +1477,13 @@ final class _ReadBuffer {
   }
 }
 
-final class _OVERLAPPED extends Struct {
-  @IntPtr()
-  external int internalValue;
+// IO_STATUS_BLOCK 的首字段是 NTSTATUS 与指针的联合，第二个字段为 ULONG_PTR。
+final class _IoStatusBlock extends Struct {
+  @UintPtr()
+  external int status;
 
-  @IntPtr()
-  external int internalHigh;
-
-  @Uint32()
-  external int offset;
-
-  @Uint32()
-  external int offsetHigh;
-
-  @IntPtr()
-  external int event;
+  @UintPtr()
+  external int information;
 }
 
 final class _ResponseHead {
@@ -1967,51 +1913,31 @@ typedef _ResetEventDart = int Function(int);
 typedef _WaitForSingleObjectNative = Uint32 Function(IntPtr, Uint32);
 typedef _WaitForSingleObjectDart = int Function(int, int);
 
-typedef _ReadFileNative = Int32 Function(
+typedef _PipeIoNative = Uint32 Function(
   IntPtr,
+  IntPtr,
+  Pointer<Void>,
+  Pointer<Void>,
+  Pointer<_IoStatusBlock>,
   Pointer<Uint8>,
   Uint32,
+  Pointer<Int64>,
   Pointer<Uint32>,
-  Pointer<_OVERLAPPED>,
 );
-typedef _ReadFileDart = int Function(
+typedef _PipeIoDart = int Function(
   int,
+  int,
+  Pointer<Void>,
+  Pointer<Void>,
+  Pointer<_IoStatusBlock>,
   Pointer<Uint8>,
   int,
+  Pointer<Int64>,
   Pointer<Uint32>,
-  Pointer<_OVERLAPPED>,
 );
 
-typedef _WriteFileNative = Int32 Function(
-  IntPtr,
-  Pointer<Uint8>,
-  Uint32,
-  Pointer<Uint32>,
-  Pointer<_OVERLAPPED>,
-);
-typedef _WriteFileDart = int Function(
-  int,
-  Pointer<Uint8>,
-  int,
-  Pointer<Uint32>,
-  Pointer<_OVERLAPPED>,
-);
-
-typedef _GetOverlappedResultNative = Int32 Function(
-  IntPtr,
-  Pointer<_OVERLAPPED>,
-  Pointer<Uint32>,
-  Int32,
-);
-typedef _GetOverlappedResultDart = int Function(
-  int,
-  Pointer<_OVERLAPPED>,
-  Pointer<Uint32>,
-  int,
-);
-
-typedef _CancelIoExNative = Int32 Function(IntPtr, Pointer<_OVERLAPPED>);
-typedef _CancelIoExDart = int Function(int, Pointer<_OVERLAPPED>);
+typedef _CancelIoExNative = Int32 Function(IntPtr, Pointer<Void>);
+typedef _CancelIoExDart = int Function(int, Pointer<Void>);
 
 typedef _GetNamedPipeServerProcessIdNative = Int32 Function(
   IntPtr,
