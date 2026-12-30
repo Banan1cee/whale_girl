@@ -35,10 +35,13 @@ const WASM = {
 };
 const skip = Object.values(WASM).every(file => fs.existsSync(file))
   ? false : 'tests/fixtures/old-wasm/*.wasm 不在仓库里';
-// 兄弟市场仓库里的参考实现：有就做逐条差分，没有就只跑真实字节码（CI 不依赖它）。
-const REFERENCE = ['whale-girl-plugins', 'WG-plugins']
-  .map(repo => path.join(__dirname, '..', '..', repo, 'plugins', 'followup-window', ...(repo === 'WG-plugins' ? ['legacy'] : []), 'src', 'reference.js'))
-  .find(file => fs.existsSync(file));
+// 新版市场把旧参考实现放在 legacy 下。显式指定检出时必须核对这份实现。
+const market = process.env.WHALE_MARKET_DIR;
+const REFERENCE = market
+  ? path.resolve(market, 'plugins/followup-window/legacy/src/reference.js')
+  : ['WG-plugins/plugins/followup-window/legacy', 'whale-girl-plugins/plugins/followup-window']
+    .map(directory => path.resolve(__dirname, '../..', directory, 'src/reference.js'))
+    .find(file => fs.existsSync(file));
 
 const T0 = Date.parse('2026-11-25T12:00:00.000Z');
 const WINDOW_MS = 180000;
@@ -238,13 +241,8 @@ test('3 级 chat.received@1 在 api3 下可用，不会运行时报 invalid_wasm
 });
 
 test('与真实旧 Wasm 逐条差分：pre_reply 判定要和参考实现完全一致', { skip }, async t => {
-  let reference;
-  try {
-    reference = require(REFERENCE);
-  } catch {
-    t.skip('兄弟市场仓库的 reference.js 不在：只跑真实字节码用例');
-    return;
-  }
+  if (!REFERENCE) return t.skip('可设置 WHALE_MARKET_DIR 以启用旧 Wasm 参考实现对照');
+  const reference = require(REFERENCE);
   const module = compileRestricted(fs.readFileSync(WASM['followup-window']), 3);
   const message = { platform: 'wechat', chatType: 'group', chatId: 'g1', senderId: 'u1',
     senderName: '甲', text: '为什么这么说', atMe: false, replyToBot: false, msgId: 'm9', chatTitle: '示例群',
