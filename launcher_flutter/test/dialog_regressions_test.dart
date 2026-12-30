@@ -231,20 +231,16 @@ void main() {
           find.byType(SingleChildScrollView).last, const Offset(0, -5000));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text('我已阅读并理解'));
-      await settleIo(tester);
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 100)));
-      await tester.pumpAndSettle();
+      await waitForDialogState(tester,
+          () => find.text('免责声明确认失败').evaluate().isNotEmpty, '显示确认失败提示');
       expect(find.text('免责声明确认失败'), findsOneWidget);
       await tester.tap(find.text('知道了'));
       await tester.pumpAndSettle();
       expect(find.text('我已阅读并理解'), findsOneWidget);
       fail = false;
       await tester.tap(find.text('我已阅读并理解'));
-      await settleIo(tester);
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 100)));
-      await tester.pumpAndSettle();
+      await waitForDialogState(tester,
+          () => find.text('我已阅读并理解').evaluate().isEmpty, '确认成功后关闭文档');
       expect(find.text('我已阅读并理解'), findsNothing);
       expect(writes, 2);
       await tester.tap(find.text('已安装'));

@@ -42,6 +42,22 @@ void main() {
     expect(full.surfaceFor('settings'), isNull);
     expect(full.assets, ['ui/style.css', 'ui/app.js']);
   });
+  test('local workers require an SDK 1.1 full editor', () {
+    final ordinary = package();
+    expect(executable(ordinary).allowsLocalWorkers, isFalse);
+    final editor = LauncherThemePackage.parse(
+        utf8.encode(jsonEncode({
+          ...ordinary.toJson(),
+          'compatibility': {
+            'sdk': '^1.1.0',
+            'platforms': ['windows']
+          },
+          'permissions': ['features.embed'],
+        })),
+        allowExecutable: true);
+    expect(executable(editor).allowsLocalWorkers, isTrue);
+  });
+
   test('unsupported schema is rejected before loading a full layout', () {
     expect(() => executable(package(schema: 2)),
         throwsA(isA<LauncherThemeException>()));

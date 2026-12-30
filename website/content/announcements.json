@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "manifest_version": 6,
-  "updated_at": "2026-12-25T13:50:22.955Z",
+  "manifest_version": 7,
+  "updated_at": "2026-12-29T10:40:18.581Z",
   "kill": false,
   "config": {
     "popups_enabled": true,
@@ -19,6 +19,16 @@
       "published_at": "2026-12-25T11:52:28.457Z",
       "url": "https://github.com/Banan1cee/whale_girl",
       "min_version": "4.2.0"
+    },
+    {
+      "id": "2026-12-wechat-compatibility",
+      "title": "微信版本兼容性提醒",
+      "body": "为避免鲸鲸无法正常收发消息，请勿随意更新微信。目前暂不支持微信 4.2.2 及以上、4.1.x 及更早版本，推荐使用 4.2.1.57。如已安装不兼容版本，请备份聊天记录后前往以下仓库下载推荐版本：\n\nhttps://github.com/cscnk52/wechat-windows-versions",
+      "level": "warn",
+      "action": "open_url",
+      "priority": 20,
+      "published_at": "2026-12-29T10:40:18.578Z",
+      "url": "https://github.com/cscnk52/wechat-windows-versions"
     }
   ]
 }

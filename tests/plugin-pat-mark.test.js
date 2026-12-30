@@ -10,14 +10,13 @@ const features = require(path.join(ROOT, 'src/infra/features'));
 function mk(config, { chatType = 'private' } = {}) {
   const calls = [];
   const f = createFinalizer({
-    persona: { splitBubbles: (t) => [t], emojiChanceFor: () => 0, kaomojiPick: () => '', MASTER_ROAST_LINES: [] },
-    LIMITS: { maxOutputHard: 4000, maxOutputNormal: 100, maxOutputDiscussion: 400 },
-    isEcho: () => false, stripInternalTimestamps: (t) => t,
+    persona: require('../src/persona'),
+    stripInternalTimestamps: (t) => t,
     stripSilenceMark: (t) => ({ text: t, minutes: 0 }),
     stripStickerMarks: (t) => ({ text: t, category: '' }),
     stripPatMark: (t) => { const m = String(t).match(/\[\[pat\]\]/); return { text: String(t).replace('[[pat]]', '').trim(), pat: Boolean(m) }; },
     isFeatureOn: features.isOn,
-    textMeta: () => '', describeError: () => '',
+    describeError: () => '',
   });
   const bot = {
     config, rng: () => 0.5, logger: { warn() {} },

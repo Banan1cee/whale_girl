@@ -1,8 +1,7 @@
 'use strict';
 
 /**
- * 主人判定的唯一实现（src/core/master.js）：微信里认 wxid，网页等没有稳定 id 的渠道才认昵称；
- * 配了真 wxid 时昵称冒充无效，但 wxid 栏里错填成微信号时要能提示、别把主人永远挡在外面。
+ * 主人身份按绑定 ID 核对。昵称匹配只保留称呼信息。
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -25,9 +24,9 @@ test('配了真 wxid 时，光把昵称改成主人名字冒充不了', () => {
   assert.equal(r.nameHit, true);
 });
 
-test('wxids 错填成微信号（不是 wxid_ 开头）时，昵称还能兜底', () => {
+test('错填微信号时，昵称只提供称呼', () => {
   const r = matchMaster(cfg(['阿鲸'], ['my_own_wechat_id']), wechat('wxid_master_test', '阿鲸'));
-  assert.equal(r.isMaster, true);
+  assert.equal(r.isMaster, false);
   assert.equal(r.reason, 'nickname');
   assert.deepEqual(r.hardIds, []);
 });
@@ -60,9 +59,9 @@ test('没配主人时谁都不是主人，也不叫主人', () => {
   }
 });
 
-test('没有稳定 id 的渠道（网页）按昵称认（忽略大小写）', () => {
+test('网页昵称匹配忽略大小写，但不足以认证账号', () => {
   const r = matchMaster(cfg(['A-Jing'], ['wxid_master_test']), { platform: 'web', senderId: 'web-u-abc', senderName: 'a-jing' });
-  assert.equal(r.isMaster, true);
+  assert.equal(r.isMaster, false);
   assert.equal(r.reason, 'nickname');
 });
 
@@ -87,10 +86,10 @@ test('主人 wxid 填成机器人自己的账号时给出提示', () => {
   assert.match(warn[0], /机器人当前登录的账号/);
 });
 
-test('只填昵称时提醒可能被冒充', () => {
+test('只填昵称时提示需要绑定 ID', () => {
   const warn = masterWarnings(cfg(['阿鲸'], []));
   assert.equal(warn.length, 1);
-  assert.match(warn[0], /只靠昵称/);
+  assert.match(warn[0], /昵称.*称呼.*绑定/);
 });
 
 test('没配主人时提醒未设置', () => {

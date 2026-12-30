@@ -27,7 +27,7 @@ const { StickerService } = require('./services/stickerService');
 const stickersAdapter = require('./adapters/stickers');
 const probe = require('./infra/probe');
 const { Scheduler } = require('./infra/scheduler');
-const { ContactsCache } = require('./services/contacts');
+const { ContactsCache, verifiedWechatAccount } = require('./services/contacts');
 const { MomentComments } = require('./services/momentComments');
 const { accountReady } = require('./services/features/moments');
 const { MomentsService } = require('./services/moments');
@@ -213,11 +213,12 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   // 表情包任务队列：内存态，重启不重放（避免把上一条没发出去的表情再补发一次）
   // store 用来记动作账：发了哪张、桥接确认没确认，下一轮提示词才看得见
   stickersAdapter.setProbeLogger(child('sticker'));   // 探针：让适配层也往同一份日志写
-  runtime.stickerService = new StickerService(config, { store, logger: child('sticker') });
+  runtime.contacts = new ContactsCache(config, { logger: child('contacts') });
+  runtime.stickerService = new StickerService(config, {
+    store, logger: child('sticker'), account: () => verifiedWechatAccount(runtime), contacts: runtime.contacts,
+  });
   registerResource('stickerService', () => runtime.stickerService.stop?.());
   runtime.bot.stickerService = runtime.stickerService;
-  // 联系人缓存：桥接推上来的 wxid 清单，给启动器选择器和 care 白名单用
-  runtime.contacts = new ContactsCache(config, { logger: child('contacts') });
   runtime.moments = new MomentsService({
     dir: path.join(config.paths.dataDir, 'moments'),
     logger: child('moments'),

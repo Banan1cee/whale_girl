@@ -1147,7 +1147,8 @@ class _PluginsPageState extends State<PluginsPage> {
         return;
       }
       if (!mounted) return;
-      final bundle = market.validatePackageFile(file.path, hostVersion: c.version);
+      final bundle =
+          market.validatePackageFile(file.path, hostVersion: c.version);
       final existing = _installedFor(bundle.manifest.id);
       final confirmed = await showAppDialog(
         context,
@@ -1171,7 +1172,7 @@ class _PluginsPageState extends State<PluginsPage> {
             installed
           ];
           _installedView = true;
-          _section = _MarketSection.themes;
+          if (_embeddedSection == null) _section = _MarketSection.themes;
           _status = '已安装 ${installed.manifest.name}。可在「外观与主题」中切换。';
         });
         await _enablePlugin(installed);
@@ -1383,10 +1384,8 @@ class _PluginsPageState extends State<PluginsPage> {
                 LauncherCheckbox(
                   value: calls.contains(key),
                   label: switch (key) {
-                    'message.sendCover@1' =>
-                      '$key（独立授权：向微信排队发送语音封面，需手动勾选）',
-                    'message.sendImage@1' =>
-                      '$key（独立授权：向微信排队发送图片，需手动勾选）',
+                    'message.sendCover@1' => '$key（独立授权：向微信排队发送语音封面，需手动勾选）',
+                    'message.sendImage@1' => '$key（独立授权：向微信排队发送图片，需手动勾选）',
                     _ => key,
                   },
                   onChanged: (value) =>
@@ -1848,8 +1847,220 @@ class _PluginsPageState extends State<PluginsPage> {
         installed: item);
   }
 
+  String? _embeddedSection;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final section = ThemeFeatureScope.of(context)?.section;
+    if (section == null || _embeddedSection == section) return;
+    _embeddedSection = section;
+    _section = _MarketSection.values.byName(section);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _embeddedSection != section) return;
+      _resetListScroll();
+      if (_showStickerPacks &&
+          !_loading &&
+          _stickersEnabled &&
+          (!_stickerCatalogLoaded ||
+              !_stickerInstalledLoaded ||
+              _stickerCatalogError != null ||
+              _stickerInstalledError != null)) {
+        _loadStickerMarket();
+      }
+    });
+  }
+
+  Iterable<ThemeActionChoice> _marketTargets(String action) sync* {
+    if (!_disclaimerAccepted ||
+        _loading ||
+        _busyId != null ||
+        _settingsItem != null ||
+        _documentTitle != null ||
+        _detailEntry != null ||
+        _detailPersona != null ||
+        _detailStickerPack != null ||
+        _stickerBusyId != null) {
+      return;
+    }
+    if (_section == _MarketSection.personas) {
+      for (final entry in _visiblePersonas(false)) {
+        final installed = market.personaInstalled(entry.id);
+        if (action == 'managePersona' && !_pluginsEnabled && !installed) {
+          continue;
+        }
+        yield ThemeActionChoice(
+            (entry.id, entry.version, installed),
+            '${entry.name} · ${entry.author} · ${installed ? "已安装" : "未安装"}',
+            action == 'details'
+                ? () => setState(() => _detailPersona = entry)
+                : () => _managePersona(entry));
+      }
+      return;
+    }
+    if (_showStickerPacks) {
+      if (_stickerLoading) return;
+      if (action == 'details') {
+        for (final item in _visibleStickerCatalog) {
+          final manifest = item.manifest;
+          yield ThemeActionChoice(
+              (manifest.id, manifest.version),
+              '${manifest.name} · ${manifest.author} · ${manifest.id}',
+              () => _openStickerPackDetail(manifest));
+        }
+        return;
+      }
+      for (final item in _visibleStickerInstalled) {
+        final manifest = item.manifest;
+        if (item.damaged && action != 'uninstall') continue;
+        if (!_stickersEnabled &&
+            (action == 'rebuild' ||
+                (action == 'toggleItem' && !item.enabled))) {
+          continue;
+        }
+        yield ThemeActionChoice(
+            (manifest.id, manifest.version, item.enabled, item.damaged),
+            '${manifest.name} · ${manifest.id} · ${item.damaged ? "已损坏" : item.enabled ? "已启用" : "已停用"}',
+            () => switch (action) {
+                  'toggleItem' => _setStickerPackEnabled(item, !item.enabled),
+                  'rebuild' => _rebuildStickerPack(item),
+                  'uninstall' => _uninstallStickerPack(item),
+                  _ => _openStickerPackDetail(
+                      _stickerCatalogFor(manifest.id)?.manifest ?? manifest),
+                });
+      }
+      return;
+    }
+    if (const {'details', 'installFromMarket', 'favorite', 'discuss'}
+        .contains(action)) {
+      for (final entry in _visibleCatalog) {
+        final installed = _installedFor(entry.id);
+        if (action == 'installFromMarket' &&
+            (!_pluginsEnabled ||
+                !_compatible(entry.manifest) ||
+                (installed != null &&
+                    (installed.manifest.author.trim().toLowerCase() !=
+                            entry.author.trim().toLowerCase() ||
+                        _compareVersions(
+                                entry.version, installed.manifest.version) <=
+                            0)))) {
+          continue;
+        }
+        if (action == 'discuss' && entry.discussionIssue <= 0) continue;
+        if (action == 'favorite' && _savingFavorites.contains(entry.id)) {
+          continue;
+        }
+        final favorite = _favorites[entry.id]?.favorited ?? false;
+        yield ThemeActionChoice(
+            (
+              entry.id,
+              entry.packageSha256,
+              installed?.bundle.packageSha256,
+              action == 'favorite' && favorite
+            ),
+            '${entry.name} · ${entry.id} · v${entry.version}${action == 'favorite' && favorite ? ' · 已收藏' : ''}',
+            () => switch (action) {
+                  'installFromMarket' => _installCatalogEntry(entry),
+                  'favorite' => _favorite(entry),
+                  'discuss' => _comment(entry),
+                  _ => _openDetail(entry),
+                });
+      }
+      return;
+    }
+    for (final item in _visibleInstalled) {
+      final enabled = _effectiveEnabled(item);
+      if (action == 'settings' &&
+          (item.manifest.isTheme || !_compatible(item.manifest))) {
+        continue;
+      }
+      if (action == 'rollback' && !item.manifest.isTheme) continue;
+      if (action == 'toggleItem' &&
+          (!_compatible(item.manifest) || (!enabled && !_pluginsEnabled))) {
+        continue;
+      }
+      yield ThemeActionChoice(
+          (item.id, item.bundle.packageSha256, enabled),
+          '${item.manifest.name} · ${item.id} · ${enabled ? "已启用" : "已停用"}',
+          () => switch (action) {
+                'settings' => _openSettings(item),
+                'toggleItem' =>
+                  enabled ? _disablePlugin(item) : _enablePlugin(item),
+                'rollback' => _rollbackTheme(item),
+                'uninstall' => _uninstallPlugin(item),
+                _ => _openInstalledDetail(item),
+              });
+    }
+  }
+
+  void _clearSearch() {
+    _search.clear();
+    _resetListScroll();
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
+    final scope = ThemeFeatureScope.of(context);
+    final section = scope?.section;
+    scope?.bind({
+      'document': ThemeFeatureAction.choose(
+          '查看市场文档',
+          _settingsItem != null
+              ? null
+              : () sync* {
+                  for (final name in _documents) {
+                    yield ThemeActionChoice(
+                        name, name, () => _showDocument(name));
+                  }
+                }),
+      'clearSearch': ThemeFeatureAction(
+          '清除市场搜索', _search.text.isEmpty ? null : _clearSearch),
+      for (final entry in const {
+        'details': '浏览市场详情',
+        'manage': '管理已安装的包',
+        'settings': '编辑插件设置',
+        'toggleItem': '切换单个包的启用状态',
+        'uninstall': '卸载指定的包',
+        'installFromMarket': '安装或更新市场包',
+        'favorite': '切换收藏状态',
+        'discuss': '打开评论页',
+        'managePersona': '安装或卸载人设',
+        'rollback': '恢复上一版主题',
+        'rebuild': '重建表情包向量'
+      }.entries)
+        entry.key: ThemeFeatureAction.choose(
+            entry.value, () => _marketTargets(entry.key)),
+      'discover': ThemeFeatureAction(
+          '浏览市场',
+          !_disclaimerAccepted ||
+                  !_installedView ||
+                  _documentTitle != null ||
+                  _settingsItem != null
+              ? null
+              : () => _showInstalled(false)),
+      'installed': ThemeFeatureAction(
+          '查看已安装的包',
+          !_disclaimerAccepted ||
+                  _installedView ||
+                  _documentTitle != null ||
+                  _settingsItem != null
+              ? null
+              : () => _showInstalled(true)),
+      'toggle': ThemeFeatureAction(
+          _pluginsEnabled ? '暂停插件、人设与主题' : '启用插件、人设与主题',
+          _featuresLoaded && _busyId == null && !_showStickerPacks
+              ? _togglePlugins
+              : null),
+      'terms': ThemeFeatureAction('查看插件免责声明', () => _showDocument('插件免责声明')),
+      'refresh': ThemeFeatureAction(
+          '刷新市场',
+          _loading || _stickerLoading || _stickerBusyId != null
+              ? null
+              : () => _refresh(forceCatalog: true)),
+      'install': ThemeFeatureAction('从本地安装',
+          _busyId != null || _stickerBusyId != null ? null : _pickLocalPackage),
+    });
     final colors = LauncherTheme.of(context).colors;
     final packView = _showStickerPacks;
     final visibleStatus = packView ? _stickerStatus : _status;
@@ -1865,54 +2076,83 @@ class _PluginsPageState extends State<PluginsPage> {
       Offstage(
           offstage: secondary,
           child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 24, 28, 20),
+              padding: section == null
+                  ? const EdgeInsets.fromLTRB(28, 24, 28, 20)
+                  : const EdgeInsets.all(6),
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    PageHeader(title: '插件市场', actions: [_marketMenu()]),
-                    const SizedBox(height: 12),
-                    LayoutBuilder(builder: (context, box) {
-                      final tabs = Wrap(spacing: 8, runSpacing: 6, children: [
-                        _viewButton('发现', installed: false),
-                        _viewButton('已安装', installed: true),
-                      ]);
-                      if (box.maxWidth < 470) {
-                        return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              tabs,
-                              const SizedBox(height: 8),
-                              _searchField(colors),
-                            ]);
-                      }
-                      return Row(children: [
-                        Expanded(child: tabs),
-                        const SizedBox(width: 12),
-                        SizedBox(width: 240, child: _searchField(colors)),
-                      ]);
-                    }),
-                    const SizedBox(height: 12),
-                    Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          for (final section in _MarketSection.values)
-                            Semantics(
-                              selected: _section == section,
-                              child: LauncherButton(
-                                section.label,
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 6),
-                                kind: _section == section
-                                    ? LauncherButtonKind.ghost
-                                    : LauncherButtonKind.top,
-                                onPressed: () => _selectMarketSection(section),
-                              ),
-                            ),
+                    if (section == null)
+                      PageHeader(title: '插件市场', actions: [_marketMenu()])
+                    else
+                      Row(children: [
+                        Expanded(
+                            child: Wrap(spacing: 8, runSpacing: 6, children: [
+                          _viewButton('发现', installed: false),
+                          _viewButton('已安装', installed: true),
                           if (_section == _MarketSection.plugins)
                             _pluginCategoryMenu(),
-                        ]),
+                        ])),
+                        if (scope?.headerActions.contains('install') != true)
+                          LauncherButton('本地安装',
+                              icon: Icons.add,
+                              kind: LauncherButtonKind.primary,
+                              onPressed:
+                                  _busyId == null && _stickerBusyId == null
+                                      ? _pickLocalPackage
+                                      : null),
+                        const SizedBox(width: 8),
+                        _marketMenu(),
+                      ]),
+                    const SizedBox(height: 12),
+                    if (section != null)
+                      _searchField(colors)
+                    else
+                      LayoutBuilder(builder: (context, box) {
+                        final tabs = Wrap(spacing: 8, runSpacing: 6, children: [
+                          _viewButton('发现', installed: false),
+                          _viewButton('已安装', installed: true),
+                        ]);
+                        if (box.maxWidth < 470) {
+                          return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                tabs,
+                                const SizedBox(height: 8),
+                                _searchField(colors),
+                              ]);
+                        }
+                        return Row(children: [
+                          Expanded(child: tabs),
+                          const SizedBox(width: 12),
+                          SizedBox(width: 240, child: _searchField(colors)),
+                        ]);
+                      }),
+                    const SizedBox(height: 12),
+                    if (section == null) ...<Widget>[
+                      Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            for (final section in _MarketSection.values)
+                              Semantics(
+                                selected: _section == section,
+                                child: LauncherButton(
+                                  section.label,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 6),
+                                  kind: _section == section
+                                      ? LauncherButtonKind.ghost
+                                      : LauncherButtonKind.top,
+                                  onPressed: () =>
+                                      _selectMarketSection(section),
+                                ),
+                              ),
+                            if (_section == _MarketSection.plugins)
+                              _pluginCategoryMenu(),
+                          ]),
+                    ],
                     const SizedBox(height: 6),
                     Divider(height: 1, color: colors.line),
                     const SizedBox(height: 10),
@@ -2057,6 +2297,12 @@ class _PluginsPageState extends State<PluginsPage> {
     ]);
   }
 
+  void _showInstalled(bool installed) {
+    if (_installedView == installed) return;
+    _resetListScroll();
+    setState(() => _installedView = installed);
+  }
+
   Widget _viewButton(String label, {required bool installed}) {
     final selected = _installedView == installed;
     return Semantics(
@@ -2065,11 +2311,7 @@ class _PluginsPageState extends State<PluginsPage> {
         label,
         kind: selected ? LauncherButtonKind.primary : LauncherButtonKind.ghost,
         minWidth: 80,
-        onPressed: () {
-          if (selected) return;
-          _resetListScroll();
-          setState(() => _installedView = installed);
-        },
+        onPressed: () => _showInstalled(installed),
       ),
     );
   }
@@ -2177,11 +2419,7 @@ class _PluginsPageState extends State<PluginsPage> {
             ? null
             : IconButton(
                 tooltip: '清除搜索',
-                onPressed: () {
-                  _search.clear();
-                  _resetListScroll();
-                  setState(() {});
-                },
+                onPressed: _clearSearch,
                 icon: Icon(Icons.close, size: 16, color: colors.muted),
               ),
       ),
@@ -2287,10 +2525,11 @@ class _PluginsPageState extends State<PluginsPage> {
     return grid;
   }
 
-  String? _incompatibility(PluginManifest manifest) => manifest
-      .hostCompatibilityError(c.version, appEpoch: pluginHostAppEpoch);
+  String? _incompatibility(PluginManifest manifest) =>
+      manifest.hostCompatibilityError(c.version, appEpoch: pluginHostAppEpoch);
 
-  bool _compatible(PluginManifest manifest) => _incompatibility(manifest) == null;
+  bool _compatible(PluginManifest manifest) =>
+      _incompatibility(manifest) == null;
   Widget _marketPrimary(PluginCatalogEntry entry) {
     final installed = _installedFor(entry.id);
     if (_busyId == entry.id) {

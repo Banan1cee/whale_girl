@@ -129,6 +129,8 @@ class LauncherUpdate {
         manifestVersion < 0) {
       return null;
     }
+    final policy = _finitePolicy(data);
+    if (policy == null) return null;
     return LauncherUpdate(
         version,
         epoch,
@@ -139,7 +141,15 @@ class LauncherUpdate {
         'windows',
         'whale-girl-$version-setup.exe',
         ReleasePackage.read(data['packages'], 'whale-girl-$version-setup.exe'),
-        UpdatePolicySpec.fromJson(data));
+        policy);
+  }
+
+  /// 非有限的 `force_after_hours`（例如真实 JSON 数字 1e999）会让候选清单被
+  /// `firstValidFeed` 当作成功结果，先于后续有效源结束并发，漏掉更高序号。
+  /// 解析阶段直接拒掉这种坏清单，正常清单的竞速策略不变。
+  static UpdatePolicySpec? _finitePolicy(Map<dynamic, dynamic> data) {
+    final spec = UpdatePolicySpec.fromJson(data);
+    return spec.forceAfterHours.isFinite ? spec : null;
   }
 
   bool newerThan(String current, int localEpoch) {
@@ -259,6 +269,8 @@ class LauncherUpdate {
       _ => '',
     };
     if (asset.isEmpty || !(data['files'] as List).contains(asset)) return null;
+    final policy = _finitePolicy(data);
+    if (policy == null) return null;
     return LauncherUpdate(
         version,
         0,
@@ -269,7 +281,7 @@ class LauncherUpdate {
         platform,
         asset,
         ReleasePackage.read(data['packages'], asset),
-        UpdatePolicySpec.fromJson(data));
+        policy);
   }
 
   static Future<LauncherUpdate?> _platformRelease() async {

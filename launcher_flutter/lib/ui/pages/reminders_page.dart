@@ -14,6 +14,7 @@ class RemindersPage extends StatefulWidget {
 }
 
 class _RemindersPageState extends State<RemindersPage> {
+  final _form = GlobalKey<AutoSaveFormState>();
   static const _draftScope = 'launcher/settings/reminders';
   final _time = TextEditingController();
   final _max = TextEditingController();
@@ -124,9 +125,16 @@ class _RemindersPageState extends State<RemindersPage> {
   }
 
   Future<void> _load() async {
+    final form = _form.currentState;
+    if (_draftReady && form != null && !await form.flush()) return;
+    final revision = form?.revision;
     try {
       final (response, items) = await (c.api.config(), c.api.reminders()).wait;
       if (!mounted) return;
+      if (form != null && form.revision != revision) {
+        setState(() => _items = items);
+        return;
+      }
       final config = response['config'] as Map<String, dynamic>? ?? {};
       final diary = config['diary'] as Map<String, dynamic>? ?? {};
       final reminder = config['reminder'] as Map<String, dynamic>? ?? {};
@@ -178,8 +186,18 @@ class _RemindersPageState extends State<RemindersPage> {
     }
   }
 
+  Future<void> _submit() async {
+    final form = _form.currentState;
+    if (!_draftReady || form == null) return;
+    // 从其他页面返回时，宿主恢复的草稿还没有当前表单的编辑记录。
+    if (!form.hasPendingChanges && c.themeSettingsDrafts.isDirty(_draftScope)) {
+      form.changed();
+    }
+    await form.submit();
+  }
+
   Future<void> _save() async {
-    if (_loading) return;
+    if (!_draftReady) throw StateError('请先读取提醒设置');
     _stageDraft();
     final savedDraft = _draftSnapshot();
     final patch = <String, dynamic>{
@@ -290,7 +308,7 @@ class _RemindersPageState extends State<RemindersPage> {
           .map((item) => '${item['wxid'] ?? item['id'] ?? ''}')
           .where((id) => id.isNotEmpty)
           .join('\n'));
-      AutoSaveForm.of(context)?.changed(immediate: true);
+      _form.currentState?.changed(immediate: true);
     } catch (error) {
       if (mounted) setState(() => _status = '读取群聊失败：$error');
     }
@@ -328,209 +346,254 @@ class _RemindersPageState extends State<RemindersPage> {
           controller: controller,
           keyboardType: TextInputType.number));
   @override
-  Widget build(BuildContext context) => AutoSaveForm(
-      save: _save,
-      child: PageScroll(
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          PageHeader(
-              title: '主动与提醒',
-              subtitle: '到点自动发送；发送失败 5 分钟后重试一次；过期的不会补发。',
-              actions: [RefreshButton(onPressed: _load)]),
-          const SizedBox(height: 12),
-          if (_loading) const LinearProgressIndicator(),
-          LauncherCard(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                const H2('日记'),
-                const SizedBox(height: 8),
-                const Small('把当天的聊天，写成一篇 Markdown 日记'),
-                Wrap(spacing: 16, children: [
-                  LauncherCheckbox(
-                      value: _diary,
-                      label: '每天自动写',
-                      onChanged: (v) => _change(() => _diary = v)),
-                  LauncherCheckbox(
-                      value: _send,
-                      label: '写完发给主人',
-                      onChanged: (v) => _change(() => _send = v)),
-                ]),
-                const SizedBox(height: 10),
-                SizedBox(
-                    width: 160,
-                    child: LauncherField(label: '生成时间', controller: _time)),
-                const SizedBox(height: 8),
-                const Small('每天最多一篇；只记录主人私聊；当天已有就跳过；错过时间会补写；失败每 5 分钟重试，最多 3 次。'),
-                const SizedBox(height: 12),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  LauncherButton(
-                    '保存日记设置',
-                    kind: LauncherButtonKind.primary,
-                    onPressed: _save,
-                  ),
-                  LauncherButton('立即写一篇',
-                      onPressed:
-                          c.snapshot.nodeUp && !_generating ? _generate : null),
-                  LauncherButton('打开文件夹',
-                      onPressed: () => c.platform
-                          .openPath(p.join(c.platform.dataDirectory, 'diary'))),
-                ]),
-                if (_diaryProgress.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Small('生成状态：$_diaryProgress'),
-                ],
-              ])),
-          const SizedBox(height: 12),
-          LauncherCard(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                const H2('提醒规则'),
-                const SizedBox(height: 8),
-                LauncherCheckbox(
-                    value: _reminder,
-                    label: '开启提醒',
-                    onChanged: (v) => _change(() => _reminder = v)),
-                const SizedBox(height: 10),
-                Wrap(spacing: 16, runSpacing: 12, children: [
-                  _number('每天最多提醒几次（0 = 不限）', _max),
-                  _number('刚聊过先跳过（分钟）', _quiet),
-                ]),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: LauncherButton(
-                    '保存规则',
-                    kind: LauncherButtonKind.primary,
-                    onPressed: _save,
-                  ),
-                ),
-              ])),
-          const SizedBox(height: 12),
-          LauncherCard(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                const H2('主动搭话'),
-                const SizedBox(height: 8),
-                Wrap(spacing: 16, runSpacing: 6, children: [
-                  LauncherCheckbox(
-                      value: _care,
-                      label: '开启定时关心',
-                      onChanged: (v) => _change(() => _care = v)),
-                  LauncherCheckbox(
-                      value: _onlyMaster,
-                      label: '只找主人',
-                      onChanged: (v) => _change(() => _onlyMaster = v)),
-                  LauncherCheckbox(
-                      value: _groups,
-                      label: '允许定时关心群聊',
-                      onChanged: (v) => _change(() => _groups = v)),
-                  LauncherCheckbox(
-                      value: _others,
-                      label: '允许主动找别人',
-                      onChanged: (v) => _change(() => _others = v)),
-                ]),
-                const SizedBox(height: 10),
-                Wrap(spacing: 16, runSpacing: 12, children: [
-                  _number('间隔（分钟）', _every),
-                  _number('随机浮动（分钟）', _jitter),
-                  _number('每天最多次数（0 = 不限）', _careMax),
-                  _number('刚聊过先跳过（分钟）', _careQuiet),
-                ]),
-                const SizedBox(height: 12),
-                LauncherField(label: '主动搭话时段（逗号分隔）', controller: _windows),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: LauncherButton(
-                    '保存主动搭话',
-                    kind: LauncherButtonKind.primary,
-                    onPressed: _save,
-                  ),
-                ),
-              ])),
-          const SizedBox(height: 12),
-          LauncherCard(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                const H2('群聊冷场开话题'),
-                const SizedBox(height: 6),
-                const Small('群里没人说话时，鲸鲸主动开个轻松话题；一次冷场只开口一次，等群友再次发言后重新计时。'),
-                const SizedBox(height: 8),
-                LauncherCheckbox(
-                    value: _idle,
-                    label: '开启群聊冷场开话题',
-                    onChanged: (v) => _change(() => _idle = v)),
-                const SizedBox(height: 10),
-                Wrap(spacing: 16, runSpacing: 12, children: [
-                  _number('安静多久后开口（分钟）', _idleSilence),
-                  _number('同一群两次至少间隔（分钟）', _idleCooldown),
-                  _number('每个群每天最多几次', _idleMax),
-                ]),
-                const SizedBox(height: 10),
-                LauncherField(
-                  label: '允许时段（每行一个，可跨零点）',
-                  controller: _idleWindows,
-                  minLines: 2,
-                  maxLines: 4,
-                ),
-                const SizedBox(height: 10),
-                LauncherField(
-                  label: '选择群聊 ID（每行一个，最多 20 个）',
-                  controller: _idleGroups,
-                  minLines: 3,
-                  maxLines: 6,
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: LauncherButton('从联系人中选择群聊', onPressed: _pickGroups),
-                ),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: LauncherButton(
-                    '保存群聊开话题',
-                    kind: LauncherButtonKind.primary,
-                    onPressed: _save,
-                  ),
-                ),
-              ])),
-          const SizedBox(height: 12),
-          LauncherCard(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                const H2('提醒列表'),
-                const SizedBox(height: 10),
-                if (!_loading && _items.isEmpty) const Small('还没有提醒'),
-                for (final item in _items)
-                  Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Row(children: [
-                        Expanded(
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                              ValueText(
-                                  formatReminderDueTime(item), bold: false),
-                              Small(
-                                  '目标：${item['name'] ?? item['wxid'] ?? '（未知目标）'}'),
-                              Small('${item['text'] ?? item['content'] ?? ''}'),
-                              Small(_reminderStatus(item['status'] ?? '等待')),
-                              if ('${item['error'] ?? ''}'.isNotEmpty)
-                                Small('错误：${item['error']}'),
-                            ])),
-                        LauncherButton('取消',
-                            onPressed: c.snapshot.nodeUp
-                                ? () => _cancel('${item['id'] ?? ''}')
-                                : null),
-                      ])),
-              ])),
-          const SizedBox(height: 10),
-          Small(_status),
-        ]),
-      ));
+  Widget build(BuildContext context) {
+    final scope = ThemeFeatureScope.of(context);
+    final section = scope?.section;
+    scope?.bind({
+      'folder': ThemeFeatureAction('打开日记文件夹',
+          () => c.platform.openPath(p.join(c.platform.dataDirectory, 'diary'))),
+      'cancel': ThemeFeatureAction.choose(
+          '取消待办提醒',
+          c.snapshot.nodeUp
+              ? () sync* {
+                  for (final item in _items) {
+                    final id = '${item['id'] ?? ''}';
+                    if (id.isEmpty) continue;
+                    yield ThemeActionChoice((
+                      id,
+                      item['status']
+                    ), '${formatReminderDueTime(item)} · ${item['name'] ?? item['wxid'] ?? '未知目标'} · ${item['text'] ?? item['content'] ?? ''}',
+                        () => _cancel(id));
+                  }
+                }
+              : null),
+      'save': ThemeFeatureAction('保存主动与提醒设置', _submit),
+      'generate': ThemeFeatureAction(
+          '生成日记', c.snapshot.nodeUp && !_generating ? _generate : null),
+      'refresh': ThemeFeatureAction('刷新提醒', _load),
+      'pickGroups': ThemeFeatureAction('选择群聊', _pickGroups),
+    });
+    return AutoSaveForm(
+        key: _form,
+        save: _save,
+        child: PageScroll(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            PageHeader(
+                title: '主动与提醒',
+                subtitle: '到点自动发送；发送失败 5 分钟后重试一次；过期的不会补发。',
+                actions: [RefreshButton(onPressed: _load)]),
+            const SizedBox(height: 12),
+            if (_loading) const LinearProgressIndicator(),
+            if (section == null || section == 'diary') ...<Widget>[
+              LauncherCard(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    const H2('日记'),
+                    const SizedBox(height: 8),
+                    const Small('把当天的聊天，写成一篇 Markdown 日记'),
+                    Wrap(spacing: 16, children: [
+                      LauncherCheckbox(
+                          value: _diary,
+                          label: '每天自动写',
+                          onChanged: (v) => _change(() => _diary = v)),
+                      LauncherCheckbox(
+                          value: _send,
+                          label: '写完发给主人',
+                          onChanged: (v) => _change(() => _send = v)),
+                    ]),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                        width: 160,
+                        child: LauncherField(label: '生成时间', controller: _time)),
+                    const SizedBox(height: 8),
+                    const Small(
+                        '每天最多一篇；只记录主人私聊；当天已有就跳过；错过时间会补写；失败每 5 分钟重试，最多 3 次。'),
+                    const SizedBox(height: 12),
+                    Wrap(spacing: 8, runSpacing: 8, children: [
+                      LauncherButton(
+                        '保存日记设置',
+                        kind: LauncherButtonKind.primary,
+                        onPressed: _submit,
+                      ),
+                      LauncherButton('立即写一篇',
+                          onPressed: c.snapshot.nodeUp && !_generating
+                              ? _generate
+                              : null),
+                      LauncherButton('打开文件夹',
+                          onPressed: () => c.platform.openPath(
+                              p.join(c.platform.dataDirectory, 'diary'))),
+                    ]),
+                    if (_diaryProgress.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Small('生成状态：$_diaryProgress'),
+                    ],
+                  ])),
+            ],
+            if (section == null) const SizedBox(height: 12),
+            if (section == null || section == 'rules') ...<Widget>[
+              LauncherCard(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    const H2('提醒规则'),
+                    const SizedBox(height: 8),
+                    LauncherCheckbox(
+                        value: _reminder,
+                        label: '开启提醒',
+                        onChanged: (v) => _change(() => _reminder = v)),
+                    const SizedBox(height: 10),
+                    Wrap(spacing: 16, runSpacing: 12, children: [
+                      _number('每天最多提醒几次（0 = 不限）', _max),
+                      _number('刚聊过先跳过（分钟）', _quiet),
+                    ]),
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: LauncherButton(
+                        '保存规则',
+                        kind: LauncherButtonKind.primary,
+                        onPressed: _submit,
+                      ),
+                    ),
+                  ])),
+            ],
+            if (section == null) const SizedBox(height: 12),
+            if (section == null || section == 'care') ...<Widget>[
+              LauncherCard(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    const H2('主动搭话'),
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 16, runSpacing: 6, children: [
+                      LauncherCheckbox(
+                          value: _care,
+                          label: '开启定时关心',
+                          onChanged: (v) => _change(() => _care = v)),
+                      LauncherCheckbox(
+                          value: _onlyMaster,
+                          label: '只找主人',
+                          onChanged: (v) => _change(() => _onlyMaster = v)),
+                      LauncherCheckbox(
+                          value: _groups,
+                          label: '允许定时关心群聊',
+                          onChanged: (v) => _change(() => _groups = v)),
+                      LauncherCheckbox(
+                          value: _others,
+                          label: '允许主动找别人',
+                          onChanged: (v) => _change(() => _others = v)),
+                    ]),
+                    const SizedBox(height: 10),
+                    Wrap(spacing: 16, runSpacing: 12, children: [
+                      _number('间隔（分钟）', _every),
+                      _number('随机浮动（分钟）', _jitter),
+                      _number('每天最多次数（0 = 不限）', _careMax),
+                      _number('刚聊过先跳过（分钟）', _careQuiet),
+                    ]),
+                    const SizedBox(height: 12),
+                    LauncherField(label: '主动搭话时段（逗号分隔）', controller: _windows),
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: LauncherButton(
+                        '保存主动搭话',
+                        kind: LauncherButtonKind.primary,
+                        onPressed: _submit,
+                      ),
+                    ),
+                  ])),
+            ],
+            if (section == null) const SizedBox(height: 12),
+            if (section == null || section == 'group') ...<Widget>[
+              LauncherCard(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    const H2('群聊冷场开话题'),
+                    const SizedBox(height: 6),
+                    const Small('群里没人说话时，鲸鲸主动开个轻松话题；一次冷场只开口一次，等群友再次发言后重新计时。'),
+                    const SizedBox(height: 8),
+                    LauncherCheckbox(
+                        value: _idle,
+                        label: '开启群聊冷场开话题',
+                        onChanged: (v) => _change(() => _idle = v)),
+                    const SizedBox(height: 10),
+                    Wrap(spacing: 16, runSpacing: 12, children: [
+                      _number('安静多久后开口（分钟）', _idleSilence),
+                      _number('同一群两次至少间隔（分钟）', _idleCooldown),
+                      _number('每个群每天最多几次', _idleMax),
+                    ]),
+                    const SizedBox(height: 10),
+                    LauncherField(
+                      label: '允许时段（每行一个，可跨零点）',
+                      controller: _idleWindows,
+                      minLines: 2,
+                      maxLines: 4,
+                    ),
+                    const SizedBox(height: 10),
+                    LauncherField(
+                      label: '选择群聊 ID（每行一个，最多 20 个）',
+                      controller: _idleGroups,
+                      minLines: 3,
+                      maxLines: 6,
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child:
+                          LauncherButton('从联系人中选择群聊', onPressed: _pickGroups),
+                    ),
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: LauncherButton(
+                        '保存群聊开话题',
+                        kind: LauncherButtonKind.primary,
+                        onPressed: _submit,
+                      ),
+                    ),
+                  ])),
+            ],
+            if (section == null) const SizedBox(height: 12),
+            if (section == null || section == 'list') ...<Widget>[
+              LauncherCard(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                    const H2('提醒列表'),
+                    const SizedBox(height: 10),
+                    if (!_loading && _items.isEmpty) const Small('还没有提醒'),
+                    for (final item in _items)
+                      Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Row(children: [
+                            Expanded(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                  ValueText(formatReminderDueTime(item),
+                                      bold: false),
+                                  Small(
+                                      '目标：${item['name'] ?? item['wxid'] ?? '（未知目标）'}'),
+                                  Small(
+                                      '${item['text'] ?? item['content'] ?? ''}'),
+                                  Small(
+                                      _reminderStatus(item['status'] ?? '等待')),
+                                  if ('${item['error'] ?? ''}'.isNotEmpty)
+                                    Small('错误：${item['error']}'),
+                                ])),
+                            LauncherButton('取消',
+                                onPressed: c.snapshot.nodeUp
+                                    ? () => _cancel('${item['id'] ?? ''}')
+                                    : null),
+                          ])),
+                  ])),
+            ],
+            const SizedBox(height: 10),
+            Small(_status),
+          ]),
+        ));
+  }
 }

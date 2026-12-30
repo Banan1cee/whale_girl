@@ -55,8 +55,8 @@ mustInclude('src/adapters/vision.js', [
 ]);
 
 // 2) 主人识别
-mustInclude('src/core/master.js', [['判定函数', 'matchMaster']]);
-mustInclude('src/core/identity.js', [['剔除身份争执', 'stripMasterDispute']]);
+mustInclude('src/core/master.js', [['判定函数', 'matchMaster'], ['核对绑定账号', 'isVerifiedOwner']]);
+mustInclude('src/pipeline/chatAgentTools.js', [['主人专属工具复核绑定', 'isVerifiedOwner(bot.config, context.msg)']]);
 
 // 3) UIA 可诊断
 mustInclude('bridge/engine.py', [

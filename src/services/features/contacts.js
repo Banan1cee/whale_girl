@@ -10,6 +10,7 @@
  */
 
 const { error, text, oneOf } = require('./helpers');
+const { verifiedWechatAccount } = require('../contacts');
 
 function bodyOf(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw error('invalid_host_capability_input');
@@ -28,7 +29,10 @@ function publicContact(item) {
 }
 
 function create(runtime) {
-  const cache = () => (runtime.contacts ? runtime.contacts : null);
+  const cache = () => {
+    const account = verifiedWechatAccount(runtime);
+    return !account || account === runtime.contacts?.account ? runtime.contacts : null;
+  };
 
   return {
     'contacts.search@1': input => {
@@ -44,14 +48,15 @@ function create(runtime) {
 
     // 桥接定期把 wxid 清单推上来：写的是缓存，属于通讯录域，跟读接口放一起。
     'contacts.sync@1': input => {
-      const contacts = cache();
+      const contacts = runtime.contacts;
       if (!contacts) throw error('contacts_unavailable');
       const body = bodyOf(input);
       const out = contacts.sync({
         account: text(body.account, 120) || '',
         items: Array.isArray(body.items) ? body.items : [],
         at: Number(body.at) || Date.now(),
-        complete: body?.complete !== false,
+        complete: body?.complete !== false && Array.isArray(body.items),
+        source: body.source, excluded: body.excluded, refreshRequest: body.refreshRequest,
       });
       return { ok: true, ...out };
     },
@@ -60,7 +65,7 @@ function create(runtime) {
       const body = bodyOf(input);
       const wxid = text(body.wxid ?? body.id, 120).trim();
       if (!wxid) throw error('invalid_host_capability_input');
-      return { ok: true, contact: publicContact(runtime.contacts?.get(wxid)) };
+      return { ok: true, contact: publicContact(cache()?.get(wxid)) };
     },
 
     'contacts.list@1': input => {
@@ -75,7 +80,7 @@ function create(runtime) {
       const offset = Math.min(2000, page(body.offset));
       const items = (limit ? payload.items.slice(offset, offset + limit) : payload.items.slice(offset))
         .map(publicContact);
-      return { ok: true, account: payload.account, updatedAt: payload.updatedAt, total: payload.total, items };
+      return { ...payload, items };
     },
   };
 }

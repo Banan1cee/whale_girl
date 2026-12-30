@@ -2,6 +2,8 @@
 
 const Module = require('node:module');
 const path = require('node:path');
+const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const { limits } = require('./pluginProtocolRegistry.json');
 const MAX_IO = limits.maxInvocationBytes;
 let exported, initialized = false, invoked = false;
@@ -16,8 +18,30 @@ function send(message) {
   if (process.connected) process.send(message, failure => { if (failure) process.exit(1); });
 }
 
-function initialize({ source, filename }) {
+// 路径可能在父进程复查后被替换，必须对同一份受限快照先验摘要再编译，不能直接 require(filename)。
+function readSource(filename, entryHash, entrySize) {
+  if (!Number.isSafeInteger(entrySize) || entrySize <= 0 || entrySize > limits.maxEntryBytes
+    || !fs.lstatSync(filename).isFile()) throw Error('invalid_plugin_file');
+  const fd = fs.openSync(filename, 'r');
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size !== entrySize) throw Error('invalid_plugin_file');
+    const bytes = Buffer.allocUnsafe(entrySize);
+    let offset = 0;
+    while (offset < entrySize) {
+      const count = fs.readSync(fd, bytes, offset, entrySize - offset);
+      if (!count) throw Error('invalid_plugin_file');
+      offset += count;
+    }
+    if (fs.readSync(fd, Buffer.alloc(1), 0, 1)
+      || createHash('sha256').update(bytes).digest('hex') !== entryHash) throw Error('invalid_plugin_file');
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } finally { fs.closeSync(fd); }
+}
+
+function initialize({ filename, entryHash, entrySize }) {
   initialized = true;
+  const source = readSource(filename, entryHash, entrySize);
   const entry = new Module(filename, module);
   entry.filename = filename;
   entry.paths = Module._nodeModulePaths(path.dirname(filename));

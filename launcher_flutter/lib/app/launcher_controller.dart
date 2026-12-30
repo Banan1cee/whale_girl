@@ -438,6 +438,11 @@ class LauncherAppController extends ChangeNotifier {
     }
   }
 
+  Future<void> openVoiceDriver() async {
+    if (await _phoneHostState() == null) throw StateError(_phonePrivilegeError);
+    await _phoneFeatures.openVoiceDriver();
+  }
+
   Future<Map<String, dynamic>> handlePhoneAction(
       String action, Map<String, dynamic> payload) async {
     final state = await _phoneHostState();
@@ -1337,11 +1342,11 @@ class LauncherAppController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> toggleTheme() async {
-    _config = _config.copyWith(theme: _config.isDark ? 'light' : 'dark');
-    await LauncherUiConfigStore(platform.uiConfigPath).save(_config);
-    statusText = _config.isDark ? '已切换为深色模式' : '已切换为浅色模式';
-    notifyListeners();
+  Future<void> toggleTheme() {
+    final next = config.copyWith(theme: config.isDark ? 'light' : 'dark');
+    final mode = next.isDark ? '深色' : '浅色';
+    return updateConfig(next,
+        message: activeTheme == null ? '已切换为$mode模式' : '内置外观已设为$mode，恢复内置后生效');
   }
 
   Future<void> updateConfig(LauncherUiConfig value, {String? message}) async {
@@ -1357,7 +1362,30 @@ class LauncherAppController extends ChangeNotifier {
         : platform.isMacOS
             ? 'macos'
             : 'linux';
-    if (!package.supportsHost(platform: name, sdkVersion: '1.0.0')) {
+    final permissions = package.metadata['permissions'];
+    if (permissions is List &&
+        permissions.contains('features.invoke') &&
+        !package.embedsFeatures) {
+      throw const LauncherThemeException(
+          'features.invoke 需要 features.embed 权限。');
+    }
+    if (permissions is List &&
+        (permissions.contains('settings.fields.read') ||
+            permissions.contains('settings.fields.write')) &&
+        (package.negotiatedSdk == '1.0.0' || !package.embedsFeatures)) {
+      throw const LauncherThemeException('设置字段需要 features.embed 和主题 SDK 1.1。');
+    }
+    if (package.embedsFeatures &&
+        (package.runtime['layout'] != 'full' ||
+            package.runtime['engine'] != 'html' ||
+            package.negotiatedSdk == '1.0.0')) {
+      throw const LauncherThemeException('功能区需要完整 HTML 布局和主题 SDK 1.1。');
+    }
+    if (package.embedsFeatures && !platform.isWindows) {
+      throw const LauncherThemeException('当前平台暂不支持嵌入主题功能区。');
+    }
+    if (!package.supportsHost(
+        platform: name, sdkVersion: package.negotiatedSdk)) {
       throw const LauncherThemeException('主题不兼容当前平台或 SDK 版本。');
     }
   }

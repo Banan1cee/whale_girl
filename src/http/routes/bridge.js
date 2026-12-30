@@ -2,6 +2,7 @@
 
 const { json, readBody } = require('../util');
 const { isLoopbackRequest } = require('../security');
+const { refreshFor } = require('../../services/contacts');
 
 module.exports = function register(router) {
   // 桥接心跳：让状态接口知道「桥接在不在、UIA 通不通」。没这个，服务端只能看到
@@ -13,7 +14,8 @@ module.exports = function register(router) {
     if (!gw) return json(res, 404, { ok: false, error: `未知平台 ${platform}` });
     if (!gw.verifyToken(req, hb)) return json(res, 403, { ok: false, error: 'token 不对' });
     const result = gw.heartbeat(hb);
-    if (runtime.contacts?.refreshRequestedAt) result.contactsRefresh = runtime.contacts.refreshRequestedAt;
+    const marker = refreshFor(runtime.contacts, gw.bridge?.accountWxid);
+    if (platform === 'wechat' && marker && gw.bridge?.accountOk !== false) result.contactsRefresh = marker;
     return json(res, 200, result);
   });
 

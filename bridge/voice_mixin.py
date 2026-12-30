@@ -11,6 +11,19 @@ except ImportError:
     from . import cover_audio
 
 
+def _text_only(hwnd, outcome):
+    if not getattr(G, 'BACKGROUND_SEND', False) or not G.BG_SEND.get('enabled', True):
+        return False
+    import bg_media
+    if bg_media.bg._running_wechat_version(hwnd) != (4, 2, 2, 13):
+        return False
+    reason = '微信 4.2.2.13 后台仅发送文字，未启动录音。如需发送语音或翻唱，请切换到「仅前台」。'
+    if outcome is not None:
+        outcome.update(Status='failed', Error=reason)
+    G.log(reason)
+    return True
+
+
 def _background_target(hwnd, keys, *, strict=False):
     if not getattr(G, 'BACKGROUND_SEND', False) or not G.BG_SEND.get('enabled', True):
         return None
@@ -41,7 +54,7 @@ class VoiceMixin:
                 outcome.update(Status='failed', Error='语音测试已取消')
             return False
         hwnd = int(self.ACCOUNT.get('hwnd') or 0)
-        if not hwnd:
+        if not hwnd or _text_only(hwnd, outcome):
             return False
 
         def prepare():
@@ -106,7 +119,7 @@ class VoiceMixin:
                 outcome.update(Status='failed', Error='翻唱原音频已取消')
             return False
         hwnd = int(self.ACCOUNT.get('hwnd') or 0)
-        if not hwnd:
+        if not hwnd or _text_only(hwnd, outcome):
             return False
         try:
             configured = cover_audio.configured_root(G.CURRENT_CONFIG)

@@ -64,27 +64,28 @@ test('T05/F13: unique legacy nickname remains a weak target match without manage
   const cfg = config([]);
   const cache = contacts({ wxid: OWNER, name: NAME });
   const facts = master.masterTargetFacts(cfg, OWNER, cache);
-  assert.equal(facts.isMaster, true);
+  assert.equal(facts.isMaster, false);
   assert.equal(facts.weakMatch, true);
   assert.equal(facts.verified, false);
   assert.equal(facts.ambiguous, false);
   assert.equal(master.isVerifiedOwner(cfg, { platform: 'wechat', senderId: OWNER, senderName: NAME }), false);
-  assert.equal(care.careTargets(cfg, { contacts: cache })[0].kind, 'master');
+  assert.deepEqual(care.careTargets(cfg, { contacts: cache }), []);
 });
 
 test('T05/F13: unique legacy remark is resolved separately from the display nickname', () => {
   const cfg = config([]);
   const cache = contacts({ wxid: OWNER, name: 'Different fixture nickname', remark: NAME });
   assert.equal(master.masterTargetFacts(cfg, OWNER, cache).weakMatch, true);
-  assert.deepEqual(care.careTargets(cfg, { contacts: cache }), [{ wxid: OWNER, name: NAME, isGroup: false, kind: 'master' }]);
+  assert.deepEqual(care.careTargets(cfg, { contacts: cache }), []);
 });
 
 test('T05/F13: whitespace and case follow owner name matching without partial-name search', () => {
   const cfg = config([]);
   const cache = contacts({ wxid: OWNER, name: `  ${NAME.toLowerCase()}  ` }, { wxid: OTHER, name: `${NAME} Extra` });
-  assert.equal(care.isMasterTarget(cfg, OWNER, cache), true);
+  assert.equal(master.masterTargetFacts(cfg, OWNER, cache).weakMatch, true);
+  assert.equal(care.isMasterTarget(cfg, OWNER, cache), false);
   assert.equal(care.isMasterTarget(cfg, OTHER, cache), false);
-  assert.deepEqual(care.careTargets(cfg, { contacts: cache }).map(item => item.wxid), [OWNER]);
+  assert.deepEqual(care.careTargets(cfg, { contacts: cache }), []);
 });
 
 test('T05/F13: two same-name private contacts are ambiguous in default and explicit lists', () => {
@@ -103,7 +104,8 @@ test('T05/F13: separate configured owner names can each have one unique candidat
   const cfg = config([]);
   cfg.persona.master.names.push('Second Fixture Owner');
   const cache = contacts({ wxid: OWNER, name: NAME }, { wxid: OTHER, name: 'Second Fixture Owner' });
-  assert.deepEqual(care.careTargets(cfg, { contacts: cache }).map(item => item.wxid), [OWNER, OTHER]);
+  for (const id of [OWNER, OTHER]) assert.equal(master.masterTargetFacts(cfg, id, cache).weakMatch, true);
+  assert.deepEqual(care.careTargets(cfg, { contacts: cache }), []);
 });
 
 test('T05/F13: same-name contacts with different complete IDs require an explicit selection', () => {
@@ -113,11 +115,11 @@ test('T05/F13: same-name contacts with different complete IDs require an explici
   assert.deepEqual(care.careTargets(cfg, { contacts: cache }), []);
 });
 
-test('T05/F13: legacy get-only contact adapters keep their known single-name behavior', () => {
+test('T05/F13: legacy get-only contact adapters cannot grant owner-only targeting', () => {
   const cfg = config([], { whitelist: [OWNER] });
   const cache = { get(id) { return id === OWNER ? { name: NAME } : null; } };
-  assert.equal(care.isMasterTarget(cfg, OWNER, cache), true);
-  assert.equal(care.careTargets(cfg, { contacts: cache })[0].wxid, OWNER);
+  assert.equal(care.isMasterTarget(cfg, OWNER, cache), false);
+  assert.deepEqual(care.careTargets(cfg, { contacts: cache }), []);
 });
 
 test('T05/F13: missing contact metadata cannot synthesize a weak owner', () => {
@@ -161,7 +163,7 @@ test('T05/F13: normalized group metadata cannot bypass the group permission swit
 test('T05/F13: contact ambiguity and live owner binding changes are not cached as authority', () => {
   const cfg = config([]);
   const cache = contacts({ wxid: OWNER, name: NAME });
-  assert.equal(care.careTargets(cfg, { contacts: cache }).length, 1);
+  assert.deepEqual(care.careTargets(cfg, { contacts: cache }), []);
   cache.items.push(normalizeItem({ wxid: OTHER, name: NAME }));
   assert.deepEqual(care.careTargets(cfg, { contacts: cache }), []);
   cfg.persona.master.wxids = [OTHER];

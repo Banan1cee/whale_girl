@@ -66,6 +66,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
     this.onThemeAsyncRequest,
     this.onThemeFailure,
     this.onThemeReady,
+    this.featureSearch,
     this.stateChanges,
     this.readStorageChange,
   });
@@ -79,6 +80,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
   final VoidCallback? onThemeFailure;
   final FutureOr<void> Function()? onThemeReady;
   final Listenable? stateChanges;
+  final Listenable? featureSearch;
   final Map<String, Object?>? Function()? readStorageChange;
 
   @override
@@ -97,6 +99,7 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
           onThemeFailure: onThemeFailure,
           onThemeReady: onThemeReady,
           page: page,
+          featureSearch: featureSearch,
           stateChanges: stateChanges,
           readStorageChange: readStorageChange,
         ),
@@ -158,6 +161,7 @@ class _HtmlSurface extends StatefulWidget {
       this.onThemeAsyncRequest,
       this.onThemeFailure,
       this.onThemeReady,
+      this.featureSearch,
       this.stateChanges,
       this.readStorageChange,
       required this.page});
@@ -172,6 +176,7 @@ class _HtmlSurface extends StatefulWidget {
   final String page;
 
   final Listenable? stateChanges;
+  final Listenable? featureSearch;
   final Map<String, Object?>? Function()? readStorageChange;
 
   @override
@@ -184,6 +189,10 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   @override
   void didUpdateWidget(covariant _HtmlSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.featureSearch != widget.featureSearch) {
+      oldWidget.featureSearch?.removeListener(_openSearch);
+      widget.featureSearch?.addListener(_openSearch);
+    }
     final controller = _controller;
     // 壳层每次重建都会生成桥接回调，订阅读取最新 widget 即可；重订阅会重复发送初始事件。
     if (controller != null &&
@@ -219,8 +228,18 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   @override
   void dispose() {
     _loadDeadline.cancel();
+    widget.featureSearch?.removeListener(_openSearch);
     _subscription?.stop();
     super.dispose();
+  }
+
+  void _openSearch() {
+    if (!mounted || _failureReported) return;
+    _controller
+        ?.evaluateJavascript(
+            source:
+                "window.dispatchEvent(new CustomEvent('whale:features.search'));")
+        .catchError((Object _) => null);
   }
 
   void _subscribe(InAppWebViewController controller) {
@@ -275,6 +294,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   @override
   void initState() {
     super.initState();
+    widget.featureSearch?.addListener(_openSearch);
     _loadDeadline = ThemeLoadDeadline(onTimeout: () {
       if (!mounted || _failureReported) return;
       _subscription?.stop();
@@ -292,7 +312,10 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
             ? source.replaceFirstMapped(head, (m) => '${m[0]}$sdk')
             : '$sdk$source';
       }
-      _html = secureLauncherThemeHtml(source);
+      _html = secureLauncherThemeHtml(
+        source,
+        localWorkers: Platform.isWindows && widget.theme.allowsLocalWorkers,
+      );
     } catch (error) {
       _error = '$error';
       _html = '';

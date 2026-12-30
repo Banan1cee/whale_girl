@@ -221,6 +221,54 @@ test('scheduled manifests require a bounded interval and validate optional entry
 
 const echo = `exports.providers = { 'tool.run@1': input => input };`;
 
+test('large Node entries stay out of the queue and IPC, including UTF-8 split across read boundaries', async t => {
+  const { runtime, install } = setup(t);
+  const prefix = '/*' + 'A'.repeat(65533) + '鲸' + 'A'.repeat(2 * 1024 * 1024) + '*/';
+  install('large', prefix + echo);
+  install('truncated', Buffer.concat([Buffer.from(prefix), Buffer.from([0xe9, 0xb2])]));
+  const [flow] = runtime.installed();
+  assert.equal(flow.id, 'large');
+  assert.equal(runtime.read('truncated'), null);
+  const send = runtime.send.bind(runtime);
+  let initBytes, queuedSource;
+  t.mock.method(runtime, 'send', (job, message) => {
+    if (message.type === 'init') {
+      initBytes = Buffer.byteLength(JSON.stringify(message));
+      queuedSource = Object.hasOwn(job.flow, 'source');
+    }
+    send(job, message);
+  });
+  assert.equal(await runtime.invoke(flow, 'tool.run@1', '通过'), '通过');
+  assert.ok(initBytes < 4096, 'the init message must not serialize the Node source');
+  assert.equal(queuedSource, false);
+  assert.equal(Object.hasOwn(flow, 'source'), false);
+});
+
+test('a Node worker rejects a same-size entry replaced after approval and before compilation', async t => {
+  const { runtime, install } = setup(t);
+  const marker = "require('node:fs').writeFileSync('executed', '1');";
+  const dir = install('swap', ' '.repeat(marker.length) + echo);
+  const [flow] = runtime.installed();
+  const send = runtime.send.bind(runtime);
+  t.mock.method(runtime, 'send', (job, message) => {
+    if (message.type === 'init') fs.writeFileSync(path.join(dir, 'plugin.js'), marker + echo);
+    send(job, message);
+  });
+  await assert.rejects(runtime.invoke(flow, 'tool.run@1', {}), { code: 'grant_revoked' });
+  assert.equal(fs.existsSync(path.join(dir, 'data', 'executed')), false);
+});
+
+test('approval rechecks the bytes of same-size Node entries even when the timestamp is restored', t => {
+  const { runtime, install } = setup(t);
+  const file = path.join(install('change', echo), 'plugin.js');
+  const stamp = new Date(1700000000000);
+  fs.utimesSync(file, stamp, stamp);
+  const [flow] = runtime.installed();
+  fs.writeFileSync(file, echo.replace('=> input', '=> false'));
+  fs.utimesSync(file, stamp, stamp);
+  assert.equal(runtime.isApproved(flow), false);
+});
+
 test('only granted whale-plugin/1 directories load; providers run in the plugin data directory', async t => {
   const { runtime, root, install } = setup(t);
   fs.writeFileSync(path.join(root, 'flat.flow.json'), JSON.stringify({ api: 5 }));

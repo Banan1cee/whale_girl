@@ -5,18 +5,20 @@ from types import MethodType, SimpleNamespace
 from typing import Optional
 from unittest.mock import Mock, patch
 
+from keyboard_fixture import KeyboardFixture
 from test_refactor_t14_attempts import SafeFixture, load
 
 
 class SenderBindingTests(SafeFixture):
     def setUp(self):
         super().setUp()
-        runtime, g, driver, methods = self.runtime()
+        runtime, g, driver, methods = self.runtime(native_composer=True)
+        self.desktop = KeyboardFixture(self, runtime, driver)
+        self.enterContext(patch.dict(sys.modules, {'wechatauto': SimpleNamespace(rhythm=Mock())}))
         self.bot, self.driver = runtime, driver
         self.send = lambda: methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer')
         self.pid = 456
         self.enterContext(patch.dict(sys.modules, {
-            'win32gui': SimpleNamespace(IsWindow=lambda h: h == 123),
             'win32process': SimpleNamespace(GetWindowThreadProcessId=lambda _: (1, self.pid)),
         }))
         runtime.db = SimpleNamespace(account='fixture-account', wxid='fixture-self')
@@ -33,24 +35,17 @@ class SenderBindingTests(SafeFixture):
         gui = runtime.gui
         gui.main_hwnd, gui._uia, gui._uia_check_ts = 123, driver, self.wall[0]
         gui._get_uia = MethodType(load('vendor/wechatauto/guia.py', '_get_uia', {'time': g.time}), gui)
-        driver.hwnd, driver._bound_pid = 123, self.pid
-        driver._win = SimpleNamespace(NativeWindowHandle=123, ClassName='mmui::MainWindow')
-        self.edit = SimpleNamespace(Name='fixture-room', SendKeys=Mock(),
-                                    GetValuePattern=Mock(return_value=SimpleNamespace(Value='')))
-        driver._chat_input.return_value = self.edit
-        driver.timeout, driver._activate, driver._paste_into = 1, Mock(), Mock()
-        driver._anchor = Mock(return_value=driver._win)
-        compat = dict(ud=SimpleNamespace(), main_classes=(driver._win.ClassName,))
-        driver._find_main = MethodType(load('bridge/compat/uia_compat.py', '_find_main', compat), driver)
-        driver._paste_landed = Mock(return_value=(True, '', 1))
-        scope = dict(Optional=Optional, CHAT_WINDOW_CLASSES=(), _clean_chat_name=str, rhythm=Mock())
-        for name in ('current_chat', 'ensure_window', 'send_text'):
-            setattr(driver, name, MethodType(load('vendor/wechatauto/uia_driver.py', name, scope), driver))
+        driver._win.ClassName = 'mmui::MainWindow'
+        self.edit = self.desktop.composer
+        self.edit.GetValuePattern = Mock(return_value=SimpleNamespace(Value=''))
+        scope = dict(Optional=Optional, CHAT_WINDOW_CLASSES=(), _clean_chat_name=str)
+        driver.current_chat = MethodType(load('vendor/wechatauto/uia_driver.py', 'current_chat', scope), driver)
 
     def assert_no_input(self):
         self.assertFalse(self.send())
-        self.driver._paste_into.assert_not_called()
-        self.edit.SendKeys.assert_not_called()
+        self.assertEqual(self.desktop.keys, [])
+        self.assertEqual(self.desktop.clip, 'fixture-old-clipboard')
+        self.driver.send_text.assert_not_called()
         self.bot.recover_uia.assert_not_called()
 
     def test_cached_driver_for_another_pid_cannot_paste(self):
@@ -75,16 +70,25 @@ class SenderBindingTests(SafeFixture):
         from send_attempt import last_result
         for delayed in (False, True):
             with self.subTest(expired=delayed):
-                def values():
-                    yield SimpleNamespace(Value='')
-                    yield SimpleNamespace(Value='fixture text')
+                desktop = self.desktop
+                desktop.keys.clear()
+                pending = True
+
+                def read():
+                    nonlocal pending
+                    if 13 not in desktop.keys:
+                        return SimpleNamespace(Value=self.edit.value)
+                    if pending:
+                        pending = False
+                        return SimpleNamespace(Value='fixture text')
                     if delayed:
                         self.mono[0] += 41
-                    yield SimpleNamespace(Value='')
-                self.edit.SendKeys.reset_mock()
-                self.edit.GetValuePattern.side_effect = values()
+                    return SimpleNamespace(Value='')
+
+                self.edit.GetValuePattern.side_effect = read
                 self.assertTrue(self.send())
-                self.edit.SendKeys.assert_called_once_with('{Enter}', waitTime=0.05)
+                self.assertEqual(desktop.keys, [86, 13])
+                self.driver.send_text.assert_not_called()
                 self.assertEqual(last_result().status, 'uncertain' if delayed else 'submitted')
                 self.bot.recover_uia.assert_not_called()
 

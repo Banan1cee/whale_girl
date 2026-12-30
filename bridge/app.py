@@ -99,26 +99,12 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
             self.MediaDownloader = MediaDownloader
             self.WeChatDB = WeChatDB
             self.WeChatGUI = WeChatGUI
-            # 第三方库默认把每条发送正文写进 wechatauto_logs/app_*.log。
-            # 那是完整聊天内容，不能跟着诊断包扩散；关掉它的文件日志，
-            # 需要排查时由桥接自己的脱敏日志给出结构证据。
             try:
-                from wechatauto.param import WxParam as _WxParam
-                _WxParam.ENABLE_FILE_LOGGER = False
-                # 如果它在 import 阶段已经建过 handler，这里也一并摘掉，避免继续写正文。
-                from wechatauto.logger import wxlog as _wxlog
-                _old_handler = getattr(_wxlog, 'file_handler', None)
-                if _old_handler is not None:
-                    try:
-                        import logging as _logging
-                        _logging.getLogger().removeHandler(_old_handler)
-                        _old_handler.close()
-                    except Exception:
-                        pass
-                    _wxlog.file_handler = None
-                G.log('wechatauto 文件日志已关闭（避免把发送正文写进 wechatauto_logs）')
+                from bridge_log import protect_wechatauto_logs
+                protect_wechatauto_logs()
+                G.log('wechatauto 文件日志已关闭，控制台发送内容已脱敏')
             except Exception as _wxlog_err:
-                G.log_warn('关闭 wechatauto 文件日志失败 type=%s' % type(_wxlog_err).__name__)
+                G.log_warn('安装 wechatauto 日志保护失败 type=%s' % type(_wxlog_err).__name__)
             _here = G.os.path.dirname(G.os.path.abspath(__file__))
             _compat = G.os.path.join(_here, 'compat')
             for _path in (_here, _compat):
@@ -130,6 +116,7 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
             G.boot('应用 uia_compat 补丁')
             try:
                 import uia_compat
+                uia_compat.install_bridge_log(G.log)
                 G.boot('uia_compat.apply() = %r' % (uia_compat.apply(),))
             except Exception as _compat_err:
                 G.boot('uia_compat 未生效: %r' % (_compat_err,))
@@ -139,7 +126,7 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
                 _moment_ok = moment_compat.install()
                 G.boot('moment_compat.install() = %r' % (_moment_ok,))
                 if not _moment_ok:
-                    G.log_warn('朋友圈兼容层未生效：wechatauto 可能升级改了结构')
+                    G.log_warn('朋友圈兼容层未全部生效，相关操作将在执行前重检')
             except Exception as _moment_err:
                 G.boot('moment_compat 未生效: %r' % (_moment_err,))
                 G.log_warn('朋友圈兼容层加载失败 type=%s' % type(_moment_err).__name__)
@@ -340,6 +327,7 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
             from moments import MomentsReader
 
             def moments_interact(action, query):
+                import moment_compat
                 from moments_actions import perform
                 from moments import reply_to_comment
                 from wechatauto import WeChat
@@ -351,12 +339,18 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
                     with self.gui_lock:
                         if self.gui is None:
                             return False
-                        if G.BACKGROUND_SEND:
+                        background = G.BACKGROUND_SEND
+                        if not moment_compat.install(action, background=background):
+                            G.log_warn('朋友圈互动停止：所需兼容补丁未就绪')
+                            return 'unsupported'
+                        if background:
                             from moments_background import run_interaction
                             return run_interaction(self, WeChat(gui=self.gui, db=self.db).Moment,
                                                    action, query, G.log)
                         self.bind_gui_window(self.gui)
                         moment = WeChat(gui=self.gui, db=self.db).Moment
+                        if not moment_compat.bind_permission(moment, action, query.get('_permission_allowed')):
+                            return 'permission_denied'
                         if action == 'comments_reply':
                             outcome = reply_to_comment(moment, query, log=G.log)
                             return outcome

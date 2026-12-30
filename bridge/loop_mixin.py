@@ -490,7 +490,9 @@ class LoopMixin:
                 import contacts_sync
             except Exception:
                 from . import contacts_sync
-            data = contacts_sync.payload(self.db, int(G.time.time() * 1000))
+            # 读取过程中可能收到新的刷新请求，旧快照不能冒领新请求。
+            request = getattr(self, '_contacts_refresh_request', 0)
+            data = contacts_sync.payload(self.db, int(G.time.time() * 1000), log=G.log)
             if data.get('complete'):
                 refresh_names = getattr(self.db, 'nickname_map', None)
                 if callable(refresh_names):
@@ -501,16 +503,20 @@ class LoopMixin:
                 self.name_cache.clear()
                 self.alias_cache.clear()
                 self._mention_cache = None
-            data['refreshRequest'] = getattr(self, '_contacts_refresh_request', 0)
+            data['refreshRequest'] = request
             headers = {'x-whale-bridge': '1'}
             if self.token:
                 headers['x-bot-token'] = self.token
             base = self.bot_url.rsplit('/webhook', 1)[0]
             r = G.LOCAL_HTTP.post(base + '/api/wechat/contacts/sync', json=data, headers=headers, timeout=15)
             code = getattr(r, 'status_code', 0)
-            G.log('联系人同步：%s（%d 条%s）' % ('成功' if code == 200 else '失败 HTTP %s' % code, len(data.get('items') or []), '，账号 ' + G.safe_id(data.get('account')) if data.get('account') else ''))
+            if code == 200 and data.get('complete') and request == getattr(self, '_contacts_refresh_request', 0):
+                self._contacts_refresh_request = 0
+            G.log('联系人同步 http=%s source=%s complete=%s count=%d excluded=%d account=%s' % (
+                code, data.get('source', 'unknown'), bool(data.get('complete')), len(data.get('items') or []),
+                data.get('excluded', 0), G.safe_id(data.get('account')) if data.get('account') else '-'))
         except Exception as e:
-            G.log('联系人同步失败（不影响收发消息）：', repr(e))
+            G.log('联系人同步失败 type=%s' % type(e).__name__)
 
     def start_reminder_watch(self):
         """构造提醒调度器并启动它的线程（H1 接线）。

@@ -3,7 +3,6 @@ import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_controller.dart';
@@ -13,6 +12,8 @@ import '../../data/api/legacy_memory_import.dart';
 import '../../data/config/settings_schema.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
+import '../../ui/widgets/launcher_links.dart';
+import '../../ui/widgets/update_dialog.dart';
 
 /// 把连接测试结果转成状态栏文案。
 ///
@@ -42,7 +43,10 @@ String formatServiceTestStatus(Map<String, dynamic> result) {
 }
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.controller});
+  const SettingsPage(
+      {super.key, required this.controller, this.onAnnouncements});
+
+  final Future<void> Function()? onAnnouncements;
 
   final LauncherAppController controller;
 
@@ -52,6 +56,15 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   static const List<String> _tabs = <String>['聊天', '看图', '语音', '搜索'];
+  final _apiForm = GlobalKey<AutoSaveFormState>();
+  final _adminForm = GlobalKey<AutoSaveFormState>();
+  final _advancedForm = GlobalKey<AutoSaveFormState>();
+  Iterable<AutoSaveFormState> get _forms => [
+        _apiForm.currentState,
+        _adminForm.currentState,
+        _advancedForm.currentState,
+      ].whereType<AutoSaveFormState>();
+
   final TextEditingController _provider = TextEditingController();
   final TextEditingController _baseUrl = TextEditingController();
   final TextEditingController _model = TextEditingController();
@@ -124,14 +137,13 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _stageBusinessDrafts() {
-    if (_loading || _restoringBusiness) return;
+    if (_restoringBusiness) return;
     for (final id in _businessScopes) {
       c.themeSettingsDrafts.update(_scope(id), _businessSnapshot(id));
     }
   }
 
   void _openBusinessDrafts() {
-    _restoringBusiness = true;
     final ids = ['chat', 'admin', for (final g in _schema!.groups) g.id];
     for (final id in ids) {
       c.themeSettingsDrafts.open(_scope(id), _businessSnapshot(id));
@@ -155,7 +167,17 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       _businessScopes.add(id);
     }
-    _restoringBusiness = false;
+    _restoreApiDraft();
+    if (c.themeSettingsDrafts.isDirty(_scope('admin'))) {
+      _adminForm.currentState?.restoreDraft();
+    }
+  }
+
+  void _restoreApiDraft() {
+    final id = _tab == 0 ? 'chat' : _apiGroup(_tab)?.id;
+    if (id != null && c.themeSettingsDrafts.isDirty(_scope(id))) {
+      _apiForm.currentState?.restoreDraft();
+    }
   }
 
   void _commitBusiness(String id, Map<String, Object?> saved) {
@@ -213,7 +235,13 @@ class _SettingsPageState extends State<SettingsPage> {
     super.dispose();
   }
 
+  Future<void> _refresh() async {
+    if (!await AutoSaveForm.flushAll(forms: _forms) || !mounted) return;
+    await _load();
+  }
+
   Future<void> _load() async {
+    final requested = {for (final form in _forms) form: form.revision};
     if (mounted) {
       setState(() {
         _loading = true;
@@ -221,18 +249,23 @@ class _SettingsPageState extends State<SettingsPage> {
       });
     }
     try {
-      final results = await Future.wait([
+      final (configResult, settingsResult, schema) = await (
         c.api.config(),
         c.api.settings(),
-        if (_schema == null)
-          rootBundle
-              .loadString('assets/config/windows-settings.json')
-              .then((raw) => jsonDecode(raw) as Map<String, dynamic>),
-      ]);
+        LauncherSettingsService.loadSchema(),
+      ).wait;
       if (!mounted) return;
-      _schema ??= LauncherSettingsSchema.fromJson(results[2]);
-      final configResult = results[0];
-      final settingsResult = results[1];
+      if (_schema != null &&
+          _forms.any((form) =>
+              requested[form] != form.revision || form.hasPendingChanges)) {
+        setState(() {
+          _loading = false;
+          _status = '刷新期间有新修改，已保留当前输入。';
+        });
+        return;
+      }
+      _restoringBusiness = true;
+      _schema ??= schema;
       final config = configResult['config'];
       _config = config is Map<String, dynamic>
           ? Map<String, dynamic>.from(config)
@@ -293,15 +326,18 @@ class _SettingsPageState extends State<SettingsPage> {
       _adminConfigured = secrets is Map && secrets['admin.spell'] == true;
       _loadFieldValues();
       _openBusinessDrafts();
+      _restoringBusiness = false;
       if (!mounted) return;
       setState(() {
         _loading = false;
         _status = '设置已读取。离开当前表单输入框后自动保存。';
       });
-      if (migrateTju) {
+      // 旧版迁移只针对聊天配置，不能提交当前页签或恢复出来的用户草稿。
+      if (migrateTju && !c.themeSettingsDrafts.isDirty(_scope('chat'))) {
         _reportSave(_saveChat);
       }
     } catch (error) {
+      _restoringBusiness = false;
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -480,10 +516,9 @@ class _SettingsPageState extends State<SettingsPage> {
               ? settingsBody[field.requestPath]
               : patch[field.requestPath.replaceFirst(RegExp(r'^patch\.'), '')];
           final controller = _controllerFor(field);
-          if (sent is String &&
-              sent.isNotEmpty &&
-              controller.text.trim() == sent) {
-            controller.clear();
+          if (sent is String && sent.isNotEmpty) {
+            AutoSaveForm.clearSavedSecret(
+                controller, savedDraft[field.path] as String);
           }
         }
       });
@@ -595,7 +630,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ? 'API 接入设置已保存。'
             : 'API 接入设置有新的修改待保存。';
         _commitBusiness('chat', savedDraft);
-        if (_apiKey.text.trim() == key) _apiKey.clear();
+        AutoSaveForm.clearSavedSecret(_apiKey, savedDraft['apiKey'] as String);
       });
     } catch (error) {
       if (!mounted) return;
@@ -619,13 +654,7 @@ class _SettingsPageState extends State<SettingsPage> {
       return;
     }
     try {
-      if (tab == 0) {
-        await _saveChat();
-      } else {
-        final group = _apiGroup(tab);
-        if (group == null) throw StateError('设置尚未加载');
-        await _saveGroup(group);
-      }
+      if (tab != _tab || await _apiForm.currentState?.submit() != true) return;
       if (!mounted) return;
       final body = <String, dynamic>{};
       if (tab == 2) {
@@ -663,6 +692,48 @@ class _SettingsPageState extends State<SettingsPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _copyChat() => _reportSave(() async {
+        if (!await AutoSaveForm.flushAll()) {
+          throw StateError('请先修正尚未保存的设置');
+        }
+        await _enqueueSave(() async {
+          await c.api.saveSettings({'visionCopyFromChat': true});
+        });
+        await _load();
+        if (mounted) {
+          setState(() => _status = '已从聊天复制接口地址和看图模型。');
+        }
+      });
+
+  Future<void> _saveCurrent(String section) async {
+    final form = section == 'admin'
+        ? _adminForm
+        : section.startsWith('api.')
+            ? _apiForm
+            : _advancedForm;
+    await form.currentState?.submit();
+  }
+
+  Future<void> _resetCurrent(String section) async {
+    if (section == 'api.chat') {
+      return _resetFields('采样参数', const [
+        'deepseek.temperature',
+        'deepseek.maxTokens',
+        'deepseek.frequencyPenalty',
+        'deepseek.presencePenalty',
+        'deepseek.timeoutMs',
+      ]);
+    }
+    final group = _schema?.group(section);
+    if (group == null || group.section != 'advanced') return;
+    await _resetFields(
+        group.title,
+        group.fields
+            .where((f) => f.kind != 'secret')
+            .map((f) => f.path)
+            .toList());
   }
 
   Future<void> _resetFields(String title, List<String> paths) async {
@@ -717,6 +788,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _saveAdmin() async {
     _stageBusinessDrafts();
+    if (!c.themeSettingsDrafts.isDirty(_scope('admin'))) return;
     final savedDraft = _businessSnapshot('admin');
     final spell = _adminSpell.text.trim();
     final minutes = _number(_adminMinutes)?.toInt();
@@ -737,16 +809,23 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() {
       _status = '管理员魔咒已保存。';
       _commitBusiness('admin', savedDraft);
-      if (_adminSpell.text.trim() == spell) _adminSpell.clear();
+      AutoSaveForm.clearSavedSecret(_adminSpell, savedDraft['spell'] as String);
       if (spell.isNotEmpty) _adminConfigured = true;
     });
   }
 
   Future<void> _clearAdmin() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    final spell = _adminSpell.text;
+    final form = _adminForm.currentState;
+    final revision = form?.revision;
+    // 撤掉尚未发出的口令，再排在已发出的写入之后清除，保留有效期的修改。
+    setState(() {
+      _busy = true;
+      _adminSpell.clear();
+    });
     try {
-      await settingsService.clearAdminSecret();
+      await _enqueueSave(settingsService.clearAdminSecret);
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -756,6 +835,10 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
+        if (spell.isNotEmpty && form?.revision == revision) {
+          _adminSpell.text = spell;
+          form?.restoreDraft();
+        }
         _busy = false;
         _status = '清除失败：$error';
       });
@@ -763,27 +846,99 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ThemeFeatureScope.of(context)?.section;
+    if (current == null) return;
+    const api = ['api.chat', 'api.vision', 'api.voice', 'api.search'];
+    if (api.contains(current)) _tab = api.indexOf(current);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final scope = ThemeFeatureScope.of(context);
+    final section = scope?.section;
+    if (section == 'system') {
+      final commands = <String, ThemeFeatureAction>{
+        'update':
+            ThemeFeatureAction('检查更新', () => showUpdateDialog(context, c)),
+        'notices': ThemeFeatureAction('查看公告', widget.onAnnouncements),
+        'tutorial':
+            ThemeFeatureAction('打开官网与教程', () => openLauncherTutorial(context)),
+        'sponsor':
+            ThemeFeatureAction('打开赞助页', () => openLauncherSponsor(context)),
+      };
+      scope!.bind(commands);
+      return PageScroll(
+          child: LauncherCard(
+              child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          H2('鲸鲸  ${c.version}'),
+          const SizedBox(height: 8),
+          const Small('查看公告与更新记录，获取使用帮助。'),
+          const SizedBox(height: 18),
+          Wrap(spacing: 10, runSpacing: 10, children: [
+            for (final entry in commands.entries)
+              LauncherButton(entry.value.label,
+                  kind: entry.key == 'update'
+                      ? LauncherButtonKind.primary
+                      : LauncherButtonKind.ghost,
+                  onPressed: entry.value.run),
+          ]),
+          const SizedBox(height: 20),
+          Small(c.statusText),
+        ],
+      )));
+    }
+    scope?.bind({
+      'save': ThemeFeatureAction(
+          '保存当前分组', _busy || _loading ? null : () => _saveCurrent(section!)),
+      'defaults': ThemeFeatureAction(
+          '恢复当前组默认值', _busy || _loading ? null : () => _resetCurrent(section!)),
+      'copyChat':
+          ThemeFeatureAction('从聊天复制接口', _busy || _loading ? null : _copyChat),
+      'clearAdmin':
+          ThemeFeatureAction('清除管理员魔咒', _busy || _loading ? null : _clearAdmin),
+      'refresh':
+          ThemeFeatureAction('刷新设置', _busy || _loading ? null : _refresh),
+      'test': ThemeFeatureAction('测试连接', _busy ? null : _testCurrentService),
+      'importMemory': ThemeFeatureAction(
+          '检查旧版记忆', _memoryBusy ? null : _importLegacyMemory),
+    });
     final colors = LauncherTheme.of(context).colors;
     return PageScroll(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          AutoSaveForm(
-              save: () async {
-                if (_loading) return;
-                if (_tab == 0) {
-                  await _saveChat();
-                } else {
-                  final group = _apiGroup(_tab);
-                  if (group != null) await _saveGroup(group);
-                }
-              },
-              child: _apiCard(colors)),
-          const SizedBox(height: 14),
-          AutoSaveForm(save: _saveAdmin, child: _adminCard(colors)),
-          const SizedBox(height: 14),
-          _advancedCard(colors),
+          if (section == null || section.startsWith('api.')) ...<Widget>[
+            AutoSaveForm(
+                key: _apiForm,
+                save: () async {
+                  if (_schema == null) throw StateError('请先读取设置');
+                  if (_tab == 0) {
+                    await _saveChat();
+                  } else {
+                    final group = _apiGroup(_tab);
+                    if (group == null) throw StateError('请先读取设置');
+                    await _saveGroup(group);
+                  }
+                },
+                child: _schema == null
+                    ? const SizedBox.shrink()
+                    : _apiCard(colors)),
+          ],
+          if (section == null) const SizedBox(height: 14),
+          if (section == null || section == 'admin')
+            AutoSaveForm(
+                key: _adminForm,
+                save: _saveAdmin,
+                child: _schema == null
+                    ? const SizedBox.shrink()
+                    : _adminCard(colors)),
+          if (section == null) const SizedBox(height: 14),
+          if (section == null || section.startsWith('advanced.'))
+            _advancedCard(colors),
           const SizedBox(height: 10),
           LauncherCard(
             padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
@@ -801,7 +956,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   const SizedBox(width: 9),
                 ],
                 Expanded(child: Small(_status, color: colors.muted)),
-                RefreshButton(onPressed: _busy ? null : _load),
+                RefreshButton(onPressed: _busy || _loading ? null : _refresh),
               ],
             ),
           ),
@@ -816,29 +971,33 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          const H2('API 接入'),
-          const SizedBox(height: 6),
-          const Small(
-            '聊天、看图、语音识别、搜索分页签。模型、接口地址和采样参数沿用现有配置，不创建新的配置格式。',
-            maxLines: 3,
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: <Widget>[
-              for (var i = 0; i < _tabs.length; i++)
-                LauncherChip(
-                  label: _tabs[i],
-                  selected: _tab == i,
-                  onTap: () async {
-                    if (!await AutoSaveForm.flushAll()) return;
-                    if (mounted) setState(() => _tab = i);
-                  },
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
+          if (ThemeFeatureScope.of(context) == null) ...<Widget>[
+            const H2('API 接入'),
+            const SizedBox(height: 6),
+            const Small(
+              '聊天、看图、语音识别、搜索分页签。模型、接口地址和采样参数沿用现有配置，不创建新的配置格式。',
+              maxLines: 3,
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (var i = 0; i < _tabs.length; i++)
+                  LauncherChip(
+                    label: _tabs[i],
+                    selected: _tab == i,
+                    onTap: () async {
+                      if (!await AutoSaveForm.flushAll()) return;
+                      if (!mounted) return;
+                      setState(() => _tab = i);
+                      _restoreApiDraft();
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
           if (_tab == 0) ..._chatFields() else _pendingTab(),
           const SizedBox(height: 12),
           Wrap(
@@ -849,57 +1008,34 @@ class _SettingsPageState extends State<SettingsPage> {
                 _busy ? '处理中…' : '保存 API 接入',
                 kind: LauncherButtonKind.primary,
                 icon: Icons.save_outlined,
-                onPressed: _busy
+                onPressed: _busy || (_tab != 0 && group == null)
                     ? null
-                    : _tab == 0
-                        ? () => _reportSave(_saveChat)
-                        : group == null
-                            ? null
-                            : () => _reportSave(() => _saveGroup(group)),
+                    : () => _apiForm.currentState?.submit(),
               ),
               if (_tab == 0)
                 LauncherButton('采样恢复默认',
-                    onPressed: _busy
-                        ? null
-                        : () => _resetFields('采样参数', const [
-                              'deepseek.temperature',
-                              'deepseek.maxTokens',
-                              'deepseek.frequencyPenalty',
-                              'deepseek.presencePenalty',
-                              'deepseek.timeoutMs',
-                            ])),
+                    onPressed: _busy ? null : () => _resetCurrent('api.chat')),
               if (_tab == 1)
-                LauncherButton('从聊天复制',
-                    onPressed: _busy
-                        ? null
-                        : () => _reportSave(() async {
-                              if (!await AutoSaveForm.flushAll()) {
-                                throw StateError('请先修正尚未保存的设置');
-                              }
-                              await _enqueueSave(() async {
-                                await c.api
-                                    .saveSettings({'visionCopyFromChat': true});
-                              });
-                              await _load();
-                              if (mounted) {
-                                setState(() => _status = '已从聊天复制接口地址和看图模型。');
-                              }
-                            })),
-              LauncherButton(
-                _tab == 1
-                    ? '测试视觉'
-                    : _tab == 2
-                        ? '测试语音'
-                        : _tab == 3
-                            ? '测试搜索'
-                            : '测试连接',
-                icon: Icons.network_check,
-                onPressed: _busy
-                    ? null
-                    : _tab == 0
-                        ? _testConnection
-                        : _testCurrentService,
-              ),
+                LauncherButton('从聊天复制', onPressed: _busy ? null : _copyChat),
+              if (ThemeFeatureScope.of(context)
+                      ?.headerActions
+                      .contains('test') !=
+                  true)
+                LauncherButton(
+                  _tab == 1
+                      ? '测试视觉'
+                      : _tab == 2
+                          ? '测试语音'
+                          : _tab == 3
+                              ? '测试搜索'
+                              : '测试连接',
+                  icon: Icons.network_check,
+                  onPressed: _busy
+                      ? null
+                      : _tab == 0
+                          ? _testConnection
+                          : _testCurrentService,
+                ),
             ],
           ),
         ],
@@ -919,80 +1055,97 @@ class _SettingsPageState extends State<SettingsPage> {
     final providerHint =
         providerInfo is Map ? '${providerInfo['hint'] ?? ''}' : '';
     return <Widget>[
-      FieldRow(
-        label: '模型服务商',
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            if (providerItems.isEmpty)
-              LauncherField(
-                controller: _provider,
-                hint: '例如 deepseek、qwen、custom',
-              )
-            else
-              LauncherCombo(
-                value: _provider.text,
-                items: providerItems,
-                itemLabels: {
-                  for (final key in providerItems)
-                    key:
-                        '${((_settings['providers'] as Map?)?[key] as Map?)?['label'] ?? key}（$key）',
-                },
-                onChanged: (value) {
-                  if (value == null) return;
-                  final providers = _settings['providers'];
-                  final preset = providers is Map ? providers[value] : null;
-                  setState(() {
-                    _provider.text = value;
-                    if (preset is Map) {
-                      _baseUrl.text = '${preset['baseUrl'] ?? ''}';
-                      _model.text = '${preset['model'] ?? ''}';
-                    }
-                  });
-                },
-              ),
-            if (providerHint.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 5),
-              Small(providerHint),
-            ],
-          ],
-        ),
-      ),
+      settingTarget(
+          context,
+          'provider',
+          FieldRow(
+            label: '模型服务商',
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (providerItems.isEmpty)
+                  LauncherField(
+                    controller: _provider,
+                    hint: '例如 deepseek、qwen、custom',
+                  )
+                else
+                  LauncherCombo(
+                    value: _provider.text,
+                    items: providerItems,
+                    saveBeforeChange: true,
+                    itemLabels: {
+                      for (final key in providerItems)
+                        key:
+                            '${((_settings['providers'] as Map?)?[key] as Map?)?['label'] ?? key}（$key）',
+                    },
+                    onChanged: (value) {
+                      if (value == null) return;
+                      final providers = _settings['providers'];
+                      final preset = providers is Map ? providers[value] : null;
+                      setState(() {
+                        _provider.text = value;
+                        _apiKey.clear();
+                        if (preset is Map) {
+                          _baseUrl.text = '${preset['baseUrl'] ?? ''}';
+                          _model.text = '${preset['model'] ?? ''}';
+                        }
+                      });
+                    },
+                  ),
+                if (providerHint.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 5),
+                  Small(providerHint),
+                ],
+              ],
+            ),
+          )),
       const SizedBox(height: 10),
-      FieldRow(
-        label: '接口地址',
-        child: LauncherField(
-          controller: _baseUrl,
-          hint: 'https://api.example.com/v1',
-        ),
-      ),
+      settingTarget(
+          context,
+          'baseUrl',
+          FieldRow(
+            label: '接口地址',
+            child: LauncherField(
+              controller: _baseUrl,
+              hint: 'https://api.example.com/v1',
+            ),
+          )),
       const SizedBox(height: 10),
-      FieldRow(
-        label: '模型名',
-        child: LauncherModelField(
-            controller: _model,
-            candidates: _modelsFor(_provider.text),
-            onChanged: (_) => setState(() {})),
-      ),
+      settingTarget(
+          context,
+          'model',
+          FieldRow(
+            label: '模型名',
+            child: LauncherModelField(
+                controller: _model,
+                candidates: _modelsFor(_provider.text),
+                onChanged: (_) => setState(() {})),
+          )),
       const SizedBox(height: 10),
-      FieldRow(
-        label: 'API Key',
-        note: _apiKey.text.isEmpty
-            ? '已保存：${_settings['keyMasked'] ?? '未设置'}；留空保留'
-            : '只保存到本机配置',
-        child: LauncherField(
-          controller: _apiKey,
-          hint: '输入新 Key 后保存',
-          obscure: true,
-        ),
-      ),
+      settingTarget(
+          context,
+          'apiKey',
+          FieldRow(
+            label: 'API Key',
+            note: _apiKey.text.isEmpty
+                ? '已保存：${_settings['keyMasked'] ?? '未设置'}；留空保留'
+                : '只保存到本机配置',
+            child: LauncherField(
+              controller: _apiKey,
+              hint: '输入新 Key 后保存',
+              obscure: true,
+            ),
+          )),
       const SizedBox(height: 10),
-      LauncherCheckbox(
-        value: _thinking,
-        onChanged: (value) => setState(() => _thinking = value),
-        label: '启用深度思考（由当前模型服务支持情况决定）',
-      ),
+      settingTarget(
+          context,
+          'thinking',
+          LauncherCheckbox(
+            value: _thinking,
+            onChanged: (value) => setState(() => _thinking = value),
+            label: '启用深度思考（由当前模型服务支持情况决定）',
+          )),
       const SizedBox(height: 12),
       const Label('采样'),
       const SizedBox(height: 8),
@@ -1000,11 +1153,16 @@ class _SettingsPageState extends State<SettingsPage> {
         builder: (context, constraints) {
           final twoColumns = constraints.maxWidth >= 560;
           final fields = <Widget>[
-            _compactField('温度', _temperature, '0.7'),
-            _compactField('最多 token', _maxTokens, '700'),
-            _compactField('频率惩罚', _frequencyPenalty, '0'),
-            _compactField('在场惩罚', _presencePenalty, '0'),
-            _compactField('请求超时(ms)', _requestTimeout, '60000'),
+            settingTarget(context, 'deepseek.temperature',
+                _compactField('温度', _temperature, '0.7')),
+            settingTarget(context, 'deepseek.maxTokens',
+                _compactField('最多 token', _maxTokens, '700')),
+            settingTarget(context, 'deepseek.frequencyPenalty',
+                _compactField('频率惩罚', _frequencyPenalty, '0')),
+            settingTarget(context, 'deepseek.presencePenalty',
+                _compactField('在场惩罚', _presencePenalty, '0')),
+            settingTarget(context, 'deepseek.timeoutMs',
+                _compactField('请求超时(ms)', _requestTimeout, '60000')),
           ];
           if (!twoColumns) {
             return Column(
@@ -1083,18 +1241,24 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 10),
           LayoutBuilder(
             builder: (context, constraints) {
-              final spell = LauncherField(
-                label: '管理员口令',
-                controller: _adminSpell,
-                hint: _adminConfigured ? '输入新口令可替换' : '设置后只显示是否已设置',
-                obscure: true,
-              );
-              final minutes = LauncherField(
-                label: '有效期（分钟）',
-                controller: _adminMinutes,
-                hint: '30',
-                keyboardType: TextInputType.number,
-              );
+              final spell = settingTarget(
+                  context,
+                  'admin.spell',
+                  LauncherField(
+                    label: '管理员口令',
+                    controller: _adminSpell,
+                    hint: _adminConfigured ? '输入新口令可替换' : '设置后只显示是否已设置',
+                    obscure: true,
+                  ));
+              final minutes = settingTarget(
+                  context,
+                  'admin.minutes',
+                  LauncherField(
+                    label: '有效期（分钟）',
+                    controller: _adminMinutes,
+                    hint: '30',
+                    keyboardType: TextInputType.number,
+                  ));
               if (constraints.maxWidth < 560) {
                 return Column(
                   children: <Widget>[
@@ -1121,7 +1285,8 @@ class _SettingsPageState extends State<SettingsPage> {
             children: <Widget>[
               LauncherButton(
                 '保存魔咒',
-                onPressed: _busy ? null : () => _reportSave(_saveAdmin),
+                onPressed:
+                    _busy ? null : () => _adminForm.currentState?.submit(),
               ),
               LauncherButton(
                 '清除魔咒',
@@ -1138,62 +1303,60 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _advancedCard(LauncherColors colors) {
     final groups =
         _schema?.groupsInSection('advanced') ?? const <SettingsGroupSpec>[];
+    final section = ThemeFeatureScope.of(context)?.section;
+    final selected = section == null
+        ? _advancedTab
+        : groups.indexWhere((group) => group.id == section);
     return LauncherCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          const H2('高级模式'),
-          const SizedBox(height: 6),
-          const Small('群聊、微信数据与管道、联网与链接、服务端口。点页签展开对应分组。'),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: <Widget>[
-              for (var i = 0; i < groups.length; i++)
-                LauncherChip(
-                  label: groups[i].title,
-                  selected: _advancedTab == i,
-                  onTap: () async {
-                    if (!await AutoSaveForm.flushAll()) return;
-                    if (mounted) {
-                      setState(() => _advancedTab = _advancedTab == i ? -1 : i);
-                    }
-                  },
-                ),
-            ],
-          ),
-          if (_advancedTab >= 0) ...<Widget>[
+          if (section == null) ...<Widget>[
+            const H2('高级模式'),
+            const SizedBox(height: 6),
+            const Small('群聊、微信数据与管道、联网与链接、服务端口。点页签展开对应分组。'),
             const SizedBox(height: 12),
-            if (_advancedTab >= groups.length)
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (var i = 0; i < groups.length; i++)
+                  LauncherChip(
+                    label: groups[i].title,
+                    selected: _advancedTab == i,
+                    onTap: () async {
+                      if (!await AutoSaveForm.flushAll()) return;
+                      if (mounted) {
+                        setState(
+                            () => _advancedTab = _advancedTab == i ? -1 : i);
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ],
+          if (section != null && selected < 0) const Small('字段表尚未加载。'),
+          if (selected >= 0) ...<Widget>[
+            const SizedBox(height: 12),
+            if (selected >= groups.length)
               const Small('字段表尚未加载。')
             else ...<Widget>[
-              _genericGroup(groups[_advancedTab]),
+              _genericGroup(groups[selected]),
               const SizedBox(height: 10),
               Align(
                   alignment: Alignment.centerLeft,
                   child: LauncherButton('这一组恢复默认',
                       onPressed: _busy
                           ? null
-                          : () {
-                              final group = groups[_advancedTab];
-                              _resetFields(
-                                  group.title,
-                                  group.fields
-                                      .where((field) => field.kind != 'secret')
-                                      .map((field) => field.path)
-                                      .toList());
-                            })),
+                          : () => _resetCurrent(groups[selected].id))),
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,
                 child: LauncherButton(
-                  '保存${groups[_advancedTab].title}',
+                  '保存${groups[selected].title}',
                   icon: Icons.save_outlined,
-                  onPressed: _busy
-                      ? null
-                      : () =>
-                          _reportSave(() => _saveGroup(groups[_advancedTab])),
+                  onPressed:
+                      _busy ? null : () => _advancedForm.currentState?.submit(),
                 ),
               ),
             ],
@@ -1329,14 +1492,21 @@ class _SettingsPageState extends State<SettingsPage> {
                   const SizedBox(height: 10),
                 ],
                 if (group.id == 'advanced.group') ...[
-                  _groupReplyMode(),
+                  settingTarget(context, 'group.requireAt', _groupReplyMode(),
+                      alias: 'group.freeChat'),
                   const SizedBox(height: 10),
                 ],
                 for (final field in group.fields)
                   if (_fieldVisible(group, field)) ...<Widget>[
-                    _genericField(field, formContext),
+                    settingTarget(
+                        context, field.path, _genericField(field, formContext)),
                     const SizedBox(height: 10),
-                  ],
+                  ] else if (ThemeFeatureScope.of(context)?.field ==
+                          field.path &&
+                      !{'group.requireAt', 'group.freeChat'}
+                          .contains(field.path))
+                    settingTarget(
+                        context, field.path, Small(_fieldRequirement(field))),
                 if (group.id == 'advanced.runtime') _legacyMemoryBlock(),
                 if (group.fields.isEmpty)
                   Container(
@@ -1352,7 +1522,18 @@ class _SettingsPageState extends State<SettingsPage> {
             ));
     if (group.section == 'api') return content;
     return AutoSaveForm(
-        key: ValueKey(group.id), save: () => _saveGroup(group), child: content);
+        key: _advancedForm, save: () => _saveGroup(group), child: content);
+  }
+
+  String _fieldRequirement(SettingsFieldSpec field) {
+    final step = switch (field.path) {
+      'group.freeChatChance' => '把群聊回复方式改成“允许偶尔插话”',
+      'visionBaseUrl' => '在看图服务商中选择“自定义”',
+      'visionModel' || 'visionApiKey' => '选择独立看图服务商或自定义接口',
+      'voice.apiKey' || 'voice.baseUrl' || 'voice.model' => '选择独立的语音识别服务商',
+      _ => '开启本组中对应的选项',
+    };
+    return '请先$step，随后可在这里编辑“${field.label}”。';
   }
 
   bool _fieldVisible(SettingsGroupSpec group, SettingsFieldSpec field) {
@@ -1555,12 +1736,14 @@ class _SettingsPageState extends State<SettingsPage> {
       return FieldRow(
           label: field.label,
           child: LauncherCombo(
+              saveBeforeChange: true,
               value: choices[_stringValue(field.path)] ?? '',
               items: choices.values.toList(),
               onChanged: (label) {
                 final key =
                     choices.entries.firstWhere((e) => e.value == label).key;
                 setState(() {
+                  _fieldControllers['visionApiKey']?.clear();
                   _fieldValues[field.path] = key;
                   _controllerFor(field).text = key;
                   final model = _schema!
@@ -1613,6 +1796,7 @@ class _SettingsPageState extends State<SettingsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             LauncherCombo(
+              saveBeforeChange: field.path == 'voice.provider',
               value: label,
               items: field.options.map((item) => item.label).toList(),
               onChanged: (selected) {
@@ -1621,6 +1805,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     .where((item) => item.label == selected)
                     .firstOrNull;
                 setState(() {
+                  if (field.path == 'voice.provider') {
+                    _fieldControllers['voice.apiKey']?.clear();
+                  }
                   _fieldValues[field.path] = picked?.value ?? selected;
                   if (_isTextLike(field)) {
                     _controllerFor(field).text = picked?.value ?? selected;

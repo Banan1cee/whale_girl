@@ -304,6 +304,9 @@ def shortcut_label(value: str) -> str:
     return "+".join(labels)
 
 
+RIGHT_ALT = 0xA5  # VK_RMENU
+
+
 def parse_shortcut(value: str) -> tuple[list[int], list[str]]:
     text = str(value or "").strip()
     if not text:
@@ -317,8 +320,10 @@ def parse_shortcut(value: str) -> tuple[list[int], list[str]]:
     for token in tokens:
         key = token.upper()
         modifier = {"CTRL": 0x11, "CONTROL": 0x11, "ALT": 0x12, "SHIFT": 0x10}.get(key, 0)
+        if re.fullmatch(r"(?:右|R|RIGHT)\s*ALT", key):
+            modifier = RIGHT_ALT
         if modifier:
-            if modifier in modifiers:
+            if modifier in modifiers or (modifier in (0x12, RIGHT_ALT) and modifiers & {0x12, RIGHT_ALT}):
                 raise ValueError("快捷键修饰键不能重复")
             modifiers.add(modifier)
             continue
@@ -340,7 +345,7 @@ def parse_shortcut(value: str) -> tuple[list[int], list[str]]:
             raise ValueError("支持 Ctrl/Alt/Shift、Tab、字母、数字、F1～F24 和 = 号")
     keys: list[int] = []
     labels: list[str] = []
-    for code, label in ((0x11, "Ctrl"), (0x12, "Alt"), (0x10, "Shift")):
+    for code, label in ((0x11, "Ctrl"), (0x12, "Alt"), (RIGHT_ALT, "右 Alt"), (0x10, "Shift")):
         if code in modifiers:
             keys.append(code)
             labels.append(label)

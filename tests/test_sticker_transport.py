@@ -212,22 +212,42 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(self.keys, [])
 
     def test_confirmed_only_after_one_paste_one_enter_and_outgoing_delta(self):
-        self.assertEqual(self.send(), {'status': 'confirmed', 'error': ''})
+        self.assertEqual(self.send(), {'status': 'confirmed', 'error': '', 'delivery': {
+            'phase': 'receipt', 'reason': 'confirmed', 'attachmentStarted': True,
+            'submitAttempted': True, 'draftMayRemain': False}})
         self.assertEqual(self.keys, [0x56, 0x0D])
 
-    def test_background_image_uses_picker_and_single_click_with_db_receipt(self):
-        import bg_media
-        sender = SimpleNamespace(hwnd=100)
-        def choose(driver, path, verify):
-            verify()
-            self.desktop.input_value = '\ufffc'
-        with patch.object(bg_media, 'check_window'), \
-                patch.object(bg_media.bg, 'read_ui', return_value=dict(edit=self.control, value='')), \
-                patch.object(bg_media, 'choose_image', side_effect=choose), \
-                patch.object(bg_media, 'submit_image', side_effect=lambda *_: self.on_enter()) as submit:
-            self.assertEqual(self.send(sender=sender)['status'], 'confirmed')
-            submit.assert_called_once_with(sender, 'Peer')
+    def test_original_digest_is_rechecked_in_bridge_after_claim(self):
+        import hashlib
+        expected = hashlib.sha256(Path(self.path).read_bytes()).hexdigest()
+        Path(self.path).write_bytes(b'different-image-after-claim')
+        outcome = self.send(expected_digest=expected)
+        self.assertEqual(outcome['status'], 'failed')
+        self.assertEqual(outcome['delivery']['reason'], 'image_invalid')
+        self.assertFalse(outcome['delivery']['attachmentStarted'])
         self.gui.copy_files_to_clipboard.assert_not_called()
+        self.assertEqual(self.keys, [])
+
+    def test_receipt_tracks_attachment_and_submission_boundaries(self):
+        self.gui.copy_files_to_clipboard.return_value = False
+        failure = self.send()
+        self.assertEqual(failure['delivery']['phase'], 'prepare')
+        self.assertFalse(failure['delivery']['attachmentStarted'])
+        self.gui.copy_files_to_clipboard.return_value = True
+        self.gui._input.key = Mock(side_effect=RuntimeError('paste may have happened'))
+        unknown = self.send()
+        self.assertEqual(unknown['delivery']['phase'], 'attachment')
+        self.assertTrue(unknown['delivery']['attachmentStarted'])
+        self.assertFalse(unknown['delivery']['submitAttempted'])
+        self.assertTrue(unknown['delivery']['draftMayRemain'])
+
+    def test_background_attachment_never_pastes_or_falls_back(self):
+        sender = Mock(hwnd=100, pid=42)
+        result = self.send(sender=sender, gui=None, uia=None)
+        self.assertEqual(result['status'], 'failed')
+        self.assertIn('后台仅发送文字', result['error'])
+        self.gui.copy_files_to_clipboard.assert_not_called()
+        sender.click_screen.assert_not_called()
         self.assertEqual(self.keys, [])
 
     def test_slow_attachment_materializes_after_half_a_second(self):
@@ -247,14 +267,14 @@ class TransportTest(unittest.TestCase):
 
     def run_reply_sequence(self, *, group=False, sticker_only=False, fail_text=False,
                            lose_focus=False, draft='', receipt=True, wechat_version=(4, 2, 0, 53),
-                           foreground_text=False, delayed_foreground=False):
+                           foreground_text=False, delayed_foreground=False, pid_changed=False):
         """Exercise the reply, text, claim and attachment code on one fake window."""
         from contextlib import nullcontext
         from send_state import ChatIdentityError, DraftDirtyError
-        from test_bg_live_encoding import LiveEncodingTests, bg
+        from test_bg_live_encoding import BackgroundWindowFixture, bg
         from test_user_flows import BridgeUserFlows, Response
 
-        live = LiveEncodingTests()
+        live = BackgroundWindowFixture()
         self.addCleanup(live.doCleanups)
         live.setUp()
         window = live.state
@@ -327,7 +347,7 @@ class TransportTest(unittest.TestCase):
                 *a, **k, sleep=sleep, confirm_timeout=0, image_check=lambda *_: None),
             new_window_driver=Mock(side_effect=AssertionError('unexpected foreground text route')),
         )
-        bridge_functions({'on_message_inner', 'send_text', 'bg_send', 'sticker_config_now', 'sticker_gate',
+        bridge_functions({'on_message_inner', 'send_text', 'bg_send', 'verified_wechat_pid', 'sticker_config_now', 'sticker_gate',
                           'claim_and_send_sticker', 'cancel_reply_sticker', 'send_sticker',
                           'sticker_quarantine_allows', 'sticker_activity_allowed'}, env)
         if foreground_text:
@@ -354,6 +374,22 @@ class TransportTest(unittest.TestCase):
         win = SimpleNamespace(IsWindow=lambda h: h in (hwnd, 200), GetForegroundWindow=lambda: window['foreground'],
                               SetForegroundWindow=Mock(side_effect=lambda h: window.update(foreground=h)),
                               IsWindowVisible=lambda _: True, IsIconic=lambda _: False)
+        background_sticker = wechat_version == (4, 2, 2, 13)
+        if background_sticker:
+            import bg_media
+            env.update(gui=None)
+            env['BG_SEND']['fallback'] = False
+            sender = SimpleNamespace(hwnd=hwnd, pid=42)
+            root = SimpleNamespace(NativeWindowHandle=hwnd, ProcessId=42)
+            self.control.GetRuntimeId = lambda: (42, 7)
+            self.control.GetLegacyIAccessiblePattern = lambda: SimpleNamespace(
+                Value=window['text'], SetValue=lambda body: window.update(text=body))
+            read = bg.read_ui
+            self.enterContext(patch.object(bg, 'read_ui', lambda h: dict(read(h), ctrl=root,
+                edit=self.control, value=self.desktop.value(self.control))))
+            self.enterContext(patch.object(bg.WeChatSender, 'begin_input', create=True))
+            self.enterContext(patch.multiple(bg_media, bg=bg, check_window=Mock(),
+                session=Mock(return_value=nullcontext(sender))))
         if delayed_foreground:
             clock = SimpleNamespace(elapsed=0.)
 
@@ -365,39 +401,59 @@ class TransportTest(unittest.TestCase):
             env['force_foreground'] = Mock(return_value=False)
             self.enterContext(patch('sticker_window.time', SimpleNamespace(
                 monotonic=lambda: clock.elapsed, sleep=advance)))
+        def process_for_window(_):
+            return (1, 43 if pid_changed and window['clicks'] else 42)
+
         with patch.dict(sys.modules, bg_sender=bg, win32gui=win,
-                        win32process=SimpleNamespace(GetWindowThreadProcessId=lambda _: (1, 42))), \
+                        win32process=SimpleNamespace(GetWindowThreadProcessId=process_for_window)), \
                 patch.object(bg, 'configure'), patch.object(bg, '_running_wechat_version', return_value=wechat_version):
             env['on_message_inner'](dict(BridgeUserFlows.message(self), username=username), None)
 
         self.assertEqual([entry[0] for entry in posts],
-                         ['wechat', 'cancel'] if fail_text or draft else ['wechat', 'claim', 'ack'], logs)
+                         ['wechat', 'cancel'] if fail_text or draft or pid_changed else ['wechat', 'claim', 'ack'], logs)
         self.assertEqual(window['clicks'], 0 if sticker_only or draft or foreground_text else 1, logs)
         invoke.assert_not_called()
         env['new_window_driver'].assert_not_called()
-        if fail_text or draft:
-            self.assertEqual(window['text'], draft or '收到')
+        if fail_text or draft or pid_changed:
+            if pid_changed:
+                self.assertEqual((window['text'], window['sent']), ('', ['收到']))
+            else:
+                self.assertEqual(window['text'], draft or '收到')
             self.assertEqual(self.keys, [])
             self.gui.copy_files_to_clipboard.assert_not_called()
             env['force_foreground'].assert_not_called()
             self.assertEqual(posts[-1][1]['chatUsername'], username)
             return
         self.assertEqual(posts[1][2:], (() if sticker_only else ('收到',), 200))
-        self.assertEqual(self.keys, [0x56] if lose_focus else [0x56, 0x0D])
+        if background_sticker:
+            self.assertEqual(posts[-1][1]['status'], 'failed')
+            self.assertIn('后台仅发送文字', posts[-1][1]['error'])
+            self.assertEqual((self.keys, window['modes']), ([], []))
+            self.gui.copy_files_to_clipboard.assert_not_called()
+            self.desktop.focus.assert_not_called()
+            env['force_foreground'].assert_not_called()
+            return
+        else:
+            self.assertEqual(self.keys, [0x56] if lose_focus else [0x56, 0x0D])
+            self.gui.copy_files_to_clipboard.assert_called_once()
+            self.desktop.focus.assert_called_once_with(self.control)
         if delayed_foreground:
             self.assertAlmostEqual(clock.elapsed, .6, delta=.05)
             env['force_foreground'].assert_called_once_with(hwnd)
-        self.gui.copy_files_to_clipboard.assert_called_once()
-        self.desktop.focus.assert_called_once_with(self.control)
         self.assertEqual(set(self.db.queries), {username})
         self.assertEqual(posts[-1][1]['status'], 'confirmed' if receipt and not lose_focus else 'unconfirmed')
         self.assertEqual(window['foreground'], 300 if lose_focus else 200)
         self.assertEqual(env['restore_win_state'].call_count, int(foreground_text))
-        self.assertEqual(win.SetForegroundWindow.call_count, int(not lose_focus))
+        self.assertEqual(win.SetForegroundWindow.call_count, int(not lose_focus and not background_sticker))
         self.assertEqual(set(env['sticker_draft_quarantine']), {username} if lose_focus or not receipt else set())
 
     def test_reply_sequence_private_text_then_sticker(self):
         self.run_reply_sequence()
+
+    def test_reused_handle_after_text_never_authorizes_a_sticker_or_replay(self):
+        for version in ((4, 2, 0, 53), (4, 2, 2, 13)):
+            with self.subTest(version=version):
+                self.run_reply_sequence(wechat_version=version, pid_changed=True)
 
     def test_reply_sequence_group_text_then_delayed_sticker(self):
         self.run_reply_sequence(group=True)
@@ -410,6 +466,9 @@ class TransportTest(unittest.TestCase):
 
     def test_reply_sequence_wechat_42013_then_sticker(self):
         self.run_reply_sequence(wechat_version=(4, 2, 0, 13))
+
+    def test_reply_sequence_42213_text_succeeds_and_sticker_failure_is_acknowledged(self):
+        self.run_reply_sequence(wechat_version=(4, 2, 2, 13), group=True)
 
     def test_reply_sequence_wechat_411513_foreground_text_then_sticker(self):
         self.run_reply_sequence(wechat_version=(4, 1, 15, 13), foreground_text=True)
@@ -710,6 +769,28 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(canonical, 'peer')
         self.assertNotIn('Peer', aliases)
         self.assertNotIn('Pee', aliases)
+
+    def test_truncated_nickname_does_not_disqualify_unique_remark(self):
+        self.db.contacts[0]['remark'] = 'Unique title'
+        self.db.contacts.extend({'username': 'other-' + str(i), 'nick_name': 'Peer', 'remark': ''}
+                                for i in range(50))
+        _, aliases = transport.resolve_target(self.db, 'Peer', 'peer')
+        self.assertEqual(aliases.search_keys, ('Unique title',))
+        self.assertNotIn('Peer', aliases)
+
+    def test_focus_change_during_last_file_check_prevents_paste(self):
+        def check(*_):
+            if self.gui.copy_files_to_clipboard.called:
+                self.desktop.has_focus = False
+        self.send(image_check=check)
+        self.assertEqual(self.keys, [])
+
+    def test_image_changed_after_paste_cannot_be_submitted(self):
+        self.on_paste = lambda: Path(self.path).write_bytes(b'different image')
+        result = self.send()
+        self.assertEqual(self.keys, [0x56])
+        self.assertEqual(result['status'], 'unconfirmed')
+        self.assertFalse(result['delivery']['submitAttempted'])
 
     def test_truncated_contact_search_fails_closed(self):
         self.db.search_contact = lambda key: [self.db.contacts[0]] * 50
@@ -1110,6 +1191,75 @@ class BridgeContractTest(unittest.TestCase):
         env['force_foreground'].assert_called_once_with(100)
         env['restore_win_state'].assert_not_called()
         win.SetForegroundWindow.assert_not_called()
+        env['guarded_sticker_send'].assert_not_called()
+
+    def test_stale_duplicate_name_uses_latest_unique_remark(self):
+        env = self.send_environment()
+        env['db'].contacts = [
+            dict(username='wxid_a', remark='Unique name', nick_name='Shared name', alias='alias_a'),
+            dict(username='wxid_b', remark='', nick_name='Shared name', alias='alias_b')]
+        env['resolve_sticker_target'] = transport.resolve_target
+        opened = []
+        def open_target(keys):
+            opened.extend(keys)
+            return True
+        env['gui']._uia = SimpleNamespace(current_chat=lambda: opened[0] if opened else 'Shared name',
+                                          open_chat=open_target)
+        outcome = env['send_sticker']('fake.png', 'Shared name', 'wxid_a', 'g1', 'one-shot')
+        self.assertEqual(outcome['status'], 'confirmed')
+        self.assertEqual(opened[0], 'Unique name')
+        self.assertNotIn('Shared name', opened)
+        self.assertNotIn('wxid_a', opened)
+        logs = str(self.log.call_args_list)
+        self.assertIn('kind=remark', logs)
+        for sensitive in ('Unique name', 'Shared name', 'wxid_a', 'alias_a'):
+            self.assertNotIn(sensitive, logs)
+
+    def test_duplicate_name_never_opens_by_internal_id(self):
+        env = self.send_environment()
+        env['db'].contacts = [dict(username='wxid_' + x, nick_name='Duplicate') for x in 'ab']
+        env['resolve_sticker_target'] = transport.resolve_target
+        outcome = env['send_sticker']('fake.png', 'Duplicate', 'wxid_a', 'g1', 'one-shot')
+        self.assertEqual(outcome['delivery']['reason'], 'ambiguous_title')
+        env['gui']._uia.open_chat.assert_not_called()
+        env['guarded_sticker_send'].assert_not_called()
+
+    def test_delivery_evidence_distinguishes_failures_and_crosses_ack(self):
+        for phase in ('resolve', 'open', 'title'):
+            with self.subTest(phase=phase):
+                env = self.send_environment()
+                self.item['chatUsername'] = 'peer'
+                env['gui']._uia.current_chat = lambda: 'Sensitive title'
+                if phase == 'resolve':
+                    env['resolve_sticker_target'].side_effect = ValueError('Sensitive exception')
+                if phase == 'open':
+                    env['gui']._uia.open_chat.side_effect = RuntimeError('Sensitive exception')
+                result = self.env['claim_and_send_sticker'](self.item)
+                self.assertEqual(result['status'], 'failed')
+                receipt = self.http.post.call_args.kwargs['json']['delivery']
+                self.assertEqual(receipt['phase'], phase)
+                for flag in ('attachmentStarted', 'submitAttempted', 'draftMayRemain'):
+                    self.assertIs(receipt[flag], False)
+                env['guarded_sticker_send'].assert_not_called()
+                self.assertNotIn('Sensitive', str(self.log.call_args_list))
+                self.assertIn('stage=' + phase, str(self.log.call_args_list))
+
+    def test_retry_binds_claimed_digest_and_cannot_redirect_a_renamed_target(self):
+        env = self.send_environment()
+        self.item.update(account=env['db'].wxid, retryOf='original', contentHash='a' * 64)
+        env['resolve_sticker_target'].return_value = ('different-id', {'Peer'})
+        result = env['claim_and_send_sticker'](self.item)
+        self.assertEqual(result['status'], 'failed')
+        env['guarded_sticker_send'].assert_not_called()
+        env['resolve_sticker_target'].return_value = ('peer', {'Peer'})
+        env['claim_and_send_sticker'](self.item)
+        self.assertEqual(env['guarded_sticker_send'].call_args.kwargs['expected_digest'], 'a' * 64)
+
+    def test_no_send_from_different_claim_account(self):
+        env = self.send_environment()
+        self.item['account'] = 'other-sender'
+        result = env['claim_and_send_sticker'](self.item)
+        self.assertNotEqual(result['status'], 'confirmed')
         env['guarded_sticker_send'].assert_not_called()
 
     def test_bridge_opens_exact_target_then_verifies_title(self):
