@@ -178,21 +178,19 @@ const admin = {
       if (!adminOk) return hint();
       const on = /开/.test(mm2[1]);
       personaStore.save(this.config, { proactive: on });
-      return say(on ? '好，会主动关心你、接话题。' : '好，不主动找话题了，你问什么答什么。');
+      return say(on ? '已开启主动延伸话题。' : '已关闭主动延伸话题。');
     }
     if ((mm2 = text.match(/^(?:观点|立场|主见)\s*(开|打开|关|关闭)$/))) {
       if (!adminOk) return hint();
       const on = /开/.test(mm2[1]);
       personaStore.save(this.config, { opinions: on });
-      return say(on ? '好，会有自己的看法，也敢不同意你。' : '好，不输出立场，顺着你说。');
+      return say(on ? '已开启主动表达观点。' : '已关闭主动表达观点。');
     }
     if ((mm2 = text.match(/^(?:互怼|骂主人|顶嘴|允许顶嘴)\s*(开|打开|关|关闭)$/))) {
       if (!adminOk) return hint();
       const on = /开/.test(mm2[1]);
       personaStore.save(this.config, { masterRoast: on });
-      return say(on
-        ? '行，那你骂我我就回嘴了，不带脏字那种。'
-        : '好，那我挨骂就受着，不还口了。');
+      return say(on ? '已开启主动顶嘴。' : '已关闭主动顶嘴。');
     }
 
     // —— 长短 / 颜文字 / 能力（微信里直接调，持久保存） ——

@@ -78,7 +78,10 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     const maxBubbles = Number(bot.config.chat.maxBubbles) || 2;
     msg.separateRequested = maxBubbles > 1 && separateReplyRe.test(msg.spokenText || '');
     const separateHint = msg.separateRequested ? '本轮对方要求分开发送。把不同要点各写一行，最多 ' + maxBubbles + ' 行。' : '';
-    const tail = [promptParts.tail, turnState.bridgeLine, separateHint].filter(Boolean).join('\n');
+    // 只决定本轮是否建议使用，具体措辞和位置由角色决定。发送时不再随机补表情。
+    const chance = persona.emojiChanceFor(bot.config);
+    const emojiHint = chance > 0 && chance < 1 && bot.rng() >= chance ? '本轮不使用颜文字或 emoji。' : '';
+    const tail = [promptParts.tail, turnState.bridgeLine, separateHint, emojiHint].filter(Boolean).join('\n');
     // 主人问起朋友圈时，先尝试补一次最新读取；读不到就用旧快照，并在上下文里说明。
     if (bot.moments && isMaster && !isGroup && momentsIntent(clean.text)
         && typeof bot.moments.ensureFresh === 'function') {

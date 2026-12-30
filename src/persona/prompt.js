@@ -29,22 +29,6 @@ function nowPhrase(date = new Date()) {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${WEEKDAYS[date.getDay()]} ${timeLabel(date)}`;
 }
 
-/** 跟主人互相损的时候用的台词（撒泼但不对立，不许带脏字） */
-const MASTER_ROAST_LINES = [
-  '主人你这话说的，我慢是因为谁在旁边指挥啊',
-  '嫌我笨你自己来啊，主人',
-  '我笨？那刚才是谁把事说反的，主人',
-  '行，主人最聪明，聪明到离了我啥也干不成',
-  '主人你再骂一句，我就把这活儿还给你',
-  '我演你？明明是主人先演的',
-  '好好好，都是我的错，主人一点问题都没有（白眼）',
-  '主人的耐心这么短，难怪活儿干得慢',
-  '你凶我有什么用，凶完不还得我干',
-  '主人这是把气撒我身上了吧',
-  '我记住了，下次主人犯错我也这么骂你',
-  '行吧主人，你说得对，我闭嘴，活儿你自己看着办',
-];
-
 /* ------------------------------------------------------------------ */
 /* 提示词分块                                                          */
 /*                                                                     */
@@ -296,7 +280,6 @@ function buildTurnState(ctx = {}) {
 }
 
 module.exports = {
-  MASTER_ROAST_LINES,
   timeLabel,
   dayLine,
   buildBlocks,

@@ -99,7 +99,9 @@ for (const [name, control] of [
   ['canned plugin reply', { raw: 'unused', generated: 'fixture fixed[[sticker:开心]]', transform: s => s.replace('fixed', 'transformed') }],
   ['authorized diary', { raw: 'prefix[[diary:latest]]suffix', owner: true }],
   ['denied diary', { raw: 'prefix[[diary:latest]]suffix' }],
-  ['empty normalized output', { raw: '米饭' }],
+  ['ordinary reply', { raw: '米饭' }],
+  ['punctuation', { raw: '。' }],
+  ['empty normalized output', { raw: '[01-02 03:04]' }],
   ['error before output', { raw: '', fail: true }],
   ['error after partial marker', { raw: 'fixture partial[[sticker:', fail: true }],
 ]) {
@@ -121,6 +123,13 @@ for (const [name, control] of [
       assert.equal(rows[0].text, 'prefix（读取日记）suffix');
     } else if (name === 'denied diary') {
       assert.equal(done.text, 'prefixsuffix');
+    } else if (name === 'ordinary reply' || name === 'punctuation') {
+      assert.equal(done.text, control.raw);
+      assert.deepEqual(done.bubbles, [control.raw]);
+      assert.equal(rows[0].text, control.raw);
+    } else if (name === 'empty normalized output') {
+      assert.equal(done.text, '');
+      assert.equal(rows.length, 0);
     }
     if (!control.fail) {
       const replyPlugin = control.transform !== undefined || control.afterReply || control.throwHook === 'chat.reply';

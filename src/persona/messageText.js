@@ -27,41 +27,47 @@ function cleanIncomingForPersona(text, config, extraNames = [], { group = false 
   return { text: raw, atMe: hadAlias, hadAlias };
 }
 
-function splitBubbles(text, { maxChars = 120, maxBubbles = 2, preferSeparate = false } = {}) {
-  const raw = String(text || '').replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').trim();
-  if (!raw) return [];
-  const limit = Math.max(8, Number(maxChars) || 120);
-  const maxN = Math.max(1, Math.floor(Number(maxBubbles) || 1));
-  let separate = raw.split(/\n+/).map((line) => line.trim()).filter(Boolean);
-  let separator = '\n';
-  if (separate.length === 1 && preferSeparate) {
-    separate = raw.split(/(?<=[。！？!?；;])(?=\s*[^。！？!?；;\s])/);
-    if (separate.length === 1) separate = raw.split(/(?<=，)(?=\s*\S)/);
-    separator = '';
+const graphemes = new Intl.Segmenter('zh', { granularity: 'grapheme' });
+
+function limitReply(text, maxChars) {
+  if (text.length <= maxChars || Array.from(text).length <= maxChars) return text;
+  // 配置按码点计数，但截断位置要避开组合表情和附加符号。
+  let remaining = maxChars - 1;
+  let end = 0;
+  for (const { segment } of graphemes.segment(text)) {
+    remaining -= Array.from(segment).length;
+    if (remaining < 0) break;
+    end += segment.length;
   }
-  if (maxN > 1 && separate.length > 1) {
-    const out = separate.slice(0, maxN - 1).concat(separate.slice(maxN - 1).join(separator)).map((line) => line.trim());
-    if (out.every((line) => line.length <= limit)) return out;
-  }
-  const bubbles = Math.max(1, Math.min(maxN, Math.ceil(raw.length / Math.max(24, limit * 0.9))));
-  if (raw.length <= limit) return [raw];
-  const sentences = raw.match(/[^。！？!?～~…\n]+[。！？!?～~…\n]*/g) || [raw];
-  const parts = sentences.map((p) => p.trim()).filter(Boolean);
-  if (bubbles === 1) return [raw.length > limit ? raw.slice(0, Math.max(1, limit - 1)).trimEnd() + '…' : raw];
-  const perBubble = Math.ceil(Math.min(raw.length, limit * bubbles) / bubbles);
-  const out = [];
-  let cur = '';
-  for (const p of parts) {
-    if (!cur) cur = p;
-    else if ((cur + p).length <= perBubble || out.length === bubbles - 1) cur += p;
-    else { out.push(cur); cur = p; }
-    if (out.length === bubbles - 1 && cur.length > perBubble * 1.5) break;
-  }
-  if (cur) out.push(cur);
-  return out.slice(0, bubbles).map((b) => {
-    const hard = Math.max(1, Math.ceil(Math.min(raw.length, limit * bubbles) / bubbles) + 8);
-    return b.length > hard ? b.slice(0, hard - 1).trimEnd() + '…' : b;
-  });
+  return text.slice(0, end).trimEnd() + '…';
 }
 
-module.exports = { aliasList, cleanIncomingForPersona, splitBubbles };
+function splitBubbles(text, { maxBubbles = 2, preferSeparate = false } = {}) {
+  const raw = String(text || '').trim();
+  if (!raw) return [];
+  const max = Math.max(1, Math.floor(Number(maxBubbles) || 1));
+  if (max === 1) return [raw];
+  // 保留缩进、标点和链接。只有明确要求分开发送时，才按句子拆单行回复。
+  let separators = /\r?\n(?:\r?\n)*/g;
+  if (raw.includes('\n')) {
+    if (/\n[ \t]/.test(raw)) separators = /(?:\r?\n){2,}/g;
+  } else if (preferSeparate) {
+    separators = /(?<=[。！？；])(?=[^。！？；])|(?<=[!?;])(?=\s)/g;
+    if (!raw.match(separators)) separators = /(?<=，)(?=\S)/g;
+  } else return [raw];
+
+  // 超过上限后，剩余正文和原有分隔符一起保留在最后一条。
+  const out = [];
+  let start = 0;
+  for (const match of raw.matchAll(separators)) {
+    const part = raw.slice(start, match.index).trim();
+    if (part) out.push(part);
+    start = match.index + match[0].length;
+    if (out.length === max - 1) break;
+  }
+  const rest = raw.slice(start).trim();
+  if (rest) out.push(rest);
+  return out;
+}
+
+module.exports = { aliasList, cleanIncomingForPersona, limitReply, splitBubbles };

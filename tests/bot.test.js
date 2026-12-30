@@ -89,7 +89,7 @@ test('单发缩写、网络用语或群里点名都交给当前角色生成，�
   }
 });
 
-test('复读重写保留当前人设与事实边界，不强制模型表态或增加新信息', async t => {
+test('短句复述保留当前人设，不因相似度再次请求模型或替换正文', async t => {
   const config = makeConfig();
   config.persona.customPrompt = '说话节制，对陌生人使用敬语。';
   config.env.autoDetect = false;
@@ -105,12 +105,72 @@ test('复读重写保留当前人设与事实边界，不强制模型表态或�
   } });
   t.after(cleanup);
   const result = await bot.handle(privateMsg('山风吹过旧城'));
-  assert.equal(result.reply, '城里的风很凉吧');
-  assert.equal(systems.length, 2);
-  assert.ok(systems[1].startsWith(systems[0]));
+  assert.equal(result.reply, '山风吹过旧城');
+  assert.equal(systems.length, 1);
   assert.ok(systems[0].includes(config.persona.customPrompt));
-  assert.match(systems[1], /重写要求/);
-  assert.doesNotMatch(systems[1], /给出新的信息|明确态度|不合格/);
+});
+
+test('正文、气泡和记忆一致，保留普通词语、标点、代码、道歉和行内表情', async t => {
+  const { bot, store, cleanup } = makeBot();
+  t.after(cleanup);
+  bot.config.persona.masterRoast = true;
+  bot.config.persona.emojiLevel = '正常';
+  bot.config.chat.emojiChance = 1;
+  bot.config.chat.privateMaxChars = 120;
+  bot.rng = () => 0;
+  for (const text of ['3~5！a  !=  b。', '我操作时，我超过了限额。', '需要我帮你吗？米饭刚好。', '你妈妈遇到冒充客服的人。', '对不起，刚才我算错了。', '…', '好👩🏽‍💻呀！', '🐋']) {
+    const msg = privateMsg('你到底哪里搞错了', { isMaster: true, senderId: 'wxid_test_master', chatId: 'reply-' + text });
+    const decision = { action: 'reply', key: bot.sessionKey(msg), msg };
+    store.ensureSession(decision.key);
+    const result = await bot.finishReply(decision, text);
+    assert.equal(result.text, text);
+    assert.deepEqual(result.bubbles, [text]);
+    assert.equal(store.messages(decision.key, 1)[0].text, text);
+  }
+});
+
+test('关闭表情不留碎片，保留链接和缩进，整轮截断不切断组合表情', async t => {
+  const { bot, store, cleanup } = makeBot();
+  t.after(cleanup);
+  const msg = privateMsg('看看');
+  const key = bot.sessionKey(msg);
+  store.ensureSession(key);
+  const finish = text => bot.finishReply({ action: 'reply', key, msg }, text);
+  bot.config.chat.emojiChance = 0;
+  bot.config.chat.privateMaxChars = 120;
+  const a = await finish('网址 https://qwq.test/a?b=1👩🏽‍💻🇨🇳1️⃣\n    a != b');
+  assert.equal(a.text, '网址 https://qwq.test/a?b=1\n    a != b');
+  assert.equal(a.bubbles.join('\n'), a.text);
+  const count = store.messages(key, 20).length;
+  assert.deepEqual((await finish('🐋')).bubbles, []);
+  assert.equal(store.messages(key, 20).length, count);
+  bot.config.persona.emojiLevel = '正常';
+  bot.config.chat.emojiChance = 1;
+  bot.config.chat.privateMaxChars = 20;
+  const b = await finish('字'.repeat(18) + '👩🏽‍💻继续');
+  assert.equal(b.text, '字'.repeat(18) + '…');
+  assert.deepEqual(b.bubbles, [b.text]);
+  assert.equal(store.messages(key, 1)[0].text, b.text);
+});
+
+test('分开发送保留句尾符号、链接和剩余正文，表情用量只给本轮提示', async t => {
+  const { bot, cleanup } = makeBot();
+  t.after(cleanup);
+  bot.config.env.autoDetect = false;
+  bot.config.websearch.enabled = false;
+  bot.config.chat.maxBubbles = 2;
+  bot.config.persona.emojiLevel = '正常';
+  bot.config.chat.emojiChance = 0.4;
+  bot.rng = () => 0.9;
+  const decision = await bot.decide(privateMsg('分开发送'));
+  assert.match(promptOf(decision), /本轮不使用颜文字或 emoji/);
+  assert.equal(decision.msg.separateRequested, true);
+  const reply = await bot.finishReply(decision, '第一条！https://example.test/a?x=1。最后。');
+  assert.deepEqual(reply.bubbles, ['第一条！', 'https://example.test/a?x=1。最后。']);
+  assert.equal(decision.separateText, true);
+  bot.rng = () => 0.1;
+  const next = await bot.decide(privateMsg('再来一次'));
+  assert.doesNotMatch(promptOf(next), /本轮不使用颜文字或 emoji/);
 });
 
 test('私聊只去掉开头的明确称呼，正文、引号、名称前缀和缩进保留', t => {
@@ -266,6 +326,11 @@ test('管理员命令：状态 / 演示模式 / 主动接话 / 退出管理', as
   const st3 = await bot.decide(master('群聊主动接话 开'));
   assert.equal(config.group.freeChat, true);
   assert.match(st3.text, /已打开/);
+
+  for (const [command, name] of [['主动', '主动延伸话题'], ['观点', '主动表达观点'], ['顶嘴', '主动顶嘴']]) {
+    const changed = await bot.decide(master(command + ' 关'));
+    assert.equal(changed.text, '已关闭' + name + '。');
+  }
 
   const st4 = await bot.decide(master('退出管理'));
   assert.match(st4.text, /已关闭/);

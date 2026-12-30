@@ -3,7 +3,7 @@
 const { LIMITS } = require('../memory/constants');
 
 // 表达层不读取或改写人设存档；开关随当前配置构造，避免缓存旧值。
-const STANDING_ROAST = '主动顶嘴：开启。仅对已认证的主人保持嘴硬的口吻，不辱骂，不改变角色的感情、关系、事实判断或办事态度。';
+const STANDING_ROAST = '主动顶嘴：开启。对已认证的主人可以按人设和语境顶嘴或嘴硬，不辱骂，不改变角色的感情、关系、事实判断或办事态度。';
 
 function conversationPreferences(config) {
   const p = config.persona || {};
@@ -18,7 +18,12 @@ function conversationPreferences(config) {
   ].join('\n');
 }
 
-const KAOMOJI = ['(๑•̀ㅂ•́)و✧', '(´･_･`)', '(╯°□°)╯', 'qwq', '(｡•́︿•̀｡)', '( ˘ω˘ )', '(๑>؂<๑)', 'ᕕ( ᐛ )ᕗ', '（＝ω＝）', '(；´д｀)'];
+// 只在用户关闭表情时识别旧版颜文字，不能误删链接、文件名或变量里的 qwq。
+const DISABLED_FACES = /(?:\(๑•̀ㅂ•́\)و✧|\(´･_･`\)|\(╯°□°\)╯|(?<!\S)qwq(?!\S)|\(｡•́︿•̀｡\)|\( ˘ω˘ \)|\(๑>؂<๑\)|ᕕ\( ᐛ \)ᕗ|（＝ω＝）|\(；´д｀\))/gu;
+function stripEmoji(text) {
+  return text.replace(DISABLED_FACES, '').replace(/\p{RGI_Emoji}/gv, '').trim();
+}
+
 const EMOJI_LEVEL_CHANCE = { 关: 0, 少: 0.12, 正常: 0.3, 多: 0.65 };
 
 function maxCharsFor(config, msg = {}) {
@@ -42,11 +47,7 @@ function emojiLines(config) {
   const chance = Math.round(emojiChanceFor(config) * 100);
   return '【颜文字 / emoji】' + (chance === 0
     ? '已关闭，正文不使用。'
-    : `由发送层按 ${chance}% 的概率添加，正文不重复添加。`);
+    : `使用偏好 ${chance}%，按本轮设置、人设和语境选用。`);
 }
 
-function kaomojiPick(rng = Math.random) {
-  return KAOMOJI[Math.floor(rng() * KAOMOJI.length)] || KAOMOJI[0];
-}
-
-module.exports = { STANDING_ROAST, conversationPreferences, maxCharsFor, emojiLines, emojiChanceFor, kaomojiPick, KAOMOJI, EMOJI_LEVEL_CHANCE };
+module.exports = { STANDING_ROAST, conversationPreferences, maxCharsFor, emojiLines, emojiChanceFor, stripEmoji, EMOJI_LEVEL_CHANCE };

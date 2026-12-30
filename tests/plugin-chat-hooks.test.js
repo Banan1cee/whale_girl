@@ -184,8 +184,6 @@ test('chat.pre_reply wake：本来不回复的群消息被强制回复（reason 
 test('chat.before_send：改写结果进入 finalize，按最终文本拆分/落库', async () => {
   const { bot, store, cleanup } = makeBot();
   try {
-    // 这里只验证改写/拆泡顺序，固定随机源以排除宿主概率追加表情的干扰。
-    bot.rng = () => 0.999;
     fakeCapabilities(bot, { 'chat.before_send@1': { handler: () => ({ text: '一\n\n二' }) } });
     const decision = await bot.decide(msg('拆分用例'));
     const result = await bot.finishReply(decision, '原文');

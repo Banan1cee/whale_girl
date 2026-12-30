@@ -204,8 +204,6 @@ test('全接管请求开始前已取消时不调用接管入口', async () => {
 
 function makeTakeoverBot() {
   const config = structuredClone(DEFAULT_CONFIG);
-  // 关闭随机补表情：否则纯标点可能被宿主补一个 emoji 气泡，就不再是「无正文」的用例。
-  config.chat.emojiChance = 1e-9;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-takeover-quota-'));
   const store = new Store({ file: path.join(dir, 'store.json'), limits: config.memory });
   const bot = new Bot({
@@ -241,9 +239,9 @@ test('全接管结果阶段：取消与空回复不占配额，正常回复走�
       bot.finishTakeoverReply(msg, { action: 'reply', reply: '   ' }),
       { action: 'ignore', reason: 'empty_reply' },
     );
-    // 纯标点会被气泡清理整条丢掉：清理后没有可发正文，也不能留下助手记录。
+    // 内部时间标记会被清理：清理后没有可发正文，也不能留下助手记录。
     assert.deepEqual(
-      bot.finishTakeoverReply(msg, { action: 'reply', reply: '。' }),
+      bot.finishTakeoverReply(msg, { action: 'reply', reply: '[01-02 03:04]' }),
       { action: 'ignore', reason: 'empty_reply' },
     );
     assert.equal(bot.store.messages(key, 10).filter(row => row.role === 'assistant').length, 0,
