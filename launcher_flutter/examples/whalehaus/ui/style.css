@@ -64,7 +64,10 @@ button:not(.glass):active:enabled { transform:scale(.969) }
 .muted { color:var(--muted) }
 #shell { display:flex; height:100%; position:relative; isolation:isolate; overflow:clip }
 .ambient { transform:translateZ(0); position:absolute; inset:0; background: center center/cover no-repeat url("daylight.png"); z-index:-1; pointer-events:none }
-.night .ambient { background-image:url("midnight.png") }
+.ambient::before { content:"";position:absolute;inset:0;background:center/cover no-repeat url("midnight.png");opacity:0;transition:opacity .26s ease-in-out }
+.night .ambient::before {opacity:1}
+.solid .ambient::before {display:none}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){.ambient::before{display:none}}
 #shade,#mobileMenu { display:none }
 #startup,#toast { position:fixed; z-index:10; text-align:center; max-width:min(450px,92vw); left:50%; transform:translateX(-50%); border-radius:24px; padding:13px 24px; box-shadow:0 8px 30px #12275029 }
 #startup { top:44%; background:var(--card); color:var(--ink) }
@@ -561,12 +564,8 @@ textarea.field { resize:vertical; min-height:80px }
   .primary { padding-inline:15px }
   .setting small { font-size:12px }
 }
-::view-transition-old(root),::view-transition-new(root) { animation:none; mix-blend-mode:normal }
-::view-transition-new(root) { animation:dissolve .27s ease-in-out both }
-@keyframes dissolve { from { opacity:0 } to { opacity:1 } }
-.tone-swap *, .tone-swap *::before, .tone-swap *::after {transition:none !important}
 @media (prefers-reduced-motion:reduce) {
-  *,*::before,*::after,::view-transition-new(root) { transition:none !important; animation:none !important }
+  *,*::before,*::after { transition:none !important; animation:none !important }
 }
 .still *, .still *::before, .still *::after { transition:none !important; animation:none !important }
 .paused * { animation-play-state:paused !important }
@@ -612,7 +611,7 @@ textarea.field { resize:vertical; min-height:80px }
   .glass-snapshot { display:none }
 }
 
-/* 侧栏用稳定的整层材质。收展时由浏览器在新旧布局之间补间，避免画布重采样。 */
+/* 侧栏材质保持固定的采样尺寸，收展时只改变可见边缘。 */
 #rail {
   background:linear-gradient(135deg,#ffffff35,transparent 60%),color-mix(in srgb,var(--card) 74%,transparent);
   backdrop-filter:blur(18px) saturate(135%);
@@ -622,19 +621,3 @@ textarea.field { resize:vertical; min-height:80px }
 .night #rail { background:color-mix(in srgb,var(--card) 80%,transparent);box-shadow:inset 0 1px 1px #fff4,0 12px 30px #0205152e }
 .solid #rail {background:var(--card);backdrop-filter:none}
 @media (prefers-reduced-transparency:reduce){#rail{background:var(--card);backdrop-filter:none}}
-.rail-swap #rail {view-transition-name:rail}
-.rail-swap #workspace {view-transition-name:workspace}
-.rail-swap::view-transition-group(rail),.rail-swap::view-transition-group(workspace) {
-  animation-duration:300ms;animation-timing-function:cubic-bezier(.333333,1,.666667,1)
-}
-.rail-swap::view-transition-image-pair(rail),.rail-swap::view-transition-image-pair(workspace){
-  isolation:isolate;overflow:hidden;
-}
-.rail-swap::view-transition-image-pair(rail){border-radius:calc(var(--round) + 6px)}
-.rail-swap::view-transition-old(rail),.rail-swap::view-transition-new(rail) {
-  height:100%;object-fit:cover;object-position:left center;
-}
-.rail-swap::view-transition-old(workspace),.rail-swap::view-transition-new(workspace) {
-  height:100%;object-fit:fill;
-}
-.rail-swap::view-transition-new(root){animation:none}

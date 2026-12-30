@@ -152,5 +152,77 @@ textarea.sheet-input {resize:vertical;min-height:85px;line-height:1.7}
 #rail #night:hover {background-color:var(--card)}
 #rail #night .ic {width:17px;height:17px}
 @media(min-width:681px) and (max-width:1020px){#night span {display:none}}
-@media(min-width:1021px){.compact #night span {display:none}}
 @media(max-height:580px){#rail #night {min-height:29px;margin-top:3px}}
+
+/* 标记固定在标签容器的坐标系里，滚动、换行和中途改选都只移动这一个玻璃底片。 */
+.section-tabs {position:relative;isolation:isolate}
+.section-tabs .section-tab {
+  position:relative;z-index:1;transform-origin:center;font-weight:600;
+}
+.section-tabs .section-tab[aria-pressed=true],.night .section-tabs .section-tab[aria-pressed=true] {
+  background:transparent;box-shadow:none;color:#fff;
+}
+.tab-marker {
+  position:absolute;pointer-events:none;z-index:0;border-radius:999px;transform-origin:0 0;
+  background:linear-gradient(145deg,#296fff,#1344d3);
+  box-shadow:inset 0 1px 2px #fffa,inset 0 -1px 2px #1855e956,0 3px 9px #11389430;
+}
+.night .tab-marker { background:linear-gradient(155deg,#296fff,#1349c4) }
+.section-tab[aria-pressed=true]::after {
+  content:"";position:absolute;inset:0;z-index:-1;background:var(--glass-accent);opacity:0;
+  border-radius:inherit;pointer-events:none;animation:mark-arrival .22s ease-out both;
+}
+:is(.sheet-button,.section-tab,.nav-link,#collapse,#night,.preset-list button) {
+  position:relative;isolation:isolate;overflow:clip;
+}
+.surface-light {
+  position:absolute;inset:0 auto auto 0;z-index:2;width:100px;height:62px;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 50%,#ffffff4d,#fff2 39%,#9bdcff12 55%,transparent 71%);
+  border-radius:50%;will-change:transform;
+}
+.night .surface-light {opacity:.66}
+.solid .surface-light,.still .surface-light {display:none}
+@media (prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  .surface-light {display:none}
+}
+@media (forced-colors:active) {
+  .section-tabs .section-tab[aria-pressed=true] {outline:2px solid Highlight;outline-offset:-3px}
+}
+#title,#date,#details,#home {transform-origin:0 0}
+.inside .toolbar {margin-inline:0}
+
+/* 正文始终有完整的合成空间。玻璃只裁切最右侧，图标中心不随文字宽度漂移。 */
+@media(min-width:1021px) {
+  #rail,.compact #rail {
+    --cut:0px;--rail-time:.32s cubic-bezier(.22,.76,.19,1);
+    flex-basis:var(--width);margin-right:calc(80px - var(--width));padding-inline:9px;
+    clip-path:inset(0 var(--cut) 0 0 round calc(var(--round) + 6px));
+    transition:clip-path var(--rail-time);
+  }
+  .compact #rail {--cut:calc(var(--width) - 80px)}
+  .content {padding-left:calc(var(--margin) + var(--width) - 80px);max-width:calc(1550px + var(--width) - 80px)}
+  .compact .content {padding-left:var(--margin);max-width:1550px}
+  #rail .brand,.compact #rail .brand {padding:0 0 0 8px;justify-content:flex-start;position:relative}
+  #rail .brand .logo,#rail .brand-type,#rail .nav-link > span,#rail #night span {
+    display:block;white-space:nowrap;transition:opacity .15s ease .09s,translate var(--rail-time);
+  }
+  .compact #rail :is(.brand .logo,.brand-type,.nav-link > span,#night span) {
+    opacity:0;translate:-8px;transition-delay:0s;pointer-events:none;
+  }
+  #rail #collapse,.compact #rail #collapse {
+    position:absolute;right:0;width:36px;height:36px;margin:0;
+    transition:translate var(--rail-time),color .18s,background-color .18s;
+  }
+  #rail #collapse .ic {width:20px;height:20px}
+  .compact #rail #collapse {translate:calc(0px - var(--cut) - 13px)}
+  #rail #nav .nav-link,#rail #night {
+    justify-content:flex-start;padding-inline:18px 8px;white-space:nowrap;
+    transform-origin:28px center;
+  }
+  #rail #nav .nav-link .ic {width:20px;height:20px;flex:none}
+  #rail #night {padding-left:19.5px}
+  #rail #nav hr,#rail #night,#rail .nav-link::before,#rail #cursor {
+    clip-path:inset(0 var(--cut) 0 0 round 999px);
+    transition:clip-path var(--rail-time),opacity .14s,background-color .18s;
+  }
+}

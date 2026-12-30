@@ -65,8 +65,19 @@ async function main() {
     const example = validate(path.join(__dirname, '../launcher_flutter/examples/whalehaus'));
     assert.equal(example.files.size, 17);
     assert.equal(example.manifest.version, '2.3.0');
+    // 整窗快照会阻塞高刷新率下的连续收展。只允许主题内部对局部元素做补间。
+    const app = example.files.get('ui/app.js').toString();
+    const css = example.files.get('ui/style.css').toString();
+    const sheet = example.files.get('ui/workbench.css').toString();
+    assert.equal(app.includes('startViewTransition'),false);
+    assert.equal(css.includes('::view-transition'),false);
+    for(const cue of ['resizeRail','tabBox','moveTab','tactile','matchCharacter']) {
+      assert.equal(app.includes('function '+cue+'('),true,cue);
+    }
+    for(const cls of ['.tab-marker','.surface-light','--cut'])assert.equal(sheet.includes(cls),true,cls);
+    for(const asset of ['jingjing.png','working.webp','preferences.webp'])assert.ok(example.files.has('ui/'+asset));
     assert.equal(createHash('sha256').update(zip(example.files)).digest('hex'),
-      '3571b2434ba076b24c2714e952bf4b4840d6670f45446f3e7ebfe8b3a8042cb7');
+      '726faf3a0d69d85155caef0710d013616effe1a0f4d1c03ff7fec1b1428e0e5f');
     const project = path.join(dir, 'my-glass');
     initialize(project, 'whalehaus');
     const files = validate(project).files;
