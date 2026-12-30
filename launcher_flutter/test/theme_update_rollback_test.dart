@@ -19,8 +19,6 @@ Uint8List themeZip(String version) {
     'description': 'Theme',
     'entry': 'theme.json',
     'runtime': 'theme-runtime',
-    'provides': <String, dynamic>{},
-    'calls': <String>[]
   };
   final theme = {
     'schema': 1,

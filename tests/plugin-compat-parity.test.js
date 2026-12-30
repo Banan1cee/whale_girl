@@ -1,14 +1,8 @@
 'use strict';
 
 /**
- * compat 清单字段的三端一致性：宿主 Node 运行时、启动器 C# 安装校验（tests/plugin-market）
- * 与市场 validate.py（market/test_validate.py）必须接受/拒绝同一批清单。
- *
- * 这里做两件事：
- * 1. 用同一份非法用例集合驱动真实的 validateManifest，确认 Node 的判定就是注册表
- *    manifest.compat 的 values/levels/runtime —— 不是另抄一份规则；
- * 2. 市场仓库在场时，核对它 protocol.json 里随仓库拷贝的注册表和宿主注册表的 compat
- *    策略逐字段相同，避免市场侧按旧策略放行。
+ * 核对内核 compat 校验、Flutter 权限表与市场保存的宿主注册表。
+ * 市场可以对新投稿施加更窄的规则，例如拒绝 api3 兼容包。
  */
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -22,6 +16,12 @@ const { UnifiedPluginRuntime } = require('../src/services/unifiedPluginRuntime')
 const registry = require('../src/services/pluginProtocolRegistry.json');
 
 const policy = registry.manifest.compat;
+test('Flutter 权限与内核注册表同步', () => {
+  const { render, target } = require('../scripts/generate-plugin-permissions');
+  assert.equal(fs.readFileSync(target, 'utf8').replaceAll('\r\n', '\n'), render(),
+    '请执行 node scripts/generate-plugin-permissions.js');
+});
+
 const APP = { appVersion: '4.3.0' };
 // 与 tests/plugin-market/Program.cs、test_validate.py 的用例名一一对应。
 const VALUE_CASES = ['api4', 'API3', '', ' api3', 'api3.0'];
@@ -139,19 +139,17 @@ test('安装期 Runtime 读取同一份清单时也拒绝 api3 映射不到的 p
   assert.equal(runtime.read('plain-tool').compat, undefined, '不声明 compat 的 tool 合法');
 });
 
-test('市场仓库的协议拷贝与宿主注册表 compat 策略一致', t => {
+test('市场仓库的协议拷贝与当前宿主的注册表一致', t => {
   const root = process.env.WHALE_MARKET_DIR
-    || path.join(__dirname, '..', '..', 'whale-girl-plugins');
+    || path.join(__dirname, '..', '..', 'WG-plugins');
   const file = path.join(root, 'protocol.json');
-  if (!fs.existsSync(file)) {
-    t.diagnostic(`市场仓库不在 ${root}，跳过协议拷贝核对（设置 WHALE_MARKET_DIR 可启用）`);
-    return;
+  if (!process.env.WHALE_MARKET_DIR && !fs.existsSync(file)) {
+    return t.skip('缺少市场仓库，可用 WHALE_MARKET_DIR 指定路径');
   }
   const copy = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.ok(copy.registry && copy.registry.manifest, 'protocol.json 缺少 registry.manifest');
   assert.deepEqual(copy.registry.manifest.compat, policy,
     '市场拷贝的 compat 策略与宿主注册表不同，市场会按旧策略放行或误拒');
   assert.deepEqual(copy.registry.levels, registry.levels, '市场拷贝的等级策略与宿主不同');
-  assert.deepEqual(copy.registry.manifest.allowed, registry.manifest.allowed,
-    '市场拷贝的清单字段白名单与宿主不同');
+  assert.deepEqual(copy.registry, registry, '市场协议与当前宿主存在差异，请检查接口与字段定义');
 });

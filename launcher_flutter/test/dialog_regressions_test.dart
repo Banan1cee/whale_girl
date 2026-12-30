@@ -41,7 +41,9 @@ class DialogMarket extends PluginMarketService {
     'level': 1,
     'runtime': 'wasm-restricted',
     'entry': 'plugin.wasm',
-    'provides': <String, dynamic>{},
+    'provides': {
+      'tool.run@1': {'mode': 'tool', 'scope': 'manual'}
+    },
     'calls': <String>[],
     'settingsSchema': {
       'type': 'object',

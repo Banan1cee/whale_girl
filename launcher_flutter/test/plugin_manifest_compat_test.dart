@@ -16,7 +16,9 @@ Map<String, dynamic> baseManifest() => <String, dynamic>{
       'level': 1,
       'runtime': 'wasm-restricted',
       'entry': 'plugin.wasm',
-      'provides': <String, dynamic>{},
+      'provides': {
+        'tool.run@1': {'mode': 'tool', 'scope': 'manual'}
+      },
       'calls': <String>[],
       'description': '测试版本与代次校验。',
     };
