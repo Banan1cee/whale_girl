@@ -3,7 +3,7 @@
   "id": "whalehaus",
   "name": "鲸鲸 · 玻璃构成",
   "author": "Codex",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "type": "full",
   "preview": "ui/cover.png",
   "compatibility": {
@@ -62,7 +62,11 @@
     "features.embed",
     "features.invoke",
     "settings.fields.read",
-    "settings.fields.write"
+    "settings.fields.write",
+    "stickers.read",
+    "stickers.preview",
+    "plugins.read",
+    "bridge.read"
   ],
   "settings": [
     {
@@ -115,7 +119,9 @@
       "ui/liquid-glass.js",
       "ui/liquid-glass.css",
       "ui/controls.js",
-      "ui/workspace.css"
+      "ui/workspace.css",
+      "ui/workbench.css",
+      "ui/workbench.js"
     ],
     "chrome": {
       "controls": {

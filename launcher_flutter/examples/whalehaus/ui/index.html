@@ -31,7 +31,9 @@ SOFTWARE.
   <link rel="stylesheet" href="liquid-glass.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="workbench.css">
   <script defer src="controls.js"></script>
+  <script defer src="workbench.js"></script>
   <script defer src="liquid-glass.js"></script>
 </head>
 <body>
@@ -98,6 +100,9 @@ SOFTWARE.
         <button id="collapse" class="icon-btn" aria-label="收起侧栏" title="收起侧栏"><svg class="ic"><use href="#i-panel"/></svg></button>
       </div>
       <nav id="nav" aria-label="工作台页面"></nav>
+      <button id="night" aria-label="玻璃主题深色模式" aria-pressed="false" title="玻璃主题 · 切换至深色">
+        <svg class="ic"><use href="#i-night"/></svg><span>切换至深色</span>
+      </button>
     </aside>
     <main id="workspace">
       <div class="content">
@@ -110,7 +115,6 @@ SOFTWARE.
               <svg class="ic"><use href="#i-search"/></svg><span>全部功能</span><kbd>Ctrl K</kbd>
             </button>
             <button id="refresh" class="glass icon-btn" data-glass-interactive aria-label="刷新数据" title="刷新数据"><svg class="ic"><use href="#i-refresh"/></svg></button>
-            <button id="night" class="glass icon-btn" data-glass-interactive aria-label="深色模式" title="切换深色模式" aria-pressed="false"><svg class="ic"><use href="#i-night"/></svg></button>
             <div id="systemBar" class="glass pill" data-glass-bezel="13" data-glass-blur="9" data-glass-bend="out" role="group" aria-label="鲸鲸系统操作"></div>
           </div>
         </header>

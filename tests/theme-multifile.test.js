@@ -63,10 +63,10 @@ async function main() {
     write('ui/title.txt', 'x'.repeat(262145));
     assert.throws(() => validate(dir));
     const example = validate(path.join(__dirname, '../launcher_flutter/examples/whalehaus'));
-    assert.equal(example.files.size, 15);
-    assert.equal(example.manifest.version, '2.2.0');
+    assert.equal(example.files.size, 17);
+    assert.equal(example.manifest.version, '2.3.0');
     assert.equal(createHash('sha256').update(zip(example.files)).digest('hex'),
-      '17f12dd6d45f7b1edfd7325d0e6f40f912a74c2f519c39ac02c99ebe3a9de828');
+      '3571b2434ba076b24c2714e952bf4b4840d6670f45446f3e7ebfe8b3a8042cb7');
     const project = path.join(dir, 'my-glass');
     initialize(project, 'whalehaus');
     const files = validate(project).files;

@@ -270,8 +270,8 @@ window.createWhaleControls = function createWhaleControls(ui) {
       field('appearance','外观','textarea',{maxLength:4000});
       field('background','经历','textarea',{maxLength:12000});
       section('表达方式与上下文');
-      field('privateMaxChars','私聊字数上限','number',{min:40,max:800});
-      field('groupMaxChars','群聊字数上限','number',{min:20,max:300});
+      field('privateMaxChars','私聊字数上限','number',{min:40,max:4000});
+      field('groupMaxChars','群聊字数上限','number',{min:20,max:4000});
       field('maxBubbles','最多分几条消息','number',{min:1,max:8});
       field('emojiChance','颜文字用量（0 到 1）','number',{min:0,max:1,step:'any'});
       field('historyTurns','私聊历史条数','number',{min:4,max:400});
@@ -344,8 +344,8 @@ window.createWhaleControls = function createWhaleControls(ui) {
     load('提醒规则',()=>sdk.reminders.getSettings(),data=>{
       const {field,save}=fields(data);
       field('enabled','开启提醒','switch');
-      field('maxPerDay','每日上限（次）','number',{min:0,max:100000,required:true,tip:'0 表示不限'});
-      field('quietAfterMinutes','刚聊过先跳过（分钟）','number',{min:0,max:100000,required:true,tip:'0 表示不跳过'});
+      field('maxPerDay','每日上限（次）','number',{min:0,max:200,required:true,tip:'0 表示不限'});
+      field('quietAfterMinutes','刚聊过先跳过（分钟）','number',{min:0,max:1440,required:true,tip:'0 表示不跳过'});
       save(p=>sdk.reminders.updateSettings(p),'保存规则','提醒规则已保存');
     });
   }
@@ -542,5 +542,5 @@ window.createWhaleControls = function createWhaleControls(ui) {
     if (scope==='actions') return catalog;
     return entries;
   }
-  return {choice,toggle,shortcuts,results,catalog,actions,close,runtimeMenu};
+  return {choice,toggle,shortcuts,results,catalog,actions,close,runtimeMenu,presetRow,statuses};
 };

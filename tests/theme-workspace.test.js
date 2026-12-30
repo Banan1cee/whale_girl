@@ -65,6 +65,18 @@ async function main() {
       await assert.rejects(api.pages.describe('persona.profile'),{code:'FEATURE_INACTIVE'});
       await assert.rejects(api.pages.describe('status.host',{signal:{aborted:true}}),{code:'FEATURE_CANCELLED'});
       await assert.rejects(api.pages.execute('status.host','refresh'),{code:'FEATURE_INACTIVE'});
+      let actions=0;
+      for (const entry of entries.features) {
+        await api.navigation.navigate(entry.page);
+        const page=await api.pages.describe(entry.id);
+        assert.deepEqual(Array.from(page.actions,command=>command.action),entry.actions);
+        for (const command of page.actions) {
+          assert.ok(command.label && command.label!==command.action,entry.id+' '+command.action);
+          assert.equal(command.editor,!entries.models[entry.id].requests.includes(command.action));
+          actions++;
+        }
+      }
+      assert.equal(actions,290);
       assert.equal(typeof api.features.bind,'function');
       assert.equal(typeof api.features.run,'function');
       await assert.rejects(api.settings.updateFields({'deepseek.temperature':1}),{code:'PERMISSION_DENIED'});

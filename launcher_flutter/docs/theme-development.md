@@ -1,12 +1,12 @@
 # 开发和打包 HTML 主题
 
-完整示例采用 [Whalehaus 2.0.2 · 鲸鲸 · 玻璃构成](../examples/whalehaus)。目录保留原包的 15 个文件，包含内嵌的 Liquid Glass for the Web 许可。该示例声明 Windows、主题 SDK 1.1 和 `features.embed`。原清单的 4.9.3 是配套客户端的版本下限，普通 SDK 1.0 启动器不能运行。公开开发线请使用支持 SDK 1.1 的 4.10.0 启动器。应用时请核对权限。
+完整示例 [鲸鲸 · 玻璃构成 2.3.0](../examples/whalehaus) 是独立于 Dart 的 17 个主题文件，保留 Liquid Glass for the Web 的许可。仅配套 Windows 4.10，使用 SDK 1.1 的自绘页面能力。调用前请检查 `capabilities.get()` 的 `pageModels`。
 
 在仓库根目录运行以下命令，只需要 Node 22 或更新版本，无需安装 npm 依赖。
 
 ```sh
 node scripts/theme-dev.js validate launcher_flutter/examples/whalehaus
-node scripts/theme-dev.js pack launcher_flutter/examples/whalehaus artifacts/whalehaus-2.0.2.zip
+node scripts/theme-dev.js pack launcher_flutter/examples/whalehaus artifacts/whalehaus-2.3.0.zip
 node scripts/theme-dev.js serve launcher_flutter/examples/whalehaus 4173
 ```
 

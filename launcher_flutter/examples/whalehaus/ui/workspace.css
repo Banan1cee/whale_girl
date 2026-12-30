@@ -1,4 +1,4 @@
-/* Keep the native editor's layout anchor stationary during transitions. */
+/* 标题和正文共享一个可伸缩工作区。 */
 .inside #workspace { overflow:hidden }
 .inside .content { height:100%; min-height:0 }
 .inside #details {

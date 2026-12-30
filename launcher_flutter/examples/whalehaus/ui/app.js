@@ -111,7 +111,9 @@
     if (key === 'night') {
       root.dataset.glassTone = prefs.night ? 'dark' : 'light';
       $('#night use').setAttribute('href', prefs.night ? '#i-sun' : '#i-night');
-      $('#night').title = prefs.night ? '切换浅色模式' : '切换深色模式';
+      const mode=prefs.night?'切换至浅色':'切换至深色';
+      $('#night span').textContent=mode;
+      $('#night').title='玻璃主题 · '+mode;
       $('#night').setAttribute('aria-pressed', String(prefs.night));
     }
     if (key === 'compact') narrow();
@@ -355,7 +357,7 @@
     }
     const edit = button('text-btn','编辑快捷入口','action','edit');
     edit.append(icon('right'));
-    const about = panel('鲸鲸 · 玻璃构成', rows([['主题版本','2.2.0'],['鲸鲸版本', app.version],
+    const about = panel('鲸鲸 · 玻璃构成', rows([['主题版本','2.3.0'],['鲸鲸版本', app.version],
       ['主题接口',app.sdkVersion],['原创角色','上善无形']]),edit);
     // The glass renderer owns both pseudo-elements. Allocate actual layout
     // space to the illustrations so neither can sit over a switch.
@@ -370,7 +372,7 @@
   // The launcher owns the feature catalog. The theme owns how it is arranged.
   let features = [], featureMap = new Map(), current = '', handle, toolbar;
   const recent = new Map();
-  let changing = Promise.resolve(), expectedPage, focusPath;
+  let desk, focusPath;
   const local = {id:'themes.glass',page:'themes',label:'玻璃与动效',keywords:'透明度 晶透 侧栏 夜间',actions:[]};
   const firstChoice = {persona:'persona.profile', themes:local.id};
   const shortcuts = {
@@ -395,13 +397,14 @@
   });
   function featureIssue(e) {
     return ({
-      USER_CANCELLED:'已取消', FEATURE_UNAVAILABLE:'请检查当前功能的启用条件或等待加载完成。',
+      USER_CANCELLED:'已取消', STICKERS_OPERATION_FAILED:'图库暂不可用，请检查内核与图库开关。',
+      PERSONA_OPERATION_FAILED:'暂时无法读取人设，请检查连接。', FEATURE_UNAVAILABLE:'请检查当前功能的启用条件或等待加载完成。',
       FEATURE_BUSY:'正在处理另一项操作，请稍后再试。',
       SAVE_PENDING:'尚有更改未保存，已保留当前编辑区。请检查输入后重试。'
     })[e?.code] || hint(e,'暂时无法打开该功能，请重试。');
   }
   function syncStyle() {
-    for (const slot of [handle,toolbar]) slot?.update(featureStyle()).catch(error=>{
+    for (const slot of [toolbar]) slot?.update(featureStyle()).catch(error=>{
       if (error.code !== 'FEATURE_INACTIVE') toast(featureIssue(error));
     });
   }
@@ -415,15 +418,6 @@
     b.setAttribute('aria-pressed',String(item.id === current));
     b.title = item.label;
     return b;
-  }
-  // 旧版宿主缺少后台计算能力。编辑大面板使用磨砂材质，避免阻塞原生表单。
-  // 主题决定轨迹。宿主只接收一次采样结果，页面不逐帧同步坐标。
-  function panelMotion(direction) {
-    return {ms:300,reflow:Array.from({length:16},(_,i)=>1-(1-i/15)**3),frames:Array.from({length:16},(_,i)=>{
-      const remaining=(1-i/15)**3;
-      return [direction*.043*remaining,direction?0:.064*remaining,
-        1-.014*remaining,1-remaining];
-    })};
   }
   function workHeader(item, list) {
     const sub = el('div','work-heading');
@@ -459,7 +453,7 @@
     for(const element of $$('.glass',ops)) element.dataset.glassTier='b';
     return sub;
   }
-  async function pageShell() {
+  function pageShell(ready,travel) {
     const details = $('#details');
     const item = featureMap.get(current);
     if (!item) { details.replaceChildren(); return; }
@@ -502,13 +496,13 @@
       details.append(heading,box);
       showPrefs(box);
     } else {
-      // 功能区切换只替换标题和宿主绑定，保留玻璃材质和已有几何信息。
+      // 常驻玻璃底片只包围同一份 DOM 标题和正文，侧栏变化无需对齐另一层表单。
       const panel=$('.editor-panel',details);
       let slot;
       if (panel) {
         slot=$('.feature-slot',panel);
         $('.work-heading',panel).replaceWith(heading);
-        if (slot.firstChild) slot.replaceChildren();
+
       } else {
         slot=el('div','feature-slot');
         slot.setAttribute('role','region');
@@ -520,23 +514,7 @@
       }
       slot.setAttribute('aria-label',item.label);
       $('#workspace').scrollTop=0;
-      try {
-        const headerActions = capabilities.featuresInvoke ?
-          ['refresh', ...Array.from(heading.querySelectorAll('[data-invoke]'),b=>b.dataset.invoke)]
-            .filter(id=>item.actions.includes(id)) : [];
-        const options={...featureStyle(),field:focusPath,flat:true,headerActions};
-        if (sdk.features.prepare) {
-          const ticket=prevCommand;
-          const pending=await sdk.features.prepare(slot,item.id,{...options,motion:panelMotion(direction)});
-          handle=await pending.commit(()=>active && ticket===prevCommand);
-        } else {
-          handle=await sdk.features.mount(slot,item.id,options);
-        }
-      } catch (error) {
-        if(error.code==='FEATURE_CANCELLED')return;
-        const retry = button('pill primary','重新加载','action','retry-feature');
-        slot.replaceChildren(el('div','load-issue',el('p','',featureIssue(error)),retry));
-      }
+      handle=desk.show(slot,item,{ready,focusPath,direction:direction||travel});
     }
     tabs.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
     backdrop?.refresh();
@@ -568,8 +546,9 @@
         if (token===requestId) displayStats(data);
       } else if (force && current === local.id) {
         await Promise.all(Object.keys(prefs).map(readPref));
-      } else if (force && !quiet && featureMap.get(current)?.actions.includes('refresh')) {
-        return await invoke('refresh');
+      } else if (force && !quiet && handle) {
+        if (featureMap.get(current)?.actions.includes('refresh'))return await invoke('refresh');
+        return await handle.refresh();
       }
       if (force && !quiet && token===requestId) toast('已刷新');
     } catch (error) {
@@ -615,46 +594,48 @@
       ],{duration:240,easing:'cubic-bezier(.17,.74,.29,1)'});
     }
   }
+  let navTask=Promise.resolve(), desired;
+  const sent=new Map();
+  function selectInHost(key,change) {
+    desired=key;
+    navTask=navTask.catch(()=>{}).then(async()=>{
+      if(!active||change!==prevCommand||desired!==key)return;
+      sent.set(key,now());
+      try {await sdk.navigation.navigate(key);}
+      catch(error){sent.delete(key);throw error;}
+    });
+    return navTask;
+  }
   function navigate(key,feature='',source='user',field) {
     if (!active || !known(key) || (feature && featureMap.get(feature)?.page!==key)) return;
-    const change = ++prevCommand;
-    changing = changing.then(async () => {
-      if (change !== prevCommand || !active) return;
-      const id = feature || (key==='status' ? '' :
-        recent.get(key) || firstChoice[key] || features.find(f=>f.page===key)?.id);
-      if (id && featureMap.get(id)?.page !== key) return;
-      if (source !== 'retry' && source !== 'first' && key === page && current === id &&
-          focusPath === field && (!id || id===local.id || handle)) {
-        drawer(false);
-        return;
-      }
-      if (handle) {
-        await handle.dispose();
-        handle=undefined;
-        // 保存确认不能跳过。等待期间若又选了一页，只给最后一次选择挂载编辑器。
-        if (!active || change!==prevCommand) return;
-      }
-      if (source==='user' && key!==page && capabilities.themeNavigation) {
-        expectedPage=key;
-        await sdk.navigation.navigate(key);
-      }
-      if(!active || change!==prevCommand)return;
-      current=id;
-      focusPath=field;
-      if (id) recent.set(key,id);
-      drawPage(key, source==='first');
-      if (current) await pageShell();
-      if(active && change===prevCommand)readPage();
-    }).catch(async error => {
-      toast(featureIssue(error));
-      expectedPage=undefined;
-      if (current && current!==local.id && !handle && active) await pageShell();
-      if (source==='host' && key!==page && capabilities.themeNavigation) {
-        expectedPage=page;
-        await sdk.navigation.navigate(page).catch(()=>{});
-      }
-    });
-    return changing;
+    const id=feature || (key==='status' ? '' :
+      recent.get(key) || firstChoice[key] || features.find(f=>f.page===key)?.id);
+    if (id && featureMap.get(id)?.page!==key)return;
+    if (source!=='retry' && source!=='first' && key===page && current===id &&
+        focusPath===field && (!id || id===local.id || handle)){
+      drawer(false);
+      return handle?.loaded;
+    }
+    const change=++prevCommand;
+    const last=keys.indexOf(page);
+    const direction=Math.sign(keys.indexOf(key)-last)||1;
+    handle?.dispose();
+    handle=undefined;
+    // 先让主题同步响应。等待宿主选择页面只影响依赖当前页权限的请求。
+    const ready=(source==='user'||source==='retry')&&capabilities.themeNavigation?
+      selectInHost(key,change):Promise.resolve();
+    ready.catch(error=>{if(active&&change===prevCommand)toast(featureIssue(error));});
+    current=id;
+    focusPath=field;
+    if(id)recent.set(key,id);
+    drawPage(key,source==='first');
+    if(id && id!==local.id)pageShell(ready,direction);
+    else{
+      desk.leave().catch(()=>{});
+      if(id)pageShell(ready,direction);
+    }
+    readPage();
+    return handle?.loaded || ready;
   }
   function openFeature(id,source='user') {
     const f = featureMap.get(id);
@@ -767,6 +748,9 @@
   }
   function keypress(e) {
     if (e.isComposing || e.keyCode === 229) return;
+    if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='s' && handle?.submit && !$('dialog[open]')){
+      e.preventDefault();handle.submit();return;
+    }
     const dialog = $('dialog[open]');
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
@@ -848,6 +832,7 @@
     clearTimeout(nextPoll);
     clearTimeout(toastId);
     clearInterval(ticker);
+    desk?.dispose();
     events.abort();
     styler?.disconnect();
     for(const a of layoutMotion)a.cancel();
@@ -1086,8 +1071,9 @@
     }));
     unsub.push(sdk.events.on('navigation.changed', state => {
       const target=state?.page;
-      if (expectedPage===target) { expectedPage=undefined; return; }
-      expectedPage=undefined;
+      const pending=sent.get(target);
+      sent.delete(target);
+      if (pending!==undefined && now()-pending<1800) return;
       if (known(target) && target!==page) navigate(target,'','host');
     }));
     listen(window,'whale:features.search',find);
@@ -1142,7 +1128,7 @@
       // 预加载阶段无确认回调，实际激活后再决定哪些写入动作可用。
       try { capabilities = await sdk.capabilities.get() || caps; } catch { capabilities = caps; }
       if (events.signal.aborted) return;
-      if (!capabilities.featuresEmbed || !sdk.features) throw new Error('FEATURES_REQUIRED');
+      if (!capabilities.featuresEmbed || !capabilities.pageModels || !sdk.pages?.describe) throw new Error('FEATURES_REQUIRED');
       const [catalog,fields,nav]=await Promise.all([
         sdk.features.list(),capabilities.settingsFields ? sdk.settings.fields().catch(()=>[]) : [],
         sdk.navigation.getCurrent().catch(()=>initialNav)
@@ -1153,8 +1139,11 @@
       active=true;
       controls=window.createWhaleControls({
         sdk,$,el,icon,button,toast,hint,label,caps:capabilities,features,fields,
-        getStatus:()=>runtime,update:()=>{ if(active) readPage(true,true); }
+        getStatus:()=>runtime,update:()=>{ if(active){readPage(true,true);handle?.refresh();} }
       });
+      desk=window.createWhaleWorkspace({sdk,el,button,icon,toast,controls,fields,style:featureStyle,
+        issue:featureIssue,app,play,smooth,open:openFeature,caps:capabilities,
+        changed:session=>{handle=session;}});
       defaultLinks.forEach((key,i)=>{
         const op=controls.actions.get(key);
         if (op && !op.available) defaultLinks[i]=op.page;
@@ -1187,8 +1176,10 @@
       $('#shell').inert = true;
       $('#startup').hidden = false;
       $('#startup').textContent = error.message==='FEATURES_REQUIRED' ?
-        '请使用支持主题 SDK 1.1 的 Windows 配套启动器。' : '未能加载功能目录，请重启鲸鲸或用安全模式恢复内置外观。';
+        '请使用支持页面自绘的鲸鲸 4.10 Windows 配套启动器。' : '未能加载功能目录，请重启鲸鲸或用安全模式恢复内置外观。';
     }
   }
-  start();
+  // 本地预览可在首个微任务就返回 SDK 快照，必须先完成 defer 脚本的解析。
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});
+  else start();
 })();
