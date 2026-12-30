@@ -455,6 +455,56 @@ class _SettingsPageState extends State<SettingsPage> {
     return _fieldValues[field.path];
   }
 
+  InputRule? _fieldRule(SettingsFieldSpec field) {
+    if (field.numeric) {
+      // 组合控件的 max 只限制滑条，手填值使用单独的 inputMax。
+      final max = field.kind == 'sliderInput'
+          ? field.inputMax
+          : field.inputMax ?? field.max;
+      return numberRule(field.label, field.inputMin ?? field.min, max,
+          integer: field.isInteger);
+    }
+    if (field.kind == 'secret' && field.path != 'admin.spell') {
+      return lengthRule(field.label, 250);
+    }
+    return switch (field.path) {
+      'baseUrl' || 'visionBaseUrl' => lengthRule(field.label, 300),
+      'model' || 'visionModel' => lengthRule(field.label, 80),
+      'voice.baseUrl' => lengthRule(field.label, 500),
+      'voice.model' => lengthRule(field.label, 120),
+      'websearch.city' => lengthRule(field.label, 40),
+      'server.host' => lengthRule(field.label, 255),
+      'agentTools.plugins' => listRule(field.label, 32, 48, '\n'),
+      _ => null,
+    };
+  }
+
+  late final _chatControllers = {
+    'baseUrl': _baseUrl,
+    'model': _model,
+    'apiKey': _apiKey,
+    'deepseek.temperature': _temperature,
+    'deepseek.maxTokens': _maxTokens,
+    'deepseek.frequencyPenalty': _frequencyPenalty,
+    'deepseek.presencePenalty': _presencePenalty,
+    'deepseek.timeoutMs': _requestTimeout,
+  };
+
+  InputRules _groupRules(SettingsGroupSpec? group) {
+    if (group == null) return const {};
+    final rules = InputRules();
+    for (final field in group.fields) {
+      if (!_isTextLike(field) || !_fieldVisible(group, field)) continue;
+      final rule = _fieldRule(field);
+      if (rule == null) continue;
+      final controller = group.id == 'api.chat'
+          ? _chatControllers[field.path]
+          : _controllerFor(field);
+      if (controller != null) rules[controller] = rule;
+    }
+    return rules;
+  }
+
   Future<void> _saveGroup(SettingsGroupSpec group) async {
     _stageBusinessDrafts();
     final savedDraft = _businessSnapshot(group.id);
@@ -914,6 +964,7 @@ class _SettingsPageState extends State<SettingsPage> {
           if (section == null || section.startsWith('api.')) ...<Widget>[
             AutoSaveForm(
                 key: _apiForm,
+                rules: _groupRules(_apiGroup(_tab)),
                 save: () async {
                   if (_schema == null) throw StateError('请先读取设置');
                   if (_tab == 0) {
@@ -932,6 +983,7 @@ class _SettingsPageState extends State<SettingsPage> {
           if (section == null || section == 'admin')
             AutoSaveForm(
                 key: _adminForm,
+                rules: {_adminMinutes: numberRule('管理员有效期（分钟）', 1, 1440)},
                 save: _saveAdmin,
                 child: _schema == null
                     ? const SizedBox.shrink()
@@ -1522,7 +1574,10 @@ class _SettingsPageState extends State<SettingsPage> {
             ));
     if (group.section == 'api') return content;
     return AutoSaveForm(
-        key: _advancedForm, save: () => _saveGroup(group), child: content);
+        key: _advancedForm,
+        rules: _groupRules(group),
+        save: () => _saveGroup(group),
+        child: content);
   }
 
   String _fieldRequirement(SettingsFieldSpec field) {

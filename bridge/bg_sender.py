@@ -37,9 +37,11 @@ else:
     import uia_tree
 try:
     from bridge_log import safe_name, safe_text
+    from send_input import matches_text
     import uia_tree
 except ImportError:  # 测试里按 `bridge.bg_sender` 导入时走包内相对路径
     from .bridge_log import safe_name, safe_text
+    from .send_input import matches_text
     from . import uia_tree
 
 # 后台通道里的「固定等待」（秒）。这些都是防丢字/等控件就绪的保险，默认值来自线上实测；
@@ -984,8 +986,8 @@ def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15,
             return info, None, False
         value = info.get("value")
         observed = _composer_text(value)
-        if observed == expected:
-            return info, observed, True
+        if matches_text(value, expected):
+            return info, expected, True
         # WM_CHAR 逐字落入，UIA 连续读到同一段前缀也可能只是队列尚未排空。
         if attempt >= 3 and value == previous and observed:
             if not expected.startswith(observed):
@@ -1827,10 +1829,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
     log = log or _noop
     try:
         from send_attempt import operation_for_call, SendPreparationStopped
-        from send_input import matches_text
     except ImportError:
         from .send_attempt import operation_for_call, SendPreparationStopped
-        from .send_input import matches_text
     operation = operation_for_call(len(str(text or '')))
     if not operation.can_continue():
         raise SendPreparationStopped('background preparation stopped')
@@ -1853,7 +1853,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
         raise SendPreparationStopped('UIA navigation still running')
     version = _running_wechat_version(hwnd)
     # 4.2.2.13 的 ValuePattern 写入会激活微信，LegacyIAccessible 可在后台保留整段 Unicode。
-    use_value = foreground_guard is not None or version == (4, 2, 2, 13)
+    # 旧版微信也可能吞掉逐字投递的 CR/LF，多行必须整段写入再核对。
+    use_value = foreground_guard is not None or version == (4, 2, 2, 13) or "\n" in text
     foreground_value = foreground_guard is not None or (use_value and _has_foreground(hwnd))
     background_value = use_value and not foreground_value
     guard = foreground_guard or (background_guard if use_value else None)
@@ -1862,9 +1863,6 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             return False, "foreground_required"
         if foreground_guard is not None and (not chat or not foreground_guard()):
             return False, "foreground_changed"
-    elif not background_value:
-        # WM_CHAR 里的 CR/LF 可能被当作按键或被吞掉，整段 UIA 写入可保留多行。
-        text = re.sub(r"[ \t]*\n[ \t\n]*", " ", text)
     prefer_click = not version or version >= (4, 2)
     if not prefer_click and not allow_legacy_invoke:
         log("后台通道：输入前改用前台（wechatVersion=%s）" % ".".join(map(str, version)))
@@ -2054,7 +2052,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if chat and not _chat_is_target(info.get("chat"), chat)[0]:
                     sender.end_input()
                     return False, "chat_mismatch"
-                if observed == expected:
+                if matches_text(info.get("value"), expected):
                     break
                 log("后台通道：正文校验不符（编码=%s，预期长度=%d，回读长度=%s，稳定=%s）"
                     % (mode, len(expected), len(observed) if observed is not None else "未知", stable))
@@ -2082,7 +2080,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 mode = confirmed
 
             info = read_ui(hwnd)
-            if not _target_composer(info, chat) or _composer_text(info.get("value")) != expected:
+            if not _target_composer(info, chat) or not matches_text(info.get("value"), expected):
                 return abort()
             if skipped:
                 log("后台通道：GBK 编不了 %d 个字符，已跳过" % len(skipped))
@@ -2106,7 +2104,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if chat and not _chat_is_target(info.get("chat"), chat)[0]:
                     sender.end_input()
                     return False, "chat_mismatch"
-                if not _target_composer(info, chat) or _composer_text(info.get("value")) != expected:
+                if not _target_composer(info, chat) or not matches_text(info.get("value"), expected):
                     return abort()
                 xy = info.get("send_xy")
                 button = info.get("send_button")
@@ -2116,7 +2114,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 # 复核期间用户可能接管输入或弹出另一个对话框，旧坐标不能复用。
                 info = read_ui(hwnd)
                 xy, button = info.get("send_xy"), info.get("send_button")
-                if (not _target_composer(info, chat) or _composer_text(info.get("value")) != expected
+                if (not _target_composer(info, chat) or not matches_text(info.get("value"), expected)
                         or not xy or button is None or not button.IsEnabled):
                     return abort()
             if draft_key and (_composer_key(hwnd, info) != draft_key or info.get('value') != text):

@@ -1165,8 +1165,8 @@ class PluginMarketService {
     }
     const ranges = {
       'age': [1, 120],
-      'privateMaxChars': [40, 800],
-      'groupMaxChars': [20, 300],
+      'privateMaxChars': [40, 4000],
+      'groupMaxChars': [20, 4000],
       'historyTurns': [4, 400],
       'groupHistoryTurns': [2, 300],
       'maxBubbles': [1, 8],

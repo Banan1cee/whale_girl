@@ -25,10 +25,10 @@ void validatePluginSettings(Map<String, dynamic> schema, Object? value,
   }
   if (value is num) {
     if (schema['minimum'] is num && value < (schema['minimum'] as num)) {
-      invalid('小于最小值');
+      invalid('小于最小值 ${schema['minimum']}');
     }
     if (schema['maximum'] is num && value > (schema['maximum'] as num)) {
-      invalid('超过最大值');
+      invalid('超过最大值 ${schema['maximum']}');
     }
   }
   if (value is String) {
@@ -45,20 +45,20 @@ void validatePluginSettings(Map<String, dynamic> schema, Object? value,
     }
     final length = value.runes.length;
     if (schema['minLength'] is num && length < (schema['minLength'] as num)) {
-      invalid('文字过短');
+      invalid('文字过短，至少 ${schema['minLength']} 个字符');
     }
     if (schema['maxLength'] is num && length > (schema['maxLength'] as num)) {
-      invalid('文字过长');
+      invalid('文字过长，最多 ${schema['maxLength']} 个字符');
     }
   }
   if (value is List) {
     if (schema['minItems'] is num &&
         value.length < (schema['minItems'] as num)) {
-      invalid('条目过少');
+      invalid('条目过少，至少 ${schema['minItems']} 项');
     }
     if (schema['maxItems'] is num &&
         value.length > (schema['maxItems'] as num)) {
-      invalid('条目过多');
+      invalid('条目过多，最多 ${schema['maxItems']} 项');
     }
     final itemSchema = schema['items'];
     if (itemSchema is Map<String, dynamic>) {

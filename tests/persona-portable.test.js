@@ -77,3 +77,17 @@ test('主人资料在线离线成对保存，联系人自定义微信号只在�
   assert.deepEqual(local.config.persona.master.wxids, [entries[1].wxid]);
   assert.deepEqual(local.config.persona.master.ownerContacts.entries, entries.slice(1));
 });
+
+test('私聊群聊均可保存 4000 字，导出、预设和离线读取不缩回旧上限', async t => {
+  const app = await fixture(t);
+  const limits = { privateMaxChars: 4000, groupMaxChars: 4000 };
+  const check = persona => {
+    for (const [key, value] of Object.entries(limits)) assert.equal(persona[key], value, key);
+  };
+  check((await post(app, '/api/persona', limits)).persona);
+  check(presets.toPatch((await post(app, '/api/persona/export', {})).persona));
+  check(presets.toPatch({ privateMaxChars: '4000', groupMaxChars: '4001' }));
+  const body = { privateMaxChars: 4001, groupMaxChars: 5000 };
+  await saveLocalConfiguration(app.root, { path: '/api/persona', body }, {});
+  check(readSnapshot(app.root, {})['/api/persona'].persona);
+});

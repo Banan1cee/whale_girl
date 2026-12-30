@@ -1,8 +1,10 @@
 'use strict';
 
+const { LIMITS } = require('../memory/constants');
+
 // 可分享字段必须显式列出，绝不把整个 config、主人账号或权限配置放入人设包。
 const NUMBERS = Object.freeze({
-  age: [1, 120], privateMaxChars: [40, 800], groupMaxChars: [20, 300],
+  age: [1, 120], privateMaxChars: [40, LIMITS.maxOutputHard], groupMaxChars: [20, LIMITS.maxOutputHard],
   historyTurns: [4, 400], groupHistoryTurns: [2, 300], maxBubbles: [1, 8],
   emojiChance: [0, 1],
 });
@@ -30,4 +32,11 @@ function portableFields(data = {}, { local = false } = {}) {
   return out;
 }
 
-module.exports = { portableFields, NUMBERS, STRINGS, BOOLEANS };
+// 旧预设和表单也可能传数字字符串，不能在重新载入时套用另一套上限。
+function replyCharLimit(key, value) {
+  const [min, max] = NUMBERS[key];
+  const fallback = key === 'privateMaxChars' ? 140 : 70;
+  return Math.max(min, Math.min(max, Math.trunc(Number(value) || fallback)));
+}
+
+module.exports = { portableFields, replyCharLimit, NUMBERS, STRINGS, BOOLEANS };

@@ -203,6 +203,14 @@ class _BridgePageState extends State<BridgePage> {
     }
   }
 
+  late final InputRules _rules = {
+    _replyChance: numberRule('回话概率', 0, 100, integer: false),
+    _backChance: numberRule('回拍概率', 0, 100, integer: false),
+    _patCooldown: numberRule('拍一拍间隔', 0, 3600),
+    _patMax: numberRule('每小时次数', 0, 200),
+    _charGap: numberRule('打字间隔', 20, 80),
+  };
+
   Future<void> _saveCompatibility() async {
     if (!_configLoaded) throw StateError('请先读取桥接设置');
     _stageDraft();
@@ -532,6 +540,7 @@ class _BridgePageState extends State<BridgePage> {
     final logs = _filteredLogs;
     return AutoSaveForm(
         key: _form,
+        rules: _configLoaded ? _rules : const {},
         save: _saveCompatibility,
         child: PageScroll(
           child: Column(

@@ -58,6 +58,9 @@ class BackgroundWindowFixture(unittest.TestCase):
                     state['input_tick'] += 1
                 return True, skipped
 
+            def begin_input(self):
+                pass
+
             def end_input(self):
                 pass
 
@@ -81,7 +84,7 @@ class BackgroundWindowFixture(unittest.TestCase):
                 value = ''
             if state['modes'] and state['replace_while_reading']:
                 state['text'] += '手动输入'
-            return dict(nodes=[1] * state['node_count'], edit=object(), value=value, send_xy=(1, 2),
+            return dict(nodes=[1] * state['node_count'], edit=state.get('edit', object()), value=value, send_xy=(1, 2),
                         send_button=state['send_button'], chat=state['chat'])
 
         def clear(*args):
@@ -326,12 +329,60 @@ class LiveEncodingTests(BackgroundWindowFixture):
         self.assertEqual(self.state['sent'], [])
         self.assertEqual(self.state['text'], '')
 
-    def test_multiline_reply_stays_readable_on_input_that_drops_linebreaks(self):
-        self.state.update(actual='utf16', drop_linebreaks=True)
-        self.assertEqual(bg.send('第一段\r\n\r\n第二段', chat='测试群', hwnd=4242), (True, 'sent'))
-        self.assertEqual(self.state['sent'], ['第一段 第二段'])
-        self.assertEqual(self.state['modes'], ['utf16'])
+    def test_multiline_uses_whole_unicode_without_probing_or_flattening(self):
+        self.state.update(actual='utf16', drop_linebreaks=True, uia_ok=True)
+        legacy = SimpleNamespace(Value='', SetValue=Mock(side_effect=lambda text: self.state.update(text=text)))
+        self.state['edit'] = SimpleNamespace(GetLegacyIAccessiblePattern=lambda: legacy)
+        body = '第一段\r\n\r\n  第二段🐋\u2029' + '长文' * 1200 + r'C:\notes'
+        expected = body.replace('\r\n', '\n').replace('\u2029', '\n')
+        for foreground in (4242, 9876):
+            with self.subTest(foreground=foreground):
+                self.state.update(foreground=foreground, sent=[])
+                with patch.object(bg, '_uia_write', wraps=bg._uia_write) as write:
+                    self.assertEqual(bg.send(body, chat='测试群', hwnd=4242, char_mode='gbk'), (True, 'sent'))
+                self.assertEqual(self.state['sent'], [expected])
+                self.assertEqual(write.call_count, int(foreground == 4242))
+        legacy.SetValue.assert_called_once_with(expected)
+        self.assertEqual(self.state['modes'], [])
         self.assertEqual(self.state['probes'], [])
+        self.assertNotIn(4242, bg._DETECTED_MODES)
+
+    def test_multiline_readback_accepts_qt_paragraphs_and_wechat_faces(self):
+        legacy = SimpleNamespace(Value='', SetValue=Mock(side_effect=lambda _: self.state.update(text='一\u2029二\ufffc\n')))
+        self.state.update(foreground=9876, edit=SimpleNamespace(GetLegacyIAccessiblePattern=lambda: legacy))
+        self.assertEqual(bg.send('一\n二[微笑]', chat='测试群', hwnd=4242), (True, 'sent'))
+        self.assertEqual(self.state['clicks'], 1)
+
+    def test_multiline_without_safe_writer_requests_fallback_before_input(self):
+        self.state.update(foreground=9876, actual='utf16')
+        with patch.object(bg, '_running_wechat_version', return_value=(4, 2, 2, 13)):
+            self.assertEqual(bg.send('一\n二', chat='测试群', hwnd=4242), (False, 'foreground_required'))
+        self.assertEqual(self.state['modes'], [])
+        self.assertEqual(self.state['clicks'], 0)
+
+    def test_multiline_never_submits_a_prefix_or_collapsed_lines_or_retries(self):
+        self.state.update(foreground=9876, actual='utf16')
+        for actual in ('一', '一 二', '一二', '一\n二加字'):
+            with self.subTest(actual=actual):
+                self.state['text'] = ''
+                legacy = SimpleNamespace(Value='', SetValue=Mock(side_effect=lambda _: self.state.update(text=actual)))
+                self.state['edit'] = SimpleNamespace(GetLegacyIAccessiblePattern=lambda: legacy)
+                self.assertEqual(bg.send('一\n二', chat='测试群', hwnd=4242), (False, 'input_dirty'))
+                legacy.SetValue.assert_called_once()
+                self.assertEqual(self.state['text'], actual)
+                self.assertEqual(self.state['clicks'], 0)
+                self.assertEqual(self.state['clears'], 0)
+
+    def test_multiline_protects_legacy_draft_and_ambiguous_write(self):
+        legacy = SimpleNamespace(Value='草稿', SetValue=Mock(side_effect=RuntimeError('write failed')))
+        self.state.update(foreground=9876, actual='utf16', edit=SimpleNamespace(GetLegacyIAccessiblePattern=lambda: legacy))
+        self.assertEqual(bg.send('第一行\n第二行', chat='测试群', hwnd=4242), (False, 'input_not_empty'))
+        legacy.SetValue.assert_not_called()
+        legacy.Value = ''
+        self.assertEqual(bg.send('第一行\n第二行', chat='测试群', hwnd=4242), (False, 'input_dirty'))
+        legacy.SetValue.assert_called_once()
+        self.assertEqual(self.state['modes'], [])
+        self.assertEqual(self.state['clicks'], 0)
 
     def test_correct_encoding_with_a_dropped_character_does_not_retype_in_gbk(self):
         self.state.update(actual='utf16', short_first=True)
