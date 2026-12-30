@@ -17,7 +17,7 @@
 
 <p align="center"><a href="https://github.com/Banan1cee/whale_girl/releases/latest"><strong>Download for Windows</strong></a> · <a href="https://wgirl.zyyc.cc/">Website</a> · <a href="接入微信.md">Setup guide</a> · <a href="https://github.com/Banan1cee/whale_girl/issues">Report an issue</a></p>
 
-> **Version note:** This document also covers development features on the main branch (such as the built-in knowledge base and Linux / Docker). The current official installer is still 4.6.4; see [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) for the features available in a published version.
+> This guide also covers features in development. See [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) for the features and limitations of each published build.
 
 A local-first AI companion for WeChat. She replies in group chats, remembers what people tell her, sends stickers, voice messages and daily diary entries, learns facts you teach her, and can wear a theme you like. Launching, settings, personas, the knowledge base, plugins and diagnostics all live in one Flutter launcher.
 
@@ -45,7 +45,7 @@ It feels good to bring Whale Girl home. It feels even better to see you here.
 ## Requirements
 
 - Windows 10 or 11; Linux is an Ubuntu 24.04 x86_64 code baseline (official support awaits on-device certification)
-- A logged-in WeChat 4.x account (a secondary account is recommended)
+- A logged-in account on a [compatible WeChat version](接入微信.md) (a secondary account is recommended)
 - One model service, such as DeepSeek, Zhipu GLM, SiliconFlow, Qwen, Doubao, OpenCode, or any OpenAI-compatible endpoint
 - Ollama and other local endpoints do not need an API key if they do not require authentication
 - Run WeChat and Whale Girl at the same privilege level. Use ordinary Windows permissions for mobile control.
@@ -56,7 +56,7 @@ It feels good to bring Whale Girl home. It feels even better to see you here.
 1. Download `whale-girl-<version>-setup.exe` from [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) and run it.
 2. Open the **Whale Girl** desktop shortcut.
 3. Open **Settings → API access**, choose a model provider, and enter an API key if required. Ollama and other local endpoints need no key when they don't require authentication. Vision, voice recognition and search can each be configured on their own tabs on the same page.
-4. Open **Persona**, fill in her name, how she addresses you, personality and so on, and add one or more owners under **Owner accounts** (WeChat internal IDs are recommended). For long-term material, add or import TXT / Markdown entries under **Context & memory → Knowledge**; the private / group history limits and clearing one conversation's memory are in the same section.
+4. Open **Persona**, fill in her name, how she addresses you, personality and so on, and select one or more private chat contacts under **Owner accounts**. For long-term material, add or import TXT / Markdown entries under **Context & memory → Knowledge**; the private / group history limits and clearing one conversation's memory are in the same section.
 5. Open **WeChat bridge**, select the account, then press **Start**.
 6. Wait until the Status page shows both the kernel and the bridge as running, then send a direct message to test a reply.
 
