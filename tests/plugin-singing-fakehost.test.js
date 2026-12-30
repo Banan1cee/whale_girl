@@ -17,8 +17,8 @@
  * 该项是硬断言：市场把三个插件的调试导出删掉之后（2026-11-26），再加回来必须立刻变红。
  *
  * 跑法：node tests/plugin-singing-fakehost.test.js
- * 市场仓库不在时整份跳过（与 tests/plugin-followup-compat.test.js 的口径一致），
- * 可用 WHALE_MARKET_DIR 指向别的市场检出。
+ * 本测试会载入 4 级代码，使用 WHALE_MARKET_DIR 显式指定已检查的市场检出。
+ * 只批准文本与翻唱两种模拟发送，额外声明不自动获得授权。
  */
 
 const assert = require('node:assert/strict');
@@ -31,7 +31,7 @@ const {
   registry, fakeCoverCli, loadPlugin, createFakeHost, contextFor, invokeProvider,
 } = require('./fixtures/fake-host');
 
-const MARKET = process.env.WHALE_MARKET_DIR || path.join(__dirname, '..', '..', 'whale-girl-plugins');
+const MARKET = process.env.WHALE_MARKET_DIR;
 const PLUGIN_IDS = ['breeze-sing', 'breezeblue-sing'];
 const SEND = 'message.send@1';
 const SEND_COVER = 'message.sendCover@1';
@@ -45,11 +45,11 @@ const privateMessage = text => ({
 });
 const preReplyInput = text => ({ message: groupMessage(text), localWechat: false });
 
-/** 队列里一条「已经唱好」的成品：README 说它只能留在本机，不能当微信语音发。 */
+/** 订单、CLI 队列和本地成品使用同一个 ID。发送时只准传 coverId。 */
 const readyOrder = {
   id: 'order-ready-1', song: '起风了', artist: '买辣椒也用券', status: 'ready',
-  engine: 'seedvc', hasAudio: true, durationSec: 54, requester: '甲',
-  source: 'C:/fake-cover/orders/order-ready-1/source.wav',
+  engine: 'seedvc', hasAudio: true, durationSec: 1, requester: '甲',
+  source: 'work/order-ready-1/cover.wav',
   createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
   group: { id: 'g1', name: '示例群' },
 };
@@ -79,6 +79,24 @@ function makeLab() {
   fs.mkdirSync(stateDir, { recursive: true });
   fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(ordersFile, JSON.stringify([readyOrder]));
+  // 1 秒、8 kHz、单声道 16 位静音 PCM。用真实文件验证成品可读性和时长。
+  const wave = Buffer.alloc(44 + 16000);
+  wave.write('RIFF', 0);
+  wave.writeUInt32LE(wave.length - 8, 4);
+  wave.write('WAVEfmt ', 8);
+  wave.writeUInt32LE(16, 16);
+  wave.writeUInt16LE(1, 20);
+  wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(8000, 24);
+  wave.writeUInt32LE(16000, 28);
+  wave.writeUInt16LE(2, 32);
+  wave.writeUInt16LE(16, 34);
+  wave.write('data', 36);
+  wave.writeUInt32LE(wave.length - 44, 40);
+  fs.mkdirSync(path.join(dataDir, 'orders'));
+  fs.mkdirSync(path.join(dataDir, 'work', readyOrder.id), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'orders', readyOrder.id + '.json'), JSON.stringify(readyOrder));
+  fs.writeFileSync(path.join(dataDir, readyOrder.source), wave);
   return {
     base, stateDir, dataDir, ordersFile,
     settings: { coverCli: fakeCoverCli, dataDir, engine: 'seedvc', maxSeconds: 54, onlyGroup: true, autoRender: true },
@@ -108,10 +126,16 @@ async function pluginChecks(pluginId) {
 
     /* A. 清单：必须过宿主自己的清单校验，声明的能力全部在注册表里。 */
     const raw = fs.readFileSync(path.join(dir, 'plugin.json'));
-    const validated = validateManifest(raw, { appVersion: '4.3.0' });
+    const validated = validateManifest(raw);
     assert.equal(validated.level, 4, '4 级 node-full');
     assert.equal(validated.runtime, 'node-full');
-    assert.deepEqual(validated.calls.sort(), [SEND, SEND_COVER].sort(), '文本与原音频能力分开授权');
+    for (const capability of [SEND, SEND_COVER]) {
+      assert.ok(validated.calls.includes(capability), '缺少独立发送声明 ' + capability);
+    }
+    for (const capability of validated.calls) {
+      assert.ok(registry.calls[capability]?.enabled !== false &&
+        registry.levels['4'].calls.includes(capability), '不支持的调用 ' + capability);
+    }
     const declared = Object.keys(manifest.provides).sort();
     assert.deepEqual(declared, ['chat.pre_reply@1', 'task.tick@1', 'tool.run@1'], 'provides 与 README 一致');
     for (const name of declared) {
@@ -129,11 +153,12 @@ async function pluginChecks(pluginId) {
     /* C. 已声明的 provides 各跑一次，输出必须过注册表 schema（invokeProvider 内部校验）。 */
     const help = await invokeProvider(loaded, 'chat.pre_reply@1', preReplyInput('点歌帮助'), ctx);
     assert.deepEqual(help, { action: 'skip' }, '点歌帮助 由插件自己回，宿主不再默认回复');
-    assert.equal(fake.calls.at(-1).name, SEND);
+    assert.equal(fake.accepted().at(-1).name, SEND);
 
+    const beforeStatus = fake.calls.length;
     const status = await invokeProvider(loaded, 'tool.run@1', { action: 'status' }, ctx);
     assert.equal(status.ok, true, 'status 走通假 cover CLI');
-    assert.equal(fake.calls.length, 1, 'status 是只读的，不该调宿主');
+    assert.equal(fake.calls.length, beforeStatus, 'status 是只读的，不该调宿主');
 
     const ordered = await invokeProvider(loaded, 'tool.run@1', {
       action: 'order', chatId: 'g1', chatType: 'group',
@@ -141,17 +166,22 @@ async function pluginChecks(pluginId) {
     }, ctx);
     assert.equal(ordered.ok, true, '手动点歌走通');
 
+    const beforeTick = fake.calls.length;
     const tick = await invokeProvider(loaded, 'task.tick@1',
       { scheduledAt: 0, now: Date.now(), settings: lab.settings }, ctx);
     assert.deepEqual(tick, {}, 'task.tick 的输出是空对象（json schema）');
-    const delivered = fake.calls.at(-1);
-    assert.equal(delivered.name, SEND_COVER);
+    const coversSince = start => fake.calls.slice(start)
+      .filter(call => call.accepted && call.name === SEND_COVER);
+    const tickCovers = coversSince(beforeTick);
+    assert.equal(tickCovers.length, 1, '定时任务应只提交一份已完成的翻唱');
+    const [delivered] = tickCovers;
     assert.deepEqual(Object.keys(delivered.input).sort(), ['chatId', 'chatType', 'coverId', 'name']);
     assert.equal(delivered.input.coverId, 'order-ready-1');
 
+    const beforeSing = fake.calls.length;
     const sing = await invokeProvider(loaded, 'chat.pre_reply@1', preReplyInput('唱 起风了'), ctx);
     assert.deepEqual(sing, { action: 'skip' });
-    assert.equal(fake.calls.at(-2).name, SEND_COVER);
+    assert.equal(coversSince(beforeSing).length, 1, '手动唱歌应单独提交翻唱');
 
     /* D. 闲聊不该被门禁接管；私聊默认只认「唱」，不认「点歌」。 */
     const chat = await invokeProvider(loaded, 'chat.pre_reply@1', preReplyInput('今天天气不错'), ctx);
@@ -165,6 +195,8 @@ async function pluginChecks(pluginId) {
 
     /* E. 文本和原音频调用的字段集合都钉死。 */
     const accepted = fake.accepted();
+    assert.ok(accepted.every(call => [SEND, SEND_COVER].includes(call.name)),
+      '只允许授权范围内的两种模拟发送');
     const texts = accepted.filter(call => call.name === SEND);
     const covers = accepted.filter(call => call.name === SEND_COVER);
     assert.ok(texts.length >= 2, `至少 2 条文本回执，实际 ${texts.length}`);
@@ -195,9 +227,10 @@ async function pluginChecks(pluginId) {
       assert.equal(denied.fake.accepted().length, 0, '一条都没发出去');
       assert.ok(denied.fake.rejected().length >= 1, '插件尝试发送，被宿主按未授权拒绝');
       assert.equal(denied.fake.rejected()[0].rejected, 'host_capability_not_declared');
+      const beforeRead = denied.fake.calls.length;
       const readOnly = await invokeProvider(denied.loaded, 'tool.run@1', { action: 'status' }, denied.ctx);
       assert.equal(readOnly.ok, true, '只读工具不依赖 message.send，缺授权也不该坏');
-      assert.ok(denied.fake.calls.length >= 1, '只读路径没有额外宿主调用');
+      assert.equal(denied.fake.calls.length, beforeRead, '只读路径没有额外宿主调用');
     } finally {
       deniedLab.dispose();
     }
@@ -250,19 +283,20 @@ function debugExportLeaks() {
 }
 
 async function main() {
+  await scenario('原音频投递只接受 coverId，不接受插件路径', structuralNoAudio);
+  if (!MARKET) {
+    console.log('SKIP  设置 WHALE_MARKET_DIR 后可执行已审核的市场插件回归');
+    process.exitCode = failures.length ? 1 : 0;
+    return;
+  }
   const missing = PLUGIN_IDS.filter(id => !fs.existsSync(path.join(MARKET, 'plugins', id, 'plugin.js')));
   if (missing.length) {
-    console.log(`SKIP  市场仓库不完整（${MARKET}）：缺 ${missing.join(', ')}`);
-    console.log('      这不是通过；设置 WHALE_MARKET_DIR 指向市场检出后再跑。');
-    process.exitCode = 0;
-    return;
+    throw new Error(`市场仓库不完整（${MARKET}），缺 ${missing.join(', ')}`);
   }
 
   for (const id of PLUGIN_IDS) {
     await scenario(`${id}：provides 全部可跑、文本与原音频调用合 schema`, () => pluginChecks(id));
   }
-  await scenario('原音频投递只接受 coverId，不接受插件路径', structuralNoAudio);
-
   const leaks = debugExportLeaks();
   if (!leaks.length) {
     passed++;
