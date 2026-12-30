@@ -24,6 +24,15 @@ async function main() {
     assert.ok(!zip(files).includes(Buffer.from('whalePreviewCatalog')));
     assert.match(execFileSync(process.execPath,[cli,'list','knowledge'],{encoding:'utf8'}),/persona.knowledge/);
     assert.equal(new Set(entries.features.map(f=>f.page)).size,11);
+    const inspect = id => JSON.parse(execFileSync(process.execPath,[cli,'inspect',id],{encoding:'utf8'}));
+    const preset = inspect('persona.presets');
+    assert.equal(preset.permission,'persona.read');
+    assert.equal(preset.actions.find(a=>a.action==='exportPrompt').method,'pages.execute');
+    assert.equal(preset.actions.find(a=>a.action==='editTitle').method,'features.run');
+    assert.equal(inspect('reminders.diary').pageFields.write,'reminders.settings.write');
+    assert.equal(inspect('settings.api.chat').settings.some(f=>f.path==='provider'),true);
+    assert.match(execFileSync(process.execPath,[cli,'list','仅分享提示词'],{encoding:'utf8'}),/persona.presets#exportPrompt/);
+    assert.match(execFileSync(process.execPath,[cli,'list','写日记时间'],{encoding:'utf8'}),/diary.time/);
     const dev = require(cli);
     const wallpaper = path.join(temp,'art-work');
     fs.mkdirSync(path.join(wallpaper,'background'),{recursive:true});

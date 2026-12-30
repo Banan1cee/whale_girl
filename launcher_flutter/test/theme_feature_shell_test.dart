@@ -305,6 +305,7 @@ void main() {
         expect((await pending)['error'], {'code': 'USER_CANCELLED'});
         expect((await request('dismiss', {}))['ok'], true);
       }
+      final captions = <String, Map<String, String>>{};
       for (final f in ThemeFeature.catalog) {
         final view = {
           ...rect,
@@ -370,6 +371,10 @@ void main() {
         expect(commands['ok'], true, reason: f.id);
         final list = (commands['result'] as List).cast<Map<String, Object?>>();
         expect(list.map((v) => v['action']), orderedEquals(f.actions));
+        captions[f.id] = {
+          for (final item in list)
+            item['action']! as String: item['label']! as String
+        };
         for (final item in list) {
           expect(item.keys, unorderedEquals(['action', 'label', 'enabled']));
           expect(item['enabled'], isA<bool>());
@@ -475,6 +480,13 @@ void main() {
         }
       }
       if (!compact) {
+        // 用空账号场景生成预览标签。登录后的动态文案仍以当前分区返回值为准。
+        final file = File('examples/theme-dev/action-labels.json');
+        if (Platform.environment['WHALE_EXPORT_THEME_CATALOG'] == '1') {
+          file.writeAsStringSync(
+              '${const JsonEncoder.withIndent('  ').convert(captions)}\n');
+        }
+        expect(jsonDecode(file.readAsStringSync()), captions);
         // Market categories become theme navigation tabs. The old icon-only
         // refresh is a named command in the installed-themes section.
         const replaced = {

@@ -15,6 +15,7 @@ void main() {
     'html-minimal-theme',
     'html-partial-theme',
     'html-workspace-theme',
+    'html-selfdraw-theme',
     'whalehaus',
     'color-theme'
   ]) {

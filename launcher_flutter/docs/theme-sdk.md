@@ -1,5 +1,7 @@
 # HTML 主题 SDK
 
+[自绘主题指南](theme-self-draw.md)包含 `pages.describe/execute`、`pages.fields/update`、页面事务、局部编辑器、首屏交接、缩略图和性能诊断。可用 `node scripts/theme-dev.js init my-desk selfdraw` 从不依赖原生表单布局的示例开始。
+
 Windows 4.10.0 的 SDK 为 1.1.0。完整 HTML 主题可使用 `whale.features` 接入当前功能区、操作菜单、搜索、系统工具栏与字段编辑，详见[主题功能区指南](../../docs/主题功能区.md)。精确声明 1.0.0 的旧主题仍可使用原接口。
 
 宿主在页面脚本执行前注入 `window.whale`，主题包不需要携带 SDK 文件。主题可读取固定应用和运行状态、订阅状态变化、导航到原生页面；声明相应权限后，可调用主题独立存储、有限外观设置、运行控制、人设预设、提醒和桌面窗口接口。schema 1 包格式、权限和切换握手见 [主题包协议](theme-packages.md) 与 [异步接口说明](theme-sdk-operations.md)。

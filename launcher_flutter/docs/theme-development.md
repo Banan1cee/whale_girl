@@ -10,7 +10,7 @@ node scripts/theme-dev.js pack launcher_flutter/examples/whalehaus artifacts/wha
 node scripts/theme-dev.js serve launcher_flutter/examples/whalehaus 4173
 ```
 
-原包 SHA-256 为 `6f562664af3bfe9d2a46bd833171c80c2558300de07f7d6ef130498cb401b4b4`。开发工具按包路径排序并固定 ZIP 日期，使用未改动的示例文件即可复现原包。另建自己的工程请运行 `node scripts/theme-dev.js init ../my-glass whalehaus`，新工程会使用新 ID。发布前请填写自己的名称、作者和版本，保留第三方许可。
+原包 SHA-256 为 `726faf3a0d69d85155caef0710d013616effe1a0f4d1c03ff7fec1b1428e0e5f`。开发工具按包路径排序并固定 ZIP 日期，使用未改动的示例文件即可复现原包。另建自己的工程请运行 `node scripts/theme-dev.js init ../my-glass whalehaus`，新工程会使用新 ID。发布前请填写自己的名称、作者和版本，保留第三方许可。
 
 输出目录需要预先存在。为避免覆盖已有主题包，打包工具拒绝覆盖已有文件。工具只打包声明的文件，README、浏览器预览文件和其他源码不会进入 ZIP。它检查资源路径、链接、文件存在性、重复声明、类型、UTF-8 和体积限制。宿主的导入校验仍是安装兼容性的最终判断，当前工具不代替完整 Flutter 协议校验。
 
@@ -20,7 +20,9 @@ node scripts/theme-dev.js serve launcher_flutter/examples/whalehaus 4173
 
 ## Windows 完整主题
 
-从 `node scripts/theme-dev.js init ../my-skin workspace` 开始。模板内置可搜索的目录、系统栏、命令菜单和弹窗。使用生成目录下的 `.whale-dev/theme-dev.js serve` 启动模拟预览，功能区需要由本地工具合并共享脚本。详见[主题功能区指南](../../docs/主题功能区.md)。
+要自己布局和绘制所有分区，先运行 `node scripts/theme-dev.js init my-desk selfdraw`。用 `node scripts/theme-dev.js list 写日记时间` 查找命令和字段，再用 `node scripts/theme-dev.js inspect reminders.diary` 检查权限和可执行路径。生成的 `.whale-dev/theme-self-draw.md` 包含[完整生命周期和自绘指南](theme-self-draw.md)。
+
+需要嵌入原生表单时，从 `node scripts/theme-dev.js init ../my-skin workspace` 开始。模板内置可搜索的目录、系统栏、命令菜单和弹窗。使用生成目录下的 `.whale-dev/theme-dev.js serve` 启动模拟预览，功能区需要由本地工具合并共享脚本。详见[主题功能区指南](../../docs/主题功能区.md)。
 
 ## 浏览器预览
 

@@ -209,7 +209,10 @@ function developerCatalog() {
   const local = path.join(__dirname, 'catalog.json');
   const file = fs.existsSync(local) ? local : fromSkill ? path.join(bundledKit,'catalog.json') :
     path.join(examples,'theme-dev/catalog.json');
-  return JSON.parse(fs.readFileSync(file,'utf8'));
+  const catalog = JSON.parse(fs.readFileSync(file,'utf8'));
+  if (fs.existsSync(local)) return catalog;
+  const labels = path.join(path.dirname(file),'action-labels.json');
+  return {...catalog,labels:JSON.parse(fs.readFileSync(labels,'utf8'))};
 }
 
 // Reuse the native SDK's geometry, popup lifecycle and attribute bindings.
@@ -237,10 +240,13 @@ function installTools(directory) {
   const types = fromSkill ? path.join(bundledKit, 'whale.d.ts') :
     path.join(__dirname, '../launcher_flutter/docs/whale.d.ts');
   fs.copyFileSync(types, path.join(tools, 'whale.d.ts'), fs.constants.COPYFILE_EXCL);
+  const guide = fromSkill ? path.join(__dirname,'../references/theme-self-draw.md') :
+    path.join(__dirname,'../launcher_flutter/docs/theme-self-draw.md');
+  fs.copyFileSync(guide, path.join(tools,'theme-self-draw.md'), fs.constants.COPYFILE_EXCL);
 }
 
 function initialize(directory, variant = 'full') {
-  if (!['full', 'light', 'minimal', 'color', 'partial', 'startup', 'workspace', 'whalehaus'].includes(variant)) throw new Error('Template must be full, light, minimal, color, startup, partial, workspace or whalehaus');
+  if (!['full', 'light', 'minimal', 'color', 'partial', 'startup', 'workspace', 'selfdraw', 'whalehaus'].includes(variant)) throw new Error('Template must be full, light, minimal, color, startup, partial, workspace, selfdraw or whalehaus');
   const destination = path.resolve(directory);
   const id = path.basename(destination);
   if (!/^[a-z][a-z0-9-]{0,47}$/.test(id) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(id)) throw new Error('Directory basename must be a valid theme ID');
@@ -330,20 +336,34 @@ function previewServer(directory) {
 
 function run([command, directory, output]) {
   if (command === 'list') {
-    const {features,fields}=developerCatalog();
+    const {features,fields,labels={},pageFields={}}=developerCatalog();
     const term=(directory||'').toLowerCase();
     const rows=features.map(f=>[f.id,f.label,f.keywords,f.actions.join(' ')])
-      .concat(fields.map(f=>[f.path,f.label,f.feature,f.direct?'read/write':'editor']));
+      .concat(fields.map(f=>[f.path,f.label,f.feature,f.direct?'read/write':'editor']),
+        features.flatMap(f=>f.actions.map(a=>[f.id+'#'+a,labels[f.id]?.[a]||a,'command'])),
+        Object.entries(pageFields).flatMap(([id,group])=>group.fields.map(f=>[f.path,f.label,id,group.write])));
     console.log(rows.filter(row=>row.join(' ').toLowerCase().includes(term)).map(row=>row.join('\t')).join('\n'));
     return;
   }
+  if (command === 'inspect') {
+    const {features,fields,labels={},models,pageFields}=developerCatalog();
+    const entry=features.find(f=>f.id===directory);
+    if(!entry || output!==undefined)throw new Error('inspect <feature-id> (see list)');
+    const {permission,requests}=models[entry.id];
+    console.log(JSON.stringify({...entry,permission,
+      actions:entry.actions.map(action=>({action,label:labels[entry.id]?.[action]||action,
+        method:requests.includes(action)?'pages.execute':'features.run'})),
+      pageFields:pageFields[entry.id]??null,settings:fields.filter(f=>f.feature===entry.id)
+    },null,2));
+    return;
+  }
   if (command === 'init') {
-    if (!directory) throw new Error('init <new-directory> [full|light|minimal|color|partial|startup|workspace]');
+    if (!directory) throw new Error('init <new-directory> [full|light|minimal|color|partial|startup|workspace|selfdraw|whalehaus]');
     console.log(initialize(directory, output));
     return;
   }
   if (!['validate', 'pack', 'serve'].includes(command) || !directory || (command === 'pack' && !output)) {
-    throw new Error('Usage: node scripts/theme-dev.js list [keyword] | init <new-directory> [workspace] | validate <directory> | pack <directory> <output.zip> | serve <directory> [port]');
+    throw new Error('Usage: node scripts/theme-dev.js list [keyword] | inspect <feature-id> | init <new-directory> [selfdraw|workspace] | validate <directory> | pack <directory> <output.zip> | serve <directory> [port]');
   }
   const result = validate(directory);
   if (command === 'serve') {

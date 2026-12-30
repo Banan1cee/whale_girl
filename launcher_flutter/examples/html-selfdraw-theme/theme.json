@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "html-selfdraw-theme",
+  "name": "鲸鲸自绘起点",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "type": "full",
+  "compatibility": {
+    "sdk": "^1.1.0",
+    "platforms": [
+      "windows"
+    ]
+  },
+  "permissions": [
+    "runtime.read",
+    "navigation",
+    "features.embed",
+    "features.invoke"
+  ],
+  "colors": {
+    "accent": "#1849BB",
+    "background": "#F4F3EE",
+    "surface": "#FFFFFF",
+    "field": "#F3F2EE",
+    "text": "#1C273F",
+    "muted": "#4D5A70",
+    "border": "#D5D8DE"
+  },
+  "ui": {
+    "layout": "full",
+    "engine": "html",
+    "entry": "ui/index.html",
+    "script": "ui/app.js",
+    "fallback": "native",
+    "assets": [
+      "ui/style.css"
+    ]
+  }
+}
