@@ -262,6 +262,44 @@ void main() {
           if (compact && f.actions.contains('refresh'))
             'headerActions': ['refresh', if (f.actions.contains('test')) 'test']
         };
+        if (f == ThemeFeature.catalog.first) {
+          final plan = {
+            'ms': 300,
+            'reflow': [0, 1],
+            'frames': [
+              [0, .12, 1, 0],
+              [0, 0, 1, 1]
+            ]
+          };
+          final moving = {...view, 'still': false, 'motion': plan};
+          expect((await request('present', {...moving, 'staged': true}))['ok'],
+              true);
+          expect((await request('actions', {'id': f.id}))['ok'], false);
+          expect((await request('present', moving))['ok'], true);
+          final panel = find.byType(ThemeFeatureScope);
+          final element = tester.element(panel);
+          final start = tester.getTopLeft(panel);
+          await tester.pump(const Duration(milliseconds: 100));
+          final middle = tester.getTopLeft(panel);
+          await tester.pump(const Duration(milliseconds: 300));
+          final end = tester.getTopLeft(panel);
+          expect(start.dy, greaterThan(middle.dy));
+          expect(middle.dy, greaterThan(end.dy));
+          final resized = {...moving, 'x': .1, 'width': .86};
+          expect((await request('present', resized))['ok'], true);
+          final left = tester.getTopLeft(panel).dx;
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(tester.getTopLeft(panel).dx, lessThan(left));
+          expect(tester.getTopLeft(panel).dy, closeTo(end.dy, .01));
+          expect((await request('present', {...resized, 'frozen': true}))['ok'],
+              true);
+          expect((await request('actions', {'id': f.id}))['ok'], false);
+          expect((await request('present', resized))['ok'], true);
+          expect(tester.element(panel), same(element));
+          expect((await request('actions', {'id': f.id}))['ok'], true);
+          expect((await request('profile', {'ms': 249}))['ok'], false);
+          expect((await request('dismiss', {}))['ok'], true);
+        }
         expect((await request('present', view))['ok'], true, reason: f.id);
         await tester.pump(const Duration(milliseconds: 200));
         expect(tester.takeException(), isNull, reason: f.id);

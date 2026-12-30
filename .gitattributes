@@ -24,6 +24,6 @@ vendor/wechatauto/** -text
 # 固定便携运行库的原始字节，保证跨机器校验结果一致
 runtime/** -text -whitespace
 
-# 保持示例主题的清单与第三方文件原始字节，以便重建已校验的 2.0.2 包。
+# 保持示例主题的清单与第三方文件原始字节，以便重建已校验的 2.1.0 包。
 launcher_flutter/examples/whalehaus/** -text
 launcher_flutter/examples/whalehaus/ui/liquid-glass.css whitespace=-blank-at-eof

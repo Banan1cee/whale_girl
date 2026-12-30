@@ -95,7 +95,6 @@
       if (preset===prefs.glassStyle) return;
       prefs.glassStyle=preset;
       root.dataset.glassPreset = prefs.glassStyle ? 'ios27' : 'thick';
-      lensTier();
       backdrop?.refresh();
       const input = $('input[name=material][value="' + prefs.glassStyle + '"]');
       if (input) input.checked = true;
@@ -241,8 +240,8 @@
   }
   function railGeometry(){
     if(!active || !smooth() || mobile.matches || !matchMedia('(min-width: 1025px)').matches)return;
-    // 原生工具栏和输入框用最终几何定位。只对可见的装饰与标题做位移补间。
-    const elements=$$('#rail .glass-snapshot,#rail .nav-link .ic,.brand .logo,#title,.hero-body,.scene,.section-tabs,.work-heading,.panel');
+    // 记录一次旧布局，表单交给宿主根据同一段时长补间。
+    const elements=$$('#rail .glass-snapshot,#rail .nav-link .ic,.brand .logo,#title,.hero-body,.scene,.section-tabs,.work-lens,.work-heading,.panel');
     return elements.filter(e=>e.offsetWidth).map(e=>[e,e.getBoundingClientRect()]);
   }
   function slideRail(previous){
@@ -252,12 +251,12 @@
       if(!box.width || !old.width)continue;
       const dx=old.x-box.x;
       const dy=old.y-box.y;
-      const ratio=e.classList.contains('glass-snapshot')?old.width/box.width:1;
+      const ratio=e.matches('.work-lens,.glass-snapshot')?old.width/box.width:1;
       if(Math.abs(dx)+Math.abs(dy)<.5 && ratio===1)continue;
       play(e,[
         {transform:'translate3d('+dx+'px,'+dy+'px,0) scaleX('+ratio+')'},
         {transform:'translate3d(0,0,0) scaleX(1)'}
-      ],265);
+      ],300,'cubic-bezier(.333333,1,.666667,1)');
     }
     if(!prefs.compact){
       for(const e of $$('.brand-type,.nav-link span'))play(e,[{opacity:0},{opacity:0,offset:.23},{opacity:1}],225);
@@ -366,7 +365,7 @@
     }
     const edit = button('text-btn','编辑快捷入口','action','edit');
     edit.append(icon('right'));
-    const about = panel('鲸鲸 · 玻璃构成', rows([['主题版本','2.0.2'],['鲸鲸版本', app.version],
+    const about = panel('鲸鲸 · 玻璃构成', rows([['主题版本','2.1.0'],['鲸鲸版本', app.version],
       ['主题接口',app.sdkVersion],['原创角色','上善无形']]),edit);
     // The glass renderer owns both pseudo-elements. Allocate actual layout
     // space to the illustrations so neither can sit over a switch.
@@ -428,13 +427,13 @@
     return b;
   }
   // 旧版宿主缺少后台计算能力。编辑大面板使用磨砂材质，避免阻塞原生表单。
-  function lensTier() {
-    const lens=$('.work-lens');
-    if (!lens) return;
-    const pixels=lens.clientWidth*lens.clientHeight*devicePixelRatio*devicePixelRatio;
-    const tier = window.LiquidGlassConfig?.worker && !prefs.glassStyle &&
-      pixels>0 && pixels<=2100000 ? 'a' : 'b';
-    if (lens.dataset.glassTier!==tier) lens.dataset.glassTier=tier;
+  // 主题决定轨迹。宿主只接收一次采样结果，页面不逐帧同步坐标。
+  function panelMotion(direction) {
+    return {ms:300,reflow:Array.from({length:16},(_,i)=>1-(1-i/15)**3),frames:Array.from({length:16},(_,i)=>{
+      const remaining=(1-i/15)**3;
+      return [direction*.043*remaining,direction?0:.064*remaining,
+        1-.014*remaining,1-remaining];
+    })};
   }
   function workHeader(item, list) {
     const sub = el('div','work-heading');
@@ -442,7 +441,7 @@
     sub.append(number,el('h2','',item.label),el('i','accent-dot'));
     const art = el('span','mark',el('i'),el('i'),el('i'));
     art.setAttribute('aria-hidden','true');
-    const ops = controls.shortcuts(page,shortcuts[current] || []);
+    const ops = controls.shortcuts(page,shortcuts[current] || [],item.id);
     if (item.id === 'themes.glass') {
       const edit = button('pill','常用入口','action','edit');
       edit.prepend(icon('edit'));
@@ -479,6 +478,8 @@
     const list = features.filter(f=>f.page===page);
     const heading = workHeader(item,list);
     let tabs = $('.section-tabs',details);
+    const before=samePage && smooth() && tabs && $('[aria-pressed=true]',tabs)?.getBoundingClientRect();
+    let direction=0;
     if (samePage && tabs) {
       for(const button of $$('[data-feature]',tabs)){
         const pressed=String(button.dataset.feature===item.id);
@@ -494,8 +495,17 @@
       if (page==='status') buttons.unshift(button('section-tab','返回工作台','go','status'));
       tabs.replaceChildren(...buttons);
     }
-    // 先让标题跟随导航进入，避免表单就绪后又从透明状态重播一次。
-    if(smooth())play(heading,[{transform:'translate3d(0,6px,0)'},{transform:'translate3d(0,0,0)'}],205);
+    const selected=$('[aria-pressed=true]',tabs);
+    if(before && selected && before.width) {
+      const after=selected.getBoundingClientRect();
+      const x=before.left-after.left,y=before.top-after.top;
+      direction=-Math.sign(y||x);
+      if(direction && after.width)play(selected,[
+        {transform:'translate3d('+x+'px,'+y+'px,0) scaleX('+before.width/after.width+')'},
+        {transform:'none'}
+      ],300);
+    }
+    if(smooth())play(heading,[{opacity:.28,transform:'translate3d(0,16px,0)'},{opacity:1,transform:'none'}],300);
     if (item.id === local.id) {
       details.replaceChildren(tabs);
       const box = el('div','theme-options');
@@ -513,15 +523,10 @@
         slot=el('div','feature-slot');
         slot.setAttribute('role','region');
         slot.addEventListener('whale:featureerror',e=>toast(featureIssue(e.detail)));
-        const lens=el('div','work-lens glass');
+        const lens=el('div','work-lens');
         lens.setAttribute('aria-hidden','true');
-        lens.dataset.glassBezel='24';
-        lens.dataset.glassBend='out';
-        lens.dataset.glassBlur='23';
-        lens.dataset.glassRefraction='1.15';
         if (details.children.length>1) details.replaceChildren(tabs);
         details.append(el('section','editor-panel',lens,heading,slot));
-        lensTier();
       }
       slot.setAttribute('aria-label',item.label);
       $('#workspace').scrollTop=0;
@@ -529,8 +534,16 @@
         const headerActions = capabilities.featuresInvoke ?
           ['refresh', ...Array.from(heading.querySelectorAll('[data-invoke]'),b=>b.dataset.invoke)]
             .filter(id=>item.actions.includes(id)) : [];
-        handle = await sdk.features.mount(slot,item.id,{...featureStyle(),field:focusPath,flat:true,headerActions});
+        const options={...featureStyle(),field:focusPath,flat:true,headerActions};
+        if (sdk.features.prepare) {
+          const ticket=prevCommand;
+          const pending=await sdk.features.prepare(slot,item.id,{...options,motion:panelMotion(direction)});
+          handle=await pending.commit(()=>active && ticket===prevCommand);
+        } else {
+          handle=await sdk.features.mount(slot,item.id,options);
+        }
       } catch (error) {
+        if(error.code==='FEATURE_CANCELLED')return;
         const retry = button('pill primary','重新加载','action','retry-feature');
         slot.replaceChildren(el('div','load-issue',el('p','',featureIssue(error)),retry));
       }
@@ -635,12 +648,13 @@
         expectedPage=key;
         await sdk.navigation.navigate(key);
       }
+      if(!active || change!==prevCommand)return;
       current=id;
       focusPath=field;
       if (id) recent.set(key,id);
       drawPage(key, source==='first');
       if (current) await pageShell();
-      readPage();
+      if(active && change===prevCommand)readPage();
     }).catch(async error => {
       toast(featureIssue(error));
       expectedPage=undefined;
@@ -867,7 +881,7 @@
     const brush=scratch.getContext('2d');
     if (!brush || !('filter' in brush) || !window.LiquidGlass) return;
     const cache=new Map();
-    const targets='#rail,.portrait,.metrics,.health,.favorites,.work-lens';
+    const targets='#rail,.portrait,.metrics,.health,.favorites';
     let timer=0, frame=0, wallpaper, prepared, night, settleAt=0;
     const reducedGlass=matchMedia('(prefers-reduced-transparency: reduce)');
     const contrast=matchMedia('(forced-colors: active), (prefers-contrast: more)');
@@ -893,7 +907,7 @@
     function refresh(){
       const images=$$(targets);
       // 高频切换只更新编辑区内容，等导航动效结束再合成尚未生效的壁纸裁片。
-      settleAt=dayTransition ? now()+510 : $('.work-lens') ? now()+355 : 0;
+      settleAt=dayTransition ? now()+510 : 0;
       if (images.length!==watched.length || images.some((e,i)=>e!==watched[i])) {
         watched=images;
         layout.disconnect();
@@ -1098,7 +1112,6 @@
     listen(window,'pagehide',stop);
     listen(reduced,'change',()=>{settleMotion();syncStyle();});
     listen(mobile,'change',narrow);
-    listen(window,'resize',lensTier);
     listen(mini,'change',narrow);
     listen(document,'visibilitychange',() => {
       root.classList.toggle('paused',document.hidden);

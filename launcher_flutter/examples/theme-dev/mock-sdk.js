@@ -85,8 +85,12 @@
   const areas = new Map();
   let current = null;
   function renderArea(p, isBar) {
-    areas.get(isBar)?.remove();
-    if (!isBar) current=p?.visible?p.id:null;
+    const old=areas.get(isBar);
+    const from=old?.getBoundingClientRect();
+    old?.remove();
+    areas.delete(isBar);
+    if (!isBar) current=p?.visible && !p.staged && !p.frozen?p.id:null;
+    if (p?.staged) return;
     if (!p?.visible) return;
     const item = schema.features.find(feature=>feature.id===p.id);
     if (!isBar && !item) invalidBusiness();
@@ -125,6 +129,22 @@
     }
     const overlay=document.querySelector('dialog[open]');
     (overlay||document.body).append(area);
+    area.inert=!!p.frozen;
+    if (!isBar && !p.still && !p.frozen && p.motion?.ms && area.animate) {
+      const {ms,frames,reflow}=p.motion;
+      const to=area.getBoundingClientRect();
+      if (old?.dataset.whalePreview!==p.id) {
+        area.animate(frames.map(([x,y,s,opacity])=>({
+          transform:'translate('+x*100+'%,'+y*100+'%) scale('+s+')',opacity
+        })),ms);
+      } else if (reflow && to.width && to.height) {
+        area.animate(reflow.map(t=>({
+          transformOrigin:'0 0',
+          transform:'translate('+(from.left-to.left)*(1-t)+'px,'+(from.top-to.top)*(1-t)+'px) scale('+
+            (1+(from.width/to.width-1)*(1-t))+','+(1+(from.height/to.height-1)*(1-t))+')'
+        })),ms);
+      }
+    }
     overlay?.addEventListener('close',()=>{
       if(areas.get(isBar)===area && !area.isConnected)document.body.append(area);
     },{once:true});
@@ -132,6 +152,10 @@
   }
   async function callFeature(method,params={}) {
     if (!embed) fail('PERMISSION_DENIED');
+    if (method==='features.profile') {
+      await new Promise(resolve=>setTimeout(resolve,params.ms));
+      return {mock:true,windowMs:params.ms,frames:0,buildP95Ms:0,rasterP95Ms:0,totalP95Ms:0};
+    }
     if (method==='features.list') return copy(schema.features);
     if (method==='settings.fields') return copy(schema.fields);
     if (method==='features.dismiss'||method==='features.resetToolbar') {

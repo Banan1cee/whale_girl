@@ -237,7 +237,27 @@ interface WhaleSettingDescriptor {
   readonly options?: readonly {label: string; value: string | number | boolean}[];
   readonly integer?: boolean;
 }
+/** Samples are equally spaced. Finish exactly at [0,0,1,1]. */
+interface WhalePanelMotion {
+  ms: number;
+  frames: readonly (readonly [number, number, number, number])[];
+  /** Optional layout progress per sample, from 0 to 1. */
+  reflow?: readonly number[];
+}
+interface WhalePanelProfile {
+  windowMs:number;
+  frames:number;
+  buildP95Ms:number;
+  rasterP95Ms:number;
+  totalP95Ms:number;
+  webIntervals:number;
+  webP95Ms:number;
+  mock?: boolean;
+}
 interface WhaleFeatureStyle {
+  /** Panel only. Check features.prepare before using these extensions. */
+  motion?: WhalePanelMotion;
+  frozen?: boolean;
   /** Six-digit CSS hex color. */
   accent?: string;
   dark?: boolean;
@@ -270,6 +290,11 @@ interface WhaleFeatureBinding {
   dispose(): Promise<void>;
 }
 interface WhaleFeatureSDK {
+  prepare?<T extends WhaleFeatureId>(slot: HTMLElement | string, id: T, options?: WhaleFeatureStyle): Promise<{
+    commit(ready?: () => boolean): Promise<WhalePanel<T>>;
+    cancel(): Promise<void>;
+  }>;
+  profile?(ms?: number): Promise<WhalePanelProfile>;
   list(): Promise<readonly WhaleFeatureDescription[]>;
   mount<T extends WhaleFeatureId>(slot: HTMLElement | string, id: T, options?: WhaleFeatureStyle): Promise<WhalePanel<T>>;
   toolbar(slot: HTMLElement | string, options?: WhaleFeatureStyle): Promise<WhaleRegion>;
