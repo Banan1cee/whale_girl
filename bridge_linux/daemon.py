@@ -51,7 +51,7 @@ from .readback import (
 )
 from .runtime_control import ControlLease
 from .settings import inbound_token, load_config, sending_enabled
-from .ui_jobs import UiJobError, UiJobStore
+from .ui_jobs import UiJobError, UiJobStore, _job_id, text_job_rows
 from .version_gate import check_client_version
 
 STOP = False
@@ -651,6 +651,51 @@ def outbox_record_decision(record, sender_enabled: bool) -> str:
             return "sticker"
         return "send"
     return "blocked"
+
+
+def reconcile_db_outbox(record: dict, *, msg_id: str, target_id: str,
+                        username: str, own_username: str, rows: list[dict],
+                        jobs: UiJobStore) -> str | None:
+    """Reconcile an already-submitted text reply without ever resending it."""
+    if (record.get("status") not in {"uncertain", "sending"}
+            or record.get("source") != "db" or record.get("targetId") != target_id
+            or not target_id or not username or not own_username):
+        return None
+    stored = record.get("baseline")
+    if not isinstance(stored, dict):
+        return None
+    cursor = stored.get("cursor")
+    keys = stored.get("messageKeys")
+    bubbles = outbox_reply(record.get("reply") or {})["bubbles"]
+    if (not isinstance(cursor, list) or len(cursor) != 4 or not isinstance(keys, list)
+            or not bubbles):
+        return None
+    job_id = _job_id(target_id, msg_id)
+    snapshot = jobs.snapshot()
+    job = next((j for j in snapshot["jobs"] if j.get("id") == job_id), None)
+    if (not job or job.get("status") not in {"uncertain", "confirmed"}
+            or job.get("targetId") != target_id or job.get("baseline") != stored
+            or job.get("bubbles") != bubbles or not job.get("submittedAt")):
+        return None
+    before = SendBaseline(tuple(cursor), frozenset(keys))
+    rows = text_job_rows(job, snapshot["jobs"], rows)
+    if job["status"] == "confirmed":
+        from .messages import message_key
+        prior_ids = set((job.get("evidence") or {}).get("matchedMessageIds", []))
+        rows = [row for row in rows if message_key(row) in prior_ids]
+    evidence = confirm_send(before, rows, own_username=own_username, bubbles=bubbles,
+                            submitted=True, target_username=username)
+    if evidence.get("status") != "confirmed":
+        return None
+    if job["status"] == "uncertain":
+        try:
+            job = jobs.reconcile_send(job_id, target_id=target_id, target_username=username,
+                                      own_username=own_username, messages=rows, strict_window=True)
+        except UiJobError:
+            return None
+        if job.get("status") != "confirmed":
+            return None
+    return "sticker_pending" if record["reply"].get("sticker") else "confirmed"
 
 
 def db_chat_owned_by_atspi(username: str, atspi_owns_filehelper: bool) -> bool:
@@ -1525,7 +1570,20 @@ def run() -> int:
                         record = outbox.setdefault("items", {}).get(key)
                         record_decision = outbox_record_decision(record, sender_enabled)
                         if record_decision == "blocked":
-                            break
+                            if (isinstance(record, dict) and record.get("status") in {"uncertain", "sending"}
+                                    and same_account()):
+                                reconciled = reconcile_db_outbox(
+                                    record, msg_id=msg_id, target_id=target.stable_id,
+                                    username=username, own_username=account.account.rsplit("_", 1)[0],
+                                    rows=read_messages(workdir, username, limit=100, strict=True), jobs=jobs,
+                                )
+                                if reconciled:
+                                    set_outbox_status(outbox, key, reconciled)
+                                    write_outbox(outbox, outbox_path)
+                                    record_decision = outbox_record_decision(record, sender_enabled)
+                                    print("[bridge] late database confirmation", flush=True)
+                            if record_decision == "blocked":
+                                break
                         if record_decision == "confirmed":
                             _commit_db_entry(state, username, message)
                             entry = _db_entry(state, username)
@@ -1644,17 +1702,22 @@ def run() -> int:
                                 set_outbox_status(outbox, key, "pending")
                                 write_outbox(outbox, outbox_path)
                                 break
-                            deadline = time.monotonic() + 6.0
+                            deadline = time.monotonic() + 20.0
                             evidence = {}
+                            attempts = 0
+                            readback_keys = {rel: keys[rel] for rel in message_database_paths(keys)}
                             while True:
+                                attempts += 1
+                                started = time.monotonic()
                                 try:
-                                    refresh_account(account, keys, workdir)
+                                    refresh_account(account, readback_keys, workdir)
                                     after_rows = read_messages(
                                         workdir,
                                         username,
                                         limit=100,
                                         strict=True,
                                     )
+                                    after_rows = text_job_rows(ui_job, jobs.snapshot()["jobs"], after_rows)
                                     evidence = confirm_send(
                                         before,
                                         after_rows,
@@ -1670,6 +1733,7 @@ def run() -> int:
                                         "matchedMessageIds": [],
                                         "bodyLogged": False,
                                     }
+                                print(f"[bridge] readback attempt={attempts} elapsed_ms={int((time.monotonic()-started)*1000)} status={evidence.get('status')}", flush=True)
                                 if evidence.get("status") == "confirmed":
                                     break
                                 if time.monotonic() >= deadline:

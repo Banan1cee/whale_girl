@@ -30,6 +30,21 @@ def _job_id(target_id: str, idempotency_key: str) -> str:
     return f"job:{digest}"
 
 
+def text_job_rows(job: dict, jobs: Iterable[dict], messages: Iterable[dict]) -> list[dict]:
+    """Accept only fresh, unclaimed text evidence near the actual submission."""
+    from .messages import message_key
+    submitted = float(job.get("submittedAt") or 0)
+    if submitted <= 0:
+        return []
+    end = submitted + min(300, 30 + 10 * len(job.get("bubbles") or []))
+    used = {key for other in jobs if other.get("id") != job.get("id")
+            and other.get("status") == "confirmed"
+            for key in (other.get("evidence") or {}).get("matchedMessageIds", [])}
+    return [row for row in messages if submitted - 60 <= float(row.get("create_time") or 0) <= end
+            and message_key(row) not in used and row.get("type", "文本") == "文本"
+            and row.get("content") != "[文本]"]
+
+
 class UiJobStore:
     def __init__(
         self,
@@ -247,7 +262,8 @@ class UiJobStore:
             return dict(job)
 
     def reconcile_send(self, job_id: str, *, target_id: str, target_username: str,
-                       own_username: str, messages: Iterable[dict[str, Any]]) -> dict[str, Any]:
+                       own_username: str, messages: Iterable[dict[str, Any]],
+                       strict_window: bool = False) -> dict[str, Any]:
         from .readback import SendBaseline, confirm_send
 
         with self._locked():
@@ -261,6 +277,8 @@ class UiJobStore:
             if not isinstance(cursor, list) or len(cursor) != 4 or not target_username:
                 raise UiJobError('job_baseline_invalid', 'a verified send baseline is required')
             before = SendBaseline(tuple(cursor), frozenset(stored.get('messageKeys') or []))
+            if strict_window:
+                messages = text_job_rows(job, self._state['jobs'].values(), messages)
             evidence = confirm_send(before, messages, own_username=own_username,
                                     bubbles=job['bubbles'], submitted=True,
                                     target_username=target_username)
