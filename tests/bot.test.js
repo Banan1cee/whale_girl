@@ -113,6 +113,98 @@ test('复读重写保留当前人设与事实边界，不强制模型表态或�
   assert.doesNotMatch(systems[1], /给出新的信息|明确态度|不合格/);
 });
 
+test('私聊只去掉开头的明确称呼，正文、引号、名称前缀和缩进保留', t => {
+  const { bot, cleanup } = makeBot();
+  t.after(cleanup);
+  for (const [raw, body] of [
+    ['鲸鲸，我想知道鲸鲸的英文名', '我想知道鲸鲸的英文名'],
+    ['请拼写鲸鲸的拼音', '请拼写鲸鲸的拼音'],
+    ['我看见小鲸在海里游', '我看见小鲸在海里游'],
+    ['小鲸鱼有多少种', '小鲸鱼有多少种'],
+    ['鲸鲸是谁？', '鲸鲸是谁？'],
+    ['@鲸鲸\u2005“鲸鲸”和@鲸鲸 是同一个名字吗', '“鲸鲸”和@鲸鲸 是同一个名字吗'],
+    ['小鲸，鲸鲸：\n    对齐', '鲸鲸：\n    对齐'],
+  ]) assert.equal(bot.prepareIncoming(privateMsg(raw)).clean.text, body, raw);
+});
+
+test('单独点名、曾写死的外号和省略号走当前人设，点名本身进入上下文', async t => {
+  const { bot, config, store, cleanup } = makeBot();
+  t.after(cleanup);
+  config.persona.name = '乐乐';
+  config.persona.customPrompt = '天文台值班员。';
+  config.env.autoDetect = false;
+  config.websearch.enabled = false;
+  const inputs = [];
+  bot.llm.isMock = false;
+  bot.llm.complete = async input => {
+    if (input.purpose !== 'chat') return '{"need":false}';
+    inputs.push(input);
+    return '观测室有人值班';
+  };
+  for (const [index, raw] of [privateMsg('乐乐'), privateMsg('鲸鲸'), privateMsg('……'),
+    groupMsg('@乐乐', { atMe: true }), groupMsg('@鲸鲸', { atMe: true })].entries()) {
+    const msg = { ...raw, chatId: 'mention-' + index };
+    const result = await bot.handle(msg);
+    assert.equal(inputs.length, index + 1, msg.text);
+    assert.ok(inputs.at(-1).system.includes(config.persona.customPrompt));
+    assert.ok(inputs.at(-1).turns.at(-1).content.includes(msg.text));
+    assert.equal(result.reply, '观测室有人值班');
+    assert.equal(store.messages(bot.sessionKey(msg), 5)[0].text, msg.text);
+  }
+});
+
+test('讨论、引用和否定不会触发退场或查号，明确命令仍按权限处理', async t => {
+  const { bot, config, store, cleanup } = makeBot();
+  t.after(cleanup);
+  config.env.autoDetect = false;
+  config.websearch.enabled = false;
+  const toGroup = text => groupMsg(text, { atMe: true });
+  for (const text of ['请帮我解释一下“没问你”是什么意思？', '这句话是让她闭嘴的意思吗？',
+    '他说你先去忙，我怎么回？', '不要叫她闭嘴', '「让鲸鲸滚」怎么翻译', '我的微信号是什么的英文怎么写？']) {
+    const decision = await bot.decide(toGroup(text));
+    assert.equal(decision.action, 'reply', text);
+    assert.ok(decision.system, text);
+    assert.ok(!store.getState(decision.key).silentUntil);
+    bot.releaseReply(decision);
+  }
+  const quote = await bot.decide(toGroup('“我的微信号是什么？”这句话怎么翻译'));
+  assert.ok(quote.system);
+  bot.releaseReply(quote);
+  const owner = { platform: 'wechat', senderId: 'wxid_test_master' };
+  const self = await bot.decide(privateMsg('我的微信号是多少？', owner));
+  assert.equal(self.reason, 'self_wxid');
+  assert.ok(self.canned.includes(owner.senderId));
+  const inGroup = await bot.decide(groupMsg('@鲸鲸 我的微信号是多少？', { ...owner, atMe: true }));
+  assert.equal(inGroup.reason, 'self_wxid');
+  assert.ok(!inGroup.canned.includes(owner.senderId));
+  const denied = await bot.decide(privateMsg('我的微信号是多少？'));
+  assert.equal(denied.reason, 'self_wxid');
+  assert.ok(!denied.canned.includes(owner.senderId));
+  for (const text of ['闭嘴', '让她滚', '没你事儿了，走吧', '请安静一点', '你先去忙吧']) {
+    const msg = { ...toGroup(text), chatId: 'dismiss-' + text };
+    assert.equal((await bot.decide(msg)).reason, 'dismissed', text);
+    assert.equal((await bot.decide({ ...msg, text: '在吗' })).reason, 'silent');
+  }
+});
+
+test('群里单独点名不重新执行之前的退场或查号指令', async t => {
+  const { bot, store, cleanup } = makeBot();
+  t.after(cleanup);
+  bot.config.env.autoDetect = false;
+  bot.config.websearch.enabled = false;
+  for (const text of ['闭嘴', '我的微信号是多少', '十点提醒我开会']) {
+    const msg = groupMsg('@鲸鲸', { atMe: true, chatId: 'recycled-' + text });
+    const key = bot.sessionKey(msg);
+    store.ensureSession(key);
+    store.appendMessage(key, { role: 'user', name: msg.senderName, uid: msg.senderId, text, ts: Date.now() });
+    const decision = await bot.decide(msg);
+    assert.equal(decision.msg.cleanText, msg.text);
+    assert.equal(promptOf(decision).split(text).length, 2);
+    assert.ok(decision.system);
+    assert.ok(!store.getState(key).silentUntil);
+  }
+});
+
 test('群里 @ 她也不会执行旧的斜杠命令', async () => {
   const { bot, cleanup } = makeBot();
   const natural = await bot.decide(groupMsg('安静'));
@@ -310,11 +402,15 @@ test('普通人把昵称改成主人名也不能提权', async () => {
   cleanup();
 });
 
-test('同名群友单独 @ 时只恢复自己的上一条问题', async () => {
+test('同名群友单独 @ 保留当前消息，旧问题按发言人区分', async t => {
   const { bot, cleanup } = makeBot();
+  t.after(cleanup);
   await bot.decide(groupMsg('甲的问题是什么', { senderName: '同名', senderId: 'u-a' }));
   await bot.decide(groupMsg('乙的问题是什么', { senderName: '同名', senderId: 'u-b' }));
   const recovered = await bot.decide(groupMsg('@鲸鲸', { atMe: true, senderName: '同名', senderId: 'u-a' }));
-  assert.equal(recovered.msg.cleanText, '甲的问题是什么');
-  cleanup();
+  const rows = recovered.turns.at(-1).content.split('\n')
+    .filter(line => line.startsWith('{"发言人"')).map(line => JSON.parse(line));
+  assert.deepEqual(rows.map(row => row.内容), ['甲的问题是什么', '乙的问题是什么', '@鲸鲸']);
+  assert.equal(rows[0].发言人, rows[2].发言人);
+  assert.notEqual(rows[0].发言人, rows[1].发言人);
 });

@@ -213,6 +213,7 @@ class QuoteDiscriminationTests(unittest.TestCase):
         log = Mock()
         self.env['G'] = SimpleNamespace(
             fix_garbled=lambda value: value, ONLY_CHATS=only_chats,
+            _GROUP_SENDER_PREFIX_RE=re.compile(r'^fixture-peer:\s*'),
             is_system_notice=lambda *_: False, duplicate_guard=lambda *_: False,
             mention=__import__('mention'), mention_meta=SimpleNamespace(self_mentioned=lambda *_: None),
             LOCAL_HTTP=SimpleNamespace(post=post),
@@ -228,6 +229,8 @@ class QuoteDiscriminationTests(unittest.TestCase):
             describe_image=self.image, send_policy_allows=Mock(return_value=send_allowed),
             display_name=lambda _: 'Fixture conversation',
             self_identity_ids=lambda: {'fixture-self'}, self_mention_names=lambda _: ['鲸鲸'], dead_chats=set())
+        runtime.db.get_messages = Mock(return_value=[
+            {'type': '文本', 'sender_username': 'fixture-peer', 'content': '十点提醒我开会'}])
         runtime._pat_feature_on = lambda: True
         runtime._pat_self_names = lambda _: ['鲸鲸']
         runtime.describe_quoted_image = lambda *args: self.env['describe_quoted_image'](runtime, *args)
@@ -237,6 +240,12 @@ class QuoteDiscriminationTests(unittest.TestCase):
         self.assertFalse(any(call.args and call.args[0] == '提交消息处理失败：'
                              for call in log.call_args_list), log.call_args_list)
         return post
+
+    def test_group_mention_preserves_current_text(self):
+        for text in ('@鲸鲸', '@鲸鲸 ？'):
+            body = self.receive(text, chat='fixture@chatroom').call_args.kwargs['json']
+            self.assertTrue(body['at_me'])
+            self.assertEqual(body['text'], text)
 
     def test_quoted_mention_stays_in_context_only(self):
         quote = self.VALID.replace('fixture original', '@鲸鲸 开麦')

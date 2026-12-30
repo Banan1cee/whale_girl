@@ -9,38 +9,22 @@ function aliasList(config, extraNames = []) {
 }
 
 function cleanIncomingForPersona(text, config, extraNames = [], { group = false } = {}) {
-  let s = String(text || '').replace(/\u2005/g, ' ').replace(/\u200b/g, '');
-  const aliases = aliasList(config, extraNames);
-  let hadAlias = false;
+  const raw = String(text || '').replace(/\u2005/g, ' ').replace(/\u200b/g, '').trim();
   // 系统生成的图片说明可能含角色名，但不代表用户真的点名。
-  if (/^（对方/.test(s)) return { text: s.trim(), atMe: false, hadAlias: false };
-  // 群里「点名唤醒」和「传给模型的原话」分开。只剥一次明确的开头称呼。
-  let groupText = s;
-  let prefixFound = false;
-  for (const alias of aliases) {
-    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const atBoundary = '(?=$|[\\s，,：:！!~～…?？。\\-—])';
-    if (group && !prefixFound) {
-      const prefix = new RegExp(`^\\s*(?:[@＠]\\s*${escaped}(?![娘鱼鲸乐妹姐哥儿仔])|${escaped}${atBoundary})[\\s，,：:！!~～\\-—]*`);
-      if (prefix.test(groupText)) {
-        hadAlias = true;
-        prefixFound = true;
-        groupText = groupText.replace(prefix, '');
-      }
-    }
-    const atRe = new RegExp(`@\\s*${escaped}${atBoundary}`, 'g');
-    if (atRe.test(s)) { hadAlias = true; s = s.replace(atRe, ' '); }
-    const bareBoundary = '(?=$|[\\s，,：:！!~～…?？。\\-—]|[你我他她它今明昨在有是想要能会可帮给跟来去看听说问怎为干做吃喝睡别快先再这那真太好还就又请把让])';
-    const bareRe = new RegExp(`^\\s*${escaped}${bareBoundary}\\s*[，,：:！!~～\\-—]*\\s*`, 'g');
-    if (bareRe.test(s)) { hadAlias = true; s = s.replace(bareRe, ''); }
-    if (alias.length >= 2) {
-      // 引号里的名字是讨论对象。清理称呼时保留正文中原有的空格和代码缩进。
-      const midRe = new RegExp(`(?<![“‘「『"'《])${escaped}(?![娘鱼鲸乐妹姐哥儿仔])[^\\S\\r\\n]*[，,：:！!~～\\-—]*`, 'g');
-      if (midRe.test(s)) { hadAlias = true; s = s.replace(midRe, ' ').trim(); }
+  if (/^（对方/.test(raw)) return { text: raw, atMe: false, hadAlias: false };
+  let hadAlias = false;
+  for (const alias of aliasList(config, extraNames)) {
+    const name = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // 只移除一次明确的开头称呼。正文中的名称可能是翻译、讨论或代码的一部分。
+    const prefix = new RegExp('^(?:[@＠]\\s*' + name + '(?![娘鱼鲸乐妹姐哥儿仔])|' +
+      name + '(?=$|[\\s，,：:！!~～…?？。\\-—]))[\\s，,：:]*');
+    if (prefix.test(raw)) return { text: raw.replace(prefix, '').trim(), atMe: true, hadAlias: true };
+    // 群聊里名字也可以出现在句中唤醒，唤醒时仍把整句交给模型。
+    if (group && alias.length >= 2 && new RegExp('(?<![“‘「『"\\x27《])' + name + '(?![娘鱼鲸乐妹姐哥儿仔])').test(raw)) {
+      hadAlias = true;
     }
   }
-  s = (group ? groupText : s).trim();
-  return { text: s, atMe: hadAlias, hadAlias };
+  return { text: raw, atMe: hadAlias, hadAlias };
 }
 
 function splitBubbles(text, { maxChars = 120, maxBubbles = 2, preferSeparate = false } = {}) {

@@ -76,7 +76,7 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     }
     // 桥接状态接在本轮状态最后一行；旧行为路径（tail 为空）也照样带上
     const maxBubbles = Number(bot.config.chat.maxBubbles) || 2;
-    msg.separateRequested = maxBubbles > 1 && separateReplyRe.test(clean.text || '');
+    msg.separateRequested = maxBubbles > 1 && separateReplyRe.test(msg.spokenText || '');
     const separateHint = msg.separateRequested ? '本轮对方要求分开发送。把不同要点各写一行，最多 ' + maxBubbles + ' 行。' : '';
     const tail = [promptParts.tail, turnState.bridgeLine, separateHint].filter(Boolean).join('\n');
     // 主人问起朋友圈时，先尝试补一次最新读取；读不到就用旧快照，并在上下文里说明。
