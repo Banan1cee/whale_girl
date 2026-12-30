@@ -216,6 +216,21 @@ class _Settings {
 }
 
 void main() {
+  testWidgets('温度越界时在输入框旁提示范围，自动保存不写入', (tester) async {
+    final page = _Settings();
+    await page.show(tester);
+    final temperature = find.byWidgetPredicate(
+        (widget) => widget is LauncherField && widget.label == '温度');
+    await tester.ensureVisible(temperature);
+    await tester.enterText(temperature, '2.5');
+    await tester.pump();
+    expect(find.textContaining('温度应为 0～2'), findsWidgets);
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(page.writes, isEmpty);
+  });
+
   for (final scenario in ['新输入', '恢复草稿', '保存失败']) {
     testWidgets('快速切换厂商时密钥仍归原厂商（$scenario）', (tester) async {
       final reject = scenario == '保存失败';

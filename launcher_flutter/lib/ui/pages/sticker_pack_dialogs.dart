@@ -1042,21 +1042,34 @@ class _StickerPackExportDialogState extends State<_StickerPackExportDialog> {
     super.dispose();
   }
 
+  late final InputRules _limits = {
+    _id: lengthRule('包 ID', 48),
+    _name: lengthRule('名称', 64, codePoints: true),
+    _author: lengthRule('作者', 64, codePoints: true),
+    _category: lengthRule('分类', 20, codePoints: true),
+    _license: lengthRule('来源与授权说明', 200, codePoints: true),
+    _description: lengthRule('描述', 500, codePoints: true),
+  };
+
   String? _validate() {
+    try {
+      checkInputs(_limits);
+    } on FormatException catch (error) {
+      return error.message;
+    }
     final id = _id.text.trim();
     final name = _name.text.trim();
     final author = _author.text.trim();
     final version = _version.text.trim();
     final category = _category.text.trim();
-    final description = _description.text.trim();
     final license = _license.text.trim();
     if (!RegExp(_packIdPattern).hasMatch(id)) {
       return '包 ID 必须以小写字母开头，只含小写字母、数字和短横线，最长 48 个字符。';
     }
-    if (name.isEmpty || name.runes.length > 64) {
+    if (name.isEmpty) {
       return '名称必填，最多 64 个字符。';
     }
-    if (author.isEmpty || author.runes.length > 64) {
+    if (author.isEmpty) {
       return '作者必填，最多 64 个字符。';
     }
     if (!RegExp(_packVersionPattern).hasMatch(version)) {
@@ -1065,11 +1078,8 @@ class _StickerPackExportDialogState extends State<_StickerPackExportDialog> {
     if (!_safePackCategory(category)) {
       return '分类以汉字、字母或数字开头，可含空格、短横线和下划线，最多 20 个字符。';
     }
-    if (license.isEmpty || license.runes.length > 200) {
+    if (license.isEmpty) {
       return '请填写来源与授权说明，最多 200 个字符。';
-    }
-    if (description.runes.length > 500) {
-      return '描述最多 500 个字符。';
     }
     return null;
   }
@@ -1134,6 +1144,7 @@ class _StickerPackExportDialogState extends State<_StickerPackExportDialog> {
           LauncherField(
             label: label,
             controller: controller,
+            rule: _limits[controller],
             hint: hint,
             maxLines: maxLines,
             minLines: minLines,

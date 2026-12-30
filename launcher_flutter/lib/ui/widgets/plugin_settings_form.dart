@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'launcher_widgets.dart';
+import '../../app/launcher_theme.dart';
+import '../../data/plugins/plugin_settings_validation.dart';
 import '../../data/plugins/plugin_setting_formats.dart';
 import '../../data/plugins/plugin_slider_spec.dart';
 
@@ -200,7 +202,8 @@ class _PluginSettingsFormState extends State<PluginSettingsForm> {
                 }
               }
               if (type == 'integer' || type == 'number') {
-                parsed = num.tryParse(text) ?? text;
+                final number = num.tryParse(text);
+                parsed = number != null && number.isFinite ? number : text;
               }
               if (type == 'array') {
                 try {
@@ -287,6 +290,14 @@ class _PluginSettingsFormState extends State<PluginSettingsForm> {
                         })),
         ]);
       }
+      String? error;
+      if (type != 'object' && parent.containsKey(name)) {
+        try {
+          validatePluginSettings(spec, value, label);
+        } on FormatException catch (failure) {
+          error = failure.message;
+        }
+      }
       final required = schema['required'];
       if (!(required is List && required.contains(name)) &&
           spec['format'] != 'notice') {
@@ -312,7 +323,17 @@ class _PluginSettingsFormState extends State<PluginSettingsForm> {
       }
       return Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: FieldRow(label: label, note: description, child: input));
+          child: FieldRow(
+              label: label,
+              note: description,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  input,
+                  if (error != null)
+                    Small(error, color: LauncherTheme.of(context).colors.bad),
+                ],
+              )));
     }).toList();
   }
 

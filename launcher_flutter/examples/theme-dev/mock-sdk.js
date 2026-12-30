@@ -53,7 +53,7 @@
   const momentsFields = {enabled: bool, featureEnabled: bool, withImage: bool, interval: number(.5, 168), maxPerDay: number(0, 100, true)};
   const personaFields = {};
   for (const [key, limit] of Object.entries({name:80,job:200,personality:4000,appearance:4000,background:12000,customPrompt:24000})) personaFields[key] = value => typeof value === 'string' && value.length <= limit;
-  for (const [key, min, max] of [['age',0,150],['privateMaxChars',40,800],['groupMaxChars',20,300],['maxBubbles',1,8],['historyTurns',4,400],['groupHistoryTurns',2,300],['emojiChance',0,1]]) personaFields[key] = number(min,max,key !== 'emojiChance');
+  for (const [key, min, max] of [['age',0,150],['privateMaxChars',40,4000],['groupMaxChars',20,4000],['maxBubbles',1,8],['historyTurns',4,400],['groupHistoryTurns',2,300],['emojiChance',0,1]]) personaFields[key] = number(min,max,key !== 'emojiChance');
   const pages = new Set(['status', 'persona', 'stickers', 'voice', 'moments',
     'reminders', 'bridge', 'diagnostics', 'plugins', 'themes', 'settings']);
   let currentPage = 'status';

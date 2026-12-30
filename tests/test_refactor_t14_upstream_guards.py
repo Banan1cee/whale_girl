@@ -122,8 +122,9 @@ class ProbeOwnershipTests(unittest.TestCase):
             state['value'] = ''
             return True
 
+        from send_input import matches_text
         clear_spy = Mock(side_effect=clear)
-        env = {'read_ui': read, 'time': SimpleNamespace(sleep=lambda _: None),
+        env = {'matches_text': matches_text, 'read_ui': read, 'time': SimpleNamespace(sleep=lambda _: None),
                '_target_composer': lambda info, chat: info['chat'] == chat,
                '_last_input_tick': lambda: state['tick'],
                'user32': SimpleNamespace(GetForegroundWindow=lambda: 4242),

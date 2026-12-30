@@ -20,6 +20,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { readJson } = require('../infra/jsonFile');
+const { limitText } = require('../core/textLimit');
 const { tagId } = require('../infra/privacy');
 const { chatHash, personHash } = require('./hash');
 const { LIMITS, DAY_MS } = require('./constants');
@@ -443,7 +444,7 @@ class ChatStore {
       role: message.role === 'assistant' ? 'assistant' : 'user',
       name: String(message.name || '').slice(0, 60),
       uid: message.uid ? String(message.uid).slice(0, 100) : '',
-      text: String(message.text == null ? '' : message.text).slice(0, 4000),
+      text: limitText(String(message.text ?? ''), LIMITS.maxOutputHard),
       ts: at,
     };
     for (const key of ['msgId', 'addressedToBot', 'mentionedNames', 'inferredTargetNames', 'replyToName', 'replyToUserId', 'error', 'cleanText']) {
@@ -525,7 +526,7 @@ class ChatStore {
         role,
         name: String(raw.name || '').slice(0, 60),
         uid: raw.uid ? String(raw.uid).slice(0, 100) : '',
-        text: String(raw.text).slice(0, 4000),
+        text: limitText(String(raw.text), LIMITS.maxOutputHard),
         ts,
       };
       delete entry.__order;

@@ -178,7 +178,8 @@ class _StickerBatchPlan {
   _StickerBatchPlan(List<_Entry> entries) {
     final protected = <String>{
       for (final entry in entries)
-        if (entry.metadata['source'] != 'pending') _stickerDialogHash(entry.item),
+        if (entry.metadata['source'] != 'pending')
+          _stickerDialogHash(entry.item),
     };
     final seen = <String>{};
     for (final entry in entries) {
@@ -655,7 +656,32 @@ class _StickerMeaningDialogState extends State<_StickerMeaningDialog> {
     }
   }
 
+  late final InputRules _rules = {
+    _summary: lengthRule('简述', 240),
+    _meaning: lengthRule('具体含义', 480),
+    for (final entry in {
+      _visibleText: '画面文字',
+      _emotion: '情绪',
+      _intent: '交流意图',
+      _tone: '语气',
+      _action: '动作',
+      _useWhen: '适用场景',
+      _avoidWhen: '避免场景',
+      _keywords: '关键词与别名',
+    }.entries)
+      entry.key: listRule(entry.value, 16, 56, RegExp(r'[,，、\n]')),
+  };
+
   Future<void> _save() async {
+    try {
+      checkInputs(_rules);
+    } on FormatException catch (error) {
+      setState(() {
+        _message = error.message;
+        _detailed = true;
+      });
+      return;
+    }
     if (_summary.text.trim().isEmpty && _meaning.text.trim().isEmpty) {
       setState(() => _message = '至少填写简述或具体含义。');
       return;
@@ -747,6 +773,7 @@ class _StickerMeaningDialogState extends State<_StickerMeaningDialog> {
       LauncherField(
         label: label,
         controller: controller,
+        rule: _rules[controller],
         hint: hint,
       );
 
@@ -772,12 +799,14 @@ class _StickerMeaningDialogState extends State<_StickerMeaningDialog> {
             LauncherField(
               label: '简述',
               controller: _summary,
+              rule: _rules[_summary],
               hint: '例如：挥拳冲破极限',
             ),
             const SizedBox(height: 10),
             LauncherField(
               label: '具体含义',
               controller: _meaning,
+              rule: _rules[_meaning],
               hint: '例如：鼓励对方振作、突破困难',
               maxLines: 3,
               minLines: 2,
@@ -952,7 +981,10 @@ class _StickerMatchDialogState extends State<_StickerMatchDialog> {
     super.dispose();
   }
 
+  final _textRule = lengthRule('模拟对话', 1000);
+
   Future<void> _match() async {
+    if (_textRule(_text.text) != null) return;
     final text = _text.text.trim();
     if (text.isEmpty) {
       setState(() => _message = '先输入一段模拟对话。');
@@ -1021,6 +1053,7 @@ class _StickerMatchDialogState extends State<_StickerMatchDialog> {
             LauncherField(
               label: '模拟对话',
               controller: _text,
+              rule: _textRule,
               hint: '例如：这次真的不想继续了',
               maxLines: 4,
               minLines: 3,

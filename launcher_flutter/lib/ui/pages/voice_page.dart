@@ -15,6 +15,7 @@ class _VoicePageState extends State<VoicePage> {
   static const _scope = 'launcher/settings/voice';
   final _form = GlobalKey<AutoSaveFormState>();
   bool _draftReady = false;
+  bool _savedEnabled = false;
   bool _restoringDraft = false;
   Map<String, TextEditingController> get _draftFields => {
         'key': _key,
@@ -121,6 +122,7 @@ class _VoicePageState extends State<VoicePage> {
       _change(() {
         _restoringDraft = true;
         _settings = Map<String, dynamic>.from(result['settings'] as Map);
+        _savedEnabled = _settings['Enabled'] == true;
         _providers = _maps(result['providers']);
         final selectedProvider = _providers
             .where((row) => row['Id'] == _settings['Provider'])
@@ -161,7 +163,20 @@ class _VoicePageState extends State<VoicePage> {
     }
   }
 
+  InputRules get _rules => {
+        if (provider == 'volcengine')
+          _speed: numberRule('语速倍率', 0.5, 2, integer: false),
+        _probability: numberRule('自动发送概率', 0, 100, integer: false),
+        _timeout: numberRule('合成超时', 5, 90, integer: false),
+        _key: lengthRule('API Key', 250, codePoints: true),
+        _model: lengthRule('模型 ID', 160, codePoints: true),
+        _voice: lengthRule('音色 ID', 160, codePoints: true),
+        _instructions: lengthRule('语气指令', 1000, codePoints: true),
+        _hotkey: lengthRule('语音快捷键', 60, codePoints: true),
+      };
+
   Map<String, dynamic> _snapshot() {
+    checkInputs(_rules);
     final chance = double.tryParse(_probability.text);
     final timeout = double.tryParse(_timeout.text);
     final speed = double.tryParse(_speed.text);
@@ -202,15 +217,30 @@ class _VoicePageState extends State<VoicePage> {
       throw StateError('请先读取语音配置');
     }
     _stageDraft();
-    _rememberModelVoice();
+    // 关闭语音不应被无效草稿阻塞。单独落盘开关，保留其他输入和未保存提示。
+    final Map<String, dynamic> snapshot;
+    try {
+      _rememberModelVoice();
+      snapshot = _snapshot();
+    } on FormatException {
+      if (_savedEnabled && _settings['Enabled'] == false) {
+        final result = await host.call('disable');
+        if (result['ok'] == false || result['settings']?['Enabled'] != false) {
+          throw StateError('关闭语音失败');
+        }
+        _savedEnabled = false;
+        if (mounted) _change(() => _status = '语音已关闭，其他设置仍需修正。');
+      }
+      rethrow;
+    }
     final savedDraft = _draftSnapshot();
-    final snapshot = _snapshot();
     final key = _key.text;
     final drafts = widget.controller.themeSettingsDrafts;
     try {
       final result =
           await host.call('save', {'settings': snapshot, 'key': key});
       if (result['ok'] == false) throw StateError('语音设置保存失败');
+      _savedEnabled = snapshot['Enabled'] == true;
       final latest = drafts.read(_scope);
       // 成功写入的密钥无需继续留在内存草稿；飞行中新输入仍归用户所有。
       final baseline = Map<String, Object?>.from(savedDraft)..['key'] = '';
@@ -440,7 +470,8 @@ class _VoicePageState extends State<VoicePage> {
                     _change(() => editor.text = '${picked['Id']}');
                   }
                 }),
-          LauncherField(controller: editor, hint: '$label ID'),
+          LauncherField(
+              rule: _rules[editor], controller: editor, hint: '$label ID'),
         ]));
   }
 
@@ -526,12 +557,20 @@ class _VoicePageState extends State<VoicePage> {
                             value: _settings['Enabled'] == true,
                             label: '启用语音发送（实验性）',
                             enabled: host.supported,
-                            onChanged: (value) =>
-                                _change(() => _settings['Enabled'] = value)),
+                            autoSave: false,
+                            onChanged: (value) {
+                              _change(() => _settings['Enabled'] = value);
+                              // 切换语音是明确的提交操作，即使焦点还在输入框也要执行。
+                              final form = _form.currentState;
+                              form?.changed();
+                              form?.flush();
+                            }),
                         const Small('录音需要微信前台和虚拟声卡。失败转文字；已发送的消息不会撤回。'),
                         const SizedBox(height: 10),
                         LauncherField(
-                            label: '自动发送概率（%）', controller: _probability),
+                            label: '自动发送概率（%）',
+                            rule: _rules[_probability],
+                            controller: _probability),
                         Wrap(spacing: 16, children: [
                           LauncherCheckbox(
                               value: _settings['Groups'] == true,
@@ -544,10 +583,15 @@ class _VoicePageState extends State<VoicePage> {
                               onChanged: (v) =>
                                   _change(() => _settings['Private'] = v)),
                         ]),
-                        LauncherField(label: '微信录音快捷键', controller: _hotkey),
+                        LauncherField(
+                            label: '微信录音快捷键',
+                            rule: _rules[_hotkey],
+                            controller: _hotkey),
                         const SizedBox(height: 10),
                         LauncherField(
-                            label: '合成超时（5～90 秒）', controller: _timeout),
+                            label: '合成超时（5～90 秒）',
+                            rule: _rules[_timeout],
+                            controller: _timeout),
                       ])),
                 ],
                 if (section == null) const SizedBox(height: 12),
@@ -570,6 +614,7 @@ class _VoicePageState extends State<VoicePage> {
                         const SizedBox(height: 10),
                         LauncherField(
                             label: '当前厂商 API Key（留空保留）',
+                            rule: _rules[_key],
                             controller: _key,
                             obscure: true),
                         Small(providerInfo?['hasKey'] == true
@@ -618,7 +663,10 @@ class _VoicePageState extends State<VoicePage> {
                           if (_model.text == 'clone')
                             const Small('复刻音色需先在火山引擎控制台完成训练并取得音色 ID。'),
                           if (_model.text == 'clone')
-                            LauncherField(label: '复刻音色 ID', controller: _voice)
+                            LauncherField(
+                                label: '复刻音色 ID',
+                                rule: _rules[_voice],
+                                controller: _voice)
                           else ...[
                             LauncherField(
                                 label: '音色搜索',
@@ -632,6 +680,7 @@ class _VoicePageState extends State<VoicePage> {
                           ],
                           LauncherField(
                               label: '语速倍率（0.5～2.0）',
+                              rule: _rules[_speed],
                               controller: _speed,
                               keyboardType:
                                   const TextInputType.numberWithOptions(
@@ -658,6 +707,7 @@ class _VoicePageState extends State<VoicePage> {
                         if (provider != 'volcengine')
                           LauncherField(
                               label: '语气指令',
+                              rule: _rules[_instructions],
                               controller: _instructions,
                               maxLines: 3),
                       ])),

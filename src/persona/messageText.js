@@ -1,5 +1,7 @@
 'use strict';
 
+const { limitText: limitReply } = require('../core/textLimit');
+
 function aliasList(config, extraNames = []) {
   const aliases = (config.persona && config.persona.aliases) || [];
   const name = config.persona && config.persona.name;
@@ -25,21 +27,6 @@ function cleanIncomingForPersona(text, config, extraNames = [], { group = false 
     }
   }
   return { text: raw, atMe: hadAlias, hadAlias };
-}
-
-const graphemes = new Intl.Segmenter('zh', { granularity: 'grapheme' });
-
-function limitReply(text, maxChars) {
-  if (text.length <= maxChars || Array.from(text).length <= maxChars) return text;
-  // 配置按码点计数，但截断位置要避开组合表情和附加符号。
-  let remaining = maxChars - 1;
-  let end = 0;
-  for (const { segment } of graphemes.segment(text)) {
-    remaining -= Array.from(segment).length;
-    if (remaining < 0) break;
-    end += segment.length;
-  }
-  return text.slice(0, end).trimEnd() + '…';
 }
 
 function splitBubbles(text, { maxBubbles = 2, preferSeparate = false } = {}) {

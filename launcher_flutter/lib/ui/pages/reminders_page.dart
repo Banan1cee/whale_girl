@@ -255,6 +255,22 @@ class _RemindersPageState extends State<RemindersPage> {
               previous is List<String> &&
               listEquals(value, previous)));
 
+  late final InputRules _rules = {
+    _time: clockError,
+    _windows: windowsRule(RegExp(r'[,，\n]')),
+    _idleWindows: windowsRule(RegExp(r'[\r\n]')),
+    _max: numberRule('每天提醒次数', 0, 200),
+    _quiet: numberRule('提醒间隔', 0, 1440),
+    _every: numberRule('关心间隔', 1, 1440),
+    _jitter: numberRule('随机浮动', 0, 180),
+    _careMax: numberRule('每天关心次数', 0, 50),
+    _careQuiet: numberRule('跳过分钟数', 0, 1440),
+    _idleSilence: numberRule('安静分钟数', 5, 1440),
+    _idleCooldown: numberRule('同群间隔', 5, 1440),
+    _idleMax: numberRule('每群每天次数', 1, 20),
+    _idleGroups: listRule('群聊 ID', 20, 119, RegExp(r'[\r\n,，]')),
+  };
+
   Future<void> _save() async {
     if (!_draftReady) throw StateError('请先读取提醒设置');
     _stageDraft();
@@ -430,6 +446,7 @@ class _RemindersPageState extends State<RemindersPage> {
     }
     return AutoSaveForm(
         key: _form,
+        rules: _draftReady ? _rules : const {},
         save: _save,
         child: PageScroll(
           child:

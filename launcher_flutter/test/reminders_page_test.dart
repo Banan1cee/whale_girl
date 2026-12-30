@@ -31,7 +31,7 @@ class _RemindersHost {
   late final LauncherAppController controller;
 
   Future<Map<String, dynamic>> _write(String path, Object? body) async {
-    expect(path, '/api/config');
+    expectSync(path, '/api/config');
     final patch =
         (body as Map<String, dynamic>)['patch'] as Map<String, dynamic>;
     writes.add(patch);
@@ -97,6 +97,25 @@ class _RemindersHost {
 }
 
 void main() {
+  testWidgets('群聊每日次数超限时保留草稿，失焦也不会保存', (tester) async {
+    final host = _RemindersHost();
+    await host.open(tester);
+    final daily = _field('每个群每天最多几次');
+    await tester.ensureVisible(daily);
+    await tester.enterText(daily, '21');
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('1～20'), findsWidgets);
+    expect(tester.widget<TextField>(daily).controller!.text, '21');
+    expect(host.writes, isEmpty);
+    await tester.enterText(daily, '3');
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    expect(host.writes.single['groupIdle.maxPerDay'], 3);
+  });
+
   testWidgets('首次读取失败时不提供无法保存的空表单，刷新成功后可编辑', (tester) async {
     final host = _RemindersHost()..failConfigRead = true;
     await host.open(tester);

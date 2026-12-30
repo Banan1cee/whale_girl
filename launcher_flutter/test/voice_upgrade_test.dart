@@ -141,11 +141,26 @@ Finder combo(String id) =>
 
 void main() {
   const toggle = '启用语音发送（实验性）';
+  testWidgets('合成超时越界时保留草稿，仍可关闭语音', (t) async {
+    final h = _Fixture()..enabled = true;
+    await _showVoice(t, h);
+    final timeout = find
+        .byWidgetPredicate((w) => w is TextField && w.controller?.text == '85');
+    await t.ensureVisible(timeout);
+    await t.enterText(timeout, '91');
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('合成超时应为 5～90'), findsWidgets);
+    expect(h.saved, 0);
+    await tap(t, find.text(toggle));
+    expect(h.enabled, isFalse);
+    expect(h.saved, 0);
+  });
+
   testWidgets('筛选音色不写入语音配置', (t) async {
     final h = _Fixture()..enabled = true;
     await _showVoice(t, h);
-    final search = find.byWidgetPredicate(
-        (w) => w is LauncherField && w.label == '音色搜索');
+    final search =
+        find.byWidgetPredicate((w) => w is LauncherField && w.label == '音色搜索');
     await t.ensureVisible(search);
     await t.enterText(search, 'abc');
     FocusManager.instance.primaryFocus!.unfocus();
@@ -219,10 +234,18 @@ void main() {
     await tap(t, find.text('另一音色（v2）').last);
     await tap(t, combo('双语（first）'));
     await tap(t, find.text('多语言（second）').last);
-    expect(t.widgetList<TextField>(find.byType(TextField)).any((field) => field.controller?.text == 'v1'), isTrue);
+    expect(
+        t
+            .widgetList<TextField>(find.byType(TextField))
+            .any((field) => field.controller?.text == 'v1'),
+        isTrue);
     await tap(t, combo('多语言（second）'));
     await tap(t, find.text('双语（first）').last);
-    expect(t.widgetList<TextField>(find.byType(TextField)).any((field) => field.controller?.text == 'v2'), isTrue);
+    expect(
+        t
+            .widgetList<TextField>(find.byType(TextField))
+            .any((field) => field.controller?.text == 'v2'),
+        isTrue);
     await tap(t, combo('BreezeBlue'));
     await tap(t, find.text('DeepSeek').last);
     expect(combo('海星（stella）'), findsOneWidget);

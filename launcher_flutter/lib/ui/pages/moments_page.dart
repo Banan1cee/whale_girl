@@ -23,8 +23,6 @@ class _MomentsPageState extends State<MomentsPage> {
   bool _scheduled = false;
   bool _moodImages = true;
   bool _onlySelf = false;
-  double _hours = 6;
-  double _daily = 1;
   final _hoursField = TextEditingController();
   final _dailyField = TextEditingController();
   final _keyword = TextEditingController();
@@ -120,8 +118,6 @@ class _MomentsPageState extends State<MomentsPage> {
       _moodImages = values['images'] as bool;
       _hoursField.text = values['hours'] as String;
       _dailyField.text = values['daily'] as String;
-      _hours = double.tryParse(_hoursField.text) ?? 6;
-      _daily = double.tryParse(_dailyField.text) ?? 1;
     } else {
       _autoCommentSettings = {
         ..._autoCommentSettings,
@@ -470,6 +466,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       width: 72,
                       child: LauncherField(
                         key: const ValueKey('auto-comment-daily'),
+                        rule: _autoCommentRules[_autoCommentDaily],
                         controller: _autoCommentDaily,
                         keyboardType: TextInputType.number,
                       )),
@@ -478,6 +475,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       width: 84,
                       child: LauncherField(
                         key: const ValueKey('auto-comment-gap'),
+                        rule: _autoCommentRules[_autoCommentGap],
                         controller: _autoCommentGap,
                         keyboardType: TextInputType.number,
                       )),
@@ -486,6 +484,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       width: 72,
                       child: LauncherField(
                         key: const ValueKey('auto-comment-chars'),
+                        rule: _autoCommentRules[_autoCommentChars],
                         controller: _autoCommentChars,
                         keyboardType: TextInputType.number,
                       )),
@@ -498,6 +497,7 @@ class _MomentsPageState extends State<MomentsPage> {
                   width: 95,
                   child: LauncherField(
                     key: const ValueKey('auto-comment-window'),
+                    rule: _autoCommentRules[_autoCommentWindow],
                     controller: _autoCommentWindow,
                     hint: '09:00-23:00',
                   )),
@@ -553,21 +553,71 @@ class _MomentsPageState extends State<MomentsPage> {
           .toList() ??
       const [];
 
-  Future<void> _saveParameters() => _saveCommentSettings({
-        ..._commentSettings,
-        'interval': int.tryParse(_commentInterval.text) ?? 15,
-        'limit': int.tryParse(_commentLimit.text) ?? 10,
-        'daily': int.tryParse(_commentDaily.text) ?? 20,
-        'start': _commentStart.text.trim(),
-        'end': _commentEnd.text.trim(),
-      });
+  late final InputRules _commentRules = {
+    _commentInterval: numberRule('检查间隔', 10, 120),
+    _commentLimit: numberRule('扫描条数', 1, 50),
+    _commentDaily: numberRule('每日上限', 1, 100),
+    for (final clock in [_commentStart, _commentEnd])
+      clock: (text) =>
+          RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d$').hasMatch(text.trim())
+              ? null
+              : '请填写有效时间，如 08:00',
+    _commentPrompt: (text) => text.length > 4000 ? '提示词最多 4000 个字符' : null,
+    _whitelistId: lengthRule('微信 ID', 120),
+    _whitelistName: lengthRule('显示名称', 120),
+  };
 
-  Future<void> _savePrompt() => _saveCommentSettings(
-      _updatedCommentSettings('prompt', _commentPrompt.text));
+  late final InputRules _autoCommentRules = {
+    _autoCommentDaily: numberRule('每天最多', 0, 20),
+    _autoCommentGap: numberRule('最小间隔', 5, 1440),
+    _autoCommentChars: numberRule('每条最多字数', 4, 80),
+    _autoCommentWindow: (text) {
+      final window = text.trim();
+      if (window.isEmpty) return null;
+      final parts = window.split('-');
+      if (window.length > 20 ||
+          parts.length != 2 ||
+          !parts.every((part) =>
+              RegExp(r'^(?:[01]?\d|2[0-3]):[0-5]\d$').hasMatch(part.trim()))) {
+        return '请填写有效时段，如 09:00-23:00';
+      }
+      return null;
+    },
+  };
+
+  // 评论助手分区保存，其他区域的草稿不应拦截本次提交。
+  bool _validComments(List<TextEditingController> fields) =>
+      fields.every((field) => _commentRules[field]!(field.text) == null);
+
+  Future<void> _saveParameters() async {
+    if (!_validComments([
+      _commentInterval,
+      _commentLimit,
+      _commentDaily,
+      _commentStart,
+      _commentEnd
+    ])) {
+      return;
+    }
+    await _saveCommentSettings({
+      ..._commentSettings,
+      'interval': int.parse(_commentInterval.text.trim()),
+      'limit': int.parse(_commentLimit.text.trim()),
+      'daily': int.parse(_commentDaily.text.trim()),
+      'start': _commentStart.text.trim(),
+      'end': _commentEnd.text.trim(),
+    });
+  }
+
+  Future<void> _savePrompt() async {
+    if (!_validComments([_commentPrompt])) return;
+    await _saveCommentSettings(
+        _updatedCommentSettings('prompt', _commentPrompt.text));
+  }
 
   Future<void> _addContact() async {
     final id = _whitelistId.text.trim();
-    if (id.isEmpty) return;
+    if (id.isEmpty || !_validComments([_whitelistId, _whitelistName])) return;
     final next = [
       ..._whitelist.where((entry) => entry['id'] != id),
       {'id': id, 'name': _whitelistName.text.trim()},
@@ -679,6 +729,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       width: 90,
                       child: LauncherField(
                         key: const ValueKey('comment-interval'),
+                        rule: _commentRules[_commentInterval],
                         controller: _commentInterval,
                         keyboardType: TextInputType.number,
                       )),
@@ -687,6 +738,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       width: 80,
                       child: LauncherField(
                         key: const ValueKey('comment-limit'),
+                        rule: _commentRules[_commentLimit],
                         controller: _commentLimit,
                         keyboardType: TextInputType.number,
                       )),
@@ -695,6 +747,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       width: 80,
                       child: LauncherField(
                         key: const ValueKey('comment-daily'),
+                        rule: _commentRules[_commentDaily],
                         controller: _commentDaily,
                         keyboardType: TextInputType.number,
                       )),
@@ -706,6 +759,7 @@ class _MomentsPageState extends State<MomentsPage> {
               SizedBox(
                   width: 95,
                   child: LauncherField(
+                    rule: _commentRules[_commentStart],
                     controller: _commentStart,
                   )),
               const Padding(
@@ -714,6 +768,7 @@ class _MomentsPageState extends State<MomentsPage> {
               SizedBox(
                   width: 95,
                   child: LauncherField(
+                    rule: _commentRules[_commentEnd],
                     controller: _commentEnd,
                   )),
               const Spacer(),
@@ -724,6 +779,7 @@ class _MomentsPageState extends State<MomentsPage> {
             const SizedBox(height: 8),
             LauncherField(
                 label: '自定义回复提示词（可留空）',
+                rule: _commentRules[_commentPrompt],
                 controller: _commentPrompt,
                 minLines: 2,
                 maxLines: 4),
@@ -736,12 +792,16 @@ class _MomentsPageState extends State<MomentsPage> {
             const Small('自动回复仅对下列微信 ID 生效。白名单为空时不会自动回复。'),
             Row(children: [
               Expanded(
-                  child:
-                      LauncherField(label: '微信 ID', controller: _whitelistId)),
+                  child: LauncherField(
+                      label: '微信 ID',
+                      rule: _commentRules[_whitelistId],
+                      controller: _whitelistId)),
               const SizedBox(width: 8),
               Expanded(
-                  child:
-                      LauncherField(label: '显示名称', controller: _whitelistName)),
+                  child: LauncherField(
+                      label: '显示名称',
+                      rule: _commentRules[_whitelistName],
+                      controller: _whitelistName)),
               const SizedBox(width: 8),
               LauncherButton('添加',
                   onPressed:
@@ -860,10 +920,10 @@ class _MomentsPageState extends State<MomentsPage> {
         _enabled = value['featureEnabled'] == true;
         _scheduled = value['enabled'] == true;
         _moodImages = value['withImage'] != false;
-        _hours = (value['interval'] as num?)?.toDouble() ?? 6;
-        _daily = (value['maxPerDay'] as num?)?.toDouble() ?? 1;
-        _hoursField.text = '$_hours';
-        _dailyField.text = '${_daily.round()}';
+        final hours = (value['interval'] as num?)?.toDouble() ?? 6;
+        final daily = (value['maxPerDay'] as num?)?.toDouble() ?? 1;
+        _hoursField.text = '$hours';
+        _dailyField.text = '${daily.round()}';
         _openDraft(_publishScope);
         _restoringDraft = false;
       });
@@ -953,6 +1013,12 @@ class _MomentsPageState extends State<MomentsPage> {
   Future<void> _saveAutoComment(
       {bool? enabled, bool? useImage, String? removeTarget}) async {
     if (_autoCommentSaving || !_draftReady.contains(_autoScope)) return;
+    try {
+      checkInputs(_autoCommentRules);
+    } on FormatException catch (error) {
+      setState(() => _autoCommentMessage = error.message);
+      return;
+    }
     final targets = Map<String, String>.from(_autoCommentTargets);
     if (removeTarget != null) targets.remove(removeTarget);
     final nextEnabled = enabled ?? _autoCommentSettings['enabled'] == true;
@@ -961,12 +1027,10 @@ class _MomentsPageState extends State<MomentsPage> {
     final body = <String, dynamic>{
       'moments.autoComment': nextEnabled,
       'moments.autoCommentUseImage': nextUseImage,
-      'moments.autoCommentMaxPerDay':
-          int.tryParse(_autoCommentDaily.text.trim()) ?? 3,
+      'moments.autoCommentMaxPerDay': int.parse(_autoCommentDaily.text.trim()),
       'moments.autoCommentMinGapMinutes':
-          int.tryParse(_autoCommentGap.text.trim()) ?? 120,
-      'moments.autoCommentMaxChars':
-          int.tryParse(_autoCommentChars.text.trim()) ?? 20,
+          int.parse(_autoCommentGap.text.trim()),
+      'moments.autoCommentMaxChars': int.parse(_autoCommentChars.text.trim()),
       'moments.autoCommentWindow': window.isEmpty ? '09:00-23:00' : window,
       'moments.autoCommentTargets': targets.keys.join(' '),
     };
@@ -1057,6 +1121,18 @@ class _MomentsPageState extends State<MomentsPage> {
     }
   }
 
+  late final InputRules _publishRules = {
+    _hoursField: numberRule('发表间隔', null, null, integer: false, positive: true),
+    _dailyField: numberRule('每天最多', 0, null),
+  };
+  late final InputRules _queryRules = {
+    _keyword: lengthRule('正文关键词', 100),
+    _publisher: lengthRule('发布者内部 ID', 120),
+    _manualPublisher: lengthRule('发布者昵称', 120),
+    _comment: lengthRule('评论内容', 1000),
+    _replyTo: lengthRule('被回复者昵称', 120),
+  };
+
   Future<void> _save() async {
     if (!_draftReady.contains(_publishScope)) throw StateError('请先读取发表设置');
     _stage(_publishScope);
@@ -1065,8 +1141,8 @@ class _MomentsPageState extends State<MomentsPage> {
       'featureEnabled': _enabled,
       'enabled': _scheduled,
       'withImage': _moodImages,
-      'interval': _hours,
-      'maxPerDay': _daily.round(),
+      'interval': double.parse(_hoursField.text.trim()),
+      'maxPerDay': int.parse(_dailyField.text.trim()),
     });
     _commitDraft(_publishScope, savedDraft);
   }
@@ -1106,6 +1182,9 @@ class _MomentsPageState extends State<MomentsPage> {
       _readError = null;
     });
     try {
+      checkInputs({
+        for (final field in [_keyword, _publisher]) field: _queryRules[field]!
+      });
       final snapshot = await momentsOperations.read(
           limit: 20,
           keyword: _keyword.text.trim(),
@@ -1145,6 +1224,10 @@ class _MomentsPageState extends State<MomentsPage> {
       _readError = null;
     });
     try {
+      checkInputs({
+        for (final field in [_keyword, _manualPublisher, _comment, _replyTo])
+          field: _queryRules[field]!
+      });
       final state = await momentsOperations.interact(
           action: _action,
           publisher: publisher,
@@ -1203,7 +1286,10 @@ class _MomentsPageState extends State<MomentsPage> {
 
   // 其他卡片的筛选和评论输入不属于发表设置。
   Widget _publishCard({required Widget child}) => AutoSaveForm(
-      key: _publishForm, save: _save, child: LauncherCard(child: child));
+      key: _publishForm,
+      rules: _publishRules,
+      save: _save,
+      child: LauncherCard(child: child));
 
   @override
   Widget build(BuildContext context) {
@@ -1343,9 +1429,7 @@ class _MomentsPageState extends State<MomentsPage> {
                                 width: 72,
                                 child: LauncherField(
                                     controller: _hoursField,
-                                    keyboardType: TextInputType.number,
-                                    onChanged: (value) => _hours =
-                                        double.tryParse(value) ?? _hours)),
+                                    keyboardType: TextInputType.number)),
                             const SizedBox(width: 26),
                             const Label('每天最多'),
                             const SizedBox(width: 8),
@@ -1353,9 +1437,7 @@ class _MomentsPageState extends State<MomentsPage> {
                                 width: 72,
                                 child: LauncherField(
                                     controller: _dailyField,
-                                    keyboardType: TextInputType.number,
-                                    onChanged: (value) => _daily =
-                                        double.tryParse(value) ?? _daily)),
+                                    keyboardType: TextInputType.number)),
                           ]),
                       const SizedBox(height: 12),
                       Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
@@ -1412,10 +1494,15 @@ class _MomentsPageState extends State<MomentsPage> {
                                 setState(() => _onlySelf = value)),
                       ]),
                       const SizedBox(height: 12),
-                      LauncherField(label: '正文关键词（可留空）', controller: _keyword),
+                      LauncherField(
+                          label: '正文关键词（可留空）',
+                          rule: _queryRules[_keyword],
+                          controller: _keyword),
                       const SizedBox(height: 12),
                       LauncherField(
-                          label: '发布者内部 ID（可留空，不是昵称）', controller: _publisher),
+                          label: '发布者内部 ID（可留空，不是昵称）',
+                          rule: _queryRules[_publisher],
+                          controller: _publisher),
                       const SizedBox(height: 12),
                       Align(
                         alignment: Alignment.centerLeft,
@@ -1478,7 +1565,10 @@ class _MomentsPageState extends State<MomentsPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       if (section == 'interact') ...[
-                        LauncherField(label: '正文关键词', controller: _keyword),
+                        LauncherField(
+                            label: '正文关键词',
+                            rule: _queryRules[_keyword],
+                            controller: _keyword),
                         const SizedBox(height: 12),
                       ],
                       const Small(
@@ -1491,6 +1581,7 @@ class _MomentsPageState extends State<MomentsPage> {
                           Expanded(
                             child: LauncherField(
                               label: '发布者准确昵称',
+                              rule: _queryRules[_manualPublisher],
                               controller: _manualPublisher,
                             ),
                           ),
@@ -1515,6 +1606,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       const SizedBox(height: 12),
                       LauncherField(
                         label: '评论内容 / 发布文案草稿',
+                        rule: _queryRules[_comment],
                         controller: _comment,
                         minLines: 2,
                         maxLines: 5,
@@ -1522,6 +1614,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       const SizedBox(height: 12),
                       LauncherField(
                         label: '被回复者昵称（仅回复评论）',
+                        rule: _queryRules[_replyTo],
                         controller: _replyTo,
                       ),
                       const SizedBox(height: 12),

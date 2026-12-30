@@ -28,6 +28,8 @@ void main() {
           'persona.json',
           jsonEncode({
             'customPrompt': '测试提示词',
+            'privateMaxChars': 4000,
+            'groupMaxChars': 4000,
             'deepseek': {'apiKey': 'must-not-copy'},
           })));
     final bytes = Uint8List.fromList(ZipEncoder().encodeBytes(archive));
@@ -48,6 +50,8 @@ void main() {
       final stored =
           jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       expect(stored['customPrompt'], '测试提示词');
+      expect(stored['privateMaxChars'], 4000);
+      expect(stored['groupMaxChars'], 4000);
       expect(stored.containsKey('deepseek'), isFalse);
       final localEntry = service.localPersona(bytes);
       expect(localEntry?.id, entry.id);

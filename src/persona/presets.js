@@ -10,7 +10,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { portableFields } = require('./portable');
+const { portableFields, replyCharLimit } = require('./portable');
 
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,60}$/i;
 const MARKET_FILE = /^([a-z][a-z0-9-]{0,47})\.persona\.json$/;
@@ -434,8 +434,9 @@ function toPatch(preset) {
   if (preset.emoji && ['关', '少', '正常', '多'].includes(String(preset.emoji))) patch.emoji = String(preset.emoji);
   if (preset.age) patch.age = Math.max(1, Math.min(120, Number(preset.age) || 23));
   if (preset.job) patch.job = str(preset.job, 80);
-  if (preset.privateMaxChars) patch.privateMaxChars = Math.max(40, Math.min(800, Number(preset.privateMaxChars)));
-  if (preset.groupMaxChars) patch.groupMaxChars = Math.max(20, Math.min(300, Number(preset.groupMaxChars)));
+  for (const key of ['privateMaxChars', 'groupMaxChars']) {
+    if (preset[key]) patch[key] = replyCharLimit(key, preset[key]);
+  }
   if (preset.historyTurns) patch.historyTurns = Math.max(4, Math.min(120, Number(preset.historyTurns)));
   if (preset.groupHistoryTurns) patch.groupHistoryTurns = Math.max(2, Math.min(100, Number(preset.groupHistoryTurns)));
   if (preset.maxBubbles) patch.maxBubbles = Math.max(1, Math.min(8, Number(preset.maxBubbles)));

@@ -20,8 +20,8 @@ class ThemePersonaEditorService {
   };
   static const numberRanges = {
     'age': [0, 150],
-    'privateMaxChars': [40, 800],
-    'groupMaxChars': [20, 300],
+    'privateMaxChars': [40, 4000],
+    'groupMaxChars': [20, 4000],
     'maxBubbles': [1, 8],
     'historyTurns': [4, 400],
     'groupHistoryTurns': [2, 300],
