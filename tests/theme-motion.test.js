@@ -53,9 +53,9 @@ async function main() {
   assert.equal(calls[1].params.staged,undefined);
   assert.equal(calls[1].params.motion,motion);
   await assert.rejects(pending.commit(),{code:'FEATURE_INACTIVE'});
-  await panel.update({frozen:true});
+  await panel.freeze();
   assert.equal(calls.at(-1).params.frozen,true);
-  await panel.update({frozen:false});
+  await panel.resume();
   await panel.dispose();
   const stale=await mount();
   const stopped=assert.rejects(stale.commit(()=>false),{code:'FEATURE_CANCELLED'});
@@ -66,6 +66,53 @@ async function main() {
   await cancelled.cancel();
   assert.equal(ticks.size,0);
   await assert.rejects(api.profile(3001),{code:'INVALID_PARAMS'});
+  // 事务按发起顺序切换。预取同一目录只走一次桥接，切换用主题自己的渲染函数。
+  const book=[{id:'persona.profile',page:'persona',actions:['save']},
+    {id:'settings.api.chat',page:'settings',actions:['test']}];
+  let catalogReads=0;
+  ctx.call=async(method,params)=>{
+    if(method==='features.list'){catalogReads++;return book;}
+    if(method==='features.profile')return {frames:3,totalP95Ms:20};
+    throw new Error('unexpected '+method);
+  };
+  const [persona,settings]=await Promise.all([
+    api.pages.prepare('persona.profile'),api.pages.prepare('settings.api.chat')
+  ]);
+  assert.equal(catalogReads,1);
+  assert.ok(Object.isFrozen(persona.entry.actions));
+  const visible=[];
+  const a=api.render.begin(), b=api.render.begin();
+  await assert.rejects(a.prepare('persona.profile'),{code:'FEATURE_CANCELLED'});
+  const model=await b.prepare('settings.api.chat');
+  assert.equal(model.entry.page,'settings');
+  b.commit(view=>visible.push(view.entry.id));
+  assert.deepEqual(visible,['settings.api.chat']);
+  assert.throws(()=>b.commit(()=>{}),{code:'FEATURE_CANCELLED'});
+  const c=api.render.begin();
+  await c.prepare('persona.profile');
+  c.cancel();
+  assert.throws(()=>c.commit(()=>{}),{code:'FEATURE_CANCELLED'});
+  await assert.rejects(api.pages.prepare('unknown'),{code:'INVALID_PARAMS'});
+  persona.release();
+  assert.throws(()=>persona.activate(()=>{}),{code:'FEATURE_INACTIVE'});
+  settings.activate(entry=>visible.push(entry.id));
+  assert.equal(visible.length,2);
+  const stage=api.render.createStage();
+  const staleLoad=stage.begin();
+  let loaded;
+  const late=staleLoad.prepare('persona.profile',{load:()=>new Promise(resolve=>{loaded=resolve;})});
+  await tick();
+  const fresh=stage.begin();
+  loaded(1);
+  await assert.rejects(late,{code:'FEATURE_CANCELLED'});
+  await fresh.prepare('settings.api.chat',{load:()=>2});
+  assert.equal(fresh.commit(page=>page.data),2);
+  const measure=api.profile(300);
+  await tick(1);await tick(10);
+  const report=await measure;
+  assert.equal(report.frames,3);
+  assert.equal(typeof report.webP99Ms,'number');
+  assert.equal(ticks.size,0);
   console.log('Theme panel staging, commit, disposal and cancellation passed');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -11,7 +11,7 @@ class ThemeFrameTimings {
     final builds = <int>[], raster = <int>[], spans = <int>[];
     void receive(List<FrameTiming> timings) {
       for (final t in timings) {
-        if (spans.length >= 1024) break;
+        if (spans.length >= 2048) break;
         builds.add(t.buildDuration.inMicroseconds);
         raster.add(t.rasterDuration.inMicroseconds);
         spans.add(t.totalSpan.inMicroseconds);
@@ -27,18 +27,24 @@ class ThemeFrameTimings {
       watch.stop();
       _running = false;
     }
-    double p95(List<int> values) {
+    double percentile(List<int> values, [double fraction = .95]) {
       if (values.isEmpty) return 0;
       values.sort();
-      return values[(values.length * .95).ceil() - 1] / 1000;
+      return values[(values.length * fraction).ceil() - 1] / 1000;
     }
 
     return {
       'windowMs': watch.elapsedMilliseconds,
       'frames': spans.length,
-      'buildP95Ms': p95(builds),
-      'rasterP95Ms': p95(raster),
-      'totalP95Ms': p95(spans)
+      'buildP95Ms': percentile(builds),
+      'rasterP95Ms': percentile(raster),
+      'totalP95Ms': percentile(spans),
+      'totalP99Ms': percentile(spans, .99),
+      'totalMaxMs': spans.isEmpty ? 0.0 : spans.last / 1000,
+      'totalMeanMs': spans.isEmpty
+          ? 0.0
+          : spans.reduce((a, b) => a + b) / spans.length / 1000,
+      'overBudget': spans.where((v) => v > 33333).length,
     };
   }
 }

@@ -252,6 +252,11 @@ interface WhalePanelProfile {
   totalP95Ms:number;
   webIntervals:number;
   webP95Ms:number;
+  webP99Ms?:number; webMaxMs?:number; webOverBudget?:number;
+  totalP99Ms?:number; totalMaxMs?:number; totalMeanMs?:number; overBudget?:number;
+  inputs?:number; inputP95Ms?:number;
+  bridgeCalls?:number; bridgeP95Ms?:number;
+  mounts?:number; mountP95Ms?:number;
   mock?: boolean;
 }
 interface WhaleFeatureStyle {
@@ -275,6 +280,8 @@ interface WhaleRegion {
 }
 interface WhalePanel<T extends WhaleFeatureId = WhaleFeatureId> extends WhaleRegion {
   readonly id: T;
+  freeze?(): Promise<void>;
+  resume?(): Promise<void>;
   actions(): Promise<readonly WhaleAction[]>;
   menu(): Promise<WhaleFeatureCommands[T] | null>;
   invoke(action: WhaleFeatureCommands[T]): Promise<null>;
@@ -289,7 +296,22 @@ interface WhaleFeatureBinding {
   readonly toolbar?: WhaleRegion;
   dispose(): Promise<void>;
 }
+interface WhalePreparedPage<T = unknown> {
+  readonly entry: WhaleFeatureDescription;
+  readonly data: T;
+  activate<R>(draw:(entry:WhaleFeatureDescription,data:T)=>R):R;
+  release():void;
+}
+interface WhalePageLoader {
+  prepare<T=undefined>(id:WhaleFeatureId,options?:{load?:(entry:WhaleFeatureDescription, signal?:AbortSignal)=>T|Promise<T>; signal?:AbortSignal}):Promise<WhalePreparedPage<T>>;
+}
+interface WhaleStage {
+  begin(): WhalePageLoader & {commit<R>(draw:(page:WhalePreparedPage)=>R):R;cancel():void};
+  cancel():void;
+}
 interface WhaleFeatureSDK {
+  readonly pages?: WhalePageLoader;
+  readonly render?: WhaleStage & {createStage():WhaleStage};
   /** Local progress callback. Integer target 30–480 Hz, capped by the display. Returns cancel. */
   animate?(draw: (progress:number)=>void, options?: {ms?:number;fps?:number;still?:boolean}): ()=>void;
   prepare?<T extends WhaleFeatureId>(slot: HTMLElement | string, id: T, options?: WhaleFeatureStyle): Promise<{
@@ -311,6 +333,9 @@ interface WhaleFeatureSDK {
 type WhaleFieldPatch = Partial<Record<WhaleEditablePath, number | boolean>>;
 interface WhaleThemeSDK {
   readonly features: WhaleFeatureSDK;
+  readonly pages?: WhalePageLoader;
+  readonly render?: WhaleStage & {createStage():WhaleStage};
+  readonly performance?: {getMetrics(ms?:number):Promise<WhalePanelProfile>};
   ready(): Promise<WhaleAppInfo>;
   readonly theme: {
     ready(options?: {deferPresentation?: boolean}): Promise<null>;

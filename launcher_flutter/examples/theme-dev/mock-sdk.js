@@ -202,7 +202,8 @@
     }
   };
   Object.defineProperty(window, 'whale', {value: Object.freeze({
-    features:shared?.featureApi,
+    features:shared?.featureApi, pages:shared?.featureApi.pages, render:shared?.featureApi.render,
+    performance:{getMetrics:shared?.featureApi.profile},
     ready: async () => ({...info}),
     app: Object.freeze({getInfo: async () => ({...info})}),
     runtime: Object.freeze({getStatus: async () => snapshot(),

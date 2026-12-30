@@ -96,17 +96,121 @@ const themeSdkScript = r'''
       async cancel(){if(!finished){finished=true;await panel.dispose();}}
     });
   }
+  // 只复用不可变的功能目录。业务值、草稿与命令可用状态都不能跨主题缓存。
+  let directory;
+  const catalog = () => directory ??= call('features.list').then(entries =>
+    Object.freeze(entries.map(item=>Object.freeze({...item,
+      actions:Object.freeze([...item.actions])})))
+  ).catch(error=>{directory=undefined;throw error;});
+  async function preparePage(id, options={}) {
+    if(typeof id!=='string' || !id || (options.load && typeof options.load!=='function'))
+      throw invalid('INVALID_PARAMS');
+    const entry=(await catalog()).find(item=>item.id===id);
+    if(!entry)throw invalid('INVALID_PARAMS');
+    if(options.signal?.aborted)throw invalid('FEATURE_CANCELLED');
+    let data=await options.load?.(entry,options.signal), released=false;
+    if(options.signal?.aborted)throw invalid('FEATURE_CANCELLED');
+    function check() {
+      if(released)throw invalid('FEATURE_INACTIVE');
+      if(options.signal?.aborted)throw invalid('FEATURE_CANCELLED');
+    }
+    return Object.freeze({
+      entry,
+      get data(){check();return data;},
+      activate(draw) {
+        check();
+        if(typeof draw!=='function')throw invalid('INVALID_PARAMS');
+        return draw(entry,data);
+      },
+      release(){released=true;data=undefined;}
+    });
+  }
+  const pages=Object.freeze({prepare:preparePage});
+  // 同一舞台只提交最后一次选择。不同布局可各自创建舞台，复用同一份功能目录。
+  function createStage() {
+    let pending;
+    function begin() {
+      pending?.cancel();
+      let page, started=false;
+      const check=()=>{if(pending!==transaction)throw invalid('FEATURE_CANCELLED');};
+      const transaction=Object.freeze({
+        async prepare(id,options) {
+          check();
+          if(started)throw invalid('FEATURE_BUSY');
+          started=true;
+          const ready=await preparePage(id,options);
+          if(pending!==transaction){ready.release();check();}
+          page=ready;
+          return ready;
+        },
+        commit(draw) {
+          check();
+          if(!page || typeof draw!=='function')throw invalid('INVALID_PARAMS');
+          pending=undefined;
+          return page.activate(()=>draw(page));
+        },
+        cancel(){
+          if(pending===transaction){pending=undefined;page?.release();}
+        }
+      });
+      pending=transaction;
+      return transaction;
+    }
+    return Object.freeze({begin,cancel:()=>pending?.cancel()});
+  }
+  const render=Object.freeze({...createStage(),createStage});
+  function percentile(values,fraction) {
+    return values[Math.ceil(values.length*fraction)-1]||0;
+  }
+  let sampling;
+  const clock=()=>typeof performance==='undefined'?Date.now():performance.now();
+  async function measuredCall(method,params,timeout) {
+    const record=sampling;
+    if(!record)return call(method,params,timeout);
+    const start=clock();
+    try { return await call(method,params,timeout); }
+    finally {
+      if(record===sampling && record.bridge.length<1024){
+        const elapsed=clock()-start;
+        record.bridge.push(elapsed);
+        if(method==='features.present')record.mount.push(elapsed);
+      }
+    }
+  }
   async function profile(ms=1200) {
     if(!Number.isInteger(ms)||ms<250||ms>3000)throw invalid('INVALID_PARAMS');
+    if(sampling)throw invalid('FEATURE_BUSY');
     let frame,last;
-    const intervals=[];
-    const tick=t=>{if(last!=null)intervals.push(t-last);last=t;frame=requestAnimationFrame(tick);};
-    frame=requestAnimationFrame(tick);
+    const intervals=[], input=[], bridge=[], mount=[];
+    const measureInput=event=>{
+      if(event.isTrusted && input.length<1024){
+        const delay=clock()-event.timeStamp;
+        if(delay>=0 && delay<60000)input.push(delay);
+      }
+    };
+    const tick=t=>{
+      if(last!=null && intervals.length<2048)intervals.push(t-last);
+      last=t;frame=requestAnimationFrame(tick);
+    };
+    sampling={bridge,mount};
     try {
+      window.addEventListener('pointerdown',measureInput,true);
+      window.addEventListener('keydown',measureInput,true);
+      frame=requestAnimationFrame(tick);
       const host=await call('features.profile',{ms});
-      intervals.sort((a,b)=>a-b);
-      return {...host,webIntervals:intervals.length,webP95Ms:intervals[Math.ceil(intervals.length*.95)-1]||0};
-    } finally { cancelAnimationFrame(frame); }
+      for(const values of [intervals,bridge,mount,input])values.sort((a,b)=>a-b);
+      return {...host,webIntervals:intervals.length,webP95Ms:percentile(intervals,.95),
+        webP99Ms:percentile(intervals,.99),webMaxMs:percentile(intervals,1),
+        webOverBudget:intervals.filter(t=>t>1000/30+.1).length,
+        bridgeCalls:bridge.length,bridgeP95Ms:percentile(bridge,.95),
+        mounts:mount.length,mountP95Ms:percentile(mount,.95),
+        inputs:input.length,inputP95Ms:percentile(input,.95)};
+    } finally {
+      sampling=undefined;
+      cancelAnimationFrame(frame);
+      window.removeEventListener('pointerdown',measureInput,true);
+      window.removeEventListener('keydown',measureInput,true);
+    }
   }
   function measure(slot, closingDialog) {
     const {element, id, style} = slot;
@@ -137,7 +241,7 @@ const themeSdkScript = r'''
     const params = measure(slot, closingDialog);
     const key = JSON.stringify(params);
     if (key === slot.last) return;
-    await call(slot.type === 'toolbar' ? 'features.toolbar' : 'features.present', params, 60000);
+    await measuredCall(slot.type === 'toolbar' ? 'features.toolbar' : 'features.present', params, 60000);
     slot.last = key;
   }
   function observe(slot) {
@@ -172,7 +276,7 @@ const themeSdkScript = r'''
   }
   async function release(slot) {
     if (!slot || slots[slot.type] !== slot) return;
-    await call(slot.type === 'toolbar' ? 'features.resetToolbar' : 'features.dismiss', {}, 60000);
+    await measuredCall(slot.type === 'toolbar' ? 'features.resetToolbar' : 'features.dismiss', {}, 60000);
     if (slot.type === 'panel' && commandMenu?.open) commandMenu.close();
     slot.stop();
     slots[slot.type] = null;
@@ -189,18 +293,20 @@ const themeSdkScript = r'''
       slots[type]?.stop();
       slots[type] = slot;
       observe(slot);
-      return Object.freeze({
-        id,
-        update: (style = {}) => serialize(async () => {
+      const update = (style = {}) => serialize(async () => {
           if (slots[type] !== slot) throw invalid('FEATURE_INACTIVE');
           const old = slot.style;
           slot.style = {...old, ...style};
           try { await sync(slot); } catch (error) { slot.style = old; throw error; }
-        }),
+        });
+      return Object.freeze({
+        id, update,
+        freeze: () => update({frozen:true}),
+        resume: () => update({frozen:false}),
         menu: () => showCommands(slot),
-        actions: () => slots.panel === slot ? call('features.actions', {id}) :
+        actions: () => slots.panel === slot ? measuredCall('features.actions', {id}) :
           Promise.reject(invalid('FEATURE_INACTIVE')),
-        invoke: action => slots.panel === slot ? call('features.invoke', {id, action}, 120000) :
+        invoke: action => slots.panel === slot ? measuredCall('features.invoke', {id, action}, 120000) :
           Promise.reject(invalid('FEATURE_INACTIVE')),
         dispose: () => serialize(() => release(slot))
       });
@@ -239,7 +345,7 @@ const themeSdkScript = r'''
     header.append(title,dismiss);
     dialog.append(header,body);
     try {
-      const entry = (await call('features.list')).find(item => item.id === id);
+      const entry = (await catalog()).find(item => item.id === id);
       if (!entry) throw invalid('INVALID_PARAMS');
       if (document.querySelector('dialog[open]')) throw invalid('FEATURE_BUSY');
       previous = slots.panel;
@@ -313,7 +419,7 @@ const themeSdkScript = r'''
     }
   }
   async function openField(path, options) {
-    const field = (await call('settings.fields')).find(item => item.path === path);
+    const field = (await measuredCall('settings.fields')).find(item => item.path === path);
     if (!field) throw invalid('INVALID_PARAMS');
     return openFeature(field.feature, {...options, field:path});
   }
@@ -323,7 +429,7 @@ const themeSdkScript = r'''
   async function showCommands(slot) {
     if (!slot || slot !== slots.panel) throw invalid('FEATURE_INACTIVE');
     if (commandMenu || document.querySelector('dialog[open]')) throw invalid('FEATURE_BUSY');
-    const commands = await call('features.actions',{id:slot.id});
+    const commands = await measuredCall('features.actions',{id:slot.id});
     if (slots.panel !== slot) throw invalid('FEATURE_INACTIVE');
     if (commandMenu || document.querySelector('dialog[open]')) throw invalid('FEATURE_BUSY');
     const prev = document.activeElement;
@@ -387,7 +493,7 @@ const themeSdkScript = r'''
       if (slots.panel !== slot) throw invalid('FEATURE_INACTIVE');
       await sync(slot);
     });
-    await call('features.invoke',{id:slot.id,action:selected},120000);
+    await measuredCall('features.invoke',{id:slot.id,action:selected},120000);
     return selected;
   }
   // A directory is optional. The buttons it creates use the same public
@@ -397,7 +503,7 @@ const themeSdkScript = r'''
     if (!list) return () => {};
     const input = root.querySelector('[data-whale-search]');
     const [features,fields] = await Promise.all([
-      call('features.list'), input ? call('settings.fields') : []
+      measuredCall('features.list'), input ? measuredCall('settings.fields') : []
     ]);
     const render = () => {
       const term = input?.value.trim().toLowerCase() || '';
@@ -533,71 +639,72 @@ const themeSdkScript = r'''
     return cancel;
   }
   const featureApi = Object.freeze({
-    animate,
+    animate, pages, render,
     prepare: preparePanel, profile,
     bind: bindFeatures,
     open: openFeature, run: runFeature,
     menu: () => showCommands(slots.panel),
-    list: () => call('features.list'),
-    actions: (id = slots.panel?.id) => id ? call('features.actions', {id}) :
+    list: () => catalog().then(items=>items.map(item=>({...item,actions:[...item.actions]}))),
+    actions: (id = slots.panel?.id) => id ? measuredCall('features.actions', {id}) :
       Promise.reject(invalid('FEATURE_INACTIVE')),
     mount: (element, id, options) => mount(element, id, options),
     toolbar: (element, options) => mount(element, 'system.toolbar', options, 'toolbar'),
     unmount: () => popup?.restorePanel ? popup.restorePanel() : serialize(() => release(slots.panel)),
-    invoke: (id, action) => call('features.invoke', {id, action}, 120000)
+    invoke: (id, action) => measuredCall('features.invoke', {id, action}, 120000)
   });
   // </feature-sdk>
   Object.defineProperty(window, 'whale', {value: Object.freeze({
-    features: featureApi,
-    ready: () => call('app.getInfo'),
+    features: featureApi, pages, render,
+    performance: Object.freeze({getMetrics:profile}),
+    ready: () => measuredCall('app.getInfo'),
     theme: Object.freeze({
-      ready: (options={}) => call('theme.ready',options),
-      presented: async () => { await paintTurn(); return call('theme.presented'); }
+      ready: (options={}) => measuredCall('theme.ready',options),
+      presented: async () => { await paintTurn(); return measuredCall('theme.presented'); }
     }),
     assets: Object.freeze({
-      readText: path => call('assets.readText', {path}),
-      readJson: async path => JSON.parse(await call('assets.readText', {path}))
+      readText: path => measuredCall('assets.readText', {path}),
+      readJson: async path => JSON.parse(await measuredCall('assets.readText', {path}))
     }),
-    app: Object.freeze({getInfo: () => call('app.getInfo')}),
-    runtime: Object.freeze({getStatus: () => call('runtime.getStatus'),
-      start: () => call('runtime.start', {}, 60000), stop: () => call('runtime.stop', {}, 60000),
-      restart: () => call('runtime.restart', {}, 60000)}),
-    storage: Object.freeze({get: key => call('storage.get', {key}),
-      set: (key, value) => call('storage.set', {key, value}),
-      remove: key => call('storage.remove', {key}), clear: () => call('storage.clear')}),
-    settings: Object.freeze({get: () => call('settings.get'),
-      fields: () => call('settings.fields'),
+    app: Object.freeze({getInfo: () => measuredCall('app.getInfo')}),
+    runtime: Object.freeze({getStatus: () => measuredCall('runtime.getStatus'),
+      start: () => measuredCall('runtime.start', {}, 60000), stop: () => measuredCall('runtime.stop', {}, 60000),
+      restart: () => measuredCall('runtime.restart', {}, 60000)}),
+    storage: Object.freeze({get: key => measuredCall('storage.get', {key}),
+      set: (key, value) => measuredCall('storage.set', {key, value}),
+      remove: key => measuredCall('storage.remove', {key}), clear: () => measuredCall('storage.clear')}),
+    settings: Object.freeze({get: () => measuredCall('settings.get'),
+      fields: () => measuredCall('settings.fields'),
       openField,
-      readFields: paths => call('settings.readFields', {paths}, 20000),
-      updateFields: patch => call('settings.updateFields', {patch}, 120000),
-      update: patch => call('settings.update', {patch}, 60000)}),
-    persona: Object.freeze({presets: Object.freeze({list: () => call('persona.presets.list'), create: (name, expectedSourcePreset) => call('persona.presets.create', {name, expectedSourcePreset}, 60000), rename: (id, name) => call('persona.presets.rename', {id, name}, 60000), delete: id => call('persona.presets.delete', {id}, 60000)}), get: () => call('persona.get'),
-      update: (patch, expectedSourcePreset) => call('persona.update', {patch, expectedSourcePreset}, 60000),
-      list: () => call('persona.list'),
-      select: id => call('persona.select', {id}, 60000)}),
-    reminders: Object.freeze({getSettings: () => call('reminders.getSettings'),
-      updateSettings: patch => call('reminders.updateSettings', {patch}, 60000),
-      list: ({limit} = {}) => call('reminders.list',
+      readFields: paths => measuredCall('settings.readFields', {paths}, 20000),
+      updateFields: patch => measuredCall('settings.updateFields', {patch}, 120000),
+      update: patch => measuredCall('settings.update', {patch}, 60000)}),
+    persona: Object.freeze({presets: Object.freeze({list: () => measuredCall('persona.presets.list'), create: (name, expectedSourcePreset) => measuredCall('persona.presets.create', {name, expectedSourcePreset}, 60000), rename: (id, name) => measuredCall('persona.presets.rename', {id, name}, 60000), delete: id => measuredCall('persona.presets.delete', {id}, 60000)}), get: () => measuredCall('persona.get'),
+      update: (patch, expectedSourcePreset) => measuredCall('persona.update', {patch, expectedSourcePreset}, 60000),
+      list: () => measuredCall('persona.list'),
+      select: id => measuredCall('persona.select', {id}, 60000)}),
+    reminders: Object.freeze({getSettings: () => measuredCall('reminders.getSettings'),
+      updateSettings: patch => measuredCall('reminders.updateSettings', {patch}, 60000),
+      list: ({limit} = {}) => measuredCall('reminders.list',
       limit === undefined ? {} : {limit}),
-      create: reminder => call('reminders.create', reminder, 60000),
-      cancel: id => call('reminders.cancel', {id}, 60000)}),
-    voice: Object.freeze({providers: () => call('voice.providers', {}, 60000), models: provider => call('voice.models', {provider}, 60000), voices: (provider, model) => call('voice.voices', {provider, model}, 60000), getStatus: () => call('voice.getStatus'), getSettings: () => call('voice.getSettings'), update: patch => call('voice.update', {patch}, 60000)}),
-    moments: Object.freeze({list: (options = {}) => call('moments.list', options), getSettings: () => call('moments.getSettings'), update: patch => call('moments.update', {patch}, 60000)}),
-    bridge: Object.freeze({restart: () => call('bridge.restart', {}, 60000), getStatus: () => call('bridge.getStatus')}),
-    stickers: Object.freeze({getStatus: () => call('stickers.getStatus'),
-      list: (options = {}) => call('stickers.list', options),
-      rescan: () => call('stickers.rescan', {}, 60000)}),
-    diagnostics: Object.freeze({summary: () => call('diagnostics.summary')}),
-    plugins: Object.freeze({list: (options = {}) => call('plugins.list', options)}),
-    window: Object.freeze({minimize: () => call('window.minimize'),
-      maximize: () => call('window.maximize'), restore: () => call('window.restore')}),
-    capabilities: Object.freeze({get: () => call('capabilities.get')}),
+      create: reminder => measuredCall('reminders.create', reminder, 60000),
+      cancel: id => measuredCall('reminders.cancel', {id}, 60000)}),
+    voice: Object.freeze({providers: () => measuredCall('voice.providers', {}, 60000), models: provider => measuredCall('voice.models', {provider}, 60000), voices: (provider, model) => measuredCall('voice.voices', {provider, model}, 60000), getStatus: () => measuredCall('voice.getStatus'), getSettings: () => measuredCall('voice.getSettings'), update: patch => measuredCall('voice.update', {patch}, 60000)}),
+    moments: Object.freeze({list: (options = {}) => measuredCall('moments.list', options), getSettings: () => measuredCall('moments.getSettings'), update: patch => measuredCall('moments.update', {patch}, 60000)}),
+    bridge: Object.freeze({restart: () => measuredCall('bridge.restart', {}, 60000), getStatus: () => measuredCall('bridge.getStatus')}),
+    stickers: Object.freeze({getStatus: () => measuredCall('stickers.getStatus'),
+      list: (options = {}) => measuredCall('stickers.list', options),
+      rescan: () => measuredCall('stickers.rescan', {}, 60000)}),
+    diagnostics: Object.freeze({summary: () => measuredCall('diagnostics.summary')}),
+    plugins: Object.freeze({list: (options = {}) => measuredCall('plugins.list', options)}),
+    window: Object.freeze({minimize: () => measuredCall('window.minimize'),
+      maximize: () => measuredCall('window.maximize'), restore: () => measuredCall('window.restore')}),
+    capabilities: Object.freeze({get: () => measuredCall('capabilities.get')}),
     events: Object.freeze({on, off: (name, listener) => {
       if (listeners.has(name)) listeners.get(name).delete(listener);
     }}),
-    navigation: Object.freeze({getCurrent: () => call('navigation.getCurrent'),
-      navigate: page => call('navigation.navigate', {page}),
-      openNative: page => call('navigation.openNative', {page})})
+    navigation: Object.freeze({getCurrent: () => measuredCall('navigation.getCurrent'),
+      navigate: page => measuredCall('navigation.navigate', {page}),
+      openNative: page => measuredCall('navigation.openNative', {page})})
   }), writable: false, configurable: false});
 })();
 ''';

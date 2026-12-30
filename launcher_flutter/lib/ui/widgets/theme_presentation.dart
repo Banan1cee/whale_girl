@@ -51,16 +51,22 @@ class _ThemeCurtainState extends State<ThemeCurtain>
     final serial = ++_serial;
     _fade.stop();
     final box = _capture.currentContext?.findRenderObject();
-    if (_image == null &&
-        box is RenderRepaintBoundary &&
-        box.hasSize &&
-        !box.size.isEmpty) {
+    if (box is RenderRepaintBoundary && box.hasSize && !box.size.isEmpty) {
       try {
         final ratio = View.of(context).devicePixelRatio;
+        // 快速反向切换时，保留当前可见的混合帧，不能再次显示最初的旧主题。
+        final previous = _image;
         _image = box.toImageSync(pixelRatio: ratio.clamp(1.0, 2.0));
+        if (previous != null) {
+          WidgetsBinding.instance
+              .addPostFrameCallback((_) => previous.dispose());
+        }
       } on Object {
         // 切换显卡或窗口最小化时，旧纹理可能不再可读。
-        return;
+        final previous = _image;
+        _image = null;
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => previous?.dispose());
       }
     }
     if (_image == null) return;
@@ -71,7 +77,13 @@ class _ThemeCurtainState extends State<ThemeCurtain>
   Future<void> _reveal(int serial) async {
     await ThemePresentation.wait(widget.target);
     if (!mounted || serial != _serial) return;
-    if (!MediaQuery.disableAnimationsOf(context)) await _fade.reverse();
+    if (!MediaQuery.disableAnimationsOf(context)) {
+      try {
+        await _fade.reverse().orCancel;
+      } on TickerCanceled {
+        return;
+      }
+    }
     if (!mounted || serial != _serial) return;
     final previous = _image;
     setState(() => _image = null);
@@ -88,12 +100,14 @@ class _ThemeCurtainState extends State<ThemeCurtain>
   }
 
   @override
-  Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
-        RepaintBoundary(key: _capture, child: widget.child),
+  Widget build(BuildContext context) => RepaintBoundary(
+      key: _capture,
+      child: Stack(fit: StackFit.expand, children: [
+        RepaintBoundary(child: widget.child),
         if (_image != null)
           AbsorbPointer(
               child: FadeTransition(
                   opacity: _fade,
                   child: RawImage(image: _image, fit: BoxFit.fill)))
-      ]);
+      ]));
 }
