@@ -335,14 +335,14 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
         with mock.patch.object(KernelEndpoint, "create", return_value=endpoint):
             runtime.start_components()
         with mock.patch.object(KernelEndpoint, "request", side_effect=OSError("gone")), \
-             mock.patch("bridge_linux.supervisor.urllib.request.build_opener") as tcp:
+             mock.patch("bridge_linux.supervisor.LocalKernel.discover") as tcp:
             with self.assertRaises(ControlError) as raised:
                 runtime._http_json("GET", "/api/status")
         self.assertEqual(raised.exception.code, "kernel_disconnected")
         tcp.assert_not_called()
 
         runtime._endpoint = None
-        with mock.patch("bridge_linux.supervisor.urllib.request.build_opener") as tcp:
+        with mock.patch("bridge_linux.supervisor.LocalKernel.discover") as tcp:
             with self.assertRaises(ControlError) as raised:
                 runtime._http_json("GET", "/api/status")
         self.assertEqual(raised.exception.code, "kernel_unavailable")

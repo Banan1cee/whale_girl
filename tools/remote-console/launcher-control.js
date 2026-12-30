@@ -90,11 +90,21 @@ async function launcherControl(action, payload) {
   const root = appRoot.toUpperCase();
   const id = createHash('sha256').update(root).digest('hex').toUpperCase();
   const file = path.join(process.env.LOCALAPPDATA, 'WhaleGirlRemoteConsole', 'launcher-' + id + '.json');
-  let target;
+  let target, endpoint;
   try {
     target = JSON.parse(await readFile(file, 'utf8'));
-    if (!/^[A-F0-9]{64}$/.test(target.key) || !Number.isInteger(target.port) ||
-        target.port <= 0 || target.port > 65535) throw new Error();
+    if (typeof target.key !== 'string' || !/^[A-F0-9]{64}$/.test(target.key) ||
+        Object.keys(target).length !== 2) throw new Error();
+    // 只拼接本机管道名。端口仅用于旧格式，混合登记或管道连接失败都不能重放操作。
+    if (Object.hasOwn(target, 'pipe')) {
+      if (process.platform !== 'win32' || typeof target.pipe !== 'string' ||
+          !target.pipe.startsWith('whale-launcher-' + id + '-') ||
+          !/^whale-launcher-[A-F0-9]{64}-[A-F0-9]{32}$/.test(target.pipe)) throw new Error();
+      endpoint = { path: '\\\\.\\pipe\\' + target.pipe };
+    } else {
+      if (!Number.isInteger(target.port) || target.port <= 0 || target.port > 65535) throw new Error();
+      endpoint = { host: '127.0.0.1', port: target.port };
+    }
   } catch {
     throw new Error('请在电脑上打开新版鲸鲸启动器。');
   }
@@ -104,7 +114,7 @@ async function launcherControl(action, payload) {
   }
   const responseLimit = privateActions.has(action) ? kernelResponseMaxBytes : defaultResponseMaxBytes;
   return new Promise((resolve, reject) => {
-    const socket = createConnection({ host: '127.0.0.1', port: target.port });
+    const socket = createConnection(endpoint);
     const chunks = [];
     let size = 0;
     const timeout = setTimeout(() => socket.destroy(new Error('启动器操作超时，请刷新诊断。')), 40000);

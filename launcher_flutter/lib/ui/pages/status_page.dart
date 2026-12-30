@@ -253,7 +253,7 @@ class _StatusPageState extends State<StatusPage> {
                           ? 'warn'
                           : 'idle',
                   meta: snap.nodeUp
-                      ? '${snap.externalNode ? '后台启动 · ' : ''}端口 ${snap.port} · ${snap.provider.isEmpty ? '模型未知' : snap.provider}${snap.model.isEmpty ? '' : '/${snap.model}'} · ${snap.needsKey && !snap.hasKey ? '缺少 Key' : snap.hasKey ? 'Key 已配置' : '无需 Key'}'
+                      ? '${snap.externalNode ? '后台启动 · ' : ''}${c.api.usesDesktopIpc || c.api.localIpcResolver != null ? '本地连接' : '端口 ${snap.port}'} · ${snap.provider.isEmpty ? '模型未知' : snap.provider}${snap.model.isEmpty ? '' : '/${snap.model}'} · ${snap.needsKey && !snap.hasKey ? '缺少 Key' : snap.hasKey ? 'Key 已配置' : '无需 Key'}'
                       : '点顶栏启动',
                 ),
                 StatusCard(

@@ -28,6 +28,22 @@ if ($rootFull -and ($rootMatches -notcontains $rootFull)) { $rootMatches += $roo
 try {
   $shortRoot = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($root).ShortPath
   if ($shortRoot -and ($rootMatches -notcontains $shortRoot)) { $rootMatches += $shortRoot }
+  # 父目录可能来自 8.3 格式的 TEMP，后续目录则保留长名。PowerShell 会把
+  # 脚本路径展开。只接受能还原到本安装目录的写法，重复登记仍由下方拒绝。
+  if ($shortRoot -and $shortRoot -ine $rootFull) {
+    $parts = $shortRoot.Split('\')
+    $longParts = $rootFull.Split('\')
+    if ($parts.Length -eq $longParts.Length) {
+      for ($i = $parts.Length - 1; $i -gt 0; $i--) {
+        if ($parts[$i] -ieq $longParts[$i]) { continue }
+        $parts[$i] = $longParts[$i]
+        $mixed = $parts -join '\'
+        if ($rootMatches -notcontains $mixed -and [IO.Path]::GetFullPath($mixed) -ieq $rootFull) {
+          $rootMatches += $mixed
+        }
+      }
+    }
+  }
 } catch { }
 
 function Say($msg, $color = 'Gray') {
@@ -139,33 +155,48 @@ function Request-DesktopStop([int]$KernelPid) {
       $bytes = [Text.Encoding]::UTF8.GetBytes($candidate.ToUpperInvariant())
       $id = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
       $path = Join-Path $env:LOCALAPPDATA "WhaleGirlRemoteConsole\launcher-$id.json"
-      if (Test-Path -LiteralPath $path -PathType Leaf) { $files += $path }
+      if (Test-Path -LiteralPath $path -PathType Leaf) { $files += @{ Path = $path; Id = $id } }
     }
   } finally { $sha.Dispose() }
   if ($files.Count -ne 1) { return $false }
-  $target = Get-Content -LiteralPath $files[0] -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-  if ($target.key -isnot [string] -or $target.key -cnotmatch '^[A-F0-9]{64}$' -or $target.port -lt 1 -or $target.port -gt 65535) { return $false }
-  $client = New-Object Net.Sockets.TcpClient
+  $target = Get-Content -LiteralPath $files[0].Path -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+  $fields = @($target.PSObject.Properties.Name)
+  if ($fields.Count -ne 2 -or $target.key -isnot [string] -or $target.key -cnotmatch '^[A-F0-9]{64}\z') { return $false }
+  $client = $null
   try {
-    $connection = $client.ConnectAsync('127.0.0.1', [int]$target.port)
-    if (-not $connection.Wait(2500)) { return $false }
-    $stream = $client.GetStream()
-    $stream.WriteTimeout = 2500
+    if ($fields -contains 'pipe') {
+      # 地址只允许本机和本安装目录。管道不存在或超时也不能改用旧端口重放停机。
+      $pattern = '^whale-launcher-' + $files[0].Id + '-[A-F0-9]{32}\z'
+      if ($target.pipe -isnot [string] -or $target.pipe -cnotmatch $pattern) { return $false }
+      $client = [IO.Pipes.NamedPipeClientStream]::new('.', $target.pipe, [IO.Pipes.PipeDirection]::InOut,
+        [IO.Pipes.PipeOptions]::Asynchronous, [Security.Principal.TokenImpersonationLevel]::Identification)
+      $client.Connect(2500)
+      $stream = $client
+    } else {
+      if (($target.port -isnot [int] -and $target.port -isnot [long]) -or
+          $target.port -lt 1 -or $target.port -gt 65535) { return $false }
+      $client = New-Object Net.Sockets.TcpClient
+      $connection = $client.ConnectAsync('127.0.0.1', [int]$target.port)
+      if (-not $connection.Wait(2500)) { return $false }
+      $stream = $client.GetStream()
+    }
     $request = @{ action = 'stop-owned-kernel'; payload = @{ pid = $KernelPid } } | ConvertTo-Json -Compress
     $message = [Text.Encoding]::UTF8.GetBytes($target.key + ' ' + $request + [char]10)
-    $stream.Write($message, 0, $message.Length)
+    if (-not $stream.WriteAsync($message, 0, $message.Length).Wait(2500)) { return $false }
     $buffer = New-Object byte[] 4096
     $length = 0
     $watch = [Diagnostics.Stopwatch]::StartNew()
     do {
       if ($length -eq $buffer.Length -or $watch.ElapsedMilliseconds -ge 25000) { return $false }
-      $stream.ReadTimeout = [Math]::Max(1, [int](25000 - $watch.ElapsedMilliseconds))
-      $read = $stream.Read($buffer, $length, $buffer.Length - $length)
+      $pending = $stream.ReadAsync($buffer, $length, $buffer.Length - $length)
+      if (-not $pending.Wait([Math]::Max(1, [int](25000 - $watch.ElapsedMilliseconds)))) { return $false }
+      $read = $pending.Result
       $length += $read
     } while ($read -gt 0)
     $result = [Text.Encoding]::UTF8.GetString($buffer, 0, $length) | ConvertFrom-Json -ErrorAction Stop
-    return ($result.ok -is [bool] -and $result.ok -and $result.pid -eq $KernelPid)
-  } finally { $client.Dispose() }
+    return ($result.ok -is [bool] -and $result.ok -and
+      ($result.pid -is [int] -or $result.pid -is [long]) -and $result.pid -eq $KernelPid)
+  } finally { if ($client) { $client.Dispose() } }
 }
 
 # 停止前先保存当前记忆；失败时保留服务，避免强杀丢掉尚未写盘的数据。

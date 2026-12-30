@@ -12,6 +12,7 @@ import 'package:whale_launcher/data/config/launcher_ui_config.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/pages/diagnostics_page.dart';
 import 'package:whale_launcher/ui/pages/stickers_page.dart';
+import 'package:whale_launcher/ui/pages/status_page.dart';
 import 'package:whale_launcher/ui/shell/launcher_shell.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 
@@ -38,6 +39,9 @@ class _ControllableLocalIpcApi extends LauncherApi {
   final bool _ipcActive;
   final List<({String path, Map<String, String>? query})> imageCalls =
       <({String path, Map<String, String>? query})>[];
+
+  @override
+  Future<List<Map<String, dynamic>>> recent({int limit = 10}) async => [];
 
   @override
   bool get usesDesktopIpc => _ipcActive;
@@ -131,6 +135,10 @@ void main() {
     expect(find.textContaining('本地连接 · PID 4321'), findsWidgets);
     expect(find.textContaining('端口 8787'), findsNothing);
 
+    await tester.pumpWidget(_themed(Scaffold(body: StatusPage(controller: controller))));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('本地连接'), findsWidgets);
+    expect(find.textContaining('端口 8787'), findsNothing);
     await tester.pumpWidget(_themed(LauncherShell(controller: controller)));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('查看内核、桥接与微信状态'));

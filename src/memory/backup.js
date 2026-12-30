@@ -9,6 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { readJson } = require('../infra/jsonFile');
+const { resolveRuntimePaths } = require('../infra/platform');
 const { recoverRestore, restoreFiles } = require('./backupRestore');
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -37,8 +38,11 @@ function stamp(date = new Date()) {
 }
 
 function dataDir(root) {
-  if (root && root.paths && root.paths.dataDir) return root.paths.dataDir;
-  return path.join(root, 'data');
+  // 内核传配置对象，CLI 传已解析的路径，旧调用方仍可传项目根。
+  if (typeof root === 'string' && root.trim()) return resolveRuntimePaths(root).dataDir;
+  const dir = root?.paths?.dataDir || root?.dataDir;
+  if (typeof dir !== 'string' || !dir.trim()) throw new TypeError('未指定记忆数据目录');
+  return dir;
 }
 
 function backupDir(root) {
@@ -162,11 +166,12 @@ function hasMemory(files) {
 function writeSnapshot(root, reason = 'manual', { legacy = false } = {}) {
   // 自动/恢复前快照不带 Key：data/backups 经常被用户拷走或上传网盘。
   // 需要显式含 Key 的备份走 exportTo(root, file, { withSecrets: true })。
-  const bundle = collect(root, { withSecrets: false, strict: reason === 'before-restore', legacy });
+  const paths = { dataDir: dataDir(root) };
+  const bundle = collect(paths, { withSecrets: false, strict: reason === 'before-restore', legacy });
   if (!hasMemory(bundle.files)) return null;
   validateBundle(bundle);
 
-  const dir = backupDir(root);
+  const dir = backupDir(paths);
   fs.mkdirSync(dir, { recursive: true });
   const stampStr = stampMs();
   let file = path.join(dir, `memory-${stampStr}-${reason}.json`);
@@ -219,7 +224,7 @@ function writeSnapshot(root, reason = 'manual', { legacy = false } = {}) {
 
 function exportTo(root, destFile, { withSecrets = false } = {}) {
   const bundle = collect(root, { withSecrets });
-  if (!hasMemory(bundle.files)) throw new Error('还没有记忆可导出（data/memory 是空的）');
+  if (!hasMemory(bundle.files)) throw new Error('还没有记忆可导出（记忆目录为空）');
   validateBundle(bundle);
   bundle.reason = 'export';
   fs.mkdirSync(path.dirname(path.resolve(destFile)), { recursive: true });
@@ -279,7 +284,7 @@ function restoreFrom(root, bundle) {
   const files = validateBundle(bundle);
   const dir = dataDir(root);
   recoverRestore(dir);
-  const snapshot = writeSnapshot(root, 'before-restore', { legacy: !files.memory && Boolean(files.store) });
+  const snapshot = writeSnapshot({ dataDir: dir }, 'before-restore', { legacy: !files.memory && Boolean(files.store) });
   fs.mkdirSync(dir, { recursive: true });
   const restored = [];
   const preparedFiles = {};

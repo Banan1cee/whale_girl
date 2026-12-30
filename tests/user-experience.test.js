@@ -9,7 +9,7 @@ const source = relative => require(path.join(sourceRoot, relative));
 const { startServer } = source('server');
 const { Store, readStoreFile } = source('src/memory/store');
 const { loadConfig } = source('src/infra/config');
-const { SKIP_REASON } = require('./support/spawn-env');
+const { pipedSpawnBlocked, SKIP_REASON } = require('./support/spawn-env');
 const stickers = source('src/adapters/stickers');
 const { refreshWechatAccounts } = source('src/services/wechat');
 const vision = source('src/adapters/vision');
@@ -106,52 +106,140 @@ test('非法 URL 编码返回400，特殊用户标识不能污染其他会话',a
  assert.equal(store.profile('other','normal','正常').count,1);
 });
 
-test('命令行记忆工具可运行，服务在线或数据锁存活时拒绝直接覆盖磁盘记忆',async t=>{
- const {spawnSync}=require('node:child_process');const net=require('node:net');
-  const dataLock=source('src/memory/dataLock');
- const root=fixture(t);fs.mkdirSync(path.join(root,'scripts'));fs.mkdirSync(path.join(root,'data'));
- fs.cpSync(path.join(__dirname,'../src'),path.join(root,'src'),{recursive:true});
- fs.copyFileSync(path.join(__dirname,'../scripts/memory-tool.js'),path.join(root,'scripts/memory-tool.js'));
- // memory-tool 的 import 走 scripts/migrate/import-4.0（旧 src/memory/migrate 已重命名），夹具要复制真实依赖。
- fs.cpSync(path.join(__dirname,'../scripts/migrate'),path.join(root,'scripts/migrate'),{recursive:true});
- fs.writeFileSync(path.join(root,'data/store.json'),JSON.stringify({sessions:{}}));
- const script=path.join(root,'scripts/memory-tool.js');
- const info=spawnSync(process.execPath,[script,'info'],{encoding:'utf8',windowsHide:true});if(info.error&&info.error.code==='EPERM')return t.skip(SKIP_REASON);assert.equal(info.status,0,info.stderr);
- const listener=net.createServer(socket=>socket.end());await new Promise(r=>listener.listen(0,'127.0.0.1',r));
- t.after(()=>new Promise(r=>listener.close(r)));
- fs.writeFileSync(path.join(root,'data/server-port.txt'),String(listener.address().port));
- const bundle=path.join(root,'bundle.json');fs.writeFileSync(bundle,JSON.stringify({kind:'whale-girl-memory',files:{store:{sessions:{wouldOverwrite:{messages:[],profiles:{}}}}}}));
- // Asynchronous child: the parent must remain able to accept its connection probe.
- const {spawn}=require('node:child_process');const child=spawn(process.execPath,[script,'restore',bundle],{windowsHide:true,stdio:'ignore'});
- const code=await new Promise((resolve,reject)=>{child.once('exit',resolve);child.once('error',reject);});
- assert.equal(code,1);assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root,'data/store.json'),'utf8')).sessions,{});
-
-  // 端口暂时不可达时，活数据锁仍必须阻止恢复写入。
-  fs.unlinkSync(path.join(root,'data/server-port.txt'));
-  const lock=dataLock.acquire({dataDir:path.join(root,'data'),purpose:'server'});
-  try {
-    const locked=spawnSync(process.execPath,[script,'restore',bundle],{encoding:'utf8',windowsHide:true,timeout:10000});
-    assert.equal(locked.status,1,locked.stdout+locked.stderr);
-    const importing=spawnSync(process.execPath,[script,'import',bundle],{encoding:'utf8',windowsHide:true,timeout:10000});
-    assert.equal(importing.status,1,importing.stdout+importing.stderr);
-    assert.match(importing.stderr,/不能导入/);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root,'data/store.json'),'utf8')).sessions,{});
-  } finally {
-    lock.releaseSync();
+function memoryCli(t) {
+  const { spawnSync } = require('node:child_process');
+  const root = fixture(t);
+  const data = path.join(root, 'data');
+  fs.mkdirSync(data);
+  fs.mkdirSync(path.join(root, 'scripts'));
+  for (const file of ['src', 'scripts/memory-tool.js', 'scripts/migrate/import-4.0.js']) {
+    fs.cpSync(path.join(sourceRoot, file), path.join(root, file), { recursive: true });
   }
-  fs.unlinkSync(path.join(root, 'data', 'store.json'));
-  const restore = () => spawnSync(process.execPath, [script, 'restore', bundle], {
-    encoding: 'utf8', windowsHide: true, timeout: 10000,
-  });
-  const first = restore();
-  assert.equal(first.status, 0, first.stderr);
+  const script = path.join(root, 'scripts/memory-tool.js');
+  const env = { ...process.env, WHALE_DATA_HOME: '', WHALE_CONFIG_HOME: '', XDG_DATA_HOME: path.join(root, 'xdg') };
+  const options = { cwd: root, env, encoding: 'utf8', windowsHide: true, timeout: 10000 };
+  const run = (...args) => spawnSync(process.execPath, [script, ...args], options);
+  const bundle = path.join(root, 'legacy.json');
+  const store = { sessions: { example: { messages: [{ text: 'synthetic', ts: 10 }], profiles: {} } } };
+  fs.writeFileSync(bundle, JSON.stringify({ kind: 'whale-girl-memory', version: 1, files: { store } }));
+  return { root, data, script, env, options, run, bundle, store };
+}
+
+test('命令行记忆工具忽略旧端口上的无关监听，仍可恢复和导入', async t => {
+  if (pipedSpawnBlocked()) return t.skip(SKIP_REASON);
+  const { data, script, options, run, bundle, store } = memoryCli(t);
+  const { promisify } = require('node:util');
+  const execFile = promisify(require('node:child_process').execFile);
+  let probes = 0;
+  const listener = require('node:net').createServer(socket => { probes++; socket.end(); });
+  await new Promise((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => listener.close(resolve)));
+  fs.writeFileSync(path.join(data, 'server-port.txt'), String(listener.address().port));
+
+  const restore = () => execFile(process.execPath, [script, 'restore', bundle], options);
+  const first = await restore();
   assert.doesNotMatch(first.stdout, /已另存/);
   assert.match(first.stdout, /无需创建恢复前快照/);
-  const second = restore();
-  assert.equal(second.status, 0, second.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'store.json'), 'utf8')), store);
+  const second = await restore();
   assert.match(second.stdout, /已另存/);
-  assert.equal(fs.readdirSync(path.join(root, 'data', 'backups'))
-    .filter(name => name.includes('before-restore')).length, 1);
+  assert.equal(fs.readdirSync(path.join(data, 'backups')).filter(name => name.includes('before-restore')).length, 1);
+  const imported = await execFile(process.execPath, [script, 'import', bundle, '--json'], options);
+  assert.equal(JSON.parse(imported.stdout).messages, 1);
+  assert.match(run('info').stdout, /1 个聊天 \/ 1 条消息/);
+  assert.equal(probes, 0);
+});
+
+test('命令行记忆工具按目标目录的活锁、异常锁和恢复守卫拒绝写入', t => {
+  if (pipedSpawnBlocked()) return t.skip(SKIP_REASON);
+  const { root, data, env, run, bundle } = memoryCli(t);
+  const dataLock = source('src/memory/dataLock');
+  const target = path.join(root, 'custom');
+  env.WHALE_DATA_HOME = target;
+  fs.mkdirSync(path.join(target, 'memory'), { recursive: true });
+  const marker = path.join(target, 'memory', 'marker.txt');
+  fs.writeFileSync(marker, 'protected');
+  const lock = dataLock.acquire({ dataDir: target, purpose: 'server' });
+  function blocked(file, code) {
+    const original = fs.readFileSync(file, 'utf8');
+    for (const cmd of ['backup', 'restore', 'import']) {
+      const result = cmd === 'backup' ? run(cmd) : run(cmd, bundle);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stderr, new RegExp('code=' + code));
+      assert.equal(fs.readFileSync(file, 'utf8'), original);
+      assert.equal(fs.readFileSync(marker, 'utf8'), 'protected');
+      assert.deepEqual(fs.readdirSync(target).sort(), [path.basename(file), 'memory']);
+      assert.deepEqual(fs.readdirSync(path.dirname(marker)), ['marker.txt']);
+      assert.deepEqual(fs.readdirSync(data), []);
+    }
+  }
+  try { blocked(lock.path, 'data_lock_busy'); } finally { lock.releaseSync(); }
+  for (const [file, code] of [[dataLock.lockFile(target), 'data_lock_unknown'],
+    [dataLock.recoverFile(target), 'data_lock_guard_unknown']]) {
+    fs.writeFileSync(file, '{');
+    blocked(file, code);
+    fs.unlinkSync(file);
+  }
+});
+
+test('命令行记忆工具导入预览不在空目录创建记忆，也不改写已有清单', t => {
+  if (pipedSpawnBlocked()) return t.skip(SKIP_REASON);
+  const { data, run, bundle } = memoryCli(t);
+  const dryRun = run('import', '--dry-run', bundle, '--json');
+  assert.equal(dryRun.status, 0, dryRun.stderr);
+  assert.equal(JSON.parse(dryRun.stdout).messages, 1);
+  assert.deepEqual(fs.readdirSync(data), []);
+  const imported = run('import', bundle, '--json');
+  assert.equal(imported.status, 0, imported.stderr);
+  const manifest = path.join(data, 'memory', 'manifest.json');
+  const before = fs.readFileSync(manifest, 'utf8');
+  const preview = JSON.parse(run('import', bundle, '--dry-run', '--json').stdout);
+  assert.equal(preview.messages, 0);
+  assert.equal(fs.readFileSync(manifest, 'utf8'), before);
+});
+
+test('命令行记忆工具只操作指定根，--data 优先于环境变量', t => {
+  if (pipedSpawnBlocked()) return t.skip(SKIP_REASON);
+  const { root, data, env, run, bundle } = memoryCli(t);
+  const target = path.join(root, 'custom');
+  env.WHALE_DATA_HOME = target;
+  for (const [dir, marker] of [[data, 'default'], [target, 'custom']]) {
+    fs.mkdirSync(path.join(dir, 'memory'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'memory', 'marker.txt'), marker);
+  }
+  const lock = source('src/memory/dataLock').acquire({ dataDir: data, purpose: 'server' });
+  t.after(() => lock.releaseSync());
+  const exported = path.join(root, 'out.json');
+  const result = run('export', exported);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(exported, 'utf8')).files.memory['marker.txt'], 'custom');
+  assert.ok(run('info').stdout.includes(path.join(target, 'memory')));
+  assert.ok(run('info', '--data', 'data').stdout.includes(path.join(data, 'memory')));
+  assert.match(run('restore', exported, '--data', data).stderr, /data_lock_busy/);
+  for (const args of [['--data'], ['--data', ' '], ['--data', data, '--data', target]]) {
+    assert.equal(run('restore', exported, ...args).status, 1);
+  }
+  const explicit = path.join(root, 'CLI data');
+  const restored = run('restore', exported, '--data', explicit);
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.equal(fs.readFileSync(path.join(explicit, 'memory', 'marker.txt'), 'utf8'), 'custom');
+  assert.equal(run('backup', '--data', explicit).status, 0);
+  const [manual] = JSON.parse(run('list', '--json', '--data', explicit).stdout);
+  assert.equal(path.dirname(manual.file), path.join(explicit, 'backups'));
+  const imported = run('import', bundle, '--json');
+  assert.equal(imported.status, 0, imported.stderr);
+  assert.equal(JSON.parse(imported.stdout).messages, 1);
+  assert.equal(run('restore', exported).status, 0);
+  assert.deepEqual(fs.readdirSync(path.join(target, 'memory')), ['marker.txt']);
+  assert.equal(fs.readFileSync(path.join(target, 'memory', 'marker.txt'), 'utf8'), 'custom');
+  const snapshots = JSON.parse(run('list', '--json').stdout);
+  assert.equal(snapshots.length, 2);
+  assert.ok(snapshots.every(s => path.dirname(s.file) === path.join(target, 'backups')));
+  assert.equal(snapshots.find(s => s.name.includes('before-restore')).messages, 1);
+  assert.equal(snapshots.find(s => s.name.includes('before-import')).messages, 0);
+  assert.deepEqual(fs.readdirSync(path.join(data, 'memory')), ['marker.txt']);
+  assert.equal(fs.readFileSync(path.join(data, 'memory', 'marker.txt'), 'utf8'), 'default');
+  assert.equal(fs.existsSync(path.join(data, 'backups')), false);
 });
 
 test('恢复出厂在备份失败时立即停止，不执行任何删除',t=>{

@@ -339,6 +339,42 @@ void main() {
     );
   }, skip: !Platform.isWindows);
 
+  for (final dropBeforeBody in [false, true]) {
+    final phase = dropBeforeBody ? 'body write' : 'first read';
+    test('peer closed before $phase fails without replay or timeout', () async {
+      final server = await _PipeTestServer.start();
+      addTearDown(server.close);
+      final client = DesktopPipeClient(
+        path: server.path,
+        key: server.key,
+        pid: server.serverPid,
+      );
+      addTearDown(client.close);
+
+      // 服务端先确认已断开，再放行下一次 I/O，稳定覆盖同步失败分支。
+      final path = dropBeforeBody ? '/drop-before-body' : '/drop';
+      final payload = utf8.encode('{"fixture":true}');
+      final request =
+          http.StreamedRequest('POST', Uri.parse('http://localhost$path'))
+            ..contentLength = payload.length;
+      final failed = expectLater(
+        client.sendWithTimeout(request, const Duration(seconds: 5)),
+        throwsA(isA<http.ClientException>().having(
+          (error) => error.message,
+          'message',
+          contains('not replayed'),
+        )),
+      );
+      if (!dropBeforeBody) request.sink.add(payload);
+      await server.waitForLine('DROPPED');
+      if (dropBeforeBody) request.sink.add(payload);
+      await request.sink.close();
+      await failed;
+      expect(server.log.where((line) => line.startsWith('REQ ')),
+          ['REQ POST $path']);
+    }, skip: !Platform.isWindows);
+  }
+
   test('disconnect after write is not replayed and missing pipes fail fast',
       () async {
     final _PipeTestServer server = await _PipeTestServer.start();
@@ -356,8 +392,7 @@ void main() {
     )
       ..headers['Content-Type'] = 'application/json'
       ..body = '{"fixture":true}';
-    // 这里验证断连不重放；给 CI 的 isolate 调度留出余量，避免先触发超时。
-    // 请求超时和取消仍由独立的 deadline 用例验证。
+    // 不控制读写顺序，覆盖正常发送后对端立即断开的场景。
     await expectLater(
       client.sendWithTimeout(dropRequest, const Duration(seconds: 15)),
       throwsA(
@@ -567,6 +602,13 @@ const server = http.createServer((req, res) => {
     res.end();
     return;
   }
+  function drop() {
+    const socket = req.socket;
+    socket.once('close', () => process.stdout.write('DROPPED\n'));
+    res.destroy();
+    socket.destroy();
+  }
+  if (url.pathname === '/drop-before-body') return drop();
   if (url.pathname === '/no-read') {
     return;
   }
@@ -665,11 +707,7 @@ const server = http.createServer((req, res) => {
       }, ms);
       return;
     }
-    if (url.pathname === '/drop') {
-      res.destroy();
-      req.socket.destroy();
-      return;
-    }
+    if (url.pathname === '/drop') return drop();
     res.writeHead(404, { 'Content-Length': '0', 'Connection': 'close' });
     res.end();
   });

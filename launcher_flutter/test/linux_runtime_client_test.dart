@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 import 'package:whale_launcher/platform/linux_runtime_client.dart';
@@ -15,6 +18,25 @@ class _ControlFixture extends LinuxRuntimeClient {
 }
 
 void main() {
+  test('control token and socket overrides are merged independently', () async {
+    final home = Directory.systemTemp.createTempSync('whale-runtime-control-');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final token = p.join(home.path, 'custom.token');
+    File(token).writeAsStringSync('invalid-token');
+    File(p.join(home.path, 'config.json')).writeAsStringSync(jsonEncode({
+      'linux': {'control': {'tokenFile': token}},
+    }));
+    for (final override in [false, true]) {
+      final client = LinuxRuntimeClient(environment: {
+        'WHALE_CONFIG_HOME': home.path,
+        'XDG_RUNTIME_DIR': home.path,
+        if (override) 'WHALE_RUNTIME_SOCKET': p.join(home.path, 'other.sock'),
+      });
+      await expectLater(client.kernelEndpoint(), throwsA(isA<LinuxRuntimeException>()
+          .having((e) => e.code, 'code', 'runtime_token_invalid')));
+    }
+  });
+
   test('malformed control replies cannot signal an offline kernel', () async {
     for (final raw in ['{"ok":true}', '{"ok":true,"data":[]}']) {
       expect(() => decodeRuntimeResponse(raw),

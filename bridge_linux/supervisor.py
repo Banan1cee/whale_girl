@@ -12,12 +12,11 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from .kernel_http import KernelIdentityError, LocalKernel
 from .kernel_ipc import KernelEndpoint
 from .contracts import ProfileError, control_paths, load_project_config, validate_linux_config
 from .backup import BackupManager
@@ -203,12 +202,6 @@ def _tail(path: Path, lines: int = 200) -> list[str]:
     return [_redact_line(line) for line in content[-max(1, min(2000, int(lines))):]]
 
 
-def _loopback_url(port: int, path: str = "/") -> str:
-    if not 1 <= int(port) <= 65535:
-        raise ValueError("invalid loopback port")
-    return f"http://127.0.0.1:{int(port)}{path if path.startswith('/') else '/' + path}"
-
-
 class Supervisor:
     def __init__(
         self,
@@ -236,6 +229,7 @@ class Supervisor:
             environ=self.environ,
         )
         self._endpoint: KernelEndpoint | None = None
+        self._http_kernel: LocalKernel | None = None
         self.session_factory = session_factory
         self.popen = popen
         self.control_server_factory = control_server_factory
@@ -328,10 +322,16 @@ class Supervisor:
             self.root,
             self._component_log_path("kernel"),
         ))
+        bridge_env = dict(base)
+        bridge_env.pop("WHALE_MANAGED_KERNEL_PID", None)
+        bridge_env.pop("WHALE_MANAGED_INSTANCE", None)
+        if self._http_kernel is not None:
+            bridge_env["WHALE_MANAGED_KERNEL_PID"] = str(self._http_kernel.pid)
+            bridge_env["WHALE_MANAGED_INSTANCE"] = self._http_kernel.instance
         specs.append(ComponentSpec(
             "bridge",
             [sys.executable, "-u", "-m", "bridge_linux", "--daemon", "--supervised"],
-            base,
+            bridge_env,
             self.root,
             self._component_log_path("bridge"),
         ))
@@ -426,6 +426,7 @@ class Supervisor:
         with self._component_lock:
             endpoint = self._endpoint
             self._endpoint = None
+            self._http_kernel = None
         if endpoint is not None:
             endpoint.cleanup()
 
@@ -585,20 +586,29 @@ class Supervisor:
                 raise ControlError("kernel_disconnected", "kernel connection interrupted", 503) from exc
             except ValueError as exc:
                 raise ControlError("kernel_response_invalid", "invalid kernel response", 502) from exc
-        request = urllib.request.Request(
-            _loopback_url(self.config["ports"]["kernel"], path),
-            data=data,
-            headers=headers,
-            method=method,
-        )
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        # 只有确认本进程未管理活内核，才可交给带数据锁的离线保存逻辑。
+        # 不能把任意 HTTP 错误当作“内核未启动”，尤其不能重放已发出的写入。
+        with self._component_lock:
+            kernel = self._components.get("kernel")
+            if kernel is None or kernel.process is None or kernel.process.poll() is not None:
+                raise ControlError("kernel_unavailable", "kernel is not running", 503)
+            current = self._http_kernel
         try:
-            with opener.open(request, timeout=timeout) as response:
-                payload = response.read(4 * 1024 * 1024 + 1)
-        except urllib.error.HTTPError as exc:
-            raise ControlError("kernel_rejected", f"kernel returned HTTP {exc.code}", 502) from exc
-        except (urllib.error.URLError, OSError) as exc:
-            raise ControlError("kernel_unavailable", "kernel is not reachable", 503) from exc
+            target = LocalKernel.discover(
+                data_home(self.environ), pid=kernel.pid, port=self.config["ports"]["kernel"],
+                instance=current.instance if current is not None else None,
+            )
+            status, payload = target.request(method, path, data, headers, timeout, limit=4 * 1024 * 1024)
+        except KernelIdentityError as exc:
+            raise ControlError("kernel_identity_mismatch", "cannot verify local kernel", 409) from exc
+        except OSError as exc:
+            raise ControlError("kernel_disconnected", "kernel connection interrupted", 503) from exc
+        if not 200 <= status < 300:
+            raise ControlError("kernel_rejected", f"kernel returned HTTP {status}", 502)
+        with self._component_lock:
+            if self._components.get("kernel") is not kernel or kernel.process.poll() is not None:
+                raise ControlError("kernel_disconnected", "kernel changed during request", 503)
+            self._http_kernel = target
         if len(payload) > 4 * 1024 * 1024:
             raise ControlError("kernel_response_too_large", "kernel response is too large", 502)
         try:
@@ -612,9 +622,14 @@ class Supervisor:
     def _wait_kernel(self, timeout: float = 20) -> bool:
         deadline = time.monotonic() + max(1.0, float(timeout))
         while time.monotonic() < deadline and not self.stop_event.is_set():
+            kernel = self._components.get("kernel")
+            if kernel is None or kernel.process is None or kernel.process.poll() is not None:
+                return False
             try:
                 result = self._http_json("GET", "/api/status", timeout=1.5)
-                if result.get("ok") is True:
+                if (result.get("ok") is True and type(result.get("pid")) is int
+                        and result["pid"] == kernel.pid and kernel.process.poll() is None
+                        and self._components.get("kernel") is kernel):
                     return True
             except ControlError:
                 pass

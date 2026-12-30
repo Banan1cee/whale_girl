@@ -48,6 +48,8 @@ class LauncherPlatform {
   late final LinuxRuntimeClient linuxRuntime =
       LinuxRuntimeClient(environment: environment);
   DesktopEndpoint? _desktopEndpoint;
+  // macOS 运行期间使用子进程实际选定的模式，配置变更留到下次启动。
+  bool? _childUsesIpc;
 
   DesktopEndpoint? get desktopEndpoint => _desktopEndpoint;
 
@@ -109,7 +111,7 @@ class LauncherPlatform {
       environment: environment,
       linuxRuntime: linuxRuntime,
       desktopEndpoint: () => _desktopEndpoint,
-      desktopIpcEnabled: _shouldUseDesktopIpc,
+      desktopIpcEnabled: _childUsesIpc ?? _shouldUseDesktopIpc,
     );
   }
 
@@ -123,17 +125,26 @@ class LauncherPlatform {
 
   Future<void> clearDesktopEndpoint([DesktopEndpoint? endpoint]) async {
     final current = _desktopEndpoint;
-    if (current == null) return;
     if (endpoint != null && !identical(current, endpoint)) return;
+    _childUsesIpc = null;
+    if (current == null) return;
     _desktopEndpoint = null;
     await current.dispose();
   }
 
   Future<void> _localTail = Future<void>.value();
   Map<String, dynamic>? _localSnapshot;
+  int _localSnapshotGeneration = 0;
   // 缓存过期和保存成功后仍要记住本次会话读过的配置来源。
   String? _localConfigSource;
   DateTime _localSnapshotAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  // 在线写入和端点切换不经过离线队列，清缓存时也要让在途快照失效。
+  void invalidateLocalSnapshot() {
+    _localSnapshotGeneration++;
+    _localSnapshot = null;
+  }
+
   Future<Map<String, dynamic>?> localConfiguration(String path,
       [Object? body]) {
     final result = _localTail.then((_) => _runLocalConfiguration(path, body));
@@ -142,7 +153,8 @@ class LauncherPlatform {
   }
 
   Future<Map<String, dynamic>?> _runLocalConfiguration(
-      String path, Object? body) async {
+      String path, Object? body,
+      {bool retryStaleRead = true}) async {
     const reads = {
       '/api/wechat/accounts',
       '/api/config',
@@ -186,7 +198,9 @@ class LauncherPlatform {
     }
     final standalone =
         path == '/api/stickers/status' || path == '/api/wechat/accounts';
-    if (body == null && !standalone) {
+    final snapshotRead = body == null && !standalone;
+    final generation = _localSnapshotGeneration;
+    if (snapshotRead) {
       final cached = _localSnapshot;
       if (cached != null &&
           DateTime.now().difference(_localSnapshotAt) <
@@ -208,7 +222,7 @@ class LauncherPlatform {
           script,
           if (path == '/api/wechat/accounts') '--accounts',
           if (body != null) '--save',
-          if (body == null && !standalone) '--track-config',
+          if (snapshotRead) '--track-config',
         ],
         workingDirectory: rootDirectory);
     final output = process.stdout.transform(utf8.decoder).join();
@@ -232,17 +246,22 @@ class LauncherPlatform {
     }
     await errors;
     final data = jsonDecode(await output) as Map<String, dynamic>;
+    if (snapshotRead && generation != _localSnapshotGeneration) {
+      // 队列内只重读一次；连续切换时拒绝旧结果，也绝不重放写入。
+      if (!retryStaleRead) throw StateError('本地配置已更新，请刷新后重试。');
+      return _runLocalConfiguration(path, null, retryStaleRead: false);
+    }
     if (!standalone && data.containsKey('configSource')) {
       final source = data.remove('configSource') as String?;
       if (_localConfigSource != null && _localConfigSource != source) {
-        _localSnapshot = null;
+        invalidateLocalSnapshot();
         throw StateError('原配置文件暂时不可用，请等文件恢复后重试。若已迁移配置，请重新打开鲸鲸。');
       }
       _localConfigSource ??= source;
     }
     if (body != null && data['ok'] == true) {
-      _localSnapshot = null;
-    } else if (body == null && !standalone) {
+      invalidateLocalSnapshot();
+    } else if (snapshotRead) {
       _localSnapshot = data;
       _localSnapshotAt = DateTime.now();
     }
@@ -332,6 +351,7 @@ class LauncherPlatform {
     }
     final endpoint = prepared?.withPid(process.pid);
     _desktopEndpoint = endpoint;
+    _childUsesIpc = endpoint != null;
     final info = LauncherProcessInfo(
       process: process,
       label: '内核',

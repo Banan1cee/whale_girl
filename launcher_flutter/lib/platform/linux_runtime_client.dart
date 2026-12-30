@@ -172,33 +172,32 @@ class LinuxRuntimeClient {
   }
 
   Future<(String, String)> _controlPaths() async {
-    if (environment.containsKey('WHALE_RUNTIME_SOCKET') ||
-        environment.containsKey('WHALE_RUNTIME_TOKEN_FILE')) {
-      return (socketPath, tokenPath);
-    }
+    String? configuredSocket;
+    String? configuredToken;
     try {
       final raw = await File(p.join(_configHome, 'config.json')).readAsString();
       final decoded = jsonDecode(raw);
       if (decoded is Map && decoded['linux'] is Map) {
-        final linux = decoded['linux'] as Map;
-        final control = linux['control'];
+        final control = (decoded['linux'] as Map)['control'];
         if (control is Map) {
-          final socket = control['socket'];
-          final token = control['tokenFile'];
-          if (socket is String && token is String) {
-            return (
-              expandLinuxControlPath(socket, environment),
-              expandLinuxControlPath(token, environment),
-            );
-          }
+          if (control['socket'] is String) configuredSocket = control['socket'] as String;
+          if (control['tokenFile'] is String) configuredToken = control['tokenFile'] as String;
         }
       }
     } on FileSystemException {
-      // Fall through to XDG defaults.
+      // No configuration yet. Each environment override still takes effect.
     } on FormatException {
-      // Fall through to XDG defaults.
+      // Fall through to the same runtime defaults.
     }
-    return (socketPath, tokenPath);
+    String resolve(String key, String? configured, String fallback) {
+      final env = environment[key];
+      final value = env != null && env.isNotEmpty ? env : configured;
+      return value == null || value.isEmpty ? fallback : expandLinuxControlPath(value, environment);
+    }
+    return (
+      resolve('WHALE_RUNTIME_SOCKET', configuredSocket, p.join(_runtimeHome, 'runtime.sock')),
+      resolve('WHALE_RUNTIME_TOKEN_FILE', configuredToken, p.join(_runtimeHome, 'runtime.token')),
+    );
   }
 
   Future<Map<String, dynamic>> request(

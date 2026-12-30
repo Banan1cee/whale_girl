@@ -66,7 +66,7 @@ class KernelSocketTests(unittest.TestCase):
                 daemon.run()
         gate.assert_not_called()
 
-    def test_http_mode_remains_unchanged_when_ipc_is_disabled(self):
+    def test_explicit_http_url_remains_supported_when_ipc_is_disabled(self):
         from bridge_linux import daemon
 
         class Response:
@@ -83,7 +83,7 @@ class KernelSocketTests(unittest.TestCase):
 
         opener = mock.Mock()
         opener.open.return_value = Response()
-        with mock.patch.dict(os.environ, {}, clear=True), \
+        with mock.patch.dict(os.environ, {"WHALE_BOT_URL": "http://127.0.0.1:9999"}, clear=True), \
              mock.patch.object(daemon, "_endpoint", None), \
              mock.patch.object(
                  daemon,
