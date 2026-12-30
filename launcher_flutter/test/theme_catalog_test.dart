@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/app/theme/theme_settings_fields.dart';
+import 'package:whale_launcher/app/theme/theme_page_fields.dart';
 import 'package:whale_launcher/data/theme/theme_features.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 
@@ -20,6 +21,13 @@ void main() {
           f.id: {
             'permission': f.readPermission,
             'requests': f.actions.where(f.canRequest).toList()
+          }
+      },
+      'pageFields': {
+        for (final entry in ThemePageField.groups.entries)
+          entry.key: {
+            'write': ThemePageField.writePermission(entry.key),
+            'fields': [for (final field in entry.value) field.field(const {})]
           }
       },
       'fields': fields.describe(),

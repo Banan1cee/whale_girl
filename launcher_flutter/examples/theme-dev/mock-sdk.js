@@ -156,6 +156,27 @@
       await new Promise(resolve=>setTimeout(resolve,params.ms));
       return {mock:true,windowMs:params.ms,frames:0,buildP95Ms:0,rasterP95Ms:0,totalP95Ms:0};
     }
+    if(method==='features.fields'||method==='features.update'){
+      const id=params.id, group=schema.pageFields?.[id];
+      if(!group)fail('INVALID_PARAMS');
+      if(id.split('.')[0]!==currentPage)fail('FEATURE_INACTIVE');
+      if(!allowed('settings.fields.read')||!allowed(schema.models[id].permission))fail('PERMISSION_DENIED');
+      if(method==='features.fields')return copy(group.fields.map(f=>({...f,value:fieldValues.get(f.path)??f.value})));
+      if(!allowed('features.invoke')||!allowed('settings.fields.write')||!allowed(group.write))fail('PERMISSION_DENIED');
+      const entries=Object.entries(params.patch||{});
+      if(!entries.length)fail('INVALID_PARAMS');
+      for (const [key,value] of entries) {
+        const f=group.fields.find(item=>item.path===key);
+        if(!f || (f.kind==='bool'?typeof value!=='boolean':
+          f.kind==='time'? typeof value!=='string'||value.length!==5||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value):
+          f.options?!f.options.some(o=>o.value===value):!Number.isFinite(value)||
+            value<f.min||value>f.max||(f.step===1&&!Number.isInteger(value)))) fail('INVALID_PARAMS');
+      }
+      for (const [key,value] of entries)fieldValues.set(key,value);
+      if (params.patch['sticker.mode']&&params.patch['sticker.mode']!=='smart')fieldValues.set('sticker.fallback',false);
+      request(method,params);
+      return null;
+    }
     if (method==='features.describe'||method==='features.execute') {
       const descriptor=schema.features.find(f=>f.id===params.id);
       if(!descriptor)fail('INVALID_PARAMS');

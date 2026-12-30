@@ -187,4 +187,73 @@ void main() {
     expect(changed, [LauncherPage.settings]);
     expect(confirms, 3);
   });
+  test('section fields validate grants, channel, types and stale operations',
+      () async {
+    const grants = [
+      ...permissions,
+      'features.invoke',
+      'reminders.settings.read',
+      'reminders.settings.write',
+      'stickers.read',
+      'stickers.write'
+    ];
+    final bridge = make(grants: grants);
+    const params = {'id': 'reminders.diary'};
+    expect((await call(bridge, 'features.fields', params))['ok'], false);
+    controller.selectPage(LauncherPage.reminders);
+    expect((await call(make(), 'features.fields', params))['ok'], false);
+    expect(
+        (await call(make(grants: grants, staged: true), 'features.fields',
+            params))['ok'],
+        false);
+    final fields = await call(bridge, 'features.fields', params);
+    expect(fields['ok'], true, reason: fields.toString());
+    expect((fields['result'] as List).map((item) => item['path']),
+        ['diary.enabled', 'diary.sendToOwner', 'diary.time']);
+    expect(fields.toString(), isNot(contains('private')));
+    for (final patch in [
+      {'diary.time': '25:99'},
+      {'diary.time': '9:5'},
+      {'diary.enabled': 1},
+      {'diary.time': '10:00', 'admin.spell': 'other'},
+      {'care.enabled': true},
+      {'diary.time': '20:00\n'},
+      <String, Object?>{},
+    ]) {
+      expect(
+          (await call(
+              bridge, 'features.update', {...params, 'patch': patch}))['ok'],
+          false);
+    }
+    expect(confirms, 0);
+    const change = {
+      ...params,
+      'patch': {'diary.time': '20:30', 'diary.enabled': true}
+    };
+    allowed = false;
+    expect((await call(bridge, 'features.update', change))['ok'], false);
+    expect(writes, isEmpty);
+    allowed = true;
+    expect((await call(bridge, 'features.update', change))['ok'], true);
+    expect(writes, [
+      {'patch': change['patch']}
+    ]);
+    expect(changed, [LauncherPage.reminders]);
+    expect(
+        (await call(make(grants: grants, expire: true), 'features.update',
+            change))['ok'],
+        false);
+    expect(writes, hasLength(1));
+    active = true;
+    controller.selectPage(LauncherPage.stickers);
+    expect(
+        (await call(bridge, 'features.update', {
+          'id': 'stickers.rules',
+          'patch': {'sticker.mode': 'strict'}
+        }))['ok'],
+        true);
+    expect(writes.last, {
+      'patch': {'sticker.mode': 'strict', 'sticker.fallback': false}
+    });
+  });
 }

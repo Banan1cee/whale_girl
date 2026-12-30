@@ -55,6 +55,8 @@ async function main() {
       assert.equal((await api.settings.fields()).length,entries.fields.length);
       const chatFields=await api.settings.describe('settings.api.vision');
       assert.ok(chatFields.some(field=>field.visibleWhen?.field==='visionProvider'));
+      assert.equal(Object.values(entries.pageFields).flatMap(v=>v.fields).length,39);
+      await assert.rejects(api.pages.fields('reminders.diary'),{code:'FEATURE_INACTIVE'});
       const state=await api.pages.describe('status.overview');
       assert.equal(state.id,'status.overview');
       assert.equal(state.actions[0].editor,false);

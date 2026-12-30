@@ -1,6 +1,7 @@
 import '../../data/theme/theme_features.dart';
 import '../launcher_settings_service.dart';
 import 'theme_settings_fields.dart';
+import 'theme_page_fields.dart';
 import 'theme_frame_timings.dart';
 import '../../data/theme/theme_persona_presets_service.dart';
 import '../../data/theme/theme_bridge_control_service.dart';
@@ -89,6 +90,8 @@ class ThemeBridge {
         onFeatureChanged != null) {
       final method = request['method'] as String;
       final page = switch (method) {
+        'features.update' => LauncherPage.values
+            .byName(ThemeFeature.byId[request['params']['id']]!.page),
         'settings.updateFields' => LauncherPage.settings,
         'settings.update' => LauncherPage.themes,
         'voice.update' => LauncherPage.voice,
@@ -249,6 +252,58 @@ class ThemeBridge {
               return failure('INVALID_PARAMS');
             }
             error = await presentToolbar!(view, () => _isCurrent);
+          case 'features.fields':
+          case 'features.update':
+            final feature = ThemeFeature.byId[params['id']];
+            final fields = ThemePageField.groups[params['id']];
+            final write = method == 'features.update';
+            if (feature == null ||
+                fields == null ||
+                params.length != (write ? 2 : 1)) {
+              return failure('INVALID_PARAMS');
+            }
+            bool active() => _isCurrent && controller.page.name == feature.page;
+            if (!active()) return failure('FEATURE_INACTIVE');
+            if (!_declared(feature.readPermission) ||
+                !_declared('settings.fields.read')) {
+              return failure('PERMISSION_DENIED');
+            }
+            if (!write) {
+              final data = await controller.api.config();
+              if (!active()) return failure('FEATURE_INACTIVE');
+              final config = data['config'];
+              if (config is! Map) return failure('SETTINGS_OPERATION_FAILED');
+              return {
+                'ok': true,
+                'result': [for (final field in fields) field.field(config)]
+              };
+            }
+            if (!_declared('settings.fields.write') ||
+                !_declared('features.invoke') ||
+                !_declared(ThemePageField.writePermission(feature.id)) ||
+                confirmFieldPatch == null) {
+              return failure('PERMISSION_DENIED');
+            }
+            final patch = ThemePageField.validate(feature.id, params['patch']);
+            if (patch == null) return failure('INVALID_PARAMS');
+            if (!controller.acquireThemeRuntimeOperation()) {
+              return failure('BUSY');
+            }
+            try {
+              final confirmed = await confirmFieldPatch!({
+                for (final f in fields)
+                  if (patch.containsKey(f.path))
+                    f.path: f.describe(patch[f.path])
+              });
+              if (!active()) return failure('THEME_INACTIVE');
+              if (!confirmed) return failure('USER_CANCELLED');
+              await LauncherSettingsService(controller.api)
+                  .saveGroup(configPatch: patch);
+              if (!_isCurrent) return failure('THEME_INACTIVE');
+              return {'ok': true, 'result': null};
+            } finally {
+              controller.releaseThemeRuntimeOperation();
+            }
           case 'features.describe':
           case 'features.execute':
             final execute = method == 'features.execute';

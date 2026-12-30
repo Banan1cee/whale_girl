@@ -130,6 +130,8 @@ const themeSdkScript = r'''
   let documentId;
   const pages=Object.freeze({
     prepare:preparePage,
+    fields:id=>measuredCall('features.fields',{id},20000),
+    update:(id,patch)=>measuredCall('features.update',{id,patch},120000),
     describe:(id,{signal}={})=>serialize(async()=>{
       if(signal?.aborted)throw invalid('FEATURE_CANCELLED');
       if(slots.panel||popup)throw invalid('FEATURE_BUSY');

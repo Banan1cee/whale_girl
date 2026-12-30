@@ -311,7 +311,20 @@ interface WhalePageModel<T extends WhaleFeatureId = WhaleFeatureId> {
   readonly items: readonly Readonly<Record<string, string | number | boolean>>[];
   readonly actions: readonly (WhaleAction & {readonly action: WhaleFeatureCommands[T]; readonly editor: boolean})[];
 }
+interface WhalePageField {
+  readonly path:string;
+  readonly label:string;
+  readonly kind:'bool'|'num'|'time'|'select';
+  readonly value:string|number|boolean;
+  readonly unit?:string;
+  readonly min?:number;
+  readonly max?:number;
+  readonly step?:number;
+  readonly options?: readonly {label:string;value:string|number}[];
+}
 interface WhalePages extends WhalePageLoader {
+  fields(id:WhaleFeatureId):Promise<readonly WhalePageField[]>;
+  update(id:WhaleFeatureId,patch:Readonly<Record<string,string|number|boolean>>):Promise<null>;
   /** Current section only. A protected editor and a document never share the panel. */
   describe<T extends WhaleFeatureId>(id:T, options?:{signal?:AbortSignal}):Promise<WhalePageModel<T>>;
   /** For actions marked editor:false. The host chooses targets and requests confirmation. */

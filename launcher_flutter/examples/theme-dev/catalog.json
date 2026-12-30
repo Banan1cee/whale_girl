@@ -1156,6 +1156,406 @@
       ]
     }
   },
+  "pageFields": {
+    "stickers.rules": {
+      "write": "stickers.write",
+      "fields": [
+        {
+          "path": "features.stickers",
+          "label": "启用表情包",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "sticker.mode",
+          "label": "选图方式",
+          "value": "smart",
+          "kind": "select",
+          "options": [
+            {
+              "value": "category",
+              "label": "分类选图"
+            },
+            {
+              "value": "smart",
+              "label": "智能选图"
+            },
+            {
+              "value": "strict",
+              "label": "严格智能"
+            }
+          ]
+        },
+        {
+          "path": "sticker.fallback",
+          "label": "智能选图失败时按分类选择",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "sticker.ensureSend",
+          "label": "确保发送表情包",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "sticker.demandChance",
+          "label": "主动配图概率",
+          "value": 0.7,
+          "kind": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "unit": ""
+        },
+        {
+          "path": "sticker.collectReceived",
+          "label": "收集收到的表情包",
+          "value": false,
+          "kind": "bool"
+        }
+      ]
+    },
+    "reminders.diary": {
+      "write": "reminders.settings.write",
+      "fields": [
+        {
+          "path": "diary.enabled",
+          "label": "写日记",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "diary.sendToOwner",
+          "label": "发送给主人",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "diary.time",
+          "label": "写日记时间",
+          "value": "23:00",
+          "kind": "time"
+        }
+      ]
+    },
+    "reminders.care": {
+      "write": "reminders.settings.write",
+      "fields": [
+        {
+          "path": "care.enabled",
+          "label": "主动关心",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "care.onlyMaster",
+          "label": "只关心主人",
+          "value": true,
+          "kind": "bool"
+        },
+        {
+          "path": "care.allowGroups",
+          "label": "允许群聊",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "care.allowOthers",
+          "label": "允许其他联系人",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "care.everyMinutes",
+          "label": "关心间隔",
+          "value": 60,
+          "kind": "num",
+          "min": 1,
+          "max": 1440,
+          "step": 1,
+          "unit": "分钟"
+        },
+        {
+          "path": "care.jitterMinutes",
+          "label": "随机浮动",
+          "value": 10,
+          "kind": "num",
+          "min": 0,
+          "max": 180,
+          "step": 1,
+          "unit": "分钟"
+        },
+        {
+          "path": "care.maxPerDay",
+          "label": "每天上限",
+          "value": 0,
+          "kind": "num",
+          "min": 0,
+          "max": 50,
+          "step": 1,
+          "unit": "次"
+        },
+        {
+          "path": "care.quietAfterMinutes",
+          "label": "刚聊过时跳过",
+          "value": 30,
+          "kind": "num",
+          "min": 0,
+          "max": 1440,
+          "step": 1,
+          "unit": "分钟"
+        }
+      ]
+    },
+    "reminders.group": {
+      "write": "reminders.settings.write",
+      "fields": [
+        {
+          "path": "groupIdle.enabled",
+          "label": "群聊冷场时主动接话",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "groupIdle.silenceMinutes",
+          "label": "安静多久后接话",
+          "value": 60,
+          "kind": "num",
+          "min": 5,
+          "max": 1440,
+          "step": 1,
+          "unit": "分钟"
+        },
+        {
+          "path": "groupIdle.cooldownMinutes",
+          "label": "同群最短间隔",
+          "value": 120,
+          "kind": "num",
+          "min": 5,
+          "max": 1440,
+          "step": 1,
+          "unit": "分钟"
+        },
+        {
+          "path": "groupIdle.maxPerDay",
+          "label": "每群每日上限",
+          "value": 2,
+          "kind": "num",
+          "min": 1,
+          "max": 20,
+          "step": 1,
+          "unit": "次"
+        }
+      ]
+    },
+    "moments.proactive": {
+      "write": "moments.write",
+      "fields": [
+        {
+          "path": "moments.autoComment",
+          "label": "开启主动评论",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "moments.autoCommentUseImage",
+          "label": "参考配图",
+          "value": true,
+          "kind": "bool"
+        },
+        {
+          "path": "moments.autoCommentMaxPerDay",
+          "label": "每天最多",
+          "value": 3,
+          "kind": "num",
+          "min": 0,
+          "max": 20,
+          "step": 1,
+          "unit": "条"
+        },
+        {
+          "path": "moments.autoCommentMinGapMinutes",
+          "label": "最小间隔",
+          "value": 120,
+          "kind": "num",
+          "min": 5,
+          "max": 1440,
+          "step": 1,
+          "unit": "分钟"
+        },
+        {
+          "path": "moments.autoCommentMaxChars",
+          "label": "每条最多",
+          "value": 20,
+          "kind": "num",
+          "min": 4,
+          "max": 80,
+          "step": 1,
+          "unit": "字"
+        }
+      ]
+    },
+    "moments.cache": {
+      "write": "moments.write",
+      "fields": [
+        {
+          "path": "moments.autoLike",
+          "label": "自动点赞",
+          "value": true,
+          "kind": "bool"
+        },
+        {
+          "path": "moments.autoReadEveryHours",
+          "label": "自动读取",
+          "value": 0,
+          "kind": "select",
+          "options": [
+            {
+              "value": 0,
+              "label": "关闭"
+            },
+            {
+              "value": 4,
+              "label": "每 4 小时"
+            },
+            {
+              "value": 6,
+              "label": "每 6 小时"
+            },
+            {
+              "value": 12,
+              "label": "每 12 小时"
+            }
+          ]
+        },
+        {
+          "path": "moments.autoLikeMaxPerDay",
+          "label": "每天最多点赞",
+          "value": 3,
+          "kind": "num",
+          "min": 0,
+          "max": 20,
+          "step": 1,
+          "unit": "次"
+        }
+      ]
+    },
+    "bridge.compatibility": {
+      "write": "bridge.control",
+      "fields": [
+        {
+          "path": "wechat.imageFetchMode",
+          "label": "图片获取方式",
+          "value": "clear",
+          "kind": "select",
+          "options": [
+            {
+              "value": "clear",
+              "label": "本地清晰取图"
+            },
+            {
+              "value": "window",
+              "label": "窗口截图"
+            }
+          ]
+        },
+        {
+          "path": "features.pat",
+          "label": "回应拍一拍",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "pat.replyChance",
+          "label": "回话概率",
+          "value": 1,
+          "kind": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "unit": ""
+        },
+        {
+          "path": "pat.backChance",
+          "label": "回拍概率",
+          "value": 1,
+          "kind": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "unit": ""
+        },
+        {
+          "path": "pat.cooldownSec",
+          "label": "拍一拍间隔",
+          "value": 8,
+          "kind": "num",
+          "min": 0,
+          "max": 3600,
+          "step": 1,
+          "unit": "秒"
+        },
+        {
+          "path": "pat.maxPerHour",
+          "label": "每小时次数上限",
+          "value": 0,
+          "kind": "num",
+          "min": 0,
+          "max": 200,
+          "step": 1,
+          "unit": "次"
+        }
+      ]
+    },
+    "bridge.delivery": {
+      "write": "bridge.control",
+      "fields": [
+        {
+          "path": "wechat.bgSend.charMode",
+          "label": "字符输入方式",
+          "value": "auto",
+          "kind": "select",
+          "options": [
+            {
+              "value": "auto",
+              "label": "自动"
+            },
+            {
+              "value": "gbk",
+              "label": "GBK"
+            },
+            {
+              "value": "utf16",
+              "label": "UTF-16"
+            }
+          ]
+        },
+        {
+          "path": "wechat.bgSend.charGapMs",
+          "label": "打字间隔",
+          "value": 40,
+          "kind": "num",
+          "min": 20,
+          "max": 80,
+          "step": 1,
+          "unit": "毫秒"
+        },
+        {
+          "path": "wechat.bgSend.unhideWindow",
+          "label": "发送时显示窗口",
+          "value": true,
+          "kind": "bool"
+        },
+        {
+          "path": "wechat.bgSend.stripUnencodable",
+          "label": "过滤不可编码的字符",
+          "value": true,
+          "kind": "bool"
+        }
+      ]
+    }
+  },
   "fields": [
     {
       "path": "provider",
