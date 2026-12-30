@@ -120,7 +120,10 @@ function saveImage(root, image) {
     }
   }
   const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== image.body.length) throw fail('image_cache_invalid', 500);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== image.body.length
+      || crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== image.sha256) {
+    throw fail('image_cache_invalid', 500);
+  }
   return file;
 }
 

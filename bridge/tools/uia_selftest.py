@@ -193,7 +193,7 @@ def _run_selftest():
              "把它打开登录好，再跑一次自检。")
     for hwnd, pid, cls, title, rc, vis, icon in rows:
         log.info("hwnd=%-8s pid=%-6s 可见=%d 最小化=%d 类名=%-34s 矩形=%s 标题=%r",
-                 hwnd, pid, int(vis), int(icon), cls, rc, title)
+                 hwnd, pid, int(vis), int(icon), cls, rc, _log_name(title))
 
     # ------------------------------------------------------- 2. 还原主窗
     section("2. 把主窗摆到正常尺寸（最小化时控件树是空的）")
@@ -225,6 +225,8 @@ def _run_selftest():
     # ---------------------------------------------------------------- 3. 补丁
     section("3. 打 uia_compat 补丁并认主窗")
     try:
+        from bridge_log import protect_wechatauto_logs
+        protect_wechatauto_logs()
         from window_activation import install as install_safe_activation
         install_safe_activation()
         log.info("已安装安全窗口激活（不合并输入队列、不改全机前台锁）")
@@ -259,7 +261,7 @@ def _run_selftest():
         win = getattr(uia, "_win", None)
         if ok and win is not None:
             log.info("主窗：UIA类名=%r 名称=%r AutomationId=%r",
-                     getattr(win, "ClassName", None), getattr(win, "Name", None),
+                     getattr(win, "ClassName", None), _log_name(getattr(win, "Name", None)),
                      getattr(win, "AutomationId", None))
         else:
             fail("UIA 仍然认不出微信主窗：ensure_window() 返回 False。"
@@ -281,10 +283,10 @@ def _run_selftest():
             lst = uia._session_list()
             log.info("session_list 控件 = %r",
                      getattr(lst, "ClassName", None) if lst is not None else None)
-            rows = uia._session_rows()
+            rows = uia._session_rows_of(win)
             log.info("会话列表行数 = %d", len(rows))
             for nm, _c in rows[:10]:
-                log.info("  行：%r", nm)
+                log.info("  行：%s", _log_name(nm))
         except Exception:                        # noqa: BLE001
             log.error("会话列表诊断异常：%s", traceback.format_exc())
 
@@ -309,7 +311,7 @@ def _run_selftest():
                         out.append("%s%s cls=%r aid=%r name=%r" % (
                             "  " * depth, k.ControlTypeName,
                             (k.ClassName or "")[:44], (k.AutomationId or "")[:44],
-                            (k.Name or "")[:44]))
+                            _log_name(k.Name)))
                     except Exception as e:       # noqa: BLE001
                         out.append("%s! read: %r" % ("  " * depth, e))
                         continue
@@ -332,7 +334,7 @@ def _run_selftest():
         try:
             rep = uia.describe_layout()
             log.info("布局报告：layout=%s main_class=%r title=%r",
-                     rep.get("layout"), rep.get("main_class"), rep.get("title"))
+                     rep.get("layout"), rep.get("main_class"), _log_name(rep.get("title")))
             for k, v in (rep.get("anchors") or {}).items():
                 log.info("    锚点 %-12s = %s", k, v)
             if not rep.get("anchors", {}).get("chat_input"):
@@ -359,8 +361,8 @@ def _run_selftest():
             if state["opened"]:
                 t0 = time.time()
                 state["sent"] = bool(uia.send_text(text))
-                log.info("send_text() = %s（%.1fs）内容=%r", state["sent"],
-                         time.time() - t0, text)
+                log.info("send_text() = %s（%.1fs）长度=%d", state["sent"],
+                         time.time() - t0, len(text))
         except Exception:                        # noqa: BLE001
             log.error("发送抛异常：%s", traceback.format_exc())
             fail("UIA 发送抛异常（见上面的栈）")

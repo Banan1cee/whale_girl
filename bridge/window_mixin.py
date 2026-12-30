@@ -295,49 +295,6 @@ class WindowMixin:
         from window_activation import activate
         return activate(hwnd)
 
-    def _input_value(self, u):
-        """尽量读出输入框当前文字；读不到返回空串。"""
-        try:
-            e = u._chat_input()
-            if e is None:
-                return ''
-            for name in ('get_value', 'value'):
-                try:
-                    v = getattr(e, name)
-                    v = v() if callable(v) else v
-                    if v is not None:
-                        return str(v)
-                except Exception:
-                    pass
-            try:
-                return str(e.iface_value.Value)
-            except Exception:
-                pass
-        except Exception:
-            pass
-        return ''
-
-    def press_enter(self, with_ctrl=False):
-        """用底层按键补发 Enter（UIA 的 SendKeys 有时不触发发送）。"""
-        try:
-            import win32api
-            import win32con
-            hwnd = int(self.ACCOUNT.get('hwnd') or 0) or self.find_weixin_hwnd()
-            if hwnd:
-                self.force_foreground(hwnd)
-            G.time.sleep(0.1)
-            if with_ctrl:
-                win32api.keybd_event(17, 0, 0, 0)
-            win32api.keybd_event(13, 0, 0, 0)
-            win32api.keybd_event(13, 0, win32con.KEYEVENTF_KEYUP, 0)
-            if with_ctrl:
-                win32api.keybd_event(17, 0, win32con.KEYEVENTF_KEYUP, 0)
-            G.time.sleep(0.25)
-            return True
-        except Exception as e:
-            G.log('手动回车失败：', repr(e))
-            return False
-
     def snapshot_win_state(self):
         """记下发送前的「窗口长什么样」，发完要还原。
 
@@ -408,33 +365,8 @@ class WindowMixin:
             G.log_window_problem('还原窗口状态失败', e)
 
     def install_quiet_uia(self, u):
-        """让 UIA 引擎「别抢前台」。
-
-        wechatauto 的 WeChatUIA.ensure_window() 每次都会调 _activate() →
-        _force_foreground()/ShowWindow(9)，也就是把微信窗口恢复并抢到最前面。
-        实测 18/18：微信最小化、被遮挡、前台全屏时其实都能发，所以这步纯属多余，
-        代价是你正在用的电脑被反复打断。
-
-        这里给引擎实例打个补丁：quiet_mode 打开时 _activate 直接返回。
-        不改第三方库文件，随桥接一起走；万一后台发不出去，force_send_foreground()
-        会显式把窗口拉出来，不依赖这个补丁。
-        """
-        try:
-            import types
-            if getattr(u, '_whale_quiet_patch', False):
-                u.quiet_mode = True
-                return
-            orig = u._activate
-
-            def patched(self, win, _orig=orig):
-                if getattr(self, 'quiet_mode', False):
-                    return
-                return _orig(win)
-            u._activate = types.MethodType(patched, u)
-            u._whale_quiet_patch = True
-            u.quiet_mode = True
-        except Exception as e:
-            G.log('后台模式补丁没打上（不影响发送）：', repr(e))
+        # 激活逻辑由 window_activation 统一维护；只设置实例状态，不再层层包裹方法。
+        u.quiet_mode = True
 
     def _bg_hwnd(self):
         try:

@@ -37,6 +37,14 @@ test('tool diagnostics never infer execution failure from plugin text', async ()
   assert.ok(lines.includes('[agent] stage=result tool=lookup status=returned'));
 });
 
+test('native transport final-answer boundary rejects textual tool envelopes', async () => {
+  const llm = model(answer('Searching now:\n{"action":"call_tools","calls":[{"name":"lookup","arguments":{"query":"a"}}]}'));
+  let executions = 0;
+  await assert.rejects(runAgentLoop({ llm, tools: [lookup(() => { executions++; return 'result'; })] }),
+    error => error.code === 'agent_invalid_response');
+  assert.equal(executions, 0);
+});
+
 test('tool failures log only sanitized error categories, never exception details', async () => {
   const lines = [];
   const secret = '私密正文 token=private-token-123';

@@ -146,11 +146,12 @@ async function debugPrompt(runtime, body) {
 
   const now = new Date();
   const msg = { platform: 'wechat', chatType, senderName, chatTitle, isMaster, linkText, text, ts: now.getTime() };
-  // system 只放静态块；每轮会变的东西（说话人、时间、字数、梗、链接、联网…）在 tail 里，
+  // system 只放静态块；每轮会变的东西（说话人、时间、字数、链接、联网…）在 tail 里，
   // 真发请求时 tail 挂在最后一条 user 消息后面。这里两块分开返回，方便对照。
   // 环境块也按真实配置拼一份带进来，诊断页看到的 system 跟实际发出的才是同一份。
   const parts = persona.buildPromptParts({
     config,
+    masterReason: masterHit.reason,
     msg,
     profile: { count: 1, notes: [] },
     notes: [],

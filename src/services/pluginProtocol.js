@@ -390,14 +390,17 @@ function validateSettings(settings, schema) {
   return settings;
 }
 
+function validateEntrySize(manifest, size) {
+  const level = registry.levels[manifest.level];
+  const variant = level.runtimeVariants?.find(item => item.runtime === manifest.runtime && item.entry === manifest.entry);
+  if (!Number.isSafeInteger(size) || size <= 0 || size > registry.limits.maxEntryBytes
+    || size > (variant?.maxEntryBytes ?? level.maxEntryBytes)) throw fail('entry_size_invalid');
+}
+
 function validateManifest(raw, { appVersion, appEpoch = 1, entryBytes } = {}) {
   if (!Buffer.isBuffer(raw) || raw.length > registry.limits.maxManifestBytes) throw fail('manifest_size_invalid');
   const manifest = validateManifestShape(parseStrict(raw));
-  const level = registry.levels[manifest.level];
-  const variant = (level.runtimeVariants || [{ runtime: level.runtime, entry: level.entry, maxEntryBytes: level.maxEntryBytes }])
-    .find(item => item.runtime === manifest.runtime && item.entry === manifest.entry);
-  if (entryBytes !== undefined && (!Buffer.isBuffer(entryBytes) || entryBytes.length === 0
-    || entryBytes.length > (variant?.maxEntryBytes ?? level.maxEntryBytes))) throw fail('entry_size_invalid');
+  if (entryBytes !== undefined) validateEntrySize(manifest, Buffer.isBuffer(entryBytes) ? entryBytes.length : 0);
   validateAppVersion(manifest, { appVersion, appEpoch });
   return manifest;
 }
@@ -412,5 +415,5 @@ function validateThemeManifest(raw, { appVersion, appEpoch = 1, entryBytes } = {
   return manifest;
 }
 
-module.exports = { registry, parseStrict, validateManifest, validateThemeManifest, validateAppVersion, validateProviderInterval, validateAgentToolManifest, validateSettings,
+module.exports = { registry, parseStrict, validateManifest, validateEntrySize, validateThemeManifest, validateAppVersion, validateProviderInterval, validateAgentToolManifest, validateSettings,
   validateSettingsSchema, validateSchemaValue, compareVersion, annotationError, CHAT_DATA_PROVIDERS, declaresChatData };

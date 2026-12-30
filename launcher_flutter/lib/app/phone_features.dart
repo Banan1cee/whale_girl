@@ -57,13 +57,22 @@ class _PhoneFeatures {
     }
   }
 
+  Future<void> openVoiceDriver() async {
+    if (_writing) throw StateError('另一项设置正在处理，请稍后再试');
+    _writing = true;
+    try {
+      await c.platform.openVoiceDriver();
+    } finally {
+      _writing = false;
+    }
+  }
+
   Future<Map<String, dynamic>> dispatch(
       String action, Map<String, dynamic> body) async {
     final writing = const {
       'voice-toggle',
       'voice-save',
       'voice-test',
-      'voice-install-driver',
       'appearance-save',
       'market-install',
       'market-enabled',
@@ -79,7 +88,7 @@ class _PhoneFeatures {
           if (body['confirm'] != true) {
             throw const FormatException('请先确认打开驱动安装程序');
           }
-          await c.platform.openVoiceDriver();
+          await openVoiceDriver();
           return {'ok': true, 'message': '请在电脑上确认驱动安装。'};
         }
         if (action == 'voice-test') {
@@ -169,8 +178,8 @@ class _PhoneFeatures {
 
   bool _installable(PluginCatalogEntry? listing, InstalledPlugin? old) =>
       listing != null &&
-      listing.manifest.isHostCompatible(c.version,
-          appEpoch: pluginHostAppEpoch) &&
+      listing.manifest
+          .isHostCompatible(c.version, appEpoch: pluginHostAppEpoch) &&
       (old == null ||
           (listing.author.trim().toLowerCase() ==
                   old.manifest.author.trim().toLowerCase() &&
@@ -269,8 +278,8 @@ class _PhoneFeatures {
       if (_needsDesktop(item.manifest)) {
         throw const FormatException('请在电脑插件市场确认权限并启用');
       }
-      final incompatibility = item.manifest.hostCompatibilityError(c.version,
-          appEpoch: pluginHostAppEpoch);
+      final incompatibility = item.manifest
+          .hostCompatibilityError(c.version, appEpoch: pluginHostAppEpoch);
       if (incompatibility != null) throw FormatException(incompatibility);
       if (item.manifest.isTheme) {
         await c.applyThemePackage(id, item.bundle.entryBytes,

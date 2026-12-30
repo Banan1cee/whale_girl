@@ -385,11 +385,12 @@ def run_interaction(runtime, moment, action, query, log):
 
     def allowed():
         return (runtime.ACCOUNT.get('verified') and runtime.ACCOUNT.get('hwnd') == hwnd
-                and ((action != 'comments_reply' and not query.get('autoComment'))
-                     or (callable(permission) and permission() is True)))
+                and callable(permission) and permission() is True)
 
     session = None
     try:
+        if not allowed():
+            return 'permission_denied'
         pid = runtime.ACCOUNT.get('pid') or win32process.GetWindowThreadProcessId(hwnd)[1]
         session = Background(hwnd, pid, allowed)
         if action == 'comments_reply':

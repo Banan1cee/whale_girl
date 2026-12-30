@@ -75,7 +75,7 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
     }).toList(growable: false);
     final rows = eligible.where((item) {
       return query.isEmpty ||
-          ['name', 'nickname', 'remark', 'wechatId', 'wxid', 'id'].any(
+          ['name', 'nickname', 'remark', 'label', 'wechatId', 'wxid', 'id'].any(
             (key) => '${item[key] ?? ''}'.toLowerCase().contains(query),
           );
     }).toList(growable: false);
@@ -101,6 +101,7 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
             hint: '搜索名字、备注、微信号或内部 ID',
             onChanged: (_) => setState(() {})),
         const SizedBox(height: 8),
+        Small('匹配 ${rows.length} / ${eligible.length}'),
         SizedBox(
           height: 300,
           child: rows.isEmpty
@@ -110,8 +111,14 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
                   itemBuilder: (context, index) {
                     final item = rows[index];
                     final id = '${item['wxid'] ?? item['id'] ?? ''}';
-                    final name =
-                        '${item['name'] ?? item['nickname'] ?? item['remark'] ?? item['label'] ?? id}';
+                    final remark = '${item['remark'] ?? ''}'.trim();
+                    final nickname =
+                        '${item['name'] ?? item['nickname'] ?? item['label'] ?? id}';
+                    final name = remark.isEmpty || remark == nickname
+                        ? nickname
+                        : nickname.isEmpty || nickname == id
+                            ? remark
+                            : '$remark（$nickname）';
                     final checked = _selected.contains(id);
                     return InkWell(
                       onTap: () => setState(() {
@@ -137,7 +144,9 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                 Text(name),
-                                Small(id),
+                                Small(item['relationship'] == 'unknown'
+                                    ? '$id · 关系未知'
+                                    : id),
                               ])),
                         ]),
                       ),

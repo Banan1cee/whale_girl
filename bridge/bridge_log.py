@@ -44,6 +44,39 @@ def safe_text(value):
     return "len=%d" % len(str(value or ""))
 
 
+def _filter_wechatauto(record):
+    # 驱动既用 %r 延迟格式化，也有直接拼好正文的 f-string。只删敏感字段，
+    # 保留相似度、阈值、错误原因、日志级别和调用点，便于自检定位失败。
+    msg = record.msg
+    if not isinstance(msg, str):
+        return True
+    if msg.startswith(('内容未落进输入框', '回车前内容与待发文本不符')) and '读回=' in msg:
+        record.msg = record.getMessage().partition('读回=')[0] + '读回=***'
+    elif msg.startswith(('发送消息: ', '发送文件: ', '草稿检测失败：value=')):
+        record.msg = msg.split(': ', 1)[0].split('：value=', 1)[0] + '（已脱敏）'
+    elif msg.startswith('搜索词 ') and '被粘进了聊天输入框' in msg:
+        record.msg = '搜索词被粘进了聊天输入框，已清空并放弃搜索兜底'
+    else:
+        return True
+    record.args = ()
+    record.exc_info = record.exc_text = record.stack_info = None
+    return True
+
+
+def protect_wechatauto_logs():
+    """只过滤随包驱动自身的记录，覆盖控制台和自检附加的文件处理器。"""
+    import logging
+    from wechatauto.param import WxParam
+    from wechatauto.logger import wxlog
+    WxParam.ENABLE_FILE_LOGGER = False
+    wxlog.logger.addFilter(_filter_wechatauto)
+    handler = getattr(wxlog, 'file_handler', None)
+    if handler is not None:
+        logging.getLogger().removeHandler(handler)
+        wxlog.file_handler = None
+        handler.close()
+
+
 def safe_path(value):
     text = str(value or "")
     return "path(len=%d)" % len(text) if text else "-"

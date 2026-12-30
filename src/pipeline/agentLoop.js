@@ -4,6 +4,7 @@ const { performance } = require('node:perf_hooks');
 const { isDeepStrictEqual } = require('node:util');
 const { FRIENDLY, LlmError, stripThinking } = require('../llm/client');
 const { parseDsmlToolRequest } = require('./dsmlToolRequest');
+const { parseTextToolRequest } = require('./textToolRequest');
 
 const MAX_CALLS = 2;
 const MAX_MS = 45000;
@@ -211,6 +212,9 @@ async function runAgentLoop({ llm, system, turns, tools = [], signal, requestCon
       if (finishReason === 'stop' && !calls.length) {
         const answer = typeof message.content === 'string' ? stripThinking(message.content) : '';
         if (!answer) throw agentError('empty', 'agent final answer was empty', FRIENDLY.empty);
+        if (parseTextToolRequest(answer, finishReason)) {
+          throw agentError('agent_invalid_response', 'tool request returned as a final answer');
+        }
         checkActive();
         return answer;
       }

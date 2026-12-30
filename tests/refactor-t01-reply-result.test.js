@@ -33,7 +33,7 @@ function fixture(t, control = {}) {
   const config = structuredClone(DEFAULT_CONFIG);
   config.paths = { root, dataDir: root, settingsFile: path.join(root, 'settings.json') };
   config.env = { autoDetect: false }; config.websearch = { enabled: false }; config.links.enabled = false;
-  config.persona.master = { names: control.owner ? ['FixtureUser'] : [], wxids: [] };
+  config.persona.master = { names: ['FixtureUser'], wxids: control.owner ? ['web-u-fixture-sse', 'fixture-user'] : [] };
   const store = new Store({ file: path.join(root, 'store.json'), limits: config.memory });
   const calls = { complete: 0, stream: 0, hooks: [], streamOptions: null };
   const llm = { isMock: false, model: 'fixture', usageSeq: 0, usageEvents: [],
@@ -99,7 +99,9 @@ for (const [name, control] of [
   ['canned plugin reply', { raw: 'unused', generated: 'fixture fixed[[sticker:开心]]', transform: s => s.replace('fixed', 'transformed') }],
   ['authorized diary', { raw: 'prefix[[diary:latest]]suffix', owner: true }],
   ['denied diary', { raw: 'prefix[[diary:latest]]suffix' }],
-  ['empty normalized output', { raw: '米饭' }],
+  ['ordinary reply', { raw: '米饭' }],
+  ['punctuation', { raw: '。' }],
+  ['empty normalized output', { raw: '[01-02 03:04]' }],
   ['error before output', { raw: '', fail: true }],
   ['error after partial marker', { raw: 'fixture partial[[sticker:', fail: true }],
 ]) {
@@ -116,7 +118,19 @@ for (const [name, control] of [
     assert.deepEqual(done.bubbles, plain.bubbles || []);
     assert.doesNotMatch(delta, /\[\[(?:sticker|diary)|\(\(silence/i);
     const rows = f.store.messages('web:u:fixture-sse:private', 100).filter(m => m.role === 'assistant');
-    if (control.owner) { assert.equal(rows[0].text, 'prefix（读取日记）suffix'); assert.ok(!rows[0].text.includes('fixture diary content')); }
+    if (control.owner) {
+      assert.equal(done.text, 'prefixfixture diary contentsuffix');
+      assert.equal(rows[0].text, 'prefix（读取日记）suffix');
+    } else if (name === 'denied diary') {
+      assert.equal(done.text, 'prefixsuffix');
+    } else if (name === 'ordinary reply' || name === 'punctuation') {
+      assert.equal(done.text, control.raw);
+      assert.deepEqual(done.bubbles, [control.raw]);
+      assert.equal(rows[0].text, control.raw);
+    } else if (name === 'empty normalized output') {
+      assert.equal(done.text, '');
+      assert.equal(rows.length, 0);
+    }
     if (!control.fail) {
       const replyPlugin = control.transform !== undefined || control.afterReply || control.throwHook === 'chat.reply';
       assert.equal(streamedHooks.filter(x => x === 'chat.reply@1').length, replyPlugin ? 1 : 0,

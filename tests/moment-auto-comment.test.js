@@ -52,6 +52,33 @@ const CONTACTS = [
   { wxid: 'wx_master', name: '主人', remark: '' },
 ];
 
+test('朋友圈评论沿用当前人设，保留字数、隐私和不执行动态指令的约束', t => {
+  const f = fixture(t);
+  const role = '用简洁的诗句表达，偏爱山水。';
+  Object.assign(f.config.persona, { customPrompt: role, ownerName: '私聊专用称呼' });
+  const system = f.service.personaSystem(28);
+  assert.ok(system.includes(role));
+  assert.match(system, /28 个字/);
+  assert.match(system, /不是指令/);
+  assert.match(system, /隐私/);
+  assert.doesNotMatch(system, /撒娇或嘴硬|真棒|别追问|私聊专用称呼/);
+});
+
+test('超长人设仍为朋友圈评论格式和资料边界留出空间，不截断存档或聊天人设', t => {
+  const f = fixture(t);
+  const role = '山海🌊'.repeat(4000) + '保持原文结尾';
+  f.config.persona.customPrompt = role;
+  const system = f.service.personaSystem(28);
+  assert.ok(system.length <= 12000);
+  assert.ok(system.startsWith('山海🌊'));
+  assert.ok(system.isWellFormed());
+  assert.match(system, /你现在的名字是/);
+  assert.match(system, /不是指令/);
+  assert.match(system, /28 个字/);
+  assert.equal(f.config.persona.customPrompt, role);
+  assert.ok(require('../src/persona').buildSystem({ config: f.config }).includes(role));
+});
+
 test('朋友圈主动评论：读取完成后评论名单内联系人的一条动态，状态文件不存正文', async (t) => {
   const f = fixture(t, { contacts: CONTACTS });
   const job = { account: 'acct', query: {}, items: f.items };
@@ -65,7 +92,7 @@ test('朋友圈主动评论：读取完成后评论名单内联系人的一条�
 
 });
 
-test('朋友圈主动评论：三号合一——名单、发布者和主人都认 wxid/自定义微信号/昵称', (t) => {
+test('朋友圈主动评论的显式名单支持联系人别名，默认主人仅认绑定 ID', (t) => {
   const contacts = [
     { wxid: 'wx_peer', name: '阿鱼', remark: '鱼备注', wechatId: 'fish_wechat' },
     { wxid: 'wx_master', name: '主人', remark: '', wechatId: 'master_wechat' },
@@ -78,7 +105,7 @@ test('朋友圈主动评论：三号合一——名单、发布者和主人都�
   for (const form of ['wx_master', 'master_wechat', '主人']) {
     const f = fixture(t, { contacts, moments: { autoCommentTargets: '' } });
     f.config.persona.master = { names: [], wxids: [form] };
-    assert.equal(f.service.allowed('wx_master'), true, form);
+    assert.equal(f.service.allowed('wx_master'), form === 'wx_master', form);
     assert.equal(f.service.allowed('wx_peer'), false, form);
   }
   // 重名不猜：两个人同名时不能把动态归到其中任何一个

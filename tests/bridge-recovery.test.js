@@ -2,24 +2,41 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const bridge = require('./helpers/bridge-source');
+const fs = require('node:fs');
+const path = require('node:path');
 
-/**
- * 键盘兜底是「Ctrl+F 搜索 → 回车 → 粘贴正文 → 回车」，中间不确认打开的是谁。
- * 2026-10-25 12:21 的生产日志里出现过「按键发了，但数据库里没确认到（可能发到了别的会话）」——
- * 私聊内容一旦发错人，收不回来。现在必须在粘贴正文之前核对当前会话名，
- * 核对不了就宁可这条失败。
- */
+// 没有 Windows Python 依赖的环境也能检查调用顺序。切窗、标题改变及草稿变化
+// 的行为回归由 test_keyboard_send_guard.py 用模拟桌面执行实际发送函数。
+function method(file, name) {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'bridge', file), 'utf8');
+  const parts = source.split(`\n    def ${name}(`);
+  assert.equal(parts.length, 2, `${file} 必须有唯一的 ${name}`);
+  return parts[1].split(/\n(?=\S|    \S)/, 1)[0];
+}
+
 test('键盘兜底必须先核对会话，防发错人', () => {
-  const fn = bridge.slice(bridge.indexOf('def keyboard_send'));
-  const body = fn.slice(0, fn.indexOf('\n    def send_text', 10));
-  assert.match(body, /def confirmed_target/, '要有核对函数');
-  assert.match(body, /current_chat\(\)/, '用 UIA 的只读能力读当前会话名');
-  assert.match(body, /为防发错人/, '不匹配要明确拒绝并写日志');
-  // 顺序：先核对，再粘贴正文
-  const iCheck = body.indexOf('confirmed_target()');
-  const iPasteBody = body.indexOf('set_clip(text)');
-  assert.ok(iCheck > 0 && iPasteBody > 0 && iCheck < iPasteBody,
-    '必须先核对目标会话，再粘贴正文');
-  assert.match(body, /读不到当前会话名/, '读不到会话名时也要放弃，不能盲发');
+  const identity = method('window_mixin.py', '_require_chat_identity');
+  assert.match(identity, /cur = u\.current_chat\(\)/, '从 UIA 读取当前会话');
+  assert.match(identity, /except Exception[^\n]*\n\s*cur = ''/, '读取失败必须丢弃旧标题');
+  assert.match(identity, /chat_identity_fact\(cur, keys, operation\.target_username/, '核对目标身份');
+  assert.match(identity, /G\.log\([^\n]*拒绝发送/);
+  assert.match(identity, /if lvl is None:\s+raise G\.ChatIdentityError/, '无法确认目标时停止');
+
+  const body = method('sender_mixin.py', 'keyboard_send');
+  const check = body.indexOf('chat = self._require_chat_identity(guard.uia, chat_display_name, aliases,');
+  const edit = body.indexOf('guard.composer(chat)');
+  const write = body.indexOf('guard.write_clipboard(text)');
+  const paste = body.indexOf("guard.tap(ord('V'), lambda: guard.composer(chat), paste=text");
+  const submit = body.indexOf('guard.tap(win32con.VK_RETURN, lambda: guard.composer(chat, text))');
+  assert.ok(check >= 0 && check < edit && edit < write && write < paste && paste < submit,
+    '核对会话和空输入框后才写入正文，粘贴及回车前都要重新核对');
+});
+
+test('键盘粘贴和回车时重新核对当前会话、草稿及焦点', () => {
+  const edit = method('keyboard_guard.py', 'edit');
+  assert.match(edit, /_input_title\(edit\.Name\) != chat or self\.uia\.current_chat\(\) != chat\):\s+raise KeyboardStopped/);
+  const composer = method('keyboard_guard.py', 'composer');
+  assert.match(composer, /self\.edit\(chat\)[\s\S]*is_blank\(value\)[\s\S]*matches_text\(value, expected\)[\s\S]*raise KeyboardStopped/);
+  const tap = method('keyboard_guard.py', 'tap');
+  assert.match(tap, /control = verify\(\)[\s\S]*VK_CONTROL, 0, 0, 0[\s\S]*verify\(\) is None[\s\S]*keybd_event\(vk, 0, 0, 0\)/);
 });

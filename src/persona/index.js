@@ -9,7 +9,7 @@ module.exports = {
   ...require('./messageText'),
   ...require('./demo'),
   emojiChanceFor: expression.emojiChanceFor,
-  kaomojiPick: expression.kaomojiPick,
-  KAOMOJI: expression.KAOMOJI,
+  maxCharsFor: expression.maxCharsFor,
+  stripEmoji: expression.stripEmoji,
   EMOJI_LEVEL_CHANCE: expression.EMOJI_LEVEL_CHANCE,
 };

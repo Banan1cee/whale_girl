@@ -104,6 +104,43 @@ class CollectTests(unittest.TestCase):
                 self.assertEqual([row['wxid'] for row in result], ['wxid_a'])
                 self.assertEqual(result[0].get('wechatId'), 'example_alias' if with_alias else None)
 
+    def test_status_evidence_and_collision_checks_use_the_same_rows(self):
+        import sticker_transport
+        db = FakeDB()
+
+        def connection():
+            conn = sqlite3.connect(':memory:')
+            conn.execute('CREATE TABLE contact(username, nick_name, remark, alias, is_friend, is_deleted)')
+            conn.executemany('INSERT INTO contact VALUES (?,?,?,?,?,?)', [
+                ('fixture-live', '同名', '新备注', 'alias-a', 1, 0),
+                ('fixture-old', '同名', '', 'alias-b', 1, 1),
+                ('fixture-not-friend', '同名', '', '', 0, 0),
+                ('fixture-unknown', '未知', '', '', None, 0),
+                ('fixture-room@chatroom', '群', '', '', 0, 0),
+                ('filehelper', '文件传输助手', '', '', 0, 0),
+            ])
+            return conn
+
+        db._contact_conn = connection
+        body = cs.payload(db, 123)
+        self.assertTrue(body['complete'])
+        self.assertEqual(body['excluded'], 2)
+        self.assertEqual([row['relationship'] for row in body['items']], ['friend', 'unknown', 'group', 'service'])
+        self.assertEqual(sticker_transport.resolve_target(db, '同名')[0], 'fixture-live')
+        with self.assertRaises(ValueError):
+            sticker_transport.resolve_target(db, '同名', 'fixture-old')
+
+    def test_missing_relationship_evidence_is_not_deletion(self):
+        import sticker_transport
+        db = FakeDB(contacts=[{'username': 'fixture-a', 'nick_name': '同名', 'remark': ''},
+                              {'username': 'fixture-b', 'nick_name': '同名', 'remark': ''}])
+        db.search_contact = lambda key: db.contacts
+        self.assertEqual([r['relationship'] for r in cs.collect(db)], ['unknown', 'unknown'])
+        with self.assertRaises(ValueError):
+            sticker_transport.resolve_target(db, '同名')
+        db.contacts[1]['is_deleted'] = 1
+        self.assertEqual(sticker_transport.resolve_target(db, '同名')[0], 'fixture-a')
+
     def test_payload_carries_account_and_timestamp(self):
         db = FakeDB(contacts=[{'username': 'wxid_a', 'nick_name': 'A', 'remark': ''}])
         body = cs.payload(db, 1234)

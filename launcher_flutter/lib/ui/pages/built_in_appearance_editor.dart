@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -25,15 +24,10 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
   final TextEditingController _accentColor = TextEditingController();
   final TextEditingController _tintColor = TextEditingController();
   final TextEditingController _textColor = TextEditingController();
-  Future<void> _saveTail = Future<void>.value();
-
-  Future<void> _enqueueSave(Future<void> Function() action) {
-    final result = _saveTail.then((_) => action());
-    _saveTail = result.then<void>((_) {}, onError: (Object _) {});
-    return result;
-  }
+  final _form = GlobalKey<AutoSaveFormState>();
 
   LauncherUiConfig _appearance = const LauncherUiConfig();
+  late String _lastTheme;
   void _fill(TextEditingController controller, String value) {
     if (controller.text != value) controller.text = value;
   }
@@ -41,9 +35,27 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
   @override
   void initState() {
     super.initState();
+    _lastTheme = c.config.theme;
     c.themeSettingsDrafts.open(
         _appearanceDraftScope, Map<String, Object?>.from(c.config.toJson()));
     _restoreAppearanceDraft();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTheme();
+  }
+
+  void _syncTheme() {
+    final current = c.config;
+    if (_lastTheme == current.theme) return;
+    _lastTheme = current.theme;
+    if (_appearance.theme == current.theme) return;
+    // 顶栏只改深浅色，不能用已保存的整份外观覆盖正在编辑的配色。
+    _appearance = _appearance.copyWith(theme: current.theme);
+    c.themeSettingsDrafts.commit(_appearanceDraftScope, current.toJson());
+    c.themeSettingsDrafts.update(_appearanceDraftScope, _appearance.toJson());
   }
 
   @override
@@ -56,6 +68,7 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
 
   @override
   Widget build(BuildContext context) => AutoSaveForm(
+      key: _form,
       save: _saveAppearance,
       child: _appearanceCard(LauncherTheme.of(context).colors));
   void _restoreAppearanceDraft() {
@@ -79,11 +92,11 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
   }
 
   Future<void> _saveAppearance() async {
+    _syncTheme();
     _stageAppearanceDraft();
     final appearance = _appearance;
     final controller = c;
-    await _enqueueSave(
-        () => controller.updateConfig(appearance, message: '外观设置已保存'));
+    await controller.updateConfig(appearance, message: '外观设置已保存');
     if (identical(appearance, _appearance)) {
       controller.themeSettingsDrafts.commit(_appearanceDraftScope,
           Map<String, Object?>.from(appearance.toJson()));
@@ -103,26 +116,41 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
       _appearance = _appearance.copyWith(backdrop: file.path);
       _stageAppearanceDraft();
     });
-    await _saveAppearance();
+    _form.currentState?.changed(immediate: true);
   }
 
+  void _clearBackdrop() => setState(() {
+        _appearance = _appearance.copyWith(backdrop: '');
+        _stageAppearanceDraft();
+        _form.currentState?.changed(immediate: true);
+      });
+
   Widget _appearanceCard(LauncherColors colors) {
+    ThemeFeatureScope.of(context)?.addCommands({
+      'backdrop': ThemeFeatureAction('选择背景图片', _pickBackdrop),
+      'clearBackdrop': ThemeFeatureAction(
+          '清除背景', _appearance.backdrop.isEmpty ? null : _clearBackdrop),
+      'save': ThemeFeatureAction('保存内置外观', () => _form.currentState?.submit()),
+    });
     return LauncherCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          LauncherCheckbox(
-            value: _appearance.isDark,
-            onChanged: (value) => setState(() {
-              _appearance = _appearance.copyWith(
-                theme: value ? 'dark' : 'light',
-              );
-              _stageAppearanceDraft();
-            }),
-            label: '深色模式（关闭后使用浅色）',
-          ),
+          settingTarget(
+              context,
+              'theme',
+              LauncherCheckbox(
+                value: _appearance.isDark,
+                onChanged: (value) => setState(() {
+                  _appearance = _appearance.copyWith(
+                    theme: value ? 'dark' : 'light',
+                  );
+                  _stageAppearanceDraft();
+                }),
+                label: '深色模式（关闭后使用浅色）',
+              )),
           const SizedBox(height: 10),
-          LayoutBuilder(
+          settingTarget(context, 'backdrop', LayoutBuilder(
             builder: (context, constraints) {
               final hasBackdrop = _appearance.backdrop.isNotEmpty &&
                   File(_appearance.backdrop).existsSync();
@@ -169,11 +197,7 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
                         icon: Icons.hide_image_outlined,
                         onPressed: _appearance.backdrop.isEmpty
                             ? null
-                            : () => setState(() {
-                                  _appearance =
-                                      _appearance.copyWith(backdrop: '');
-                                  _stageAppearanceDraft();
-                                }),
+                            : _clearBackdrop,
                       ),
                     ],
                   ),
@@ -198,102 +222,124 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
                 ],
               );
             },
-          ),
+          )),
           const SizedBox(height: 10),
-          FieldRow(
-            label: '背景填充',
-            child: LauncherCombo(
-              value: switch (_appearance.backdropFit) {
-                'uniform' => '等比完整（留边）',
-                'stretch' => '拉伸铺满',
-                _ => '等比裁剪（铺满）',
-              },
-              items: const <String>[
-                '等比裁剪（铺满）',
-                '拉伸铺满',
-                '等比完整（留边）',
-              ],
-              onChanged: (value) {
-                final fit = switch (value) {
-                  '等比裁剪（铺满）' => 'fill',
-                  '等比完整（留边）' => 'uniform',
-                  '拉伸铺满' => 'stretch',
-                  _ => 'fill',
-                };
-                setState(() {
-                  _appearance = _appearance.copyWith(backdropFit: fit);
+          settingTarget(
+              context,
+              'backdropFit',
+              FieldRow(
+                label: '背景填充',
+                child: LauncherCombo(
+                  value: switch (_appearance.backdropFit) {
+                    'uniform' => '等比完整（留边）',
+                    'stretch' => '拉伸铺满',
+                    _ => '等比裁剪（铺满）',
+                  },
+                  items: const <String>[
+                    '等比裁剪（铺满）',
+                    '拉伸铺满',
+                    '等比完整（留边）',
+                  ],
+                  onChanged: (value) {
+                    final fit = switch (value) {
+                      '等比裁剪（铺满）' => 'fill',
+                      '等比完整（留边）' => 'uniform',
+                      '拉伸铺满' => 'stretch',
+                      _ => 'fill',
+                    };
+                    setState(() {
+                      _appearance = _appearance.copyWith(backdropFit: fit);
+                      _stageAppearanceDraft();
+                    });
+                  },
+                ),
+              )),
+          const SizedBox(height: 10),
+          settingTarget(
+              context,
+              'backdropBlur',
+              _sliderRow(
+                colors,
+                label: '背景模糊',
+                value: _appearance.backdropBlur,
+                min: 0,
+                max: 60,
+                text: '${_appearance.backdropBlur.round()} px',
+                onChanged: (value) => setState(() {
+                  _appearance = _appearance.copyWith(backdropBlur: value);
                   _stageAppearanceDraft();
-                });
-              },
-            ),
-          ),
-          const SizedBox(height: 10),
-          _sliderRow(
-            colors,
-            label: '背景模糊',
-            value: _appearance.backdropBlur,
-            min: 0,
-            max: 60,
-            text: '${_appearance.backdropBlur.round()} px',
-            onChanged: (value) => setState(() {
-              _appearance = _appearance.copyWith(backdropBlur: value);
-              _stageAppearanceDraft();
-            }),
-          ),
-          _sliderRow(
-            colors,
-            label: '背景透明度',
-            value: (1 - _appearance.backdropOpacity) * 100,
-            min: 0,
-            max: 100,
-            text: '${((1 - _appearance.backdropOpacity) * 100).round()}%',
-            onChanged: (value) => setState(() {
-              _appearance = _appearance.copyWith(
-                backdropOpacity: 1 - value / 100,
-              );
-              _stageAppearanceDraft();
-            }),
-          ),
-          _sliderRow(
-            colors,
-            label: '面板不透明度',
-            value: _appearance.surfaceOpacity * 100,
-            min: 0,
-            max: 100,
-            text: '${(_appearance.surfaceOpacity * 100).round()}%',
-            onChanged: (value) => setState(() {
-              _appearance = _appearance.copyWith(surfaceOpacity: value / 100);
-              _stageAppearanceDraft();
-            }),
-          ),
+                }),
+              )),
+          settingTarget(
+              context,
+              'backdropOpacity',
+              _sliderRow(
+                colors,
+                label: '背景透明度',
+                value: (1 - _appearance.backdropOpacity) * 100,
+                min: 0,
+                max: 100,
+                text: '${((1 - _appearance.backdropOpacity) * 100).round()}%',
+                onChanged: (value) => setState(() {
+                  _appearance = _appearance.copyWith(
+                    backdropOpacity: 1 - value / 100,
+                  );
+                  _stageAppearanceDraft();
+                }),
+              )),
+          settingTarget(
+              context,
+              'surfaceOpacity',
+              _sliderRow(
+                colors,
+                label: '面板不透明度',
+                value: _appearance.surfaceOpacity * 100,
+                min: 0,
+                max: 100,
+                text: '${(_appearance.surfaceOpacity * 100).round()}%',
+                onChanged: (value) => setState(() {
+                  _appearance =
+                      _appearance.copyWith(surfaceOpacity: value / 100);
+                  _stageAppearanceDraft();
+                }),
+              )),
           const SizedBox(height: 4),
-          LauncherCheckbox(
-            value: _appearance.monet,
-            onChanged: (value) => setState(() {
-              _appearance = _appearance.copyWith(monet: value);
-              _stageAppearanceDraft();
-            }),
-            label: '从背景图自动取色（莫奈）',
-          ),
-          LauncherCheckbox(
-            value: _appearance.textHalo,
-            onChanged: (value) => setState(() {
-              _appearance = _appearance.copyWith(textHalo: value);
-              _stageAppearanceDraft();
-            }),
-            label: '文字描边（有背景图时提高可读性）',
-          ),
+          settingTarget(
+              context,
+              'monet',
+              LauncherCheckbox(
+                value: _appearance.monet,
+                onChanged: (value) => setState(() {
+                  _appearance = _appearance.copyWith(monet: value);
+                  _stageAppearanceDraft();
+                }),
+                label: '从背景图自动取色（莫奈）',
+              )),
+          settingTarget(
+              context,
+              'textHalo',
+              LauncherCheckbox(
+                value: _appearance.textHalo,
+                onChanged: (value) => setState(() {
+                  _appearance = _appearance.copyWith(textHalo: value);
+                  _stageAppearanceDraft();
+                }),
+                label: '文字描边（有背景图时提高可读性）',
+              )),
           const SizedBox(height: 8),
-          _colorRow('主题色', _accentColor, colors.accent),
-          _colorRow('遮罩色', _tintColor, colors.backdropTint),
-          _colorRow('文字色', _textColor, colors.text),
+          settingTarget(context, 'accentColor',
+              _colorRow('主题色', _accentColor, colors.accent)),
+          settingTarget(context, 'tintColor',
+              _colorRow('遮罩色', _tintColor, colors.backdropTint)),
+          settingTarget(
+              context, 'textColor', _colorRow('文字色', _textColor, colors.text)),
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,
             child: LauncherButton(
               '保存外观',
               icon: Icons.palette_outlined,
-              onPressed: _saveAppearance,
+              onPressed: () => _form.currentState?.submit(),
             ),
           ),
         ],
@@ -358,8 +404,11 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
               max: max,
               activeColor: colors.accent,
               inactiveColor: colors.surface3,
-              onChanged: onChanged,
-              onChangeEnd: (_) => unawaited(_saveAppearance()),
+              onChanged: (next) {
+                onChanged(next);
+                _form.currentState?.changed();
+              },
+              onChangeEnd: (_) => _form.currentState?.flush(),
             ),
           ),
           SizedBox(

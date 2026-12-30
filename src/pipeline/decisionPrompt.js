@@ -49,9 +49,10 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     const wantsTools = useAgent === undefined ? chatAgentTools.eligible(bot) : useAgent === true;
     const toolsBlock = wantsTools ? chatAgentTools.brief(bot, msg) : '';
     // 提示词拆成两块：system 只放静态人设/规则/日期，尾部放这一轮会变的东西
-    // （说话人、字数、@、梗、联网资料、动作账本……），前缀缓存才不会被每轮打断。
+    // （说话人、字数、@、联网资料、动作账本……），前缀缓存才不会被每轮打断。
     const promptParts = persona.buildPromptParts({
       config: bot.config,
+      masterReason: input.masterReason,
       msg: { ...msg, stickerContext: historyForTurns.slice(-4).map(m => String(m.text || '').slice(-160)).join('\n'),
         senderName: displayName, chatTitle: msg.chatTitle || session.title, isMaster, atMe, addressedToBot: Boolean(atMe || msg.replyToBot), mentionedNames, groupParticipants, linkText, voiceRequested, replyToName: msg.replyToName, ts: nowMs },
       profile,
@@ -70,15 +71,17 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     // 日记是「按需读取」的存档，不是每轮都塞全文。只给主人私聊这段工具说明，
     // 模型据此知道可以输出 [[diary:日期]]，由 finalize 替换成文件内容。
     if (bot.diary && isMaster && !isGroup) {
-      system += '\n\n【日记工具】你有一份自己的日记存档，可以读取。' +
-        '主人问起日记、某天聊了什么、或让你回忆时，可以在回复最后单独写 [[diary:YYYY-MM-DD]] 或 [[diary:latest]]；' +
-        '系统会把标记替换成那天的日记原文。不要编造日记内容，也不要在普通聊天里主动提这个标记。';
+      system += '\n\n【日记工具】主人请求回忆或查阅日记时，可在末尾单独写 [[diary:YYYY-MM-DD]] 或 [[diary:latest]]。' +
+        '程序会替换为对应的日记原文，不编造内容。';
     }
     // 桥接状态接在本轮状态最后一行；旧行为路径（tail 为空）也照样带上
     const maxBubbles = Number(bot.config.chat.maxBubbles) || 2;
-    msg.separateRequested = maxBubbles > 1 && separateReplyRe.test(clean.text || '');
+    msg.separateRequested = maxBubbles > 1 && separateReplyRe.test(msg.spokenText || '');
     const separateHint = msg.separateRequested ? '本轮对方要求分开发送。把不同要点各写一行，最多 ' + maxBubbles + ' 行。' : '';
-    const tail = [promptParts.tail, turnState.bridgeLine, separateHint].filter(Boolean).join('\n');
+    // 只决定本轮是否建议使用，具体措辞和位置由角色决定。发送时不再随机补表情。
+    const chance = persona.emojiChanceFor(bot.config);
+    const emojiHint = chance > 0 && chance < 1 && bot.rng() >= chance ? '本轮不使用颜文字或 emoji。' : '';
+    const tail = [promptParts.tail, turnState.bridgeLine, separateHint, emojiHint].filter(Boolean).join('\n');
     // 主人问起朋友圈时，先尝试补一次最新读取；读不到就用旧快照，并在上下文里说明。
     if (bot.moments && isMaster && !isGroup && momentsIntent(clean.text)
         && typeof bot.moments.ensureFresh === 'function') {

@@ -46,13 +46,12 @@ test('白名单默认只找主人，关掉限制才加入文件传输助手', ()
   assert.deepEqual(care.careWhitelist(config), ['wxid_master', 'filehelper']);
 });
 
-test('wxids 为空时按昵称认主人，不再一个目标都发不出去', (t) => {
+test('仅有昵称时不向同名联系人主动发送主人专属消息', (t) => {
   const { config, contacts } = fixture(t);
   config.persona.master = { names: ['测试主人'], wxids: [] };
   const out = decide(config, contacts);
-  assert.equal(out.due, true);
-  assert.equal(out.target.wxid, 'wxid_master');
-  assert.equal(out.target.kind, 'master');
+  assert.equal(out.due, false);
+  assert.deepEqual(care.careTargets(config, { contacts }), []);
 });
 
 test('默认只找主人：白名单里的非主人私聊不会成为目标', (t) => {

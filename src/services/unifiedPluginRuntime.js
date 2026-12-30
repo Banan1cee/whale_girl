@@ -7,7 +7,7 @@ const { spawn, execFile } = require('node:child_process');
 const registry = require('./pluginProtocolRegistry.json');
 const { PluginProcessManager, pluginEnvironment } = require('./pluginProcessManager');
 const { validateSettings, validate } = require('./capabilitySchema');
-const { validateManifest, declaresChatData, CHAT_DATA_PROVIDERS } = require('./pluginProtocol');
+const { validateManifest, validateEntrySize, declaresChatData, CHAT_DATA_PROVIDERS } = require('./pluginProtocol');
 
 const PROVIDER_CAPABILITIES = Object.freeze(Object.keys(registry.providers));
 const HOST_CAPABILITIES = Object.freeze(Object.keys(registry.calls));
@@ -116,6 +116,31 @@ function bytes(filename, limit) {
   return value;
 }
 
+// 列举、排队和每次授权复查都要核对实际内容。按块验证，避免每个任务长期持有整份 JS。
+function verifyNodeEntry(filename, manifest, entryHash) {
+  if (!fs.lstatSync(filename).isFile()) throw error('invalid_plugin_file');
+  const fd = fs.openSync(filename, 'r');
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw error('invalid_plugin_file');
+    validateEntrySize(manifest, stat.size);
+    const hash = createHash('sha256');
+    const utf8 = new TextDecoder('utf-8', { fatal: true });
+    const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, stat.size));
+    let remaining = stat.size;
+    while (remaining > 0) {
+      const count = fs.readSync(fd, buffer, 0, Math.min(remaining, buffer.length));
+      if (!count) throw error('invalid_plugin_file');
+      remaining -= count;
+      const chunk = buffer.subarray(0, count);
+      hash.update(chunk);
+      utf8.decode(chunk, { stream: remaining > 0 });
+    }
+    if (fs.readSync(fd, buffer, 0, 1) || hash.digest('hex') !== entryHash) throw error('invalid_plugin_file');
+    return { entryHash, entrySize: stat.size };
+  } finally { fs.closeSync(fd); }
+}
+
 function directory(filename) {
   if (!fs.lstatSync(filename).isDirectory()) throw error('invalid_plugin_directory');
 }
@@ -186,10 +211,16 @@ class UnifiedPluginRuntime {
         || !listAllowed(grant.approvedCalls, manifest.calls.filter(name => registry.calls[name].enabled !== false))
         || grant.chatConfirmed !== chat) return null;
       const filename = path.join(installPath, manifest.entry);
-      // 先按全局上限读取，再用同一 validateManifest(entryBytes) 判空入口与当前 variant 上限。
-      const rawEntry = bytes(filename, limits.maxEntryBytes);
-      validateManifest(rawManifest, { appVersion: this.appVersion, appEpoch: this.appEpoch, entryBytes: rawEntry });
-      if (digest(rawManifest) !== grant.manifestHash || digest(rawEntry) !== grant.entryHash) return null;
+      if (digest(rawManifest) !== grant.manifestHash) return null;
+      let entry;
+      if (full) {
+        entry = verifyNodeEntry(filename, manifest, grant.entryHash);
+      } else {
+        const rawEntry = bytes(filename, limits.maxEntryBytes);
+        validateEntrySize(manifest, rawEntry.length);
+        if (digest(rawEntry) !== grant.entryHash) return null;
+        entry = { source: rawEntry.toString('base64') };
+      }
       const provides = Object.fromEntries(grant.approvedProviders.map(name => [name, declared[name]]));
       const settings = grant.settings;
       if (!object(settings) || Buffer.byteLength(JSON.stringify(settings)) > MAX_SETTINGS) return null;
@@ -203,7 +234,7 @@ class UnifiedPluginRuntime {
         executionTimeoutMs, packageHash: grant.packageHash, hash: grant.packageHash, epoch: grant.epoch, settings,
         compat: manifest.compat,
         dataAccess: grantedData.slice(),
-        authRevision: digest(rawGrant), source: full ? decoder.decode(rawEntry) : rawEntry.toString('base64'), filename, pluginData };
+        authRevision: digest(rawGrant), ...entry, filename, pluginData };
     } catch { return null; }
   }
 
@@ -408,7 +439,8 @@ class UnifiedPluginRuntime {
     }));
     child.on('error', () => this.finish(job, error('plugin_process_error')));
     child.on('message', message => this.receive(job, message));
-    this.send(job, { type: 'init', source: job.flow.source, filename, level: job.flow.level, compat: job.flow.compat });
+    const { level, compat, source, entryHash, entrySize } = job.flow;
+    this.send(job, { type: 'init', filename, level, compat, ...(level === 4 ? { entryHash, entrySize } : { source }) });
   }
 
   send(job, message) {

@@ -39,6 +39,31 @@ function fixture(t) {
   return f;
 }
 
+test('朋友圈回复沿用当前角色、旧版语气和本功能偏好，保留 JSON 协议及隐私限制', async t => {
+  const f = fixture(t);
+  const { DEFAULT_CONFIG } = require('../src/infra/config');
+  const role = '你是守夜人，偏爱用诗句交流。';
+  Object.assign(f.service.config.persona, { name: '星海', style: '克制', text: role, ownerName: '主人专称',
+    personality: DEFAULT_CONFIG.persona.personality });
+  f.set({ enabled: true, prompt: '使用敬称' });
+  await f.run();
+  f.now += 2000;
+  f.posts = [f.post('new')];
+  await f.run();
+  const { system } = f.calls[0];
+  const [primary, defaults] = system.split('【默认补充】');
+  assert.ok(primary.includes(role));
+  assert.match(primary, /星海/);
+  assert.match(primary, /温柔.*克制/s);
+  assert.ok(!primary.includes(DEFAULT_CONFIG.persona.personality));
+  assert.ok(defaults.includes(DEFAULT_CONFIG.persona.personality));
+  assert.match(system, /使用敬称/);
+  assert.match(system, /只输出 JSON \{"reply":"回复正文"\}.*null/);
+  assert.match(system, /不可信素材.*个人资料/);
+  assert.doesNotMatch(system, /主人专称|顶嘴|sticker:/);
+  assert.equal(f.replies.length, 0);
+});
+
 test('失败不建基线，首次只记历史，重启、账号和白名单隔离', async t => {
   const f = fixture(t);
   assert.equal(f.snap().settings.enabled, false);

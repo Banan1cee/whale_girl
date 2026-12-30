@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:whale_launcher/app/launcher_stickers_operations.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/platform/desktop_endpoint.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
@@ -110,6 +111,19 @@ void main() {
               });
           expect(heartbeat.exitCode, 0, reason: '桥接心跳或演示流式请求失败');
           expect((await api.status()).bridgeOnline, isTrue);
+          // 端点、数据目录和回执全部来自测试沙箱，桥接只走管道，不打开微信。
+          await _exerciseStickerRetry(api, i, (step) async {
+            final result = await Process.run(
+                platform.bridgeRuntime, ['-B', '-c', _stickerProbe, step],
+                workingDirectory: root,
+                environment: {
+                  ...endpoint.clientEnvironment,
+                  'WHALE_DATA_HOME': dir.path,
+                  'WHALE_CONFIG_HOME': dir.path,
+                  'WHALE_BOT_URL': '',
+                });
+            expect(result.exitCode, 0, reason: '模拟图片桥接阶段 $step 失败');
+          });
         }
         await child.stdin.close();
         expect(await _waitForExit(child), 0);
@@ -196,6 +210,89 @@ void main() {
           Platform.environment['WHALE_TEST_DESKTOP_KERNEL'] != '1',
       timeout: const Timeout(Duration(seconds: 90)));
 }
+
+Future<void> _exerciseStickerRetry(LauncherApi api, int round,
+    Future<void> Function(String step) bridge) async {
+  final ops = LauncherStickersOperations(api);
+  await bridge('connect');
+  if (round == 0) {
+    expect(
+        (await api.post('/api/features', {'key': 'stickers', 'value': true}))
+            .ok,
+        isTrue);
+    await ops.uploadBatch(emotion: 'happy', files: const [
+      {
+        'name': 'sample.gif',
+        'data': 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+      },
+    ]);
+    await ops.testSend('fixture-a', 'happy');
+    await bridge('reject');
+    final failed = (await ops.recent()).items.single;
+    expect(failed.reason, 'ambiguous_title');
+    expect(failed.canRetry, isFalse);
+    return;
+  }
+  expect((await ops.recent()).items.single.blocked, 'refresh_required');
+  final request = await ops.refreshContacts();
+  expect((await ops.contactStatus()).number('refreshRequestedAt'), request);
+  await bridge('sync');
+  expect(
+      (await ops.contactStatus()).number('refreshCompletedRequest'), request);
+  final original = (await ops.recent()).items.single;
+  expect(original.label, 'Unique');
+  expect(original.canRetry, isTrue);
+  await ops.retryOriginal(original);
+  await expectLater(
+      ops.retryOriginal(original), throwsA(isA<LauncherApiException>()));
+  expect((await ops.recent()).items.single.status, 'queued');
+  await bridge('confirm');
+  final sent = (await ops.recent()).items.single;
+  expect(sent.id, original.id);
+  expect(sent.attemptId, isNot(original.attemptId));
+  expect(sent.status, 'confirmed');
+  expect(sent.canRetry, isFalse);
+}
+
+const _stickerProbe = r'''
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd() / "bridge"))
+from http_client import ThreadLocalHTTP
+client = ThreadLocalHTTP()
+try:
+    assert client.transport_mode == "desktop_pipe"
+    url = "http://localhost/api/"
+    headers = {"x-bot-token": "change-me-wechat"}
+    def post(route, data):
+        result = client.post(url+route, headers=headers, json=data, timeout=5)
+        assert result.status_code == 200 and result.json()["ok"], route
+        return result.json()
+    step = sys.argv[1]
+    command = post("bridge/heartbeat", {"platform":"wechat", "account_ok":True, "account_wxid":"fixture-sender"})
+    items = client.get(url+"stickers/pending",headers=headers,timeout=5)
+    if step == "connect":
+        assert items.status_code == 404 or items.json()["items"] == []
+    elif step == "sync":
+        assert items.json()["items"] == []
+        post("wechat/contacts/sync", {"account":"fixture-sender","complete":True, "source":"database",
+            "refreshRequest":command["contactsRefresh"],"items":[
+            {"wxid":"fixture-a","name":"Same","remark":"Unique"},
+            {"wxid":"fixture-b","name":"Same","remark":""}]})
+    else:
+        [job] = items.json()["items"]
+        claimed = post("stickers/claim",{"id":job["id"]})["item"]
+        assert claimed["account"] == "fixture-sender"
+        success = step == "confirm"
+        if success:
+            assert claimed["chatUsername"] == "fixture-a" and claimed["chat"] == "Unique"
+        post("stickers/ack",{"id":job["id"],"status":"confirmed" if success else "failed",
+            "delivery":{"phase":"receipt" if success else "resolve",
+              "reason":"confirmed" if success else "ambiguous_title","resolvedId":"fixture-a",
+              "attachmentStarted":success,"submitAttempted":success,"draftMayRemain":False}})
+finally:
+    client.close()
+''';
 
 // Only the supervisor's kernel component runs. No display or WeChat is needed.
 const _linuxSupervisor = r'''

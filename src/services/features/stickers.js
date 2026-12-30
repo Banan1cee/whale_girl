@@ -38,12 +38,18 @@ function create(runtime) {
         } : null),
     }),
 
+    // 补发只能由启动器按当前记录发起，插件重入不得改变已冻结的授权和收件人。
+    'stickers.retry@1': (input, plugin) => {
+      if (plugin) throw Object.assign(new Error('仅允许本机手动补发'), { statusCode:403 });
+      return { item: runtime.stickerService.retryImage(input.id, input.attemptId) };
+    },
+
     'stickers.pending@1': () => ({ items: runtime.stickerService.pending() }),
 
     'stickers.claim@1': input => ({ item: runtime.stickerService.claim(text(input.id, 80)) }),
 
     'stickers.ack@1': input => ({
-      item: runtime.stickerService.ack(text(input.id, 80), text(input.status, 40), text(input.error, 500)),
+      item: runtime.stickerService.ack(text(input.id, 80), text(input.status, 40), text(input.error, 500), input.delivery),
     }),
 
     'stickers.cancel@1': input => ({

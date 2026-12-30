@@ -103,7 +103,7 @@ function checkRequest(runtime, req, { pathname, method }) {
         && origin.origin === target.origin;
     } catch { /* malformed/missing origin or Host fails closed */ }
     const isWrite = method !== 'GET' && method !== 'HEAD';
-    if (!sameOrigin && isWrite) {
+    if (!sameOrigin && (isWrite || pathname === '/api/stickers/recent')) {
       logger.warn(`拒绝跨站请求：${method} ${pathname} Origin=${reqOrigin}`);
       return { status: 403, error: '拒绝跨站请求：只允许在本机页面里操作' };
     }

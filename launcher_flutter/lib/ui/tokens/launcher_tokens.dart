@@ -194,6 +194,9 @@ class LauncherColors {
 
   LauncherColors copyWith({
     Color? accent,
+    Color? primaryBg,
+    Color? primaryFg,
+    Color? primaryHover,
     Color? accentDim,
     Color? accentSoft,
     Color? text,
@@ -227,9 +230,9 @@ class LauncherColors {
       warn: warn,
       bad: bad,
       idle: idle,
-      primaryBg: primaryBg,
-      primaryFg: primaryFg,
-      primaryHover: primaryHover,
+      primaryBg: primaryBg ?? this.primaryBg,
+      primaryFg: primaryFg ?? this.primaryFg,
+      primaryHover: primaryHover ?? this.primaryHover,
       ghostBg: ghostBg ?? this.ghostBg,
       ghostHover: ghostHover,
       hover: hover,

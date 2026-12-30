@@ -21,6 +21,52 @@ class LauncherStickersOperations {
     return result.data;
   }
 
+  Future<({bool accountReady, List<StickerDelivery> items})> recent() async {
+    final result = await api.get('/api/stickers/recent');
+    final items = result.data['items'];
+    if (!result.ok || items is! List || result.data['accountReady'] is! bool) {
+      throw const LauncherApiException('读取发图记录失败');
+    }
+    final ready = result.boolean('accountReady');
+    return (
+      accountReady: ready,
+      items: [
+        if (ready)
+          for (final row in items.whereType<Map<String, dynamic>>())
+            StickerDelivery(row),
+      ],
+    );
+  }
+
+  Future<LauncherApiResult> contactStatus() async {
+    final result = await api.get('/api/wechat/contacts?refreshStatus=1');
+    if (!result.ok || result.data['complete'] is! bool) {
+      throw const LauncherApiException('无法确认联系人同步状态');
+    }
+    return result;
+  }
+
+  Future<int> refreshContacts() async {
+    final result = await api.post('/api/wechat/contacts/refresh', const {});
+    final marker = result.number('requestedAt').toInt();
+    if (!result.ok || marker <= 0) {
+      throw LauncherApiException(result.error ?? '刷新联系人失败');
+    }
+    return marker;
+  }
+
+  Future<void> retryOriginal(StickerDelivery row) async {
+    final result = await api.post('/api/stickers/retry', {
+      'id': row.id,
+      'attemptId': row.attemptId,
+    });
+    if (!result.ok) throw LauncherApiException(result.error ?? '补发被拒绝，请刷新列表');
+    final item = result.data['item'];
+    if (item is! Map || item['status'] != 'queued' || item['id'] is! String) {
+      throw const LauncherApiException('未获得补发回执，请先核对微信会话和草稿');
+    }
+  }
+
   Future<void> category(
       {required String action, required String label, String? newLabel}) async {
     final result = await api.post(
@@ -95,4 +141,33 @@ class LauncherStickersOperations {
     }
     return {'saved': saved, 'failures': failures};
   }
+}
+
+class StickerDelivery {
+  StickerDelivery(Map<String, dynamic> row)
+      : _data = LauncherApiResult(ok: true, data: row);
+
+  final LauncherApiResult _data;
+  String get id => _data.string('id');
+  String get attemptId => _data.string('attemptId');
+  String get label => _data.string('label', '收件人待核验');
+  String get trace => _data.string('trace');
+  String get source => _data.string('source');
+  String get status => _data.string('status');
+  String get phase => _data.string('phase');
+  String get reason => _data.string('reason');
+  String get blocked => _data.string('blocked');
+  int get updatedAt => _data.number('updatedAt').toInt();
+  int get expiresAt => _data.number('expiresAt').toInt();
+  bool get expired =>
+      expiresAt > 0 && expiresAt <= DateTime.now().millisecondsSinceEpoch;
+  bool get pending => const {'queued', 'reserved', 'sending'}.contains(status);
+  bool get canRetry =>
+      status == 'failed' &&
+      _data.boolean('canRetry') &&
+      blocked.isEmpty &&
+      id.isNotEmpty &&
+      attemptId.isNotEmpty &&
+      expiresAt > 0 &&
+      !expired;
 }

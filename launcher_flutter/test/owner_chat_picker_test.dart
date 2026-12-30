@@ -22,6 +22,7 @@ void main() {
   var configuredAccount = 'wxid_me_abcd';
   var resolvedAccount = 'wxid_me_abcd';
   Completer<void>? holdContacts;
+  Completer<void>? holdPersona;
   var failed = false;
   final contacts = [
     {'name': 'Bella', 'remark': '朋友', 'wxid': 'wxid_One', 'wechatId': 'Sun'},
@@ -44,6 +45,7 @@ void main() {
     configuredAccount = 'wxid_me_abcd';
     resolvedAccount = 'wxid_me_abcd';
     holdContacts = null;
+    holdPersona = null;
     failed = false;
     items = contacts;
   });
@@ -56,7 +58,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> open(WidgetTester tester, {bool configFails = false}) async {
+  Future<void> open(WidgetTester tester,
+      {bool configFails = false, bool showPicker = true}) async {
     requests.clear();
     patches.clear();
     tester.view.physicalSize = const Size(1240, 1000);
@@ -67,6 +70,9 @@ void main() {
       final body = <String, dynamic>{'ok': true};
       switch ('${request.method} ${request.url.path}') {
         case 'GET /api/persona':
+          final pending = holdPersona;
+          holdPersona = null;
+          await pending?.future;
           body['persona'] = {'name': '测试'};
         case 'GET /api/persona/presets':
           body['presets'] = <Object>[];
@@ -117,10 +123,25 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(requests, isEmpty);
-    if (configFails) return;
+    if (configFails || !showPicker) return;
     await tap(tester, '添加主人');
     expect(find.text('绑定主人私聊'), findsOneWidget);
   }
+
+  testWidgets('刷新人设期间保存了新名称，迟到的读取不能覆盖它', (tester) async {
+    await open(tester, showPicker: false);
+    final refresh = holdPersona = Completer<void>();
+    await tester.tap(find.byType(RefreshButton).first);
+    await tester.pump();
+    expect(holdPersona, isNull);
+    final name = find.byType(TextField).first;
+    await tester.enterText(name, '新名称');
+    expect(await AutoSaveForm.flushAll(), isTrue);
+    expect(patches, hasLength(1));
+    refresh.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(name).controller!.text, '新名称');
+  });
 
   testWidgets('prefix filters local private chats and saves paired owners',
       (tester) async {
