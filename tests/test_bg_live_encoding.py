@@ -14,6 +14,40 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bridge import bg_sender as bg
 
 
+class ComposerRecoveryTests(unittest.TestCase):
+    def test_missing_tree_or_value_recovers_once(self):
+        ready = dict(chat='目标', edit=object(), value='正文', nodes=[1] * 150)
+        for missing in (dict(chat=None, edit=None, value=None, nodes=[]),
+                        dict(ready, value=None)):
+            with self.subTest(tree=bool(missing['nodes'])), \
+                    patch.object(bg, 'read_ui', return_value=missing), \
+                    patch.object(bg, '_ensure_tree', return_value=ready) as recover:
+                _, value, stable = bg._read_typed_composer(
+                    42, '目标', '正文', deadline=time.monotonic() + 5)
+                self.assertEqual((value, stable), ('正文', True))
+                recover.assert_called_once_with(42, unhide=False, wake=False, want_edit=True,
+                                                need_value=True)
+
+    def test_changed_chat_is_never_recovered(self):
+        other = dict(chat='其他', edit=object(), value=None, nodes=[1] * 150)
+        with patch.object(bg, 'read_ui', return_value=other), \
+                patch.object(bg, '_ensure_tree') as recover:
+            _, _, stable = bg._read_typed_composer(42, '目标', '正文', deadline=time.monotonic() + 5)
+            self.assertFalse(stable)
+            recover.assert_not_called()
+
+    def test_stop_during_recovery_discards_snapshot(self):
+        missing = dict(chat=None, edit=None, value=None, nodes=[])
+        ready = dict(chat='目标', edit=object(), value='正文', nodes=[1] * 150)
+        with patch.object(bg, 'read_ui', return_value=missing), \
+                patch.object(bg, '_ensure_tree', return_value=ready) as recover:
+            info, _, stable = bg._read_typed_composer(
+                42, '目标', '正文', deadline=time.monotonic() + 5, should_stop=lambda: recover.called)
+            self.assertFalse(stable)
+            self.assertIsNone(info.get('value'))
+            recover.assert_called_once()
+
+
 class BackgroundWindowFixture(unittest.TestCase):
     def setUp(self):
         self.state = dict(text='', actual='gbk', chat='测试群', sent=[], modes=[], clears=0,

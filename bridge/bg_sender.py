@@ -444,7 +444,7 @@ def _wake_with_hotkey(hwnd, log=None):
         return False
 
 
-def _ensure_tree(hwnd, log=None, unhide=True, want_edit=False, wake=True):
+def _ensure_tree(hwnd, log=None, unhide=True, want_edit=False, wake=True, need_value=False):
     """保证控件树是物化的，返回一次 `read_ui()` 结果。
 
     顺序：
@@ -459,13 +459,16 @@ def _ensure_tree(hwnd, log=None, unhide=True, want_edit=False, wake=True):
     """
     log = log or _noop
 
+    def ready(snapshot):
+        return _tree_ok(snapshot, want_edit) and (not need_value or snapshot.get("value") is not None)
+
     info = read_ui(hwnd)
     if wake and len(info["nodes"]) <= 1:
         log("后台通道：控件树只有 %d 个节点，直接唤醒微信（跳过 SPI/gate 空转）"
             % len(info["nodes"]))
         if _wake_with_hotkey(hwnd, log=log):
             info = read_ui(hwnd)
-            if _tree_ok(info, want_edit):
+            if ready(info):
                 log("后台通道：控件树已物化（Ctrl+Alt+W 唤醒），%d 个节点" % len(info["nodes"]))
 
     if unhide:
@@ -481,7 +484,7 @@ def _ensure_tree(hwnd, log=None, unhide=True, want_edit=False, wake=True):
         except Exception as e:
             log("后台通道：显示窗口失败 %r" % (e,))
 
-    if _tree_ok(info, want_edit):
+    if ready(info):
         return info
     if want_edit and info["edit"] is None and len(info["nodes"]) >= MIN_NODES:
         # 树是活的，只是没停在聊天页 —— 物化也变不出输入框，交给调用方点会话
@@ -493,7 +496,7 @@ def _ensure_tree(hwnd, log=None, unhide=True, want_edit=False, wake=True):
             % (_ScreenReader._last_error or "未知原因"))
     time.sleep(TIMING["spiSettle"])        # 文档 §4.1：实测 1~1.5 秒（可用 bgSend.timing 覆盖）
     info = read_ui(hwnd)
-    if _tree_ok(info, want_edit):
+    if ready(info):
         log("后台通道：控件树已物化（SPI），%d 个节点" % len(info["nodes"]))
         return info
 
@@ -502,7 +505,7 @@ def _ensure_tree(hwnd, log=None, unhide=True, want_edit=False, wake=True):
         for _ in range(6):
             time.sleep(TIMING["gateWait"])
             info = read_ui(hwnd)
-            if _tree_ok(info, want_edit):
+            if ready(info):
                 log("后台通道：控件树已物化（gate 热激活），%d 个节点" % len(info["nodes"]))
                 return info
 
@@ -966,6 +969,7 @@ def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15,
         # stalled timer must not turn a bounded UIA wait into an unbounded loop.
         max_reads = max(attempts, min(64, int(max(0.0, deadline - time.monotonic())
                                       / max(0.001, gap)) + 2))
+    recovered = False
     for attempt in range(max_reads):
         if should_stop and should_stop():
             return info, observed, False
@@ -980,6 +984,15 @@ def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15,
             if deadline is not None and time.monotonic() >= deadline:
                 return info, observed, False
         info = read_ui(hwnd)
+        # 微信 4.2.2.16 可能先丢失 Value，再撤销整棵树。仅正文限时回读可恢复一次。
+        # 已读到其他会话时直接停止，恢复期间不切换窗口、不重写正文。
+        if (deadline is not None and not recovered and info.get("value") is None
+                and (not info.get("chat") or _target_composer(info, chat))
+                and (info.get("edit") is not None or len(info.get("nodes", ())) < MIN_NODES)):
+            recovered = True
+            info = _ensure_tree(hwnd, unhide=False, wake=False, want_edit=True, need_value=True)
+            if (should_stop and should_stop()) or time.monotonic() >= deadline:
+                return {}, None, False
         if not _target_composer(info, chat):
             return info, None, False
         value = info.get("value")
@@ -1922,9 +1935,10 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 return False, reason
 
             info = read_ui(hwnd)                   # 切过会话要重读（按钮位置会变）
-            if info["edit"] is None and foreground_guard is None:
+            if foreground_guard is None and (info["edit"] is None or (
+                    info.get("value") is None and _target_composer(info, chat))):
                 # 点完会话后微信会重建一次控件树（实测 150 → 81 再回来），补一次物化
-                info = _ensure_tree(hwnd, log=log, unhide=False, wake=False)
+                info = _ensure_tree(hwnd, log=log, unhide=False, wake=False, want_edit=True, need_value=True)
             # 导航期间用户可能重新最小化微信，旧的 UIA 矩形仍然可读。
             if user32.IsIconic(hwnd):
                 return False, "minimized"
