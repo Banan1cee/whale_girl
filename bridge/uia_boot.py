@@ -998,7 +998,8 @@ def _keep_visible(win: dict, log=None) -> None:
 
 
 def ensure(prefer_hwnd: int = 0, log=None, max_candidates: int = 6,
-           settle: float = 1.2, *, strict: bool = False, wake: bool = True) -> dict:
+           settle: float = 1.2, *, strict: bool = False, wake: bool = True,
+           expected_pid: Optional[int] = None) -> dict:
     """确保 UIA 树可用。返回 {ok, reason, hwnd, pid, version, rva, tree}。
 
     reason 取值：
@@ -1018,6 +1019,9 @@ def ensure(prefer_hwnd: int = 0, log=None, max_candidates: int = 6,
                 pass
 
     win = pick_window(prefer_hwnd, strict=strict)
+    if expected_pid is not None and (not strict or not win or win["hwnd"] != prefer_hwnd
+                                     or win["pid"] != expected_pid):
+        return {"ok": False, "reason": "window_changed"}
     if not win:
         say("UIA 自检：没找到微信主窗，请手动打开已登录的微信；不会另启微信进程")
         return {"ok": False, "reason": "no_window"}
@@ -1034,7 +1038,8 @@ def ensure(prefer_hwnd: int = 0, log=None, max_candidates: int = 6,
                 "version": version, "tree": state}
 
     # 4.2 上最常见的情形：窗口缩在托盘里，UI 子树被销毁 → 先让它正常打开一次
-    if restore_wechat(win, log=log):
+    # 多开时全局热键可能唤起另一个账号。锁定窗口后仅允许对指定进程预热。
+    if not strict and restore_wechat(win, log=log):
         # restore 内部 win.update(w2) 可能已经换到新窗口（H6）：返回值必须从
         # 更新后的 win 重新取，别用上面 504 行的旧局部变量（对照下面延迟分支
         # 拿 w2["hwnd"] 的写法），否则 engine 会把过期 hwnd 写进 ACCOUNT。

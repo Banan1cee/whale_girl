@@ -1,4 +1,4 @@
-"""心跳只读已核验窗口的会话树。发送驱动及其缓存不提供可用性证据。"""
+"""心跳检查已核验窗口的会话树，微信 4.2.2.16 空壳时仅恢复已预热或已核实数据库归属的窗口。发送驱动及其缓存不提供可用性证据。"""
 import os
 import threading
 from typing import NamedTuple
@@ -92,6 +92,44 @@ class PassiveUiaProbe:
     def _busy(self):
         return self.engine.SEND_STATE.get('active') or self.runtime.foreground_is_moments()
 
+    def _recover_shell(self, target):
+        r = self.runtime
+        warm = getattr(r, '_UIA_READY', {}).get('res') or {}
+        warmed = (warm.get('ok') and warm.get('hwnd') == target.hwnd
+                  and warm.get('pid') == target.pid)
+        if warmed:
+            if warm.get('version') != '4.2.2.16':
+                return 'shell'
+        elif (not target.selected or target.selected != target.account
+              or r.ACCOUNT.get('why') != '微信进程持有该账号数据库'):
+            return 'shell'
+        if not _expanded(target.hwnd) or not r.send_lock.acquire(blocking=False):
+            return 'shell'
+        try:
+            if (self._closed or self._busy() or self._target() != target
+                    or r.verified_wechat_pid() != target.pid
+                    or self.engine.time.monotonic() >= self._deadline):
+                return 'shell'
+            boot = self.engine.uia_boot
+            # 登录晚于预热或微信重启时，旧进程的版本和句柄都不能沿用。
+            if not warmed:
+                win = boot.pick_window(target.hwnd, strict=True)
+                if (not win or win['hwnd'] != target.hwnd or win['pid'] != target.pid
+                        or win.get('version') != '4.2.2.16' or self._target() != target
+                        or self._busy() or self.engine.time.monotonic() >= self._deadline):
+                    return 'shell'
+            result = boot.ensure(prefer_hwnd=target.hwnd, expected_pid=target.pid,
+                                 strict=True, max_candidates=1, settle=0.35)
+            if not result.get('ok') or self._target() != target or not _expanded(target.hwnd):
+                return 'shell'
+            state = boot.tree_state(target.hwnd, timeout=0.3, account_window=True)
+            if state == 'ok' and not getattr(self, '_reported_recovery', False):
+                self.engine.log('UIA 心跳：已恢复并复核锁定账号的会话树')
+                self._reported_recovery = True
+            return state
+        finally:
+            r.send_lock.release()
+
     def _read(self):
         r = self.runtime
         if self._busy():
@@ -121,6 +159,10 @@ class PassiveUiaProbe:
         tree = self.engine.uia_boot.tree_state(target.hwnd, timeout=PROBE_SECONDS, account_window=True)
         if target != self._target() or pid != r.verified_wechat_pid() or self._busy():
             return UiaStatus('checking')
+        if tree == 'shell':
+            tree = self._recover_shell(target)
+            if target != self._target() or pid != r.verified_wechat_pid() or self._busy():
+                return UiaStatus('checking')
         if tree == 'ok':
             return UiaStatus('ready', *levels)
         if tree in ('shell', 'login'):
