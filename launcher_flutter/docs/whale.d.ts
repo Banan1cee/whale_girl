@@ -360,7 +360,181 @@ interface WhaleFeatureSDK {
   bind(root?: Document | HTMLElement, options?: WhaleFeatureStyle): Promise<WhaleFeatureBinding>;
 }
 type WhaleFieldPatch = Partial<Record<WhaleEditablePath, number | boolean>>;
+/** 4.10 · dialog in theme.json. Use theme-dev.js dialogs to inspect ranges and variants. */
+type WhaleDialogIcon = 'none' | 'check' | 'close' | 'back' | 'next' | 'save' | 'edit' | 'trash' | 'info' | 'warning' | 'star' | 'heart' | 'add' | 'refresh' | 'bolt' | 'download' | 'settings' | 'palette' | 'search' | 'lock' | 'circle';
+type WhaleDialogBorder = 'solid' | 'none' | 'double' | 'dashed' | 'dotted';
+type WhaleDialogRoute = 'confirm' | 'danger' | 'prompt' | 'picker' | 'close' | 'contacts' | 'owners' | 'permissions' | 'pluginDisclaimer' | 'pluginChoice' | 'update' | 'announcement' | 'announcementCenter' | 'link' | 'bridgeScope' | 'bridgeContacts' | 'diagnostics' | 'moments' | 'momentsContacts' | 'delivery' | 'recognition' | 'stickerMeaning' | 'stickerMatch' | 'packExport' | 'packPreview' | 'menu' | 'alert' | 'editor' | 'commands' | 'choice' | (string & {});
+interface WhaleDialogFont {
+  color?: string;
+  family?: 'Microsoft YaHei UI' | 'Microsoft YaHei' | 'Segoe UI' | 'SimSun';
+  size?: number;  // 10 – 32
+  weight?: 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900;
+  lineHeight?: number;  // 1 – 2.2
+  letterSpacing?: number;  // -1 – 4
+  align?: 'start' | 'center' | 'end';
+  italic?: boolean;
+}
+interface WhaleDialogBox {
+  surface?: string;
+  border?: string;
+  borderWidth?: number;  // 0 – 6
+  corner?: number;  // 0 – 48
+  padding?: number;  // 0 – 40
+}
+interface WhaleDialogTitle extends WhaleDialogFont {
+  text?: string;
+  icon?: WhaleDialogIcon;
+  iconSize?: number;  // 10 – 44
+  iconColor?: string;
+}
+interface WhaleDialogBody extends WhaleDialogFont {
+  text?: string;
+}
+interface WhaleDialogButton extends WhaleDialogFont, WhaleDialogBox {
+  height?: number;  // 24 – 76
+  minWidth?: number;  // 0 – 260
+  hover?: string;
+  pressed?: string;
+  focus?: string;
+  disabled?: string;
+  disabledColor?: string;
+  icon?: WhaleDialogIcon;
+  iconSize?: number;  // 10 – 28
+  text?: string;
+  iconColor?: string;
+  iconPosition?: 'start' | 'end';
+  borderStyle?: WhaleDialogBorder;
+}
+interface WhaleDialogInput extends WhaleDialogFont, WhaleDialogBox {
+  height?: number;  // 32 – 76
+  hint?: string;
+  focus?: string;
+  cursor?: string;
+  label?: string;
+}
+interface WhaleDialogMenu extends WhaleDialogFont, WhaleDialogBox {
+  hover?: string;
+  selected?: string;
+  shadow?: string;
+  elevation?: number;  // 0 – 40
+}
+interface WhaleDialogControls {
+  checkbox?: {size?: number; radius?: number; gap?: number; style?: 'box' | 'switch'};
+  dropdown?: {height?: number; radius?: number; padding?: number};
+  slider?: {trackHeight?: number; thumbRadius?: number};
+  chip?: {height?: number; radius?: number};
+  switch?: {padding?: number; tapTarget?: 'shrink' | 'padded'};
+  progress?: {thickness?: number; radius?: number};
+}
+interface WhaleDialogFields {
+  controls?: WhaleDialogControls;
+  surface?: string;
+  border?: string;
+  borderWidth?: number;  // 0 – 6
+  corner?: number;  // 0 – 24
+  padding?: number;  // 0 – 40
+  surfaceEnd?: string;
+  angle?: number;  // 0 – 360
+  opacity?: number;  // 0.72 – 1
+  blur?: number;  // 0 – 30
+  shadow?: string;
+  elevation?: number;  // 0 – 40
+  shadowOpacity?: number;  // 0 – 0.85
+  barrier?: string;
+  barrierOpacity?: number;  // 0 – 0.95
+  width?: number;  // 240 – 1680
+  inset?: number;  // 4 – 72
+  gap?: number;  // 0 – 36
+  divider?: string;
+  dividerWidth?: number;  // 0 – 6
+  accent?: string;
+  muted?: string;
+  dangerColor?: string;
+  position?: 'center' | 'left' | 'right' | 'top' | 'bottom' | 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
+  motion?: 'none' | 'fade' | 'scale' | 'slideUp' | 'slideDown' | 'slideLeft' | 'slideRight';
+  duration?: number;  // 0 – 600
+  layout?: 'wrap' | 'row' | 'stack';
+  actionGap?: number;  // 0 – 32
+  actionAlign?: 'start' | 'center' | 'end' | 'spaceBetween' | 'spaceAround';
+  reverse?: boolean;
+  title?: WhaleDialogTitle;
+  body?: WhaleDialogBody;
+  caption?: WhaleDialogFont;
+  input?: WhaleDialogInput;
+  header?: WhaleDialogBox;
+  footer?: WhaleDialogBox;
+  button?: WhaleDialogButton;
+  confirm?: WhaleDialogButton;
+  cancel?: WhaleDialogButton;
+  danger?: WhaleDialogButton;
+  labels?: Record<string, string>;
+  menu?: WhaleDialogMenu;
+  borderStyle?: WhaleDialogBorder;
+  titleGap?: number;  // 0 – 40
+  anchor?: 'top' | 'bottom' | 'left' | 'right';
+  stripe?: string;
+  stripeWidth?: number;  // 0 – 14
+  bodyPadding?: number;  // 0 – 40
+  actions?: Record<string, WhaleDialogButton>;
+}
+interface WhaleDialogLayer extends WhaleDialogFields {
+  variants?: Partial<Record<WhaleDialogRoute, WhaleDialogFields>>;
+  byTitle?: Record<string, WhaleDialogFields>;
+}
+interface WhaleDialogStyle extends WhaleDialogLayer {
+  dark?: WhaleDialogLayer;
+}
+interface WhaleDialogPreferences {
+  dark?: boolean;
+  still?: boolean;
+  solid?: boolean;
+  style?: WhaleDialogStyle;
+}
+interface WhaleDialogOptions {
+  title: string;
+  variant?: WhaleDialogRoute;
+  style?: WhaleDialogStyle;
+}
+interface WhaleDialogAlert extends WhaleDialogOptions {
+  message?: string;
+  confirm?: string;
+}
+interface WhaleDialogConfirm extends WhaleDialogAlert {
+  cancel?: string;
+  danger?: boolean;
+}
+interface WhaleDialogPrompt extends WhaleDialogOptions {
+  label: string;
+  initial?: string;
+  maxLength?: number;
+  confirm?: string;
+  cancel?: string;
+}
+interface WhaleDialogChoice extends WhaleDialogOptions {
+  message?: string;
+  cancel?: string;
+  actions: readonly {id: string; label: string; role?: 'button' | 'confirm' | 'danger'}[];
+}
+type WhaleDialogRequest =
+  | ({kind: 'alert'} & WhaleDialogAlert)
+  | ({kind: 'confirm'} & WhaleDialogConfirm)
+  | ({kind: 'prompt'} & WhaleDialogPrompt)
+  | ({kind: 'choice'} & WhaleDialogChoice);
+interface WhaleDialogs {
+  /** Replace only this active theme's session overrides. Call configure() to clear. */
+  configure(options?: WhaleDialogPreferences): Promise<void>;
+  get(variant?: WhaleDialogRoute, title?: string): Promise<Required<WhaleDialogPreferences>>;
+  defaults(variant?: WhaleDialogRoute, dark?: boolean, title?: string): WhaleDialogStyle;
+  decorate<T extends HTMLElement>(node: T, variant?: WhaleDialogRoute, dark?: boolean, overrides?: WhaleDialogStyle): T;
+  show(options: WhaleDialogRequest): Promise<boolean | string | null>;
+  alert(options: WhaleDialogAlert): Promise<true | null>;
+  confirm(options: WhaleDialogConfirm): Promise<boolean>;
+  prompt(options: WhaleDialogPrompt): Promise<string | null>;
+  choice(options: WhaleDialogChoice): Promise<string | null>;
+}
 interface WhaleThemeSDK {
+  /** Check capabilities.get().dialogs and .dialogStyle after activation. */
+  readonly dialogs: WhaleDialogs;
   readonly features: WhaleFeatureSDK;
   readonly pages?: WhalePages;
   readonly render?: WhaleStage & {createStage():WhaleStage};
@@ -384,6 +558,7 @@ interface WhaleThemeSDK {
   readonly capabilities: {
     get(): Promise<{runtimeRead: true; runtimeEvents: true; nativeNavigation: true;
       themeNavigation: true; navigationEvents: true;
+      dialogs?: boolean; dialogStyle?: boolean;
       pageModels?: boolean; featuresEmbed: boolean; featuresToolbar: boolean; featuresInvoke: boolean;
       settingsFields: boolean; settingsFieldsRead: boolean; settingsFieldsWrite: boolean;
       runtimeControl: boolean; storage: boolean; window: boolean;

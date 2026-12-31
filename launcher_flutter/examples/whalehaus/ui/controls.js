@@ -64,6 +64,7 @@ window.createWhaleControls = function createWhaleControls(ui) {
     content.replaceChildren();
     footer.replaceChildren();
     dialog.classList.toggle('wide',wide);
+    sdk.dialogs?.decorate?.(dialog,'workshop');
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
     content.scrollTop = 0;
@@ -113,6 +114,7 @@ window.createWhaleControls = function createWhaleControls(ui) {
   function primary(name,run) {
     const b = action('submit',name,run,'primary');
     footer.append(b);
+    sdk.dialogs?.decorate?.(dialog,'workshop');
     return b;
   }
   async function perform(run,message) {
@@ -139,6 +141,7 @@ window.createWhaleControls = function createWhaleControls(ui) {
         if (!current(ticket)) return;
         content.replaceChildren();
         render(data);
+        sdk.dialogs?.decorate?.(dialog,'workshop');
       } catch (e) {
         if (!current(ticket)) return;
         content.replaceChildren(el('p','muted',hint(e,'暂时无法读取，请确认鲸鲸正在运行。')));

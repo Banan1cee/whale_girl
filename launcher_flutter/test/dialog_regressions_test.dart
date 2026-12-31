@@ -20,12 +20,15 @@ import 'package:whale_launcher/ui/pages/plugins_page.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
-Widget fixture(Widget child, {LauncherColors? colors}) => LauncherTheme(
-    colors: (colors ?? LauncherColors.dark())
-        .copyWith(popupBg: const Color(0x11131B26)),
-    config: const LauncherUiConfig(surfaceOpacity: 0.1),
-    tokens: const LauncherChromeTokens(dialogSurface: Color(0x22112233)),
-    child: MaterialApp(home: Scaffold(body: child)));
+Widget fixture(Widget child,
+        {LauncherColors? colors, LauncherChromeTokens? tokens}) =>
+    LauncherTheme(
+        colors: (colors ?? LauncherColors.dark())
+            .copyWith(popupBg: const Color(0x11131B26)),
+        config: const LauncherUiConfig(surfaceOpacity: 0.1),
+        tokens: tokens ??
+            const LauncherChromeTokens(dialogSurface: Color(0x22112233)),
+        child: MaterialApp(home: Scaffold(body: child)));
 
 class DialogMarket extends PluginMarketService {
   DialogMarket(String root) : super(rootDirectory: root);
@@ -180,6 +183,19 @@ void main() {
         controller.dispose();
         await tester.runAsync(() => directory.delete(recursive: true));
       });
+      final custom = colors.bg.computeLuminance() > .5;
+      final customTokens = LauncherChromeTokens(
+          dialogStyle: LauncherDialogStyle.parse({
+        'variants': {
+          'pluginDisclaimer': {
+            'borderWidth': 3,
+            'title': {'text': '第三方插件说明'},
+            'actions': {
+              '阅读完整免责声明': {'text': '查看完整说明'}
+            }
+          }
+        }
+      }));
       await tester.pumpWidget(fixture(
           Row(children: [
             SizedBox(
@@ -187,13 +203,15 @@ void main() {
                 child: LauncherButton('侧栏', onPressed: () => navigation++)),
             Expanded(child: PluginsPage(controller: controller)),
           ]),
+          tokens: custom ? customTokens : null,
           colors: colors));
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 100)));
       await settleIo(tester);
       await tester.tap(find.text('侧栏'));
       expect(navigation, 1);
-      await tester.tap(find.text('阅读完整免责声明'));
+      if (custom) expect(find.text('第三方插件说明'), findsOneWidget);
+      await tester.tap(find.text(custom ? '查看完整说明' : '阅读完整免责声明'));
       // 文件读取依赖真实 I/O；加载动画不会让 fake async 等到磁盘完成。
       final documentDeadline = DateTime.now().add(const Duration(seconds: 10));
       bool documentLoaded() => tester

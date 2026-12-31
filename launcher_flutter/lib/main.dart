@@ -93,11 +93,15 @@ class LauncherApp extends StatelessWidget {
     // 会生成新的状态解析回调，MaterialApp 会把普通切页误判成换肤并插帧。
     return LauncherSelector(
       controller: controller,
-      select: (c) => c.activeTheme ?? c.config,
+      select: (c) => (
+        c.activeTheme,
+        c.usesNativeAppearance ? c.config : null,
+        c.themeDialogPreferences,
+      ),
       builder: (context) {
         final package = controller.activeTheme;
-        // 内置偏好留在配置文件里，主题包从独立的基础色板开始绘制。
-        final appearance = package == null
+        // 只配置弹窗时，页面仍要跟随内置明暗模式、强调色和背景偏好。
+        final appearance = package == null || package.isDialogOnly
             ? controller.config
             : LauncherUiConfig(
                 theme:
@@ -144,9 +148,11 @@ class LauncherApp extends StatelessWidget {
         );
         final tokens = package == null
             ? const LauncherChromeTokens()
-            : LauncherChromeTokens.fromPackage(package);
-        final themed =
-            package == null ? merged : applyThemePackage(merged, package);
+            : LauncherChromeTokens.fromPackage(package,
+                preferences: controller.themeDialogPreferences);
+        final themed = package == null || package.isDialogOnly
+            ? merged
+            : applyThemePackage(merged, package);
         final material = buildLauncherTheme(themed, tokens: tokens);
         return LauncherTheme(
           colors: themed,

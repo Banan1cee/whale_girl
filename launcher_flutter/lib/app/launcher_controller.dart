@@ -130,7 +130,34 @@ class LauncherAppController extends ChangeNotifier {
   LauncherUiConfig _config;
   final bundledThemes = BundledThemes();
   bool themeRecovery = false;
-  LauncherThemePackage? activeTheme;
+  LauncherThemePackage? _activeTheme;
+  LauncherThemePackage? get activeTheme => _activeTheme;
+  bool get usesNativeAppearance => _activeTheme?.isDialogOnly ?? true;
+  LauncherDialogPreferences _popupPreferences =
+      const LauncherDialogPreferences();
+  LauncherDialogPreferences get themeDialogPreferences => _popupPreferences;
+  set activeTheme(LauncherThemePackage? theme) {
+    if (!identical(theme, _activeTheme)) {
+      _popupPreferences = const LauncherDialogPreferences();
+    }
+    _activeTheme = theme;
+  }
+
+  void setThemeDialogPreferences(LauncherDialogPreferences next) {
+    if (_disposed || _activeTheme == null) return;
+    final before = _popupPreferences;
+    if (before.dark == next.dark &&
+        before.still == next.still &&
+        before.solid == next.solid &&
+        (identical(before.style, next.style) ||
+            jsonEncode(before.style.values) == jsonEncode(next.style.values))) {
+      return;
+    }
+    _activeTheme!.dialogStyle.merge(next.style).checkContrast();
+    _popupPreferences = next;
+    notifyListeners();
+  }
+
   LauncherExecutableTheme? activeExecutableTheme;
   String activeThemePluginId = '';
   String? _activeThemeSha256;
@@ -1606,7 +1633,9 @@ class LauncherAppController extends ChangeNotifier {
     final next = config.copyWith(theme: config.isDark ? 'light' : 'dark');
     final mode = next.isDark ? '深色' : '浅色';
     return updateConfig(next,
-        message: activeTheme == null ? '已切换为$mode模式' : '内置外观已设为$mode，恢复内置后生效');
+        message: usesNativeAppearance
+            ? '已切换为$mode模式'
+            : '内置外观已设为$mode，恢复内置后生效');
   }
 
   Future<void> updateConfig(LauncherUiConfig value, {String? message}) async {

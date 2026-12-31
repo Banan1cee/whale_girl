@@ -1,18 +1,26 @@
 # 开发和打包 HTML 主题
 
-完整示例 [鲸鲸 · 玻璃构成 2.3.1](../examples/whalehaus) 是独立于 Dart 的 17 个主题文件，保留 Liquid Glass for the Web 的许可。仅配套 Windows 4.10，使用 SDK 1.1 的自绘页面能力。调用前请检查 `capabilities.get()` 的 `pageModels`。
+完整示例 [鲸鲸 · 玻璃构成 2.4.0](../examples/whalehaus) 是独立于 Dart 的 19 个主题文件，保留 Liquid Glass for the Web 的许可。仅配套 Windows 4.10，使用 SDK 1.1 的自绘页面能力。调用前请检查 `capabilities.get()` 的 `pageModels`。
 
 在仓库根目录运行以下命令，只需要 Node 22 或更新版本，无需安装 npm 依赖。
 
 ```sh
+node scripts/theme-dev.js dialogs routes
+node scripts/theme-dev.js dialogs button
 node scripts/theme-dev.js validate launcher_flutter/examples/whalehaus
-node scripts/theme-dev.js pack launcher_flutter/examples/whalehaus artifacts/whalehaus-2.3.1.zip
+node scripts/theme-dev.js pack launcher_flutter/examples/whalehaus artifacts/whalehaus-2.4.0.zip
 node scripts/theme-dev.js serve launcher_flutter/examples/whalehaus 4173
 ```
 
-原包 SHA-256 为 `4834d44de5f3dc00da173118f95dc7b916bcad0b55c6e0eb68e70a05d480866f`。开发工具按包路径排序并固定 ZIP 日期，使用未改动的示例文件即可复现原包。另建自己的工程请运行 `node scripts/theme-dev.js init ../my-glass whalehaus`，新工程会使用新 ID。发布前请填写自己的名称、作者和版本，保留第三方许可。
+原包 SHA-256 为 `90dac1b246e7464db76ddcf6671cee0c1eee93b99e72b1ba8a5266b5ae160170`。开发工具按包路径排序并固定 ZIP 日期，使用未改动的示例文件即可复现原包。另建自己的工程请运行 `node scripts/theme-dev.js init ../my-glass whalehaus`，新工程会使用新 ID。发布前请填写自己的名称、作者和版本，保留第三方许可。
 
 输出目录需要预先存在。为避免覆盖已有主题包，打包工具拒绝覆盖已有文件。工具只打包声明的文件，README、浏览器预览文件和其他源码不会进入 ZIP。它检查资源路径、链接、文件存在性、重复声明、类型、UTF-8 和体积限制。宿主的导入校验仍是安装兼容性的最终判断，当前工具不代替完整 Flutter 协议校验。
+
+## 自定义弹窗
+
+在「外观与主题 → 玻璃与动效 → 自定义弹窗」可以调整边框、渐变、标题、正文和三类按钮，实时查看样例，分别保存浅色和深色偏好。要还原当前配色，点「恢复默认」后保存。「预览弹窗」使用当前排列，预览按钮不会修改配置。
+
+作者可直接改示例的 `theme.json`，也可复用 `ui/dialog-studio.js` 和 `ui/dialog-studio.css`。前者定义包的默认外观，后两者实现用户编辑器。命令 `dialogs` 列出所有分组和范围，`validate` 和 `pack` 会检查键名、取值、嵌套与明暗配色。见[全局弹窗](theme-self-draw.md#全局弹窗)。
 
 ## 跨平台多文件主题
 
@@ -78,6 +86,7 @@ node scripts/theme-dev.js init ../my-html-theme full
 |---|---|---|
 | `workspace` | 功能区与字段搜索、命令菜单及宿主工具栏 | Windows 4.10.0 / SDK 1.1 |
 | `minimal` | 最简完整 HTML 界面与 SDK 就绪流程 | 4.9.0 |
+| [`dialog`](../examples/dialog-theme) | 仅改弹窗。运行 `node scripts/theme-dev.js init my-dialog dialog` 生成带五类预览的工程 | 4.10.0 |
 | `color` | 纯颜色令牌，不含 HTML 或 JavaScript | 4.5.0 |
 | `partial` | 状态页替换、设置页叠加，其余保留原生 | 4.5.0 |
 | `full` | 潮汐工作台完整界面 | 4.9.0 |

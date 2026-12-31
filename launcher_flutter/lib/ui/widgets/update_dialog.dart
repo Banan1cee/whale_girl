@@ -36,7 +36,9 @@ Future<void> showUpdateDialog(
   }
   _showingUpdate = true;
   try {
-    await showDialog<void>(
+    await showLauncherDialog<void>(
+        variant: 'update',
+        title: '检查更新',
         context: context,
         barrierDismissible: false,
         builder: (_) => UpdateDialog(controller: controller, request: request));

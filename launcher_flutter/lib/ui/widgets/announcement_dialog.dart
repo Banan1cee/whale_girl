@@ -45,7 +45,9 @@ Future<void> _showAnnouncementFeedDialog(
 }) async {
   var readScheduled = false;
   Future<LauncherAnnouncementFeed>? pending;
-  await showDialog<void>(
+  await showLauncherDialog<void>(
+    variant: 'announcementCenter',
+    title: '公告',
     context: context,
     builder: (dialog) => LauncherDialog(
       width: 520,
@@ -105,7 +107,9 @@ Future<bool> showAnnouncementPopup(
   final checkUpdate = item.canCheckUpdate && onCheckUpdate != null;
   final hasAction = openUrl || checkUpdate;
   var shown = false;
-  final actionChosen = await showDialog<bool>(
+  final actionChosen = await showLauncherDialog<bool>(
+    variant: 'announcement',
+    title: item.title.isEmpty ? '公告' : item.title,
     context: context,
     barrierDismissible: false,
     builder: (dialog) {

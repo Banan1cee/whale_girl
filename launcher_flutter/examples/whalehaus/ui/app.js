@@ -23,7 +23,7 @@
   const keys = Object.keys(pages);
   const stats = { received: '收到', replied: '已回复', sent: '已发送', failed: '失败' };
   const defaultLinks = ['@edit-persona', '@voice-choices', '@new-reminder', 'plugins'];
-  const prefs = {night: false, still: false, solid: false, compact: false, glassStyle: 0, links: defaultLinks};
+  const prefs = {night: false, still: false, solid: false, compact: false, glassStyle: 0, dialogLayout: 0, dialogCustom: {}, links: defaultLinks};
   let active = false, page = 'status', capabilities = {}, app = {}, runtime = {};
   let timeAt = 0, lastStats, nextPoll, requestId = 0, prevCommand = 0, runtimeVersion = 0;
   let controls, backdrop, searchMode = 'pages';
@@ -90,11 +90,67 @@
     return Array.isArray(value) && value.length > 0 && value.length <= 4 &&
       value.every(k => typeof k === 'string' && (known(k) || controls?.actions.has(k) || featureMap.has(k))) && new Set(value).size === value.length;
   }
+  const opaqueDialogs = matchMedia('(prefers-reduced-transparency: reduce), (forced-colors: active)');
+  const dialogLayouts=['wrap','row','stack'];
+  const dialogNames=['右侧排列','左右等宽','上下排列'];
+  let lastDialogs='';
+  function dialogMode(custom=prefs.dialogCustom) {
+    const style={layout:dialogLayouts[prefs.dialogLayout],opacity:prefs.glassStyle ? .975 : .935};
+    const mode=prefs.night?'dark':'light';
+    if (prefs.night) style.dark=custom[mode]||{};
+    else Object.assign(style,custom[mode]||{});
+    return {dark:prefs.night,still:!smooth(),solid:prefs.solid||opaqueDialogs.matches,style};
+  }
+  function syncDialogs(){
+    if(!capabilities.dialogStyle||!sdk.dialogs?.configure)return;
+    const mode=dialogMode();
+    const key=JSON.stringify(mode);
+    if(lastDialogs===key)return;
+    lastDialogs=key;
+    sdk.dialogs.configure(mode).catch(()=>{
+      if(lastDialogs!==key)return;
+      lastDialogs='';
+      sdk.dialogs.configure(dialogMode({})).catch(()=>{});
+    });
+  }
+  async function previewLayout(style,danger=false){
+    const layout=prefs.dialogLayout;
+    try{
+      await sdk.dialogs.confirm({title:'弹窗按钮 · '+dialogNames[layout],
+        variant:danger?'danger':'whalehausPreview',danger,confirm:danger?'删除':'确定',cancel:'取消',style:{...style,layout:dialogLayouts[layout]},
+        message:'这是当前样式的预览。点击任一按钮都会关闭窗口，不会修改你的设置。'});
+    }catch(error){toast(hint(error,'无法打开弹窗预览。'));}
+  }
+  function editDialogs() {
+    const key=prefs.night?'dark':'light';
+    window.openDialogStudio({sdk,el,button,icon,night:prefs.night,current:prefs.dialogCustom[key]||{},
+      layout:dialogLayouts[prefs.dialogLayout],opacity:prefs.glassStyle ? .975 : .935,
+      preview:previewLayout,save:async patch=>{
+        const custom={...prefs.dialogCustom,[key]:patch};
+        const mode=dialogMode(custom);
+        await sdk.dialogs.configure(mode);
+        lastDialogs=JSON.stringify(mode);
+        await savePref('dialogCustom',custom);
+      }});
+  }
   function updatePref(key, value) {
+    if(key==='dialogCustom'){
+      prefs.dialogCustom=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+      syncDialogs();
+      return;
+    }
+    if(key==='dialogLayout'){
+      prefs.dialogLayout=[1,2].includes(value)?value:0;
+      const input=$('input[name=popupLayout][value="'+prefs.dialogLayout+'"]');
+      if(input)input.checked=true;
+      syncDialogs();
+      return;
+    }
     if (key === 'glassStyle') {
       const preset=value===1 ? 1:0;
       if (preset===prefs.glassStyle) return;
       prefs.glassStyle=preset;
+      syncDialogs();
       root.dataset.glassPreset = prefs.glassStyle ? 'ios27' : 'thick';
       backdrop?.refresh();
       const input = $('input[name=material][value="' + prefs.glassStyle + '"]');
@@ -119,6 +175,7 @@
     }
     if (key === 'compact') narrow();
     if (key==='still' || key==='night')syncStyle();
+    if (['night','solid','still'].includes(key))syncDialogs();
     if (key === 'still') {
       window.LiquidGlass?.setPreferences({motion:prefs.still ? 'reduced':'auto'});
       settleMotion();
@@ -402,9 +459,19 @@
       });
       group.append(line);
     }
+    if (sdk.dialogs?.confirm && capabilities.dialogs) {
+      const groupLabel=button('text-btn','预览弹窗');
+      groupLabel.addEventListener('click',()=>previewLayout());
+      const editButton=button('text-btn','自定义弹窗');
+      editButton.prepend(icon('edit'));
+      editButton.addEventListener('click',editDialogs);
+      const layouts=controls.choice('popupLayout',[[0,'靠右'],[1,'等宽'],[2,'纵向']],prefs.dialogLayout,v=>savePref('dialogLayout',v));
+      layouts.setAttribute('aria-label','弹窗按钮排列');
+      group.append(el('div','material popup-layout',editButton,layouts,groupLabel));
+    }
     const edit = button('text-btn','编辑快捷入口','action','edit');
     edit.append(icon('right'));
-    const about = panel('鲸鲸 · 玻璃构成', rows([['主题版本','2.3.1'],['鲸鲸版本', app.version],
+    const about = panel('鲸鲸 · 玻璃构成', rows([['主题版本','2.4.0'],['鲸鲸版本', app.version],
       ['主题接口',app.sdkVersion],['原创角色','上善无形']]),edit);
     // The glass renderer owns both pseudo-elements. Allocate actual layout
     // space to the illustrations so neither can sit over a switch.
@@ -420,7 +487,7 @@
   let features = [], featureMap = new Map(), current = '', handle, toolbar;
   const recent = new Map();
   let desk, focusPath;
-  const local = {id:'themes.glass',page:'themes',label:'玻璃与动效',keywords:'透明度 晶透 侧栏 夜间',actions:[]};
+  const local = {id:'themes.glass',page:'themes',label:'玻璃与动效',keywords:'透明度 晶透 侧栏 夜间 弹窗 按钮 边框 字体',actions:[]};
   const firstChoice = {persona:'persona.profile', themes:local.id};
   const shortcuts = {
     'status.overview':['power'], 'persona.presets':['create-preset','presets'],
@@ -586,6 +653,7 @@
         if (token===requestId) displayStats(data);
       } else if (force && current === local.id) {
         await Promise.all(Object.keys(prefs).map(readPref));
+        syncDialogs();
       } else if (force && !quiet && handle) {
         if (featureMap.get(current)?.actions.includes('refresh'))return await invoke('refresh');
         return await handle.refresh();
@@ -724,6 +792,7 @@
       ...keys.flatMap(k=>[el('h3','',label(k)),...features.filter(f=>f.page===k).map(f=>makeChoice(f.id,k,f.label))]));
     choices.scrollTop = 0;
     updateChoices();
+    sdk.dialogs?.decorate?.($('#editor'),'shortcuts');
     $('#editor').showModal();
   }
   function choose(index) {
@@ -783,6 +852,7 @@
     query.value='';
     filterPages();
     $('#results').scrollTop=0;
+    sdk.dialogs?.decorate?.($('#finder'),'search');
     $('#finder').showModal();
     if(document.activeElement!==query)query.focus({preventScroll:true});
   }
@@ -852,7 +922,7 @@
           if (error.code!=='USER_CANCELLED') toast(featureIssue(error));
         });
       case 'search': return find();
-      case 'info': return $('#about').showModal();
+      case 'info': sdk.dialogs?.decorate?.($('#about'),'about'); return $('#about').showModal();
       case 'mobileMenu': return drawer(true);
       case 'collapse': case 'shade':
         if (!mobile.matches) return savePref('compact',!prefs.compact);
@@ -1225,7 +1295,8 @@
       if (item && item.getAttribute('aria-selected') !== 'true') choose(Number(item.dataset.result));
     });
     listen(window,'pagehide',stop);
-    listen(reduced,'change',()=>{settleMotion();syncStyle();});
+    listen(reduced,'change',()=>{settleMotion();syncStyle();syncDialogs();});
+    listen(opaqueDialogs,'change',syncDialogs);
     listen(mobile,'change',narrow);
     listen(mini,'change',narrow);
     listen(document,'visibilitychange',() => {
@@ -1294,6 +1365,7 @@
       $('#startup').hidden = true;
       ticker = setInterval(() => { if (!document.hidden && !current && page==='status') clock(); },1000);
       await Promise.all(Object.keys(prefs).map(readPref));
+      syncDialogs();
       if (capabilities.featuresToolbar && !mobile.matches) {
         root.classList.add('integrated');
         try { toolbar = await sdk.features.toolbar('#systemBar',featureStyle()); }

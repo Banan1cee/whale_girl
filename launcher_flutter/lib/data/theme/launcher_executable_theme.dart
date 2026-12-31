@@ -426,7 +426,14 @@ class LauncherExecutableTheme {
           final html = text(entry);
           if (topBar.slots.isEmpty) topBar = ThemeTopBar.parse(html);
           final head = RegExp(r'<head\b[^>]*>', caseSensitive: false);
-          const sdk = '<script>$themeSdkScript</script>';
+          // 主题文案可能含有 HTML 结束标签。数据只能作为 JSON 字面量进入脚本。
+          final popup = jsonEncode(package.dialogStyle.values)
+              .replaceAll('<', r'\u003c')
+              .replaceAll('>', r'\u003e')
+              .replaceAll('&', r'\u0026');
+          final code = themeSdkScript.replaceFirst(
+              'window.whalePreviewDialog||{}', popup);
+          final sdk = '<script>$code</script>';
           final secured = secureLauncherThemeHtml(
             head.hasMatch(html)
                 ? html.replaceFirstMapped(head, (m) => '${m[0]}$sdk')

@@ -237,7 +237,9 @@ extension _StickerPackDialogs on _StickersPageState {
     final suggestedId = packGroupId.isNotEmpty
         ? _packSlug('$packGroupId-share')
         : _packSlug(safeLabel);
-    final result = await showDialog<Map<String, dynamic>>(
+    final result = await showLauncherDialog<Map<String, dynamic>>(
+      variant: 'packExport',
+      title: '制作分享表情包',
       context: context,
       barrierDismissible: false,
       builder: (_) => _StickerPackExportDialog(
@@ -401,7 +403,9 @@ extension _StickerPackDialogs on _StickersPageState {
         (manifest['imageCount'] as num?)?.toInt() ??
         images.length;
     final previewSha = '${preview['sha256'] ?? ''}'.trim();
-    final accepted = await showDialog<bool>(
+    final accepted = await showLauncherDialog<bool>(
+      variant: 'packPreview',
+      title: title,
       context: context,
       barrierDismissible: false,
       builder: (_) => _StickerPackPreviewDialog(

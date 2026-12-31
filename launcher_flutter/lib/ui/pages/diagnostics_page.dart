@@ -396,7 +396,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       // 外部备份文件仍可恢复；快照列表失败时在选择界面说明原因。
     }
     if (!mounted) return;
-    final source = await showDialog<String>(
+    final source = await showLauncherDialog<String>(
+      variant: 'diagnostics',
+      title: '选择记忆备份',
       context: context,
       builder: (dialogContext) => LauncherDialog(
         title: const H2('选择记忆备份'),

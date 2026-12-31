@@ -63,8 +63,9 @@ async function main() {
     write('ui/title.txt', 'x'.repeat(262145));
     assert.throws(() => validate(dir));
     const example = validate(path.join(__dirname, '../launcher_flutter/examples/whalehaus'));
-    assert.equal(example.files.size, 17);
-    assert.equal(example.manifest.version, '2.3.1');
+    assert.equal(example.files.size, 19);
+    for (const ext of ['css','js']) assert.ok(example.files.has('ui/dialog-studio.' + ext));
+    assert.equal(example.manifest.version, '2.4.0');
     // 整窗快照会阻塞高刷新率下的连续收展。只允许主题内部对局部元素做补间。
     const app = example.files.get('ui/app.js').toString();
     const css = example.files.get('ui/style.css').toString();
@@ -77,7 +78,7 @@ async function main() {
     for(const cls of ['.tab-marker','.surface-light','--cut'])assert.equal(sheet.includes(cls),true,cls);
     for(const asset of ['jingjing.png','working.webp','preferences.webp'])assert.ok(example.files.has('ui/'+asset));
     assert.equal(createHash('sha256').update(zip(example.files)).digest('hex'),
-      '4834d44de5f3dc00da173118f95dc7b916bcad0b55c6e0eb68e70a05d480866f');
+      '90dac1b246e7464db76ddcf6671cee0c1eee93b99e72b1ba8a5266b5ae160170');
     const project = path.join(dir, 'my-glass');
     initialize(project, 'whalehaus');
     const files = validate(project).files;

@@ -14,6 +14,7 @@ void main() {
     final fields = await ThemeSettingsFields.load();
     final live = {
       'sdk': LauncherThemePackage.currentSdk,
+      'dialogStyle': themeDialogContract,
       'permissions': LauncherThemePackage.permissionNames.toList(),
       'features': [for (final f in ThemeFeature.catalog) f.describe()],
       'models': {

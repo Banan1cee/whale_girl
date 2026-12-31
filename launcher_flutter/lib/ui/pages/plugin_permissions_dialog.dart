@@ -17,7 +17,9 @@ Future<PluginInstallPermissions?> showPluginPermissionsDialog(
       manifest.calls.any(pluginIndependentlyApprovedCalls.contains);
   var fullAccess = false;
   var chatAccess = false;
-  return showDialog<PluginInstallPermissions>(
+  return showLauncherDialog<PluginInstallPermissions>(
+    variant: 'permissions',
+    title: '${enabled ? '更新权限' : '启用'} ${manifest.name}',
     context: context,
     barrierDismissible: false,
     builder: (dialogContext) => StatefulBuilder(

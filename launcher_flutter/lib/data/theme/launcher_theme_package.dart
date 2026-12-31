@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 
 import '../../ui/tokens/launcher_tokens.dart';
 
+part 'theme_dialog_style.dart';
+
 class LauncherThemeException implements Exception {
   const LauncherThemeException(this.message);
 
@@ -32,6 +34,7 @@ class LauncherThemePackage {
     required this.dialogSurface,
     required this.dialogBorder,
     required this.dialogCorner,
+    this.dialogStyle = const LauncherDialogStyle(),
     this.backgroundImage = '',
     this.backgroundHtml = '',
     this.backgroundScript = '',
@@ -85,6 +88,7 @@ class LauncherThemePackage {
   final Color? dialogSurface;
   final Color? dialogBorder;
   final int dialogCorner;
+  final LauncherDialogStyle dialogStyle;
   final String backgroundImage;
   final String backgroundHtml;
   final String backgroundScript;
@@ -219,8 +223,12 @@ class LauncherThemePackage {
             if ((spacing - 1).abs() > 0.001)
               'spacing': double.parse(spacing.toStringAsFixed(3)),
           },
-        if (dialogSurface != null || dialogBorder != null || dialogCorner >= 0)
+        if (!dialogStyle.isEmpty ||
+            dialogSurface != null ||
+            dialogBorder != null ||
+            dialogCorner >= 0)
           'dialog': <String, dynamic>{
+            ...dialogStyle.values,
             if (dialogSurface != null) 'surface': toHex(dialogSurface!),
             if (dialogBorder != null) 'border': toHex(dialogBorder!),
             if (dialogCorner >= 0) 'corner': dialogCorner,
@@ -355,15 +363,13 @@ class LauncherThemePackage {
     Color? dialogBorder;
     var dialogCorner = -1;
     final dialog = decoded['dialog'];
+    final dialogStyle = decoded.containsKey('dialog')
+        ? LauncherDialogStyle.parse(dialog)
+        : const LauncherDialogStyle();
     if (dialog != null) {
       if (dialog is! Map<String, dynamic>) {
         throw const LauncherThemeException('dialog 必须是对象。');
       }
-      _rejectUnknown(
-        dialog,
-        const <String>{'surface', 'border', 'corner'},
-        'dialog',
-      );
       if (dialog.containsKey('surface')) {
         dialogSurface = _parseHex(dialog['surface'], 'dialog.surface');
       }
@@ -403,8 +409,7 @@ class LauncherThemePackage {
         throw const LauncherThemeException('background 必须且只能指定 image 或 html。');
       }
       if (background.containsKey('image')) {
-        backgroundImage =
-            assetPath(background['image'], 'background.image');
+        backgroundImage = assetPath(background['image'], 'background.image');
       } else {
         backgroundHtml = assetPath(background['html'], 'background.html');
         if (!RegExp(r'\.html?$', caseSensitive: false)
@@ -476,6 +481,7 @@ class LauncherThemePackage {
       dialogSurface: dialogSurface,
       dialogBorder: dialogBorder,
       dialogCorner: dialogCorner,
+      dialogStyle: dialogStyle,
       backgroundImage: backgroundImage,
       backgroundHtml: backgroundHtml,
       backgroundScript: backgroundScript,
@@ -845,33 +851,7 @@ class LauncherThemePackage {
           }
         }
       }
-      final specs = <String, Map<String, List<num>>>{
-        'checkbox': {
-          'size': [12, 28],
-          'radius': [0, 12],
-          'gap': [2, 20]
-        },
-        'dropdown': {
-          'height': [28, 72],
-          'radius': [0, 28],
-          'padding': [4, 24]
-        },
-        'slider': {
-          'trackHeight': [2, 12],
-          'thumbRadius': [6, 18]
-        },
-        'chip': {
-          'height': [24, 48],
-          'radius': [0, 24]
-        },
-        'switch': {
-          'padding': [0, 16]
-        },
-        'progress': {
-          'thickness': [1, 12],
-          'radius': [0, 12]
-        },
-      };
+      const specs = _themeControlRanges;
       final switchControl = controls['switch'];
       object(switchControl, 'controls.switch', const {'padding', 'tapTarget'});
       if (switchControl is Map<String, dynamic> &&
@@ -913,12 +893,18 @@ class LauncherThemePackage {
       backgroundHtml.isNotEmpty;
 
   bool get isEmpty =>
-      colors.isEmpty &&
-      fontFamily.isEmpty &&
-      corner < 0 &&
+      _withoutPageStyles &&
       dialogSurface == null &&
       dialogBorder == null &&
       dialogCorner < 0 &&
+      dialogStyle.isEmpty;
+
+  bool get isDialogOnly => _withoutPageStyles && !isEmpty;
+
+  bool get _withoutPageStyles =>
+      colors.isEmpty &&
+      fontFamily.isEmpty &&
+      corner < 0 &&
       (fontScale - 1).abs() < 0.001 &&
       (spacing - 1).abs() < 0.001 &&
       backgroundImage.isEmpty &&
@@ -949,7 +935,9 @@ class LauncherThemePackage {
     }
     if (text != null &&
         dialogSurface != null &&
-        contrastRatio(text, dialogSurface!) < textContrast) {
+        contrastRatio(dialogStyle.group('body').color('color') ?? text,
+                dialogSurface!) <
+            textContrast) {
       throw const LauncherThemeException(
         '正文色和弹窗底色对比度不足（需要 4.5 以上）。',
       );
@@ -966,6 +954,8 @@ class LauncherThemePackage {
         'dialog=${toHexOrEmpty(dialogSurface)}',
         'dialogBorder=${toHexOrEmpty(dialogBorder)}',
         'dialogCorner=$dialogCorner',
+        if (!dialogStyle.isEmpty)
+          'dialogStyle=${jsonEncode(dialogStyle.values)}',
         'background=$backgroundImage|$backgroundHtml|$backgroundScript',
         'backgroundFit=$backgroundFit',
         'backgroundBlur=$backgroundBlur',
@@ -1129,6 +1119,8 @@ class LauncherChromeTokens {
     this.spacingScale = 1,
     this.cornerBase = LauncherTokens.radiusCard,
     this.dialogCornerBase = LauncherTokens.radiusDialog,
+    this.dialogStyle = const LauncherDialogStyle(),
+    this.dialogPreferences = const LauncherDialogPreferences(),
     this.dialogSurface,
     this.dialogBorder,
     this.navigationLayout = 'sidebar',
@@ -1180,6 +1172,8 @@ class LauncherChromeTokens {
   final double spacingScale;
   final double cornerBase;
   final double dialogCornerBase;
+  final LauncherDialogStyle dialogStyle;
+  final LauncherDialogPreferences dialogPreferences;
   final Color? dialogSurface;
   final Color? dialogBorder;
   final String navigationLayout,
@@ -1227,7 +1221,69 @@ class LauncherChromeTokens {
     return FontWeight.values[((weight ~/ 100) - 1).clamp(0, 8)];
   }
 
-  factory LauncherChromeTokens.fromPackage(LauncherThemePackage package) {
+  /// 同一功能页可以用紧凑表单，选择器则使用独立的控件尺寸。
+  LauncherChromeTokens forDialog(LauncherDialogStyle style) {
+    final controls = style.group('controls');
+    if (controls.isEmpty) return this;
+    final box = controls.group('checkbox');
+    final toggles = controls.group('switch');
+    final dropdown = controls.group('dropdown');
+    final slider = controls.group('slider');
+    final chip = controls.group('chip');
+    final progress = controls.group('progress');
+    return LauncherChromeTokens(
+      fontFamily: fontFamily,
+      fontScale: fontScale,
+      spacingScale: spacingScale,
+      cornerBase: cornerBase,
+      dialogCornerBase: dialogCornerBase,
+      dialogStyle: dialogStyle,
+      dialogPreferences: dialogPreferences,
+      dialogSurface: dialogSurface,
+      dialogBorder: dialogBorder,
+      navigationLayout: navigationLayout,
+      navigationStyle: navigationStyle,
+      navigationLabels: navigationLabels,
+      navigationWidth: navigationWidth,
+      navigationItemLabels: navigationItemLabels,
+      navigationItemIcons: navigationItemIcons,
+      navigationGroupLabels: navigationGroupLabels,
+      topBarStyle: topBarStyle,
+      topBarHeight: topBarHeight,
+      topBarBrandTitle: topBarBrandTitle,
+      topBarBrandIcon: topBarBrandIcon,
+      topBarShowVersion: topBarShowVersion,
+      topBarShowStatus: topBarShowStatus,
+      topBarActions: topBarActions,
+      buttonStyle: buttonStyle,
+      buttonHeight: buttonHeight,
+      buttonRadius: buttonRadius,
+      inputStyle: inputStyle,
+      inputHeight: inputHeight,
+      inputRadius: inputRadius,
+      checkboxAsSwitch:
+          box.string('style', checkboxAsSwitch ? 'switch' : 'box') == 'switch',
+      checkboxSize: box.number('size', checkboxSize),
+      checkboxRadius: box.number('radius', checkboxRadius),
+      checkboxGap: box.number('gap', checkboxGap),
+      dropdownHeight: dropdown.number('height', dropdownHeight),
+      dropdownRadius: dropdown.number('radius', dropdownRadius),
+      dropdownPadding: dropdown.number('padding', dropdownPadding),
+      sliderTrackHeight: slider.number('trackHeight', sliderTrackHeight),
+      sliderThumbRadius: slider.number('thumbRadius', sliderThumbRadius),
+      chipHeight: chip.number('height', chipHeight),
+      chipRadius: chip.number('radius', chipRadius),
+      switchPadding: toggles.number('padding', switchPadding),
+      switchTapTarget: toggles.string('tapTarget', switchTapTarget),
+      progressThickness: progress.number('thickness', progressThickness),
+      progressRadius: progress.number('radius', progressRadius),
+      typography: typography,
+    );
+  }
+
+  factory LauncherChromeTokens.fromPackage(LauncherThemePackage package,
+      {LauncherDialogPreferences preferences =
+          const LauncherDialogPreferences()}) {
     return LauncherChromeTokens(
       fontFamily: _platformFont(package.fontFamily),
       fontScale: package.fontScale,
@@ -1240,6 +1296,8 @@ class LauncherChromeTokens {
           : package.corner >= 0
               ? package.corner.toDouble()
               : LauncherTokens.radiusDialog,
+      dialogStyle: package.dialogStyle.merge(preferences.style),
+      dialogPreferences: preferences,
       dialogSurface: package.dialogSurface,
       dialogBorder: package.dialogBorder,
       navigationLayout: _chrome(package, 'navigation', 'layout', 'sidebar'),
@@ -1604,7 +1662,7 @@ void validateThemeAgainstPalette(LauncherThemePackage package) {
         contrastRatio(colors.text, colors.cardBg) <
             LauncherThemePackage.textContrast ||
         contrastRatio(
-                colors.text,
+                package.dialogStyle.group('body').color('color') ?? colors.text,
                 (package.dialogSurface ?? colors.popupBg)
                     .withValues(alpha: 1)) <
             LauncherThemePackage.textContrast) {

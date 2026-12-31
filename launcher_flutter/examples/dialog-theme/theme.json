@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "evening-dialog",
+  "name": "夜航",
+  "dialog": {
+    "surface": "#241A4B",
+    "surfaceEnd": "#49305E",
+    "border": "#F4D595",
+    "borderStyle": "double",
+    "borderWidth": 4,
+    "corner": 12,
+    "barrier": "#140D44",
+    "barrierOpacity": 0.34,
+    "shadow": "#BE84FF",
+    "shadowOpacity": 0.28,
+    "padding": 24,
+    "motion": "slideUp",
+    "duration": 190,
+    "title": {"icon": "star", "iconColor": "#FFE19A", "color": "#F6F9FF", "size": 25},
+    "body": {"size": 15, "color": "#F0E8FF", "lineHeight": 1.62},
+    "input": {"surface": "#241A4B", "color": "#F0E8FF", "focus": "#FFE19A"},
+    "button": {"corner": 10, "height": 40, "padding": 16, "size": 13, "weight": 600},
+    "confirm": {"surface": "#FFE19A", "color": "#321E36", "icon": "next", "iconPosition": "end", "borderWidth": 0},
+    "cancel": {"surface": "#241A4B", "color": "#E9DBFF", "border": "#E9DBFF", "borderStyle": "dashed"},
+    "danger": {"surface": "#A4262C", "color": "#FFFFFF", "icon": "warning"},
+    "variants": {
+      "prompt": {"title": {"icon": "edit"}, "confirm": {"text": "保存"}},
+      "update": {"actions": {"下载完整包": {"text": "完整下载", "icon": "download"}}}
+    },
+    "byTitle": {
+      "新建工作区": {
+        "title": {"text": "{text} · 夜航"},
+        "confirm": {"text": "创建"},
+        "cancel": {"text": "稍后"},
+        "actionAlign": "start"
+      }
+    }
+  }
+}

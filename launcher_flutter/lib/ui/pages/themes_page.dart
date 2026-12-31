@@ -416,7 +416,7 @@ class _ThemesPageState extends State<ThemesPage> {
                         onPressed: _busyId == null ? _restoreBuiltIn : null,
                         child: const Text('恢复内置'))),
               BuiltInAppearanceEditor(controller: c),
-            ] else if (section == null && _native)
+            ] else if (section == null && (_native || c.activeTheme?.isDialogOnly == true))
               ExpansionTile(
                 title: const Text('自定义内置外观'),
                 children: [BuiltInAppearanceEditor(controller: c)],

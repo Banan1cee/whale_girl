@@ -636,7 +636,9 @@ class _PersonaPageState extends State<PersonaPage> {
   }
 
   Future<void> _editMasterAccount([int? index]) async {
-    final picked = await showDialog<List<Map<String, String>>>(
+    final picked = await showLauncherDialog<List<Map<String, String>>>(
+      variant: 'owners',
+      title: '绑定主人私聊',
       context: context,
       builder: (_) => OwnerChatPicker(
         api: c.api,

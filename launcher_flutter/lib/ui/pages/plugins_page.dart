@@ -2304,35 +2304,15 @@ class _PluginsPageState extends State<PluginsPage> {
           _detailPersona == null &&
           _detailStickerPack != null)
         Positioned.fill(child: _stickerPackDetail(_detailStickerPack!)),
-      if (!_disclaimerAccepted && _documentTitle == null) ...[
-        const Positioned.fill(
-            child: ModalBarrier(dismissible: false, color: Color(0x99000000))),
+      if (!_disclaimerAccepted && _documentTitle == null)
         Positioned.fill(
-            child: Center(
-                child: SingleChildScrollView(
-                    child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: LauncherCard(
-                color: (LauncherTheme.of(context).tokens.dialogSurface ??
-                        LauncherTheme.of(context).colors.popupBg)
-                    .withValues(alpha: 1),
-                child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const H2('插件免责声明'),
-                      const SizedBox(height: 12),
-                      const Small(
-                          '插件由第三方作者提供。检测通过不代表代码无害。插件可能读取聊天、访问文件或执行系统命令。4 级 Node 插件以当前用户权限运行，不是沙箱。请只安装你信任的插件。'),
-                      const SizedBox(height: 12),
-                      LauncherButton('阅读完整免责声明',
-                          onPressed: () => _showDocument('插件免责声明')),
-                    ])),
-          ),
-        )))),
-      ],
+            child: LauncherPaneDialog(
+          variant: 'pluginDisclaimer',
+          title: '插件免责声明',
+          message: '插件由第三方作者提供。检测通过不代表代码无害。插件可能读取聊天、访问文件或执行系统命令。4 级 Node 插件以当前用户权限运行，不是沙箱。请只安装你信任的插件。',
+          action: LauncherButton('阅读完整免责声明',
+              onPressed: () => _showDocument('插件免责声明')),
+        )),
     ]);
   }
 

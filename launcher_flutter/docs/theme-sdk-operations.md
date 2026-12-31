@@ -20,6 +20,10 @@ initialize().catch(showInitializationError);
 
 宿主收到通知后可以完成候选主题切换。主题不要在初始化之前立即报告就绪。未知或失效主题会被宿主拒绝。
 
+## 弹窗操作
+
+在 4.10 的可见交互页中检查 `capabilities.get()` 返回的 `dialogs`、`dialogStyle`。用户点击或按键后可使用一次 `dialogs.show`。确认、输入完成或选中操作后，可以紧接着提交一次相关业务请求。取消、点遮罩或后台脚本都不能代替用户操作。样式的读取与配置不消耗输入。具体参数见[弹窗配置示例](theme-self-draw.md#全局弹窗)。
+
 ## 权限声明及能力检查
 
 以下字段位于 theme.json 顶层，与 ui 同级。plugin.json 仍使用 whale-plugin/1 主题清单，不将主题权限写成插件 calls。
@@ -40,7 +44,7 @@ initialize().catch(showInitializationError);
 }
 ```
 
-声明只提供接口申请依据。运行控制和提醒创建/取消每次仍需用户在宿主原生确认窗口同意，主题不能自行代替用户确认。`reminders.read` 会向主题开放本机提醒列表中的对象、正文、时间和状态；只在界面确实需要时声明。存储接口仅访问当前主题 ID 对应的独立数据，不开放其他主题、启动器配置或任意文件。
+4.10 配套版按清单开放能力。激活主题后，用户点击或键盘操作可直接触发对应请求。主题无需重复申请授权。重启内核和提醒操作保留原版的业务确认。`reminders.read` 会向主题开放本机提醒列表中的对象、正文、时间和状态；只在界面确实需要时声明。存储接口仅访问当前主题 ID 对应的独立数据，不开放其他主题、启动器配置或任意文件。
 
 ```js
 const capabilities = await whale.capabilities.get();
@@ -52,7 +56,7 @@ preferencesButton.hidden = !capabilities.storage;
 
 ## 运行控制
 
-`whale.runtime.start()`、`stop()` 和 `restart()` 返回 Promise，成功结果为 null。没有参数。宿主会显示原生确认并执行现有运行控制逻辑。
+`whale.runtime.start()`、`stop()` 和 `restart()` 返回 Promise，成功结果为 null。没有参数。启停直接沿用原版操作，重启内核保留原版确认。
 
 ```js
 startButton.addEventListener('click', async () => {
@@ -67,7 +71,7 @@ startButton.addEventListener('click', async () => {
 });
 ```
 
-运行控制请求等待上限为 60 秒。超时表示调用方不再等待，已经开始的宿主操作可能继续完成。通过后续运行状态查询或订阅了解实际结果，避免自动重复发出启停请求。取消授权返回 PERMISSION_DENIED，同一通信桥已有控制请求时返回 BUSY，宿主执行失败返回 RUNTIME_OPERATION_FAILED。
+运行控制请求等待上限为 60 秒。超时表示调用方不再等待，已经开始的宿主操作可能继续完成。通过后续运行状态查询或订阅了解实际结果，避免自动重复发出启停请求。未声明能力或拒绝重启会返回 `PERMISSION_DENIED`，同一通信桥已有控制请求时返回 BUSY，宿主执行失败返回 RUNTIME_OPERATION_FAILED。
 
 ## 提醒
 
@@ -77,7 +81,7 @@ startButton.addEventListener('click', async () => {
 | `whale.reminders.create({chatId, text, dueAt, chatType?})` | `reminders.write` | 创建提醒；dueAt 必须是未来 Unix 毫秒，chatType 可为 `private` 或 `group` |
 | `whale.reminders.cancel(id)` | `reminders.write` | 取消指定提醒 |
 
-创建和取消都会先弹出宿主原生确认框；用户拒绝时返回 `PERMISSION_DENIED`，确认后再调用内核现有提醒能力。拒绝、网络错误或提醒规则校验失败都不会被主题包装成成功。提醒操作等待上限为 60 秒，主题切换后结果会以 `THEME_INACTIVE` 返回。初始化期间只能调用 `app.getInfo`、`runtime.getStatus`、`capabilities.get`、`navigation.getCurrent`、`settings.get`、`persona.list` 与 `storage.get`；提醒列表、人设正文等其余读取也要等主题激活后再调用。
+创建前核对收件人、正文和发送时间，取消前沿用提醒页确认。放弃操作会返回 `USER_CANCELLED`，确认后调用现有提醒接口。拒绝、网络错误或提醒规则校验失败都不会被主题包装成成功。提醒操作等待上限为 60 秒，主题切换后结果会以 `THEME_INACTIVE` 返回。初始化期间只能调用 `app.getInfo`、`runtime.getStatus`、`capabilities.get`、`navigation.getCurrent`、`settings.get`、`persona.list` 与 `storage.get`；提醒列表、人设正文等其余读取也要等主题激活后再调用。
 
 ```js
 const capabilities = await whale.capabilities.get();
@@ -104,7 +108,7 @@ if (capabilities.remindersWrite) {
 |---|---|---|
 | `stickers.getStatus()` | `stickers.read` | `{enabled,total,categories:[{id,label,count}]}`，计数由有效逻辑条目计算 |
 | `stickers.list({limit?,category?})` | `stickers.read` | `[{id,category,label,tags}]`；limit 为 1～100，默认 100；category 支持内置、自定义 `x:` 和包分类 `pack:` |
-| `stickers.rescan()` | `stickers.write` | 逐次原生确认后重扫现有目录，成功返回 null；等待上限 60 秒，不发送图片 |
+| `stickers.rescan()` | `stickers.write` | 按原版流程重扫现有目录，成功返回 null；等待上限 60 秒，不发送图片 |
 | `diagnostics.summary()` | `diagnostics.read` | 运行/就绪/桥接/微信布尔状态、运行时长、hasError、四项计数和有限桥接状态 |
 | `plugins.list({limit?})` | `plugins.read` | 只返回 `{id,name,version,kind,enabled}`，按 ID 排序，limit 为 1～100，默认 100 |
 
@@ -146,7 +150,7 @@ document.body.classList.toggle('compact', appearance?.compact === true);
 
 ## 外观设置与窗口
 
-`whale.settings.get()` 需要 `settings.read`，只返回 theme、monet、textHalo、backdropOpacity 和 surfaceOpacity。`whale.settings.update(patch)` 需要 `settings.write` 并由宿主逐次原生确认，修改的是鲸鲸宿主共用的外观设置，不是主题包 `settings` 字段声明的主题专属偏好。更新不能传入密钥、路径或任意业务配置。`capabilities.get()` 提供 `settingsRead` 和 `settingsWrite` 标志；主题应结合能力查询安排界面，并处理 `PERMISSION_DENIED`。
+`whale.settings.get()` 需要 `settings.read`，只返回 theme、monet、textHalo、backdropOpacity 和 surfaceOpacity。`whale.settings.update(patch)` 需要 `settings.write`，调用前提交待保存的编辑。它修改鲸鲸共用的外观设置。主题包 `settings` 声明的专属偏好使用主题存储。更新不能传入密钥、路径或任意业务配置。`capabilities.get()` 提供 `settingsRead` 和 `settingsWrite` 标志；主题应结合能力查询安排界面，并处理 `PERMISSION_DENIED`。
 
 `whale.window.minimize()`、`maximize()` 和 `restore()` 均无参数，需要 `window` 声明和当前活动身份。它们复用桌面窗口宿主，不提供任意进程操作。请先查询能力并保留宿主恢复入口。
 
@@ -156,7 +160,7 @@ document.body.classList.toggle('compact', appearance?.compact === true);
 
 主题包 `settings` 元数据会在原生“外观与主题”页生成布尔和数字设置控件，值存于当前主题命名空间。HTML 主题可用同一 `key` 调用 `whale.storage.get/set` 读回或修改。主题管理页保存的是用户对当前主题的设置；清除主题包不会清除此命名空间，卸载也保留它，便于重新安装后恢复偏好。原生管理页可保存声明过的设置；HTML 调用 `storage.*` 仍需声明 `storage` 权限，只能存取当前主题自己的隔离空间。
 
-公开 JavaScript 接口以随版本提供的 whale.d.ts 为准。通信桥必须在切换前进行原生确认和未保存编辑保护，异步确认后复查活动主题。全部页面操作映射见 [业务接口映射](theme-business-interfaces.md)。
+公开 JavaScript 接口以随版本提供的 whale.d.ts 为准。切换预设前核对未保存的编辑，异步操作结束后复查活动主题。全部页面操作映射见 [业务接口映射](theme-business-interfaces.md)。
 
 ## 验证范围
 
@@ -164,18 +168,18 @@ document.body.classList.toggle('compact', appearance?.compact === true);
 
 上述契约由 SDK、通信桥、存储和主题切换回归测试覆盖。浏览器模拟 SDK 为预览提供内存版的运行控制、设置读写、人设、提醒和主题存储操作，并派发 `whale-preview:operation`；它不模拟宿主原生确认、拒绝、权限失败，也不跨进程持久化。本文只承诺已列出的接口；完整配置、界面未开放的业务与插件执行管理仍需通过原生页面完成。
 
-## 扩展业务接口（4.9.0）
+## 4.10 扩展业务接口
 
 | 接口 | 权限与范围 |
 |---|---|
 | `voice.getStatus/getSettings/providers/models(provider)/voices(provider,model)` | `voice.read`；有限语音设置和逻辑选项，无密钥、设备路径和 Profiles |
-| `voice.update(patch)` | `voice.write` + 原生确认；有限开关、概率、超时、语速及经真实目录验证的服务商/模型/音色 |
-| `moments.getSettings/update(patch)` | `moments.read/write`；有限发表设置，写入原生确认，不直接发表 |
+| `voice.update(patch)` | `voice.write`。有限开关、概率、超时、语速及经真实目录验证的服务商/模型/音色 |
+| `moments.getSettings/update(patch)` | `moments.read/write`；只写入允许的设置，不直接发表 |
 | `moments.list({limit?})` | 独立 `moments.content.read`；已有快照中的 id/text/time/author，1～100条，不触发读取任务、不返回图片路径 |
-| `persona.get/update(patch,expectedSourcePreset)` | 独立 `persona.content.read/write`；固定人设正文与有限响应参数，写入原生确认，并比较当前预设来源；冲突返回 PERSONA_CONFLICT |
-| `persona.presets.list/create(name,expectedSourcePreset)/rename(id,name)/delete(id)` | `persona.presets.read/write`；管理写入原生确认，另存会切换来源并淘汰旧草稿，不开放任意文件导入导出路径 |
-| `bridge.getStatus/restart()` | `bridge.read/control`；固定连接状态，重启原生确认，不返回账号、窗口标题或 PID |
-| `reminders.getSettings/updateSettings(patch)` | `reminders.settings.read/write`；仅 enabled/maxPerDay/quietAfterMinutes，原生确认后写入固定配置键 |
+| `persona.get/update(patch,expectedSourcePreset)` | 独立 `persona.content.read/write`；固定人设正文与有限响应参数，写入前比较当前预设来源；冲突返回 PERSONA_CONFLICT |
+| `persona.presets.list/create(name,expectedSourcePreset)/rename(id,name)/delete(id)` | `persona.presets.read/write`；删除沿用原版确认，另存会切换来源并淘汰旧草稿，不开放任意文件导入导出路径 |
+| `bridge.getStatus/restart()` | `bridge.read/control`；固定连接状态，按原版流程重启桥接，不返回账号、窗口标题或 PID |
+| `reminders.getSettings/updateSettings(patch)` | `reminders.settings.read/write`；仅 enabled/maxPerDay/quietAfterMinutes，校验后写入固定配置键 |
 
 这些接口均在候选阶段被拒绝，必须等待激活。设置写入和管理操作等待上限 60 秒，语音选项目录查询也使用 60 秒；实际写入前再次核对期限、活动身份和权限，排队超时不开始晚写入。语音不支持的平台返回 supported:false，修改返回 UNSUPPORTED_PLATFORM。
 

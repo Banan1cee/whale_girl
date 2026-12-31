@@ -1728,7 +1728,9 @@ class _StickersPageState extends State<StickersPage> {
         _sourceFilter = 'all';
       });
 
-  Future<void> _recentDeliveries() => showDialog<void>(
+  Future<void> _recentDeliveries() => showLauncherDialog<void>(
+      variant: 'delivery',
+      title: '最近发图',
       context: context,
       builder: (_) => _StickerDeliveriesDialog(controller: c));
 

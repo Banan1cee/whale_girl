@@ -566,6 +566,7 @@ window.createWhaleWorkspace = function createWhaleWorkspace(ui) {
     list.append(act('打开完整编辑器',()=>{modal.close();return state.trusted();}));
     modal.addEventListener('close',()=>modal.remove(),{once:true});
     document.body.append(modal);
+    sdk.dialogs?.decorate?.(modal,'commands');
     modal.showModal();
   }
 

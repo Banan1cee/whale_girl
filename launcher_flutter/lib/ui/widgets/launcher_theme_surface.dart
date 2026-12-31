@@ -243,8 +243,9 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   @override
   void didUpdateWidget(covariant _HtmlSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.page != widget.page || oldWidget.theme != widget.theme)
+    if (oldWidget.page != widget.page || oldWidget.theme != widget.theme) {
       _actions.clear();
+    }
     if (oldWidget.startupStep != widget.startupStep) _publishStep();
     if (oldWidget.featureSearch != widget.featureSearch) {
       oldWidget.featureSearch?.removeListener(_openSearch);
@@ -483,6 +484,14 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
                 final response =
                     await (widget.onThemeAsyncRequest?.call(payload) ??
                         widget.onThemeRequest!(payload));
+                if (payload['method'] == 'dialogs.show' &&
+                    response['ok'] == true &&
+                    (response['result'] == true ||
+                        response['result'] is String) &&
+                    mounted &&
+                    _visible) {
+                  _actions.confirmed();
+                }
                 return correlateThemeHostResponse(id, response);
               });
         }

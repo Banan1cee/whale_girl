@@ -1591,6 +1591,13 @@ class PluginMarketService {
             'theme.json 的 id 必须与插件清单 id 一致。',
           );
         }
+        final dialogMinimum = themeDialogContract['minAppVersion'] as String;
+        if (theme.dialogStyle.values.keys.any(
+                (key) => !const {'surface', 'border', 'corner'}.contains(key)) &&
+            _compareNumericVersions(manifest.minAppVersion, dialogMinimum) < 0) {
+          throw PluginMarketException(
+              '扩展弹窗样式要求 minAppVersion 至少为 $dialogMinimum。');
+        }
         final expectedFiles = <String>{'plugin.json', manifest.entry};
         if (manifest.isExecutableTheme && theme.hasResources) {
           final executable = LauncherExecutableTheme.parse(

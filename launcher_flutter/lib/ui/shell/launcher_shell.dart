@@ -6,6 +6,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../app/launcher_announcement_inbox.dart';
 import '../../app/launcher_controller.dart';
 import '../../app/theme/theme_bridge.dart';
+import '../../app/theme/theme_dialog_request.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/theme_web_document.dart';
@@ -144,19 +145,21 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
         _closing = false;
         return;
       }
-      final choice = await showDialog<bool>(
+      final choice = await showLauncherDialog<bool>(
+        variant: 'close',
+        title: '关闭鲸鲸',
         context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('关闭鲸鲸'),
-          content: const Text('关闭窗口后是否继续后台运行？'),
+        builder: (context) => LauncherDialog(
+          width: 460,
+          title: const H2('关闭鲸鲸'),
           actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('继续后台运行')),
-            TextButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('停止运行')),
+            LauncherButton('继续后台运行',
+                onPressed: () => Navigator.pop(context, false)),
+            LauncherButton('停止运行',
+                kind: LauncherButtonKind.primary,
+                onPressed: () => Navigator.pop(context, true)),
           ],
+          child: const Text('关闭窗口后是否继续后台运行？'),
         ),
       );
       if (choice == null) {
@@ -183,6 +186,61 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       await _flushBeforeWrite() &&
       mounted &&
       await PersonaPage.canApply(context, controller);
+
+  Future<Object?> _showThemeDialog(ThemeDialogRequest request) async {
+    if (!mounted || ModalRoute.isCurrentOf(context) == false) return null;
+    if (request.kind == 'confirm') {
+      return showAppDialog(context,
+          variant: request.variant,
+          style: request.style,
+          title: request.title,
+          body: request.message,
+          danger: request.danger,
+          retainBody: false,
+          confirm: request.confirm,
+          cancel: request.cancel);
+    }
+    if (request.kind == 'prompt') {
+      return showAppPrompt(context,
+          variant: request.variant,
+          style: request.style,
+          title: request.title,
+          label: request.label,
+          initial: request.initial,
+          maxLength: request.maxLength,
+          confirm: request.confirm,
+          cancel: request.cancel);
+    }
+    return showLauncherDialog<Object>(
+        context: context,
+        variant: request.variant,
+        title: request.title,
+        override: request.style,
+        builder: (dialog) => LauncherDialog(
+            title: H2(request.title),
+            width: 480,
+            actions: [
+              if (request.kind == 'alert')
+                LauncherButton(request.confirm,
+                    kind: LauncherButtonKind.primary,
+                    onPressed: () => Navigator.pop(dialog, true))
+              else ...[
+                LauncherButton(request.cancel,
+                    dialogRole: 'cancel',
+                    onPressed: () => Navigator.pop(dialog)),
+                for (final action in request.actions)
+                  LauncherButton(action.label,
+                      themeAction: action.id,
+                      dialogRole: action.role,
+                      kind: action.role == 'button'
+                          ? LauncherButtonKind.ghost
+                          : LauncherButtonKind.primary,
+                      danger: action.role == 'danger',
+                      onPressed: () => Navigator.pop(dialog, action.id))
+              ]
+            ],
+            child: LauncherDialogMessage(request.message)));
+  }
 
   Future<void> _themeWindowOperation(String method) async {
     switch (method) {
@@ -307,6 +365,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
         confirmRuntimeControl: _beforeRuntimeControl,
         confirmSettingsUpdate: (_) => _flushBeforeWrite(),
         windowOperation: _themeWindowOperation,
+        presentDialog: _showThemeDialog,
         confirmPersonaSelect: _beforePersonaSelect,
         confirmReminderOperation: _beforeReminderOperation,
         confirmStickerRescan: _flushBeforeWrite,
@@ -598,6 +657,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       confirmRuntimeControl: _beforeRuntimeControl,
       confirmSettingsUpdate: (_) => _flushBeforeWrite(),
       windowOperation: _themeWindowOperation,
+      presentDialog: _showThemeDialog,
       confirmPersonaSelect: _beforePersonaSelect,
       confirmReminderOperation: _beforeReminderOperation,
       confirmStickerRescan: _flushBeforeWrite,
@@ -1114,7 +1174,7 @@ class _TopBar extends StatelessWidget {
           icon: controller.config.isDark
               ? Icons.dark_mode_outlined
               : Icons.light_mode_outlined,
-          tooltip: controller.activeTheme == null
+          tooltip: controller.usesNativeAppearance
               ? '切换$target'
               : '切换内置外观为$target（恢复内置后生效）',
           onTap: controller.toggleTheme,

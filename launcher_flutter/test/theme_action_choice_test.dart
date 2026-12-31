@@ -79,7 +79,7 @@ void main() {
       expect(find.text('编辑插件设置'), findsOneWidget);
       expect(
           tester
-              .widget<FilledButton>(find.widgetWithText(FilledButton, '继续'))
+              .widget<LauncherButton>(find.widgetWithText(LauncherButton, '继续'))
               .onPressed,
           isNull);
       expect(await choose(), 'FEATURE_BUSY');

@@ -377,6 +377,9 @@ const themeSdkScript = r'''
       previous = slots.panel;
       title.textContent = entry.label;
       dialog.setAttribute('aria-label',entry.label);
+      dismiss.setAttribute('data-whale-role','confirm');
+      header.setAttribute('data-whale-header','');
+      decorateDialog(dialog,'editor',dark);
       document.body.append(dialog);
       dialog.showModal();
       handle = await mount(body,id,style);
@@ -502,6 +505,9 @@ const themeSdkScript = r'''
     }
     if (!commands.length) list.textContent = '当前没有可用操作';
     cancel.addEventListener('click',() => dialog.close());
+    cancel.setAttribute('data-whale-role','cancel');
+    head.setAttribute('data-whale-header','');
+    decorateDialog(dialog,'commands',dark);
     commandMenu = dialog;
     try {
       document.body.append(dialog);
@@ -664,6 +670,216 @@ const themeSdkScript = r'''
     frame=requestAnimationFrame(tick);
     return cancel;
   }
+  // <dialog-sdk>
+  // 原生窗和网页自绘弹层读取同一份外观。面板仅取得主题传入的样式，不订阅其他窗口的内容。
+  const dialogSource=window.whalePreviewDialog||{};
+  let popupPrefs={};
+  const object=value=>value && typeof value==='object' && !Array.isArray(value);
+  function mergeSkin(...layers) {
+    const result={};
+    for(const layer of layers) {
+      if(!object(layer))continue;
+      for(const [key,value] of Object.entries(layer)){
+        if(['__proto__','constructor','prototype'].includes(key))continue;
+        result[key]=object(value)?mergeSkin(result[key],value):value;
+      }
+    }
+    return result;
+  }
+  function dialogSkin(id,dark=popupPrefs.dark,title,overrides,baseOnly=false){
+    function resolve(defaults){
+      const night=dark?defaults.dark:null;
+      const style=mergeSkin(defaults,night,defaults.variants?.[id],night?.variants?.[id],
+        title?defaults.byTitle?.[title]:null,title?night?.byTitle?.[title]:null);
+      delete style.dark;delete style.variants;delete style.byTitle;
+      return style;
+    }
+    const defaults=mergeSkin(dialogSource,baseOnly?undefined:popupPrefs.style);
+    if(id==null)return defaults;
+    const base=resolve(defaults);
+    return overrides?mergeSkin(base,resolve(overrides)):base;
+  }
+  function dialogColor(raw,opacity) {
+    if(typeof raw==='string')raw=raw.trim();
+    if(typeof raw!=='string'||!/^#?(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(raw))return;
+    const hex=raw.replace(/^#/,'');
+    const a=hex.length===8?parseInt(hex.slice(0,2),16)/255:1;
+    const v=parseInt(hex.slice(-6),16);
+    return 'rgba('+(v>>16)+','+((v>>8)&255)+','+(v&255)+','+(opacity??a)+')';
+  }
+  const px=v=>Number.isFinite(v)?v+'px':undefined;
+  function putStyle(node,entries){
+    if(!node?.style)return;
+    if(!appliedRules.has(node))appliedRules.set(node,Object.create(null));
+    const props=appliedRules.get(node);
+    for(const [k,v] of Object.entries(entries))if(v!=null&&v!==''){
+      if(!Object.hasOwn(props,k))props[k]=k.startsWith('--')?node.style.getPropertyValue?.(k)||'':node.style[k]||'';
+      if(k.startsWith('--'))node.style.setProperty?.(k,v);
+      else node.style[k]=v;
+    }
+  }
+  function cssText(font={}){
+    return {fontFamily:font.family,fontSize:px(font.size),fontWeight:font.weight,
+      fontStyle:font.italic===undefined?undefined:font.italic?'italic':'normal',
+      color:dialogColor(font.color),letterSpacing:px(font.letterSpacing),
+      lineHeight:font.lineHeight,textAlign:font.align};
+  }
+  function cssBox(spec={}){
+    return {backgroundColor:dialogColor(spec.surface),borderColor:dialogColor(spec.border),
+      borderStyle:spec.borderStyle??(spec.border||spec.borderWidth!=null?'solid':undefined),
+      borderWidth:px(spec.borderWidth),borderRadius:px(spec.corner),padding:px(spec.padding)};
+  }
+  const originalLabels=new WeakMap();
+  function labelNode(el){
+    if(!el?.childElementCount)return el;
+    return Array.from(el.childNodes||[]).find(node=>node.nodeType===3&&node.textContent.trim());
+  }
+  function originalLabel(element){
+    const node=labelNode(element);
+    if(!node)return '';
+    const last=originalLabels.get(node);
+    return last?.label===node.textContent?last.source:node.textContent;
+  }
+  function styleLabel(element,spec={},labels){
+    const node=labelNode(element);
+    if(!node||!node.textContent)return;
+    const source=originalLabel(node);
+    const value=labels&&Object.hasOwn(labels,source)?labels[source]:source;
+    const label=spec.text?.replaceAll('{text}',value)??value;
+    if(label!==node.textContent)node.textContent=label;
+    originalLabels.set(node,{source,label});
+  }
+  const glyphs={check:'✓',close:'×',back:'←',next:'→',save:'▣',edit:'✎',trash:'⌫',info:'ⓘ',
+    warning:'⚠',star:'★',heart:'♥',add:'＋',refresh:'↻',bolt:'ϟ',download:'↓',
+    settings:'⚙',palette:'◒',search:'⚲',lock:'⚿',circle:'●'};
+  function styleGlyph(el,spec={}){
+    if(!el?.dataset)return;
+    if(spec.icon&&Object.hasOwn(glyphs,spec.icon)){
+      el.dataset.whaleIcon=glyphs[spec.icon];el.dataset.whaleIconSide=spec.iconPosition||'start';
+    }else{
+      delete el.dataset.whaleIcon;delete el.dataset.whaleIconSide;
+    }
+    putStyle(el,{'--wg-icon-color':dialogColor(spec.iconColor),'--wg-icon-size':px(spec.iconSize)});
+  }
+  const appliedRules=new WeakMap();
+  function resetInline(el) {
+    if(!el?.style)return;
+    const props=appliedRules.get(el);
+    if(!props)return;
+    for(const [key,before] of Object.entries(props)){
+      if(key.startsWith('--')) el.style.setProperty?.(key,before);
+      else el.style[key]=before;
+    }
+    appliedRules.delete(el);
+  }
+  function decorateDialog(dialog,id='confirm',dark=popupPrefs.dark,overrides){
+    if(!dialog)return dialog;
+    const title=dialog.querySelector?.('[data-whale-title],h2,strong');
+    const skin=dialogSkin(id,dark,originalLabel(title),overrides);
+    if(!Object.keys(skin).length&&!appliedRules.has(dialog))return dialog;
+    if(!document.getElementById?.('whale-dialog-chrome')&&document.head?.append){
+      const css=document.createElement('style');
+      css.id='whale-dialog-chrome';
+      css.textContent='dialog[data-whale-skin]::backdrop{background-color:var(--wg-mask,#08132866)}'+
+        'dialog[data-whale-skin] [data-whale-role]:enabled:hover{background:var(--wg-hover,var(--wg-fill)) !important}'+
+        'dialog[data-whale-skin] [data-whale-role]:enabled:active{background:var(--wg-pressed,var(--wg-fill)) !important}'+
+        'dialog[data-whale-skin] [data-whale-role]:focus-visible{outline:2px solid var(--wg-focus,currentColor)}'+
+        'dialog[data-whale-skin] [data-whale-role]:disabled{background:var(--wg-disabled,var(--wg-fill)) !important;color:var(--wg-disabled-color,inherit)}'+
+        'dialog[data-whale-skin] [data-whale-icon-side="start"]::before,dialog[data-whale-skin] [data-whale-icon-side="end"]::after{content:attr(data-whale-icon);font:var(--wg-icon-size,1em) system-ui;color:var(--wg-icon-color,currentColor)}'+
+        'dialog[data-whale-skin] [data-whale-icon-side="start"]::before{margin-inline-end:.42em}'+
+        'dialog[data-whale-skin] [data-whale-icon-side="end"]::after{margin-inline-start:.42em}'+
+        'dialog[data-whale-skin] [data-whale-role] {cursor:pointer}'+
+        'dialog[data-whale-skin] [data-whale-role]:disabled{cursor:default}';
+      document.head.append(css);
+    }
+    dialog.setAttribute('data-whale-skin',id);
+    const opaque=popupPrefs.solid||window.matchMedia?.('(prefers-reduced-transparency: reduce)').matches;
+    const alpha=opaque?1:skin.opacity;
+    const start=dialogColor(skin.surface,alpha),end=dialogColor(skin.surfaceEnd,alpha);
+    const shadow=dialogColor(skin.shadow,skin.shadowOpacity);
+    const depth=skin.elevation??16;
+    const stripe=skin.stripeWidth>0&&dialogColor(skin.stripe||skin.accent);
+    const stripeSide={left:[1,0],top:[0,1],right:[-1,0],bottom:[0,-1]}[skin.anchor||'top'];
+    const shadows=[stripe&&stripeSide?'inset '+stripeSide.map(n=>px(n*skin.stripeWidth)).join(' ')+' '+stripe:null,
+      shadow?'0 '+px(depth*.55)+' '+px(depth*1.8)+' '+shadow:null].filter(Boolean);
+    resetInline(dialog);
+    putStyle(dialog,{...cssBox(skin),...cssText(skin.body),
+      '--wg-mask':dialogColor(skin.barrier,skin.barrierOpacity),
+      '--wg-accent':dialogColor(skin.accent),'--wg-muted':dialogColor(skin.muted),
+      '--wg-danger':dialogColor(skin.dangerColor),
+      backgroundColor:start,backgroundImage:start&&end?'linear-gradient('+(skin.angle??45)+'deg,'+start+','+end+')':undefined,
+      width:skin.width?'min(96vw,'+px(skin.width)+')':undefined,
+      borderStyle:skin.borderStyle??(skin.border||skin.borderWidth!=null?'solid':undefined),
+      backdropFilter:opaque||!skin.blur?'none':'blur('+px(skin.blur)+')',
+      boxShadow:shadows.join(',')||undefined,
+      animationDuration:popupPrefs.still||skin.motion==='none'?'0s':skin.duration==null?undefined:skin.duration+'ms'});
+    resetInline(title);
+    putStyle(title,{...cssText(skin.title),marginBottom:title?.parentElement===dialog?px(skin.titleGap):undefined});
+    styleLabel(title,skin.title,skin.labels);
+    styleGlyph(title,skin.title);
+    const body=dialog.querySelector?.('[data-whale-body]');
+    if(body){
+      resetInline(body);
+      putStyle(body,{...cssText(skin.body),padding:px(skin.bodyPadding)});
+      styleLabel(body,skin.body,skin.labels);
+    }
+    for(const el of dialog.querySelectorAll?.('input:not([type=checkbox]):not([type=radio]),textarea,select')||[]){
+      resetInline(el);
+      putStyle(el,{...cssBox(skin.input),...cssText(skin.input),caretColor:dialogColor(skin.input?.cursor),
+        minHeight:px(skin.input?.height),outlineColor:dialogColor(skin.input?.focus)});
+    }
+    const head=dialog.querySelector?.('[data-whale-header],.section-head');
+    const foot=dialog.querySelector?.('[data-whale-footer],footer');
+    resetInline(head);resetInline(foot);
+    putStyle(head,cssBox(skin.header));
+    const grouped=foot&&Array.from(foot.children||[]).every(el=>el.tagName==='BUTTON');
+    const stack=skin.layout==='stack';
+    const direction=stack?'column':'row';
+    const alignment={start:'flex-start',end:'flex-end',center:'center',spaceBetween:'space-between',spaceAround:'space-around'};
+    putStyle(foot,{...cssBox(skin.footer),gap:px(skin.actionGap),
+      ...(grouped?{display:'flex',flexWrap:'wrap',alignItems:'stretch',
+        justifyContent:alignment[skin.actionAlign],flexDirection:direction+(skin.reverse?'-reverse':'')}:{})});
+    for(const button of dialog.querySelectorAll?.('button[data-whale-role],button[data-whale-command],footer button,.primary')||[]){
+      const role=button.dataset.whaleRole||(button.matches?.('.destructive,.danger')?'danger':button.matches?.('.primary')?'confirm':'button');
+      button.dataset.whaleRole=role;
+      const key=button.dataset.whaleCommand||button.dataset.op;
+      const spec=mergeSkin(skin.button,skin[role],skin.actions?.[originalLabel(button)],key?skin.actions?.[key]:null);
+      resetInline(button);
+      styleLabel(button,spec,skin.labels);
+      styleGlyph(button,spec);
+      putStyle(button,{...cssBox(spec),...cssText(spec),minWidth:px(spec.minWidth),minHeight:px(spec.height),
+        padding:spec.padding==null?undefined:px(spec.padding*.4)+' '+px(spec.padding),
+        flex:grouped&&button.parentNode===foot&&skin.layout==='row'?'1 1 110px':undefined,
+        '--wg-fill':dialogColor(spec.surface),'--wg-hover':dialogColor(spec.hover),'--wg-pressed':dialogColor(spec.pressed),
+        '--wg-focus':dialogColor(spec.focus),'--wg-disabled':dialogColor(spec.disabled),
+        '--wg-disabled-color':dialogColor(spec.disabledColor)});
+    }
+    return dialog;
+  }
+  let popupRevision=0;
+  const openDialog=options=>measuredCall('dialogs.show',options,120000);
+  const dialogApi=Object.freeze({
+    configure:async (prefs={})=>{
+      const sequence=++popupRevision;
+      const next=mergeSkin(prefs);
+      await measuredCall('dialogs.configure',next);
+      if(sequence!==popupRevision)return;
+      popupPrefs=next;
+      if(typeof document==='undefined')return;
+      for(const dialog of document.querySelectorAll?.('dialog[open][data-whale-skin]')||[]){
+        decorateDialog(dialog,dialog.getAttribute('data-whale-skin'));
+      }
+    },
+    get:(variant,title)=>measuredCall('dialogs.get',variant?{variant,...(title!=null?{title}:{})}:{}),
+    defaults:(variant,dark,title)=>dialogSkin(variant,dark,title,undefined,true),
+    decorate:decorateDialog,
+    show:openDialog,
+    alert:options=>openDialog({...options,kind:'alert'}),
+    prompt:options=>openDialog({...options,kind:'prompt'}),
+    confirm:options=>openDialog({...options,kind:'confirm'}),
+    choice:options=>openDialog({...options,kind:'choice'}),
+  });
+  // </dialog-sdk>
   const featureApi = Object.freeze({
     animate, pages, render,
     prepare: preparePanel, profile,
@@ -680,7 +896,7 @@ const themeSdkScript = r'''
   });
   // </feature-sdk>
   Object.defineProperty(window, 'whale', {value: Object.freeze({
-    features: featureApi, pages, render,
+    features: featureApi, pages, render, dialogs:dialogApi,
     performance: Object.freeze({getMetrics:profile}),
     ready: () => measuredCall('app.getInfo'),
     theme: Object.freeze({

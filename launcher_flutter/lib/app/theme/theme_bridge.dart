@@ -3,6 +3,7 @@ import '../launcher_settings_service.dart';
 import 'theme_settings_fields.dart';
 import 'theme_page_fields.dart';
 import 'theme_frame_timings.dart';
+import 'theme_dialog_request.dart';
 import '../../data/theme/theme_persona_presets_service.dart';
 import '../../data/theme/theme_bridge_control_service.dart';
 import '../../data/theme/theme_voice_service.dart';
@@ -25,6 +26,7 @@ class ThemeBridge {
       required this.openNative,
       this.navigate,
       this.presentFeature,
+      this.presentDialog,
       this.presentToolbar,
       this.confirmFieldPatch,
       this.onFeatureChanged,
@@ -49,6 +51,7 @@ class ThemeBridge {
   final void Function(LauncherPage page)? navigate;
   final ThemeFeaturePresenter? presentFeature;
   final ThemeFeaturePresenter? presentToolbar;
+  final Future<Object?> Function(ThemeDialogRequest)? presentDialog;
   final Future<bool> Function(Map<String, String>)? confirmFieldPatch;
   final Future<void> Function(LauncherPage page)? onFeatureChanged;
   final ThemeFeatureInvoker? invokeFeature;
@@ -163,6 +166,67 @@ class ThemeBridge {
           'navigation.getCurrent'
         }.contains(method)) {
       return failure('METHOD_NOT_ALLOWED');
+    }
+    if (method.startsWith('dialogs.')) {
+      final package = _package;
+      if (package == null || !identical(package, controller.activeTheme)) {
+        return failure('THEME_INACTIVE');
+      }
+      try {
+        if (method == 'dialogs.configure') {
+          final prefs = LauncherDialogPreferences.parse(params);
+          controller.setThemeDialogPreferences(prefs);
+          return {'ok': true, 'result': null};
+        }
+        if (method == 'dialogs.get') {
+          final title = params['title'];
+          if (params.length > 2 ||
+              params.keys.any((k) => k != 'variant' && k != 'title') ||
+              (params.containsKey('title') &&
+                  (title is! String ||
+                      title.length > 120 ||
+                      !params.containsKey('variant'))) ||
+              (params.containsKey('variant') &&
+                  !LauncherDialogStyle.acceptsVariant(params['variant']))) {
+            return failure('INVALID_PARAMS');
+          }
+          final prefs = controller.themeDialogPreferences;
+          final night = prefs.dark ??
+              (package.colors['background']?.computeLuminance() ?? 0) < .5;
+          final style = package.dialogStyle.merge(prefs.style);
+          return {
+            'ok': true,
+            'result': {
+              'dark': night,
+              'still': prefs.still,
+              'solid': prefs.solid,
+              'style': params.isEmpty
+                  ? style.values
+                  : style
+                      .resolve(params['variant'] as String,
+                          dark: night, title: title as String?)
+                      .values
+            }
+          };
+        }
+        if (method != 'dialogs.show' || presentDialog == null) {
+          return failure('METHOD_NOT_ALLOWED');
+        }
+        final request = ThemeDialogRequest.parse(params);
+        if (request == null) return failure('INVALID_PARAMS');
+        if (!controller.acquireThemeRuntimeOperation()) return failure('BUSY');
+        try {
+          final result = await presentDialog!(request);
+          if (!_isCurrent) return failure('THEME_INACTIVE');
+          return {'ok': true, 'result': result};
+        } finally {
+          controller.releaseThemeRuntimeOperation();
+        }
+      } on LauncherThemeException {
+        return failure('INVALID_PARAMS');
+      } catch (_) {
+        return failure('DIALOG_FAILED');
+      }
     }
     if (const {
       'settings.fields',
@@ -1142,6 +1206,8 @@ class ThemeBridge {
         if (params.isNotEmpty) return failure('INVALID_PARAMS');
         result = {
           'runtimeRead': true,
+          'dialogs': presentDialog != null && !initializationOnly,
+          'dialogStyle': !initializationOnly,
           'runtimeEvents': true,
           'nativeNavigation': true,
           'featuresEmbed': _declared('features.embed') &&

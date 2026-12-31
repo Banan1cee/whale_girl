@@ -75,7 +75,7 @@ remindersTab.onclick = () => whale.navigation.navigate('reminders');
 // 组件卸载后 stopNavigation();
 ```
 
-完整主题示例使用 [Whalehaus 2.3.1](../examples/whalehaus)。HTML 用相对路径加载样式、资源和模块，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。候选完整主题先预加载，待 `whale.theme.ready()` 后再保存并激活。主题入口、脚本、主文档或就绪超时失败时保留旧主题。启动时若上次主题未能完成就绪握手，宿主进入原生安全模式。
+完整主题示例使用 [Whalehaus 2.4.0](../examples/whalehaus)。HTML 用相对路径加载样式、资源和模块，清单中的 `ui.script` 由宿主加载完成后执行，不应在 HTML 中重复引用同一脚本。候选完整主题先预加载，待 `whale.theme.ready()` 后再保存并激活。主题入口、脚本、主文档或就绪超时失败时保留旧主题。启动时若上次主题未能完成就绪握手，宿主进入原生安全模式。
 
 每次调用返回 Promise；默认等待上限为 5 秒；运行控制、设置/人设/提醒规则写入、人设选择与预设管理、提醒创建/取消、表情重扫及语音目录查询为 60 秒。超时后不会补发请求。常见错误码包括 `INVALID_REQUEST`、`INVALID_PARAMS`、`METHOD_NOT_ALLOWED`、`THEME_INACTIVE`、`PERMISSION_DENIED`、`BUSY`、`THEME_TIMEOUT`、`UNSUPPORTED_PLATFORM`、`PERSONA_CONFLICT`，以及 `BUSINESS_OPERATION_FAILED`、`PERSONA_OPERATION_FAILED`、`VOICE_OPERATION_FAILED`、`MOMENTS_OPERATION_FAILED`、`REMINDERS_OPERATION_FAILED`、`BRIDGE_OPERATION_FAILED`、`STICKERS_OPERATION_FAILED`、`DIAGNOSTICS_OPERATION_FAILED`、`PLUGINS_OPERATION_FAILED`、`STORAGE_FAILED` 等领域错误。过期主题不能调用宿主。
 
@@ -101,6 +101,10 @@ const template = await whale.assets.readText('ui/card.html');
 ```
 
 当前验证包括 Dart 通信契约测试、JavaScript SDK 执行测试、路径测试、schema 1 主题安装/重启读取及壳层恢复组件测试。Windows、Linux、macOS 原生 WebView 的通信时序、输入法、资源加载和安装环境仍需实机验收。
+
+## 4.10 弹窗接口
+
+在交互页激活后检查 `dialogs` 和 `dialogStyle` 能力。调用 `whale.dialogs.confirm`、`prompt`、`alert`、`choice` 直接获取本次弹窗结果。用 `configure` 切换本主题的会话外观，`get` 获取生效配置，`defaults` 读取包内默认值，`decorate` 复用到 HTML 弹层。声明式配色包只需 `theme.json.dialog`。详细用法和覆盖次序见[全局弹窗](theme-self-draw.md#全局弹窗)。
 
 ## 自定义动效与原生表单
 

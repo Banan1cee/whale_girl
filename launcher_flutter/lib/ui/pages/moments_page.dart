@@ -372,7 +372,9 @@ class _MomentsPageState extends State<MomentsPage> {
     try {
       final contacts = await momentsOperations.contacts();
       if (!mounted) return;
-      final selected = await showDialog<List<Map<String, dynamic>>>(
+      final selected = await showLauncherDialog<List<Map<String, dynamic>>>(
+        variant: 'moments',
+        title: '选择白名单联系人',
         context: context,
         builder: (context) => _CommentContactsDialog(contacts: contacts),
       );
@@ -1063,7 +1065,9 @@ class _MomentsPageState extends State<MomentsPage> {
     try {
       final contacts = await momentsOperations.contacts();
       if (!mounted) return;
-      final selected = await showDialog<List<Map<String, dynamic>>>(
+      final selected = await showLauncherDialog<List<Map<String, dynamic>>>(
+        variant: 'momentsContacts',
+        title: '选择白名单联系人',
         context: context,
         builder: (context) => _CommentContactsDialog(contacts: contacts),
       );

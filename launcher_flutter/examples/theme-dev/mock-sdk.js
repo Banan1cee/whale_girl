@@ -151,7 +151,52 @@
     },{once:true});
     area.querySelector('[style*="outline"]')?.scrollIntoView({block:'nearest'});
   }
+  let dialogPrefs={};
+  function previewDialog(data) {
+    if(!data.title||!['alert','confirm','choice','prompt'].includes(data.kind))fail('INVALID_PARAMS');
+    return new Promise(resolve=>{
+      const root=document.createElement('dialog');
+      const title=document.createElement('h2');
+      const body=document.createElement('p');
+      const footer=document.createElement('footer');
+      title.textContent=data.title;
+      body.textContent=data.message||data.label||'';
+      body.setAttribute('data-whale-body','');
+      Object.assign(root.style,{font:'15px system-ui,sans-serif',border:'1px solid #ccd5e4',padding:'22px',
+        width:'min(86vw,460px)',borderRadius:'18px',maxHeight:'90vh'});
+      Object.assign(footer.style,{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'10px',justifyContent:'flex-end',marginTop:'18px'});
+      root.append(title,body);
+      let input,result=data.kind==='confirm'?false:null;
+      if(data.kind==='prompt'){
+        input=document.createElement('input');
+        input.setAttribute('aria-label',data.label);
+        input.maxLength=data.maxLength??160;
+        input.value=data.initial||'';
+        root.append(input);
+      }
+      const add=(role,label,run,action)=>{
+        const button=document.createElement('button');
+        button.dataset.whaleRole=role;button.textContent=label;
+        if(action)button.dataset.whaleCommand=action;
+        button.addEventListener('click',()=>{ result=run(); root.close(); });
+        footer.append(button);
+      };
+      if(data.kind!=='alert')add('cancel',data.cancel||'取消',()=>result);
+      if(data.kind==='choice') {
+        for(const entry of data.actions||[])add(entry.role||'button',entry.label,()=>entry.id,entry.id);
+      }else add(data.danger?'danger':'confirm',data.confirm||'确定',()=>input?input.value.trim():true);
+      root.append(footer);
+      root.addEventListener('close',()=>{root.remove();resolve(result);},{once:true});
+      document.body.append(root);
+      shared.dialogApi.decorate(root,data.variant||(data.danger?'danger':data.kind),dialogPrefs.dark,data.style);
+      root.showModal();
+      input?.focus();
+    });
+  }
   async function callFeature(method,params={}) {
+    if(method==='dialogs.configure'){dialogPrefs=copy(params);return null;}
+    if(method==='dialogs.get')return {dark:false,still:false,solid:false,...copy(dialogPrefs),style:copy(shared.dialogSkin(params.variant,dialogPrefs.dark,params.title))};
+    if(method==='dialogs.show')return previewDialog(params);
     if (!embed) fail('PERMISSION_DENIED');
     if (method==='features.profile') {
       await new Promise(resolve=>setTimeout(resolve,params.ms));
@@ -249,7 +294,7 @@
     }
   };
   Object.defineProperty(window, 'whale', {value: Object.freeze({
-    features:shared?.featureApi, pages:shared?.featureApi.pages, render:shared?.featureApi.render,
+    dialogs:shared?.dialogApi, features:shared?.featureApi, pages:shared?.featureApi.pages, render:shared?.featureApi.render,
     performance:{getMetrics:shared?.featureApi.profile},
     ready: async () => ({...info}),
     app: Object.freeze({getInfo: async () => ({...info})}),
@@ -259,7 +304,7 @@
       restart: async () => { request('runtime.restart', {}); return null; }}),
     theme: Object.freeze({ready: async () => null,presented: async () => null}),
     assets: Object.freeze({readText, readJson: async path => JSON.parse(await readText(path))}),
-    capabilities: Object.freeze({get: async () => ({runtimeRead: true, runtimeEvents: true,
+    capabilities: Object.freeze({get: async () => ({dialogs:!!shared?.dialogApi,dialogStyle:!!shared?.dialogApi,runtimeRead: true, runtimeEvents: true,
       nativeNavigation: true, runtimeControl: true, storage: true,
       pageModels:embed,featuresEmbed:embed, featuresToolbar:embed, featuresInvoke:embed&&allowed('features.invoke'),
       settingsFields:embed,settingsFieldsRead:allowed('settings.fields.read'),settingsFieldsWrite:allowed('settings.fields.write'),

@@ -13,6 +13,7 @@ node scripts/theme-dev.js init my-desk selfdraw
 cd my-desk
 node .whale-dev/theme-dev.js list 写日记时间
 node .whale-dev/theme-dev.js inspect reminders.diary
+node .whale-dev/theme-dev.js dialogs routes
 node .whale-dev/theme-dev.js serve . 4173
 ~~~
 
@@ -31,7 +32,111 @@ node .whale-dev/theme-dev.js pack . ../my-desk.zip
 | `workspace` | 自编排导航、菜单和工具栏，复用宿主编辑控件 |
 | `whalehaus` | 查看 11 个页面、54 个分区的完整实践，包含独立液态玻璃素材和人物 |
 | `startup` | 只替换加载画面。与用户选择的完整主题相互独立 |
+| `dialog` | 只修改全局弹窗，保留内置页面的明暗模式、强调色和背景设置 |
 | `full`、`light`、`minimal`、`partial`、`color` | 一般 HTML、局部页面或配色主题 |
+
+## 全局弹窗
+
+只改样式时，把 `dialog` 写进 `theme.json`。配色包、局部主题、完整主题都能用。无需申请单独的弹窗权限。从下面示例复制 `dialog` 到现有包，或将整个示例保存为单独的 JSON 后在插件市场本地导入。制作 ZIP 时，将 `plugin.json` 的 `minAppVersion` 设为 `4.10.0`。要从独立模板开始，请在启动器仓库运行 `node scripts/theme-dev.js init my-dialog dialog`，进入 `my-dialog` 后运行 `node .whale-dev/theme-dev.js serve . 4173`。预览页支持切换明暗、编辑标题并打开五类示例弹窗。独立包与完整主题占用同一个主题选择位。想保留自绘页面时，请把 `dialog` 合入自绘主题。
+
+~~~json
+{
+  "schema": 1,
+  "id": "evening-dialog",
+  "name": "夜航",
+  "dialog": {
+    "surface": "#241A4B",
+    "surfaceEnd": "#49305E",
+    "border": "#F4D595",
+    "borderStyle": "double",
+    "borderWidth": 4,
+    "corner": 12,
+    "barrier": "#140D44",
+    "barrierOpacity": 0.34,
+    "shadow": "#BE84FF",
+    "shadowOpacity": 0.28,
+    "padding": 24,
+    "motion": "slideUp",
+    "duration": 190,
+    "title": {"icon": "star", "iconColor": "#FFE19A", "color": "#F6F9FF", "size": 25},
+    "body": {"size": 15, "color": "#F0E8FF", "lineHeight": 1.62},
+    "input": {"surface": "#241A4B", "color": "#F0E8FF", "focus": "#FFE19A"},
+    "button": {"corner": 10, "height": 40, "padding": 16, "size": 13, "weight": 600},
+    "confirm": {"surface": "#FFE19A", "color": "#321E36", "icon": "next", "iconPosition": "end", "borderWidth": 0},
+    "cancel": {"surface": "#241A4B", "color": "#E9DBFF", "border": "#E9DBFF", "borderStyle": "dashed"},
+    "danger": {"surface": "#A4262C", "color": "#FFFFFF", "icon": "warning"},
+    "variants": {
+      "prompt": {"title": {"icon": "edit"}, "confirm": {"text": "保存"}},
+      "update": {"actions": {"下载完整包": {"text": "完整下载", "icon": "download"}}}
+    },
+    "byTitle": {
+      "新建工作区": {
+        "title": {"text": "{text} · 夜航"},
+        "confirm": {"text": "创建"},
+        "cancel": {"text": "稍后"},
+        "actionAlign": "start"
+      }
+    }
+  }
+}
+~~~
+
+- `surface`、`surfaceEnd`、`angle`、`opacity`、`blur` 控制材质。`borderStyle` 支持实线、隐藏、双线、虚线和点线。`stripe`、`anchor`、`stripeWidth` 设侧边色带。`header`、`footer` 分别设置顶栏与底栏的背景、圆角、内边距和边框。
+- `title`、`body`、`caption` 分别作用于标题、正文和辅助文字，`input` 管输入框，`menu` 管下拉菜单。标题、正文、按钮的 `text` 可以包含 `{text}` 来引用原文。`labels` 可将指定的原始按钮名、标签和输入提示映射到新文本。宿主原有操作对象、关键风险和业务正文始终保留，脚本不会收到这些内容。
+- 业务弹窗里的 `controls` 复用宿主的控件尺寸范围。可单独指定 `checkbox`、`dropdown`、`slider`、`chip`、`switch` 和 `progress`。例如 `"controls":{"checkbox":{"style":"switch","size":20},"slider":{"trackHeight":6}}`。普通页面的控件不受影响。
+- `button` 是通用按钮样式。`confirm`、`cancel`、`danger` 按职责覆盖。`actions` 用原始按钮名或选项 ID 指定单个按钮，可改文字、字体、图标及左右位置、颜色、边框、尺寸、悬停、按下、焦点和禁用态。布局 `wrap` 自动换行，`row` 等宽，`stack` 纵向。`reverse` 只反转显示顺序，点击仍返回原始结果。
+- 覆盖按字段合并，依次使用全局、`dark`、`variants[id]`、`dark.variants[id]`、`byTitle[原标题]`、`dark.byTitle[原标题]`。`byTitle` 匹配弹窗打开时的原标题。比如更新窗口使用「检查更新」，获取到版本号后仍沿用同一条规则。推荐用稳定的 `variants` 定制业务窗口。桥接名单标题栏的关闭按钮可用 `actions.close` 单独设置。变体和标题条目不能再嵌套覆盖组。单次请求的 `style` 在上述规则之后生效。
+- 颜色可填 `#RRGGBB` 或 `#AARRGGBB`，正文和按钮前景色与背景色的对比度至少为 4.5。`theme.json` 上限 64 KiB。`variants`、`byTitle`、`actions` 每组最多 64 项，`labels` 最多 96 项。尺寸范围、字体和图标见命令输出。宿主会为短窗口收紧留白，为减少动态效果和高对比度设置提供回退。
+
+~~~sh
+node .whale-dev/theme-dev.js dialogs routes
+node .whale-dev/theme-dev.js dialogs style
+node .whale-dev/theme-dev.js dialogs button
+node .whale-dev/theme-dev.js dialogs input
+node .whale-dev/theme-dev.js validate .
+~~~
+
+### 交互页主动打开弹窗
+
+等主题激活之后再获取能力。从用户操作直接调用，不需要再包一层主题授权。SDK 只返回本次请求的结果。弹窗保留宿主原有回调、校验和取消路径。系统文件选择器、托盘菜单和操作系统权限提示由系统绘制。
+
+~~~js
+const caps = await whale.capabilities.get();
+if (caps.dialogStyle) {
+  const defaults = whale.dialogs.defaults('prompt', false);
+  await whale.dialogs.configure({
+    dark: false, still: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    style: {layout: 'row', confirm: {corner: 14}}
+  });
+  const effective = await whale.dialogs.get('prompt', '修改名称');
+  // defaults 来自包内声明，effective.style 已叠加这次会话的覆盖。
+}
+if (caps.dialogs) {
+  document.querySelector('#rename').onclick = async () => {
+    const name = await whale.dialogs.prompt({
+      title: '修改名称', label: '新名称', initial: '鲸鲸', maxLength: 60,
+      confirm: '保存', cancel: '返回',
+      style: {confirm: {icon: 'save'}, title: {icon: 'edit'}}
+    });
+    if (name !== null) document.querySelector('#displayName').textContent = name;
+  };
+}
+~~~
+
+| 接口 | 参数与结果 |
+| --- | --- |
+| `dialogs.alert` | 传 `{title, message?, confirm?}`。按钮返回 `true`，直接关闭返回 `null` |
+| `dialogs.confirm` | 另可传 `cancel` 和 `danger`，结果为 `true` 或 `false` |
+| `dialogs.prompt` | 必填 `title` 和 `label`，支持 `initial`、`maxLength` 和按钮名，返回去除首尾空白的文本或 `null` |
+| `dialogs.choice` | 传 `title`、可选 `message`、`cancel` 和 1–8 个 `actions`。选项形如 `{id: 'save', label: '存为副本', role: 'confirm'}`。返回选项 ID 或 `null` |
+| `dialogs.show` | 内含 `kind` 的通用入口，取值为上面四种方法名 |
+| `dialogs.configure` | 用 `{dark?, still?, solid?, style?}` 整体替换会话偏好。省略参数恢复包内值。切换主题后清空。需要跨启动保存时在自己的 `storage` 里保存并在激活后重新配置 |
+| `dialogs.get` 和 `dialogs.defaults` | 前者异步返回当前偏好，后者同步读取包内样式。无参数读取整个样式树。按 `get(variant, title?)` 或 `defaults(variant, dark?, title?)` 取解析后的样式 |
+| `dialogs.decorate` | `decorate(element, variant?, dark?, style?)` 把共用外观应用到自绘 HTML，返回原元素。事件、布局和显示时机由作者掌握 |
+
+四类主动弹窗可传 `variant` 和 `style`。标题最多 120 字符，消息最多 4096，输入提示最多 100，输入上限默认 160、最高 2048。按钮文案最多 40。选项 ID 和自定义变体 ID 以英文字母开头，后续可用英文字母、数字、点、下划线或连字符，总长最多 64。选项职责为 `button`、`confirm` 或 `danger`。同一时刻只处理一次交互，遇到 `BUSY` 等现有操作结束，`INVALID_PARAMS` 检查字段和值，`THEME_INACTIVE` 停止更新已离开的页面。用户取消后不要继续提交。
+
+需要自由排版时，使用自己的 HTML、CSS、动画和 `<dialog>`。给头部、标题、正文和底部分别加 `data-whale-header`、`data-whale-title`、`data-whale-body`、`data-whale-footer`，按钮加 `data-whale-role="confirm"` 等角色。先调用 `whale.dialogs.decorate(node, 'editor')`，再 `node.showModal()`。按钮换名不影响事件绑定。若内容稍后才加载，更新完成后再次调用。浏览器预览使用模拟数据和 HTML，不能代替宿主业务验收。内置项目 `ui/dialog-studio.js` 演示了如何编辑、预览和恢复样式。
 
 ## 生命周期和渲染同步
 

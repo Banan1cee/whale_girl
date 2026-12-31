@@ -240,7 +240,9 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
         if (target != null && matches == null) return 'FEATURE_UNAVAILABLE';
         // 自绘列表已选好对象时直接沿用原按钮。没有目标编号才打开宿主选择器。
         final selected = matches ??
-            await showDialog<ThemeActionChoice>(
+            await showLauncherDialog<ThemeActionChoice>(
+              variant: 'picker',
+              title: command.label,
               context: context,
               builder: (_) => _TargetPicker(
                   title: command.label,
@@ -499,9 +501,19 @@ class _TargetPickerState extends State<_TargetPicker> {
         : widget.choices
             .where((item) => item.label.toLowerCase().contains(_query))
             .toList(growable: false);
-    return AlertDialog(
-      title: Text(widget.title),
-      content: SizedBox(
+    return LauncherDialog(
+      width: 500,
+      scrollable: false,
+      title: H2(widget.title),
+      actions: [
+        LauncherButton('取消', onPressed: () => Navigator.pop(context)),
+        LauncherButton('继续',
+            kind: LauncherButtonKind.primary,
+            onPressed: _selected == null
+                ? null
+                : () => Navigator.pop(context, _selected)),
+      ],
+      child: SizedBox(
         width: 460,
         height: 346,
         child:
@@ -545,15 +557,6 @@ class _TargetPickerState extends State<_TargetPicker> {
                     )),
         ]),
       ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context), child: const Text('取消')),
-        FilledButton(
-            onPressed: _selected == null
-                ? null
-                : () => Navigator.pop(context, _selected),
-            child: const Text('继续')),
-      ],
     );
   }
 }

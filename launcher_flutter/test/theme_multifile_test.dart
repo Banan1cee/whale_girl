@@ -49,6 +49,11 @@ Uint8List _zip(
     'schema': 1,
     'id': id,
     'name': '主题',
+    if (kind != 'wallpaper' && minVersion == '4.10.0')
+      'dialog': {
+        'title': {'text': '</script><b>弹窗 & 标题</b>'},
+        'confirm': {'text': '继续'}
+      },
     if (kind == 'wallpaper') 'background': {'html': 'ui/index.htm'},
     'ui': {
       if (kind == 'full') ...{
@@ -90,6 +95,39 @@ void main() {
   tearDown(() async {
     controller.dispose();
     await root.delete(recursive: true);
+  });
+
+  test('standalone author example installs locally and ZIP declares 4.10',
+      () async {
+    final guide = File('docs/theme-self-draw.md').readAsStringSync();
+    final raw =
+        guide.split('## 全局弹窗').last.split('~~~json')[1].split('~~~').first;
+    final file = File('${root.path}/evening-dialog.json')
+      ..writeAsStringSync(raw);
+    final unpacked = (await market.inspectLocalPackage(file.readAsBytesSync(),
+            fileName: file.path, hostVersion: '4.10.0'))
+        .bundle!;
+    expect(unpacked.theme!.dialogStyle.string('borderStyle'), 'double');
+    expect(unpacked.manifest.minAppVersion, '4.10.0');
+    final archive = Archive()
+      ..addFile(ArchiveFile.string(
+          'plugin.json',
+          jsonEncode({
+            'format': 'whale-plugin/1',
+            'kind': 'theme',
+            'id': 'evening-dialog',
+            'name': '夜航',
+            'version': '1.0.0',
+            'author': 'Test',
+            'entry': 'theme.json',
+            'runtime': 'theme-runtime',
+            'minAppVersion': '4.9.3'
+          })))
+      ..addFile(ArchiveFile.string('theme.json', raw));
+    expect(
+        () => market.validatePackage(ZipEncoder().encodeBytes(archive)),
+        throwsA(isA<PluginMarketException>()
+            .having((e) => e.message, 'reason', contains('4.10.0'))));
   });
 
   test('only empty directory records for declared theme resources are accepted',
@@ -154,6 +192,12 @@ void main() {
       final html = utf8.decode(theme.documents['ui/index.htm']!);
       expect(html, contains("connect-src 'none'"));
       expect(html.contains('window.whale'), kind != 'wallpaper');
+      if (kind != 'wallpaper') {
+        expect(html, isNot(contains('</script><b>弹窗')));
+        expect(html, contains(r'\u003c/script\u003e\u003cb\u003e弹窗 \u0026 标题'));
+        expect(html, contains('"text":"继续"'));
+        expect(html, isNot(contains('window.whalePreviewDialog||{}')));
+      }
       final doc = ThemeWebDocument(theme, 'ui/index.htm');
       for (final mime in {
         'app.mjs': 'text/javascript',
