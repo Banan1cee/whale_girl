@@ -78,7 +78,7 @@ async function main() {
     for(const cls of ['.tab-marker','.surface-light','--cut'])assert.equal(sheet.includes(cls),true,cls);
     for(const asset of ['jingjing.png','working.webp','preferences.webp'])assert.ok(example.files.has('ui/'+asset));
     assert.equal(createHash('sha256').update(zip(example.files)).digest('hex'),
-      '90dac1b246e7464db76ddcf6671cee0c1eee93b99e72b1ba8a5266b5ae160170');
+      'c4af2f9a45bc0750e5ef4d62f594434bad2bf1b3769f909a763a75c67053a5a7');
     const project = path.join(dir, 'my-glass');
     initialize(project, 'whalehaus');
     const files = validate(project).files;

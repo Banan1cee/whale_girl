@@ -686,7 +686,7 @@ const themeSdkScript = r'''
     }
     return result;
   }
-  function dialogSkin(id,dark=popupPrefs.dark,title,overrides,baseOnly=false){
+  function dialogSkin(id,dark=popupPrefs.dark,title,overrides,baseOnly=false,preferences=popupPrefs.style){
     function resolve(defaults){
       const night=dark?defaults.dark:null;
       const style=mergeSkin(defaults,night,defaults.variants?.[id],night?.variants?.[id],
@@ -694,7 +694,7 @@ const themeSdkScript = r'''
       delete style.dark;delete style.variants;delete style.byTitle;
       return style;
     }
-    const defaults=mergeSkin(dialogSource,baseOnly?undefined:popupPrefs.style);
+    const defaults=mergeSkin(dialogSource,baseOnly?undefined:preferences);
     if(id==null)return defaults;
     const base=resolve(defaults);
     return overrides?mergeSkin(base,resolve(overrides)):base;
@@ -772,10 +772,10 @@ const themeSdkScript = r'''
     }
     appliedRules.delete(el);
   }
-  function decorateDialog(dialog,id='confirm',dark=popupPrefs.dark,overrides){
+  function decorateDialog(dialog,id='confirm',dark=popupPrefs.dark,overrides,baseOnly=false){
     if(!dialog)return dialog;
     const title=dialog.querySelector?.('[data-whale-title],h2,strong');
-    const skin=dialogSkin(id,dark,originalLabel(title),overrides);
+    const skin=dialogSkin(id,dark,originalLabel(title),overrides,baseOnly);
     if(!Object.keys(skin).length&&!appliedRules.has(dialog))return dialog;
     if(!document.getElementById?.('whale-dialog-chrome')&&document.head?.append){
       const css=document.createElement('style');
@@ -871,6 +871,8 @@ const themeSdkScript = r'''
       }
     },
     get:(variant,title)=>measuredCall('dialogs.get',variant?{variant,...(title!=null?{title}:{})}:{}),
+    catalog:()=>measuredCall('dialogs.catalog',{}),
+    resolve:({style={},dark}={},variant,title)=>dialogSkin(variant,dark,title,undefined,false,style),
     defaults:(variant,dark,title)=>dialogSkin(variant,dark,title,undefined,true),
     decorate:decorateDialog,
     show:openDialog,

@@ -173,6 +173,10 @@ class ThemeBridge {
         return failure('THEME_INACTIVE');
       }
       try {
+        if (method == 'dialogs.catalog') {
+          if (params.isNotEmpty) return failure('INVALID_PARAMS');
+          return {'ok': true, 'result': themeDialogContract};
+        }
         if (method == 'dialogs.configure') {
           final prefs = LauncherDialogPreferences.parse(params);
           controller.setThemeDialogPreferences(prefs);

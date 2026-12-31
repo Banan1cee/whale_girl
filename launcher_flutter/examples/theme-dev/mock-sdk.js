@@ -194,6 +194,7 @@
     });
   }
   async function callFeature(method,params={}) {
+    if(method==='dialogs.catalog')return copy(window.whalePreviewCatalog.dialogStyle);
     if(method==='dialogs.configure'){dialogPrefs=copy(params);return null;}
     if(method==='dialogs.get')return {dark:false,still:false,solid:false,...copy(dialogPrefs),style:copy(shared.dialogSkin(params.variant,dialogPrefs.dark,params.title))};
     if(method==='dialogs.show')return previewDialog(params);

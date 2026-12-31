@@ -101,7 +101,20 @@
     else Object.assign(style,custom[mode]||{});
     return {dark:prefs.night,still:!smooth(),solid:prefs.solid||opaqueDialogs.matches,style};
   }
+  function activeLayout(){
+    const key=prefs.night?'dark':'light';
+    const custom=dialogLayouts.indexOf(prefs.dialogCustom[key]?.layout);
+    return custom<0?prefs.dialogLayout:custom;
+  }
+  function selectLayout(index){
+    const key=prefs.night?'dark':'light';
+    const current=prefs.dialogCustom[key];
+    if(!current?.layout)return savePref('dialogLayout',index);
+    return savePref('dialogCustom',{...prefs.dialogCustom,[key]:{...current,layout:dialogLayouts[index]}});
+  }
   function syncDialogs(){
+    const input=$('input[name=popupLayout][value="'+activeLayout()+'"]');
+    if(input)input.checked=true;
     if(!capabilities.dialogStyle||!sdk.dialogs?.configure)return;
     const mode=dialogMode();
     const key=JSON.stringify(mode);
@@ -113,12 +126,22 @@
       sdk.dialogs.configure(dialogMode({})).catch(()=>{});
     });
   }
-  async function previewLayout(style,danger=false){
-    const layout=prefs.dialogLayout;
+  async function previewLayout(style,danger=false,example) {
+    const layout=activeLayout();
+    const common={
+      title:example?.title||'弹窗按钮 · '+dialogNames[layout],
+      variant:example?.variant||(danger?'danger':'whalehausPreview'),
+      confirm:example?.confirm?.length<=40?example.confirm:danger?'删除':'确定',
+      cancel:'取消',
+      style:style||{layout:dialogLayouts[layout]}
+    };
     try{
-      await sdk.dialogs.confirm({title:'弹窗按钮 · '+dialogNames[layout],
-        variant:danger?'danger':'whalehausPreview',danger,confirm:danger?'删除':'确定',cancel:'取消',style:{...style,layout:dialogLayouts[layout]},
-        message:'这是当前样式的预览。点击任一按钮都会关闭窗口，不会修改你的设置。'});
+      if(example?.prompt){
+        await sdk.dialogs.prompt({...common,label:'名称',initial:'午后的鲸鲸'});
+      }else{
+        await sdk.dialogs.confirm({...common,danger,
+          message:'这是当前样式的预览。点击任一按钮都会关闭窗口，不会修改你的设置。'});
+      }
     }catch(error){toast(hint(error,'无法打开弹窗预览。'));}
   }
   function editDialogs() {
@@ -141,8 +164,6 @@
     }
     if(key==='dialogLayout'){
       prefs.dialogLayout=[1,2].includes(value)?value:0;
-      const input=$('input[name=popupLayout][value="'+prefs.dialogLayout+'"]');
-      if(input)input.checked=true;
       syncDialogs();
       return;
     }
@@ -465,8 +486,9 @@
       const editButton=button('text-btn','自定义弹窗');
       editButton.prepend(icon('edit'));
       editButton.addEventListener('click',editDialogs);
-      const layouts=controls.choice('popupLayout',[[0,'靠右'],[1,'等宽'],[2,'纵向']],prefs.dialogLayout,v=>savePref('dialogLayout',v));
+      const layouts=controls.choice('popupLayout',[[0,'靠右'],[1,'等宽'],[2,'纵向']],activeLayout(),selectLayout);
       layouts.setAttribute('aria-label','弹窗按钮排列');
+      if(!sdk.dialogs.catalog||!sdk.dialogs.resolve)editButton.hidden=true;
       group.append(el('div','material popup-layout',editButton,layouts,groupLabel));
     }
     const edit = button('text-btn','编辑快捷入口','action','edit');

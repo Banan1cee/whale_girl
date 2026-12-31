@@ -14,6 +14,9 @@
 .night .studio-display { background-image:url('midnight.png') }
 .studio-sample { max-width:100%; min-width:0; overflow-wrap:anywhere; overflow:hidden }
 .studio-sample h2,.studio-sample p { line-height:1.36; margin:0 }
+.studio-sample header { margin-bottom:10px }
+.studio-sample header h2 { overflow-wrap:anywhere }
+@media (min-width:756px) { .studio-stage { max-height:max(280px, min(489px, 100vh - 222px)) } }
 #dialogStudio .studio-sample footer { border:none; margin-top:16px; padding:0 }
 .studio-sample button { white-space:normal; max-width:100%; overflow-wrap:anywhere; line-height:1.25 }
 .studio-stage > button { font-size:13px; min-height:32px }
@@ -52,4 +55,34 @@
   .studio-ops { position:sticky; bottom:0; border-radius:12px; background:var(--card); padding:10px; gap:8px }
   .studio-ops .pill { height:36px; padding:0 10px }
   .studio-issue:not(:empty) { order:-1; min-width:100% }
+}
+
+.studio-range { display:flex; align-items:center; gap:8px; min-height:38px; margin-bottom:10px; font-size:13px; color:var(--muted) }
+.studio-range > span { flex:none }
+.studio-range select,.studio-range input,.studio-row input[type=number] {
+  min-width:0; border-radius:10px; background:var(--wash); border:1px solid var(--rule);
+  color:var(--ink); padding:5px 9px; font:13px/1.4 var(--font,system-ui,sans-serif);
+}
+.studio-range select { flex:1; cursor:pointer }
+.studio-range select option { background:var(--card) }
+.studio-key { width:47% }
+.studio-range [hidden] { display:none }
+#dialogStudio .studio-tabs { gap:3px }
+#dialogStudio .studio-tabs button { flex:auto; white-space:nowrap; padding-inline:6px }
+#dialogStudio .studio-fields { max-height:clamp(192px,100vh - 323px,397px) }
+#dialogStudio .studio-fields[inert] { opacity:.5 }
+#dialogStudio .studio-input { display:block; width:100%; margin-top:12px; border:1px solid var(--rule); padding:8px 12px }
+#dialogStudio .studio-item { gap:7px }
+.studio-item .studio-name { width:74px; font-size:13px }
+.studio-row.studio-item input,.studio-row.studio-item select { flex:1; width:0 }
+.studio-row.studio-item input[type=color] { flex:none; width:31px }
+.studio-row.studio-item .studio-hex { font:12px var(--number); padding-inline:6px; max-width:108px }
+.studio-row.studio-item input[type=number] { cursor:text; font-variant-numeric:tabular-nums }
+.studio-undo { color:var(--glass-accent); font-size:12px; padding:4px; min-width:34px; flex:none }
+.studio-undo:disabled { color:var(--muted); opacity:.48; cursor:default }
+.studio-help { margin:8px 0; color:var(--muted); font-size:13px }
+@media (max-width:755px) {
+  #dialogStudio .studio-fields { max-height:none }
+  #dialogStudio .studio-tabs button { padding-inline:2px }
+  .studio-key { width:46% }
 }

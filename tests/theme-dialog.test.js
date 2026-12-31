@@ -41,6 +41,9 @@ async function main() {
   const window = {whalePreviewDialog:spec,addEventListener(){},
     flutter_inappwebview:{callHandler:async (_,request)=>{
       requests.push(request);
+      if (request.method === 'dialogs.catalog') {
+        return {ok:true,id:request.id,result:kit.developerCatalog().dialogStyle};
+      }
       return {ok:true,id:request.id,result:request.params.kind==='prompt'?'鲸鲸':true};
     }}};
   const button = {style:{},dataset:{whaleRole:'confirm'},textContent:'确定'};
@@ -82,6 +85,12 @@ async function main() {
   assert.equal(button.style.borderStyle,'dotted');
   assert.equal(api.defaults('prompt',true).confirm.text,'写入');
   assert.equal(api.defaults('prompt',false).borderWidth,3);
+  assert.deepEqual(await api.catalog(),kit.developerCatalog().dialogStyle);
+  const draft = api.resolve({dark:true,style:{dark:{variants:{prompt:{confirm:{height:53}}}}}},'prompt','人设');
+  assert.equal(draft.confirm.height,53);
+  assert.equal(draft.confirm.text,'写入');
+  assert.equal(draft.borderWidth,3);
+  assert.equal(api.defaults('prompt',true).confirm.height,46);
   await api.configure();
   api.decorate(rootDialog,'prompt',false);
   assert.equal(button.textContent,'提交');

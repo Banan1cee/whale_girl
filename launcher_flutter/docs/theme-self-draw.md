@@ -96,6 +96,12 @@ node .whale-dev/theme-dev.js dialogs input
 node .whale-dev/theme-dev.js validate .
 ~~~
 
+### 在玻璃构成中调整单个窗口
+
+打开「外观与主题 → 玻璃与动效 → 自定义弹窗」。先在「应用到」里选全部弹窗、窗口类型或按原标题匹配。文字页可以直接写标题和正文，使用 `{text}` 带入原文。点「高级」调整菜单、输入框、动效、遮罩或其他控件。只改一个按钮时，选择「指定按钮」，输入原名或 ID，再调整显示文字和图标。举例来说，把「另存为预设」下的「存为副本」换成「创建副本」，别的窗口仍然使用原名。
+
+每个属性可单独还原。选择指定范围后点「还原此窗口」仅清除此范围，选择全部弹窗后点「恢复默认」清除当前明暗方案的草稿。只有「保存样式」才应用更改。专用窗口的业务内容和系统控件以真实宿主为准，样式预览不会执行任何业务操作。
+
 ### 交互页主动打开弹窗
 
 等主题激活之后再获取能力。从用户操作直接调用，不需要再包一层主题授权。SDK 只返回本次请求的结果。弹窗保留宿主原有回调、校验和取消路径。系统文件选择器、托盘菜单和操作系统权限提示由系统绘制。
@@ -104,6 +110,13 @@ node .whale-dev/theme-dev.js validate .
 const caps = await whale.capabilities.get();
 if (caps.dialogStyle) {
   const defaults = whale.dialogs.defaults('prompt', false);
+  if (whale.dialogs.catalog && whale.dialogs.resolve) {
+    const schema = await whale.dialogs.catalog();
+    // 仅在打开编辑器时查询一次。拖动滑杆时只在页面内计算样式。
+    const draft = {dark: false, style: {confirm: {corner: 14}}};
+    const preview = whale.dialogs.resolve(draft, 'prompt', '修改名称');
+    console.log(schema.button.corner, preview.confirm.corner);
+  }
   await whale.dialogs.configure({
     dark: false, still: matchMedia('(prefers-reduced-motion: reduce)').matches,
     style: {layout: 'row', confirm: {corner: 14}}
@@ -130,9 +143,11 @@ if (caps.dialogs) {
 | `dialogs.prompt` | 必填 `title` 和 `label`，支持 `initial`、`maxLength` 和按钮名，返回去除首尾空白的文本或 `null` |
 | `dialogs.choice` | 传 `title`、可选 `message`、`cancel` 和 1–8 个 `actions`。选项形如 `{id: 'save', label: '存为副本', role: 'confirm'}`。返回选项 ID 或 `null` |
 | `dialogs.show` | 内含 `kind` 的通用入口，取值为上面四种方法名 |
+| `dialogs.catalog` | 激活后无参数调用，返回窗口标识、样式组、枚举、范围和最低版本。可用它生成选择器 |
+| `dialogs.resolve` | `resolve(options, variant?, title?)` 按包内值和传入的草稿在本地计算样式，不应用或保存。请用 `configure` 提交校验 |
 | `dialogs.configure` | 用 `{dark?, still?, solid?, style?}` 整体替换会话偏好。省略参数恢复包内值。切换主题后清空。需要跨启动保存时在自己的 `storage` 里保存并在激活后重新配置 |
 | `dialogs.get` 和 `dialogs.defaults` | 前者异步返回当前偏好，后者同步读取包内样式。无参数读取整个样式树。按 `get(variant, title?)` 或 `defaults(variant, dark?, title?)` 取解析后的样式 |
-| `dialogs.decorate` | `decorate(element, variant?, dark?, style?)` 把共用外观应用到自绘 HTML，返回原元素。事件、布局和显示时机由作者掌握 |
+| `dialogs.decorate` | `decorate(element, variant?, dark?, style?, baseOnly?)` 把共用外观应用到自绘 HTML，返回原元素。草稿预览可将 `baseOnly` 设为 `true` 跳过已保存的会话样式。事件、布局和显示时机由作者掌握 |
 
 四类主动弹窗可传 `variant` 和 `style`。标题最多 120 字符，消息最多 4096，输入提示最多 100，输入上限默认 160、最高 2048。按钮文案最多 40。选项 ID 和自定义变体 ID 以英文字母开头，后续可用英文字母、数字、点、下划线或连字符，总长最多 64。选项职责为 `button`、`confirm` 或 `danger`。同一时刻只处理一次交互，遇到 `BUSY` 等现有操作结束，`INVALID_PARAMS` 检查字段和值，`THEME_INACTIVE` 停止更新已离开的页面。用户取消后不要继续提交。
 

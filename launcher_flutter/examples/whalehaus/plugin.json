@@ -6,7 +6,7 @@
   "author": "Codex",
   "version": "2.4.0",
   "minAppVersion": "4.10.0",
-  "description": "鲸鲸的液态玻璃桌面。全局弹窗、自绘页面、玻璃侧栏和鲸鲸人物联动。支持自选弹窗按钮排布，适配 Windows 4.10 配套启动器。",
+  "description": "鲸鲸的液态玻璃桌面。全局弹窗、自绘页面、玻璃侧栏和鲸鲸人物联动。支持按窗口和按钮编辑样式，适配 Windows 4.10 配套启动器。",
   "entry": "theme.json",
   "runtime": "theme-runtime"
 }

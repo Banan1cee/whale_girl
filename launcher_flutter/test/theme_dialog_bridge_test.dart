@@ -134,6 +134,10 @@ void main() {
             'params': {'kind': 'confirm', 'title': 'draft'}
           }))['ok'],
           isFalse);
+      final catalog = (await call('dialogs.catalog', {}))['result'];
+      expect(catalog, themeDialogContract);
+      expect((await call('dialogs.catalog', {'value': true}))['ok'], isFalse);
+      expect(owner.themeDialogPreferences.style.isEmpty, isTrue);
       for (final invalid in [
         {'kind': 'alert', 'title': '', 'method': 'anything'},
         {
@@ -166,7 +170,17 @@ void main() {
             'solid': true,
             'style': {
               'border': '#aabbcc',
-              'confirm': {'corner': 18}
+              'confirm': {'corner': 18},
+              'dark': {
+                'byTitle': {
+                  '另存为预设': {
+                    'title': {'text': '人设 · {text}'},
+                    'actions': {
+                      '存为副本': {'text': '创建副本', 'icon': 'save'}
+                    }
+                  }
+                }
+              }
             }
           }))['ok'],
           isTrue);
@@ -231,6 +245,20 @@ void main() {
       await tester.tap(find.text('返回'));
       await tester.pumpAndSettle();
       expect((await confirm)['result'], false);
+      for (final title in ['另存为预设', '新建工作区']) {
+        final copy = call('dialogs.show', {
+          'kind': 'confirm',
+          'title': title,
+          'confirm': '存为副本',
+          'message': '核对数据'
+        });
+        await tester.pumpAndSettle();
+        final customized = title == '另存为预设';
+        expect(find.text(customized ? '人设 · 另存为预设' : title), findsOneWidget);
+        await tester.tap(find.text(customized ? '创建副本' : '存为副本'));
+        await tester.pumpAndSettle();
+        expect((await copy)['result'], true);
+      }
       final alert = call(
           'dialogs.show', {'kind': 'alert', 'title': '提示', 'message': '已保存'});
       await tester.pumpAndSettle();

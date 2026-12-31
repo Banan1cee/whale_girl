@@ -520,12 +520,24 @@ type WhaleDialogRequest =
   | ({kind: 'confirm'} & WhaleDialogConfirm)
   | ({kind: 'prompt'} & WhaleDialogPrompt)
   | ({kind: 'choice'} & WhaleDialogChoice);
+type WhaleDialogRule = string | ReadonlyArray<number | string>;
+interface WhaleDialogCatalog {
+  readonly minAppVersion: string;
+  readonly routes: readonly WhaleDialogRoute[];
+  readonly overrides: readonly string[];
+  readonly style: Readonly<Record<string, WhaleDialogRule>>;
+  readonly [group: string]: string | readonly string[] | Readonly<Record<string, WhaleDialogRule>>;
+}
 interface WhaleDialogs {
+  /** Active launcher's style keys, bounds, options and standard route IDs. */
+  catalog(): Promise<WhaleDialogCatalog>;
+  /** Resolve a draft over package defaults without changing the active preferences. */
+  resolve(options: WhaleDialogPreferences, variant?: WhaleDialogRoute, title?: string): WhaleDialogStyle;
   /** Replace only this active theme's session overrides. Call configure() to clear. */
   configure(options?: WhaleDialogPreferences): Promise<void>;
   get(variant?: WhaleDialogRoute, title?: string): Promise<Required<WhaleDialogPreferences>>;
   defaults(variant?: WhaleDialogRoute, dark?: boolean, title?: string): WhaleDialogStyle;
-  decorate<T extends HTMLElement>(node: T, variant?: WhaleDialogRoute, dark?: boolean, overrides?: WhaleDialogStyle): T;
+  decorate<T extends HTMLElement>(node: T, variant?: WhaleDialogRoute, dark?: boolean, overrides?: WhaleDialogStyle, baseOnly?: boolean): T;
   show(options: WhaleDialogRequest): Promise<boolean | string | null>;
   alert(options: WhaleDialogAlert): Promise<true | null>;
   confirm(options: WhaleDialogConfirm): Promise<boolean>;
