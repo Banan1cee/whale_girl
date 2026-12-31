@@ -108,7 +108,7 @@ window.createWhaleControls = function createWhaleControls(ui) {
     dirty = false;
     warn();
     if (after) after();
-    else { close(true); toast(message); }
+    else { close(true); toast(typeof message==='function'?message():message); }
     update();
   }
   function primary(name,run) {
@@ -256,16 +256,17 @@ window.createWhaleControls = function createWhaleControls(ui) {
     });
   }
   function runtimeMenu() {
+    const summary=()=>window.WhaleRuntime.describe(getStatus()).title;
     const status=getStatus();
     open('运行控制');
     content.append(el('p','muted',status.busy ? '鲸鲸正在处理请求，请稍后再试。' :
       status.running ? '停止或重启期间，鲸鲸会暂停处理消息。':'鲸鲸当前未运行。'));
     if (!status.busy && caps.runtimeControl) {
       if (status.running) {
-        footer.append(action('stop','停止',()=>submit(()=>sdk.runtime.stop(),'已请求停止'),'minor danger'));
-        primary('重启鲸鲸',()=>submit(()=>sdk.runtime.restart(),'已请求重启'));
+        footer.append(action('stop','停止',()=>submit(()=>ui.runRuntime('stop'),summary),'minor danger'));
+        primary('重启鲸鲸',()=>submit(()=>ui.runRuntime('restart'),summary));
       } else {
-        primary('启动鲸鲸',()=>submit(()=>sdk.runtime.start(),'已请求启动'));
+        primary('启动鲸鲸',()=>submit(()=>ui.runRuntime('start'),summary));
       }
     }
   }

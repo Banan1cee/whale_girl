@@ -19,9 +19,9 @@
   ],
   "colors": {
     "accent": "#1849BB",
-    "background": "#F4F3EE",
+    "background": "#EDF3FB",
     "surface": "#FFFFFF",
-    "field": "#F3F2EE",
+    "field": "#F3F7FE",
     "text": "#1C273F",
     "muted": "#4D5A70",
     "border": "#D5D8DE"
@@ -33,6 +33,7 @@
     "script": "ui/app.js",
     "fallback": "native",
     "assets": [
+      "ui/host.js",
       "ui/style.css"
     ]
   }

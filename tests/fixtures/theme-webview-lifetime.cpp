@@ -54,6 +54,7 @@ struct InAppWebViewManager {
 }
 
 #include "theme_webview_lifetime.h"
+#include "theme_webview_replies.h"
 
 struct Bridge {
   bool& destroyed;
@@ -69,7 +70,35 @@ struct Project {
   void set_ui_thread_policy(Policy requested) { policy = requested; }
 };
 
+// Windows 可能让新页面复用原来的地址。旧请求的成功和错误回调都必须失效。
+void CheckRetiredReplies() {
+  using whale_theme::WebViewReplies;
+  struct Reply {
+    std::function<void(int)> defaultBehaviour;
+    std::function<void(const std::string&)> error;
+  };
+  int address = 0;
+  int total = 0;
+  Reply old{[&](int n) { total += n; }, [&](const std::string&) { ++total; }};
+  WebViewReplies::Bind(&address, old);
+  old.defaultBehaviour(2);
+  assert(total == 2);
+  WebViewReplies::Retire(&address);
+  Reply next{[&](int n) { total += n; }, {}};
+  WebViewReplies::Bind(&address, next);
+  old.defaultBehaviour(100);
+  old.error("late");
+  assert(total == 2);
+  assert(!next.error);
+  next.defaultBehaviour(4);
+  assert(total == 6);
+  WebViewReplies::Retire(&address);
+  next.defaultBehaviour(1);
+  assert(total == 6);
+}
+
 int main() {
+  CheckRetiredReplies();
   Project project;
   whale_theme::PreferSeparateUiThread(&project);
   assert(project.policy == Project::Policy::RunOnSeparateThread);

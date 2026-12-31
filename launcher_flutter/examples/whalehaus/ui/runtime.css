@@ -1,0 +1,99 @@
+/* 诊断和运行详情共用同一组状态，页面本身的玻璃底板保持不动。 */
+.runtime-panel {
+  --signal:var(--primary);
+  --signal-dot:var(--blue);
+  display:grid;
+  gap:clamp(24px,4vh,46px);
+  padding-block:clamp(10px,2.8vh,38px) 0;
+}
+.runtime-panel[data-phase=ok] {--signal:var(--ok);--signal-dot:var(--ok-led)}
+.runtime-panel:is([data-phase=wait],[data-phase=issue]) {--signal:var(--alert);--signal-dot:var(--attention)}
+.runtime-lead,.runtime-check {
+  display:flex;
+  align-items:center;
+  gap:clamp(16px,2.2vw,34px);
+}
+.runtime-copy {min-width:0;flex:1}
+.runtime-title,.runtime-hint,.runtime-heartbeat {margin:0}
+.runtime-title {
+  color:var(--ink);
+  font-size:clamp(25px,2.35vw,38px);
+  font-weight:720;
+  line-height:1.28;
+  text-wrap:balance;
+}
+.runtime-hint,.runtime-heartbeat {color:var(--muted);font-size:15px;line-height:1.65;margin-top:6px;text-wrap:pretty}
+.runtime-heartbeat {font-size:13px;font-variant-numeric:tabular-nums}
+.runtime-emblem {
+  position:relative;
+  width:clamp(62px,5.9vw,86px);
+  aspect-ratio:1;
+  display:grid;
+  place-items:center;
+  color:var(--signal);
+  border-radius:50%;
+  background:linear-gradient(145deg,var(--card),var(--wash));
+  box-shadow:inset 0 0 0 1px var(--rule),0 8px 22px #042e7d0c;
+}
+.runtime-emblem .ic {width:53%;height:53%;stroke-width:1.65}
+.runtime-emblem::after {
+  content:"";position:absolute;
+  width:16%;aspect-ratio:1;border:3px solid var(--card);
+  right:3%;top:4%;border-radius:50%;background:var(--signal-dot);
+}
+.runtime-panel[data-phase=busy] .runtime-emblem::before {
+  content:"";position:absolute;inset:0;
+  border:3px solid transparent;border-top-color:var(--signal);border-radius:50%;
+}
+@media (prefers-reduced-motion:no-preference) {
+  html:not(.still,.paused) .runtime-panel[data-phase=busy] .runtime-emblem::before {
+    animation:runtime-progress 1s linear infinite;
+  }
+}
+@keyframes runtime-progress {to {transform:rotate(1turn)}}
+.runtime-lead .runtime-start {min-width:126px;min-height:46px;font-size:16px;justify-content:center;padding-inline:23px}
+.runtime-panel>[data-command] {justify-self:start}
+.runtime-path {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  list-style:none;
+  gap:16px;
+  padding:clamp(16px,2.5vh,30px) 0;
+  margin:0;
+  border-block:1px solid var(--rule);
+}
+.runtime-path li {display:flex;align-items:center;gap:14px;position:relative}
+.runtime-path li+li {border-left:1px solid var(--rule);padding-left:clamp(14px,2.9vw,60px)}
+.runtime-path strong,.runtime-check .sheet-title {color:var(--ink);font-weight:650;font-size:17px;margin:0}
+.runtime-state {display:block;color:var(--muted);font-size:14px;line-height:1.5;margin-top:4px}
+.runtime-symbol {display:grid;place-items:center;color:var(--muted);width:42px;height:42px;background:var(--wash);border:1px solid var(--rule);border-radius:15px}
+.runtime-symbol .ic {width:22px;height:22px}
+.runtime-path [data-state=ok] :is(.runtime-symbol,.runtime-state) {color:var(--ok)}
+.runtime-path [data-state=busy] :is(.runtime-symbol,.runtime-state) {color:var(--primary)}
+.runtime-path :is([data-state=wait],[data-state=issue]) :is(.runtime-symbol,.runtime-state) {color:var(--alert)}
+.runtime-check {padding-block:4px 10px}
+.runtime-check .sheet-button {min-width:115px;justify-content:center}
+.runtime-stats {margin-bottom:6px}
+.runtime-panel [hidden],.runtime-check [hidden],.runtime-stats[hidden] {display:none!important}
+.editor-panel .work-heading[hidden] {display:none}
+@media(max-height:720px) {
+  .runtime-panel {padding-top:8px;gap:18px}
+  .runtime-path {padding-block:14px}
+}
+@media(max-width:900px) {
+  .runtime-path li+li {padding-left:12px}
+  .runtime-path li {gap:9px}
+  .runtime-symbol {width:33px;height:33px;border-radius:12px}
+  .runtime-symbol .ic {width:18px;height:18px}
+  .runtime-hint {font-size:14px}
+  .runtime-lead .runtime-start {min-width:108px;min-height:42px;font-size:15px}
+}
+@media(max-width:690px) {
+  .runtime-lead,.runtime-check {flex-wrap:wrap;gap:14px}
+  .runtime-emblem {width:56px}
+  .runtime-lead .runtime-start,.runtime-check .sheet-button {width:100%}
+  .runtime-path {grid-template-columns:1fr;gap:14px}
+  .runtime-path li+li {padding:0;border:0}
+  .runtime-path .runtime-copy {display:flex;align-items:baseline;justify-content:space-between}
+  .runtime-state {margin:0}
+}

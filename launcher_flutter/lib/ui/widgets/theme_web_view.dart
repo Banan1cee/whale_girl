@@ -1,9 +1,14 @@
+import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../data/theme/theme_web_document.dart';
 
 /// 入口与壁纸共享一致的导航和资源边界。先安装 JS 桥接，再打开已校验的入口。
-InAppWebView buildThemeWebView({
+Widget buildThemeWebView({
   required ThemeWebDocument document,
   required bool transparent,
   required void Function() onLoadFailure,
@@ -16,10 +21,18 @@ InAppWebView buildThemeWebView({
       onReceivedError,
 }) {
   final webView2 = document.origin.usesWebView2;
-  return InAppWebView(
+  OptionalMethodChannel? mouse;
+  final view = InAppWebView(
     onWebViewCreated: (controller) async {
       try {
         if (onCreated?.call(controller) == false) return;
+        if (webView2) {
+          final id = controller.getViewId();
+          if (id is int) {
+            mouse = OptionalMethodChannel(
+                'com.pichillilorenzo/custom_platform_view_$id');
+          }
+        }
         await controller.loadUrl(
             urlRequest: URLRequest(url: WebUri(document.url.toString())));
       } catch (_) {
@@ -57,4 +70,23 @@ InAppWebView buildThemeWebView({
     },
     onReceivedError: onReceivedError,
   );
+  if (!webView2 || transparent) return view;
+
+  // Windows 插件 0.7.0-beta.3 只在移动时更新光标，按键沿用旧位置。
+  // 在同一通道先送本次事件的局部坐标，按键、触摸、焦点仍由插件处理。
+  void position(PointerEvent event) {
+    if (event.kind != PointerDeviceKind.mouse) return;
+    final point = event.localPosition;
+    unawaited(mouse?.invokeMethod<void>('setCursorPos', [point.dx, point.dy]));
+  }
+
+  return Stack(fit: StackFit.expand, children: [
+    view,
+    // 透明命中项排在视图前，不能消耗下方视图的事件。
+    Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: position,
+      onPointerUp: position,
+    ),
+  ]);
 }

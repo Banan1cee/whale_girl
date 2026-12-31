@@ -11,6 +11,11 @@ interface WhaleRuntimeStatus {
   wechatConnected: boolean;
   uptimeSeconds: number;
   busy: boolean;
+  /** 仅在启动或停止期间出现。以 ready 和连接字段判断各环节实际进度。 */
+  operation?: 'starting' | 'stopping';
+  /** 启动受阻时的有限原因。不会返回本机路径、错误原文或日志。 */
+  startupIssue?: 'updateRequired' | 'otherWindow' | 'blocked' | 'timeout' |
+    'incomplete' | 'memory' | 'pipe' | 'exited' | 'unverified' | 'bridge' | 'failed';
 }
 interface WhaleSettingsSnapshot {
   theme: 'dark' | 'light';
