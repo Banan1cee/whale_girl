@@ -98,16 +98,21 @@ class BridgeModuleContracts(unittest.TestCase):
         index = parent.body.index(block)
         self.assertIsInstance(parent.body[index + 1], ast.For)
         run = ast.parse('def deliver():\n    pass\n').body[0]
-        run.body = copy.deepcopy(parent.body[index - 1:index + 2])
+        # Include both loop initializers (first / sent_bubbles) before the voice decision.
+        run.body = copy.deepcopy(parent.body[index - 2:index + 2])
         code = compile(ast.fix_missing_locations(ast.Module(body=[run], type_ignores=[])), '<bridge delivery>', 'exec')
         for label, data in replies.items():
             with self.subTest(label=label):
                 voice, text = Mock(return_value=True), Mock(return_value=True)
-                runtime = SimpleNamespace(send_voice_reply=voice, send_text=text)
+                runtime = SimpleNamespace(send_voice_reply=voice, send_text=text,
+                                          _report_delivery=Mock(return_value=True),
+                                          _report_delivery_ack=Mock(return_value=True))
                 policy = SimpleNamespace(read_settings=lambda _: ({'Enabled': True, 'Probability': 100}, 'VOICE_ENABLED'),
                                          choose=voice_reply.choose)
                 env = dict(data=data, bubbles=data['bubbles'], content='你好', is_group=False,
                            target='Peer', username='peer', flow=None, mention='', self=runtime,
+                           payload={'msg_id': 'fixture-msg'}, headers={},
+                           reply_outcome=lambda state, note='': None,
                            G=SimpleNamespace(ROOT='', voice_reply=policy, random=SimpleNamespace(random=lambda: 0),
                                              log=Mock(), time=SimpleNamespace(sleep=lambda _: None)))
                 exec(code, env)

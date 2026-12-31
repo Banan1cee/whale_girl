@@ -36,6 +36,7 @@ const time = require('../infra/time');
 const personaStore = require('../persona/store');
 const { sanitizeForModel, nameMatches, stripInternalTimestamps } = require('../core/text');
 const { sendDenial } = require('../core/wechatSendPolicy');
+const { REPLAY_NOTE } = require('../adapters/gateway');
 const trigger = require('../core/trigger');
 const { INSULT_RE } = require('../core/trigger');
 const addressing = require('../core/addressing');
@@ -554,6 +555,8 @@ class Bot {
       pat,
       atMe: at || pat,
       msgId: msg.msgId ? String(msg.msgId).slice(0, 120) : '',
+      // 对账重投的固定标记只由本地网关传入；普通消息没有这个字段。
+      ...(msg.note ? { note: String(msg.note).slice(0, 120) } : {}),
       chatTitle: msg.chatTitle ? String(msg.chatTitle).slice(0, 60) : '',
       replyToBot: msg.replyToBot === true,
       ...(typeof msg.replyBody === 'string' ? { replyBody: msg.replyBody.slice(0, 16000) } : {}),
@@ -958,6 +961,9 @@ class Bot {
   async _decide(rawMsg, turn, { localWechat = false } = {}) {
     const prepared = this.prepareIncoming(rawMsg);
     const { msg, key, now, nowMs, rawText, spell, isAdminSpell, clean, atMe, isGroup, mentionedNames, voiceRequested } = prepared;
+    // 内核只凭固定 note 放行同 msgId 的补答；replayConfirmed 同时跳过落库/提醒/观察等副作用。
+    const replayConfirmed = msg.note === REPLAY_NOTE;
+    if (replayConfirmed) msg.replayConfirmed = true;
     // 功能关闭时拍一拍完全不参与：不识别、不回应、不发送（关闭语义见 features 登记表）。
     if (msg.pat && !features.isOn(this.config, 'pat')) {
       return { action: 'ignore', reason: 'pat_disabled', key, msg, atMe: true };
@@ -983,7 +989,7 @@ class Bot {
     this._lastTraceState = session.state;
 
     // 1) 去重
-    if (msg.msgId && this.store.isDuplicate(key, msg.msgId)) {
+    if (msg.msgId && this.store.isDuplicate(key, msg.msgId) && !replayConfirmed) {
       return { action: 'ignore', reason: 'duplicate', key, msg };
     }
     if (msg.msgId) this.store.markSeen(key, msg.msgId);
@@ -1031,7 +1037,7 @@ class Bot {
       msg.groupTarget = addressing.groupTarget({ msg, text: msg.spokenText ?? clean.text, previous, nowMs });
     }
     let appended = null;
-    if (hasText) {
+    if (hasText && !replayConfirmed) {
       // 落库失败不能拖死这一轮：记忆/原文是加分项，回复本身要继续。
       // 以前这里没兜底，磁盘满 / 文件被占用时整条消息直接变成「不回话」。
       try {
@@ -1075,7 +1081,7 @@ class Bot {
     // 静音消息不 observe：静音属于宿主基础闸。但静音闸不能在这里提前 return，
     // 它必须排在提醒、退场话术和管理员命令之后（见下方），否则「闭嘴」不会应声、
     // 主人被静音时也发不出管理命令 —— 那是旧行为，2026-11 的回归就出在这里。
-    if (!muted) await this.observeReceived(msg, { localWechat });
+    if (!muted && !replayConfirmed) await this.observeReceived(msg, { localWechat });
 
     // 主人名单以绑定的内部 ID 为准，旧昵称配置只用于兼容称呼。
     // 规则只写在 src/core/master.js，启动器的提示词预览用的是同一个函数，不会出现
@@ -1109,7 +1115,7 @@ class Bot {
     // 提醒：任何会话、任何人都能设（「十点半提醒我开会」）。
     // 放在最前面：群里没 @ 她也要能设，且不能被后面的静默/忽略逻辑挡掉。
     const triggerClean = clean.replyText == null ? clean : { ...clean, text: clean.replyText };
-    if (triggerClean.text) {
+    if (triggerClean.text && !replayConfirmed) {
       const reminderReply = await this.tryReminder({ msg, clean: triggerClean, key, now, nowMs, isGroup, atMe, signal: turn.signal });
       if (reminderReply) return reminderReply;
     }
@@ -1129,7 +1135,7 @@ class Bot {
 
 
     // 明确的退场指令先于普通接话处理。
-    const dismiss = dismissReply(this, {
+    const dismiss = replayConfirmed ? null : dismissReply(this, {
       msg,
       text: triggerClean.text,
       isGroup,
@@ -1143,7 +1149,7 @@ class Bot {
 
     // 魔咒 / 管理员权限（只有绑定 ID 的主人在验证魔咒后可用）。
     // 非主人根本不进管理通道，连提示都不给，随后照常被静音/触发闸拦下。
-    const adminReply = isMaster ? this.handleAdmin({ msg, clean, key, state, isMaster, nowMs }) : null;
+    const adminReply = !replayConfirmed && isMaster ? this.handleAdmin({ msg, clean, key, state, isMaster, nowMs }) : null;
     if (adminReply) return adminReply;
 
     // 静音消息属于宿主基础闸：不触发、不进入插件门禁、不产生接话窗口副作用。

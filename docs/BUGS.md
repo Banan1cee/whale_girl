@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 226 | 桥接发送后内核无法按消息单号查送达状态，inbox 的不确定条目只能猜或静默过期 | 回执只按一次性 deliveryId 计数，不关联 msgId；inbox 终态清空正文且没有待对账单号/原因 | 内核按 msgId 保存四态并支持 delivery-ack 回写；inbox 保留待对账正文与 msg_id/note，游标轮转分批对账、只在确定 failed 时重投补答，部分已发记 uncertain 不整条重投 | 4.10.0 | `tests/delivery-receipts.test.js`、`tests/test_delivery_reconcile.py` |
 | 225 | Windows 更新详情漏掉中间版本，更新记录误标为随未发布版本发布 | 脚本只取单版且状态靠手填 | 正式清单决定发布归属，分组汇总本次变化并单独读取弹窗留言 | 4.10.0 | `tests/release-notes.test.js`、`tests/update-chain.test.js` |
 | 224 | Windows 内核在收完请求后立即断开，启动器仍等到超时 | 同步读写失败时状态字段仍可能显示为等待中，客户端误等不会到来的完成事件 | 按本次读写的返回状态识别断开，只等待确实挂起的操作，不重放请求 | 4.10.0 | `launcher_flutter/test/desktop_pipe_client_test.dart` |
 | 223 | 微信能收消息但 UIA 一直待命，自检偶尔误报正常 | 以缓存代替会话树、失败后永久暂停、自检未绑定进程 | 只读复核账号和控件、超时隔离、定期复查，区分监听和权限 | 4.10.0 | tests/test_uia.py、tests/test_uia_passive_check.py、tests/bridge-status-display.test.js、launcher_flutter/test/bridge_status_display_test.dart |
