@@ -53,6 +53,15 @@ class _Controller extends LauncherAppController {
       super.api,
       super.initialVersion});
 
+  final applied = <String>[];
+  @override
+  Future<void> applyThemePackage(String pluginId, List<int> bytes,
+      {String? installDirectory, String? packageSha256}) async {
+    expect(bytes, isNotEmpty);
+    expect(installDirectory, pluginMarket.rootDirectory);
+    applied.add(packageSha256!);
+  }
+
   @override
   Future<bool> disclaimerAcknowledged() async => true;
 }
@@ -109,15 +118,14 @@ void main() {
     expect(find.text('Field Notes'), findsWidgets);
     await tester.tap(find.text('应用主题'));
     await tester.pumpAndSettle();
-    expect(find.text('应用可执行主题'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(host.activeTheme, isNull);
+    expect(find.text('应用可执行主题'), findsNothing);
+    expect(host.applied, [market.bundle.packageSha256]);
     marketEnabled = false;
     await tester.tap(find.text('应用主题'));
     await tester.pumpAndSettle();
     expect(find.textContaining('插件总开关'), findsWidgets);
     expect(find.text('允许并应用'), findsNothing);
+    expect(host.applied, [market.bundle.packageSha256]);
     expect(host.activeTheme, isNull);
   });
 }

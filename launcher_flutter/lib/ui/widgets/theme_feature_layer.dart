@@ -238,31 +238,14 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
             ? null
             : choices().where((item) => item.publicId == target).singleOrNull;
         if (target != null && matches == null) return 'FEATURE_UNAVAILABLE';
-        final selected = await showDialog<ThemeActionChoice>(
-          context: context,
-          builder: (dialog) => matches == null
-              ? _TargetPicker(
+        // 自绘列表已选好对象时直接沿用原按钮。没有目标编号才打开宿主选择器。
+        final selected = matches ??
+            await showDialog<ThemeActionChoice>(
+              context: context,
+              builder: (_) => _TargetPicker(
                   title: command.label,
-                  choices: choices().toList(growable: false))
-              : AlertDialog(
-                  title: Text('主题请求${command.label}'),
-                  content: Column(mainAxisSize: MainAxisSize.min, children: [
-                    if (matches.thumbnail != null)
-                      SizedBox(
-                          width: 112,
-                          height: 112,
-                          child: matches.thumbnail!(dialog)),
-                    Text(matches.label)
-                  ]),
-                  actions: [
-                      TextButton(
-                          onPressed: () => Navigator.pop(dialog),
-                          child: const Text('取消')),
-                      FilledButton(
-                          onPressed: () => Navigator.pop(dialog, matches),
-                          child: const Text('继续')),
-                    ]),
-        );
+                  choices: choices().toList(growable: false)),
+            );
         if (!mounted || !active()) return 'THEME_INACTIVE';
         if (selected == null) return 'USER_CANCELLED';
         final confirmed = current();
@@ -278,23 +261,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
         await chosen.run();
         return null;
       }
-      final allowed = await showDialog<bool>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text('主题请求${command.label}'),
-          content: Text('将在“${feature.label}”中执行“${command.label}”。'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialog, false),
-                child: const Text('取消')),
-            FilledButton(
-                onPressed: () => Navigator.pop(dialog, true),
-                child: const Text('继续')),
-          ],
-        ),
-      );
       if (!mounted || !active()) return 'THEME_INACTIVE';
-      if (allowed != true) return 'USER_CANCELLED';
       final confirmed = current();
       final run = confirmed?.run;
       if (run == null || command.label != confirmed?.label) {
@@ -533,7 +500,7 @@ class _TargetPickerState extends State<_TargetPicker> {
             .where((item) => item.label.toLowerCase().contains(_query))
             .toList(growable: false);
     return AlertDialog(
-      title: Text('主题请求${widget.title}'),
+      title: Text(widget.title),
       content: SizedBox(
         width: 460,
         height: 346,

@@ -36,6 +36,12 @@ import '../widgets/theme_web_view.dart';
 import '../widgets/launcher_selector.dart';
 import '../widgets/theme_feature_layer.dart';
 
+Future<bool> _confirmLauncherRestart(BuildContext context) =>
+    showAppDialog(context,
+        title: '重启内核与桥接',
+        body: '只会重启由 Flutter 启动器接管的进程。外部启动的内核不会被强行终止。',
+        confirm: '重启');
+
 class LauncherShell extends StatefulWidget {
   const LauncherShell(
       {super.key, required this.controller, this.announcementInbox});
@@ -169,25 +175,14 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     await closeLauncherWindow(controller.platform);
   }
 
-  Future<bool> _confirmPersonaSelect(String id) async {
-    if (!await AutoSaveForm.flushAll() || !mounted) return false;
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('主题请求切换人设'),
-            content: Text('请求应用的预设：$id\n\n确认后将切换当前使用的人设。可在人设管理里查看和编辑预设。'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消')),
-              TextButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('确认')),
-            ],
-          ),
-        ) ??
-        false;
-  }
+  // 与原生按钮共用业务确认。写入前仍要收好上一张表单，失败时不覆盖草稿。
+  Future<bool> _flushBeforeWrite() async =>
+      mounted && await AutoSaveForm.flushAll() && mounted;
+
+  Future<bool> _beforePersonaSelect(String id) async =>
+      await _flushBeforeWrite() &&
+      mounted &&
+      await PersonaPage.canApply(context, controller);
 
   Future<void> _themeWindowOperation(String method) async {
     switch (method) {
@@ -201,178 +196,33 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     }
   }
 
-  Future<bool> _confirmSettingsUpdate(Map<String, Object?> patch) async {
-    if (!await AutoSaveForm.flushAll() || !mounted) return false;
-    const labels = {
-      'theme': '明暗模式',
-      'monet': '背景取色',
-      'textHalo': '文字光晕',
-      'backdropOpacity': '背景不透明度',
-      'surfaceOpacity': '面板不透明度'
-    };
-    String display(Object? value) => value is bool
-        ? (value ? '开启' : '关闭')
-        : value == 'dark'
-            ? '深色'
-            : value == 'light'
-                ? '浅色'
-                : '$value';
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('主题请求修改界面设置'),
-            content: Text(patch.entries
-                .map((entry) => '${labels[entry.key]}：${display(entry.value)}')
-                .join('\n')),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消')),
-              TextButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('确认')),
-            ],
-          ),
-        ) ??
-        false;
+  Future<bool> _beforeRuntimeControl(String method) async {
+    if (!mounted) return false;
+    return method != 'runtime.restart' ||
+        await _confirmLauncherRestart(context);
   }
 
-  Future<bool> _confirmRuntimeControl(String method) async {
-    final label = switch (method) {
-      'runtime.start' => '启动鲸鲸内核',
-      'runtime.stop' => '停止鲸鲸内核',
-      _ => '重启鲸鲸内核',
-    };
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('主题请求$label'),
-            content: Text('当前主题请求$label。确认后将执行此操作。'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消')),
-              TextButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('确认')),
-            ],
-          ),
-        ) ??
-        false;
-  }
-
-  Future<bool> _confirmBusinessUpdate(
+  Future<bool> _beforeBusinessUpdate(
       String method, Map<String, Object?> patch) async {
-    if (!await AutoSaveForm.flushAll() || !mounted) return false;
-    const labels = {
-      'enabled': '启用',
-      'privateChats': '私聊语音',
-      'groups': '群聊语音',
-      'probability': '概率（百分比）',
-      'timeout': '超时（秒）',
-      'speed': '语速',
-      'provider': '服务商',
-      'model': '模型',
-      'voice': '音色',
-      'featureEnabled': '朋友圈总开关',
-      'withImage': '配图',
-      'interval': '间隔（小时）',
-      'maxPerDay': '每日上限',
-      'quietAfterMinutes': '安静间隔（分钟）',
-      'name': '名称',
-      'job': '职业',
-      'personality': '性格',
-      'appearance': '外貌',
-      'background': '经历',
-      'customPrompt': '自定义提示',
-      'age': '年龄',
-      'privateMaxChars': '私聊字数上限',
-      'groupMaxChars': '群聊字数上限',
-      'maxBubbles': '分段上限',
-      'historyTurns': '私聊历史条数',
-      'groupHistoryTurns': '群聊历史条数',
-      'emojiChance': '表情使用比例',
-      'id': '预设标识',
-      'expectedSourcePreset': '当前预设',
-    };
-    final name = switch (method) {
-      'bridge.restart' => '微信桥接重启',
-      'persona.presets.create' => '另存当前人设',
-      'persona.presets.rename' => '人设预设名称',
-      'persona.presets.delete' => '删除人设预设',
-      'voice.update' => '语音设置',
-      'moments.update' => '朋友圈发表设置',
-      'persona.update' => '人设内容',
-      _ => '提醒规则'
-    };
-    return await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-                  title: Text(method == 'bridge.restart'
-                      ? '主题请求重启微信桥接'
-                      : '主题请求修改$name'),
-                  content: SingleChildScrollView(
-                      child: Text(patch.entries
-                          .map((entry) =>
-                              '${labels[entry.key] ?? entry.key}：${entry.value is bool ? (entry.value == true ? '开启' : '关闭') : entry.value}')
-                          .join('\n'))),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: const Text('取消')),
-                    TextButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: const Text('确认'))
-                  ],
-                )) ??
-        false;
+    if (!await _flushBeforeWrite() || !mounted) return false;
+    if (method == 'persona.presets.delete') {
+      return PersonaPage.confirmDelete(context, id: patch['id'] as String);
+    }
+    return true;
   }
 
-  Future<bool> _confirmStickerRescan() async {
-    if (!await AutoSaveForm.flushAll() || !mounted) return false;
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('主题请求重扫表情包'),
-            content: const Text('确认后重新扫描已配置的表情目录并更新索引。'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消')),
-              TextButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('确认')),
-            ],
-          ),
-        ) ??
-        false;
-  }
-
-  Future<bool> _confirmReminderOperation(
+  Future<bool> _beforeReminderOperation(
       String method, Map<String, Object?> params) async {
-    if (!await AutoSaveForm.flushAll() || !mounted) return false;
-    final creating = method == 'reminders.create';
-    final action = creating ? '创建提醒' : '取消提醒';
-    final details = creating
-        ? '发送对象：${params['chatId']}\n提醒内容：${params['text']}\n'
-            '时间：${DateTime.fromMillisecondsSinceEpoch((params['dueAt'] as num).toInt()).toLocal()}'
-        : '提醒编号：${params['id']}';
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('主题请求$action'),
-            content: Text('$details\n\n确认后将执行此操作。'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消')),
-              TextButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('确认')),
-            ],
-          ),
-        ) ??
-        false;
+    if (!await _flushBeforeWrite() || !mounted) return false;
+    if (method == 'reminders.cancel') {
+      return RemindersPage.confirmCancel(context, id: params['id'] as String);
+    }
+    // 手动新建会在未来向指定会话发消息，保留一次对收件人和内容的核对。
+    return showAppDialog(context,
+        title: '创建提醒',
+        body: '发送对象：${params['chatId']}\n提醒内容：${params['text']}\n'
+            '时间：${DateTime.fromMillisecondsSinceEpoch((params['dueAt'] as num).toInt()).toLocal()}',
+        confirm: '创建提醒');
   }
 
   LauncherAppController get controller => widget.controller;
@@ -454,13 +304,13 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       final features = _featureKey;
       final bridge = ThemeBridge(
         controller,
-        confirmRuntimeControl: _confirmRuntimeControl,
-        confirmSettingsUpdate: _confirmSettingsUpdate,
+        confirmRuntimeControl: _beforeRuntimeControl,
+        confirmSettingsUpdate: (_) => _flushBeforeWrite(),
         windowOperation: _themeWindowOperation,
-        confirmPersonaSelect: _confirmPersonaSelect,
-        confirmReminderOperation: _confirmReminderOperation,
-        confirmStickerRescan: _confirmStickerRescan,
-        confirmBusinessUpdate: _confirmBusinessUpdate,
+        confirmPersonaSelect: _beforePersonaSelect,
+        confirmReminderOperation: _beforeReminderOperation,
+        confirmStickerRescan: _flushBeforeWrite,
+        confirmBusinessUpdate: _beforeBusinessUpdate,
         presentFeature: !embedded
             ? null
             : (view, active) async {
@@ -470,17 +320,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
               },
         confirmFieldPatch: !embedded
             ? null
-            : (changes) async {
-                if (!await AutoSaveForm.flushAll() ||
-                    !context.mounted ||
-                    _featureKey != features) {
-                  return false;
-                }
-                return showAppDialog(context,
-                    title: '主题请求更改 ${changes.length} 项设置',
-                    body: changes.values.join('\n'),
-                    confirm: '保存更改');
-              },
+            : (_) async => await _flushBeforeWrite() && _featureKey == features,
         onFeatureChanged: !embedded
             ? null
             : (page) async {
@@ -755,15 +595,18 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     }
     final bridge = ThemeBridge(
       controller,
-      confirmRuntimeControl: _confirmRuntimeControl,
-      confirmSettingsUpdate: _confirmSettingsUpdate,
+      confirmRuntimeControl: _beforeRuntimeControl,
+      confirmSettingsUpdate: (_) => _flushBeforeWrite(),
       windowOperation: _themeWindowOperation,
-      confirmPersonaSelect: _confirmPersonaSelect,
-      confirmReminderOperation: _confirmReminderOperation,
-      confirmStickerRescan: _confirmStickerRescan,
-      confirmBusinessUpdate: _confirmBusinessUpdate,
+      confirmPersonaSelect: _beforePersonaSelect,
+      confirmReminderOperation: _beforeReminderOperation,
+      confirmStickerRescan: _flushBeforeWrite,
+      confirmBusinessUpdate: _beforeBusinessUpdate,
       isActive: () =>
-          mounted && identical(controller.activeExecutableTheme, executable),
+          mounted &&
+          controller.page == page &&
+          !_nativePages.contains(page) &&
+          identical(controller.activeExecutableTheme, executable),
       openNative: (target) {
         setState(() {
           _nativePages.add(target);
@@ -1287,12 +1130,7 @@ class _TopBar extends StatelessWidget {
           onTap: controller.isBusy
               ? null
               : () async {
-                  final ok = await showAppDialog(
-                    context,
-                    title: '重启内核与桥接',
-                    body: '只会重启由 Flutter 启动器接管的进程；外部启动的内核不会被强行终止。',
-                    confirm: '重启',
-                  );
+                  final ok = await _confirmLauncherRestart(context);
                   if (ok) await controller.restartAll();
                 },
         );

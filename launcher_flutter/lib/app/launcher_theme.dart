@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/theme/launcher_theme_package.dart';
 import '../ui/tokens/launcher_tokens.dart';
 
-class LauncherTheme extends InheritedWidget {
+class LauncherTheme extends InheritedTheme {
   const LauncherTheme({
     super.key,
     required this.colors,
@@ -21,6 +21,11 @@ class LauncherTheme extends InheritedWidget {
     assert(theme != null, 'LauncherTheme is missing');
     return theme!;
   }
+
+  // Navigator 在新的路由里绘制弹窗，需要把嵌入编辑器的局部主题一起带过去。
+  @override
+  Widget wrap(BuildContext context, Widget child) => LauncherTheme(
+      colors: colors, config: config, tokens: tokens, child: child);
 
   @override
   bool updateShouldNotify(LauncherTheme oldWidget) =>

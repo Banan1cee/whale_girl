@@ -16,13 +16,27 @@ import '../../ui/widgets/owner_chat_picker.dart';
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key, required this.controller});
   final LauncherAppController controller;
+  static const draftScope = 'launcher/settings/persona';
+
+  static Future<bool> canApply(
+      BuildContext context, LauncherAppController controller) async {
+    if (!controller.themeSettingsDrafts.isDirty(draftScope)) return true;
+    return showAppDialog(context,
+        title: '应用选中预设', body: '应用后将替换当前人设及未保存的编辑。确定继续？', confirm: '替换并应用');
+  }
+
+  static Future<bool> confirmDelete(BuildContext context, {String? id}) =>
+      showAppDialog(context,
+          title: '删除预设',
+          body: '${id == null ? '' : '预设 $id\n'}删除后无法从启动器撤销。',
+          danger: true);
 
   @override
   State<PersonaPage> createState() => _PersonaPageState();
 }
 
 class _PersonaPageState extends State<PersonaPage> {
-  static const _draftScope = 'launcher/settings/persona';
+  static const _draftScope = PersonaPage.draftScope;
   PersonaOperations get _ops => c.personaOperations;
   bool _draftReady = false;
   bool _restoringDraft = false;
@@ -305,11 +319,7 @@ class _PersonaPageState extends State<PersonaPage> {
     final id = _presetIds[_preset];
     if (id == null || id.isEmpty) return;
     _stageDraft();
-    if (c.themeSettingsDrafts.isDirty(_draftScope) &&
-        !await showAppDialog(context,
-            title: '应用选中预设',
-            body: '应用后将替换当前人设及未保存的编辑。确定继续？',
-            confirm: '替换并应用')) {
+    if (!await PersonaPage.canApply(context, c)) {
       return;
     }
     if (!mounted) return;
@@ -474,11 +484,11 @@ class _PersonaPageState extends State<PersonaPage> {
               title: '重命名预设', label: '预设标题', initial: _preset, maxLength: 40);
           if (name == null || name.isEmpty) return;
           body['name'] = name;
-        } else if (action == 'delete' || action == 'reset-market') {
+        } else if (action == 'delete') {
+          if (!await PersonaPage.confirmDelete(context)) return;
+        } else if (action == 'reset-market') {
           if (!await showAppDialog(context,
-              title: action == 'delete' ? '删除预设' : '恢复作者版本',
-              body: action == 'delete' ? '删除后无法从启动器撤销。' : '将清除这个市场人设的本地修改。',
-              danger: true)) {
+              title: '恢复作者版本', body: '将清除这个市场人设的本地修改。', danger: true)) {
             return;
           }
         } else if (action == 'update') {

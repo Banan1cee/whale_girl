@@ -76,7 +76,7 @@ void main() {
     Future<String?> choose() => layer.invoke(feature, 'settings', () => active);
     Future<void> select() async {
       await tester.pumpAndSettle();
-      expect(find.text('主题请求编辑插件设置'), findsOneWidget);
+      expect(find.text('编辑插件设置'), findsOneWidget);
       expect(
           tester
               .widget<FilledButton>(find.widgetWithText(FilledButton, '继续'))
@@ -137,19 +137,12 @@ void main() {
             document: true, target: id);
     expect(await requested('unknown'), 'FEATURE_UNAVAILABLE');
     expect(find.byType(AlertDialog), findsNothing);
-    final stale = requested('beta');
-    await tester.pumpAndSettle();
-    expect(find.text('beta'), findsOneWidget);
-    expect(find.text('alpha'), findsNothing);
-    epoch++;
-    await complete('继续');
-    expect(await stale, 'FEATURE_UNAVAILABLE');
     conflict = true;
     expect(await requested('beta'), 'FEATURE_UNAVAILABLE');
     conflict = false;
     final ok = requested('beta');
     await tester.pumpAndSettle();
-    await complete('继续');
+    expect(find.text('继续'), findsNothing);
     expect(await ok, isNull);
     expect(executed, ['test beta', 'beta']);
   });

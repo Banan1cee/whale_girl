@@ -96,7 +96,7 @@ void main() {
     final cancelled = await allowed.callAsync({'method': 'reminders.create', 'params': {
       'chatId': 'peer', 'text': '开会', 'dueAt': DateTime.now().millisecondsSinceEpoch + 60000,
     }});
-    expect(cancelled['error'], {'code': 'PERMISSION_DENIED'});
+    expect(cancelled['error'], {'code': 'USER_CANCELLED'});
     expect(confirmations, 1);
     expect(writes, isEmpty);
     final dueAt = DateTime.now().millisecondsSinceEpoch + 120000;

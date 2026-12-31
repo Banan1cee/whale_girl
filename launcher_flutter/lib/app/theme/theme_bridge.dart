@@ -499,7 +499,7 @@ class ThemeBridge {
       try {
         if (!await confirmBusinessUpdate!(
             method, Map<String, Object?>.from(params))) {
-          return failure('PERMISSION_DENIED');
+          return failure('USER_CANCELLED');
         }
         if (!_isCurrent) return failure('THEME_INACTIVE');
         if (!DateTime.now().isBefore(deadline)) return failure('THEME_TIMEOUT');
@@ -896,7 +896,7 @@ class ThemeBridge {
       try {
         final approved = await confirmReminderOperation!(
             method, Map<String, Object?>.from(params));
-        if (!approved) return failure('PERMISSION_DENIED');
+        if (!approved) return failure('USER_CANCELLED');
         if (!_isCurrent) return failure('THEME_INACTIVE');
         if (DateTime.now().difference(started) >= const Duration(seconds: 60)) {
           return failure('THEME_TIMEOUT');

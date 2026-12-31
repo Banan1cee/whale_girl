@@ -919,7 +919,7 @@ class _PluginsPageState extends State<PluginsPage> {
       if (mounted) {
         setState(() {
           _pluginsEnabled = target;
-          _status = target ? '总开关已开，仍需逐个确认权限。' : '已关闭插件、人设与主题总开关。';
+          _status = target ? '总开关已开，功能插件需单独授权。' : '已关闭插件、人设与主题总开关。';
         });
       }
     } catch (error) {
@@ -1204,7 +1204,7 @@ class _PluginsPageState extends State<PluginsPage> {
         body: '${bundle.manifest.name} · v${bundle.manifest.version}\n'
             '${bundle.manifest.id} · ${bundle.manifest.levelLabel}\n\n'
             '${bundle.manifest.description.isEmpty ? '作者未提供简介。' : bundle.manifest.description}\n\n'
-            '安装不会自动授予运行权限。',
+            '${bundle.manifest.isTheme ? '安装后在「外观与主题」切换。应用后可按声明使用原生功能，请核对来源。' : '安装不会自动授予运行权限。'}',
         confirm: existing == null ? '安装' : '更新',
         cancel: '取消',
       );
@@ -1303,7 +1303,8 @@ class _PluginsPageState extends State<PluginsPage> {
       body: '${entry.name} · v${entry.version}\n'
           '${entry.id} · ${entry.manifest.levelLabel} · ${entry.author}\n\n'
           '${entry.manifest.description.isEmpty ? '作者未提供简介。' : entry.manifest.description}\n\n'
-          '下载后会校验大小、SHA-256 和插件清单。安装完成不会自动授予运行权限。',
+          '下载后会校验大小、SHA-256 和插件清单。'
+          '${entry.manifest.isTheme ? '在「外观与主题」切换后可按声明使用原生功能，请核对来源。' : '安装完成不会自动授予运行权限。'}',
       confirm: existing == null ? '下载并安装' : '下载并更新',
       cancel: '取消',
     );

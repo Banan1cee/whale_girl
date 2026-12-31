@@ -4,6 +4,8 @@
 
 ## 十分钟跑通第一个分区
 
+Windows 4.10 配套版中，选择主题后直接使用清单声明的能力。无需逐项授权。调用写入、窗口操作或页面命令时，从用户的点击或键盘操作直接发起。一次输入对应一次请求，批量保存使用字段补丁。预加载、后台页面、过期页面和定时任务不能代替用户操作，遇到 `USER_ACTION_REQUIRED` 等待用户再次操作，不自动重试。已选中的有效条目会直接调用原版按钮，缺少目标时宿主提供选择器。删除、取消提醒、重启内核、覆盖未保存的人设及安装功能插件仍保留原版的业务确认。新建定时提醒会核对收件人、内容和发送时间。
+
 在启动器源码仓库或插件市场作者工具根目录使用 Node.js 22 及以上版本。新建目录名会成为主题 ID。以下命令不需要安装 npm 依赖。
 
 ~~~sh
@@ -80,10 +82,10 @@ async function perform(model, command, item) {
 }
 ~~~
 
-- 只有支持指定条目的命令才传第三个参数。使用当前列表公开的 ID。缺省时由宿主提供选择。确认前宿主重新核对页面、权限和目标。主题、插件和图片 ID 不能替代本地路径。命令完成后刷新状态，外部服务结果以业务记录为准。
+- 只有支持指定条目的命令才传第三个参数。使用当前列表公开的 ID。缺省时由宿主提供选择。执行前宿主重新核对页面、权限和目标。主题、插件和图片 ID 不能替代本地路径。命令完成后刷新状态，外部服务结果以业务记录为准。
 - `themes.installed#apply` 选完整主题，`themes.installed#startup` 选独立启动页。`stickers.gallery#recent` 可打开最近发图。声明 `stickers.read` 与 `stickers.preview` 后检查 `stickersPreview`，由 `stickers.list()` 提供 ID。按可见区域每批 1–8 个不同的 ID 调用 `stickers.thumbnails(ids)`，返回以 ID 为键的 PNG 数据地址，最长边 96 像素，缺图用占位。
 - `settings.describe(id)` 提供该分区的字段说明，包括提示、显示条件和可选项。78 个目录字段中有 32 个标记 `direct`，可通过 `settings.readFields(paths)`、`settings.updateFields(patch)` 读取和提交差异。分别申请 `settings.fields.read` 和 `settings.fields.write`。其余用 `settings.openField(path)`，密钥由受保护的宿主编辑器处理。
-- 另有 8 个业务分区的 39 项可用 `pages.fields(id)` 读取，`pages.update(id,patch)` 逐组提交。先取目录中 `permission` 对应的业务读取权限和 `settings.fields.read`。写入再申请 `features.invoke`、`settings.fields.write` 和 `pageFields.write` 对应业务权限。只传本次用户更改的键，保持枚举原类型、时间格式和数值范围。宿主展示修改明细并验证。取消或失败时保留草稿。
+- 另有 8 个业务分区的 39 项可用 `pages.fields(id)` 读取，`pages.update(id,patch)` 逐组提交。先取目录中 `permission` 对应的业务读取权限和 `settings.fields.read`。写入再申请 `features.invoke`、`settings.fields.write` 和 `pageFields.write` 对应业务权限。只传本次用户更改的键，保持枚举原类型、时间格式和数值范围。宿主验证并保存。失败时保留草稿。
 - 需要整套编辑器时用 `features.open(id)`，等待句柄的 `closed` 后再读取分区。不可把敏感字段、文件选择器、安装确认或权限确认转成网页私自提交。若缺少通用能力，应在宿主补权限、类型、预览和测试，再让主题调用。
 
 ## 原生表单、动效与诊断

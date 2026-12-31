@@ -299,10 +299,8 @@ void main() {
         }));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
-        expect(find.byType(AlertDialog), findsOneWidget);
-        await tester.tap(find.text('取消'));
-        await tester.pumpAndSettle();
-        expect((await pending)['error'], {'code': 'USER_CANCELLED'});
+        expect(find.byType(AlertDialog), findsNothing);
+        expect((await pending)['ok'], true);
         expect((await request('dismiss', {}))['ok'], true);
       }
       final captions = <String, Map<String, String>>{};
@@ -379,6 +377,16 @@ void main() {
           expect(item.keys, unorderedEquals(['action', 'label', 'enabled']));
           expect(item['enabled'], isA<bool>());
           if (!compact) continue;
+          // 覆盖全部已绑定入口，用记录器代替会触达真实桥接、文件和系统的业务回调。
+          final action = item['action'] as String;
+          final originalCommand = scope.bindings.commands[action]!;
+          var calls = 0;
+          if (item['enabled'] == true) {
+            scope.bindings.commands[action] =
+                ThemeFeatureAction(originalCommand.label, () {
+              calls++;
+            });
+          }
           final invocation = Future.value(tester
               .widget<LauncherThemeSurfaceHost>(surface)
               .onThemeAsyncRequest!({
@@ -387,18 +395,10 @@ void main() {
           }));
           if (item['enabled'] == true) {
             await tester.pump();
-            await tester.pump(const Duration(milliseconds: 300));
-            final alert = find.byType(AlertDialog);
-            expect(
-                find.descendant(
-                    of: alert, matching: find.text('主题请求${item["label"]}')),
-                findsOneWidget,
-                reason: f.id);
-            await tester
-                .tap(find.descendant(of: alert, matching: find.text('取消')));
-            await tester.pump();
-            await tester.pump(const Duration(milliseconds: 300));
-            expect((await invocation)['error'], {'code': 'USER_CANCELLED'});
+            expect(find.byType(AlertDialog), findsNothing, reason: f.id);
+            expect((await invocation)['ok'], true);
+            expect(calls, 1, reason: f.id);
+            scope.bindings.commands[action] = originalCommand;
           } else {
             expect(
                 (await invocation)['error'], {'code': 'FEATURE_UNAVAILABLE'});
@@ -419,7 +419,7 @@ void main() {
           }));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
-          await tester.tap(find.widgetWithText(FilledButton, '继续'));
+          expect(find.text('主题请求批量选择'), findsNothing);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
           expect((await accepted)['ok'], true);
@@ -450,19 +450,7 @@ void main() {
           expect(find.byType(ThemeFeatureScope), findsNothing);
           await request('present', view);
           expect(tester.element(input), same(node));
-          final denied = Future.value(tester
-              .widget<LauncherThemeSurfaceHost>(surface)
-              .onThemeAsyncRequest!({
-            'method': 'features.invoke',
-            'params': {'id': f.id, 'action': 'save'}
-          }));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(find.text('主题请求保存人设'), findsOneWidget);
-          await tester.tap(find.text('取消'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          expect((await denied)['error'], {'code': 'USER_CANCELLED'});
+          expect(find.text('主题请求保存人设'), findsNothing);
         }
         if (f.id == 'persona.knowledge') {
           expect(find.text('内在性格'), findsNothing);

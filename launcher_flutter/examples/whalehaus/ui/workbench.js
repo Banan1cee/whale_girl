@@ -1,5 +1,5 @@
 'use strict';
-// Whalehaus 使用网页表单。SDK 只提供业务投影和受确认的操作，不决定页面布局。
+// Whalehaus 使用网页表单。SDK 只提供业务投影和原生业务操作，不决定页面布局。
 window.createWhaleWorkspace = function createWhaleWorkspace(ui) {
   const {sdk,el,button,icon,toast,controls,fields,style,issue,app,play,smooth} = ui;
   const stage = sdk.render.createStage();
@@ -231,7 +231,7 @@ window.createWhaleWorkspace = function createWhaleWorkspace(ui) {
         }
       } catch(error){
         if(!state.active())return;
-        message.textContent=['PERMISSION_DENIED','USER_CANCELLED'].includes(error?.code)?'未确认保存。你的输入已保留。':
+        message.textContent=['PERMISSION_DENIED','USER_CANCELLED'].includes(error?.code)?'未保存。你的输入已保留。':
           '保存未完成。请检查输入范围和当前连接，草稿已保留。';
         message.hidden=false;
       } finally {form.inert=state.writing=false;}

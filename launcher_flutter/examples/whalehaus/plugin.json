@@ -4,7 +4,7 @@
   "id": "whalehaus",
   "name": "鲸鲸 · 玻璃构成",
   "author": "Codex",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "minAppVersion": "4.10.0",
   "description": "鲸鲸的液态玻璃桌面。自绘工作区、侧栏和分类动效，支持在主题内编辑设置、管理人设、图库和插件。需配套 Windows 4.10.0 启动器及页面自绘接口。",
   "entry": "theme.json",

@@ -11,6 +11,13 @@ import '../../ui/widgets/contact_picker.dart';
 class RemindersPage extends StatefulWidget {
   const RemindersPage({super.key, required this.controller});
   final LauncherAppController controller;
+
+  static Future<bool> confirmCancel(BuildContext context, {String? id}) =>
+      showAppDialog(context,
+          title: '取消提醒',
+          body: '确定取消这条提醒？${id == null ? '' : '\n提醒编号：$id'}',
+          confirm: '取消提醒',
+          danger: true);
   @override
   State<RemindersPage> createState() => _RemindersPageState();
 }
@@ -380,8 +387,7 @@ class _RemindersPageState extends State<RemindersPage> {
       };
 
   Future<void> _cancel(String id) async {
-    if (!await showAppDialog(context,
-        title: '取消提醒', body: '确定取消这条提醒？', confirm: '取消提醒', danger: true)) {
+    if (!await RemindersPage.confirmCancel(context)) {
       return;
     }
     try {

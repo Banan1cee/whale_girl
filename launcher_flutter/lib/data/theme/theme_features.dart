@@ -17,7 +17,7 @@ class ThemeFeature {
         'actions': actions,
       };
 
-  // 只允许无需在表单里继续编辑的动作直接发起宿主确认。
+  // 只让无需再编辑表单的动作直接调用对应的原生按钮。
   // 依赖当前输入、选择、草稿的动作一律在受保护的编辑器里完成。
   bool canRequest(String action) =>
       actions.contains(action) &&

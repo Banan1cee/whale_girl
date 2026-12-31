@@ -27,7 +27,10 @@ window.createWhaleControls = function createWhaleControls(ui) {
   let session = 0, writing = false, dirty = false, discard;
   const explains = {
     PERSONA_CONFLICT:'当前人设已在别处切换。草稿仍在，请先复制需要的内容，再关闭并重新读取。',
-    PERMISSION_DENIED:'未确认或权限不足。未提交本次操作。',
+    PERMISSION_DENIED:'该主题没有声明此项能力。',
+    USER_CANCELLED:'已取消操作。',
+    USER_ACTION_REQUIRED:'请点击对应的按钮执行操作。',
+    ACTIVE_PRESET:'当前预设正在使用，请先切换预设。',
     THEME_INACTIVE:'主题已失效，请回到鲸鲸确认当前状态。',
     THEME_TIMEOUT:'等待超时，结果尚不确定。请先核对状态，避免重复提交。',
     INVALID_PARAMS:'鲸鲸拒绝了这些参数，请检查输入和当前选项。',
@@ -93,7 +96,7 @@ window.createWhaleControls = function createWhaleControls(ui) {
     if (writing || !dialog.open) return;
     const ticket = session;
     pending(true);
-    warn('等待鲸鲸确认…');
+    warn('正在提交…');
     try {
       await run();
     } catch (err) {
@@ -112,11 +115,17 @@ window.createWhaleControls = function createWhaleControls(ui) {
     footer.append(b);
     return b;
   }
-  function confirm(title,copy,run,message,danger=false) {
-    open(title);
-    content.append(el('p','',copy));
-    const accept = primary(title,()=>submit(run,message));
-    if (danger) accept.classList.add('destructive');
+  async function perform(run,message) {
+    if (dialog.open) return submit(run,message);
+    if (writing) return;
+    writing=true;
+    try {
+      await run();
+      toast(message);
+      update();
+    } catch (error) {
+      toast(explains[error?.code] || '未能完成操作，请核对状态。');
+    } finally { writing=false; }
   }
   async function load(title,read,render,wide=false) {
     const ticket = open(title,wide);
@@ -240,7 +249,7 @@ window.createWhaleControls = function createWhaleControls(ui) {
           tip:f.max!=null && f.min!=null ? f.min+' – '+f.max : undefined
         });
       }
-      save(patch=>sdk.settings.updateFields(patch),'确认修改','已保存设置');
+      save(patch=>sdk.settings.updateFields(patch),'保存修改','已保存设置');
     });
   }
   function runtimeMenu() {
@@ -292,14 +301,13 @@ window.createWhaleControls = function createWhaleControls(ui) {
         });
     });
   }
+  // 原生删除流程会显示一次业务确认；在此直接传入已经选好的目标。
   function deletePreset(item) {
-    load('删除预设',()=>sdk.persona.get(),data=>{
-      if (item.id===data.sourcePreset) {
-        content.append(el('p','','当前正在使用「'+item.name+'」，请先选择其他预设。'));
-        return;
-      }
-      confirm('删除预设','删除「'+item.name+'」后无法撤销。',()=>sdk.persona.presets.delete(item.id),'预设已删除',true);
-    });
+    return perform(async()=>{
+      const data=await sdk.persona.get();
+      if(item.id===data.sourcePreset)throw Object.assign(new Error(),{code:'ACTIVE_PRESET'});
+      await sdk.persona.presets.delete(item.id);
+    },'预设已删除');
   }
   function presetRow(item,i) {
     const info = {builtin:'内置',market:'市场',user:'自定义'};
@@ -310,8 +318,7 @@ window.createWhaleControls = function createWhaleControls(ui) {
       ops.append(action('rename-preset','重命名',()=>savePreset(item),'text-btn'));
       if (caps.personaContentRead) ops.append(action('delete-preset','删除',()=>deletePreset(item),'text-btn danger'));
     }
-    if (caps.personaWrite) ops.append(action('apply-preset','应用',()=>confirm('应用预设','切换到「'+item.name+'」，当前人设会被替换。',
-      ()=>sdk.persona.select(item.id),'已应用预设')));
+    if (caps.personaWrite) ops.append(action('apply-preset','应用',()=>perform(()=>sdk.persona.select(item.id),'已应用预设')));
     if (ops.childElementCount) row.append(ops);
     return row;
   }
@@ -488,7 +495,7 @@ window.createWhaleControls = function createWhaleControls(ui) {
     content.append(...items.map(presetRow));
     if (!items.length) content.append(el('p','muted','没有可用的预设。'));
   }),'应用 删除 重命名');
-  add('stickers','rescan','重新扫描',['stickersWrite'],()=>confirm('重新扫描','重新读取图库中的分类与标签。',()=>sdk.stickers.rescan(),'已请求重新扫描'),'图库 重扫');
+  add('stickers','rescan','重新扫描',['stickersWrite'],()=>perform(()=>sdk.stickers.rescan(),'已请求重新扫描'),'图库 重扫');
   add('voice','voice-rules','语音规则',['voiceRead','voiceWrite'],voiceRules,'语音概率 超时 语速');
   add('voice','voice-choices','快速选音',['voiceRead','voiceWrite'],voiceCatalog,'厂商');
   add('moments','publication','发表规则',['momentsRead','momentsWrite'],publication,'自动发表 定时发布 配图');
@@ -496,7 +503,7 @@ window.createWhaleControls = function createWhaleControls(ui) {
   add('reminders','new-reminder','新建提醒',['remindersWrite'],createReminder,'添加 定时');
   add('reminders','reminder-list','提醒列表',['remindersRead'],reminderList,'取消提醒');
   add('reminders','reminder-rules','提醒规则',['reminderSettingsRead','reminderSettingsWrite'],reminderSettings,'上限');
-  add('bridge','restart-bridge','重启桥接',['bridgeControl'],()=>confirm('重启桥接','连接会暂时中断，恢复后可在此查看状态。',()=>sdk.bridge.restart(),'已请求重启桥接'),'重新连接');
+  add('bridge','restart-bridge','重启桥接',['bridgeControl'],()=>perform(()=>sdk.bridge.restart(),'已请求重启桥接'),'重新连接');
   add('diagnostics','runtime','运行控制',['runtimeControl'],runtimeMenu,'启动 停止 重启');
   add('settings','sampling','采样微调',['settingsFieldsRead','settingsFieldsWrite'],
     ()=>tune('settings.api.chat','采样微调',['deepseek.temperature','deepseek.maxTokens','deepseek.frequencyPenalty','deepseek.presencePenalty','deepseek.timeoutMs']),'温度 tokens');

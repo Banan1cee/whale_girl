@@ -79,7 +79,8 @@
   function hint(error, fallback) {
     return ({
       THEME_INACTIVE: '主题尚未激活，请稍后重试。',
-      PERMISSION_DENIED: '未获授权，请检查主题权限。',
+      PERMISSION_DENIED: '该主题没有声明此项能力。',
+      USER_ACTION_REQUIRED: '请点击对应的按钮执行操作。',
       UNSUPPORTED_PLATFORM: '当前平台暂不支持此功能。',
       THEME_TIMEOUT: '读取超时，请稍后刷新。',
       BUSY: '鲸鲸正忙，请稍后重试。'
@@ -403,7 +404,7 @@
     }
     const edit = button('text-btn','编辑快捷入口','action','edit');
     edit.append(icon('right'));
-    const about = panel('鲸鲸 · 玻璃构成', rows([['主题版本','2.3.0'],['鲸鲸版本', app.version],
+    const about = panel('鲸鲸 · 玻璃构成', rows([['主题版本','2.3.1'],['鲸鲸版本', app.version],
       ['主题接口',app.sdkVersion],['原创角色','上善无形']]),edit);
     // The glass renderer owns both pseudo-elements. Allocate actual layout
     // space to the illustrations so neither can sit over a switch.
@@ -1263,7 +1264,7 @@
       // 候选阶段只绘制已获得的运行快照，所有业务请求和交互在激活后开启。
       await sdk.theme.ready(sdk.theme.presented ? {deferPresentation:true}:{});
       if (events.signal.aborted) return;
-      // 预加载阶段无确认回调，实际激活后再决定哪些写入动作可用。
+      // 预加载阶段不允许业务写入，实际激活后再决定哪些写入动作可用。
       try { capabilities = await sdk.capabilities.get() || caps; } catch { capabilities = caps; }
       if (events.signal.aborted) return;
       if (!capabilities.featuresEmbed || !capabilities.pageModels || !sdk.pages?.describe) throw new Error('FEATURES_REQUIRED');

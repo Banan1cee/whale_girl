@@ -16,7 +16,7 @@ import 'package:whale_launcher/ui/widgets/launcher_theme_surface.dart';
 
 void main() {
   for (final full in [true, false]) {
-    testWidgets('${full ? 'full' : 'partial'} theme reminder write reaches native confirmation', (tester) async {
+    testWidgets('${full ? 'full' : 'partial'} theme reminder cancellation keeps only the native destructive confirmation', (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -57,12 +57,13 @@ void main() {
         'method': 'reminders.cancel', 'params': {'id': 'r-visible'},
       }));
       await tester.pump();
-      expect(find.text('主题请求取消提醒'), findsOneWidget);
+      expect(find.text('主题请求取消提醒'), findsNothing);
+      expect(find.textContaining('确定取消这条提醒'), findsOneWidget);
       expect(find.textContaining('r-visible'), findsOneWidget);
       expect(writes, 0);
       await tester.tap(find.text('取消').last);
       await tester.pump();
-      expect((await pending)['error'], {'code': 'PERMISSION_DENIED'});
+      expect((await pending)['error'], {'code': 'USER_CANCELLED'});
       expect(writes, 0);
       await tester.pumpWidget(const SizedBox.shrink());
     });

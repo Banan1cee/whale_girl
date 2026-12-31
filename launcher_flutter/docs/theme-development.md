@@ -1,16 +1,16 @@
 # 开发和打包 HTML 主题
 
-完整示例 [鲸鲸 · 玻璃构成 2.3.0](../examples/whalehaus) 是独立于 Dart 的 17 个主题文件，保留 Liquid Glass for the Web 的许可。仅配套 Windows 4.10，使用 SDK 1.1 的自绘页面能力。调用前请检查 `capabilities.get()` 的 `pageModels`。
+完整示例 [鲸鲸 · 玻璃构成 2.3.1](../examples/whalehaus) 是独立于 Dart 的 17 个主题文件，保留 Liquid Glass for the Web 的许可。仅配套 Windows 4.10，使用 SDK 1.1 的自绘页面能力。调用前请检查 `capabilities.get()` 的 `pageModels`。
 
 在仓库根目录运行以下命令，只需要 Node 22 或更新版本，无需安装 npm 依赖。
 
 ```sh
 node scripts/theme-dev.js validate launcher_flutter/examples/whalehaus
-node scripts/theme-dev.js pack launcher_flutter/examples/whalehaus artifacts/whalehaus-2.3.0.zip
+node scripts/theme-dev.js pack launcher_flutter/examples/whalehaus artifacts/whalehaus-2.3.1.zip
 node scripts/theme-dev.js serve launcher_flutter/examples/whalehaus 4173
 ```
 
-原包 SHA-256 为 `726faf3a0d69d85155caef0710d013616effe1a0f4d1c03ff7fec1b1428e0e5f`。开发工具按包路径排序并固定 ZIP 日期，使用未改动的示例文件即可复现原包。另建自己的工程请运行 `node scripts/theme-dev.js init ../my-glass whalehaus`，新工程会使用新 ID。发布前请填写自己的名称、作者和版本，保留第三方许可。
+原包 SHA-256 为 `4834d44de5f3dc00da173118f95dc7b916bcad0b55c6e0eb68e70a05d480866f`。开发工具按包路径排序并固定 ZIP 日期，使用未改动的示例文件即可复现原包。另建自己的工程请运行 `node scripts/theme-dev.js init ../my-glass whalehaus`，新工程会使用新 ID。发布前请填写自己的名称、作者和版本，保留第三方许可。
 
 输出目录需要预先存在。为避免覆盖已有主题包，打包工具拒绝覆盖已有文件。工具只打包声明的文件，README、浏览器预览文件和其他源码不会进入 ZIP。它检查资源路径、链接、文件存在性、重复声明、类型、UTF-8 和体积限制。宿主的导入校验仍是安装兼容性的最终判断，当前工具不代替完整 Flutter 协议校验。
 
@@ -26,7 +26,7 @@ node scripts/theme-dev.js serve launcher_flutter/examples/whalehaus 4173
 
 ## 浏览器预览
 
-开发时可创建独立 preview.html，复制入口 HTML 的结构，在 body 末尾按顺序加载 [mock-sdk.js](../examples/theme-dev/mock-sdk.js) 和主题 app.js。模拟 SDK 提供应用与运行状态读取、事件模拟、首屏就绪、原生导航，以及内存版的运行控制、设置读写、人设选择、提醒列表与创建/取消和主题存储操作。运行控制、人设选择和设置更新会派发 `whale-preview:operation` 事件，主题可用 `whalePreview.onOperation()` 观察；模拟环境不会执行真实内核操作，也不模拟宿主权限确认、拒绝或写入失败。不要将预览脚本加入发布清单。
+开发时可创建独立 preview.html，复制入口 HTML 的结构，在 body 末尾按顺序加载 [mock-sdk.js](../examples/theme-dev/mock-sdk.js) 和主题 app.js。模拟 SDK 提供应用与运行状态读取、事件模拟、首屏就绪、原生导航，以及内存版的运行控制、设置读写、人设选择、提醒列表与创建/取消和主题存储操作。运行控制、人设选择和设置更新会派发 `whale-preview:operation` 事件，主题可用 `whalePreview.onOperation()` 观察；模拟环境不会执行真实内核操作，也不模拟宿主全部的输入检查与写入失败。不要将预览脚本加入发布清单。
 
 完成首屏初始化后调用 `await whale.theme.ready()` 通知宿主。浏览器模拟环境会立即确认该通知。
 
@@ -50,7 +50,7 @@ window.addEventListener('whale-preview:navigate', event => console.log(event.det
 
 Windows 内置主题与完整示例共用 `examples/whalehaus/`，保持原始插件目录结构。将主题清单目录和资源子目录列入 `pubspec.yaml` 后，宿主从 Flutter 资源清单发现主题。启动器校验清单、版本、资源和 SDK 兼容性，不把内置主题解压到用户目录。维护内置资源时需要重新构建启动器，并同步 Windows 构建缓存的输入与校验路径。
 
-在完整主题里，`plugins.themes` 负责文件管理，`themes.installed` 的 `apply` 和 `restore` 负责切换与恢复原生外观。`startup` 单独切换启动动画，下次启动生效。请通过宿主的选择器确认目标和权限。内置版与下载版即使 ID 相同，配置和脚本也相互独立。
+在完整主题里，`plugins.themes` 负责文件管理，`themes.installed` 的 `apply` 和 `restore` 负责切换与恢复原生外观。`startup` 单独切换启动动画，下次启动生效。已知目标时用公开编号，否则由宿主选择。内置版与下载版即使 ID 相同，配置和脚本也相互独立。
 
 ## 安装及发布
 

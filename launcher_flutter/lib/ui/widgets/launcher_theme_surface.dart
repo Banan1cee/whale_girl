@@ -10,6 +10,7 @@ import '../../app/theme/theme_runtime_subscription.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/theme_web_document.dart';
 import 'theme_web_view.dart';
+import 'theme_user_actions.dart';
 import 'theme_presentation.dart';
 import 'launcher_widgets.dart';
 
@@ -190,6 +191,7 @@ class _HtmlSurface extends StatefulWidget {
 
 class _HtmlSurfaceState extends State<_HtmlSurface> {
   InAppWebViewController? _controller;
+  final _actions = ThemeUserActions();
   bool _readyAccepted = false;
   Widget? _view;
   bool _visible = true;
@@ -201,6 +203,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
     super.didChangeDependencies();
     final visible = TickerMode.valuesOf(context).enabled;
     if (_visible == visible) return;
+    if (!visible) _actions.clear();
     _visible = visible;
     _syncVisibility();
   }
@@ -240,6 +243,8 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   @override
   void didUpdateWidget(covariant _HtmlSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.page != widget.page || oldWidget.theme != widget.theme)
+      _actions.clear();
     if (oldWidget.startupStep != widget.startupStep) _publishStep();
     if (oldWidget.featureSearch != widget.featureSearch) {
       oldWidget.featureSearch?.removeListener(_openSearch);
@@ -465,6 +470,16 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
                   }
                   return {'id': id, 'ok': true, 'result': null};
                 }
+                if (!_actions.accept(payload['method'] as String,
+                    visible: _visible &&
+                        !_failureReported &&
+                        ModalRoute.isCurrentOf(context) != false)) {
+                  return {
+                    'id': id,
+                    'ok': false,
+                    'error': {'code': 'USER_ACTION_REQUIRED'}
+                  };
+                }
                 final response =
                     await (widget.onThemeAsyncRequest?.call(payload) ??
                         widget.onThemeRequest!(payload));
@@ -498,6 +513,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         _syncVisibility();
       },
       onLoadStart: (controller, url) {
+        _actions.clear();
         _loaded = false;
         _subscription?.stop();
         if (!_failureReported) _loadDeadline.start();
@@ -518,7 +534,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
               : const Duration(milliseconds: 120),
           child: view);
     }
-    return view;
+    return _actions.listen(view);
   }
 }
 
