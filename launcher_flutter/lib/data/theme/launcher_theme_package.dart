@@ -1649,10 +1649,14 @@ LauncherColors applyThemePackage(
 
 void validateThemeAgainstPalette(LauncherThemePackage package) {
   for (final dark in <bool>[true, false]) {
-    final colors = applyThemePackage(
-      dark ? LauncherColors.dark() : LauncherColors.light(),
-      package,
-    );
+    final base = dark ? LauncherColors.dark() : LauncherColors.light();
+    final colors =
+        package.isDialogOnly ? base : applyThemePackage(base, package);
+    // 先合并对应模式的覆盖，再检查继承自当前页面的文字或底色。
+    final dialog = package.dialogStyle.resolve('', dark: dark);
+    final foreground = dialog.group('body').color('color') ?? colors.text;
+    final surface =
+        dialog.color('surface') ?? package.dialogSurface ?? colors.popupBg;
     if (contrastRatio(colors.text, colors.bg) <
             LauncherThemePackage.textContrast ||
         contrastRatio(colors.text2, colors.bg) <
@@ -1661,10 +1665,7 @@ void validateThemeAgainstPalette(LauncherThemePackage package) {
             LauncherThemePackage.accentContrast ||
         contrastRatio(colors.text, colors.cardBg) <
             LauncherThemePackage.textContrast ||
-        contrastRatio(
-                package.dialogStyle.group('body').color('color') ?? colors.text,
-                (package.dialogSurface ?? colors.popupBg)
-                    .withValues(alpha: 1)) <
+        contrastRatio(foreground, surface.withValues(alpha: 1)) <
             LauncherThemePackage.textContrast) {
       throw LauncherThemeException(
         '${dark ? '深色' : '浅色'}下最终对比度不足，主题包未应用。',

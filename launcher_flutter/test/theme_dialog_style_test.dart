@@ -75,6 +75,29 @@ void main() {
     expect(style.group('cancel').string('text'), '稍后');
   });
 
+  test(
+      'dialog palette validation resolves each mode against its own background',
+      () {
+    validateThemeAgainstPalette(parseDialog({
+      'body': {'color': '#142238'},
+      'dark': {
+        'body': {'color': '#F4F6FF'}
+      }
+    }));
+    validateThemeAgainstPalette(parseDialog({
+      'surface': '#FFFFFF',
+      'dark': {'surface': '#121A2B'}
+    }));
+    expect(
+      () => validateThemeAgainstPalette(parseDialog({
+        'dark': {
+          'body': {'color': '#151A22'}
+        }
+      })),
+      throwsA(isA<LauncherThemeException>()),
+    );
+  });
+
   test('per-dialog form controls share native ranges and leave pages untouched',
       () {
     final pkg = parseDialog({
