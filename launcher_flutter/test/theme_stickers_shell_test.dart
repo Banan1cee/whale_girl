@@ -19,7 +19,7 @@ import 'package:whale_launcher/ui/widgets/launcher_theme_surface.dart';
 void main() {
   for (final full in [true, false]) {
     testWidgets(
-        '${full ? 'full' : 'partial'} theme rescan requires native consent and never sends',
+        '${full ? 'full' : 'partial'} theme rescan follows native flow with a single validated write',
         (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1;
@@ -92,27 +92,13 @@ void main() {
       final capabilities = host.onThemeRequest!(
           {'method': 'capabilities.get', 'params': <String, Object?>{}});
       expect((capabilities['result'] as Map)['stickersWrite'], true);
-      final cancelled = Future.value(host.onThemeAsyncRequest!({
-        'method': 'stickers.rescan',
-        'params': <String, Object?>{},
-      }));
-      await tester.pumpAndSettle();
-      expect(find.text('主题请求重扫表情包'), findsOneWidget);
-      expect(writes, isEmpty);
-      await tester.tap(find.text('取消').last);
-      await tester.pumpAndSettle();
-      expect((await cancelled)['error'], {'code': 'PERMISSION_DENIED'});
-      expect(writes, isEmpty);
-
       final approved = Future.value(host.onThemeAsyncRequest!({
         'method': 'stickers.rescan',
         'params': <String, Object?>{},
       }));
       await tester.pumpAndSettle();
-      expect(find.text('主题请求重扫表情包'), findsOneWidget);
-      expect(writes, isEmpty);
-      await tester.tap(find.text('确认').last);
-      await tester.pumpAndSettle();
+      expect(find.text('主题请求重扫表情包'), findsNothing);
+      expect(writes, hasLength(1));
       expect(await approved, {'ok': true, 'result': null});
       expect(writes, [
         {'path': '/api/stickers/rescan', 'body': <String, Object?>{}}

@@ -28,7 +28,8 @@ const wechatDbSrc = fs.readFileSync(path.join(root, 'bridge', 'wechat_db.py'), '
 const hasPy = Boolean(py);
 
 function runPy(code, fixture) {
-  return execFileSync(py, ['-I', '-B', '-c', fixture.prelude + '\n' + code], {
+  // -I 会忽略 PYTHONUTF8，显式指定编码才能和 Node 按 UTF-8 读取的中文路径一致。
+  return execFileSync(py, ['-I', '-B', '-X', 'utf8', '-c', fixture.prelude + '\n' + code], {
     encoding: 'utf8',
     cwd: fixture.root,
     env: fixture.env,
@@ -79,7 +80,7 @@ test('目录判断：能认出 xwechat_files/<账号>/db_storage 这种布局', 
 test('配置里填了 dbDir 就优先用它（用户手动指定必须生效）', { skip: !hasPy && '本地没有可用 Python' }, (t) => {
   const fixture = createBridgeFixture(t);
   const dir = fixture.root;
-  const data = path.join(dir, 'my-wechat-data');
+  const data = path.join(dir, '微信测试目录');
   fs.mkdirSync(path.join(data, 'wxid_abc', 'db_storage'), { recursive: true });
   const cfg = path.join(dir, 'config.json');
   fs.writeFileSync(cfg, JSON.stringify({ wechat: { dbDir: data } }), 'utf8');

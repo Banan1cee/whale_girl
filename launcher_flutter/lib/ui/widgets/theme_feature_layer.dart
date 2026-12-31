@@ -26,6 +26,10 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
   late final AnimationController _entrance;
   late final Animation<Offset> _slide;
   bool _reduceMotion = false;
+  final _snapshot = SnapshotController();
+  Rect? _from;
+  Rect _box(ThemeFeatureViewport v) =>
+      Rect.fromLTWH(v.x, v.y, v.width, v.height);
 
   @override
   void initState() {
@@ -39,6 +43,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
 
   @override
   void dispose() {
+    _snapshot.dispose();
     _entrance.dispose();
     super.dispose();
   }
@@ -66,8 +71,28 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
     if (_switching || _invoking) return 'FEATURE_BUSY';
     _switching = true;
     try {
-      final changed = next?.feature != _view?.feature;
-      if (_view != null && changed) {
+      final old = _view;
+      if (next?.document == true && old != null && !old.document) {
+        return 'FEATURE_BUSY';
+      }
+      if (next?.document == true &&
+          old?.document == true &&
+          next?.feature == old?.feature) {
+        return null;
+      }
+      final changed =
+          next?.feature != old?.feature || next?.document != old?.document;
+      final reveal = old?.staged == true && next?.staged == false;
+      final moved = old != null &&
+          next != null &&
+          old.visible &&
+          next.visible &&
+          _box(old) != _box(next);
+      if (next?.frozen == true &&
+          (changed || old?.visible != true || old?.staged == true)) {
+        return 'FEATURE_INACTIVE';
+      }
+      if (old != null && !old.document && changed) {
         FocusManager.instance.primaryFocus?.unfocus();
         if (!await AutoSaveForm.flushAll(
             timeout: const Duration(seconds: 15))) {
@@ -82,34 +107,86 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
         if (next?.visible == true) _lastVisible = next;
         if (next != null) {
           final page = LauncherPage.values.byName(next.feature.page);
-          if (_visited[page] != next.feature) {
+          if (_visited[page] != next.feature ||
+              old?.document != next.document) {
             _rendered = null;
             _visited[page] = next.feature;
             _bindings[page] = ThemeFeatureBindings();
           }
         }
       });
-      // 只移动新编辑区。旧表单已退到后台，不能在交叠过渡中继续接收输入。
+      // 主题只提交一次轨迹。逐帧更新合成变换，不重建或重新测量业务表单。
+      _snapshot.allowSnapshotting =
+          next?.frozen == true && next?.visible == true;
+      final plan = next?.motion;
+      final reflow = !changed && !reveal && moved && plan?.reflow != null;
       if (next == null ||
           !next.visible ||
-          !next.flat ||
+          next.staged ||
+          next.frozen ||
+          (!next.flat && plan == null) ||
           next.still ||
-          _reduceMotion) {
-        if (!_entrance.isCompleted) _entrance.value = 1;
-      } else if (changed) {
+          _reduceMotion ||
+          plan?.duration == 0) {
+        _from = null;
+        _entrance.value = 1;
+      } else if (changed || reveal || reflow) {
+        _from = reflow
+            ? Rect.lerp(
+                _from ?? _box(old),
+                _box(old),
+                old.motion?.reflow == null
+                    ? 1
+                    : old.motion!.sample(_entrance.value, 4))
+            : null;
+        _entrance.duration = Duration(milliseconds: plan?.duration ?? 205);
         _entrance.forward(from: 0);
       }
       // An immediate invoke() must see the new group's enabled callbacks.
-      if (changed) await WidgetsBinding.instance.endOfFrame;
+      if (changed ||
+          reveal ||
+          next?.staged == true ||
+          old?.frozen != next?.frozen) {
+        await WidgetsBinding.instance.endOfFrame;
+      }
       return mounted && active() ? null : 'THEME_INACTIVE';
     } finally {
       _switching = false;
     }
   }
 
+  bool _inDocument(ThemeFeature feature) =>
+      mounted && _view?.document == true && _view?.feature == feature;
+
+  Map<String, Object?>? describe(ThemeFeature feature, bool canRead) {
+    if (!_inDocument(feature) || _switching) return null;
+    final data = _bindings[LauncherPage.values.byName(feature.page)]!;
+    return {
+      'id': feature.id,
+      'loading': data.loading,
+      'summary': canRead ? data.summary : const <String, Object>{},
+      'items': canRead ? data.items : const <Map<String, Object>>[],
+      'actions': [
+        for (final key in feature.actions)
+          if (data.commands[key] case final command?)
+            {
+              'action': key,
+              'label': command.label,
+              'enabled': !_invoking && command.enabled,
+              'editor': !feature.canRequest(key)
+            },
+      ],
+    };
+  }
+
   bool _isVisible(ThemeFeature feature) {
     final view = _view;
-    if (!mounted || view == null || view.feature != feature || !view.visible) {
+    if (!mounted ||
+        view == null ||
+        view.feature != feature ||
+        !view.visible ||
+        view.staged ||
+        view.frozen) {
       return false;
     }
     final box = context.findRenderObject();
@@ -138,53 +215,55 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
   }
 
   Future<String?> invoke(
-      ThemeFeature feature, String action, bool Function() active) async {
+      ThemeFeature feature, String action, bool Function() active,
+      {bool document = false, String? target}) async {
     if (!mounted || !active()) return 'THEME_INACTIVE';
     if (_invoking || _switching) return 'FEATURE_BUSY';
     final page = LauncherPage.values.byName(feature.page);
-    ThemeFeatureAction? current() =>
-        _isVisible(feature) ? _bindings[page]?.commands[action] : null;
+    ThemeFeatureAction? current() => (document
+            ? _inDocument(feature) && feature.canRequest(action)
+            : _isVisible(feature))
+        ? _bindings[page]?.commands[action]
+        : null;
     final command = current();
     if (command == null || !command.enabled) return 'FEATURE_UNAVAILABLE';
     _invoking = true;
     try {
       final choices = command.choices;
+      if (target != null && (!document || choices == null)) {
+        return 'FEATURE_UNAVAILABLE';
+      }
       if (choices != null) {
-        final selected = await showDialog<ThemeActionChoice>(
-          context: context,
-          builder: (_) => _TargetPicker(
-              title: command.label, choices: choices().toList(growable: false)),
-        );
+        final matches = target == null
+            ? null
+            : choices().where((item) => item.publicId == target).singleOrNull;
+        if (target != null && matches == null) return 'FEATURE_UNAVAILABLE';
+        // 自绘列表已选好对象时直接沿用原按钮。没有目标编号才打开宿主选择器。
+        final selected = matches ??
+            await showLauncherDialog<ThemeActionChoice>(
+              variant: 'picker',
+              title: command.label,
+              context: context,
+              builder: (_) => _TargetPicker(
+                  title: command.label,
+                  choices: choices().toList(growable: false)),
+            );
         if (!mounted || !active()) return 'THEME_INACTIVE';
         if (selected == null) return 'USER_CANCELLED';
         final confirmed = current();
         if (confirmed?.label != command.label || confirmed?.choices == null) {
           return 'FEATURE_UNAVAILABLE';
         }
-        final fresh = confirmed!.choices!().where(
-            (item) => item.key == selected.key && item.label == selected.label);
+        final fresh = confirmed!.choices!().where((item) =>
+            item.key == selected.key &&
+            item.label == selected.label &&
+            (target == null || item.publicId == target));
         final chosen = fresh.singleOrNull;
         if (chosen == null) return 'FEATURE_UNAVAILABLE';
         await chosen.run();
         return null;
       }
-      final allowed = await showDialog<bool>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text('主题请求${command.label}'),
-          content: Text('将在“${feature.label}”中执行“${command.label}”。'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialog, false),
-                child: const Text('取消')),
-            FilledButton(
-                onPressed: () => Navigator.pop(dialog, true),
-                child: const Text('继续')),
-          ],
-        ),
-      );
       if (!mounted || !active()) return 'THEME_INACTIVE';
-      if (allowed != true) return 'USER_CANCELLED';
       final confirmed = current();
       final run = confirmed?.run;
       if (run == null || command.label != confirmed?.label) {
@@ -221,6 +300,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
     final old = _rendered;
     return old != null &&
         old.feature == view.feature &&
+        old.document == view.document &&
         old.flat == view.flat &&
         old.field == view.field &&
         old.dark == view.dark &&
@@ -260,6 +340,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
           child: ThemeFeatureScope(
             feature: view.feature,
             bindings: _bindings[page]!,
+            document: view.document,
             flat: view.flat,
             headerActions: view.headerActions,
             field: view.field,
@@ -280,7 +361,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
   @override
   Widget build(BuildContext context) {
     final view = _view;
-    if (view != null && view.visible) {
+    if (view != null && (view.visible || view.document)) {
       if (!_sameEditor(view)) {
         final page = LauncherPage.values.byName(view.feature.page);
         _editors[page] = _editor(context, page, view);
@@ -302,27 +383,82 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
           top: visible ? view!.y * size.height : 0,
           width: fits ? width : size.width,
           height: fits ? height : size.height,
-          child: RepaintBoundary(
-              child: ClipRRect(
-            borderRadius: BorderRadius.circular(view?.flat == true ? 18 : 0),
-            child: SlideTransition(
-                position: _slide,
-                child: RepaintBoundary(
-                  child: Stack(fit: StackFit.expand, children: [
-                    for (final entry in _editors.entries)
-                      _panel(
-                          entry.key,
-                          entry.value,
-                          fits &&
-                              visible &&
-                              entry.key.name == view!.feature.page),
-                  ]),
-                )),
-          )),
+          child: AnimatedBuilder(
+            animation: _entrance,
+            child: RepaintBoundary(
+                child: ClipRRect(
+              borderRadius: BorderRadius.circular(view?.flat == true ? 18 : 0),
+              child: SnapshotWidget(
+                  controller: _snapshot,
+                  mode: SnapshotMode.permissive,
+                  child: RepaintBoundary(
+                    child: Stack(fit: StackFit.expand, children: [
+                      for (final entry in _editors.entries)
+                        _panel(
+                            entry.key,
+                            entry.value,
+                            fits &&
+                                visible &&
+                                entry.key.name == view!.feature.page),
+                    ]),
+                  )),
+            )),
+            builder: (context, child) {
+              final t = _entrance.value;
+              final plan = _from == null ? view?.motion : null;
+              final moving = t < 1;
+              final hidden = view?.staged == true;
+              final block = hidden ||
+                  view?.frozen == true ||
+                  (moving && (plan?.sample(t, 3) ?? 1) < .65);
+              final alpha = hidden ? 0.0 : plan?.sample(t, 3) ?? 1.0;
+              final scale = plan?.sample(t, 2) ?? 1.0;
+              final offset = _from != null
+                  ? Offset.zero
+                  : plan == null
+                      ? _slide.value
+                      : Offset(plan.sample(t, 0), plan.sample(t, 1));
+              final end = Offset(
+                  (view?.x ?? 0) * size.width, (view?.y ?? 0) * size.height);
+              final start = _from;
+              final progress = view?.motion?.reflow == null
+                  ? 1.0
+                  : view!.motion!.sample(t, 4);
+              final shift = start == null
+                  ? Offset.zero
+                  : (Offset(start.left * size.width, start.top * size.height) -
+                          end) *
+                      (1 - progress);
+              return ExcludeSemantics(
+                  excluding: block,
+                  child: AbsorbPointer(
+                      absorbing: block,
+                      child: Transform.translate(
+                          offset: shift,
+                          child: Transform.scale(
+                              alignment: Alignment.topLeft,
+                              scaleX: start == null || !moving
+                                  ? 1
+                                  : 1 +
+                                      (start.width / view!.width - 1) *
+                                          (1 - progress),
+                              scaleY: start == null || !moving
+                                  ? 1
+                                  : 1 +
+                                      (start.height / view!.height - 1) *
+                                          (1 - progress),
+                              child: FractionalTranslation(
+                                  translation: offset,
+                                  child: Transform.scale(
+                                      scale: scale,
+                                      child: Opacity(
+                                          opacity: alpha, child: child)))))));
+            },
+          ),
         ),
-        if (!fits && visible)
+        if (!fits && visible && !view!.staged)
           Positioned(
-              left: view!.x * size.width,
+              left: view.x * size.width,
               top: view.y * size.height,
               width: width,
               height: height,
@@ -338,8 +474,9 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
       key: ValueKey(page),
       offstage: !show,
       child: ExcludeFocus(
-        excluding: !show,
-        child: TickerMode(enabled: show, child: editor),
+        excluding: !show || _view?.staged == true || _view?.frozen == true,
+        child:
+            TickerMode(enabled: show && _view?.frozen != true, child: editor),
       ),
     );
   }
@@ -364,9 +501,19 @@ class _TargetPickerState extends State<_TargetPicker> {
         : widget.choices
             .where((item) => item.label.toLowerCase().contains(_query))
             .toList(growable: false);
-    return AlertDialog(
-      title: Text('主题请求${widget.title}'),
-      content: SizedBox(
+    return LauncherDialog(
+      width: 500,
+      scrollable: false,
+      title: H2(widget.title),
+      actions: [
+        LauncherButton('取消', onPressed: () => Navigator.pop(context)),
+        LauncherButton('继续',
+            kind: LauncherButtonKind.primary,
+            onPressed: _selected == null
+                ? null
+                : () => Navigator.pop(context, _selected)),
+      ],
+      child: SizedBox(
         width: 460,
         height: 346,
         child:
@@ -410,15 +557,6 @@ class _TargetPickerState extends State<_TargetPicker> {
                     )),
         ]),
       ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context), child: const Text('取消')),
-        FilledButton(
-            onPressed: _selected == null
-                ? null
-                : () => Navigator.pop(context, _selected),
-            child: const Text('继续')),
-      ],
     );
   }
 }

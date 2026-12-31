@@ -16,16 +16,19 @@ struct __declspec(uuid("67C0EA62-1F85-5061-925A-239BE0AC09CB"))
       ABI::Windows::Foundation::TimeSpan value) = 0;
 };
 
-// WGC uses 100 ns ticks. Round down to avoid losing a display interval, with
-// a floor of 4 ms so a very fast display cannot request unlimited copies.
+// WGC uses 100 ns ticks. Preserve fractional milliseconds on high refresh
+// displays. This is a capture hint, never an instruction to synthesize frames.
 constexpr long long IntervalForRefreshRate(DWORD rate) {
-  if (rate <= 60 || rate > 1000) return 0;
-  return rate > 200 ? 40000 : 10000LL * (1000 / rate);
+  if (rate < 30 || rate > 1000) return 0;
+  return 10000000LL / (rate > 480 ? 480 : rate);
 }
 
-static_assert(IntervalForRefreshRate(60) == 0);
-static_assert(IntervalForRefreshRate(120) == 80000);
-static_assert(IntervalForRefreshRate(240) == 40000);
+static_assert(IntervalForRefreshRate(30) == 333333);
+static_assert(IntervalForRefreshRate(60) == 166666);
+static_assert(IntervalForRefreshRate(120) == 83333);
+static_assert(IntervalForRefreshRate(240) == 41666);
+static_assert(IntervalForRefreshRate(480) == 20833);
+static_assert(IntervalForRefreshRate(600) == 20833);
 
 inline void ConfigureWebViewFrames(IInspectable* session) noexcept {
   Microsoft::WRL::ComPtr<CaptureInterval> interval;

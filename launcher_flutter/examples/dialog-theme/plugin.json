@@ -1,0 +1,12 @@
+{
+  "format": "whale-plugin/1",
+  "kind": "theme",
+  "id": "evening-dialog",
+  "name": "夜航",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "minAppVersion": "4.10.0",
+  "description": "用金色双线边框、紫色渐变面板和独立的确认、取消样式调整全局弹窗，保留内置页面配色。",
+  "entry": "theme.json",
+  "runtime": "theme-runtime"
+}

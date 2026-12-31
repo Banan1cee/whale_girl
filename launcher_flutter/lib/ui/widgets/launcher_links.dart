@@ -28,7 +28,9 @@ Future<void> showLauncherFeed(BuildContext context,
     required Future<String> Function() load,
     String? releasePage}) async {
   Future<String>? request;
-  await showDialog<void>(
+  await showLauncherDialog<void>(
+      variant: 'link',
+      title: title,
       context: context,
       builder: (dialog) => LauncherDialog(
             width: 460,

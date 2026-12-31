@@ -1,14 +1,16 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui show ImageFilter;
 import 'package:flutter/services.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSwitch;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/config/launcher_ui_config.dart';
-import '../../data/theme/launcher_theme_package.dart' show LauncherChromeTokens;
+import '../../data/theme/launcher_theme_package.dart'
+    show LauncherChromeTokens, LauncherDialogStyle, contrastRatio;
 import '../tokens/launcher_tokens.dart';
-import '../../app/launcher_theme.dart' show LauncherTheme;
+import '../../app/launcher_theme.dart' show LauncherTheme, buildLauncherTheme;
 
 import 'input_rules.dart';
 import 'theme_feature_scope.dart';
@@ -16,6 +18,7 @@ export 'input_rules.dart';
 export 'theme_feature_scope.dart';
 
 part 'launcher_menu.dart';
+part 'launcher_dialog.dart';
 
 /// Saves only user edits; loading values into controllers never marks a form dirty.
 class AutoSaveForm extends StatefulWidget {
@@ -297,21 +300,27 @@ class H2 extends StatelessWidget {
     if (scope?.flat == true && scope?.feature.label == text) {
       return const SizedBox.shrink();
     }
+    final skin = _DialogSkin.of(context);
+    final font = skin.group('title');
     return Text(
-      text,
+      skin.group('labels').string(text, text),
+      textAlign: font.has('align') ? font.alignment() : null,
       maxLines: maxLines,
       overflow: maxLines == null ? null : TextOverflow.ellipsis,
-      style: TextStyle(
-        color: color ?? c.text,
-        fontSize: LauncherTheme.of(context)
-            .tokens
-            .font(role, LauncherTokens.h2, 'size'),
-        fontWeight: LauncherTheme.of(context).tokens.fontWeight(role, 600),
-        height: LauncherTheme.of(context).tokens.font(role, 1.2, 'lineHeight'),
-        letterSpacing:
-            LauncherTheme.of(context).tokens.font(role, 0, 'letterSpacing'),
-        shadows: _textHalo(context, color ?? c.text),
-      ),
+      style: font
+          .type(TextStyle(
+            color: color ?? c.text,
+            fontSize: LauncherTheme.of(context)
+                .tokens
+                .font(role, LauncherTokens.h2, 'size'),
+            fontWeight: LauncherTheme.of(context).tokens.fontWeight(role, 600),
+            height:
+                LauncherTheme.of(context).tokens.font(role, 1.2, 'lineHeight'),
+            letterSpacing:
+                LauncherTheme.of(context).tokens.font(role, 0, 'letterSpacing'),
+            shadows: _textHalo(context, color ?? c.text),
+          ))
+          .copyWith(color: color),
     );
   }
 }
@@ -324,20 +333,28 @@ class Label extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = LauncherTheme.of(context).colors;
+    final skin = _DialogSkin.of(context);
+    final font = skin.group('body');
     return Text(
-      text,
-      style: TextStyle(
-        color: color ?? c.text2,
-        fontSize: LauncherTheme.of(context)
-            .tokens
-            .font('label', LauncherTokens.label, 'size'),
-        fontWeight: LauncherTheme.of(context).tokens.fontWeight('label', 600),
-        height:
-            LauncherTheme.of(context).tokens.font('label', 1.2, 'lineHeight'),
-        letterSpacing:
-            LauncherTheme.of(context).tokens.font('label', 0, 'letterSpacing'),
-        shadows: _textHalo(context, color ?? c.text2),
-      ),
+      skin.group('labels').string(text, text),
+      textAlign: font.has('align') ? font.alignment() : null,
+      style: font
+          .type(TextStyle(
+            color: color ?? c.text2,
+            fontSize: LauncherTheme.of(context)
+                .tokens
+                .font('label', LauncherTokens.label, 'size'),
+            fontWeight:
+                LauncherTheme.of(context).tokens.fontWeight('label', 600),
+            height: LauncherTheme.of(context)
+                .tokens
+                .font('label', 1.2, 'lineHeight'),
+            letterSpacing: LauncherTheme.of(context)
+                .tokens
+                .font('label', 0, 'letterSpacing'),
+            shadows: _textHalo(context, color ?? c.text2),
+          ))
+          .copyWith(color: color),
     );
   }
 }
@@ -353,25 +370,30 @@ class Small extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = LauncherTheme.of(context).colors;
+    final skin = _DialogSkin.of(context);
+    final font = skin.group('caption');
     return Text(
       text,
       maxLines: maxLines,
       overflow: maxLines == null ? null : TextOverflow.ellipsis,
-      textAlign: textAlign,
-      style: TextStyle(
-        color: color ?? c.muted,
-        fontSize: LauncherTheme.of(context)
-            .tokens
-            .font('caption', LauncherTokens.small, 'size'),
-        fontWeight: LauncherTheme.of(context).tokens.fontWeight('caption', 400),
-        height: LauncherTheme.of(context)
-            .tokens
-            .font('caption', 1.45, 'lineHeight'),
-        letterSpacing: LauncherTheme.of(context)
-            .tokens
-            .font('caption', 0, 'letterSpacing'),
-        shadows: _textHalo(context, color ?? c.muted),
-      ),
+      textAlign: textAlign ?? (font.has('align') ? font.alignment() : null),
+      style: font
+          .type(TextStyle(
+            color: color ?? c.muted,
+            fontSize: LauncherTheme.of(context)
+                .tokens
+                .font('caption', LauncherTokens.small, 'size'),
+            fontWeight:
+                LauncherTheme.of(context).tokens.fontWeight('caption', 400),
+            height: LauncherTheme.of(context)
+                .tokens
+                .font('caption', 1.45, 'lineHeight'),
+            letterSpacing: LauncherTheme.of(context)
+                .tokens
+                .font('caption', 0, 'letterSpacing'),
+            shadows: _textHalo(context, color ?? c.muted),
+          ))
+          .copyWith(color: color),
     );
   }
 }
@@ -385,22 +407,29 @@ class ValueText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = LauncherTheme.of(context).colors;
+    final skin = _DialogSkin.of(context);
+    final font = skin.group('body');
     return Text(
       text,
-      style: TextStyle(
-        color: color ?? c.text,
-        fontSize: LauncherTheme.of(context)
-            .tokens
-            .font('value', LauncherTokens.value, 'size'),
-        fontWeight: LauncherTheme.of(context)
-            .tokens
-            .fontWeight('value', bold ? 600 : 400),
-        height:
-            LauncherTheme.of(context).tokens.font('value', 1.2, 'lineHeight'),
-        letterSpacing:
-            LauncherTheme.of(context).tokens.font('value', 0, 'letterSpacing'),
-        shadows: _textHalo(context, color ?? c.text),
-      ),
+      textAlign: font.has('align') ? font.alignment() : null,
+      style: font
+          .type(TextStyle(
+            color: color ?? c.text,
+            fontSize: LauncherTheme.of(context)
+                .tokens
+                .font('value', LauncherTokens.value, 'size'),
+            fontWeight: LauncherTheme.of(context)
+                .tokens
+                .fontWeight('value', bold ? 600 : 400),
+            height: LauncherTheme.of(context)
+                .tokens
+                .font('value', 1.2, 'lineHeight'),
+            letterSpacing: LauncherTheme.of(context)
+                .tokens
+                .font('value', 0, 'letterSpacing'),
+            shadows: _textHalo(context, color ?? c.text),
+          ))
+          .copyWith(color: color),
     );
   }
 }
@@ -537,9 +566,10 @@ class LauncherButton extends StatelessWidget {
     this.danger = false,
     this.showLabel = true,
     this.themeAction,
+    this.dialogRole,
   });
 
-  final String? themeAction;
+  final String? themeAction, dialogRole;
 
   final String label;
   final VoidCallback? onPressed;
@@ -556,6 +586,8 @@ class LauncherButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = LauncherTheme.of(context).colors;
     final tokens = LauncherTheme.of(context).tokens;
+    final skin = _DialogSkin.of(context);
+    if (!skin.isEmpty) return _SkinnedDialogButton(this, skin);
     final enabled = onPressed != null;
     Color bg;
     Color fg;
@@ -629,7 +661,7 @@ class LauncherButton extends StatelessWidget {
               children: <Widget>[
                 if (icon != null) ...<Widget>[
                   Icon(icon, size: 15, color: fg),
-                  const SizedBox(width: 6),
+                  if (showLabel) const SizedBox(width: 6),
                 ],
                 if (showLabel)
                   Flexible(
@@ -671,7 +703,9 @@ class LauncherInputHeight extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        height: LauncherTheme.of(context).tokens.inputHeight,
+        height: _DialogSkin.of(context)
+            .group('input')
+            .number('height', LauncherTheme.of(context).tokens.inputHeight),
         child: child,
       );
 }
@@ -718,14 +752,19 @@ class LauncherField extends StatelessWidget {
         if (autoSave) AutoSaveForm.of(context)?.changed();
       },
       keyboardType: keyboardType,
-      style: TextStyle(
-        color: LauncherTheme.of(context).colors.text,
-        fontSize: tokens.font('input', LauncherTokens.field, 'size'),
-        fontWeight: tokens.fontWeight('input', 400),
-        height: tokens.font('input', 1, 'lineHeight'),
-        letterSpacing: tokens.font('input', 0, 'letterSpacing'),
-      ),
-      decoration: InputDecoration(hintText: hint, suffixIcon: suffix),
+      style: _DialogSkin.of(context).group('input').type(TextStyle(
+            color: LauncherTheme.of(context).colors.text,
+            fontSize: tokens.font('input', LauncherTokens.field, 'size'),
+            fontWeight: tokens.fontWeight('input', 400),
+            height: tokens.font('input', 1, 'lineHeight'),
+            letterSpacing: tokens.font('input', 0, 'letterSpacing'),
+          )),
+      textAlign: _DialogSkin.of(context).group('input').alignment(),
+      decoration: InputDecoration(
+          hintText: hint == null
+              ? null
+              : _DialogSkin.of(context).group('labels').string(hint!, hint!),
+          suffixIcon: suffix),
     );
     final isSingleLine = obscure || (maxLines == 1 && (minLines ?? 1) == 1);
     return Column(
@@ -1352,18 +1391,20 @@ class FieldRow extends StatelessWidget {
   }
 }
 
-/// Opaque modal surface with a bounded, independently scrolling body.
+/// Modal surface with a bounded, independently scrolling body.
 /// Actions stay outside the body so long documents cannot hide confirmation.
 class LauncherDialog extends StatelessWidget {
   const LauncherDialog(
       {super.key,
       this.title,
+      this.onClose,
       required this.child,
       this.actions = const [],
       this.width = 620,
       this.scrollable = true,
       this.danger = false});
   final Widget? title;
+  final VoidCallback? onClose;
   final Widget child;
   final List<Widget> actions;
   final double width;
@@ -1374,6 +1415,8 @@ class LauncherDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = LauncherTheme.of(context);
     final colors = theme.colors;
+    final skin = _DialogSkin.of(context);
+    if (!skin.isEmpty) return _DialogFrame(this, skin);
     final surface =
         (danger ? colors.popupBg : theme.tokens.dialogSurface ?? colors.popupBg)
             .withValues(alpha: 1);
@@ -1400,7 +1443,18 @@ class LauncherDialog extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (title != null) ...[title!, const SizedBox(height: 12)],
+                  if (title != null) ...[
+                    if (onClose == null)
+                      title!
+                    else
+                      Row(children: [
+                        Expanded(child: title!),
+                        IconButton(
+                            onPressed: onClose,
+                            icon: const Icon(Icons.close, size: 18)),
+                      ]),
+                    const SizedBox(height: 12)
+                  ],
                   Flexible(
                       fit: FlexFit.loose,
                       child: scrollable
@@ -1420,6 +1474,27 @@ class LauncherDialog extends StatelessWidget {
   }
 }
 
+/// 业务提示保留原文，主题自己创建的提示可完整替换。
+class LauncherDialogMessage extends StatelessWidget {
+  const LauncherDialogMessage(this.body, {super.key, this.retain = false});
+  final String body;
+  final bool retain;
+  @override
+  Widget build(BuildContext context) {
+    final text = _DialogSkin.of(context).group('body');
+    final theme = LauncherTheme.of(context);
+    final c = theme.colors;
+    return SelectableText(text.caption(body, retain: retain),
+        textAlign: text.alignment(),
+        style: text.type(TextStyle(
+            color: c.text2,
+            fontSize: theme.tokens.font('dialog', LauncherTokens.body, 'size'),
+            fontWeight: theme.tokens.fontWeight('dialog', 400),
+            height: theme.tokens.font('dialog', 1.55, 'lineHeight'),
+            letterSpacing: theme.tokens.font('dialog', 0, 'letterSpacing'))));
+  }
+}
+
 Future<bool> showAppDialog(
   BuildContext context, {
   required String title,
@@ -1427,41 +1502,35 @@ Future<bool> showAppDialog(
   String confirm = '确定',
   String cancel = '取消',
   bool danger = false,
+  bool retainBody = true,
+  String? variant,
+  LauncherDialogStyle? style,
 }) async {
-  final c = LauncherTheme.of(context).colors;
-  final result = await showDialog<bool>(
+  final result = await showLauncherDialog<bool>(
+    variant: variant ?? (danger ? 'danger' : 'confirm'),
+    title: title,
+    override: style,
     context: context,
     barrierDismissible: false,
     barrierColor: Colors.black.withValues(alpha: 0.55),
-    builder: (dialogContext) => PopScope(
-        canPop: false,
-        child: LauncherDialog(
-            width: 460,
-            danger: danger,
-            title: H2(title, role: 'dialog'),
-            actions: [
-              LauncherButton(cancel,
-                  onPressed: () => Navigator.pop(dialogContext, false)),
-              LauncherButton(confirm,
-                  kind: LauncherButtonKind.primary,
-                  danger: danger,
-                  onPressed: () => Navigator.pop(dialogContext, true)),
-            ],
-            child: SelectableText(body,
-                style: TextStyle(
-                    color: c.text2,
-                    fontSize: LauncherTheme.of(context)
-                        .tokens
-                        .font('dialog', LauncherTokens.body, 'size'),
-                    fontWeight: LauncherTheme.of(context)
-                        .tokens
-                        .fontWeight('dialog', 400),
-                    height: LauncherTheme.of(context)
-                        .tokens
-                        .font('dialog', 1.55, 'lineHeight'),
-                    letterSpacing: LauncherTheme.of(context)
-                        .tokens
-                        .font('dialog', 0, 'letterSpacing'))))),
+    builder: (dialogContext) {
+      return PopScope(
+          canPop: false,
+          child: LauncherDialog(
+              width: 460,
+              danger: danger,
+              title: H2(title, role: 'dialog'),
+              actions: [
+                LauncherButton(cancel,
+                    dialogRole: 'cancel',
+                    onPressed: () => Navigator.pop(dialogContext, false)),
+                LauncherButton(confirm,
+                    kind: LauncherButtonKind.primary,
+                    danger: danger,
+                    onPressed: () => Navigator.pop(dialogContext, true)),
+              ],
+              child: LauncherDialogMessage(body, retain: retainBody)));
+    },
   );
   return result ?? false;
 }
@@ -1528,11 +1597,20 @@ Future<String?> showAppPrompt(
   String initial = '',
   int maxLength = 80,
   InputRule? rule,
+  String variant = 'prompt',
+  LauncherDialogStyle? style,
+  String confirm = '确定',
+  String cancel = '取消',
 }) =>
-    showDialog<String>(
+    showLauncherDialog<String>(
+        variant: variant,
+        title: title,
+        override: style,
         context: context,
         barrierDismissible: false,
         builder: (_) => _AppPromptDialog(
+            confirm: confirm,
+            cancel: cancel,
             title: title,
             label: label,
             initial: initial,
@@ -1540,8 +1618,11 @@ Future<String?> showAppPrompt(
             rule: rule));
 
 class _AppPromptDialog extends StatefulWidget {
+  final String confirm, cancel;
   const _AppPromptDialog(
-      {required this.title,
+      {required this.confirm,
+      required this.cancel,
+      required this.title,
       required this.label,
       required this.initial,
       required this.maxLength,
@@ -1569,8 +1650,9 @@ class _AppPromptDialogState extends State<_AppPromptDialog> {
       width: 460,
       title: H2(widget.title),
       actions: [
-        LauncherButton('取消', onPressed: () => Navigator.pop(context)),
-        LauncherButton('确定',
+        LauncherButton(widget.cancel,
+            dialogRole: 'cancel', onPressed: () => Navigator.pop(context)),
+        LauncherButton(widget.confirm,
             kind: LauncherButtonKind.primary,
             onPressed: _error != null
                 ? null
@@ -1578,10 +1660,22 @@ class _AppPromptDialogState extends State<_AppPromptDialog> {
       ],
       child: TextField(
           controller: _editor,
+          textAlign: _DialogSkin.of(context).group('input').alignment(),
+          style: _DialogSkin.of(context)
+              .group('input')
+              .type(Theme.of(context).textTheme.titleMedium!),
           autofocus: true,
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
-            labelText: widget.label,
+            constraints: _DialogSkin.of(context).group('input').has('height')
+                ? BoxConstraints(
+                    minHeight: _DialogSkin.of(context)
+                        .group('input')
+                        .number('height', 40))
+                : null,
+            labelText: _DialogSkin.of(context)
+                .group('labels')
+                .string(widget.label, widget.label),
             errorText: _error,
           )));
 }

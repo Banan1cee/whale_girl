@@ -46,6 +46,12 @@ class _LauncherMenuState<T> extends State<LauncherMenu<T>> {
     final overlay =
         Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
     final anchor = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+    final skin = _dialogFor(theme, 'menu');
+    final menu = skin.group('menu');
+    final palette = skin.isEmpty ? theme.colors : skin.palette(theme.colors);
+    final reduced = MediaQuery.disableAnimationsOf(context) ||
+        theme.tokens.dialogPreferences.still ||
+        skin.string('motion') == 'none';
     final entries = widget.items;
     final width = widget.menuWidth ?? anchor.width;
     final initial =
@@ -58,13 +64,14 @@ class _LauncherMenuState<T> extends State<LauncherMenu<T>> {
       barrierDismissible: true,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
       barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 120),
+      transitionDuration: Duration(
+          milliseconds: reduced ? 0 : skin.number('duration', 120).round()),
       pageBuilder: (context, animation, secondary) => LauncherTheme(
-        colors: theme.colors,
+        colors: palette,
         tokens: theme.tokens,
         config: theme.config,
         child: LayoutBuilder(builder: (context, bounds) {
-          final c = theme.colors;
+          final c = palette;
           final maxWidth = math.max(0.0, bounds.maxWidth - 16);
           final panelWidth =
               width.clamp(math.min(168.0, maxWidth), maxWidth).toDouble();
@@ -73,7 +80,10 @@ class _LauncherMenuState<T> extends State<LauncherMenu<T>> {
           final up =
               below < math.min(entries.length * 40 + 14, 320) && above > below;
           final height = (up ? above : below).clamp(0.0, 360.0);
-          final radius = BorderRadius.circular(theme.tokens.dropdownRadius + 4);
+          final radius = BorderRadius.circular(menu.number('corner',
+              skin.number('corner', theme.tokens.dropdownRadius + 4)));
+          final border =
+              menu.number('borderWidth', skin.number('borderWidth', 1));
           return Stack(children: [
             Positioned(
                 left: anchor.left
@@ -87,17 +97,26 @@ class _LauncherMenuState<T> extends State<LauncherMenu<T>> {
                   child: DecoratedBox(
                     decoration: BoxDecoration(borderRadius: radius, boxShadow: [
                       BoxShadow(
-                          color: Colors.black.withValues(alpha: .14),
-                          blurRadius: 18,
+                          color: (menu.color('shadow') ??
+                                  skin.color('shadow') ??
+                                  Colors.black)
+                              .withValues(
+                                  alpha: skin.number('shadowOpacity', .14)),
+                          blurRadius: menu.number(
+                              'elevation', skin.number('elevation', 18)),
                           offset: const Offset(0, 5))
                     ]),
                     child: Material(
-                      color: c.popupBg,
+                      color: menu.color('surface') ?? c.popupBg,
                       surfaceTintColor: Colors.transparent,
                       clipBehavior: Clip.antiAlias,
                       shape: RoundedRectangleBorder(
                           borderRadius: radius,
-                          side: BorderSide(color: c.cardBorder)),
+                          side: border == 0
+                              ? BorderSide.none
+                              : BorderSide(
+                                  color: menu.color('border') ?? c.cardBorder,
+                                  width: border)),
                       child: Shortcuts(
                         shortcuts: const {
                           SingleActivator(LogicalKeyboardKey.arrowDown):
@@ -106,7 +125,7 @@ class _LauncherMenuState<T> extends State<LauncherMenu<T>> {
                               PreviousFocusIntent(),
                         },
                         child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(6),
+                          padding: EdgeInsets.all(menu.number('padding', 6)),
                           child: Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -183,12 +202,14 @@ class _LauncherMenuRow extends StatelessWidget {
     final c = theme.colors;
     final tokens = theme.tokens;
     final selected = checked == true;
+    final menu = _dialogFor(theme, 'menu').group('menu');
     final radius = BorderRadius.circular(LauncherTokens.radiusComboItem);
     return Semantics(
         selected: checked,
         child: Ink(
           decoration: BoxDecoration(
-              color: selected ? c.accentSoft : null, borderRadius: radius),
+              color: selected ? menu.color('selected') ?? c.accentSoft : null,
+              borderRadius: radius),
           child: InkWell(
             onTap: onTap,
             autofocus: autofocus,
@@ -197,7 +218,7 @@ class _LauncherMenuRow extends StatelessWidget {
                 Scrollable.ensureVisible(context, alignment: .5);
               }
             },
-            hoverColor: c.hover,
+            hoverColor: menu.color('hover') ?? c.hover,
             focusColor: c.accent.withValues(alpha: .10),
             borderRadius: radius,
             child: Padding(
@@ -213,13 +234,14 @@ class _LauncherMenuRow extends StatelessWidget {
                 ],
                 Expanded(
                     child: DefaultTextStyle.merge(
-                  style: TextStyle(
+                  textAlign: menu.alignment(),
+                  style: menu.type(TextStyle(
                       color: onTap == null ? c.dim : c.text,
                       fontSize:
                           tokens.font('menu', LauncherTokens.body, 'size'),
                       fontWeight: selected
                           ? FontWeight.w600
-                          : tokens.fontWeight('menu', 400)),
+                          : tokens.fontWeight('menu', 400))),
                   child: child,
                 )),
               ]),

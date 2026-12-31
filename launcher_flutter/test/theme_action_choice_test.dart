@@ -30,6 +30,14 @@ void main() {
         onSearch: () {},
         panel: (_) => Builder(builder: (context) {
           ThemeFeatureScope.of(context)!.bind({
+            if (ThemeFeatureScope.of(context)!.document)
+              'toggleItem': ThemeFeatureAction.choose('切换已装插件', () sync* {
+                for (final name in ['alpha', 'beta', if (conflict) 'beta']) {
+                  yield ThemeActionChoice(
+                      (name, epoch), name, () => executed.add(name),
+                      publicId: name);
+                }
+              }),
             'settings': ThemeFeatureAction.choose('编辑插件设置', () sync* {
               if (!available) return;
               for (final name in [
@@ -68,10 +76,10 @@ void main() {
     Future<String?> choose() => layer.invoke(feature, 'settings', () => active);
     Future<void> select() async {
       await tester.pumpAndSettle();
-      expect(find.text('主题请求编辑插件设置'), findsOneWidget);
+      expect(find.text('编辑插件设置'), findsOneWidget);
       expect(
           tester
-              .widget<FilledButton>(find.widgetWithText(FilledButton, '继续'))
+              .widget<LauncherButton>(find.widgetWithText(LauncherButton, '继续'))
               .onPressed,
           isNull);
       expect(await choose(), 'FEATURE_BUSY');
@@ -117,5 +125,25 @@ void main() {
     expect(layer.actions(feature)!.single['enabled'], false);
     expect(await choose(), 'FEATURE_UNAVAILABLE');
     expect(executed, ['test beta']);
+    final dismissed = layer.present(null, () => active);
+    await tester.pumpAndSettle();
+    expect(await dismissed, isNull);
+    final doc =
+        layer.present(ThemeFeatureViewport.forDocument(feature), () => active);
+    await tester.pumpAndSettle();
+    expect(await doc, isNull);
+    Future<String?> requested(String id) =>
+        layer.invoke(feature, 'toggleItem', () => active,
+            document: true, target: id);
+    expect(await requested('unknown'), 'FEATURE_UNAVAILABLE');
+    expect(find.byType(AlertDialog), findsNothing);
+    conflict = true;
+    expect(await requested('beta'), 'FEATURE_UNAVAILABLE');
+    conflict = false;
+    final ok = requested('beta');
+    await tester.pumpAndSettle();
+    expect(find.text('继续'), findsNothing);
+    expect(await ok, isNull);
+    expect(executed, ['test beta', 'beta']);
   });
 }

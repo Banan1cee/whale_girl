@@ -1,10 +1,32 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/theme/theme_sticker_service.dart';
 
 class _Api extends LauncherApi {
+  final imageNames = <String>[];
+  @override
+  Future<Uint8List> getBytes(String path,
+      {Map<String, String>? queryParameters, int timeoutSeconds = 10}) async {
+    expect(path, '/api/stickers/image');
+    expect(queryParameters!['emotion'], 'happy');
+    imageNames.add(queryParameters['name']!);
+    if (queryParameters['name']!.endsWith('.gif')) return Uint8List(4);
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.drawColor(const ui.Color(0xff0057c1), ui.BlendMode.src);
+    final pic = recorder.endRecording();
+    final image = await pic.toImage(384, 192);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    pic.dispose();
+    return bytes!.buffer.asUint8List();
+  }
+
   int reads = 0;
   final writes = <Map<String, Object?>>[];
   Completer<void>? waiting;
@@ -96,6 +118,45 @@ void main() {
         api: api, hasPermission: permissions.contains, isActive: () => active);
   });
   tearDown(() => api.close());
+
+  test('thumbnails need a separate grant and only decode catalog members',
+      () async {
+    const id = 'happy/one.png';
+    await expectLater(
+        service.thumbnails([id]), throwsA(code('PERMISSION_DENIED')));
+    expect(api.reads, 0);
+    permissions.add('stickers.preview');
+    for (final invalid in [
+      <String>[],
+      ['../private'],
+      [id, id],
+      List.generate(9, (i) => '$i.png')
+    ]) {
+      await expectLater(
+          service.thumbnails(invalid), throwsA(code('INVALID_PARAMS')));
+    }
+    expect(api.reads, 0);
+    expect(await service.thumbnails(['unknown.png']), isEmpty);
+    expect(api.imageNames, isEmpty);
+    final previews = await service.thumbnails([id, 'happy/two.gif']);
+    expect(previews.keys, [id]);
+    expect(api.imageNames, [id, 'happy/two.gif']);
+    final uri = previews[id]!;
+    expect(uri, startsWith('data:image/png;base64,'));
+    expect(uri, isNot(contains('private')));
+    final output = base64Decode(uri.split(',').last);
+    final codec = await ui.instantiateImageCodec(output);
+    final frame = await codec.getNextFrame();
+    expect(frame.image.width, 96);
+    expect(frame.image.height, 48);
+    frame.image.dispose();
+    codec.dispose();
+    api.waiting = Completer<void>();
+    final pending = service.thumbnails([id]);
+    active = false;
+    api.waiting!.complete();
+    await expectLater(pending, throwsA(code('THEME_INACTIVE')));
+  });
 
   test('status counts safe items and exposes category fields only', () async {
     final result = await service.getStatus();

@@ -11,6 +11,13 @@ import '../../ui/widgets/contact_picker.dart';
 class RemindersPage extends StatefulWidget {
   const RemindersPage({super.key, required this.controller});
   final LauncherAppController controller;
+
+  static Future<bool> confirmCancel(BuildContext context, {String? id}) =>
+      showAppDialog(context,
+          title: '取消提醒',
+          body: '确定取消这条提醒？${id == null ? '' : '\n提醒编号：$id'}',
+          confirm: '取消提醒',
+          danger: true);
   @override
   State<RemindersPage> createState() => _RemindersPageState();
 }
@@ -380,8 +387,7 @@ class _RemindersPageState extends State<RemindersPage> {
       };
 
   Future<void> _cancel(String id) async {
-    if (!await showAppDialog(context,
-        title: '取消提醒', body: '确定取消这条提醒？', confirm: '取消提醒', danger: true)) {
+    if (!await RemindersPage.confirmCancel(context)) {
       return;
     }
     try {
@@ -429,6 +435,23 @@ class _RemindersPageState extends State<RemindersPage> {
       'pickGroups':
           ThemeFeatureAction('选择群聊', _draftReady ? _pickGroups : null),
     });
+    if (scope != null && scope.document) {
+      scope.project(
+          loading: _loading,
+          summary: section == 'list'
+              ? {'reminders': _items.length}
+              : {
+                  'diary': _diary,
+                  'send': _send,
+                  'care': _care,
+                  'idle': _idle,
+                  'onlyMaster': _onlyMaster,
+                  'groups': _groups,
+                  'others': _others,
+                  'configured': _draftReady
+                });
+      return const SizedBox.shrink();
+    }
     final header = PageHeader(
         title: '主动与提醒',
         subtitle: '到点自动发送；发送失败 5 分钟后重试一次；过期的不会补发。',

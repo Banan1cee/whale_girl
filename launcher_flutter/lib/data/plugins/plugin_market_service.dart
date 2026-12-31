@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -11,11 +12,14 @@ import 'package:path/path.dart' as p;
 
 import '../theme/launcher_executable_theme.dart';
 import '../theme/launcher_theme_package.dart';
+import '../theme/theme_web_assets.dart';
 import 'plugin_market_category.dart';
 import 'plugin_settings_validation.dart';
 import 'official_plugin_records.dart';
 
 part 'legacy_plugin_upgrade.dart';
+part 'local_theme_import.dart';
+part 'plugin_installations.dart';
 part 'plugin_permissions.g.dart';
 
 const String pluginCatalogUrl =
@@ -750,6 +754,7 @@ class PluginPackageBundle {
     required this.manifestSha256,
     required this.entrySha256,
     this.files = const <String, Uint8List>{},
+    this.theme,
   });
 
   final Uint8List archiveBytes;
@@ -760,6 +765,7 @@ class PluginPackageBundle {
   final String manifestSha256;
   final String entrySha256;
   final Map<String, Uint8List> files;
+  final LauncherThemePackage? theme;
 }
 
 class InstalledPlugin {
@@ -768,14 +774,22 @@ class InstalledPlugin {
     required this.bundle,
     required this.enabled,
     required this.installDirectory,
+    this.preparedTheme,
   });
 
   final PluginManifest manifest;
   final PluginPackageBundle bundle;
   final bool enabled;
   final String installDirectory;
+  final LauncherExecutableTheme? preparedTheme;
 
   String get id => manifest.id;
+
+  InstalledPlugin _withEnabled(bool value) => InstalledPlugin(
+      manifest: manifest,
+      bundle: bundle,
+      enabled: value,
+      installDirectory: installDirectory);
 }
 
 class PluginInstallPermissions {
@@ -849,6 +863,40 @@ class PluginMarketService {
   final int hostEpoch;
   final String? _configuredHostVersion;
   final http.Client _client;
+  final _installations = _Installations();
+
+  Stream<PluginInstallationChange> get installationChanges =>
+      _installations._changes.stream;
+  int get installationRevision => _installations.revision;
+  int revisionOf(String id) => _installations._revisions[id] ?? 0;
+
+  Future<List<InstalledPlugin>> installedSnapshot() =>
+      _installations.snapshot(listInstalled);
+
+  bool get watchingInstallations => _installations.watcher?.active ?? false;
+
+  /// 不支持目录通知的文件系统仍可手动刷新，应用内安装事件不依赖文件监听。
+  Future<void> watchInstallations() async {
+    if (_installations._changes.isClosed || _installations.watcher != null) {
+      return;
+    }
+    try {
+      final roots = await _installations.exclusive(_installedRoots);
+      if (_installations._changes.isClosed || _installations.watcher != null) {
+        return;
+      }
+      final watcher = _InstallationWatcher(roots, _installations);
+      _installations.watcher = watcher;
+      await watcher.start();
+    } on FileSystemException {
+      return;
+    } on UnsupportedError {
+      return;
+    } on PluginMarketException {
+      return;
+    }
+  }
+
   final Map<String, Future<Uint8List>> _displayRequests = {};
   String? _resolvedHostVersion;
   bool _hostVersionLoaded = false;
@@ -1090,11 +1138,10 @@ class PluginMarketService {
     await installPersonaBytes(entry, bytes);
   }
 
-  PersonaCatalogEntry? localPersona(Uint8List bytes) {
-    if (bytes.length > 1024 * 1024) {
-      throw const PluginMarketException('人设包超过 1 MiB');
-    }
-    final archive = ZipDecoder().decodeBytes(bytes, verify: true);
+  PersonaCatalogEntry? localPersona(Uint8List bytes) =>
+      _localPersona(bytes, _openZip(bytes));
+
+  static PersonaCatalogEntry? _localPersona(Uint8List bytes, Archive archive) {
     final manifestFile =
         archive.files.where((f) => f.name == 'plugin.json').firstOrNull;
     if (manifestFile == null ||
@@ -1105,6 +1152,9 @@ class PluginMarketService {
     final manifest = jsonDecode(utf8.decode(manifestFile.content));
     if (manifest is! Map<String, dynamic> || manifest['Kind'] != 'persona') {
       return null;
+    }
+    if (bytes.length > 1024 * 1024) {
+      throw const PluginMarketException('人设包超过 1 MiB');
     }
     final entry =
         PersonaCatalogEntry.parse({...manifest, 'Sha256': _sha256(bytes)});
@@ -1315,50 +1365,176 @@ class PluginMarketService {
     if (bytes.length != entry.packageBytes) {
       throw const PluginMarketException('插件包大小与市场目录不一致。');
     }
-    if (_sha256(bytes) != entry.packageSha256) {
-      throw const PluginMarketException('插件包 SHA-256 校验失败。');
-    }
-    final bundle = validatePackage(bytes);
+    final bundle = await validatePackageAsync(bytes,
+        hostVersion: hostVersion, expectedSha256: entry.packageSha256);
     if (!_sameListing(entry.manifest, bundle.manifest)) {
       throw const PluginMarketException('插件包清单与市场目录不一致。');
     }
+    return bundle;
+  }
+
+  PluginPackageBundle validatePackage(Uint8List bytes) => _decodePackage(bytes);
+
+  // 不能把含网络客户端、回调和页面状态的 service 捕获进工作 isolate。
+  Future<PluginPackageBundle> validatePackageAsync(Uint8List bytes,
+      {String? hostVersion, String? expectedSha256}) async {
+    final bundle = await Isolate.run(
+        () => _decodePackage(bytes, expectedSha256: expectedSha256));
     _ensureHostCompatible(bundle.manifest, hostVersion: hostVersion);
     return bundle;
   }
 
-  PluginPackageBundle validatePackage(Uint8List bytes) {
+  Future<
+          ({
+            String? sticker,
+            PersonaCatalogEntry? persona,
+            PluginPackageBundle? bundle
+          })>
+      inspectLocalPackage(Uint8List bytes,
+          {required String hostVersion, String? fileName}) async {
+    final result = await Isolate.run(() {
+      if (fileName != null &&
+          const {'.html', '.htm', '.json'}
+              .contains(p.extension(fileName).toLowerCase())) {
+        final zip = _wrapLocalTheme(bytes, p.basename(fileName));
+        return (sticker: null, persona: null, bundle: _decodePackage(zip));
+      }
+      final archive = _openZip(bytes);
+      final file = archive.findFile('manifest.json');
+      if (file != null &&
+          file.isFile &&
+          !file.isSymbolicLink &&
+          file.size <= 128 * 1024) {
+        final data = jsonDecode(utf8.decode(file.content));
+        if (data is Map && data['format'] == 'whale-sticker-pack/1') {
+          return (sticker: base64Encode(bytes), persona: null, bundle: null);
+        }
+      }
+      final persona = _localPersona(bytes, archive);
+      return (
+        sticker: null,
+        persona: persona,
+        bundle: persona == null ? _decodePackage(bytes, opened: archive) : null
+      );
+    });
+    final bundle = result.bundle;
+    if (bundle != null) {
+      _ensureHostCompatible(bundle.manifest, hostVersion: hostVersion);
+    }
+    return result;
+  }
+
+  static Archive _openZip(Uint8List bytes) {
     if (bytes.isEmpty || bytes.length > pluginPackageLimit) {
       throw const PluginMarketException('插件包大小超出限制。');
     }
-    final Archive archive;
     try {
-      archive = ZipDecoder().decodeBytes(bytes, verify: true);
+      final decoder = ZipDecoder();
+      final archive = decoder.decodeBytes(bytes, verify: true);
+      if (decoder.directory.fileHeaders.length != archive.length) {
+        throw const PluginMarketException('插件包包含重复条目。');
+      }
+      if (decoder.directory.fileHeaders.any((header) =>
+          header.filename.endsWith('/') && header.uncompressedSize != 0)) {
+        throw const PluginMarketException('ZIP 目录记录不能包含数据。');
+      }
+      return archive;
+    } on PluginMarketException {
+      rethrow;
     } catch (error) {
       throw PluginMarketException('插件包不是有效 ZIP：$error');
     }
+  }
+
+  static PluginPackageBundle _decodePackage(Uint8List bytes,
+      {String? expectedSha256, Archive? opened}) {
+    final packageHash = _sha256(bytes);
+    if (expectedSha256 != null && packageHash != expectedSha256) {
+      throw const PluginMarketException('插件包 SHA-256 校验失败。');
+    }
+    final data = _validateArchive(opened ?? _openZip(bytes));
+    return PluginPackageBundle(
+      archiveBytes: Uint8List.fromList(bytes),
+      theme: data.theme,
+      manifestBytes: data.manifestBytes,
+      entryBytes: data.entryBytes,
+      manifest: data.manifest,
+      packageSha256: packageHash,
+      manifestSha256: _sha256(data.manifestBytes),
+      entrySha256: _sha256(data.entryBytes),
+      files: data.files,
+    );
+  }
+
+  // 随应用发布的资源沿用插件格式校验，免去运行时压缩、解压和安装副本。
+  static Future<LauncherExecutableTheme> prepareBundledTheme(
+          String id, Map<String, Uint8List> assets, String hostVersion) =>
+      Isolate.run(() {
+        final archive = Archive();
+        for (final asset in assets.entries) {
+          archive.addFile(ArchiveFile.bytes(asset.key, asset.value));
+        }
+        final data = _validateArchive(archive, bundled: true);
+        final theme = data.theme;
+        if (theme == null ||
+            theme.id != id ||
+            !data.manifest.isExecutableTheme ||
+            theme.version != data.manifest.version) {
+          throw const LauncherThemeException('内置主题与清单不一致。');
+        }
+        if (hostVersion.isNotEmpty) {
+          data.manifest.ensureHostCompatible(hostVersion);
+        }
+        return LauncherExecutableTheme.parse(
+          package: theme,
+          installDirectory: '',
+          archiveFiles: assets.keys.toSet(),
+          verifiedFiles: data.files,
+        );
+      });
+
+  static ({
+    PluginManifest manifest,
+    Uint8List manifestBytes,
+    Uint8List entryBytes,
+    LauncherThemePackage? theme,
+    Map<String, Uint8List> files,
+  }) _validateArchive(Archive archive, {bool bundled = false}) {
+    if (archive.length > 62) {
+      throw const PluginMarketException('ZIP 最多允许 62 个条目。');
+    }
     ArchiveFile? manifestFile;
+    var total = 0;
+    final paths = <String>{};
+    final directories = <String>[];
     final files = <String, ArchiveFile>{};
     for (final file in archive) {
       final name = file.name;
-      if (!_safeArchivePath(name)) {
+      final directory = file.isDirectory && name.endsWith('/');
+      final path = directory ? name.substring(0, name.length - 1) : name;
+      if (!_safeArchivePath(path)) {
         throw PluginMarketException('插件包包含不安全路径：$name');
       }
       if (file.isSymbolicLink) {
         throw PluginMarketException('插件包包含符号链接：$name');
       }
+      if (!paths.add(path.toLowerCase())) {
+        throw PluginMarketException('插件包包含重复条目：$name');
+      }
+      if (directory && file.size == 0) {
+        directories.add(name);
+        continue;
+      }
       if (!file.isFile) {
         throw PluginMarketException('插件包根目录只允许普通文件：$name');
       }
-      if (file.size > pluginPackageLimit) {
+      total += file.size;
+      if (file.size <= 0 || total > pluginPackageLimit) {
         throw PluginMarketException('ZIP 条目过大：$name');
       }
-      if (files.containsKey(name)) {
-        throw PluginMarketException('插件包包含重复条目：$name');
-      }
-      final content = file.content;
       files[name] = file;
       if (name == 'plugin.json') {
-        if (content.length > pluginManifestLimit) {
+        if (file.size > pluginManifestLimit) {
           throw const PluginMarketException('plugin.json 超过 32 KiB。');
         }
         manifestFile = file;
@@ -1375,6 +1551,13 @@ class PluginMarketService {
       );
     } on FormatException catch (error) {
       throw PluginMarketException('插件清单不是 UTF-8 JSON：$error');
+    }
+    // 常见压缩工具会给 ui/ 等目录写入空记录。只允许已声明主题文件的父目录，
+    // 安装时仍根据文件清单建目录，忽略这些记录本身。
+    if (directories.any((path) =>
+        !manifest.isTheme ||
+        !files.keys.any((name) => name.startsWith(path)))) {
+      throw const PluginMarketException('ZIP 中含有未使用的目录。');
     }
     final entryFile = files[manifest.entry];
     if (entryFile == null) {
@@ -1394,22 +1577,29 @@ class PluginMarketService {
     }
     final entryBytes = Uint8List.fromList(entryFile.content);
     final bundleFiles = <String, Uint8List>{};
+    LauncherThemePackage? parsedTheme;
     if (manifest.isTheme) {
       try {
         final theme = LauncherThemePackage.parse(
           entryBytes,
           allowExecutable: manifest.isExecutableTheme,
+          isBundled: bundled,
         );
+        parsedTheme = theme;
         if (theme.id != manifest.id) {
           throw const PluginMarketException(
             'theme.json 的 id 必须与插件清单 id 一致。',
           );
         }
+        final dialogMinimum = themeDialogContract['minAppVersion'] as String;
+        if (theme.dialogStyle.values.keys.any(
+                (key) => !const {'surface', 'border', 'corner'}.contains(key)) &&
+            _compareNumericVersions(manifest.minAppVersion, dialogMinimum) < 0) {
+          throw PluginMarketException(
+              '扩展弹窗样式要求 minAppVersion 至少为 $dialogMinimum。');
+        }
         final expectedFiles = <String>{'plugin.json', manifest.entry};
-        final hasExecutableSurface = theme.runtime.isNotEmpty ||
-            theme.backgroundImage.isNotEmpty ||
-            theme.backgroundHtml.isNotEmpty;
-        if (manifest.isExecutableTheme && hasExecutableSurface) {
+        if (manifest.isExecutableTheme && theme.hasResources) {
           final executable = LauncherExecutableTheme.parse(
             package: theme,
             installDirectory: '',
@@ -1422,6 +1612,14 @@ class PluginMarketService {
             throw const PluginMarketException(
                 '完整 HTML 主题要求 minAppVersion 至少为 $pluginFullThemeMinAppVersion。');
           }
+          if (executable.usesExtendedAssets &&
+              _compareNumericVersions(
+                      manifest.minAppVersion, ThemeWebAssets.minAppVersion) <
+                  0) {
+            throw const PluginMarketException(
+                'WebView2 声明和扩展主题资源要求 minAppVersion 至少为 4.10.0。');
+          }
+          final textEntries = <String>{};
           for (final surface in executable.surfaces) {
             expectedFiles.add(surface.entry);
             if (surface.script.isNotEmpty) expectedFiles.add(surface.script);
@@ -1432,7 +1630,13 @@ class PluginMarketService {
             if (asset.size <= 0 || asset.size > limit) {
               throw PluginMarketException('主题界面资源大小无效：${surface.entry}');
             }
+            if (surface.engine == LauncherThemeSurfaceEngine.widget) {
+              LauncherExecutableTheme.validateWidgetDocument(asset.content);
+            } else {
+              textEntries.add(surface.entry);
+            }
             if (surface.script.isNotEmpty) {
+              textEntries.add(surface.script);
               final script = files[surface.script]!;
               if (script.size <= 0 ||
                   script.size > LauncherExecutableTheme.maxSurfaceBytes) {
@@ -1447,14 +1651,7 @@ class PluginMarketService {
                 file.size > LauncherExecutableTheme.maxSurfaceBytes) {
               throw PluginMarketException('主题附加资源大小无效：$resource');
             }
-            if (RegExp(r'\.(?:css|js|svg)$', caseSensitive: false)
-                .hasMatch(resource)) {
-              try {
-                utf8.decode(file.content);
-              } on FormatException {
-                throw PluginMarketException('主题文本资源必须为 UTF-8：$resource');
-              }
-            }
+            ThemeWebAssets.validate(resource, file.content);
           }
           if (theme.backgroundImage.isNotEmpty) {
             expectedFiles.add(theme.backgroundImage);
@@ -1465,6 +1662,7 @@ class PluginMarketService {
             }
           }
           if (theme.backgroundHtml.isNotEmpty) {
+            textEntries.add(theme.backgroundHtml);
             expectedFiles.add(theme.backgroundHtml);
             final wallpaper = files[theme.backgroundHtml]!;
             if (wallpaper.size <= 0 ||
@@ -1474,12 +1672,16 @@ class PluginMarketService {
             }
           }
           if (theme.backgroundScript.isNotEmpty) {
+            textEntries.add(theme.backgroundScript);
             expectedFiles.add(theme.backgroundScript);
             final script = files[theme.backgroundScript]!;
             if (script.size <= 0 ||
                 script.size > LauncherExecutableTheme.maxSurfaceBytes) {
               throw PluginMarketException('壁纸脚本大小无效：${theme.backgroundScript}');
             }
+          }
+          for (final name in textEntries) {
+            utf8.decode(files[name]!.content);
           }
         }
         if (files.keys.toSet().length != expectedFiles.length ||
@@ -1509,14 +1711,11 @@ class PluginMarketService {
         '安装 ZIP 根目录只能包含 plugin.json 和该等级入口。',
       );
     }
-    return PluginPackageBundle(
-      archiveBytes: Uint8List.fromList(bytes),
+    return (
+      theme: parsedTheme,
       manifestBytes: manifestBytes,
       entryBytes: entryBytes,
       manifest: manifest,
-      packageSha256: _sha256(bytes),
-      manifestSha256: _sha256(manifestBytes),
-      entrySha256: _sha256(entryBytes),
       files: Map<String, Uint8List>.unmodifiable(bundleFiles),
     );
   }
@@ -1542,39 +1741,72 @@ class PluginMarketService {
     PluginPackageBundle bundle, {
     bool replaceExisting = false,
     String? hostVersion,
-  }) async {
-    await _ensurePluginsRoot();
+  }) =>
+      _installations.exclusive(() => _install(bundle,
+          replaceExisting: replaceExisting, hostVersion: hostVersion));
+
+  Future<InstalledPlugin> _install(PluginPackageBundle bundle,
+      {required bool replaceExisting, String? hostVersion}) async {
     final manifest = bundle.manifest;
+    _requireId(manifest.id);
     _ensureHostCompatible(manifest, hostVersion: hostVersion);
-    final zipFile = File(_zipPath(manifest.id));
-    _checkLegacyReplacement(manifest.id);
-    if (await zipFile.exists() && !replaceExisting) {
-      throw const PluginMarketException('该插件 ID 已安装，请先卸载或选择更新。');
-    }
-    final installed = await listInstalled();
-    if (installed.length >= pluginMaxInstalled &&
-        !installed.any((item) => item.id == manifest.id)) {
-      throw const PluginMarketException('最多只能安装 $pluginMaxInstalled 个插件。');
-    }
-    for (final item in installed) {
-      if (item.id == manifest.id &&
-          item.manifest.author.toLowerCase() != manifest.author.toLowerCase()) {
+    final roots = await _installedRoots();
+    final id = manifest.id;
+    final old =
+        await Isolate.run(() => _beforeInstall(roots, id, replaceExisting));
+    if (old != null) {
+      if (!replaceExisting) {
+        throw const PluginMarketException('该插件 ID 已安装，请先卸载或选择更新。');
+      }
+      if (old.manifest.author.toLowerCase() != manifest.author.toLowerCase()) {
         throw const PluginMarketException('插件 ID 已被其他作者占用。');
       }
+      if (old.manifest.isTheme != manifest.isTheme) {
+        throw const PluginMarketException('主题与普通插件不能互相覆盖，请先卸载。');
+      }
     }
+    final installed = manifest.isTheme
+        ? await _installVersionedTheme(bundle, old: old)
+        : await _installPlugin(bundle, old);
+    _installations.publish(PluginChangeKind.installed, installed);
+    return installed;
+  }
 
-    if (manifest.isTheme) {
-      return _installVersionedTheme(bundle,
-          old: installed.where((item) => item.id == manifest.id).firstOrNull);
+  static Future<InstalledPlugin?> _beforeInstall(
+      List<String> roots, String id, bool replaceExisting) async {
+    final old = (await _readInstalled(roots, id: id)).firstOrNull;
+    LegacyPluginMigration._checkLegacyReplacement(roots, id, old);
+    if (old != null) return old;
+    // 先按文件名判断余量，只有可能达到上限时才解压并统计有效包。
+    final ids = <String>{};
+    for (final root in roots) {
+      if (_diskType(root) != FileSystemEntityType.directory) continue;
+      if (!replaceExisting && File(p.join(root, '$id.zip')).existsSync()) {
+        throw const PluginMarketException('该插件 ID 已安装，请先卸载或选择更新。');
+      }
+      for (final entry in Directory(root).listSync(followLinks: false)) {
+        if (entry is! File || p.extension(entry.path) != '.zip') continue;
+        final name = p.basenameWithoutExtension(entry.path);
+        if (RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(name)) ids.add(name);
+      }
     }
+    if (ids.length >= pluginMaxInstalled &&
+        (await _readInstalled(roots)).length >= pluginMaxInstalled) {
+      throw const PluginMarketException('最多只能安装 $pluginMaxInstalled 个插件。');
+    }
+    return null;
+  }
 
+  Future<InstalledPlugin> _installPlugin(
+      PluginPackageBundle bundle, InstalledPlugin? old) async {
+    final manifest = bundle.manifest;
+    final zipFile = File(_zipPath(manifest.id));
     final installDir = Directory(_installPath(manifest.id));
     if (FileSystemEntity.typeSync(installDir.path, followLinks: false) ==
         FileSystemEntityType.link) {
       throw const PluginMarketException('插件安装目录不能是符号链接。');
     }
     await installDir.create(recursive: true);
-    final old = installed.where((item) => item.id == manifest.id).firstOrNull;
     final oldEntry =
         old == null ? null : File(p.join(installDir.path, old.manifest.entry));
     final oldAssets = old?.bundle.files.keys.toSet() ?? const <String>{};
@@ -1682,12 +1914,10 @@ class PluginMarketService {
       ...bundle.files,
     };
     if (await destination.exists()) {
-      for (final entry in expected.entries) {
-        final file = File(p.join(destination.path, entry.key));
-        if (!await file.exists() ||
-            _sha256(await file.readAsBytes()) != _sha256(entry.value)) {
-          throw const PluginMarketException('已有主题版本资源损坏，拒绝复用。');
-        }
+      final path = destination.path;
+      if (!await Isolate.run(() => expected.entries.every(
+          (entry) => _matchesInstalledFile(path, entry.key, entry.value)))) {
+        throw const PluginMarketException('已有主题版本资源损坏，拒绝复用。');
       }
     } else {
       final staging = await versions.createTemp('.theme-staging-');
@@ -1714,10 +1944,13 @@ class PluginMarketService {
         installDirectory: destination.path);
   }
 
-  Future<InstalledPlugin> rollbackTheme(String id) async {
+  Future<InstalledPlugin> rollbackTheme(String id, {String? expectedSha256}) =>
+      _installations.exclusive(() => _rollbackTheme(id, expectedSha256));
+
+  Future<InstalledPlugin> _rollbackTheme(
+      String id, String? expectedSha256) async {
     _requireId(id);
-    final installed =
-        (await listInstalled()).where((item) => item.id == id).firstOrNull;
+    final installed = await _findInstalled(id, expectedSha256);
     if (installed == null || !installed.manifest.isTheme) {
       throw const PluginMarketException('主题尚未安装。');
     }
@@ -1727,17 +1960,18 @@ class PluginMarketService {
         ? p.dirname(p.dirname(installed.installDirectory))
         : installed.installDirectory;
     final previous = File(p.join(p.dirname(themeRoot), '$id.previous.zip'));
-    if (!await previous.exists()) {
+    if (_diskType(previous.path) != FileSystemEntityType.file ||
+        await previous.length() > pluginPackageLimit) {
       throw const PluginMarketException('没有可恢复的上一版主题。');
     }
-    final bundle = validatePackage(await previous.readAsBytes());
+    final bundle = await validatePackageAsync(await previous.readAsBytes());
     if (!bundle.manifest.isTheme ||
         bundle.manifest.id != id ||
         bundle.manifest.author.trim().toLowerCase() !=
             installed.manifest.author.trim().toLowerCase()) {
       throw const PluginMarketException('主题回滚包身份不一致。');
     }
-    return install(bundle, replaceExisting: true);
+    return _install(bundle, replaceExisting: true);
   }
 
   Future<void> _commitThemeFile(File target, Uint8List bytes) async {
@@ -1770,7 +2004,7 @@ class PluginMarketService {
   Future<void> _recoverThemeTransactions() async {
     for (final root in <String>{pluginsRoot, preferredPluginsRoot}) {
       final directory = Directory(root);
-      if (!await directory.exists()) continue;
+      if (_diskType(root)!=FileSystemEntityType.directory) continue;
       await for (final file in directory.list(followLinks: false)) {
         if (file is! File ||
             !RegExp(r'^[a-z][a-z0-9-]{0,47}(?:\.previous)?\.zip\.theme-backup$')
@@ -1792,14 +2026,92 @@ class PluginMarketService {
     }
   }
 
-  Future<List<InstalledPlugin>> listInstalled() async {
+  Future<List<String>> _installedRoots() async {
     await _ensurePluginsRoot();
     _recoverLegacyUpgrades();
     await _recoverThemeTransactions();
+    return <String>{pluginsRoot, preferredPluginsRoot}.toList();
+  }
+
+  Future<List<InstalledPlugin>> listInstalled() async {
+    final roots = await _installations.exclusive(_installedRoots);
+    return Isolate.run(() => _readInstalled(roots));
+  }
+
+  Future<List<InstalledPlugin>> _listInstalledUnlocked() async {
+    final roots = await _installedRoots();
+    return Isolate.run(() => _readInstalled(roots));
+  }
+
+  /// 启动、切换和授权只验证对应的包，避免无关的大 ZIP 拖慢每次操作。
+  Future<InstalledPlugin?> findInstalled(String id,
+      {bool prepareTheme = false, String? selectedThemeSha256}) async {
+    _requireId(id);
+    final roots = await _installations.exclusive(_installedRoots);
+    final found = await Isolate.run(() => _readInstalled(roots,
+        id: id,
+        prepareTheme: prepareTheme,
+        selectedThemeSha256: selectedThemeSha256));
+    return found.firstOrNull;
+  }
+
+  Future<InstalledPlugin?> _findInstalled(
+      String id, String? expectedSha256) async {
+    _requireId(id);
+    final roots = await _installedRoots();
+    final item =
+        (await Isolate.run(() => _readInstalled(roots, id: id))).firstOrNull;
+    if (expectedSha256 != null &&
+        item?.bundle.packageSha256 != expectedSha256) {
+      throw const PluginMarketException('插件已更改，请刷新后重新确认。');
+    }
+    return item;
+  }
+
+  static Future<List<InstalledPlugin>> _readInstalled(List<String> roots,
+      {String? id,
+      bool prepareTheme = false,
+      String? selectedThemeSha256}) async {
     final result = <InstalledPlugin>[];
-    final roots = <String>{pluginsRoot, preferredPluginsRoot};
     for (final root in roots) {
-      await _scanInstalledRoot(root, result);
+      final directory = Directory(root);
+      if (FileSystemEntity.typeSync(root, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        continue;
+      }
+      if (id != null) {
+        final item = await _readPackage(File(p.join(root, '$id.zip')), id,
+            prepareTheme: prepareTheme);
+        if (item == null) continue;
+        if (selectedThemeSha256 == null ||
+            item.bundle.packageSha256 == selectedThemeSha256) {
+          return [item];
+        }
+        // 热更新后的下一次启动只能恢复上次确认的包，不能凭相同版本号或 theme.json 执行新脚本。
+        if (!item.manifest.isTheme) return const [];
+        final previous = await _readPackage(
+            File(p.join(root, '$id.previous.zip')), id,
+            prepareTheme: prepareTheme);
+        if (previous != null &&
+            previous.manifest.isTheme &&
+            previous.bundle.packageSha256 == selectedThemeSha256 &&
+            previous.manifest.author.toLowerCase() ==
+                item.manifest.author.toLowerCase()) {
+          return [previous];
+        }
+        return const [];
+      }
+      await for (final entity in directory.list(followLinks: false)) {
+        if (entity is! File || p.extension(entity.path) != '.zip') continue;
+        final name = p.basenameWithoutExtension(entity.path);
+        // .previous.zip 只供显式回滚，不重复解压或计入已安装数。
+        if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(name) ||
+            result.any((item) => item.id == name)) {
+          continue;
+        }
+        final item = await _readPackage(entity, name);
+        if (item != null) result.add(item);
+      }
     }
     result.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
     return List<InstalledPlugin>.unmodifiable(result);
@@ -1828,81 +2140,89 @@ class PluginMarketService {
     return List<String>.unmodifiable(result);
   }
 
-  Future<void> _scanInstalledRoot(
-    String root,
-    List<InstalledPlugin> result,
-  ) async {
-    final directory = Directory(root);
-    if (!await directory.exists()) return;
-    await for (final entity in directory.list(followLinks: false)) {
-      if (entity is! File || p.extension(entity.path) != '.zip') continue;
-      try {
-        final id = p.basenameWithoutExtension(entity.path);
-        final length = await entity.length();
-        if (length <= 0 || length > pluginPackageLimit) continue;
-        final bundle = validatePackage(await entity.readAsBytes());
-        if (bundle.manifest.id != id) continue;
-        if (result.any((item) => item.id == id)) continue;
-        final versionDirectory =
-            p.join(root, id, 'versions', bundle.packageSha256);
-        final installDir = bundle.manifest.isTheme &&
-                await Directory(versionDirectory).exists()
-            ? versionDirectory
-            : p.join(root, id);
-        final installedManifest = File(p.join(installDir, 'plugin.json'));
-        final installedEntry = File(p.join(installDir, bundle.manifest.entry));
-        if (!await installedManifest.exists() ||
-            !await installedEntry.exists()) {
-          continue;
+  static Future<InstalledPlugin?> _readPackage(File file, String id,
+      {bool prepareTheme = false}) async {
+    try {
+      if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return null;
+      }
+      final length = file.lengthSync();
+      if (length <= 0 || length > pluginPackageLimit) return null;
+      final bundle = _decodePackage(file.readAsBytesSync());
+      if (bundle.manifest.id != id) return null;
+      final root = p.join(file.parent.path, id);
+      final version = p.join(root, 'versions', bundle.packageSha256);
+      final installDir =
+          bundle.manifest.isTheme && Directory(version).existsSync()
+              ? version
+              : root;
+      for (final directory in [
+        root,
+        if (installDir != root) ...[p.dirname(version), version]
+      ]) {
+        if (FileSystemEntity.typeSync(directory, followLinks: false) !=
+            FileSystemEntityType.directory) {
+          return null;
         }
-        if (_sha256(await installedManifest.readAsBytes()) !=
-                bundle.manifestSha256 ||
-            _sha256(await installedEntry.readAsBytes()) != bundle.entrySha256) {
-          continue;
+      }
+      final expected = {
+        'plugin.json': bundle.manifestBytes,
+        bundle.manifest.entry: bundle.entryBytes,
+        ...bundle.files,
+      };
+      for (final entry in expected.entries) {
+        if (!_matchesInstalledFile(installDir, entry.key, entry.value)) {
+          return null;
         }
-        var assetsValid = true;
-        for (final entry in bundle.files.entries) {
-          final file = File(p.join(installDir, entry.key));
-          if (!await file.exists() ||
-              _sha256(await file.readAsBytes()) != _sha256(entry.value)) {
-            assetsValid = false;
-            break;
-          }
-        }
-        if (!assetsValid) continue;
-        if (bundle.manifest.isExecutableTheme) {
-          final installedTheme = LauncherThemePackage.parse(
-            bundle.entryBytes,
-            allowExecutable: true,
-          );
-          final hasExecutableSurface = installedTheme.runtime.isNotEmpty ||
-              installedTheme.backgroundImage.isNotEmpty ||
-              installedTheme.backgroundHtml.isNotEmpty;
-          if (hasExecutableSurface) {
-            LauncherExecutableTheme.parse(
-              package: installedTheme,
+      }
+      final package = bundle.theme;
+      final executable = prepareTheme && package != null && package.hasResources
+          ? LauncherExecutableTheme.parse(
+              package: package,
               installDirectory: installDir,
-              archiveFiles: <String>{
-                'plugin.json',
-                bundle.manifest.entry,
-                ...bundle.files.keys,
-              },
-              checkFiles: true,
-            );
-          }
-        }
-        result.add(
-          InstalledPlugin(
-            manifest: bundle.manifest,
-            bundle: bundle,
-            enabled: await _isEnabled(bundle, installDir),
-            installDirectory: installDir,
-          ),
-        );
-      } catch (_) {
-        continue;
+              archiveFiles: expected.keys.toSet(),
+              verifiedFiles: bundle.files,
+              packageSha256: bundle.packageSha256,
+            )
+          : null;
+      return InstalledPlugin(
+        manifest: bundle.manifest,
+        bundle: bundle,
+        enabled: await _isEnabled(bundle, installDir),
+        installDirectory: installDir,
+        preparedTheme: executable,
+      );
+    } catch (_) {
+      // 损坏、缺失或正在替换的包不能用于授权。
+      return null;
+    }
+  }
+
+  static bool _matchesInstalledFile(
+      String root, String name, Uint8List expected) {
+    var current = root;
+    final parts = name.split('/');
+    for (final part in parts.take(parts.length - 1)) {
+      current = p.join(current, part);
+      if (FileSystemEntity.typeSync(current, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return false;
       }
     }
+    final file = File(p.join(current, parts.last));
+    if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
+            FileSystemEntityType.file ||
+        file.lengthSync() != expected.length) {
+      return false;
+    }
+    // 已有通过验证的原始字节，逐字节比对避免再次计算两份大文件的摘要。
+    final actual = file.readAsBytesSync();
+    if (actual.length != expected.length) return false;
+    for (var i = 0; i < actual.length; i++) {
+      if (actual[i] != expected[i]) return false;
+    }
+    return true;
   }
 
   Future<void> enable(
@@ -1910,7 +2230,8 @@ class PluginMarketService {
     PluginInstallPermissions permissions = const PluginInstallPermissions(),
   ]) async {
     final version = hostVersion;
-    await _enable(id, permissions, version.isEmpty ? null : version);
+    await _installations.exclusive(
+        () => _enable(id, permissions, version.isEmpty ? null : version));
   }
 
   /// Enables a plugin after checking compatibility against an explicit host
@@ -1920,20 +2241,19 @@ class PluginMarketService {
     String id,
     String hostVersion, [
     PluginInstallPermissions permissions = const PluginInstallPermissions(),
+    String? expectedSha256,
   ]) async {
-    await _enable(id, permissions, hostVersion);
+    await _installations.exclusive(() =>
+        _enable(id, permissions, hostVersion, expectedSha256: expectedSha256));
   }
 
   Future<void> _enable(
-    String id,
-    PluginInstallPermissions permissions,
-    String? hostVersion,
-  ) async {
-    final installed = (await listInstalled()).where((item) => item.id == id);
-    if (installed.isEmpty) {
+      String id, PluginInstallPermissions permissions, String? hostVersion,
+      {String? expectedSha256}) async {
+    final item = await _findInstalled(id, expectedSha256);
+    if (item == null) {
       throw const PluginMarketException('插件尚未安装。');
     }
-    final item = installed.first;
     final manifest = item.manifest;
     if (hostVersion != null) {
       manifest.ensureHostCompatible(hostVersion, appEpoch: hostEpoch);
@@ -1954,9 +2274,7 @@ class PluginMarketService {
       final seen = <String>{};
       final result = <String>[];
       for (final value in requested) {
-        if (value.isEmpty ||
-            !seen.add(value) ||
-            !allowedSet.contains(value)) {
+        if (value.isEmpty || !seen.add(value) || !allowedSet.contains(value)) {
           throw PluginMarketException('$label 授权包含未声明、重复或不可用的项。');
         }
         result.add(value);
@@ -1987,7 +2305,7 @@ class PluginMarketService {
       manifest.dataAccess,
       'dataAccess',
     );
-    final settings = await readSettings(id);
+    final settings = await _readSettings(item.installDirectory);
     _validateSettings(manifest, settings);
     final grant = <String, dynamic>{
       'enabled': true,
@@ -2010,22 +2328,37 @@ class PluginMarketService {
       File(p.join(item.installDirectory, 'grant.json')),
       Uint8List.fromList(utf8.encode(jsonEncode(grant))),
     );
+    _installations.publish(PluginChangeKind.enabled, item._withEnabled(true));
   }
 
-  Future<void> disable(String id) async {
-    final installed = (await listInstalled()).where((item) => item.id == id);
-    if (installed.isEmpty) return;
-    final grant = File(p.join(installed.first.installDirectory, 'grant.json'));
+  Future<void> disable(String id, {String? expectedSha256}) =>
+      _installations.exclusive(() async {
+        final installed = await _findInstalled(id, expectedSha256);
+        if (installed == null) return;
+        await _removeGrant(installed);
+        _installations.publish(
+            PluginChangeKind.disabled, installed._withEnabled(false));
+      });
+
+  Future<void> _removeGrant(InstalledPlugin installed) async {
+    final grant = File(p.join(installed.installDirectory, 'grant.json'));
     if (await grant.exists()) await grant.delete();
   }
 
-  Future<void> uninstall(String id) async {
-    await _ensurePluginsRoot();
-    await disable(id);
-    final installedPlugins =
-        (await listInstalled()).where((item) => item.id == id);
-    if (installedPlugins.isEmpty) return;
-    final installedPlugin = installedPlugins.first;
+  Future<void> uninstall(String id, {String? expectedSha256}) =>
+      _installations.exclusive(() async {
+        final installedPlugin = await _findInstalled(id, expectedSha256);
+        if (installedPlugin == null) return;
+        await _uninstall(installedPlugin);
+        _installations.publish(PluginChangeKind.removed, installedPlugin,
+            hasResidualData: !installedPlugin.manifest.isTheme &&
+                _diskType(p.join(installedPlugin.installDirectory, 'data')) ==
+                    FileSystemEntityType.directory);
+      });
+
+  Future<void> _uninstall(InstalledPlugin installedPlugin) async {
+    final id = installedPlugin.id;
+    await _removeGrant(installedPlugin);
     if (installedPlugin.manifest.isTheme) {
       final versioned =
           p.basename(p.dirname(installedPlugin.installDirectory)) == 'versions';
@@ -2067,11 +2400,13 @@ class PluginMarketService {
   }
 
   Future<Map<String, dynamic>> readSettings(String id) async {
-    final installed = (await listInstalled()).where((item) => item.id == id);
-    if (installed.isEmpty) return <String, dynamic>{};
-    final file = File(
-      p.join(installed.first.installDirectory, 'settings.json'),
-    );
+    final installed = await findInstalled(id);
+    if (installed == null) return <String, dynamic>{};
+    return _readSettings(installed.installDirectory);
+  }
+
+  Future<Map<String, dynamic>> _readSettings(String directory) async {
+    final file = File(p.join(directory, 'settings.json'));
     if (!await file.exists()) return <String, dynamic>{};
     try {
       final value = jsonDecode(await file.readAsString());
@@ -2094,13 +2429,19 @@ class PluginMarketService {
     return encoded;
   }
 
-  Future<void> saveSettings(String id, Map<String, dynamic> settings) async {
-    final installed = (await listInstalled()).where((item) => item.id == id);
-    if (installed.isEmpty) {
+  Future<void> saveSettings(String id, Map<String, dynamic> settings,
+          {String? expectedSha256}) =>
+      _installations
+          .exclusive(() => _saveSettings(id, settings, expectedSha256));
+
+  Future<void> _saveSettings(
+      String id, Map<String, dynamic> settings, String? expectedSha256) async {
+    final installed = await _findInstalled(id, expectedSha256);
+    if (installed == null) {
       throw const PluginMarketException('插件尚未安装。');
     }
-    final encoded = _validateSettings(installed.first.manifest, settings);
-    final installDir = installed.first.installDirectory;
+    final encoded = _validateSettings(installed.manifest, settings);
+    final installDir = installed.installDirectory;
     if (FileSystemEntity.typeSync(installDir, followLinks: false) !=
         FileSystemEntityType.directory) {
       throw const PluginMarketException('插件尚未安装。');
@@ -2122,6 +2463,8 @@ class PluginMarketService {
         await grantFile.delete();
       }
     }
+    _installations.publish(PluginChangeKind.settings,
+        installed._withEnabled(await _isEnabled(installed.bundle, installDir)));
   }
 
   Future<Uint8List> fetchReadmeImage(
@@ -2197,7 +2540,11 @@ class PluginMarketService {
     }
   }
 
-  void close() => _client.close();
+  void close() {
+    _installations.watcher?.close();
+    unawaited(_installations._changes.close());
+    _client.close();
+  }
 
   Future<List<PluginCatalogEntry>?> _readCatalogCache() async {
     final file = File(_catalogCachePath);
@@ -2412,7 +2759,7 @@ class PluginMarketService {
     }
   }
 
-  Future<bool> _isEnabled(
+  static Future<bool> _isEnabled(
     PluginPackageBundle bundle,
     String installDir,
   ) async {

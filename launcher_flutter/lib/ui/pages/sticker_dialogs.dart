@@ -6,7 +6,9 @@ extension _StickerDialogs on _StickersPageState {
     String emotion, {
     bool readOnly = false,
   }) async {
-    final changed = await showDialog<bool>(
+    final changed = await showLauncherDialog<bool>(
+      variant: 'stickerMeaning',
+      title: readOnly ? '表情含义' : '编辑表情含义',
       context: context,
       barrierDismissible: false,
       builder: (_) => _StickerMeaningDialog(
@@ -58,7 +60,9 @@ extension _StickerDialogs on _StickersPageState {
       _showRecognitionError('内核或图库状态已变化，未上传图片。请刷新后重新确认。');
       return;
     }
-    await showDialog<void>(
+    await showLauncherDialog<void>(
+      variant: 'recognition',
+      title: '批量识别表情含义',
       context: context,
       barrierDismissible: false,
       builder: (_) => _StickerBatchRecognitionDialog(
@@ -71,7 +75,9 @@ extension _StickerDialogs on _StickersPageState {
   }
 
   Future<void> _testMatch() async {
-    await showDialog<void>(
+    await showLauncherDialog<void>(
+      variant: 'stickerMatch',
+      title: '测试智能选图',
       context: context,
       barrierDismissible: false,
       builder: (_) => _StickerMatchDialog(

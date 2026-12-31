@@ -17,6 +17,79 @@ class ThemeFeature {
         'actions': actions,
       };
 
+  // 只让无需再编辑表单的动作直接调用对应的原生按钮。
+  // 依赖当前输入、选择、草稿的动作一律在受保护的编辑器里完成。
+  bool canRequest(String action) =>
+      actions.contains(action) &&
+      (action == 'refresh' ||
+          switch (page) {
+            'themes' => const {'apply', 'restore', 'startup'}.contains(action),
+            'status' =>
+              const {'refreshHost', 'guide', 'displayOff'}.contains(action),
+            'plugins' => const {
+                'install',
+                'toggle',
+                'toggleItem',
+                'uninstall',
+                'installFromMarket',
+                'favorite',
+                'discuss',
+                'rollback',
+                'rebuild',
+                'managePersona'
+              }.contains(action),
+            'stickers' => const {
+                'recent',
+                'editImage',
+                'toggleImage',
+                'deleteImage',
+                'add',
+                'directory',
+                'rescan',
+                'data',
+                'openFolder',
+                'importMeanings',
+                'exportMeanings',
+                'share',
+                'previewPack',
+                'uninstallPack',
+                'togglePack',
+                'rebuildPack'
+              }.contains(action),
+            'bridge' => const {
+                'restart',
+                'data',
+                'logFile',
+                'switchAccount',
+                'pause',
+                'clear',
+                'copy',
+                'contacts',
+                'bind'
+              }.contains(action),
+            'diagnostics' => const {
+                'backup',
+                'restore',
+                'reset',
+                'export',
+                'data',
+                'clear',
+                'copy'
+              }.contains(action),
+            'settings' => section == 'system' || action == 'importMemory',
+            'persona' => const {'export', 'exportPrompt'}.contains(action),
+            'reminders' => action == 'folder',
+            'voice' => action == 'keyPage',
+            _ => false,
+          });
+  String get readPermission => switch (page) {
+        'status' => 'runtime.read',
+        'themes' when section == 'installed' => 'plugins.read',
+        'themes' || 'settings' => 'settings.read',
+        'reminders' when section != 'list' => 'reminders.settings.read',
+        _ => '$page.read'
+      };
+
   static const toolbar =
       ThemeFeature('system.toolbar', '系统工具栏', '状态 通知 设置 重启 启停');
   static const catalog = <ThemeFeature>[
@@ -59,8 +132,9 @@ class ThemeFeature {
       'deleteKnowledge',
       'changeScope'
     ]),
-    ThemeFeature('stickers.gallery', '图库', '添加 编辑 图片 标签 重扫', [
+    ThemeFeature('stickers.gallery', '图库', '添加 编辑 图片 标签 重扫 最近发图 重试', [
       'refresh',
+      'recent',
       'rescan',
       'add',
       'directory',
@@ -234,16 +308,14 @@ class ThemeFeature {
       'document',
       'clearSearch'
     ]),
-    ThemeFeature('plugins.themes', '主题包', '安装 详情', [
+    ThemeFeature('plugins.themes', '主题包', '安装 下载 更新 卸载 详情', [
       'refresh',
       'install',
-      'toggle',
       'terms',
       'discover',
       'installed',
       'details',
       'manage',
-      'toggleItem',
       'uninstall',
       'installFromMarket',
       'favorite',
@@ -252,7 +324,8 @@ class ThemeFeature {
       'document',
       'clearSearch'
     ]),
-    ThemeFeature('themes.installed', '我的主题', '启用 配置 预览', ['refresh', 'apply']),
+    ThemeFeature('themes.installed', '切换主题', '我的主题 内置 下载 启用 配置 预览 启动动画 开屏',
+        ['refresh', 'apply', 'restore', 'startup']),
     ThemeFeature('themes.builtin', '内置外观', '恢复 配色 背景',
         ['refresh', 'restore', 'backdrop', 'clearBackdrop', 'save']),
     ThemeFeature('settings.api.chat', '聊天接口', '模型 API 密钥 连接 测试',
@@ -283,8 +356,72 @@ class ThemeFeature {
   });
 }
 
-/// CSS pixels and Flutter logical pixels can differ after DPI or zoom changes.
-/// A page describes a visible rectangle as fractions of its own viewport.
+/// Keyframes are authored by the theme. Coordinates are fractions of the
+/// panel, with uniformly spaced samples and an identity endpoint.
+class ThemeFramePlan {
+  ThemeFramePlan._(this.duration, this.frames, this.reflow);
+  final int duration;
+  final List<List<double>> frames;
+  final List<double>? reflow;
+
+  static ThemeFramePlan? parse(Object? value) {
+    if (value is! Map ||
+        value.keys
+            .any((key) => !const {'ms', 'frames', 'reflow'}.contains(key))) {
+      return null;
+    }
+    final ms = value['ms'];
+    final frames = value['frames'];
+    if (ms is! int ||
+        ms < 0 ||
+        ms > 1500 ||
+        frames is! List ||
+        frames.length < 2 ||
+        frames.length > 32) {
+      return null;
+    }
+    final layout = value['reflow'];
+    if (value.containsKey('reflow') &&
+        (layout is! List ||
+            layout.length != frames.length ||
+            layout.first != 0 ||
+            layout.last != 1 ||
+            layout.any((v) => v is! num || !v.isFinite || v < 0 || v > 1))) {
+      return null;
+    }
+    final parsed = <List<double>>[];
+    for (final frame in frames) {
+      if (frame is! List ||
+          frame.length != 4 ||
+          frame.any((v) => v is! num || !v.isFinite)) {
+        return null;
+      }
+      final f = frame.cast<num>().map((v) => v.toDouble()).toList();
+      if (f[0].abs() > 1 ||
+          f[1].abs() > 1 ||
+          f[2] < .5 ||
+          f[2] > 1.5 ||
+          f[3] < 0 ||
+          f[3] > 1) {
+        return null;
+      }
+      parsed.add(f);
+    }
+    final end = parsed.last;
+    if (end[0] != 0 || end[1] != 0 || end[2] != 1 || end[3] != 1) return null;
+    return ThemeFramePlan._(ms, parsed,
+        (layout as List?)?.cast<num>().map((v) => v.toDouble()).toList());
+  }
+
+  double sample(double t, int index) {
+    final p = t.clamp(0.0, 1.0) * (frames.length - 1);
+    double value(int i) => index == 4 ? reflow![i] : frames[i][index];
+    final a = value(p.floor());
+    return a + (value(p.ceil()) - a) * (p - p.floor());
+  }
+}
+
+/// Rectangles use viewport fractions so CSS and Flutter DPI can differ.
 class ThemeFeatureViewport {
   const ThemeFeatureViewport._(
       this.feature,
@@ -298,7 +435,19 @@ class ThemeFeatureViewport {
       this.accent,
       this.field,
       this.flat,
-      this.headerActions);
+      this.headerActions,
+      this.motion,
+      this.staged,
+      this.frozen,
+      {this.document = false});
+  // 外部传入的坐标不能创建自绘会话。两种调用通道互斥。
+  factory ThemeFeatureViewport.forDocument(ThemeFeature feature) =>
+      ThemeFeatureViewport._(feature, 0, 0, 1, 1, false, true, false, null,
+          null, false, const {}, null, false, false,
+          document: true);
+  final bool document;
+  final ThemeFramePlan? motion;
+  final bool staged, frozen;
   final ThemeFeature feature;
   final double x, y, width, height;
   final bool dark, still, visible;
@@ -319,7 +468,14 @@ class ThemeFeatureViewport {
           'still',
           'visible',
           'accent',
-          if (!toolbar) ...['field', 'flat', 'headerActions']
+          if (!toolbar) ...[
+            'field',
+            'flat',
+            'headerActions',
+            'motion',
+            'staged',
+            'frozen'
+          ]
         }.contains(k))) {
       return null;
     }
@@ -363,6 +519,13 @@ class ThemeFeatureViewport {
         (accent is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(accent))) {
       return null;
     }
+    final motion = ThemeFramePlan.parse(params['motion']);
+    if ((params.containsKey('motion') && motion == null) ||
+        ['staged', 'frozen']
+            .any((k) => params.containsKey(k) && params[k] is! bool) ||
+        (params['staged'] == true && params['frozen'] == true)) {
+      return null;
+    }
     return ThemeFeatureViewport._(
         feature,
         x,
@@ -378,7 +541,10 @@ class ThemeFeatureViewport {
                 int.parse((accent as String).substring(1), radix: 16),
         field as String?,
         params['flat'] == true,
-        Set<String>.unmodifiable(actions.cast<String>()));
+        Set<String>.unmodifiable(actions.cast<String>()),
+        motion,
+        params['staged'] == true,
+        params['frozen'] == true);
   }
 }
 

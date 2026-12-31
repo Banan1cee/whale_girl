@@ -36,41 +36,97 @@ class ThemePackagePreview extends StatelessWidget {
     final compatibility = theme.metadata['compatibility'];
     final platforms = compatibility is Map ? compatibility['platforms'] : null;
     final sdk = compatibility is Map ? compatibility['sdk'] : null;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (previewBytes != null && previewBytes!.isNotEmpty) ...[
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Image.memory(
-              Uint8List.fromList(previewBytes!),
-              height: 120,
-              width: double.infinity,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => const SizedBox(
-                  height: 48, child: Center(child: Text('主题预览图片无法显示'))),
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
-        const Text('主题配色预览'),
+    final bytes = previewBytes;
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text('主题配色预览', style: TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 8, children: [
+        Wrap(spacing: 6, runSpacing: 6, children: [
           for (final entry in theme.colors.entries)
             Tooltip(
               message: entry.key,
               child: Semantics(
                 label: '${entry.key} 配色',
-                child: Container(width: 32, height: 32, color: entry.value),
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: entry.value,
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(color: Theme.of(context).dividerColor),
+                  ),
+                ),
               ),
             ),
         ]),
-        const SizedBox(height: 8),
-        const Text('此处展示包内配色，实际界面布局以应用后为准。'),
-        Text('平台声明：${platforms is List ? platforms.join('、') : '未限制'}'),
-        Text('SDK 要求：${sdk ?? '未限制'}'),
+        const SizedBox(height: 10),
+        Wrap(spacing: 16, runSpacing: 4, children: [
+          if (theme.requiresWebView2)
+            const Text('运行要求：Windows 和 WebView2')
+          else
+            Text('平台声明：${platforms is List ? platforms.join('、') : '未限制'}'),
+          Text('SDK 要求：${sdk ?? '未限制'}'),
+        ]),
+        const SizedBox(height: 6),
         Text(themePermissionSummary(theme)),
-      ]),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: bytes == null || bytes.isEmpty
+          ? details
+          : LayoutBuilder(builder: (context, constraints) {
+              // 预览是完整截图。根据栏宽切换排列，保留四边和原有宽高比。
+              final width =
+                  constraints.hasBoundedWidth ? constraints.maxWidth : 320.0;
+              final horizontal = width >= 580;
+              final extent = horizontal
+                  ? (width * .31).clamp(208.0, 336.0).toDouble()
+                  : width.clamp(0.0, 336.0).toDouble();
+              final pixels = (extent * MediaQuery.devicePixelRatioOf(context))
+                  .ceil()
+                  .clamp(1, 1280);
+              final photo = SizedBox(
+                width: extent,
+                height: extent * 9 / 16,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: ColoredBox(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    child: Image(
+                      image: ResizeImage(
+                        MemoryImage(bytes is Uint8List
+                            ? bytes
+                            : Uint8List.fromList(bytes)),
+                        width: pixels,
+                        height: (pixels * 9 / 16).ceil(),
+                        policy: ResizeImagePolicy.fit,
+                      ),
+                      fit: BoxFit.contain,
+                      semanticLabel: '${theme.name} 主题预览',
+                      errorBuilder: (_, __, ___) =>
+                          const Center(child: Text('主题预览图片无法显示')),
+                    ),
+                  ),
+                ),
+              );
+              if (horizontal) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    photo,
+                    const SizedBox(width: 18),
+                    Expanded(child: details)
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [photo, const SizedBox(height: 12), details],
+              );
+            }),
     );
   }
 }

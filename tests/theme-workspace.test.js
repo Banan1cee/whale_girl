@@ -16,12 +16,23 @@ async function main() {
     const {files,theme} = validate(project);
     assert.deepEqual([...entries.permissions].sort(),
       [...require('../src/services/pluginProtocolRegistry.json').themes.packageSchema.permissions].sort());
+    assert.ok(entries.models['stickers.gallery'].requests.includes('recent'));
+    assert.ok(entries.models['themes.installed'].requests.includes('startup'));
     assert.ok(entries.features.find(f => f.id === 'stickers.packs').actions.includes('importLocal'));
     assert.ok(entries.features.find(f => f.id === 'plugins.plugins').actions.includes('settings'));
     assert.equal(files.size,5);
     assert.ok(!zip(files).includes(Buffer.from('whalePreviewCatalog')));
     assert.match(execFileSync(process.execPath,[cli,'list','knowledge'],{encoding:'utf8'}),/persona.knowledge/);
     assert.equal(new Set(entries.features.map(f=>f.page)).size,11);
+    const inspect = id => JSON.parse(execFileSync(process.execPath,[cli,'inspect',id],{encoding:'utf8'}));
+    const preset = inspect('persona.presets');
+    assert.equal(preset.permission,'persona.read');
+    assert.equal(preset.actions.find(a=>a.action==='exportPrompt').method,'pages.execute');
+    assert.equal(preset.actions.find(a=>a.action==='editTitle').method,'features.run');
+    assert.equal(inspect('reminders.diary').pageFields.write,'reminders.settings.write');
+    assert.equal(inspect('settings.api.chat').settings.some(f=>f.path==='provider'),true);
+    assert.match(execFileSync(process.execPath,[cli,'list','仅分享提示词'],{encoding:'utf8'}),/persona.presets#exportPrompt/);
+    assert.match(execFileSync(process.execPath,[cli,'list','写日记时间'],{encoding:'utf8'}),/diary.time/);
     const dev = require(cli);
     const wallpaper = path.join(temp,'art-work');
     fs.mkdirSync(path.join(wallpaper,'background'),{recursive:true});
@@ -53,6 +64,28 @@ async function main() {
       assert.equal((await api.ready()).sdkVersion,'1.1.0');
       assert.equal((await api.features.list()).length,entries.features.length);
       assert.equal((await api.settings.fields()).length,entries.fields.length);
+      const chatFields=await api.settings.describe('settings.api.vision');
+      assert.ok(chatFields.some(field=>field.visibleWhen?.field==='visionProvider'));
+      assert.equal(Object.values(entries.pageFields).flatMap(v=>v.fields).length,39);
+      await assert.rejects(api.pages.fields('reminders.diary'),{code:'FEATURE_INACTIVE'});
+      const state=await api.pages.describe('status.overview');
+      assert.equal(state.id,'status.overview');
+      assert.equal(state.actions[0].editor,false);
+      await assert.rejects(api.pages.describe('persona.profile'),{code:'FEATURE_INACTIVE'});
+      await assert.rejects(api.pages.describe('status.host',{signal:{aborted:true}}),{code:'FEATURE_CANCELLED'});
+      await assert.rejects(api.pages.execute('status.host','refresh'),{code:'FEATURE_INACTIVE'});
+      let actions=0;
+      for (const entry of entries.features) {
+        await api.navigation.navigate(entry.page);
+        const page=await api.pages.describe(entry.id);
+        assert.deepEqual(Array.from(page.actions,command=>command.action),entry.actions);
+        for (const command of page.actions) {
+          assert.ok(command.label && command.label!==command.action,entry.id+' '+command.action);
+          assert.equal(command.editor,!entries.models[entry.id].requests.includes(command.action));
+          actions++;
+        }
+      }
+      assert.equal(actions,290);
       assert.equal(typeof api.features.bind,'function');
       assert.equal(typeof api.features.run,'function');
       await assert.rejects(api.settings.updateFields({'deepseek.temperature':1}),{code:'PERMISSION_DENIED'});

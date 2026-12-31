@@ -1,0 +1,466 @@
+{
+  "schema": 1,
+  "id": "whalehaus",
+  "name": "鲸鲸 · 玻璃构成",
+  "author": "Codex",
+  "version": "2.4.0",
+  "type": "full",
+  "preview": "ui/cover.png",
+  "compatibility": {
+    "sdk": "^1.1.0",
+    "platforms": [
+      "windows"
+    ]
+  },
+  "colors": {
+    "accent": "#194EDC",
+    "background": "#EDF3FB",
+    "surface": "#FAFCFF",
+    "field": "#F2F6FE",
+    "text": "#10234A",
+    "muted": "#52637B",
+    "border": "#CFDCEB"
+  },
+  "font": {
+    "family": "Microsoft YaHei UI",
+    "scale": 1.06
+  },
+  "metrics": {
+    "corner": 22,
+    "spacing": 1
+  },
+  "dialog": {
+    "surface": "#F8FBFF",
+    "surfaceEnd": "#EAF4FF",
+    "angle": 42,
+    "border": "#FFFFFF",
+    "borderWidth": 1.4,
+    "corner": 24,
+    "opacity": 0.935,
+    "blur": 14,
+    "shadow": "#0C2D71",
+    "shadowOpacity": 0.24,
+    "elevation": 20,
+    "barrier": "#10275C",
+    "barrierOpacity": 0.34,
+    "padding": 24,
+    "gap": 16,
+    "titleGap": 16,
+    "actionGap": 10,
+    "actionAlign": "end",
+    "motion": "scale",
+    "duration": 205,
+    "accent": "#184FDF",
+    "muted": "#50688B",
+    "dangerColor": "#BE2E28",
+    "stripe": "#194EDC",
+    "stripeWidth": 4,
+    "anchor": "left",
+    "title": {
+      "color": "#122752",
+      "family": "Microsoft YaHei UI",
+      "size": 21,
+      "weight": 700,
+      "lineHeight": 1.28,
+      "letterSpacing": 0.3,
+      "icon": "circle",
+      "iconColor": "#FF6339",
+      "iconSize": 12
+    },
+    "body": {
+      "color": "#203858",
+      "size": 14,
+      "lineHeight": 1.62,
+      "weight": 400
+    },
+    "caption": {
+      "color": "#496381",
+      "size": 12
+    },
+    "input": {
+      "color": "#142A48",
+      "surface": "#FFFFFF",
+      "border": "#C6D7F0",
+      "focus": "#194EDC",
+      "cursor": "#194EDC",
+      "corner": 13,
+      "height": 42,
+      "size": 14,
+      "label": "#425C7F",
+      "hint": "#657E9A",
+      "padding": 14
+    },
+    "button": {
+      "corner": 21,
+      "borderWidth": 1,
+      "height": 38,
+      "padding": 16,
+      "size": 13,
+      "lineHeight": 1.18,
+      "weight": 600,
+      "iconSize": 16,
+      "surface": "#F8FBFF",
+      "border": "#CFDCF3",
+      "color": "#1E4082",
+      "hover": "#DDEAFE",
+      "pressed": "#C9DFFF",
+      "focus": "#8DAFF4"
+    },
+    "confirm": {
+      "surface": "#194EDC",
+      "border": "#436FF2",
+      "color": "#FFFFFF",
+      "hover": "#2A61E7",
+      "pressed": "#113FB9",
+      "focus": "#2952A1",
+      "minWidth": 96,
+      "height": 40,
+      "icon": "check"
+    },
+    "cancel": {
+      "surface": "#F6F9FF",
+      "color": "#385374",
+      "minWidth": 82,
+      "height": 40
+    },
+    "danger": {
+      "surface": "#BB2528",
+      "color": "#FFFFFF",
+      "border": "#DC5053",
+      "hover": "#CE3435",
+      "pressed": "#941719",
+      "minWidth": 96,
+      "height": 40,
+      "icon": "warning"
+    },
+    "menu": {
+      "surface": "#F7FAFF",
+      "color": "#18345D",
+      "border": "#CDDCF4",
+      "hover": "#E7F0FF",
+      "selected": "#D8E7FF",
+      "padding": 6,
+      "corner": 16,
+      "size": 13
+    },
+    "variants": {
+      "danger": {
+        "stripe": "#EA472C",
+        "title": {
+          "icon": "warning",
+          "iconSize": 21,
+          "iconColor": "#CA3528"
+        }
+      },
+      "prompt": {
+        "title": {
+          "icon": "edit",
+          "iconSize": 21,
+          "iconColor": "#194EDC"
+        },
+        "confirm": {
+          "icon": "check"
+        }
+      },
+      "picker": {
+        "title": {
+          "icon": "search",
+          "iconSize": 22,
+          "iconColor": "#194EDC"
+        }
+      },
+      "announcementCenter": {
+        "title": {
+          "icon": "info",
+          "iconSize": 21,
+          "iconColor": "#194EDC"
+        }
+      },
+      "permissions": {
+        "title": {
+          "icon": "lock",
+          "iconSize": 21,
+          "iconColor": "#194EDC"
+        }
+      },
+      "update": {
+        "title": {
+          "icon": "download",
+          "iconSize": 21,
+          "iconColor": "#194EDC"
+        }
+      },
+      "editor": {
+        "padding": 17
+      },
+      "commands": {
+        "padding": 19
+      },
+      "whalehausPreview": {
+        "width": 470,
+        "title": {
+          "icon": "palette",
+          "iconColor": "#194EDC",
+          "iconSize": 23
+        }
+      }
+    },
+    "dark": {
+      "surface": "#142540",
+      "surfaceEnd": "#1C3154",
+      "border": "#435F89",
+      "barrier": "#030B1F",
+      "barrierOpacity": 0.59,
+      "shadow": "#000615",
+      "shadowOpacity": 0.48,
+      "accent": "#85B8FF",
+      "stripe": "#82B5FF",
+      "muted": "#BED0ED",
+      "dangerColor": "#FF9389",
+      "title": {
+        "color": "#F6F9FF",
+        "iconColor": "#FF8762"
+      },
+      "body": {
+        "color": "#E1ECFF"
+      },
+      "caption": {
+        "color": "#B3C7E5"
+      },
+      "input": {
+        "color": "#F1F6FF",
+        "surface": "#0C1F3B",
+        "border": "#456393",
+        "label": "#B7CAEB",
+        "hint": "#AFC5E9",
+        "cursor": "#85B8FF",
+        "focus": "#85B8FF"
+      },
+      "button": {
+        "surface": "#223E69",
+        "color": "#E5EEFF",
+        "border": "#3B5C8F",
+        "hover": "#33527E",
+        "pressed": "#152D50",
+        "focus": "#345B96"
+      },
+      "confirm": {
+        "surface": "#95C3FF",
+        "color": "#0C2547",
+        "border": "#B1D4FF",
+        "hover": "#B8D8FF",
+        "pressed": "#76ACF3"
+      },
+      "cancel": {
+        "surface": "#233E62",
+        "color": "#ECF5FF"
+      },
+      "danger": {
+        "surface": "#FF998C",
+        "color": "#45100F",
+        "border": "#FFB1A1",
+        "hover": "#FFB5A9",
+        "pressed": "#F58177"
+      },
+      "menu": {
+        "surface": "#172B4A",
+        "color": "#ECF3FF",
+        "border": "#3E5D8A",
+        "hover": "#27466C",
+        "selected": "#325890"
+      },
+      "variants": {
+        "prompt": {
+          "title": {
+            "iconColor": "#9FC9FF"
+          }
+        },
+        "picker": {
+          "title": {
+            "iconColor": "#9FC9FF"
+          }
+        },
+        "announcementCenter": {
+          "title": {
+            "iconColor": "#9FC9FF"
+          }
+        },
+        "permissions": {
+          "title": {
+            "iconColor": "#9FC9FF"
+          }
+        },
+        "update": {
+          "title": {
+            "iconColor": "#9FC9FF"
+          }
+        },
+        "whalehausPreview": {
+          "title": {
+            "iconColor": "#9FC9FF"
+          }
+        },
+        "danger": {
+          "stripe": "#FF9389",
+          "title": {
+            "iconColor": "#FF9389"
+          }
+        }
+      }
+    }
+  },
+  "permissions": [
+    "runtime.read",
+    "navigation",
+    "storage",
+    "diagnostics.read",
+    "persona.read",
+    "voice.read",
+    "moments.read",
+    "reminders.settings.read",
+    "runtime.control",
+    "settings.read",
+    "settings.write",
+    "bridge.control",
+    "stickers.write",
+    "voice.write",
+    "moments.write",
+    "moments.content.read",
+    "reminders.read",
+    "reminders.write",
+    "reminders.settings.write",
+    "persona.write",
+    "persona.presets.read",
+    "persona.presets.write",
+    "persona.content.read",
+    "persona.content.write",
+    "features.embed",
+    "features.invoke",
+    "settings.fields.read",
+    "settings.fields.write",
+    "stickers.read",
+    "stickers.preview",
+    "plugins.read",
+    "bridge.read"
+  ],
+  "settings": [
+    {
+      "key": "night",
+      "type": "boolean",
+      "label": "深色模式",
+      "default": false
+    },
+    {
+      "key": "still",
+      "type": "boolean",
+      "label": "减少动态效果",
+      "default": false
+    },
+    {
+      "key": "solid",
+      "type": "boolean",
+      "label": "降低透明度",
+      "default": false
+    },
+    {
+      "key": "compact",
+      "type": "boolean",
+      "label": "收起侧栏文字",
+      "default": false
+    },
+    {
+      "key": "glassStyle",
+      "type": "number",
+      "label": "玻璃样式（0 晶透、1 柔雾）",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "key": "dialogLayout",
+      "type": "number",
+      "label": "弹窗按钮（0 右侧、1 等宽、2 纵向）",
+      "min": 0,
+      "max": 2,
+      "default": 0
+    }
+  ],
+  "ui": {
+    "layout": "full",
+    "engine": "html",
+    "entry": "ui/index.html",
+    "script": "ui/app.js",
+    "fallback": "native",
+    "assets": [
+      "ui/style.css",
+      "ui/jingjing.png",
+      "ui/working.webp",
+      "ui/preferences.webp",
+      "ui/cover.png",
+      "ui/daylight.png",
+      "ui/midnight.png",
+      "ui/liquid-glass.js",
+      "ui/liquid-glass.css",
+      "ui/controls.js",
+      "ui/workspace.css",
+      "ui/workbench.css",
+      "ui/workbench.js",
+      "ui/dialog-studio.js",
+      "ui/dialog-studio.css"
+    ],
+    "chrome": {
+      "controls": {
+        "button": {
+          "style": "filled",
+          "radius": 18,
+          "height": 34
+        },
+        "input": {
+          "style": "filled",
+          "radius": 14,
+          "height": 46
+        },
+        "checkbox": {
+          "style": "switch",
+          "size": 21,
+          "gap": 9
+        },
+        "dropdown": {
+          "height": 38,
+          "radius": 14,
+          "padding": 14
+        },
+        "chip": {
+          "height": 32,
+          "radius": 16
+        },
+        "slider": {
+          "trackHeight": 5,
+          "thumbRadius": 9
+        }
+      },
+      "typography": {
+        "label": {
+          "size": 13,
+          "weight": 600
+        },
+        "input": {
+          "size": 13
+        },
+        "caption": {
+          "size": 12
+        },
+        "control": {
+          "size": 13,
+          "weight": 600
+        },
+        "body": {
+          "size": 13
+        },
+        "value": {
+          "size": 14
+        }
+      }
+    }
+  }
+}

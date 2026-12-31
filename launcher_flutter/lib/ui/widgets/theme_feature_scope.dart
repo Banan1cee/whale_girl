@@ -18,7 +18,10 @@ class ThemeFeatureAction {
 /// A target never crosses the theme bridge. Rebuild this list on confirmation
 /// so that a changed account, selection or installed version invalidates it.
 class ThemeActionChoice {
-  const ThemeActionChoice(this.key, this.label, this.run, {this.thumbnail});
+  const ThemeActionChoice(this.key, this.label, this.run,
+      {this.thumbnail, this.publicId});
+  // 仅限其他目录已授权公开的编号。版本、哈希和联系人仍由宿主独立核对。
+  final String? publicId;
   final Object key;
   final String label;
   final FutureOr<void> Function() run;
@@ -26,6 +29,9 @@ class ThemeActionChoice {
 }
 
 class ThemeFeatureBindings {
+  bool loading = false;
+  Map<String, Object> summary = const {};
+  List<Map<String, Object>> items = const [];
   ThemeFeatureAction? refresh;
   Map<String, ThemeFeatureAction> commands = const {};
 }
@@ -36,6 +42,7 @@ class ThemeFeatureScope extends InheritedWidget {
     required this.feature,
     this.field,
     this.flat = false,
+    this.document = false,
     this.headerActions = const {},
     required this.bindings,
     required super.child,
@@ -43,12 +50,23 @@ class ThemeFeatureScope extends InheritedWidget {
 
   final ThemeFeature feature;
   final String? field;
-  final bool flat;
+  final bool flat, document;
   final Set<String> headerActions;
   final ThemeFeatureBindings bindings;
   String get section => feature.section;
   static ThemeFeatureScope? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ThemeFeatureScope>();
+
+  // 投影仅包含显式列出的状态和目录摘要。不能使用原始配置和操作目标。
+  void project(
+      {bool loading = false,
+      Map<String, Object> summary = const {},
+      Iterable<Map<String, Object>> items = const []}) {
+    if (!document) return;
+    bindings.loading = loading;
+    bindings.summary = summary;
+    bindings.items = items.take(300).toList(growable: false);
+  }
 
   void bind(Map<String, ThemeFeatureAction> actions) {
     bindings.refresh = actions['refresh'];
@@ -71,6 +89,7 @@ class ThemeFeatureScope extends InheritedWidget {
       oldWidget.feature != feature ||
       oldWidget.bindings != bindings ||
       oldWidget.field != field ||
+      oldWidget.document != document ||
       oldWidget.flat != flat ||
       !setEquals(oldWidget.headerActions, headerActions);
 }

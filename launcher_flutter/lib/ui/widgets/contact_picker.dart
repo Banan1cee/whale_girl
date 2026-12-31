@@ -19,7 +19,9 @@ Future<List<Map<String, dynamic>>?> showContactPicker(
   bool multiple = false,
   Set<String> selectedIds = const <String>{},
 }) =>
-    showDialog<List<Map<String, dynamic>>>(
+    showLauncherDialog<List<Map<String, dynamic>>>(
+      variant: 'contacts',
+      title: title,
       context: context,
       builder: (context) => _ContactPickerDialog(
         contacts: contacts,

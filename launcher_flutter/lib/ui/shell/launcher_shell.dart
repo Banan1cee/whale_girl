@@ -1,24 +1,20 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
-import 'dart:typed_data';
-
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:window_manager/window_manager.dart';
-import 'package:path/path.dart' as p;
-
 import '../../app/launcher_announcement_inbox.dart';
 import '../../app/launcher_controller.dart';
 import '../../app/theme/theme_bridge.dart';
+import '../../app/theme/theme_dialog_request.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
-import '../../data/theme/launcher_theme_html.dart';
 import '../../data/theme/theme_web_document.dart';
 import '../../data/theme/theme_top_bar.dart';
 import '../../data/theme/theme_features.dart';
 import '../../data/theme/launcher_theme_package.dart';
 import '../../data/api/launcher_announcements.dart';
+import '../../platform/launcher_window.dart';
 import '../widgets/announcement_dialog.dart';
 import '../widgets/update_dialog.dart';
 import '../widgets/launcher_links.dart';
@@ -37,7 +33,15 @@ import '../pages/themes_page.dart';
 import '../pages/voice_page.dart';
 import '../widgets/launcher_widgets.dart';
 import '../widgets/launcher_theme_surface.dart';
+import '../widgets/theme_web_view.dart';
+import '../widgets/launcher_selector.dart';
 import '../widgets/theme_feature_layer.dart';
+
+Future<bool> _confirmLauncherRestart(BuildContext context) =>
+    showAppDialog(context,
+        title: '重启内核与桥接',
+        body: '只会重启由 Flutter 启动器接管的进程。外部启动的内核不会被强行终止。',
+        confirm: '重启');
 
 class LauncherShell extends StatefulWidget {
   const LauncherShell(
@@ -71,7 +75,10 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     final desktop = platform.isWindows || platform.isLinux || platform.isMacOS;
     if (desktop && !platform.environment.containsKey('FLUTTER_TEST')) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_runStartupChecks());
+        // 只有工作台已经接管关闭事件后，才拦截系统关闭。启动出错仍能直接退出。
+        if (!mounted) return;
+        if (platform.isWindows) unawaited(windowManager.setPreventClose(true));
+        unawaited(_runStartupChecks());
       });
     }
   }
@@ -93,21 +100,11 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     }
     _announcementInbox.startPeriodicRefresh();
     if (_announcementInbox.startupPopupBatch.isEmpty) return;
-    // Windows 默认直接销毁窗口。仅在弹窗期间拦截关闭，以便写完已读记录。
-    final guardClose = Platform.isWindows &&
-        !Platform.environment.containsKey('FLUTTER_TEST') &&
-        !await windowManager.isPreventClose();
-    if (guardClose) await windowManager.setPreventClose(true);
-    try {
-      if (!mounted || _closing) return;
-      await showStartupAnnouncementPopups(
-        context,
-        _announcementInbox,
-        onCheckUpdate: () => showUpdateDialog(context, controller),
-      );
-    } finally {
-      if (guardClose && !_closing) await windowManager.setPreventClose(false);
-    }
+    await showStartupAnnouncementPopups(
+      context,
+      _announcementInbox,
+      onCheckUpdate: () => showUpdateDialog(context, controller),
+    );
   }
 
   Future<void> _openAnnouncements() => showAnnouncementCenter(
@@ -135,7 +132,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
 
   @override
   void onWindowClose() async {
-    if (_closing) return;
+    if (_closing || controller.exiting) return;
     _closing = true;
     await _announcementInbox.flushReadState().timeout(
           const Duration(seconds: 3),
@@ -148,19 +145,21 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
         _closing = false;
         return;
       }
-      final choice = await showDialog<bool>(
+      final choice = await showLauncherDialog<bool>(
+        variant: 'close',
+        title: '关闭鲸鲸',
         context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('关闭鲸鲸'),
-          content: const Text('关闭窗口后是否继续后台运行？'),
+        builder: (context) => LauncherDialog(
+          width: 460,
+          title: const H2('关闭鲸鲸'),
           actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('继续后台运行')),
-            TextButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('停止运行')),
+            LauncherButton('继续后台运行',
+                onPressed: () => Navigator.pop(context, false)),
+            LauncherButton('停止运行',
+                kind: LauncherButtonKind.primary,
+                onPressed: () => Navigator.pop(context, true)),
           ],
+          child: const Text('关闭窗口后是否继续后台运行？'),
         ),
       );
       if (choice == null) {
@@ -176,27 +175,71 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       return;
     }
     await controller.shutdownForExit(stopLinuxRuntime: stopLinuxRuntime);
-    exit(0);
+    await closeLauncherWindow(controller.platform);
   }
 
-  Future<bool> _confirmPersonaSelect(String id) async {
-    if (!await AutoSaveForm.flushAll() || !mounted) return false;
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('主题请求切换人设'),
-            content: Text('请求应用的预设：$id\n\n确认后将切换当前使用的人设。可在人设管理里查看和编辑预设。'),
+  // 与原生按钮共用业务确认。写入前仍要收好上一张表单，失败时不覆盖草稿。
+  Future<bool> _flushBeforeWrite() async =>
+      mounted && await AutoSaveForm.flushAll() && mounted;
+
+  Future<bool> _beforePersonaSelect(String id) async =>
+      await _flushBeforeWrite() &&
+      mounted &&
+      await PersonaPage.canApply(context, controller);
+
+  Future<Object?> _showThemeDialog(ThemeDialogRequest request) async {
+    if (!mounted || ModalRoute.isCurrentOf(context) == false) return null;
+    if (request.kind == 'confirm') {
+      return showAppDialog(context,
+          variant: request.variant,
+          style: request.style,
+          title: request.title,
+          body: request.message,
+          danger: request.danger,
+          retainBody: false,
+          confirm: request.confirm,
+          cancel: request.cancel);
+    }
+    if (request.kind == 'prompt') {
+      return showAppPrompt(context,
+          variant: request.variant,
+          style: request.style,
+          title: request.title,
+          label: request.label,
+          initial: request.initial,
+          maxLength: request.maxLength,
+          confirm: request.confirm,
+          cancel: request.cancel);
+    }
+    return showLauncherDialog<Object>(
+        context: context,
+        variant: request.variant,
+        title: request.title,
+        override: request.style,
+        builder: (dialog) => LauncherDialog(
+            title: H2(request.title),
+            width: 480,
             actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消')),
-              TextButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('确认')),
+              if (request.kind == 'alert')
+                LauncherButton(request.confirm,
+                    kind: LauncherButtonKind.primary,
+                    onPressed: () => Navigator.pop(dialog, true))
+              else ...[
+                LauncherButton(request.cancel,
+                    dialogRole: 'cancel',
+                    onPressed: () => Navigator.pop(dialog)),
+                for (final action in request.actions)
+                  LauncherButton(action.label,
+                      themeAction: action.id,
+                      dialogRole: action.role,
+                      kind: action.role == 'button'
+                          ? LauncherButtonKind.ghost
+                          : LauncherButtonKind.primary,
+                      danger: action.role == 'danger',
+                      onPressed: () => Navigator.pop(dialog, action.id))
+              ]
             ],
-          ),
-        ) ??
-        false;
+            child: LauncherDialogMessage(request.message)));
   }
 
   Future<void> _themeWindowOperation(String method) async {
@@ -211,178 +254,33 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     }
   }
 
-  Future<bool> _confirmSettingsUpdate(Map<String, Object?> patch) async {
-    if (!await AutoSaveForm.flushAll() || !mounted) return false;
-    const labels = {
-      'theme': '明暗模式',
-      'monet': '背景取色',
-      'textHalo': '文字光晕',
-      'backdropOpacity': '背景不透明度',
-      'surfaceOpacity': '面板不透明度'
-    };
-    String display(Object? value) => value is bool
-        ? (value ? '开启' : '关闭')
-        : value == 'dark'
-            ? '深色'
-            : value == 'light'
-                ? '浅色'
-                : '$value';
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('主题请求修改界面设置'),
-            content: Text(patch.entries
-                .map((entry) => '${labels[entry.key]}：${display(entry.value)}')
-                .join('\n')),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消')),
-              TextButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('确认')),
-            ],
-          ),
-        ) ??
-        false;
+  Future<bool> _beforeRuntimeControl(String method) async {
+    if (!mounted) return false;
+    return method != 'runtime.restart' ||
+        await _confirmLauncherRestart(context);
   }
 
-  Future<bool> _confirmRuntimeControl(String method) async {
-    final label = switch (method) {
-      'runtime.start' => '启动鲸鲸内核',
-      'runtime.stop' => '停止鲸鲸内核',
-      _ => '重启鲸鲸内核',
-    };
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('主题请求$label'),
-            content: Text('当前主题请求$label。确认后将执行此操作。'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消')),
-              TextButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('确认')),
-            ],
-          ),
-        ) ??
-        false;
-  }
-
-  Future<bool> _confirmBusinessUpdate(
+  Future<bool> _beforeBusinessUpdate(
       String method, Map<String, Object?> patch) async {
-    if (!await AutoSaveForm.flushAll() || !mounted) return false;
-    const labels = {
-      'enabled': '启用',
-      'privateChats': '私聊语音',
-      'groups': '群聊语音',
-      'probability': '概率（百分比）',
-      'timeout': '超时（秒）',
-      'speed': '语速',
-      'provider': '服务商',
-      'model': '模型',
-      'voice': '音色',
-      'featureEnabled': '朋友圈总开关',
-      'withImage': '配图',
-      'interval': '间隔（小时）',
-      'maxPerDay': '每日上限',
-      'quietAfterMinutes': '安静间隔（分钟）',
-      'name': '名称',
-      'job': '职业',
-      'personality': '性格',
-      'appearance': '外貌',
-      'background': '经历',
-      'customPrompt': '自定义提示',
-      'age': '年龄',
-      'privateMaxChars': '私聊字数上限',
-      'groupMaxChars': '群聊字数上限',
-      'maxBubbles': '分段上限',
-      'historyTurns': '私聊历史条数',
-      'groupHistoryTurns': '群聊历史条数',
-      'emojiChance': '表情使用比例',
-      'id': '预设标识',
-      'expectedSourcePreset': '当前预设',
-    };
-    final name = switch (method) {
-      'bridge.restart' => '微信桥接重启',
-      'persona.presets.create' => '另存当前人设',
-      'persona.presets.rename' => '人设预设名称',
-      'persona.presets.delete' => '删除人设预设',
-      'voice.update' => '语音设置',
-      'moments.update' => '朋友圈发表设置',
-      'persona.update' => '人设内容',
-      _ => '提醒规则'
-    };
-    return await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-                  title: Text(method == 'bridge.restart'
-                      ? '主题请求重启微信桥接'
-                      : '主题请求修改$name'),
-                  content: SingleChildScrollView(
-                      child: Text(patch.entries
-                          .map((entry) =>
-                              '${labels[entry.key] ?? entry.key}：${entry.value is bool ? (entry.value == true ? '开启' : '关闭') : entry.value}')
-                          .join('\n'))),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: const Text('取消')),
-                    TextButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: const Text('确认'))
-                  ],
-                )) ??
-        false;
+    if (!await _flushBeforeWrite() || !mounted) return false;
+    if (method == 'persona.presets.delete') {
+      return PersonaPage.confirmDelete(context, id: patch['id'] as String);
+    }
+    return true;
   }
 
-  Future<bool> _confirmStickerRescan() async {
-    if (!await AutoSaveForm.flushAll() || !mounted) return false;
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('主题请求重扫表情包'),
-            content: const Text('确认后重新扫描已配置的表情目录并更新索引。'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消')),
-              TextButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('确认')),
-            ],
-          ),
-        ) ??
-        false;
-  }
-
-  Future<bool> _confirmReminderOperation(
+  Future<bool> _beforeReminderOperation(
       String method, Map<String, Object?> params) async {
-    if (!await AutoSaveForm.flushAll() || !mounted) return false;
-    final creating = method == 'reminders.create';
-    final action = creating ? '创建提醒' : '取消提醒';
-    final details = creating
-        ? '发送对象：${params['chatId']}\n提醒内容：${params['text']}\n'
-            '时间：${DateTime.fromMillisecondsSinceEpoch((params['dueAt'] as num).toInt()).toLocal()}'
-        : '提醒编号：${params['id']}';
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('主题请求$action'),
-            content: Text('$details\n\n确认后将执行此操作。'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消')),
-              TextButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('确认')),
-            ],
-          ),
-        ) ??
-        false;
+    if (!await _flushBeforeWrite() || !mounted) return false;
+    if (method == 'reminders.cancel') {
+      return RemindersPage.confirmCancel(context, id: params['id'] as String);
+    }
+    // 手动新建会在未来向指定会话发消息，保留一次对收件人和内容的核对。
+    return showAppDialog(context,
+        title: '创建提醒',
+        body: '发送对象：${params['chatId']}\n提醒内容：${params['text']}\n'
+            '时间：${DateTime.fromMillisecondsSinceEpoch((params['dueAt'] as num).toInt()).toLocal()}',
+        confirm: '创建提醒');
   }
 
   LauncherAppController get controller => widget.controller;
@@ -392,7 +290,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   ThemeFeatureViewport? _toolbar;
   final Set<LauncherPage> _nativePages = {};
   bool _fullThemeBypassed = false;
-  String _themePageKey = '';
+  (String, LauncherThemePackage?, LauncherExecutableTheme?)? _themePageKey;
   final Map<LauncherExecutableTheme, GlobalKey> _fullThemeKeys = {};
 
   GlobalKey _fullThemeKey(LauncherExecutableTheme theme) =>
@@ -404,45 +302,50 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     _fullThemeKeys.removeWhere((theme, _) =>
         !identical(theme, candidate) &&
         !identical(theme, controller.activeExecutableTheme));
-    if (candidate == null) return _buildActive(context);
+    // 试载期间保持现有页面的元素树与 WebView，失败时原表单、焦点和滚动位置不变。
+    return Stack(fit: StackFit.expand, children: [
+      _buildActive(context),
+      if (candidate != null)
+        Positioned.fill(
+            child: ExcludeFocus(
+                child: IgnorePointer(
+                    child: Opacity(
+                        opacity: 0, child: _pendingSurface(candidate))))),
+    ]);
+  }
+
+  Widget _pendingSurface(LauncherExecutableTheme candidate) {
     final bridge = ThemeBridge(controller,
         isActive: () =>
             mounted && identical(controller.pendingTheme, candidate),
         openNative: (_) {},
         initializationPackage: candidate.package,
         initializationOnly: true);
-    return Stack(children: [
-      _buildActive(context),
-      Positioned.fill(
-          child: IgnorePointer(
-              child: Opacity(
-                  opacity: 0,
-                  child: LauncherThemeSurfaceHost(
-                    key: _fullThemeKey(candidate),
-                    theme: candidate,
-                    surface: candidate.fullSurface!,
-                    page: controller.page.name,
-                    onNavigate: (_) {},
-                    onThemeRequest: bridge.call,
-                    onThemeAsyncRequest: bridge.callAsync,
-                    onThemeReady: () async {
-                      try {
-                        await controller.confirmPendingTheme(candidate);
-                      } catch (_) {
-                        controller.rejectPendingTheme(candidate);
-                      }
-                    },
-                    onThemeFailure: () =>
-                        controller.rejectPendingTheme(candidate),
-                  )))),
-    ]);
+    return LauncherThemeSurfaceHost(
+      key: _fullThemeKey(candidate),
+      theme: candidate,
+      surface: candidate.fullSurface!,
+      page: controller.page.name,
+      onNavigate: (_) {},
+      onThemeRequest: bridge.call,
+      onThemeAsyncRequest: bridge.callAsync,
+      onThemeReady: () async {
+        try {
+          await controller.confirmPendingTheme(candidate);
+        } catch (_) {
+          controller.rejectPendingTheme(candidate);
+        }
+      },
+      onThemeFailure: () => controller.rejectPendingTheme(candidate),
+    );
   }
 
   Widget _buildActive(BuildContext context) {
-    final nextThemePageKey = '${controller.activeThemePluginId}:'
-        '${identityHashCode(controller.activeExecutableTheme)}:'
-        '${controller.activeTheme?.visualDigest() ?? ''}:'
-        '${controller.activeExecutableTheme?.surfaces.length ?? 0}';
+    final nextThemePageKey = (
+      controller.activeThemePluginId,
+      controller.activeTheme,
+      controller.activeExecutableTheme
+    );
     if (_themePageKey != nextThemePageKey) {
       _themePageKey = nextThemePageKey;
       _featureKey = GlobalKey<ThemeFeatureLayerState>();
@@ -459,13 +362,14 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       final features = _featureKey;
       final bridge = ThemeBridge(
         controller,
-        confirmRuntimeControl: _confirmRuntimeControl,
-        confirmSettingsUpdate: _confirmSettingsUpdate,
+        confirmRuntimeControl: _beforeRuntimeControl,
+        confirmSettingsUpdate: (_) => _flushBeforeWrite(),
         windowOperation: _themeWindowOperation,
-        confirmPersonaSelect: _confirmPersonaSelect,
-        confirmReminderOperation: _confirmReminderOperation,
-        confirmStickerRescan: _confirmStickerRescan,
-        confirmBusinessUpdate: _confirmBusinessUpdate,
+        presentDialog: _showThemeDialog,
+        confirmPersonaSelect: _beforePersonaSelect,
+        confirmReminderOperation: _beforeReminderOperation,
+        confirmStickerRescan: _flushBeforeWrite,
+        confirmBusinessUpdate: _beforeBusinessUpdate,
         presentFeature: !embedded
             ? null
             : (view, active) async {
@@ -475,17 +379,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
               },
         confirmFieldPatch: !embedded
             ? null
-            : (changes) async {
-                if (!await AutoSaveForm.flushAll() ||
-                    !context.mounted ||
-                    _featureKey != features) {
-                  return false;
-                }
-                return showAppDialog(context,
-                    title: '主题请求更改 ${changes.length} 项设置',
-                    body: changes.values.join('\n'),
-                    confirm: '保存更改');
-              },
+            : (_) async => await _flushBeforeWrite() && _featureKey == features,
         onFeatureChanged: !embedded
             ? null
             : (page) async {
@@ -499,6 +393,18 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                 }
                 setState(() => _toolbar = view);
                 return null;
+              },
+        describeFeature: !embedded
+            ? null
+            : (feature, canRead) =>
+                features.currentState?.describe(feature, canRead),
+        executeFeature: !embedded
+            ? null
+            : (feature, action, active, target) async {
+                final layer = features.currentState;
+                if (layer == null) return 'THEME_INACTIVE';
+                return layer.invoke(feature, action, active,
+                    document: true, target: target);
               },
         featureActions: !embedded
             ? null
@@ -549,21 +455,27 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
                   page: controller.page.name,
                   stateChanges: controller,
                   featureSearch: embedded ? _featureSearch : null,
-                  readStorageChange: () =>
-                      controller.themeStorageChange(executable.package.id),
+                  readStorageChange: () => controller
+                      .themeStorageChange(executable.package.storageId),
+                  readPluginRevision: bridge.pluginRevision,
                   onThemeRequest: bridge.call,
                   onThemeAsyncRequest: bridge.callAsync,
-                  onThemeReady: () => controller.themeStartupGuard
-                      ?.markReady(executable.package.id),
+                  onThemeReady: () {
+                    if (!controller.exiting) {
+                      controller.themeStartupGuard
+                          ?.markReady(executable.package.storageId);
+                    }
+                  },
                   onThemeFailure: () {
                     if (!mounted ||
+                        controller.exiting ||
                         _fullThemeBypassed ||
                         !identical(
                             controller.activeExecutableTheme, executable)) {
                       return;
                     }
                     controller.themeStartupGuard
-                        ?.markFailed(executable.package.id);
+                        ?.markFailed(executable.package.storageId);
                     setState(() => _fullThemeBypassed = true);
                     controller.selectPage(LauncherPage.settings);
                   },
@@ -621,8 +533,10 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       body: Stack(
         children: <Widget>[
           Positioned.fill(
-            child: LauncherThemeBackdrop(
-              executableTheme: controller.activeExecutableTheme,
+            child: RepaintBoundary(
+              child: LauncherThemeBackdrop(
+                executableTheme: controller.activeExecutableTheme,
+              ),
             ),
           ),
           Column(
@@ -740,15 +654,19 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     }
     final bridge = ThemeBridge(
       controller,
-      confirmRuntimeControl: _confirmRuntimeControl,
-      confirmSettingsUpdate: _confirmSettingsUpdate,
+      confirmRuntimeControl: _beforeRuntimeControl,
+      confirmSettingsUpdate: (_) => _flushBeforeWrite(),
       windowOperation: _themeWindowOperation,
-      confirmPersonaSelect: _confirmPersonaSelect,
-      confirmReminderOperation: _confirmReminderOperation,
-      confirmStickerRescan: _confirmStickerRescan,
-      confirmBusinessUpdate: _confirmBusinessUpdate,
+      presentDialog: _showThemeDialog,
+      confirmPersonaSelect: _beforePersonaSelect,
+      confirmReminderOperation: _beforeReminderOperation,
+      confirmStickerRescan: _flushBeforeWrite,
+      confirmBusinessUpdate: _beforeBusinessUpdate,
       isActive: () =>
-          mounted && identical(controller.activeExecutableTheme, executable),
+          mounted &&
+          controller.page == page &&
+          !_nativePages.contains(page) &&
+          identical(controller.activeExecutableTheme, executable),
       openNative: (target) {
         setState(() {
           _nativePages.add(target);
@@ -767,12 +685,13 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       },
     );
     final themed = LauncherThemeSurfaceHost(
-      key: ValueKey('theme:${executable.package.id}:${page.name}'),
+      key: ValueKey((executable, page)),
       theme: executable,
       surface: surface,
       page: page.name,
       readStorageChange: () =>
-          controller.themeStorageChange(executable.package.id),
+          controller.themeStorageChange(executable.package.storageId),
+      readPluginRevision: bridge.pluginRevision,
       onThemeRequest: bridge.call,
       onThemeAsyncRequest: bridge.callAsync,
       stateChanges: controller,
@@ -812,7 +731,7 @@ class LauncherThemeBackdrop extends StatelessWidget {
     final colors = theme.colors;
     final executable = executableTheme;
     final htmlWallpaper = executable?.backgroundHtmlPath;
-    if (htmlWallpaper != null && File(htmlWallpaper).existsSync()) {
+    if (htmlWallpaper != null) {
       return Stack(
         fit: StackFit.expand,
         children: <Widget>[
@@ -820,9 +739,8 @@ class LauncherThemeBackdrop extends StatelessWidget {
             child: Opacity(
               opacity: executable!.package.backgroundOpacity,
               child: _ThemeHtmlWallpaper(
+                key: ObjectKey(executable),
                 theme: executable,
-                htmlPath: htmlWallpaper,
-                scriptPath: executable.backgroundScriptPath,
               ),
             ),
           ),
@@ -831,10 +749,11 @@ class LauncherThemeBackdrop extends StatelessWidget {
       );
     }
     final path = executable?.backgroundPath ?? config.backdrop as String;
-    final image = path.isNotEmpty && File(path).existsSync()
-        ? (imageProviderForPath?.call(path) ??
-            FileImage(File(path)) as ImageProvider<Object>)
-        : null;
+    final bytes = executable?.resources[executable.package.backgroundImage];
+    final ImageProvider<Object>? image = path.isEmpty
+        ? null
+        : imageProviderForPath?.call(path) ??
+            (bytes == null ? FileImage(File(path)) : MemoryImage(bytes));
     if (image == null) return ColoredBox(color: colors.bg);
     final fit = switch (config.backdropFit as String) {
       'fill' => BoxFit.cover,
@@ -868,7 +787,12 @@ class LauncherThemeBackdrop extends StatelessWidget {
                 sigmaY: (config.backdropBlur as num).toDouble() +
                     (executable?.package.backgroundBlur ?? 0),
               ),
-              child: Image(image: image, fit: themedFit),
+              enabled: (config.backdropBlur as num) > 0 ||
+                  (executable?.package.backgroundBlur ?? 0) > 0,
+              child: Image(
+                  image: image,
+                  fit: themedFit,
+                  errorBuilder: (_, __, ___) => ColoredBox(color: colors.bg)),
             ),
           ),
         ),
@@ -880,117 +804,49 @@ class LauncherThemeBackdrop extends StatelessWidget {
 
 class _ThemeHtmlWallpaper extends StatefulWidget {
   const _ThemeHtmlWallpaper({
+    super.key,
     required this.theme,
-    required this.htmlPath,
-    required this.scriptPath,
   });
 
   final LauncherExecutableTheme theme;
-  final String htmlPath;
-  final String? scriptPath;
 
   @override
   State<_ThemeHtmlWallpaper> createState() => _ThemeHtmlWallpaperState();
 }
 
 class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
-  String? _script;
-  late final String _html;
-  late final _document = Platform.isWindows
-      ? ThemeWebDocument(
-          widget.theme, widget.theme.package.backgroundHtml, _html)
-      : null;
+  late final _script =
+      widget.theme.sources[widget.theme.package.backgroundScript];
+  bool _failed = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _html = secureLauncherThemeHtml(File(widget.htmlPath).readAsStringSync());
-    final path = widget.scriptPath;
-    if (path != null && File(path).existsSync()) {
-      _script = File(path).readAsStringSync();
-    }
-  }
-
-  bool _insideTheme(String path) {
-    final root =
-        p.normalize(Directory(widget.theme.installDirectory).absolute.path);
-    final candidate = p.normalize(File(path).absolute.path);
-    final normalizedRoot = Platform.isWindows ? root.toLowerCase() : root;
-    final normalizedCandidate =
-        Platform.isWindows ? candidate.toLowerCase() : candidate;
-    return normalizedCandidate
-        .startsWith('$normalizedRoot${Platform.pathSeparator}');
-  }
-
-  bool _allowsUri(Uri? uri) {
-    if (uri == null || uri.scheme == 'data') {
-      return true;
-    }
-    if (uri.scheme != 'file') return false;
-    try {
-      return _insideTheme(uri.toFilePath());
-    } on FormatException {
-      return false;
-    }
+  void _fallback() {
+    if (mounted && !_failed) setState(() => _failed = true);
   }
 
   @override
-  Widget build(BuildContext context) => InAppWebView(
-        onWebViewCreated: (controller) async {
-          final document = _document;
-          if (document != null) {
-            await controller.loadUrl(
-                urlRequest: URLRequest(url: WebUri(document.url.toString())));
-          }
-        },
-        initialData: _document != null
-            ? null
-            : InAppWebViewInitialData(
-                data: _html,
-                baseUrl: WebUri(Uri.directory(
-                  p.normalize(
-                      Directory(widget.theme.installDirectory).absolute.path),
-                  windows: Platform.isWindows,
-                ).toString()),
-              ),
-        initialSettings: InAppWebViewSettings(
-          javaScriptEnabled: true,
-          javaScriptCanOpenWindowsAutomatically: false,
-          supportMultipleWindows: false,
-          allowFileAccess: true,
-          allowFileAccessFromFileURLs: false,
-          allowUniversalAccessFromFileURLs: false,
-          disableDefaultErrorPage: true,
-          cacheEnabled: false,
-          incognito: true,
-          transparentBackground: true,
-          useShouldInterceptRequest: true,
-        ),
-        shouldInterceptRequest: (controller, request) async {
-          if (_document != null) return _document.respond(request.url);
-          if (_allowsUri(request.url)) return null;
-          return WebResourceResponse(
-            data: Uint8List(0),
-            contentType: 'text/plain',
-            statusCode: 403,
-            reasonPhrase: 'Blocked by launcher',
-            headers: const <String, String>{'content-type': 'text/plain'},
-          );
-        },
-        shouldOverrideUrlLoading: (controller, action) async {
-          final uri = action.request.url;
-          return (_document?.isEntry(uri) ??
-                  (uri?.scheme == 'file' && _allowsUri(uri)))
-              ? NavigationActionPolicy.ALLOW
-              : NavigationActionPolicy.CANCEL;
-        },
-        onLoadStop: (controller, url) async {
-          final script = _script;
-          if (script != null && script.trim().isNotEmpty) {
-            await controller.evaluateJavascript(source: script);
-          }
-        },
-      );
+  Widget build(BuildContext context) =>
+      _failed ? const SizedBox.shrink() : _view;
+
+  late final _view = buildThemeWebView(
+    document:
+        ThemeWebDocument(widget.theme, widget.theme.package.backgroundHtml),
+    transparent: true,
+    onCreated: (_) => mounted && !_failed,
+    onLoadFailure: _fallback,
+    onReceivedError: (_, request, error) {
+      if (request.isForMainFrame ?? false) _fallback();
+    },
+    onLoadStop: (controller, url) async {
+      final script = _script;
+      if (script != null && script.trim().isNotEmpty) {
+        try {
+          await controller.evaluateJavascript(source: script);
+        } catch (_) {
+          _fallback();
+        }
+      }
+    },
+  );
 }
 
 // 即使主题把前景和背景设为同色，固定操作也必须可辨认。
@@ -1018,7 +874,20 @@ class _TopBar extends StatelessWidget {
   final VoidCallback? onAnnouncements;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LauncherSelector(
+        controller: controller,
+        select: (c) => (
+          c.snapshot,
+          c.isBusy,
+          c.kernelOwned,
+          c.config.isDark,
+          c.version,
+          c.api.usesDesktopIpc
+        ),
+        builder: _buildBar,
+      );
+
+  Widget _buildBar(BuildContext context) {
     final theme = LauncherTheme.of(context);
     final colors = theme.colors;
     final chrome = theme.tokens;
@@ -1055,6 +924,11 @@ class _TopBar extends StatelessWidget {
       );
     }
 
+    // 主题给系统按钮预留的是固定区域。空间不足时整组适配，避免电源键滚到视口外。
+    Widget fitActions({required Widget child}) => integrated
+        ? FittedBox(fit: BoxFit.scaleDown, child: child)
+        : SingleChildScrollView(scrollDirection: Axis.horizontal, child: child);
+
     return Container(
       key: const ValueKey('launcher-top-bar'),
       height: integrated ? null : LauncherTokens.topBarHeight,
@@ -1065,8 +939,7 @@ class _TopBar extends StatelessWidget {
               color: bar.background ?? colors.bgTop,
               border: Border(bottom: BorderSide(color: colors.line))),
       child: LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+          builder: (context, constraints) => fitActions(
               child: ConstrainedBox(
                   constraints: BoxConstraints(
                       minWidth: !integrated && constraints.maxWidth < 480
@@ -1153,9 +1026,11 @@ class _TopBar extends StatelessWidget {
                                               : colors.idle,
                                       title: '桥接',
                                       value: snap.bridgeLabel,
-                                      detail: controller.platform.bridgeSupported
+                                      detail: controller
+                                              .platform.bridgeSupported
                                           ? snap.bridgeSummary(
-                                              windows: controller.platform.isWindows)
+                                              windows:
+                                                  controller.platform.isWindows)
                                           : '当前平台暂无成熟桥接',
                                     ),
                                     const SizedBox(height: 12),
@@ -1189,7 +1064,8 @@ class _TopBar extends StatelessWidget {
                           ],
                           child: Container(
                             height: 32,
-                            padding: const EdgeInsets.symmetric(horizontal: 11),
+                            padding: EdgeInsets.symmetric(
+                                horizontal: integrated ? 5 : 11),
                             decoration: BoxDecoration(
                               color: integrated
                                   ? Colors.transparent
@@ -1214,7 +1090,7 @@ class _TopBar extends StatelessWidget {
                                     shape: BoxShape.circle,
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                SizedBox(width: integrated ? 4 : 8),
                                 Text(
                                     dense
                                         ? (running ? '运行中' : '未启动')
@@ -1231,7 +1107,7 @@ class _TopBar extends StatelessWidget {
                                                     colors.ghostBg, base)),
                                         fontSize: LauncherTokens.body,
                                         fontWeight: FontWeight.w600)),
-                                const SizedBox(width: 8),
+                                SizedBox(width: integrated ? 4 : 8),
                                 Icon(Icons.keyboard_arrow_down,
                                     size: 14, color: colors.muted),
                               ],
@@ -1298,7 +1174,7 @@ class _TopBar extends StatelessWidget {
           icon: controller.config.isDark
               ? Icons.dark_mode_outlined
               : Icons.light_mode_outlined,
-          tooltip: controller.activeTheme == null
+          tooltip: controller.usesNativeAppearance
               ? '切换$target'
               : '切换内置外观为$target（恢复内置后生效）',
           onTap: controller.toggleTheme,
@@ -1314,20 +1190,19 @@ class _TopBar extends StatelessWidget {
           onTap: controller.isBusy
               ? null
               : () async {
-                  final ok = await showAppDialog(
-                    context,
-                    title: '重启内核与桥接',
-                    body: '只会重启由 Flutter 启动器接管的进程；外部启动的内核不会被强行终止。',
-                    confirm: '重启',
-                  );
+                  final ok = await _confirmLauncherRestart(context);
                   if (ok) await controller.restartAll();
                 },
         );
       case 'power':
         return Padding(
-          padding: const EdgeInsets.only(left: 8),
+          padding: EdgeInsets.only(left: integrated ? 4 : 8),
           child: _TopIcon(
-            paint: paint,
+            paint: integrated
+                ? controller.activeExecutableTheme
+                        ?.topBar[running ? 'stop' : 'power'] ??
+                    paint
+                : paint,
             base: skin['bar'].background ??
                 LauncherTheme.of(context).colors.bgTop,
             primary: true,
@@ -1430,6 +1305,10 @@ class _TopIcon extends StatelessWidget {
           icon: icon,
           kind: LauncherButtonKind.primary,
           showLabel: label != null,
+          padding: label == null
+              ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
+              : null,
+          minWidth: label == null ? 34 : null,
           backgroundColor: background,
           foregroundColor: _readableInk(
               paint.color ?? foreground ?? colors.primaryFg,
@@ -1537,7 +1416,8 @@ class _Sidebar extends StatelessWidget {
     final chrome = LauncherTheme.of(context).tokens;
     final width =
         compact ? LauncherTokens.compactSidebarWidth : chrome.navigationWidth;
-    final denseDesktop = MediaQuery.sizeOf(context).height >= 900;
+    final height = MediaQuery.sizeOf(context).height;
+    final denseDesktop = height < 800 || height >= 900;
     String groupKey(String group) => switch (group) {
           '工作台' => 'workspace',
           '连接' => 'connection',
@@ -1629,9 +1509,11 @@ class _Sidebar extends StatelessWidget {
                       const SizedBox(height: 6),
                       Row(children: <Widget>[
                         Expanded(
+                            flex: 2,
                             child: LauncherChip(label: '赞助', onTap: sponsor)),
                         const SizedBox(width: 6),
                         Expanded(
+                            flex: 3,
                             child: LauncherChip(label: '检查更新', onTap: update)),
                       ]),
                     ],
@@ -1699,11 +1581,13 @@ class _NavItem extends StatelessWidget {
             customBorder: shape,
             hoverColor: colors.hover,
             child: SizedBox(
-              height: compact
-                  ? 46
-                  : dense
-                      ? 38
-                      : 42,
+              height: MediaQuery.sizeOf(context).height < 730
+                  ? 34
+                  : compact
+                      ? 46
+                      : dense
+                          ? 38
+                          : 42,
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 11),
                 child: Row(
@@ -1839,7 +1723,13 @@ class _Footer extends StatelessWidget {
   final LauncherAppController controller;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LauncherSelector(
+        controller: controller,
+        select: (c) => (c.statusText, c.isBusy),
+        builder: _buildFooter,
+      );
+
+  Widget _buildFooter(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
     return Container(
       height: LauncherTokens.bottomBarHeight,

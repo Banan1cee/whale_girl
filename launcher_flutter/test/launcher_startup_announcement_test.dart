@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:whale_launcher/app/launcher_controller.dart';
+import 'package:whale_launcher/data/api/launcher_announcements.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/main.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
@@ -23,6 +25,16 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      // 保留真实启动分支，首帧的关闭保护需要与公告检查一同运行。
+      const channel = MethodChannel('window_manager');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final closeGuards = <bool>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method != 'setPreventClose') throw MissingPluginException();
+        closeGuards.add(call.arguments['isPreventClose'] as bool);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final root = Directory.systemTemp.createTempSync('whale-notice-launch-');
       addTearDown(() => root.deleteSync(recursive: true));
       final data = Directory('${root.path}/data')..createSync();
@@ -89,7 +101,14 @@ void main() {
         await tester.tap(find.text('关闭'));
       }
       await waitFor(state.existsSync);
-      expect(jsonDecode(state.readAsStringSync())['read'], contains(noticeId));
+      // Windows 原子替换后文件可能短暂被占用。用全新实例按启动时的逻辑重读磁盘。
+      final reader = LauncherAnnouncements(
+        data.path,
+        rootDirectory: root.path,
+        sources: const [],
+      );
+      final saved = await tester.runAsync(() => reader.loadFeed());
+      expect(saved?.readIds, contains(noticeId));
       await tester.pumpWidget(const SizedBox.shrink());
       await start();
       await tester.pump(const Duration(seconds: 3));
@@ -101,6 +120,7 @@ void main() {
       expect(find.textContaining(noticeTitle), findsOneWidget);
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
+      expect(closeGuards, [true, true]);
       expect(tester.takeException(), isNull);
     });
   }

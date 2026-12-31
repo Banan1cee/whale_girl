@@ -30,18 +30,20 @@ class _Market extends PluginMarketService {
   _Market(String root) : super(rootDirectory: root);
   final changes = <String>[];
   @override
-  Future<List<InstalledPlugin>> listInstalled() async =>
-      [installedEntry(marketEntry('sample'))];
+  Future<List<InstalledPlugin>> listInstalled() async => [
+        installedEntry(marketEntry('sample')),
+        installedEntry(marketEntry('paper', theme: true, minimum: '4.10.0'))
+      ];
   @override
   Future<List<PluginCatalogEntry>> catalog({bool force = false}) async =>
       [marketEntry('future', minimum: '99.0.0')];
   @override
-  Future<void> disable(String id) async {
+  Future<void> disable(String id, {String? expectedSha256}) async {
     changes.add('disable');
   }
 
   @override
-  Future<void> uninstall(String id) async {
+  Future<void> uninstall(String id, {String? expectedSha256}) async {
     changes.add('uninstall');
   }
 }
@@ -435,6 +437,33 @@ void main() {
     expect((await c.handlePhoneAction('restart-wechat', {}))['error'],
         contains('普通用户'));
   });
+  test('the remote file market cannot switch off or remove an active theme',
+      () async {
+    final root = await Directory.systemTemp.createTemp('wg-phone-themes-');
+    addTearDown(() => root.delete(recursive: true));
+    final market = _Market(root.path);
+    final app = LauncherAppController(
+        platform: _Platform(root.path),
+        pluginMarket: market,
+        api: _Api(root.path),
+        initialVersion: '4.10.0');
+    addTearDown(app.dispose);
+    app.activeThemePluginId = 'paper';
+    for (final action in ['market-enabled', 'market-remove']) {
+      final result = await app.handlePhoneAction(
+          action, {'id': 'paper', 'enabled': false, 'confirm': true});
+      expect(result['ok'], isFalse);
+      expect(result['error'], contains('外观与主题'));
+    }
+    expect(market.changes, isEmpty);
+    expect(app.activeThemePluginId, 'paper');
+    app.activeThemePluginId = '';
+    final removed = await app
+        .handlePhoneAction('market-remove', {'id': 'paper', 'confirm': true});
+    expect(removed['ok'], isTrue);
+    expect(market.changes, ['uninstall']);
+  });
+
   test('all 18 phone commands reach their handlers without invoking Windows',
       () async {
     final root = await Directory.systemTemp.createTemp('wg-phone-');

@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 
 import '../../ui/tokens/launcher_tokens.dart';
 
+part 'theme_dialog_style.dart';
+
 class LauncherThemeException implements Exception {
   const LauncherThemeException(this.message);
 
@@ -19,6 +21,7 @@ class LauncherThemeException implements Exception {
 class LauncherThemePackage {
   const LauncherThemePackage({
     required this.schema,
+    this.isBundled = false,
     required this.id,
     required this.name,
     required this.author,
@@ -31,6 +34,7 @@ class LauncherThemePackage {
     required this.dialogSurface,
     required this.dialogBorder,
     required this.dialogCorner,
+    this.dialogStyle = const LauncherDialogStyle(),
     this.backgroundImage = '',
     this.backgroundHtml = '',
     this.backgroundScript = '',
@@ -67,6 +71,10 @@ class LauncherThemePackage {
 
   final Map<String, dynamic> metadata;
 
+  // 来源只由宿主赋值，不接受来自 theme.json 的声明。
+  final bool isBundled;
+  String get storageId => isBundled ? 'bundled_$id' : id;
+
   final int schema;
   final String id;
   final String name;
@@ -80,6 +88,7 @@ class LauncherThemePackage {
   final Color? dialogSurface;
   final Color? dialogBorder;
   final int dialogCorner;
+  final LauncherDialogStyle dialogStyle;
   final String backgroundImage;
   final String backgroundHtml;
   final String backgroundScript;
@@ -99,6 +108,7 @@ class LauncherThemePackage {
     'reminders.read',
     'reminders.write',
     'stickers.read',
+    'stickers.preview',
     'stickers.write',
     'diagnostics.read',
     'plugins.read',
@@ -130,12 +140,34 @@ class LauncherThemePackage {
         : currentSdk;
   }
 
+  bool get isStartupPage {
+    final slots = runtime['surfaces'];
+    if (slots is! List || slots.length != 1 || slots.single is! Map) {
+      return false;
+    }
+    final slot = slots.single as Map;
+    final pages = slot['pages'];
+    return slot['page'] == 'startup' ||
+        (pages is List && pages.contains('startup'));
+  }
+
   bool get embedsFeatures {
     final permissions = metadata['permissions'];
     return permissions is List && permissions.contains('features.embed');
   }
 
+  static bool isHtmlEngine(Object? engine) =>
+      engine == 'html' || engine == 'webview2';
+
+  bool get requiresWebView2 {
+    final surfaces = runtime['surfaces'];
+    return runtime['engine'] == 'webview2' ||
+        (surfaces is List &&
+            surfaces.any((s) => s is Map && s['engine'] == 'webview2'));
+  }
+
   bool supportsHost({required String platform, required String sdkVersion}) {
+    if (requiresWebView2 && platform != 'windows') return false;
     final compatibility = metadata['compatibility'];
     if (compatibility is! Map) return true;
     final platforms = compatibility['platforms'];
@@ -191,8 +223,12 @@ class LauncherThemePackage {
             if ((spacing - 1).abs() > 0.001)
               'spacing': double.parse(spacing.toStringAsFixed(3)),
           },
-        if (dialogSurface != null || dialogBorder != null || dialogCorner >= 0)
+        if (!dialogStyle.isEmpty ||
+            dialogSurface != null ||
+            dialogBorder != null ||
+            dialogCorner >= 0)
           'dialog': <String, dynamic>{
+            ...dialogStyle.values,
             if (dialogSurface != null) 'surface': toHex(dialogSurface!),
             if (dialogBorder != null) 'border': toHex(dialogBorder!),
             if (dialogCorner >= 0) 'corner': dialogCorner,
@@ -213,6 +249,7 @@ class LauncherThemePackage {
   static LauncherThemePackage parse(
     List<int> bytes, {
     bool allowExecutable = false,
+    bool isBundled = false,
   }) {
     if (bytes.isEmpty) {
       throw const LauncherThemeException('主题包是空文件。');
@@ -326,15 +363,13 @@ class LauncherThemePackage {
     Color? dialogBorder;
     var dialogCorner = -1;
     final dialog = decoded['dialog'];
+    final dialogStyle = decoded.containsKey('dialog')
+        ? LauncherDialogStyle.parse(dialog)
+        : const LauncherDialogStyle();
     if (dialog != null) {
       if (dialog is! Map<String, dynamic>) {
         throw const LauncherThemeException('dialog 必须是对象。');
       }
-      _rejectUnknown(
-        dialog,
-        const <String>{'surface', 'border', 'corner'},
-        'dialog',
-      );
       if (dialog.containsKey('surface')) {
         dialogSurface = _parseHex(dialog['surface'], 'dialog.surface');
       }
@@ -374,17 +409,19 @@ class LauncherThemePackage {
         throw const LauncherThemeException('background 必须且只能指定 image 或 html。');
       }
       if (background.containsKey('image')) {
-        backgroundImage =
-            _themeAssetPath(background['image'], 'background.image');
+        backgroundImage = assetPath(background['image'], 'background.image');
       } else {
-        backgroundHtml = _themeAssetPath(background['html'], 'background.html');
+        backgroundHtml = assetPath(background['html'], 'background.html');
         if (!RegExp(r'\.html?$', caseSensitive: false)
             .hasMatch(backgroundHtml)) {
           throw const LauncherThemeException('background.html 必须是 HTML 文件。');
         }
         if (background.containsKey('script')) {
           backgroundScript =
-              _themeAssetPath(background['script'], 'background.script');
+              assetPath(background['script'], 'background.script');
+          if (!backgroundScript.toLowerCase().endsWith('.js')) {
+            throw const LauncherThemeException('壁纸脚本必须是 JS 文件。');
+          }
         }
       }
       if (background.containsKey('fit')) {
@@ -430,6 +467,7 @@ class LauncherThemePackage {
 
     final package = LauncherThemePackage(
       schema: schema,
+      isBundled: isBundled,
       metadata: metadata,
       id: id,
       name: name,
@@ -443,6 +481,7 @@ class LauncherThemePackage {
       dialogSurface: dialogSurface,
       dialogBorder: dialogBorder,
       dialogCorner: dialogCorner,
+      dialogStyle: dialogStyle,
       backgroundImage: backgroundImage,
       backgroundHtml: backgroundHtml,
       backgroundScript: backgroundScript,
@@ -812,33 +851,7 @@ class LauncherThemePackage {
           }
         }
       }
-      final specs = <String, Map<String, List<num>>>{
-        'checkbox': {
-          'size': [12, 28],
-          'radius': [0, 12],
-          'gap': [2, 20]
-        },
-        'dropdown': {
-          'height': [28, 72],
-          'radius': [0, 28],
-          'padding': [4, 24]
-        },
-        'slider': {
-          'trackHeight': [2, 12],
-          'thumbRadius': [6, 18]
-        },
-        'chip': {
-          'height': [24, 48],
-          'radius': [0, 24]
-        },
-        'switch': {
-          'padding': [0, 16]
-        },
-        'progress': {
-          'thickness': [1, 12],
-          'radius': [0, 12]
-        },
-      };
+      const specs = _themeControlRanges;
       final switchControl = controls['switch'];
       object(switchControl, 'controls.switch', const {'padding', 'tapTarget'});
       if (switchControl is Map<String, dynamic> &&
@@ -874,13 +887,24 @@ class LauncherThemePackage {
     }
   }
 
+  bool get hasResources =>
+      runtime.isNotEmpty ||
+      backgroundImage.isNotEmpty ||
+      backgroundHtml.isNotEmpty;
+
   bool get isEmpty =>
-      colors.isEmpty &&
-      fontFamily.isEmpty &&
-      corner < 0 &&
+      _withoutPageStyles &&
       dialogSurface == null &&
       dialogBorder == null &&
       dialogCorner < 0 &&
+      dialogStyle.isEmpty;
+
+  bool get isDialogOnly => _withoutPageStyles && !isEmpty;
+
+  bool get _withoutPageStyles =>
+      colors.isEmpty &&
+      fontFamily.isEmpty &&
+      corner < 0 &&
       (fontScale - 1).abs() < 0.001 &&
       (spacing - 1).abs() < 0.001 &&
       backgroundImage.isEmpty &&
@@ -911,7 +935,9 @@ class LauncherThemePackage {
     }
     if (text != null &&
         dialogSurface != null &&
-        contrastRatio(text, dialogSurface!) < textContrast) {
+        contrastRatio(dialogStyle.group('body').color('color') ?? text,
+                dialogSurface!) <
+            textContrast) {
       throw const LauncherThemeException(
         '正文色和弹窗底色对比度不足（需要 4.5 以上）。',
       );
@@ -928,6 +954,8 @@ class LauncherThemePackage {
         'dialog=${toHexOrEmpty(dialogSurface)}',
         'dialogBorder=${toHexOrEmpty(dialogBorder)}',
         'dialogCorner=$dialogCorner',
+        if (!dialogStyle.isEmpty)
+          'dialogStyle=${jsonEncode(dialogStyle.values)}',
         'background=$backgroundImage|$backgroundHtml|$backgroundScript',
         'backgroundFit=$backgroundFit',
         'backgroundBlur=$backgroundBlur',
@@ -935,13 +963,15 @@ class LauncherThemePackage {
         'runtime=${jsonEncode(runtime)}',
       ].join('|');
 
-  static String _themeAssetPath(Object? value, String field) {
-    final path = _string(value, field).trim().replaceAll('\\', '/');
-    if (path.isEmpty ||
-        path.startsWith('/') ||
-        path.startsWith('../') ||
-        path.contains('/../') ||
-        !RegExp(r'^[A-Za-z0-9._/-]+$').hasMatch(path)) {
+  static String assetPath(Object? value, String field) {
+    final path = _string(value, field);
+    // 同一份声明会同时用作 ZIP 键、Windows 文件名和 URL，不能让三者解析到不同文件。
+    final device = RegExp(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)',
+        caseSensitive: false);
+    if (!RegExp(r'^[A-Za-z0-9._/-]+$').hasMatch(path) ||
+        path.split('/').any((part) =>
+            part.isEmpty || part.endsWith('.') || device.hasMatch(part)) ||
+        const {'plugin.json', 'theme.json'}.contains(path.toLowerCase())) {
       throw LauncherThemeException('$field 必须是包内安全相对路径。');
     }
     return path;
@@ -1089,6 +1119,8 @@ class LauncherChromeTokens {
     this.spacingScale = 1,
     this.cornerBase = LauncherTokens.radiusCard,
     this.dialogCornerBase = LauncherTokens.radiusDialog,
+    this.dialogStyle = const LauncherDialogStyle(),
+    this.dialogPreferences = const LauncherDialogPreferences(),
     this.dialogSurface,
     this.dialogBorder,
     this.navigationLayout = 'sidebar',
@@ -1140,6 +1172,8 @@ class LauncherChromeTokens {
   final double spacingScale;
   final double cornerBase;
   final double dialogCornerBase;
+  final LauncherDialogStyle dialogStyle;
+  final LauncherDialogPreferences dialogPreferences;
   final Color? dialogSurface;
   final Color? dialogBorder;
   final String navigationLayout,
@@ -1187,7 +1221,69 @@ class LauncherChromeTokens {
     return FontWeight.values[((weight ~/ 100) - 1).clamp(0, 8)];
   }
 
-  factory LauncherChromeTokens.fromPackage(LauncherThemePackage package) {
+  /// 同一功能页可以用紧凑表单，选择器则使用独立的控件尺寸。
+  LauncherChromeTokens forDialog(LauncherDialogStyle style) {
+    final controls = style.group('controls');
+    if (controls.isEmpty) return this;
+    final box = controls.group('checkbox');
+    final toggles = controls.group('switch');
+    final dropdown = controls.group('dropdown');
+    final slider = controls.group('slider');
+    final chip = controls.group('chip');
+    final progress = controls.group('progress');
+    return LauncherChromeTokens(
+      fontFamily: fontFamily,
+      fontScale: fontScale,
+      spacingScale: spacingScale,
+      cornerBase: cornerBase,
+      dialogCornerBase: dialogCornerBase,
+      dialogStyle: dialogStyle,
+      dialogPreferences: dialogPreferences,
+      dialogSurface: dialogSurface,
+      dialogBorder: dialogBorder,
+      navigationLayout: navigationLayout,
+      navigationStyle: navigationStyle,
+      navigationLabels: navigationLabels,
+      navigationWidth: navigationWidth,
+      navigationItemLabels: navigationItemLabels,
+      navigationItemIcons: navigationItemIcons,
+      navigationGroupLabels: navigationGroupLabels,
+      topBarStyle: topBarStyle,
+      topBarHeight: topBarHeight,
+      topBarBrandTitle: topBarBrandTitle,
+      topBarBrandIcon: topBarBrandIcon,
+      topBarShowVersion: topBarShowVersion,
+      topBarShowStatus: topBarShowStatus,
+      topBarActions: topBarActions,
+      buttonStyle: buttonStyle,
+      buttonHeight: buttonHeight,
+      buttonRadius: buttonRadius,
+      inputStyle: inputStyle,
+      inputHeight: inputHeight,
+      inputRadius: inputRadius,
+      checkboxAsSwitch:
+          box.string('style', checkboxAsSwitch ? 'switch' : 'box') == 'switch',
+      checkboxSize: box.number('size', checkboxSize),
+      checkboxRadius: box.number('radius', checkboxRadius),
+      checkboxGap: box.number('gap', checkboxGap),
+      dropdownHeight: dropdown.number('height', dropdownHeight),
+      dropdownRadius: dropdown.number('radius', dropdownRadius),
+      dropdownPadding: dropdown.number('padding', dropdownPadding),
+      sliderTrackHeight: slider.number('trackHeight', sliderTrackHeight),
+      sliderThumbRadius: slider.number('thumbRadius', sliderThumbRadius),
+      chipHeight: chip.number('height', chipHeight),
+      chipRadius: chip.number('radius', chipRadius),
+      switchPadding: toggles.number('padding', switchPadding),
+      switchTapTarget: toggles.string('tapTarget', switchTapTarget),
+      progressThickness: progress.number('thickness', progressThickness),
+      progressRadius: progress.number('radius', progressRadius),
+      typography: typography,
+    );
+  }
+
+  factory LauncherChromeTokens.fromPackage(LauncherThemePackage package,
+      {LauncherDialogPreferences preferences =
+          const LauncherDialogPreferences()}) {
     return LauncherChromeTokens(
       fontFamily: _platformFont(package.fontFamily),
       fontScale: package.fontScale,
@@ -1200,6 +1296,8 @@ class LauncherChromeTokens {
           : package.corner >= 0
               ? package.corner.toDouble()
               : LauncherTokens.radiusDialog,
+      dialogStyle: package.dialogStyle.merge(preferences.style),
+      dialogPreferences: preferences,
       dialogSurface: package.dialogSurface,
       dialogBorder: package.dialogBorder,
       navigationLayout: _chrome(package, 'navigation', 'layout', 'sidebar'),
@@ -1374,19 +1472,32 @@ class LauncherThemeStore {
     try {
       final decoded = jsonDecode(file.readAsStringSync());
       if (decoded is! Map<String, dynamic>) return null;
-      if (decoded.keys.toSet().containsAll(<String>{'pluginId', 'theme'})) {
+      final bundled = decoded.containsKey('bundledId');
+      if (bundled && decoded.containsKey('pluginId')) return null;
+      if (bundled || decoded.containsKey('pluginId')) {
         final theme = decoded['theme'];
         final package = LauncherThemePackage.parse(
           utf8.encode(jsonEncode(theme)),
           allowExecutable: true,
+          isBundled: bundled,
         );
-        final pluginId = decoded['pluginId'];
+        final pluginId = decoded[bundled ? 'bundledId' : 'pluginId'];
+        if (bundled && decoded.containsKey('packageSha256')) return null;
+        final digest = decoded['packageSha256'];
+        if (decoded.containsKey('packageSha256') &&
+            (digest is! String ||
+                !RegExp(r'^[0-9a-f]{64}$').hasMatch(digest))) {
+          return null;
+        }
         if (pluginId is! String ||
             !RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(pluginId) ||
             package.id != pluginId) {
           return null;
         }
-        return LauncherThemeSelection(package: package, pluginId: pluginId);
+        return LauncherThemeSelection(
+            package: package,
+            pluginId: pluginId,
+            packageSha256: digest as String?);
       }
       return LauncherThemeSelection(
         package: LauncherThemePackage.parse(file.readAsBytesSync()),
@@ -1402,7 +1513,12 @@ class LauncherThemeStore {
   Future<void> save(
     LauncherThemePackage package, {
     required String pluginId,
+    String? packageSha256,
   }) async {
+    if (packageSha256 != null &&
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(packageSha256)) {
+      throw const LauncherThemeException('主题包摘要无效。');
+    }
     if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(pluginId) ||
         package.id != pluginId) {
       throw const LauncherThemeException('主题插件 ID 无效。');
@@ -1428,8 +1544,12 @@ class LauncherThemeStore {
         File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
     try {
       await staging.writeAsString(
-        const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
-          'pluginId': pluginId,
+        jsonEncode(<String, dynamic>{
+          if (package.isBundled)
+            'bundledId': pluginId
+          else
+            'pluginId': pluginId,
+          if (packageSha256 != null) 'packageSha256': packageSha256,
           'theme': package.toJson(),
         }),
         flush: true,
@@ -1459,10 +1579,12 @@ class LauncherThemeSelection {
   const LauncherThemeSelection({
     required this.package,
     required this.pluginId,
+    this.packageSha256,
   });
 
   final LauncherThemePackage package;
   final String pluginId;
+  final String? packageSha256;
 }
 
 LauncherColors applyThemePackage(
@@ -1527,10 +1649,14 @@ LauncherColors applyThemePackage(
 
 void validateThemeAgainstPalette(LauncherThemePackage package) {
   for (final dark in <bool>[true, false]) {
-    final colors = applyThemePackage(
-      dark ? LauncherColors.dark() : LauncherColors.light(),
-      package,
-    );
+    final base = dark ? LauncherColors.dark() : LauncherColors.light();
+    final colors =
+        package.isDialogOnly ? base : applyThemePackage(base, package);
+    // 先合并对应模式的覆盖，再检查继承自当前页面的文字或底色。
+    final dialog = package.dialogStyle.resolve('', dark: dark);
+    final foreground = dialog.group('body').color('color') ?? colors.text;
+    final surface =
+        dialog.color('surface') ?? package.dialogSurface ?? colors.popupBg;
     if (contrastRatio(colors.text, colors.bg) <
             LauncherThemePackage.textContrast ||
         contrastRatio(colors.text2, colors.bg) <
@@ -1539,10 +1665,7 @@ void validateThemeAgainstPalette(LauncherThemePackage package) {
             LauncherThemePackage.accentContrast ||
         contrastRatio(colors.text, colors.cardBg) <
             LauncherThemePackage.textContrast ||
-        contrastRatio(
-                colors.text,
-                (package.dialogSurface ?? colors.popupBg)
-                    .withValues(alpha: 1)) <
+        contrastRatio(foreground, surface.withValues(alpha: 1)) <
             LauncherThemePackage.textContrast) {
       throw LauncherThemeException(
         '${dark ? '深色' : '浅色'}下最终对比度不足，主题包未应用。',

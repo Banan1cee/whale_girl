@@ -35,7 +35,7 @@
 
 ## 快速開始
 
-準備一臺 Windows 10 或 11 電腦，登入微信 4.x，建議先用小號試聊。微信和鯨鯨用相同權限開啟。安裝路徑儘量只用英文和數字，例如 `D:\WhaleGirl`。
+準備一臺 Windows 10 或 11 電腦，登入[相容版本的微信](接入微信.md)，建議先用小號試聊。微信和鯨鯨用相同權限開啟。安裝路徑儘量只用英文和數字，例如 `D:\WhaleGirl`。
 
 1. 開啟 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest)，下載並執行 `whale-girl-<版本>-setup.exe`。首次安裝選完整包。
 2. 按兩下桌面上的「鯨鯨」，在「設定」裡選擇模型，按需填寫 API Key。
@@ -147,7 +147,7 @@ Linux 程式碼基線提供統一 Runtime Supervisor、CLI、Flutter/Web 控制�
 | [日記功能](日记功能.md) | 日記行為和故障排查 |
 | [朋友圈實現](朋友圈实现.md) | 朋友圈快取、讀取與手動互動 |
 | [搜尋模組](搜索模块.md) | 搜尋來源與相關性規則 |
-| [維護手冊](维护手册.md) | 日誌、備份、自救和恢復出廠 |
+| [功能日誌](功能日志.md) · [記憶系統](记忆系统.md) | 檢視日誌、管理與還原記憶 |
 | [架構總覽](架构总览.md) | 核心、橋接、啟動器與資料流 |
 | [Linux 部署與驗收](linux-deployment.md) | Profile、CLI、systemd、Docker、備份、遷移和認證門禁 |
 | [打包與簽名](打包与签名.md) | 構建、打包、簽名和發版步驟 |
@@ -170,7 +170,7 @@ npm test
 npm run ci
 ```
 
-核心使用 CommonJS，執行時沒有 npm 依賴。逐項覆蓋說明見 [迴歸測試覆蓋對照](回归测试覆盖对照.md)。
+核心使用 CommonJS，執行時沒有 npm 依賴。
 
 <details>
 <summary><strong>專案結構與本地資料位置</strong></summary>

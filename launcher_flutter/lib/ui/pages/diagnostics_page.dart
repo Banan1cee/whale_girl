@@ -37,6 +37,7 @@ class DiagnosticsPage extends StatefulWidget {
 
 class _DiagnosticsPageState extends State<DiagnosticsPage> {
   final TextEditingController _search = TextEditingController();
+  final _logScroll = ScrollController();
   bool _onlyErrors = false;
   bool _includeRaw = false;
   int _tail = 500;
@@ -59,17 +60,26 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   void initState() {
     super.initState();
     c.addListener(_onControllerChanged);
-    unawaited(_checkIntegrity());
+  }
+
+  bool _visible = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = TickerMode.valuesOf(context).enabled;
+    if (_visible) unawaited(_checkIntegrity());
   }
 
   @override
   void dispose() {
     c.removeListener(_onControllerChanged);
+    _logScroll.dispose();
     _search.dispose();
     super.dispose();
   }
 
   void _onControllerChanged() {
+    if (!_visible) return;
     unawaited(_checkIntegrity());
     if (mounted) setState(() {});
   }
@@ -386,7 +396,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       // 外部备份文件仍可恢复；快照列表失败时在选择界面说明原因。
     }
     if (!mounted) return;
-    final source = await showDialog<String>(
+    final source = await showLauncherDialog<String>(
+      variant: 'diagnostics',
+      title: '选择记忆备份',
       context: context,
       builder: (dialogContext) => LauncherDialog(
         title: const H2('选择记忆备份'),
@@ -550,6 +562,14 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       'export': ThemeFeatureAction('导出日志', _busy ? null : _exportLogs),
       'data': ThemeFeatureAction('打开数据目录', c.openDataDirectory),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _busy, summary: {
+        'logs': c.logs.length,
+        'onlyErrors': _onlyErrors,
+        'paused': c.logPaused
+      });
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     return PageScroll(
       child: Column(
@@ -618,8 +638,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 return Stack(
                   children: <Widget>[
                     ConstrainedBox(
-                      constraints: BoxConstraints(
-                          minHeight: compactDesktop ? 370 : 480),
+                      constraints:
+                          BoxConstraints(minHeight: compactDesktop ? 370 : 480),
                       child: SizedBox(width: 330, child: checks),
                     ),
                     Positioned.fill(left: 342, child: logs),
@@ -723,7 +743,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               title: '窗口自动化',
               detail: snap.automationDetail(windows: c.platform.isWindows),
             ),
-            if (c.platform.isWindows && snap.bridgeOnline &&
+            if (c.platform.isWindows &&
+                snap.bridgeOnline &&
                 (snap.bridgeIntegrity != 'unknown' ||
                     snap.wechatIntegrity != 'unknown'))
               _CheckRow(
@@ -836,7 +857,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                     ),
                   )
                 : Scrollbar(
+                    controller: _logScroll,
                     child: ListView.builder(
+                      controller: _logScroll,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 6,

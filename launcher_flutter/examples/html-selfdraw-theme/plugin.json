@@ -1,0 +1,12 @@
+{
+  "format": "whale-plugin/1",
+  "kind": "theme",
+  "id": "html-selfdraw-theme",
+  "name": "鲸鲸自绘起点",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "minAppVersion": "4.10.0",
+  "description": "从分区、操作和页面事务开始，自己绘制 4.10 Windows 主题。需要支持 pageModels 的配套启动器。",
+  "entry": "theme.json",
+  "runtime": "theme-runtime"
+}

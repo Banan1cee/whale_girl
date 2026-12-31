@@ -372,7 +372,9 @@ class _MomentsPageState extends State<MomentsPage> {
     try {
       final contacts = await momentsOperations.contacts();
       if (!mounted) return;
-      final selected = await showDialog<List<Map<String, dynamic>>>(
+      final selected = await showLauncherDialog<List<Map<String, dynamic>>>(
+        variant: 'moments',
+        title: '选择白名单联系人',
         context: context,
         builder: (context) => _CommentContactsDialog(contacts: contacts),
       );
@@ -1063,7 +1065,9 @@ class _MomentsPageState extends State<MomentsPage> {
     try {
       final contacts = await momentsOperations.contacts();
       if (!mounted) return;
-      final selected = await showDialog<List<Map<String, dynamic>>>(
+      final selected = await showLauncherDialog<List<Map<String, dynamic>>>(
+        variant: 'momentsContacts',
+        title: '选择白名单联系人',
         context: context,
         builder: (context) => _CommentContactsDialog(contacts: contacts),
       );
@@ -1364,6 +1368,18 @@ class _MomentsPageState extends State<MomentsPage> {
       'refresh': ThemeFeatureAction('刷新朋友圈设置', _loadSettings),
       'read': ThemeFeatureAction('读取朋友圈缓存', _reading ? null : _read),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _reading || _commentBusy, summary: {
+        'enabled': _enabled,
+        'autoLike': _autoLike,
+        'autoReadHours': _autoReadHours,
+        'pending': _pendingComments.length,
+        'contacts': _whitelist.length,
+        'posts': _posts.length,
+        'configured': _policyReady
+      });
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     return PageScroll(
       child: Column(

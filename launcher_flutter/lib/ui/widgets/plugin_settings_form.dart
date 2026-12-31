@@ -252,7 +252,9 @@ class _PluginSettingsFormState extends State<PluginSettingsForm> {
                           } on FormatException {
                             /* WPF falls back to white for invalid drafts. */
                           }
-                          final selected = await showDialog<String>(
+                          final selected = await showLauncherDialog<String>(
+                              variant: 'pluginChoice',
+                              title: '调色',
                               context: context,
                               barrierDismissible: false,
                               builder: (_) =>

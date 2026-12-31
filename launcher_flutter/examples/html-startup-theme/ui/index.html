@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>玻璃轨道</title>
+<style>
+body{display:grid;place-items:center;margin:0;min-height:100vh;background:#19191e;color:#f6f6fb;font-family:"Segoe UI","Microsoft YaHei",sans-serif}
+main{width:248px;text-align:center}
+.orbit{position:relative;display:grid;place-items:center;width:136px;height:136px;margin:auto}
+video,.orbit img{position:absolute;width:100%;height:100%;border-radius:50%}
+svg{position:relative;width:62px}
+h1{font-size:22px;font-weight:600;letter-spacing:2px;margin:8px 0 26px}
+.track{background:#393941;border-radius:4px;overflow:hidden}
+i{display:block;width:100%;height:3px;transform-origin:left;background:linear-gradient(90deg,#8473fc,#bdb2ff);transition:transform .17s ease-out;transform:scaleX(0)}
+p{font-size:13px;color:#b1b1bd}
+@media(prefers-reduced-motion:reduce){video,.orbit img{display:none}i{transition:none}}
+</style></head><body><main>
+<div class="orbit" aria-hidden="true">
+<video muted autoplay playsinline loop preload="auto" src="orbit.mp4"></video>
+<svg viewBox="0 0 48 44">
+<path fill="#8872fc" d="M2 5A22 17 0 0 1 24 22 22 17 0 0 1 2 39Z"/>
+<path fill="#b5acff" d="M46 5A22 17 0 0 0 24 22 22 17 0 0 0 46 39Z"/>
+<path fill="#6051cf" d="M2 39V22h22Q23 39 2 39Z"/>
+<path fill="#ffb632" d="M24 22Q25 5 46 5v17Z"/>
+<circle cx="24" cy="22" r="7.6" fill="#ff613b"/>
+</svg></div>
+<h1>鲸鲸</h1><div class="track"><i></i></div><p role="status">正在准备工作台</p>
+</main><script>
+const clip=document.querySelector('video');
+function fallback(){
+  if(!clip.isConnected)return;
+  const image=new Image();image.alt='';image.src='orbit.gif';image.onerror=()=>image.remove();clip.replaceWith(image);
+}
+clip.onerror=fallback;
+if(matchMedia('(prefers-reduced-motion: reduce)').matches)clip.remove();
+else clip.play().catch(fallback);
+function update(){
+  const step=window.whaleStartupStep||0;
+  document.querySelector('p').textContent=['正在准备工作台','正在加载外观与主题','正在连接本地服务','正在绘制工作台'][step];
+  document.querySelector('i').style.transform='scaleX('+step/4+')';
+}
+addEventListener('whale:startup',update);update();
+</script></body></html>

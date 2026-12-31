@@ -429,39 +429,33 @@ class _BridgePageState extends State<BridgePage> {
       final config = response['config'] as Map<String, dynamic>? ?? {};
       _whitelistOnly = (config['wechat'] as Map?)?['whitelistOnly'] == true;
       if (!mounted) return;
-      final kind = await showDialog<String>(
+      final kind = await showLauncherDialog<String>(
+          variant: 'bridgeScope',
+          title: '发言范围 · 黑白名单',
           context: context,
           builder: (dialogContext) => LauncherDialog(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const H2('发言范围 · 黑白名单'),
-                    const SizedBox(height: 12),
-                    StatefulBuilder(
-                        builder: (context, update) => LauncherCheckbox(
-                            value: _whitelistOnly,
-                            label: '仅白名单可发言',
-                            onChanged: (value) async {
-                              final ok = await c
-                                  .savePatch({'wechat.whitelistOnly': value});
-                              if (ok && dialogContext.mounted) {
-                                update(() => _whitelistOnly = value);
-                              }
-                            })),
-                    const SizedBox(height: 12),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      LauncherButton('黑名单',
-                          onPressed: () => Navigator.pop(
-                              dialogContext, 'group.mutedGroups')),
-                      LauncherButton('白名单',
-                          onPressed: () =>
-                              Navigator.pop(dialogContext, 'care.whitelist')),
-                      LauncherButton('关闭',
-                          onPressed: () => Navigator.pop(dialogContext)),
-                    ]),
-                  ],
-                ),
+                title: const H2('发言范围 · 黑白名单'),
+                actions: [
+                  LauncherButton('黑名单',
+                      onPressed: () =>
+                          Navigator.pop(dialogContext, 'group.mutedGroups')),
+                  LauncherButton('白名单',
+                      onPressed: () =>
+                          Navigator.pop(dialogContext, 'care.whitelist')),
+                  LauncherButton('关闭',
+                      onPressed: () => Navigator.pop(dialogContext)),
+                ],
+                child: StatefulBuilder(
+                    builder: (context, update) => LauncherCheckbox(
+                        value: _whitelistOnly,
+                        label: '仅白名单可发言',
+                        onChanged: (value) async {
+                          final ok = await c
+                              .savePatch({'wechat.whitelistOnly': value});
+                          if (ok && dialogContext.mounted) {
+                            update(() => _whitelistOnly = value);
+                          }
+                        })),
               ));
       if (kind == null) return;
       _scopeKind = kind;
@@ -472,7 +466,9 @@ class _BridgePageState extends State<BridgePage> {
         ..addAll(values is List ? values.whereType<String>() : <String>[]);
       final contacts = await c.api.contacts();
       if (!mounted) return;
-      final saved = await showDialog<bool>(
+      final saved = await showLauncherDialog<bool>(
+        variant: 'bridgeContacts',
+        title: kind == 'care.whitelist' ? '发言范围 · 白名单' : '发言范围 · 黑名单',
         context: context,
         barrierColor: Colors.black.withValues(alpha: 0.6),
         builder: (context) => _ContactsDialog(
@@ -536,6 +532,20 @@ class _BridgePageState extends State<BridgePage> {
               ? null
               : _bindManually),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _loadingAccounts || _scanningAccounts, summary: {
+        'accounts': _accounts.length,
+        'switching': _switchLocked,
+        'whitelistOnly': _whitelistOnly,
+        'logs': c.logs.length,
+        'paused': c.logPaused,
+        'configured': _configLoaded,
+        'unhide': _unhide,
+        'verify': _verify,
+        'strip': _strip
+      });
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     final logs = _filteredLogs;
     return AutoSaveForm(
@@ -945,12 +955,8 @@ class _ContactsDialogState extends State<_ContactsDialog> {
     }).toList();
     return LauncherDialog(
         width: 590,
-        title: Row(children: [
-          Expanded(child: H2(widget.whitelist ? '发言范围 · 白名单' : '发言范围 · 黑名单')),
-          IconButton(
-              onPressed: () => Navigator.pop(context, false),
-              icon: const Icon(Icons.close, size: 18)),
-        ]),
+        title: H2(widget.whitelist ? '发言范围 · 白名单' : '发言范围 · 黑名单'),
+        onClose: () => Navigator.pop(context, false),
         actions: [
           Small(_allMuted ? '全部静音' : '已选 ${_selected.length} 个'),
           LauncherButton('取消', onPressed: () => Navigator.pop(context, false)),

@@ -1,6 +1,6 @@
 # 鲸鲸 Flutter 启动器
 
-当前源码版本为 `4.9.0`（`package.json` 与 `launcher_flutter/pubspec.yaml` 一致）。
+Windows 源码版本见 [package.json](../package.json)，启动器版本见 [pubspec.yaml](pubspec.yaml)。已发布功能请查阅 [Releases](https://github.com/Banan1cee/whale_girl/releases)。
 Windows 安装包入口已切换到 Flutter；仓库根的旧 WPF 源码停止功能维护，仅保留作历史参考。
 Linux 平台工程继续保留，macOS 只保留应用壳（当前没有 macOS 微信桥接，界面会明确显示不可用）。
 
@@ -24,11 +24,16 @@ Windows 运行包保留 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，Flu
   仍只允许本机回环。设置页不再渲染知识库面板。自动记忆只读取当前聊天中当前说话人的内容，
   不存在跨会话共享池。
 - 表情包：单图标注、按含义选图、整类或多选制包、本地 ZIP 导入和表情包市场（独立
-  `index-stickers.json`）。说明见 [表情包制作与分享](../docs/表情包制作与分享.md)。
+  `index-stickers.json`）。「最近发图」可查看投递结果，符合条件时可手动补发原图。说明见 [表情包制作与分享](../docs/表情包制作与分享.md)。
 - 插件与主题：插件市场读取真实 `index-v5.json`，支持镜像下载、大小与 SHA-256 校验、本地 ZIP
   安装、设置、启停、卸载和可回滚快照。“从本地安装…”在插件市场页；已安装主题在「外观与主题」
   页切换与恢复。主题是独立的 `kind: "theme"` 包，支持全局颜色/字体/尺寸 token、HTML/动态壁纸、
   声明式 Flutter Widget、Dart Flutter Widget、HTML 页面、包内脚本与主题 SDK 权限。
+  Windows 版在「外观与主题」提供原生外观与内置的[鲸鲸 · 玻璃构成](examples/whalehaus)。
+  内置资源直接随 Flutter 发布，与市场下载的同名包分别保存偏好。插件市场管理主题文件。
+  4.10.0 支持导入单个 HTML 壁纸、JSON 样式和多文件 ZIP。通用 HTML 主题仍可声明其他平台。
+  安装、启停和卸载插件后，市场和主题页会同步更新。插件换包后需重新授权。
+  完整主题可以保留当前界面试载新版，失败时仍可操作原页面。
 - 状态、提醒、朋友圈、诊断与更新检查均已接线；更新检查优先读取正式 Release 清单并短暂复用
   成功结果，应用版本读取安装目录 `package.json`。具体平台能力以 `lib/platform/` 的实现为准。
 - 系统拒绝写入原 `data/plugins` 时自动回退到用户可写目录，原配置目录仍优先读取。
@@ -40,8 +45,7 @@ Windows 运行包保留 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，Flu
 - [HTML 主题 SDK](docs/theme-sdk.md) 与 [SDK 操作说明](docs/theme-sdk-operations.md)：接口、事件、
   权限、原生确认、错误与验证边界；编辑器类型声明见 [`docs/whale.d.ts`](docs/whale.d.ts)。
 - [业务页面与主题接口映射](docs/theme-business-interfaces.md)：各原生页面已实现的主题能力与限制。
-- 示例：`examples/html-full-theme`、`html-light-theme`、`html-minimal-theme`、
-  `html-partial-theme`、`color-theme`。校验与打包命令见开发文档。
+- 内置 [Whalehaus 2.2.0](examples/whalehaus) 的资源结构、校验方法和打包命令见[开发文档](docs/theme-development.md)。
 
 ## 验证
 
@@ -57,6 +61,7 @@ node scripts/test-local-configuration.cjs
 
 ```powershell
 node tests/flutter-settings-contract.test.js
+node tests/theme-webview-frames.test.js
 node scripts/check-layers.js
 ```
 
@@ -64,6 +69,11 @@ node scripts/check-layers.js
 串行保存。
 
 ## Windows 构建
+
+Windows 启动器在第一次打开网页时创建图形设备。Flutter 3.50.2 会提示独立界面线程选项将来可能移除。
+当前构建用它隔离 WebView2 初始化期间的平台线程等待。若 SDK 缺少该选项，启动器沿用引擎默认调度。
+升级引擎或网页插件时，请复测首次应用主题、隐藏与恢复页面、加载途中关窗和就绪后立即关窗。
+Windows 专用处理都在 `windows/`，通用 HTML 主题按平台选择资源通道。
 
 从仓库根目录构建 Windows 启动器，版本读取本地 `package.json`：
 

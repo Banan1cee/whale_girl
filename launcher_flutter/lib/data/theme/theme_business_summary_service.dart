@@ -8,12 +8,14 @@ class ThemeBusinessSummaryService {
   ThemeBusinessSummaryService({
     required this.readSnapshot,
     required this.loadInstalled,
+    this.isCurrentTheme,
     required this.hasPermission,
     required this.isActive,
   });
 
   final FutureOr<LauncherRuntimeSnapshot> Function() readSnapshot;
   final Future<List<InstalledPlugin>> Function() loadInstalled;
+  final bool Function(InstalledPlugin item)? isCurrentTheme;
   final bool Function(String permission) hasPermission;
   final bool Function() isActive;
 
@@ -84,7 +86,9 @@ class ThemeBusinessSummaryService {
           'name': item.manifest.name,
           'version': item.manifest.version,
           'kind': item.manifest.isTheme ? 'theme' : 'plugin',
-          'enabled': item.enabled,
+          'enabled': item.manifest.isTheme
+              ? (isCurrentTheme?.call(item) ?? item.enabled)
+              : item.enabled,
         }),
     ]);
   }

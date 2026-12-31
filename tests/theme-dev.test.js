@@ -87,6 +87,17 @@ async function main() {
       const colorHtml = await (await fetch(`http://127.0.0.1:${colorServer.address().port}/`)).text();
       assert.match(colorHtml, /Schema 1 token preview/);
       assert.match(colorHtml, /accent/);
+      const themeFile=path.join(colorDir,'theme.json');
+      const packFile=path.join(colorDir,'plugin.json');
+      const {id,name,schema}=JSON.parse(fs.readFileSync(themeFile));
+      fs.writeFileSync(themeFile,JSON.stringify({id,name,schema,dialog:{confirm:{text:'收下'}}}));
+      assert.throws(()=>validate(colorDir),/4\.10\.0/);
+      const manifest=JSON.parse(fs.readFileSync(packFile));
+      fs.writeFileSync(packFile,JSON.stringify({...manifest,minAppVersion:'4.10.0'}));
+      assert.equal(validate(colorDir).files.size,2);
+      const popupHtml=await (await fetch(`http://127.0.0.1:${colorServer.address().port}/`)).text();
+      assert.match(popupHtml,/whale\.dialogs\.confirm/);
+      assert.match(popupHtml,/预览弹窗/);
     } finally { await new Promise(resolve => colorServer.close(resolve)); fs.rmSync(colorDir, {recursive: true, force: true}); }
     console.log('Theme developer tooling tests passed');
   } finally {fs.rmSync(temp, {recursive: true, force: true});}

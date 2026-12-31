@@ -69,6 +69,11 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
   @override
   Widget build(BuildContext context) => AutoSaveForm(
       key: _form,
+      rules: {
+        _accentColor: colorError,
+        _tintColor: colorError,
+        _textColor: colorError,
+      },
       save: _saveAppearance,
       child: _appearanceCard(LauncherTheme.of(context).colors));
   void _restoreAppearanceDraft() {
@@ -132,6 +137,9 @@ class _BuiltInAppearanceEditorState extends State<BuiltInAppearanceEditor> {
           '清除背景', _appearance.backdrop.isEmpty ? null : _clearBackdrop),
       'save': ThemeFeatureAction('保存内置外观', () => _form.currentState?.submit()),
     });
+    if (ThemeFeatureScope.of(context)?.document == true) {
+      return const SizedBox.shrink();
+    }
     return LauncherCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

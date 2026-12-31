@@ -19,7 +19,7 @@ import 'package:whale_launcher/ui/widgets/launcher_theme_surface.dart';
 void main() {
   for (final full in [true, false]) {
     testWidgets(
-        '${full ? 'full' : 'partial'} theme rule updates require native consent and fixed config keys',
+        '${full ? 'full' : 'partial'} theme rule updates follows native flow with a single validated write',
         (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1;
@@ -92,21 +92,6 @@ void main() {
       final capabilities = host.onThemeRequest!(
           {'method': 'capabilities.get', 'params': <String, Object?>{}});
       expect((capabilities['result'] as Map)['reminderSettingsWrite'], true);
-      final cancelled = Future.value(host.onThemeAsyncRequest!({
-        'method': 'reminders.updateSettings',
-        'params': <String, Object?>{
-          'patch': {'enabled': true}
-        },
-      }));
-      await tester.pumpAndSettle();
-      expect(find.text('主题请求修改提醒规则'), findsOneWidget);
-      expect(find.textContaining('启用：开启'), findsOneWidget);
-      expect(writes, isEmpty);
-      await tester.tap(find.text('取消').last);
-      await tester.pumpAndSettle();
-      expect((await cancelled)['error'], {'code': 'PERMISSION_DENIED'});
-      expect(writes, isEmpty);
-
       final approved = Future.value(host.onThemeAsyncRequest!({
         'method': 'reminders.updateSettings',
         'params': <String, Object?>{
@@ -114,11 +99,8 @@ void main() {
         },
       }));
       await tester.pumpAndSettle();
-      expect(find.text('主题请求修改提醒规则'), findsOneWidget);
-      expect(find.textContaining('启用：开启'), findsOneWidget);
-      expect(writes, isEmpty);
-      await tester.tap(find.text('确认').last);
-      await tester.pumpAndSettle();
+      expect(find.text('主题请求修改提醒规则'), findsNothing);
+      expect(writes, hasLength(1));
       expect(await approved, {'ok': true, 'result': null});
       expect(writes, [
         {

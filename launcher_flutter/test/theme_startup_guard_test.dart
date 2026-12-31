@@ -36,4 +36,18 @@ void main() {
     expect(ThemeStartupGuard(directory.path).needsRecovery, isTrue);
     expect(selection.readAsStringSync(), 'saved');
   });
+
+  test('主动关窗只取消本轮加载，保留此前崩溃或加载失败的保护', () {
+    final directory = Directory.systemTemp.createTempSync('theme-close-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final guard = ThemeStartupGuard(directory.path)..begin('example');
+    final reopened = ThemeStartupGuard(directory.path)..cancelLoading();
+    expect(reopened.needsRecovery, isTrue);
+    guard.cancelLoading();
+    expect(reopened.needsRecovery, isFalse);
+    guard.begin('example');
+    guard.markFailed('example');
+    guard.cancelLoading();
+    expect(reopened.needsRecovery, isTrue);
+  });
 }

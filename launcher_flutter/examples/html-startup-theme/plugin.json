@@ -1,0 +1,12 @@
+{
+  "format": "whale-plugin/1",
+  "kind": "theme",
+  "id": "glass-orbit",
+  "name": "玻璃轨道 · 启动动画",
+  "author": "Whale Girl",
+  "version": "1.1.0",
+  "minAppVersion": "4.10.0",
+  "description": "独立启动动画，适用于支持 startup 局部页面的 4.10 配套版。",
+  "entry": "theme.json",
+  "runtime": "theme-runtime"
+}

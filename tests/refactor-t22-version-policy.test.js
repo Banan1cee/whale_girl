@@ -43,13 +43,18 @@ test('bump CLI arithmetic and writes are exercised only through in-memory filesy
   const vm = require('node:vm');
   const source = fs.readFileSync(path.join(root, 'scripts/bump-version.js'), 'utf8');
   const writes = new Map();
-  const fakeFs = { readFileSync: (file) => file.endsWith('package.json') ? '{"version":"4.1.2.1"}' : '# history\n\n## 4.1.2.1\n\nfixture old notes\n',
+  const fakeFs = { readFileSync: (file) => file.endsWith('release-manifest.json') ? '{"latest":"4.1.2"}'
+      : file.endsWith('pubspec.yaml') ? 'name: whale_launcher\nversion: 4.1.2+1\n'
+      : file.endsWith('package.json') ? '{"version":"4.1.2.1"}' : '# history\n\n## 4.1.2.1\n\nfixture old notes\n\n## 4.1.2\n> 已发布（GitHub Releases）\n\n- fixture\n',
     writeFileSync: (file, text) => writes.set(file, text) };
   vm.runInNewContext(source, { __dirname: path.join(root, 'scripts'),
-    require: (id) => id === 'node:fs' ? fakeFs : id === './version-policy' ? require('../scripts/version-policy') : require(id),
+    require: (id) => id === 'node:fs' ? fakeFs : id === './release-notes' ? require('../scripts/release-notes')
+      : id === './version-policy' ? require('../scripts/version-policy') : require(id),
     process: { argv: ['node', 'bump-version.js', 'fixture change', '--level=hotfix'], exit(code) { throw new Error('unexpected exit ' + code); } },
     console: { log() {}, error() {} } });
-  assert.equal(writes.size, 2);
+  assert.equal(writes.size, 3);
+  assert.match(writes.get(path.join(root, 'launcher_flutter/pubspec.yaml')), /^version: 4\.1\.2\+2$/m);
+  assert.match(writes.get(path.join(root, 'docs/CHANGELOG.md')), /### 修复\n\n- fixture change\n\n## 4\.1\.2\.1\n> 未发布/);
   assert.equal(JSON.parse(writes.get(path.join(root, 'package.json'))).version, '4.1.2.2');
   assert.match(writes.get(path.join(root, 'docs/CHANGELOG.md')), /^## 4\.1\.2\.2\n/m);
 });

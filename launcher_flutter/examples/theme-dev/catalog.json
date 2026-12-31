@@ -1,5 +1,653 @@
 {
   "sdk": "1.1.0",
+  "dialogStyle": {
+    "minAppVersion": "4.10.0",
+    "routes": [
+      "confirm",
+      "danger",
+      "prompt",
+      "picker",
+      "close",
+      "contacts",
+      "owners",
+      "permissions",
+      "pluginDisclaimer",
+      "pluginChoice",
+      "update",
+      "announcement",
+      "announcementCenter",
+      "link",
+      "bridgeScope",
+      "bridgeContacts",
+      "diagnostics",
+      "moments",
+      "momentsContacts",
+      "delivery",
+      "recognition",
+      "stickerMeaning",
+      "stickerMatch",
+      "packExport",
+      "packPreview",
+      "menu",
+      "alert",
+      "editor",
+      "commands",
+      "choice"
+    ],
+    "style": {
+      "surface": "color",
+      "border": "color",
+      "borderWidth": [
+        0,
+        6
+      ],
+      "corner": [
+        0,
+        24
+      ],
+      "padding": [
+        0,
+        40
+      ],
+      "surfaceEnd": "color",
+      "angle": [
+        0,
+        360
+      ],
+      "opacity": [
+        0.72,
+        1
+      ],
+      "blur": [
+        0,
+        30
+      ],
+      "shadow": "color",
+      "elevation": [
+        0,
+        40
+      ],
+      "shadowOpacity": [
+        0,
+        0.85
+      ],
+      "barrier": "color",
+      "barrierOpacity": [
+        0,
+        0.95
+      ],
+      "width": [
+        240,
+        1680
+      ],
+      "inset": [
+        4,
+        72
+      ],
+      "gap": [
+        0,
+        36
+      ],
+      "divider": "color",
+      "dividerWidth": [
+        0,
+        6
+      ],
+      "accent": "color",
+      "muted": "color",
+      "dangerColor": "color",
+      "position": [
+        "center",
+        "left",
+        "right",
+        "top",
+        "bottom",
+        "topLeft",
+        "topRight",
+        "bottomLeft",
+        "bottomRight"
+      ],
+      "motion": [
+        "none",
+        "fade",
+        "scale",
+        "slideUp",
+        "slideDown",
+        "slideLeft",
+        "slideRight"
+      ],
+      "duration": [
+        0,
+        600
+      ],
+      "layout": [
+        "wrap",
+        "row",
+        "stack"
+      ],
+      "actionGap": [
+        0,
+        32
+      ],
+      "actionAlign": [
+        "start",
+        "center",
+        "end",
+        "spaceBetween",
+        "spaceAround"
+      ],
+      "reverse": "bool",
+      "title": "title",
+      "body": "body",
+      "caption": "font",
+      "input": "input",
+      "header": "box",
+      "footer": "box",
+      "button": "button",
+      "confirm": "button",
+      "cancel": "button",
+      "danger": "button",
+      "labels": "labels",
+      "menu": "menu",
+      "borderStyle": [
+        "solid",
+        "none",
+        "double",
+        "dashed",
+        "dotted"
+      ],
+      "titleGap": [
+        0,
+        40
+      ],
+      "anchor": [
+        "top",
+        "bottom",
+        "left",
+        "right"
+      ],
+      "stripe": "color",
+      "stripeWidth": [
+        0,
+        14
+      ],
+      "bodyPadding": [
+        0,
+        40
+      ],
+      "actions": "actions",
+      "controls": "controls"
+    },
+    "font": {
+      "color": "color",
+      "family": [
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Segoe UI",
+        "SimSun"
+      ],
+      "size": [
+        10,
+        32
+      ],
+      "weight": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "lineHeight": [
+        1,
+        2.2
+      ],
+      "letterSpacing": [
+        -1,
+        4
+      ],
+      "align": [
+        "start",
+        "center",
+        "end"
+      ],
+      "italic": "bool"
+    },
+    "box": {
+      "surface": "color",
+      "border": "color",
+      "borderWidth": [
+        0,
+        6
+      ],
+      "corner": [
+        0,
+        48
+      ],
+      "padding": [
+        0,
+        40
+      ]
+    },
+    "button": {
+      "color": "color",
+      "family": [
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Segoe UI",
+        "SimSun"
+      ],
+      "size": [
+        10,
+        32
+      ],
+      "weight": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "lineHeight": [
+        1,
+        2.2
+      ],
+      "letterSpacing": [
+        -1,
+        4
+      ],
+      "align": [
+        "start",
+        "center",
+        "end"
+      ],
+      "italic": "bool",
+      "surface": "color",
+      "border": "color",
+      "borderWidth": [
+        0,
+        6
+      ],
+      "corner": [
+        0,
+        48
+      ],
+      "padding": [
+        0,
+        40
+      ],
+      "height": [
+        24,
+        76
+      ],
+      "minWidth": [
+        0,
+        260
+      ],
+      "hover": "color",
+      "pressed": "color",
+      "focus": "color",
+      "disabled": "color",
+      "disabledColor": "color",
+      "icon": [
+        "none",
+        "check",
+        "close",
+        "back",
+        "next",
+        "save",
+        "edit",
+        "trash",
+        "info",
+        "warning",
+        "star",
+        "heart",
+        "add",
+        "refresh",
+        "bolt",
+        "download",
+        "settings",
+        "palette",
+        "search",
+        "lock",
+        "circle"
+      ],
+      "iconSize": [
+        10,
+        28
+      ],
+      "text": "label",
+      "iconColor": "color",
+      "iconPosition": [
+        "start",
+        "end"
+      ],
+      "borderStyle": [
+        "solid",
+        "none",
+        "double",
+        "dashed",
+        "dotted"
+      ]
+    },
+    "title": {
+      "color": "color",
+      "family": [
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Segoe UI",
+        "SimSun"
+      ],
+      "size": [
+        10,
+        32
+      ],
+      "weight": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "lineHeight": [
+        1,
+        2.2
+      ],
+      "letterSpacing": [
+        -1,
+        4
+      ],
+      "align": [
+        "start",
+        "center",
+        "end"
+      ],
+      "italic": "bool",
+      "text": "titleText",
+      "icon": [
+        "none",
+        "check",
+        "close",
+        "back",
+        "next",
+        "save",
+        "edit",
+        "trash",
+        "info",
+        "warning",
+        "star",
+        "heart",
+        "add",
+        "refresh",
+        "bolt",
+        "download",
+        "settings",
+        "palette",
+        "search",
+        "lock",
+        "circle"
+      ],
+      "iconSize": [
+        10,
+        44
+      ],
+      "iconColor": "color"
+    },
+    "body": {
+      "color": "color",
+      "family": [
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Segoe UI",
+        "SimSun"
+      ],
+      "size": [
+        10,
+        32
+      ],
+      "weight": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "lineHeight": [
+        1,
+        2.2
+      ],
+      "letterSpacing": [
+        -1,
+        4
+      ],
+      "align": [
+        "start",
+        "center",
+        "end"
+      ],
+      "italic": "bool",
+      "text": "bodyText"
+    },
+    "input": {
+      "color": "color",
+      "family": [
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Segoe UI",
+        "SimSun"
+      ],
+      "size": [
+        10,
+        32
+      ],
+      "weight": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "lineHeight": [
+        1,
+        2.2
+      ],
+      "letterSpacing": [
+        -1,
+        4
+      ],
+      "align": [
+        "start",
+        "center",
+        "end"
+      ],
+      "italic": "bool",
+      "surface": "color",
+      "border": "color",
+      "borderWidth": [
+        0,
+        6
+      ],
+      "corner": [
+        0,
+        48
+      ],
+      "padding": [
+        0,
+        40
+      ],
+      "height": [
+        32,
+        76
+      ],
+      "hint": "color",
+      "focus": "color",
+      "cursor": "color",
+      "label": "color"
+    },
+    "menu": {
+      "surface": "color",
+      "border": "color",
+      "borderWidth": [
+        0,
+        6
+      ],
+      "corner": [
+        0,
+        48
+      ],
+      "padding": [
+        0,
+        40
+      ],
+      "color": "color",
+      "family": [
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Segoe UI",
+        "SimSun"
+      ],
+      "size": [
+        10,
+        32
+      ],
+      "weight": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "lineHeight": [
+        1,
+        2.2
+      ],
+      "letterSpacing": [
+        -1,
+        4
+      ],
+      "align": [
+        "start",
+        "center",
+        "end"
+      ],
+      "italic": "bool",
+      "hover": "color",
+      "selected": "color",
+      "shadow": "color",
+      "elevation": [
+        0,
+        40
+      ]
+    },
+    "overrides": [
+      "variants",
+      "byTitle",
+      "dark"
+    ],
+    "controls": {
+      "checkbox": "checkbox",
+      "dropdown": "dropdown",
+      "slider": "slider",
+      "chip": "chip",
+      "switch": "switch",
+      "progress": "progress"
+    },
+    "checkbox": {
+      "size": [
+        12,
+        28
+      ],
+      "radius": [
+        0,
+        12
+      ],
+      "gap": [
+        2,
+        20
+      ],
+      "style": [
+        "box",
+        "switch"
+      ]
+    },
+    "dropdown": {
+      "height": [
+        28,
+        72
+      ],
+      "radius": [
+        0,
+        28
+      ],
+      "padding": [
+        4,
+        24
+      ]
+    },
+    "slider": {
+      "trackHeight": [
+        2,
+        12
+      ],
+      "thumbRadius": [
+        6,
+        18
+      ]
+    },
+    "chip": {
+      "height": [
+        24,
+        48
+      ],
+      "radius": [
+        0,
+        24
+      ]
+    },
+    "switch": {
+      "padding": [
+        0,
+        16
+      ],
+      "tapTarget": [
+        "shrink",
+        "padded"
+      ]
+    },
+    "progress": {
+      "thickness": [
+        1,
+        12
+      ],
+      "radius": [
+        0,
+        12
+      ]
+    }
+  },
   "permissions": [
     "runtime.read",
     "runtime.control",
@@ -10,6 +658,7 @@
     "reminders.read",
     "reminders.write",
     "stickers.read",
+    "stickers.preview",
     "stickers.write",
     "diagnostics.read",
     "plugins.read",
@@ -174,9 +823,10 @@
       "id": "stickers.gallery",
       "page": "stickers",
       "label": "图库",
-      "keywords": "添加 编辑 图片 标签 重扫",
+      "keywords": "添加 编辑 图片 标签 重扫 最近发图 重试",
       "actions": [
         "refresh",
+        "recent",
         "rescan",
         "add",
         "directory",
@@ -588,17 +1238,15 @@
       "id": "plugins.themes",
       "page": "plugins",
       "label": "主题包",
-      "keywords": "安装 详情",
+      "keywords": "安装 下载 更新 卸载 详情",
       "actions": [
         "refresh",
         "install",
-        "toggle",
         "terms",
         "discover",
         "installed",
         "details",
         "manage",
-        "toggleItem",
         "uninstall",
         "installFromMarket",
         "favorite",
@@ -611,11 +1259,13 @@
     {
       "id": "themes.installed",
       "page": "themes",
-      "label": "我的主题",
-      "keywords": "启用 配置 预览",
+      "label": "切换主题",
+      "keywords": "我的主题 内置 下载 启用 配置 预览 启动动画 开屏",
       "actions": [
         "refresh",
-        "apply"
+        "apply",
+        "restore",
+        "startup"
       ]
     },
     {
@@ -757,6 +1407,811 @@
       ]
     }
   ],
+  "models": {
+    "status.overview": {
+      "permission": "runtime.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "status.activity": {
+      "permission": "runtime.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "status.usage": {
+      "permission": "runtime.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "status.host": {
+      "permission": "runtime.read",
+      "requests": [
+        "refresh",
+        "refreshHost",
+        "displayOff",
+        "guide"
+      ]
+    },
+    "persona.presets": {
+      "permission": "persona.read",
+      "requests": [
+        "refresh",
+        "export",
+        "exportPrompt"
+      ]
+    },
+    "persona.profile": {
+      "permission": "persona.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "persona.owners": {
+      "permission": "persona.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "persona.appearance": {
+      "permission": "persona.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "persona.expression": {
+      "permission": "persona.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "persona.memory": {
+      "permission": "persona.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "persona.knowledge": {
+      "permission": "persona.read",
+      "requests": []
+    },
+    "stickers.gallery": {
+      "permission": "stickers.read",
+      "requests": [
+        "refresh",
+        "recent",
+        "rescan",
+        "add",
+        "directory",
+        "importMeanings",
+        "exportMeanings",
+        "share",
+        "openFolder",
+        "editImage",
+        "toggleImage",
+        "deleteImage",
+        "data"
+      ]
+    },
+    "stickers.rules": {
+      "permission": "stickers.read",
+      "requests": [
+        "refresh",
+        "rescan",
+        "directory",
+        "data"
+      ]
+    },
+    "stickers.packs": {
+      "permission": "stickers.read",
+      "requests": [
+        "refresh",
+        "rescan",
+        "directory",
+        "share",
+        "previewPack",
+        "togglePack",
+        "rebuildPack",
+        "uninstallPack"
+      ]
+    },
+    "voice.delivery": {
+      "permission": "voice.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "voice.model": {
+      "permission": "voice.read",
+      "requests": [
+        "refresh",
+        "keyPage"
+      ]
+    },
+    "voice.devices": {
+      "permission": "voice.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "moments.assistant": {
+      "permission": "moments.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "moments.proactive": {
+      "permission": "moments.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "moments.publish": {
+      "permission": "moments.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "moments.cache": {
+      "permission": "moments.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "moments.interact": {
+      "permission": "moments.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "reminders.list": {
+      "permission": "reminders.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "reminders.rules": {
+      "permission": "reminders.settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "reminders.diary": {
+      "permission": "reminders.settings.read",
+      "requests": [
+        "refresh",
+        "folder"
+      ]
+    },
+    "reminders.care": {
+      "permission": "reminders.settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "reminders.group": {
+      "permission": "reminders.settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "bridge.accounts": {
+      "permission": "bridge.read",
+      "requests": [
+        "refresh",
+        "switchAccount",
+        "restart"
+      ]
+    },
+    "bridge.compatibility": {
+      "permission": "bridge.read",
+      "requests": [
+        "refresh",
+        "bind",
+        "data"
+      ]
+    },
+    "bridge.delivery": {
+      "permission": "bridge.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "bridge.scope": {
+      "permission": "bridge.read",
+      "requests": [
+        "refresh",
+        "contacts"
+      ]
+    },
+    "bridge.console": {
+      "permission": "bridge.read",
+      "requests": [
+        "refresh",
+        "pause",
+        "clear",
+        "copy",
+        "logFile"
+      ]
+    },
+    "diagnostics.checks": {
+      "permission": "diagnostics.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "diagnostics.logs": {
+      "permission": "diagnostics.read",
+      "requests": [
+        "refresh",
+        "export",
+        "clear",
+        "copy"
+      ]
+    },
+    "diagnostics.environment": {
+      "permission": "diagnostics.read",
+      "requests": [
+        "refresh",
+        "data"
+      ]
+    },
+    "diagnostics.maintenance": {
+      "permission": "diagnostics.read",
+      "requests": [
+        "refresh",
+        "backup",
+        "restore",
+        "reset"
+      ]
+    },
+    "plugins.overview": {
+      "permission": "plugins.read",
+      "requests": [
+        "refresh",
+        "install",
+        "toggle",
+        "toggleItem",
+        "uninstall",
+        "installFromMarket",
+        "favorite",
+        "discuss",
+        "rollback"
+      ]
+    },
+    "plugins.plugins": {
+      "permission": "plugins.read",
+      "requests": [
+        "refresh",
+        "install",
+        "toggle",
+        "toggleItem",
+        "uninstall",
+        "installFromMarket",
+        "favorite",
+        "discuss"
+      ]
+    },
+    "plugins.personas": {
+      "permission": "plugins.read",
+      "requests": [
+        "refresh",
+        "install",
+        "toggle",
+        "managePersona"
+      ]
+    },
+    "plugins.stickers": {
+      "permission": "plugins.read",
+      "requests": [
+        "refresh",
+        "install",
+        "toggleItem",
+        "rebuild",
+        "uninstall"
+      ]
+    },
+    "plugins.themes": {
+      "permission": "plugins.read",
+      "requests": [
+        "refresh",
+        "install",
+        "uninstall",
+        "installFromMarket",
+        "favorite",
+        "discuss",
+        "rollback"
+      ]
+    },
+    "themes.installed": {
+      "permission": "plugins.read",
+      "requests": [
+        "refresh",
+        "apply",
+        "restore",
+        "startup"
+      ]
+    },
+    "themes.builtin": {
+      "permission": "settings.read",
+      "requests": [
+        "refresh",
+        "restore"
+      ]
+    },
+    "settings.api.chat": {
+      "permission": "settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "settings.api.vision": {
+      "permission": "settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "settings.api.voice": {
+      "permission": "settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "settings.api.search": {
+      "permission": "settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "settings.admin": {
+      "permission": "settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "settings.advanced.group": {
+      "permission": "settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "settings.advanced.wechat": {
+      "permission": "settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "settings.advanced.web-links": {
+      "permission": "settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "settings.advanced.conversation": {
+      "permission": "settings.read",
+      "requests": [
+        "refresh"
+      ]
+    },
+    "settings.advanced.runtime": {
+      "permission": "settings.read",
+      "requests": [
+        "refresh",
+        "importMemory"
+      ]
+    },
+    "settings.system": {
+      "permission": "settings.read",
+      "requests": [
+        "update",
+        "notices",
+        "tutorial",
+        "sponsor"
+      ]
+    }
+  },
+  "pageFields": {
+    "stickers.rules": {
+      "write": "stickers.write",
+      "fields": [
+        {
+          "path": "features.stickers",
+          "label": "启用表情包",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "sticker.mode",
+          "label": "选图方式",
+          "value": "smart",
+          "kind": "select",
+          "options": [
+            {
+              "value": "category",
+              "label": "分类选图"
+            },
+            {
+              "value": "smart",
+              "label": "智能选图"
+            },
+            {
+              "value": "strict",
+              "label": "严格智能"
+            }
+          ]
+        },
+        {
+          "path": "sticker.fallback",
+          "label": "智能选图失败时按分类选择",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "sticker.ensureSend",
+          "label": "确保发送表情包",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "sticker.demandChance",
+          "label": "主动配图概率",
+          "value": 0.7,
+          "kind": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "unit": ""
+        },
+        {
+          "path": "sticker.collectReceived",
+          "label": "收集收到的表情包",
+          "value": false,
+          "kind": "bool"
+        }
+      ]
+    },
+    "reminders.diary": {
+      "write": "reminders.settings.write",
+      "fields": [
+        {
+          "path": "diary.enabled",
+          "label": "写日记",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "diary.sendToOwner",
+          "label": "发送给主人",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "diary.time",
+          "label": "写日记时间",
+          "value": "23:00",
+          "kind": "time"
+        }
+      ]
+    },
+    "reminders.care": {
+      "write": "reminders.settings.write",
+      "fields": [
+        {
+          "path": "care.enabled",
+          "label": "主动关心",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "care.onlyMaster",
+          "label": "只关心主人",
+          "value": true,
+          "kind": "bool"
+        },
+        {
+          "path": "care.allowGroups",
+          "label": "允许群聊",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "care.allowOthers",
+          "label": "允许其他联系人",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "care.everyMinutes",
+          "label": "关心间隔",
+          "value": 60,
+          "kind": "num",
+          "min": 1,
+          "max": 1440,
+          "step": 1,
+          "unit": "分钟"
+        },
+        {
+          "path": "care.jitterMinutes",
+          "label": "随机浮动",
+          "value": 10,
+          "kind": "num",
+          "min": 0,
+          "max": 180,
+          "step": 1,
+          "unit": "分钟"
+        },
+        {
+          "path": "care.maxPerDay",
+          "label": "每天上限",
+          "value": 0,
+          "kind": "num",
+          "min": 0,
+          "max": 50,
+          "step": 1,
+          "unit": "次"
+        },
+        {
+          "path": "care.quietAfterMinutes",
+          "label": "刚聊过时跳过",
+          "value": 30,
+          "kind": "num",
+          "min": 0,
+          "max": 1440,
+          "step": 1,
+          "unit": "分钟"
+        }
+      ]
+    },
+    "reminders.group": {
+      "write": "reminders.settings.write",
+      "fields": [
+        {
+          "path": "groupIdle.enabled",
+          "label": "群聊冷场时主动接话",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "groupIdle.silenceMinutes",
+          "label": "安静多久后接话",
+          "value": 60,
+          "kind": "num",
+          "min": 5,
+          "max": 1440,
+          "step": 1,
+          "unit": "分钟"
+        },
+        {
+          "path": "groupIdle.cooldownMinutes",
+          "label": "同群最短间隔",
+          "value": 120,
+          "kind": "num",
+          "min": 5,
+          "max": 1440,
+          "step": 1,
+          "unit": "分钟"
+        },
+        {
+          "path": "groupIdle.maxPerDay",
+          "label": "每群每日上限",
+          "value": 2,
+          "kind": "num",
+          "min": 1,
+          "max": 20,
+          "step": 1,
+          "unit": "次"
+        }
+      ]
+    },
+    "moments.proactive": {
+      "write": "moments.write",
+      "fields": [
+        {
+          "path": "moments.autoComment",
+          "label": "开启主动评论",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "moments.autoCommentUseImage",
+          "label": "参考配图",
+          "value": true,
+          "kind": "bool"
+        },
+        {
+          "path": "moments.autoCommentMaxPerDay",
+          "label": "每天最多",
+          "value": 3,
+          "kind": "num",
+          "min": 0,
+          "max": 20,
+          "step": 1,
+          "unit": "条"
+        },
+        {
+          "path": "moments.autoCommentMinGapMinutes",
+          "label": "最小间隔",
+          "value": 120,
+          "kind": "num",
+          "min": 5,
+          "max": 1440,
+          "step": 1,
+          "unit": "分钟"
+        },
+        {
+          "path": "moments.autoCommentMaxChars",
+          "label": "每条最多",
+          "value": 20,
+          "kind": "num",
+          "min": 4,
+          "max": 80,
+          "step": 1,
+          "unit": "字"
+        }
+      ]
+    },
+    "moments.cache": {
+      "write": "moments.write",
+      "fields": [
+        {
+          "path": "moments.autoLike",
+          "label": "自动点赞",
+          "value": true,
+          "kind": "bool"
+        },
+        {
+          "path": "moments.autoReadEveryHours",
+          "label": "自动读取",
+          "value": 0,
+          "kind": "select",
+          "options": [
+            {
+              "value": 0,
+              "label": "关闭"
+            },
+            {
+              "value": 4,
+              "label": "每 4 小时"
+            },
+            {
+              "value": 6,
+              "label": "每 6 小时"
+            },
+            {
+              "value": 12,
+              "label": "每 12 小时"
+            }
+          ]
+        },
+        {
+          "path": "moments.autoLikeMaxPerDay",
+          "label": "每天最多点赞",
+          "value": 3,
+          "kind": "num",
+          "min": 0,
+          "max": 20,
+          "step": 1,
+          "unit": "次"
+        }
+      ]
+    },
+    "bridge.compatibility": {
+      "write": "bridge.control",
+      "fields": [
+        {
+          "path": "wechat.imageFetchMode",
+          "label": "图片获取方式",
+          "value": "clear",
+          "kind": "select",
+          "options": [
+            {
+              "value": "clear",
+              "label": "本地清晰取图"
+            },
+            {
+              "value": "window",
+              "label": "窗口截图"
+            }
+          ]
+        },
+        {
+          "path": "features.pat",
+          "label": "回应拍一拍",
+          "value": false,
+          "kind": "bool"
+        },
+        {
+          "path": "pat.replyChance",
+          "label": "回话概率",
+          "value": 1,
+          "kind": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "unit": ""
+        },
+        {
+          "path": "pat.backChance",
+          "label": "回拍概率",
+          "value": 1,
+          "kind": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "unit": ""
+        },
+        {
+          "path": "pat.cooldownSec",
+          "label": "拍一拍间隔",
+          "value": 8,
+          "kind": "num",
+          "min": 0,
+          "max": 3600,
+          "step": 1,
+          "unit": "秒"
+        },
+        {
+          "path": "pat.maxPerHour",
+          "label": "每小时次数上限",
+          "value": 0,
+          "kind": "num",
+          "min": 0,
+          "max": 200,
+          "step": 1,
+          "unit": "次"
+        }
+      ]
+    },
+    "bridge.delivery": {
+      "write": "bridge.control",
+      "fields": [
+        {
+          "path": "wechat.bgSend.charMode",
+          "label": "字符输入方式",
+          "value": "auto",
+          "kind": "select",
+          "options": [
+            {
+              "value": "auto",
+              "label": "自动"
+            },
+            {
+              "value": "gbk",
+              "label": "GBK"
+            },
+            {
+              "value": "utf16",
+              "label": "UTF-16"
+            }
+          ]
+        },
+        {
+          "path": "wechat.bgSend.charGapMs",
+          "label": "打字间隔",
+          "value": 40,
+          "kind": "num",
+          "min": 20,
+          "max": 80,
+          "step": 1,
+          "unit": "毫秒"
+        },
+        {
+          "path": "wechat.bgSend.unhideWindow",
+          "label": "发送时显示窗口",
+          "value": true,
+          "kind": "bool"
+        },
+        {
+          "path": "wechat.bgSend.stripUnencodable",
+          "label": "过滤不可编码的字符",
+          "value": true,
+          "kind": "bool"
+        }
+      ]
+    }
+  },
   "fields": [
     {
       "path": "provider",
@@ -780,7 +2235,8 @@
       "kind": "select",
       "label": "模型名",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "点下拉直接选；没有的型号也可以自己输入"
     },
     {
       "path": "apiKey",
@@ -788,7 +2244,8 @@
       "kind": "secret",
       "label": "API Key",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "留空表示不改；已保存的 Key 以首尾各两位显示"
     },
     {
       "path": "deepseek.temperature",
@@ -797,6 +2254,7 @@
       "label": "温度",
       "unit": "",
       "direct": true,
+      "hint": "越大越放得开（>1.2 容易跑偏）",
       "min": 0,
       "max": 2,
       "step": null,
@@ -809,6 +2267,7 @@
       "label": "最多 token",
       "unit": "",
       "direct": true,
+      "hint": "默认 700",
       "min": 16,
       "max": 32768,
       "step": 1,
@@ -856,7 +2315,8 @@
       "kind": "bool",
       "label": "深度思考",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "打开后会先想再答：更慢、更贵（思考 token 计入输出预算）"
     },
     {
       "path": "visionProvider",
@@ -864,7 +2324,8 @@
       "kind": "select",
       "label": "服务商",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "自动跟随 = 用聊天模型同一家的看图模型和 Key；自定义 = 地址和模型都自己填"
     },
     {
       "path": "visionBaseUrl",
@@ -872,7 +2333,12 @@
       "kind": "text",
       "label": "接口地址",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "自定义接口就填这里（例如 https://api.example.com/v1）；和聊天一样时直接复用聊天那把 Key",
+      "visibleWhen": {
+        "field": "visionProvider",
+        "equals": "custom"
+      }
     },
     {
       "path": "visionModel",
@@ -880,7 +2346,11 @@
       "kind": "select",
       "label": "模型",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "visibleWhen": {
+        "field": "visionProvider",
+        "notEquals": ""
+      }
     },
     {
       "path": "vision.timeoutMs",
@@ -900,7 +2370,12 @@
       "kind": "secret",
       "label": "看图 Key",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "留空表示不改；和聊天同一地址会自动复用聊天 Key；本机 / 内网服务可以留空",
+      "visibleWhen": {
+        "field": "visionProvider",
+        "notEquals": ""
+      }
     },
     {
       "path": "voice.enabled",
@@ -908,7 +2383,8 @@
       "kind": "bool",
       "label": "启用语音识别",
       "unit": "",
-      "direct": true
+      "direct": true,
+      "hint": "关闭后不下载语音、不请求 ASR；不会自动删除已保存的语音 Key，也不会删除聊天 Key。需要清除时请手动编辑 config.json / data/settings.json，或调用本机 /api/config/clear-secrets。"
     },
     {
       "path": "voice.provider",
@@ -946,7 +2422,8 @@
       "kind": "secret",
       "label": "语音接口 Key",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "留空表示不改；同源地址可复用服务商 Key"
     },
     {
       "path": "voice.baseUrl",
@@ -994,7 +2471,8 @@
       "kind": "bool",
       "label": "启用搜索 API",
       "unit": "",
-      "direct": true
+      "direct": true,
+      "hint": "关闭时不调用任何第三方搜索 API，本地 Bing/360 仍可用；已选服务商和已保存的搜索 Key 都会保留，不会自动清空或删除。开启后先走 API，失败或没有结果再回退本地 Bing/360。"
     },
     {
       "path": "websearch.api.followChat",
@@ -1002,7 +2480,8 @@
       "kind": "bool",
       "label": "跟随主模型",
       "unit": "",
-      "direct": true
+      "direct": true,
+      "hint": "默认沿用聊天 Key；DeepSeek / 千问官方接口自动适配，失败回退本地搜索。"
     },
     {
       "path": "websearch.api.providers",
@@ -1011,6 +2490,7 @@
       "label": "搜索 API 列表",
       "unit": "",
       "direct": false,
+      "hint": "Win 界面一次显示一个已选服务商；新增或移除都会写回整个数组。",
       "options": [
         {
           "label": "DeepSeek 搜索",
@@ -1036,7 +2516,8 @@
       "kind": "secret",
       "label": "DeepSeek Key",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "留空表示不改；只用于搜索 API"
     },
     {
       "path": "websearch.zhihu.accessSecret",
@@ -1044,7 +2525,8 @@
       "kind": "secret",
       "label": "Access Secret",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "知乎开放平台个人中心申请；留空表示不改"
     },
     {
       "path": "websearch.qwen.apiKey",
@@ -1052,7 +2534,8 @@
       "kind": "secret",
       "label": "百炼搜索 Key",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "阿里云百炼开通后填写 sk- 开头的 Key；留空表示不改"
     },
     {
       "path": "websearch.tavily.apiKey",
@@ -1060,7 +2543,8 @@
       "kind": "secret",
       "label": "Tavily Key",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "在 Tavily 控制台申请；留空表示不改"
     },
     {
       "path": "websearch.zhihu.dailyLimit",
@@ -1069,6 +2553,7 @@
       "label": "每日上限",
       "unit": "",
       "direct": true,
+      "hint": "0 = 不限；默认 4999，超过后不调用知乎",
       "min": 0,
       "max": 100000,
       "step": 1,
@@ -1080,7 +2565,8 @@
       "kind": "secret",
       "label": "管理员口令",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "设置后只显示是否已设置。"
     },
     {
       "path": "admin.minutes",
@@ -1100,7 +2586,11 @@
       "kind": "bool",
       "label": "被点名时回复",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "群聊回复方式控件总是把这一项写成 true；允许偶尔插话由 group.freeChat 控制。",
+      "visibleWhen": {
+        "managedBy": "group.replyMode"
+      }
     },
     {
       "path": "group.freeChat",
@@ -1108,7 +2598,11 @@
       "kind": "bool",
       "label": "允许偶尔插话",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "群聊回复方式选择「允许偶尔插话」时写 true。",
+      "visibleWhen": {
+        "managedBy": "group.replyMode"
+      }
     },
     {
       "path": "group.freeChatChance",
@@ -1117,6 +2611,7 @@
       "label": "插话概率",
       "unit": "",
       "direct": true,
+      "hint": "没点名的消息按这个概率接一句；0.06 = 百分之六，约 16 条回 1 条；填 1 = 每条都回，仍受冷却和每分钟上限约束",
       "min": 0,
       "max": 1,
       "step": null,
@@ -1141,6 +2636,7 @@
       "label": "每分钟最多回几条",
       "unit": " 条/分钟",
       "direct": true,
+      "hint": "推荐 10–20 条",
       "min": 5,
       "max": 30,
       "step": 1,
@@ -1185,6 +2681,7 @@
       "label": "连续消息等待(毫秒)",
       "unit": "",
       "direct": true,
+      "hint": "私信和群聊共用：最后一条消息后安静这么久再统一处理；默认 1500",
       "min": 0,
       "max": 10000,
       "step": 1,
@@ -1197,6 +2694,7 @@
       "label": "群聊最多等待(毫秒)",
       "unit": "",
       "direct": true,
+      "hint": "群聊从批次第一条开始计时，到点强制处理；不能被后续消息无限重置；默认 5000",
       "min": 0,
       "max": 60000,
       "step": 1,
@@ -1208,7 +2706,8 @@
       "kind": "text",
       "label": "微信文件保存位置",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "留空 = 自动找；填到 xwechat_files 这一层"
     },
     {
       "path": "wechat.staleAfterSec",
@@ -1228,7 +2727,8 @@
       "kind": "multiline",
       "label": "这些会话永不回复",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "一行一个（微信团队、订阅号…）"
     },
     {
       "path": "wechat.pipelineWorkers",
@@ -1249,6 +2749,7 @@
       "label": "单个会话最多积压几条",
       "unit": "",
       "direct": true,
+      "hint": "超出就丢掉最早的一条；默认 8",
       "min": 1,
       "max": 32,
       "step": 1,
@@ -1268,7 +2769,8 @@
       "kind": "bool",
       "label": "聊天只读工具",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "兼容模型默认开启。关闭后恢复原聊天流程。"
     },
     {
       "path": "agentTools.webSearch",
@@ -1276,7 +2778,8 @@
       "kind": "bool",
       "label": "允许 Agent 搜网",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "仅影响新的工具调用路径。查询词会交给已配置的搜索服务。"
     },
     {
       "path": "agentTools.plugins",
@@ -1284,7 +2787,8 @@
       "kind": "multiline",
       "label": "允许自动查询的插件 ID",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "一行一个；留空不开放插件。用于 2 级受限工具；4 级联网工具另在插件设置中允许自动查询。"
     },
     {
       "path": "websearch.timeoutMs",
@@ -1336,7 +2840,8 @@
       "kind": "bool",
       "label": "提供环境信息",
       "unit": "",
-      "direct": true
+      "direct": true,
+      "hint": "向模型提供本机环境、时区与已配置地点；关闭后不提供环境块"
     },
     {
       "path": "features.relations",
@@ -1344,7 +2849,8 @@
       "kind": "bool",
       "label": "加载群聊关系",
       "unit": "",
-      "direct": true
+      "direct": true,
+      "hint": "按需提供人物关系资料，不改变角色性格"
     },
     {
       "path": "features.groupAddressGuard",
@@ -1352,7 +2858,8 @@
       "kind": "bool",
       "label": "群聊发言对象检查",
       "unit": "",
-      "direct": true
+      "direct": true,
+      "hint": "避免把群友之间的话认成对机器人说的；建议保持开启"
     },
     {
       "path": "features.memorySnapshot",
@@ -1360,7 +2867,8 @@
       "kind": "bool",
       "label": "自动记忆快照",
       "unit": "",
-      "direct": true
+      "direct": true,
+      "hint": "启动和定时创建备份；关闭不删除已有备份"
     },
     {
       "path": "features.mediaCleanup",
@@ -1368,7 +2876,8 @@
       "kind": "bool",
       "label": "启动时清理媒体缓存",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "按缓存保留策略清理；下次启动生效"
     },
     {
       "path": "memory.dialogueBudget",
@@ -1377,6 +2886,7 @@
       "label": "对话预算(token)",
       "unit": "",
       "direct": true,
+      "hint": "每轮带多少对话内容（不含人设）：默认 5,500。记忆和原文按比例分，预算越大带得越多；滑块 2,000–20,000，下面四个胶囊是一键跳档，右边输入框可以填到 1,000 以上。",
       "min": 1000,
       "max": null,
       "step": 100,
@@ -1388,7 +2898,8 @@
       "kind": "text",
       "label": "时区",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "IANA 时区，如 Asia/Shanghai；留空 = 系统时区。日记时间、主动搭话时间段、提醒、朋友圈夜间判断和聊天时间戳都按它算。"
     },
     {
       "path": "server.host",
@@ -1396,7 +2907,8 @@
       "kind": "text",
       "label": "监听地址",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "只建议 127.0.0.1；同 WiFi 访问只对桥接和接口有效，没有网页界面（改完重启）"
     },
     {
       "path": "server.port",
@@ -1405,6 +2917,7 @@
       "label": "本机端口",
       "unit": "",
       "direct": false,
+      "hint": "默认 8787；只在这四个里选，改完重启内核生效",
       "min": null,
       "max": null,
       "step": null,
@@ -1435,6 +2948,7 @@
       "label": "日志级别",
       "unit": "",
       "direct": false,
+      "hint": "界面 / 控制台用哪一档；日志文件始终记 debug 全量（data/whale.log、data/wechat-bridge-4x.log），改完重启生效",
       "options": [
         {
           "label": "debug",
@@ -1481,6 +2995,7 @@
       "label": "主题",
       "unit": "",
       "direct": false,
+      "hint": "顶栏右上角的太阳 / 月亮也能快速切换",
       "options": [
         {
           "label": "深色模式",
@@ -1498,7 +3013,8 @@
       "kind": "file",
       "label": "背景图片",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "支持 JPG / PNG / BMP。有图时顶栏、导航和卡片都会透出背景。"
     },
     {
       "path": "backdropFit",
@@ -1507,6 +3023,7 @@
       "label": "背景填充",
       "unit": "",
       "direct": false,
+      "hint": "等比裁剪会裁掉多余边缘；拉伸会让画面变形；等比完整会在空出来的地方露出主题底色。",
       "options": [
         {
           "label": "等比裁剪（铺满）",
@@ -1529,6 +3046,7 @@
       "label": "背景模糊",
       "unit": " px",
       "direct": false,
+      "hint": "0 = 清晰，60 = 最柔；只模糊背景图，文字和卡片保持锐利。",
       "min": 0,
       "max": 60,
       "step": 1,
@@ -1541,6 +3059,12 @@
       "label": "背景透明度",
       "unit": "%",
       "direct": false,
+      "hint": "0% = 图片完全不透明，100% = 只看主题底色。图片越透明，底下的主题色越多。",
+      "visibleWhen": {
+        "transform": "storageOpacity = 1 - uiPercent / 100",
+        "storageMin": 0,
+        "storageMax": 1
+      },
       "min": 0,
       "max": 100,
       "step": 1,
@@ -1553,6 +3077,12 @@
       "label": "面板不透明度",
       "unit": "%",
       "direct": false,
+      "hint": "0% = 文字框完全透明，只留描边；100% = 更实的玻璃。",
+      "visibleWhen": {
+        "transform": "storageOpacity = uiPercent / 100",
+        "storageMin": 0,
+        "storageMax": 1
+      },
       "min": 0,
       "max": 100,
       "step": 1,
@@ -1564,7 +3094,8 @@
       "kind": "bool",
       "label": "莫奈取色",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "从背景图挑主色生成主题色和低饱和遮罩色；下面手选的颜色优先。"
     },
     {
       "path": "accentColor",
@@ -1572,7 +3103,8 @@
       "kind": "color",
       "label": "主题色",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "按钮、选中态和强调文字用的颜色。点「自动」就回到莫奈取色。"
     },
     {
       "path": "tintColor",
@@ -1580,7 +3112,8 @@
       "kind": "color",
       "label": "遮罩色",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "压在背景图上的统一色调；觉得画面发灰时可以换一个颜色。"
     },
     {
       "path": "textColor",
@@ -1588,7 +3121,8 @@
       "kind": "color",
       "label": "文字色",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "正文和说明文字的颜色；选完后注意和背景的明暗差。"
     },
     {
       "path": "textHalo",
@@ -1596,7 +3130,8 @@
       "kind": "bool",
       "label": "文字描边",
       "unit": "",
-      "direct": false
+      "direct": false,
+      "hint": "只在有背景图时生效；关掉后靠自定义文字色保证可读。"
     }
   ]
 }

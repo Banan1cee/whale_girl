@@ -153,10 +153,13 @@ extension LegacyPluginMigration on PluginMarketService {
   Set<String> get _migrationRoots => {pluginsRoot, preferredPluginsRoot};
 
   Future<List<LegacyInstalledPlugin>> _listLegacyInstalled() async {
-    await _ensurePluginsRoot();
-    _recoverLegacyUpgrades();
+    final roots = await _installations.exclusive(_installedRoots);
+    return Isolate.run(() => _readLegacy(roots));
+  }
+
+  static List<LegacyInstalledPlugin> _readLegacy(List<String> roots) {
     final result = <LegacyInstalledPlugin>[];
-    for (final root in _migrationRoots) {
+    for (final root in roots) {
       if (_diskType(root) != FileSystemEntityType.directory) continue;
       final local = <String, LegacyInstalledPlugin>{};
       for (final entity in Directory(root).listSync(followLinks: false)) {
@@ -262,11 +265,14 @@ extension LegacyPluginMigration on PluginMarketService {
         _migrationSettingsHash(files), manual, unreadable);
   }
 
-  Future<InstalledPlugin> applyLegacyUpgrade(
+  Future<InstalledPlugin> applyLegacyUpgrade(LegacyPluginUpgrade preview) =>
+      _installations.exclusive(() => _applyLegacyUpgrade(preview));
+
+  Future<InstalledPlugin> _applyLegacyUpgrade(
       LegacyPluginUpgrade preview) async {
     await _ensurePluginsRoot();
     final old = preview.source;
-    if ((await listInstalled()).length >= pluginMaxInstalled) {
+    if ((await _listInstalledUnlocked()).length >= pluginMaxInstalled) {
       throw const PluginMarketException('最多只能安装 16 个新版插件。');
     }
     final backup = _migrationBackupRoot(old._root, create: true);
@@ -355,18 +361,22 @@ extension LegacyPluginMigration on PluginMarketService {
       }
     });
     final bundle = preview._bundle;
-    return InstalledPlugin(
+    final installed = InstalledPlugin(
       manifest: bundle.manifest,
       bundle: bundle,
       enabled: false,
       installDirectory: p.join(old._root, old.id),
     );
+    _installations.publish(PluginChangeKind.installed, installed);
+    return installed;
   }
 
-  void _checkLegacyReplacement(String id) {
-    for (final root in _migrationRoots) {
+  static void _checkLegacyReplacement(
+      List<String> roots, String id, InstalledPlugin? old) {
+    for (final root in roots) {
       if (_diskType(root) != FileSystemEntityType.directory) continue;
-      if (_inspectLegacyZip(root, id) != null ||
+      if ((old == null || !p.isWithin(root, old.installDirectory)) &&
+              _inspectLegacyZip(root, id) != null ||
           _diskType(p.join(root, '$id.zip')) == FileSystemEntityType.link ||
           _diskType(p.join(p.dirname(root), 'backups', 'plugin-pre-protocol',
                   'pending-$id')) !=
@@ -404,7 +414,7 @@ extension LegacyPluginMigration on PluginMarketService {
     return files;
   }
 
-  Directory _migrationBackupRoot(String root, {bool create = false}) {
+  static Directory _migrationBackupRoot(String root, {bool create = false}) {
     final data = Directory(p.dirname(root));
     _ordinaryDirectory(data);
     final backups = Directory(p.join(data.path, 'backups'));

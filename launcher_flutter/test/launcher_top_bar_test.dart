@@ -71,9 +71,11 @@ Future<(_Controller, LauncherAnnouncementInbox)> _pump(
     WidgetTester tester, double width,
     {bool light = false,
     double ratio = 1,
+    double height = 900,
+    bool useApp = false,
     ThemeTopBar? skin,
     bool appearancePage = false}) async {
-  tester.view.physicalSize = Size(width * ratio, 900 * ratio);
+  tester.view.physicalSize = Size(width * ratio, height * ratio);
   tester.view.devicePixelRatio = ratio;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -104,7 +106,7 @@ Future<(_Controller, LauncherAnnouncementInbox)> _pump(
     inbox.dispose();
     root.deleteSync(recursive: true);
   });
-  if (appearancePage || skin != null) {
+  if (useApp || appearancePage || skin != null) {
     if (appearancePage) controller.page = LauncherPage.themes;
     await tester.pumpWidget(LauncherApp(controller: controller));
     await tester.pumpAndSettle();
@@ -124,6 +126,20 @@ Future<(_Controller, LauncherAnnouncementInbox)> _pump(
 }
 
 void main() {
+  testWidgets('Appearance and Settings stay reachable at short desktop heights',
+      (tester) async {
+    final (controller, _) =
+        await _pump(tester, 1266, height: 680, useApp: true);
+    final appearance = find.byIcon(Icons.palette_outlined);
+    expect(appearance.hitTestable(), findsOneWidget);
+    expect(find.text('设置').hitTestable(), findsOneWidget);
+    await tester.tap(appearance);
+    await tester.pumpAndSettle();
+    expect(controller.page, LauncherPage.themes);
+    expect(find.text('自定义内置外观'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('4.6.1 wide top bar uses content widths and original typography',
       (tester) async {
     await _pump(tester, 1440);
@@ -233,6 +249,47 @@ void main() {
         greaterThan(tester.getRect(_tip('查看内核、桥接与微信状态')).right));
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final (index, label, key) in [
+    (0, '主题色', 'accentColor'),
+    (1, '遮罩色', 'tintColor'),
+    (2, '文字色', 'textColor'),
+  ]) {
+    testWidgets('内置外观的$label超长时保留草稿并阻止自动和手动保存', (tester) async {
+      final (controller, _) = await _pump(tester, 1440, appearancePage: true);
+      await tester.tap(find.text('自定义内置外观'));
+      await tester.pumpAndSettle();
+      final fields = find
+          .byWidgetPredicate((w) => w is LauncherField && w.hint == '#RRGGBB');
+      expect(fields, findsNWidgets(3));
+      final save = find.text('保存外观');
+      final error = find.text('请填写 6 位或 8 位十六进制颜色，留空使用默认值');
+      final field = find.descendant(
+          of: fields.at(index), matching: find.byType(TextField));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, '#123456789');
+      await tester.pump();
+      expect(error, findsOneWidget);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(controller._saved, isNull);
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(controller._saved, isNull);
+      expect(tester.widget<TextField>(field).controller!.text, '#123456789');
+      await tester.ensureVisible(field);
+      await tester.enterText(field, '#2548AF');
+      await tester.pump();
+      expect(error, findsNothing);
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(controller.config.toJson()[key], '#2548AF');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets(
       'top bar toggle updates the open appearance editor and keeps edits',

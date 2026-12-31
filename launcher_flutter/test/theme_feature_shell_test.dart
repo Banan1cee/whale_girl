@@ -90,7 +90,7 @@ void main() {
           headers: {'content-type': 'application/json'}));
       final host = LauncherAppController(
         platform: _Desktop(dir.path),
-        initialVersion: '4.9.3',
+        initialVersion: '4.10.0',
         api: LauncherApi(client: mock),
         pluginMarket: PluginMarketService(
             rootDirectory: dir.path,
@@ -253,6 +253,57 @@ void main() {
       await tester.tap(find.byTooltip('设置'));
       expect(host.page, LauncherPage.settings);
       expect(tester.element(surface), same(original));
+      if (compact) {
+        expect((await request('dismiss', {}))['ok'], true);
+        expect((await request('describe', {'id': 'status.overview'}))['error'],
+            {'code': 'FEATURE_INACTIVE'});
+        for (final feature in ThemeFeature.catalog) {
+          host.selectPage(LauncherPage.values.byName(feature.page));
+          await tester.pump();
+          final arg = {'id': feature.id};
+          final response = await request('describe', arg);
+          expect(response['ok'], true, reason: '${feature.id} $response');
+          final model = response['result'] as Map;
+          expect(model['id'], feature.id);
+          expect(model['loading'], isA<bool>());
+          expect(model['summary'], isEmpty, reason: 'No business grants');
+          expect(model['items'], isEmpty);
+          expect((model['actions'] as List).map((e) => e['action']),
+              orderedEquals(feature.actions),
+              reason: feature.id);
+          expect(find.byType(ThemeFeatureScope), findsNothing);
+          expect((await request('actions', arg))['ok'], false);
+          expect(
+              (await request('invoke',
+                  {...arg, 'action': feature.actions.first}))['error'],
+              {'code': 'FEATURE_UNAVAILABLE'});
+          expect(tester.takeException(), isNull, reason: feature.id);
+        }
+        expect(
+            (await request(
+                'describe', {'id': 'settings.system', 'visible': true}))['ok'],
+            false);
+        expect(
+            (await request('execute',
+                {'id': 'settings.api.chat', 'action': 'save'}))['ok'],
+            false);
+        host.selectPage(LauncherPage.status);
+        await tester.pump();
+        const args = {'id': 'status.overview'};
+        expect((await request('describe', args))['ok'], true);
+        final pending = Future.value(tester
+            .widget<LauncherThemeSurfaceHost>(surface)
+            .onThemeAsyncRequest!({
+          'method': 'features.execute',
+          'params': {...args, 'action': 'refresh'}
+        }));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(AlertDialog), findsNothing);
+        expect((await pending)['ok'], true);
+        expect((await request('dismiss', {}))['ok'], true);
+      }
+      final captions = <String, Map<String, String>>{};
       for (final f in ThemeFeature.catalog) {
         final view = {
           ...rect,
@@ -262,6 +313,44 @@ void main() {
           if (compact && f.actions.contains('refresh'))
             'headerActions': ['refresh', if (f.actions.contains('test')) 'test']
         };
+        if (f == ThemeFeature.catalog.first) {
+          final plan = {
+            'ms': 300,
+            'reflow': [0, 1],
+            'frames': [
+              [0, .12, 1, 0],
+              [0, 0, 1, 1]
+            ]
+          };
+          final moving = {...view, 'still': false, 'motion': plan};
+          expect((await request('present', {...moving, 'staged': true}))['ok'],
+              true);
+          expect((await request('actions', {'id': f.id}))['ok'], false);
+          expect((await request('present', moving))['ok'], true);
+          final panel = find.byType(ThemeFeatureScope);
+          final element = tester.element(panel);
+          final start = tester.getTopLeft(panel);
+          await tester.pump(const Duration(milliseconds: 100));
+          final middle = tester.getTopLeft(panel);
+          await tester.pump(const Duration(milliseconds: 300));
+          final end = tester.getTopLeft(panel);
+          expect(start.dy, greaterThan(middle.dy));
+          expect(middle.dy, greaterThan(end.dy));
+          final resized = {...moving, 'x': .1, 'width': .86};
+          expect((await request('present', resized))['ok'], true);
+          final left = tester.getTopLeft(panel).dx;
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(tester.getTopLeft(panel).dx, lessThan(left));
+          expect(tester.getTopLeft(panel).dy, closeTo(end.dy, .01));
+          expect((await request('present', {...resized, 'frozen': true}))['ok'],
+              true);
+          expect((await request('actions', {'id': f.id}))['ok'], false);
+          expect((await request('present', resized))['ok'], true);
+          expect(tester.element(panel), same(element));
+          expect((await request('actions', {'id': f.id}))['ok'], true);
+          expect((await request('profile', {'ms': 249}))['ok'], false);
+          expect((await request('dismiss', {}))['ok'], true);
+        }
         expect((await request('present', view))['ok'], true, reason: f.id);
         await tester.pump(const Duration(milliseconds: 200));
         expect(tester.takeException(), isNull, reason: f.id);
@@ -280,10 +369,24 @@ void main() {
         expect(commands['ok'], true, reason: f.id);
         final list = (commands['result'] as List).cast<Map<String, Object?>>();
         expect(list.map((v) => v['action']), orderedEquals(f.actions));
+        captions[f.id] = {
+          for (final item in list)
+            item['action']! as String: item['label']! as String
+        };
         for (final item in list) {
           expect(item.keys, unorderedEquals(['action', 'label', 'enabled']));
           expect(item['enabled'], isA<bool>());
           if (!compact) continue;
+          // 覆盖全部已绑定入口，用记录器代替会触达真实桥接、文件和系统的业务回调。
+          final action = item['action'] as String;
+          final originalCommand = scope.bindings.commands[action]!;
+          var calls = 0;
+          if (item['enabled'] == true) {
+            scope.bindings.commands[action] =
+                ThemeFeatureAction(originalCommand.label, () {
+              calls++;
+            });
+          }
           final invocation = Future.value(tester
               .widget<LauncherThemeSurfaceHost>(surface)
               .onThemeAsyncRequest!({
@@ -292,18 +395,10 @@ void main() {
           }));
           if (item['enabled'] == true) {
             await tester.pump();
-            await tester.pump(const Duration(milliseconds: 300));
-            final alert = find.byType(AlertDialog);
-            expect(
-                find.descendant(
-                    of: alert, matching: find.text('主题请求${item["label"]}')),
-                findsOneWidget,
-                reason: f.id);
-            await tester
-                .tap(find.descendant(of: alert, matching: find.text('取消')));
-            await tester.pump();
-            await tester.pump(const Duration(milliseconds: 300));
-            expect((await invocation)['error'], {'code': 'USER_CANCELLED'});
+            expect(find.byType(AlertDialog), findsNothing, reason: f.id);
+            expect((await invocation)['ok'], true);
+            expect(calls, 1, reason: f.id);
+            scope.bindings.commands[action] = originalCommand;
           } else {
             expect(
                 (await invocation)['error'], {'code': 'FEATURE_UNAVAILABLE'});
@@ -324,7 +419,7 @@ void main() {
           }));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
-          await tester.tap(find.widgetWithText(FilledButton, '继续'));
+          expect(find.text('主题请求批量选择'), findsNothing);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
           expect((await accepted)['ok'], true);
@@ -355,19 +450,7 @@ void main() {
           expect(find.byType(ThemeFeatureScope), findsNothing);
           await request('present', view);
           expect(tester.element(input), same(node));
-          final denied = Future.value(tester
-              .widget<LauncherThemeSurfaceHost>(surface)
-              .onThemeAsyncRequest!({
-            'method': 'features.invoke',
-            'params': {'id': f.id, 'action': 'save'}
-          }));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(find.text('主题请求保存人设'), findsOneWidget);
-          await tester.tap(find.text('取消'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          expect((await denied)['error'], {'code': 'USER_CANCELLED'});
+          expect(find.text('主题请求保存人设'), findsNothing);
         }
         if (f.id == 'persona.knowledge') {
           expect(find.text('内在性格'), findsNothing);
@@ -385,6 +468,13 @@ void main() {
         }
       }
       if (!compact) {
+        // 用空账号场景生成预览标签。登录后的动态文案仍以当前分区返回值为准。
+        final file = File('examples/theme-dev/action-labels.json');
+        if (Platform.environment['WHALE_EXPORT_THEME_CATALOG'] == '1') {
+          file.writeAsStringSync(
+              '${const JsonEncoder.withIndent('  ').convert(captions)}\n');
+        }
+        expect(jsonDecode(file.readAsStringSync()), captions);
         // Market categories become theme navigation tabs. The old icon-only
         // refresh is a named command in the installed-themes section.
         const replaced = {

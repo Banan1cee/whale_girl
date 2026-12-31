@@ -72,6 +72,8 @@ class ThemeSettingsFields {
             'label': f.label,
             'unit': f.unit,
             'direct': _safe(f),
+            if (f.hint.isNotEmpty) 'hint': f.hint,
+            if (f.visibleWhen != null) 'visibleWhen': f.visibleWhen,
             if (f.numeric) ...{
               'min': f.inputMin ?? f.min,
               'max': f.kind == 'sliderInput' ? f.inputMax : f.inputMax ?? f.max,

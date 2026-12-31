@@ -1728,8 +1728,15 @@ class _StickersPageState extends State<StickersPage> {
         _sourceFilter = 'all';
       });
 
-  Iterable<ThemeActionChoice> _imageTargets(String action) sync* {
-    for (final entry in _filteredEntries()) {
+  Future<void> _recentDeliveries() => showLauncherDialog<void>(
+      variant: 'delivery',
+      title: '最近发图',
+      context: context,
+      builder: (_) => _StickerDeliveriesDialog(controller: c));
+
+  Iterable<ThemeActionChoice> _imageTargets(
+      String action, bool document) sync* {
+    for (final entry in document ? _allEntries : _filteredEntries()) {
       if (action == 'delete' && _isPackEntry(entry)) continue;
       final state = entry.metadata['enabled'] != false;
       yield ThemeActionChoice(
@@ -1741,6 +1748,7 @@ class _StickersPageState extends State<StickersPage> {
                 _ =>
                   _editSticker(entry.item, entry.emotion, readOnly: !_online),
               },
+          publicId: entry.id,
           thumbnail: (_) => _image(entry.item, entry.emotion));
     }
   }
@@ -1752,6 +1760,7 @@ class _StickersPageState extends State<StickersPage> {
     final canWrite = _online && _enabled && !_busy;
     final selected = _currentGroup;
     scope?.bind({
+      'recent': ThemeFeatureAction('最近发图', canWrite ? _recentDeliveries : null),
       if (section == 'packs') ..._packCommands(),
       'openCategory': ThemeFeatureAction.choose('进入图库分类', () sync* {
         for (final group in _groups) {
@@ -1767,12 +1776,18 @@ class _StickersPageState extends State<StickersPage> {
                   ? c.openDataDirectory
                   : () => c.platform
                       .openPath(p.join(_directory, _label(selected)))),
-      'editImage': ThemeFeatureAction.choose(
-          '编辑图片含义', _busy ? null : () => _imageTargets('edit')),
+      'editImage': ThemeFeatureAction.choose('编辑图片含义',
+          _busy ? null : () => _imageTargets('edit', scope.document)),
       'deleteImage': ThemeFeatureAction.choose(
-          '删除本地图片', canWrite ? () => _imageTargets('delete') : null),
+          '删除本地图片',
+          canWrite
+              ? () => _imageTargets('delete', scope.document)
+              : null),
       'toggleImage': ThemeFeatureAction.choose(
-          '切换图片启用状态', canWrite ? () => _imageTargets('toggle') : null),
+          '切换图片启用状态',
+          canWrite
+              ? () => _imageTargets('toggle', scope.document)
+              : null),
       'data': ThemeFeatureAction('打开数据目录', c.openDataDirectory),
       'directory': ThemeFeatureAction(
           '打开表情总目录',
@@ -1854,6 +1869,19 @@ class _StickersPageState extends State<StickersPage> {
               ? _upload
               : null),
     });
+    if (scope != null && scope.document) {
+      scope.project(loading: _loading || _packsLoading, summary: {
+        'categories': _groups.length,
+        'installed': _installedPacks.length,
+        'online': _online,
+        'enabled': _enabled,
+        'pending': _pendingJobs,
+        'fallback': _fallback,
+        'ensureSend': _ensureSend,
+        'collectReceived': _collectReceived
+      });
+      return const SizedBox.shrink();
+    }
     final colors = LauncherTheme.of(context).colors;
     return PageScroll(
       child: Column(
@@ -1879,12 +1907,8 @@ class _StickersPageState extends State<StickersPage> {
               LauncherButton(
                 '最近发图',
                 icon: Icons.history,
-                onPressed: _online && _enabled && !_busy
-                    ? () => showDialog<void>(
-                        context: context,
-                        builder: (_) => _StickerDeliveriesDialog(controller: c),
-                      )
-                    : null,
+                onPressed:
+                    _online && _enabled && !_busy ? _recentDeliveries : null,
               ),
               LauncherButton(
                 '重新扫描',

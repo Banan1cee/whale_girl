@@ -1,0 +1,88 @@
+.popup-layout .text-btn .ic { width:16px;height:16px }
+#dialogStudio { max-width:calc(100vw - 24px); max-height:calc(100vh - 24px); background:var(--card); color:var(--ink) }
+#dialogStudio .studio-head, .studio-ops, .studio-row, .studio-tabs { display:flex; align-items:center; gap:12px }
+#dialogStudio .studio-head { margin-bottom:20px }
+#dialogStudio .studio-head h2 { font-size:21px; letter-spacing:0; line-height:1.4 }
+.studio-head .icon-btn { margin-left:auto }
+.studio-mode { color:var(--muted); font-size:13px }
+.studio-grid { display:grid; grid-template-columns:minmax(0,1.32fr) minmax(292px,1fr); align-items:stretch; gap:24px }
+.studio-stage { display:flex; flex-direction:column; min-width:0; align-items:center; gap:8px }
+.studio-display {
+  flex:1; display:grid; grid-template-columns:minmax(0,1fr); align-items:center; justify-items:center; width:100%; min-height:240px; overflow:auto;
+  background:url('daylight.png') center/cover; border-radius:18px; padding:20px 14px;
+}
+.night .studio-display { background-image:url('midnight.png') }
+.studio-sample { max-width:100%; min-width:0; overflow-wrap:anywhere; overflow:hidden }
+.studio-sample h2,.studio-sample p { line-height:1.36; margin:0 }
+.studio-sample header { margin-bottom:10px }
+.studio-sample header h2 { overflow-wrap:anywhere }
+@media (min-width:756px) { .studio-stage { max-height:max(280px, min(489px, 100vh - 222px)) } }
+#dialogStudio .studio-sample footer { border:none; margin-top:16px; padding:0 }
+.studio-sample button { white-space:normal; max-width:100%; overflow-wrap:anywhere; line-height:1.25 }
+.studio-stage > button { font-size:13px; min-height:32px }
+.studio-stage > button .ic { width:17px; height:17px }
+.studio-panel { min-width:0 }
+.studio-tabs { border-radius:30px; background:var(--wash); border:1px solid var(--rule); padding:4px; gap:3px }
+.studio-tabs button { border-radius:22px; flex:1; height:32px; font-size:13px; padding:0 8px }
+.studio-tabs [aria-pressed=true] { color:#fff; background:var(--glass-accent); box-shadow:0 2px 8px #113fb733 }
+.studio-fields { margin-top:9px; max-height:clamp(204px,100vh - 280px,444px); overflow:auto; padding-inline:3px 6px }
+.studio-row { min-height:44px; font-size:14px; border-bottom:1px solid var(--rule); gap:8px; padding:4px 0 }
+.studio-row:last-child { border:0 }
+.studio-name { flex:none; width:70px; margin-right:auto; color:var(--body); font-weight:550 }
+.studio-row output { font:13px var(--number); font-variant-numeric:tabular-nums; text-align:right; min-width:29px; color:var(--muted) }
+.studio-row input,.studio-row select { min-width:0; accent-color:var(--blue); color:var(--ink); cursor:pointer }
+.studio-row input[type=color] { appearance:none; width:38px; height:26px; border:0; padding:0; border-radius:10px; background:none }
+.studio-row input[type=color]::-webkit-color-swatch-wrapper { padding:0 }
+.studio-row input[type=color]::-webkit-color-swatch { border:1px solid var(--rule); border-radius:10px; box-shadow:inset 0 1px #fff5 }
+.studio-row input[type=range] { flex:1; width:32% }
+.studio-row select,.studio-row input[type=text] { width:59%; background:var(--wash); border:1px solid var(--rule); border-radius:10px; padding:5px 9px; font-size:13px; line-height:1.4 }
+.studio-row input[type=text] { cursor:text }
+.studio-row select option { background:var(--card) }
+.studio-ops { border-top:1px solid var(--rule); margin-top:14px; padding-top:14px; flex-wrap:wrap }
+.studio-ops .pill { height:38px; padding:0 20px; font-size:14px }
+.studio-ops .minor { border:1px solid var(--rule); background:var(--wash) }
+.studio-save { color:#fff; background:var(--glass-accent) }
+.studio-issue { font-size:13px; color:var(--alert); margin-right:auto; max-width:45% }
+@media (max-width:755px) {
+  .studio-grid { grid-template-columns:minmax(0,1fr); gap:10px }
+  .studio-stage { gap:2px }
+  .studio-display { min-height:160px; padding:14px }
+  .studio-fields { max-height:none }
+  .studio-mode { font-size:12px }
+  .studio-tabs { gap:0 }
+  .studio-tabs button { padding-inline:4px }
+  .studio-row,.studio-tabs button { font-size:12px }
+  .studio-ops { position:sticky; bottom:0; border-radius:12px; background:var(--card); padding:10px; gap:8px }
+  .studio-ops .pill { height:36px; padding:0 10px }
+  .studio-issue:not(:empty) { order:-1; min-width:100% }
+}
+
+.studio-range { display:flex; align-items:center; gap:8px; min-height:38px; margin-bottom:10px; font-size:13px; color:var(--muted) }
+.studio-range > span { flex:none }
+.studio-range select,.studio-range input,.studio-row input[type=number] {
+  min-width:0; border-radius:10px; background:var(--wash); border:1px solid var(--rule);
+  color:var(--ink); padding:5px 9px; font:13px/1.4 var(--font,system-ui,sans-serif);
+}
+.studio-range select { flex:1; cursor:pointer }
+.studio-range select option { background:var(--card) }
+.studio-key { width:47% }
+.studio-range [hidden] { display:none }
+#dialogStudio .studio-tabs { gap:3px }
+#dialogStudio .studio-tabs button { flex:auto; white-space:nowrap; padding-inline:6px }
+#dialogStudio .studio-fields { max-height:clamp(192px,100vh - 323px,397px) }
+#dialogStudio .studio-fields[inert] { opacity:.5 }
+#dialogStudio .studio-input { display:block; width:100%; margin-top:12px; border:1px solid var(--rule); padding:8px 12px }
+#dialogStudio .studio-item { gap:7px }
+.studio-item .studio-name { width:74px; font-size:13px }
+.studio-row.studio-item input,.studio-row.studio-item select { flex:1; width:0 }
+.studio-row.studio-item input[type=color] { flex:none; width:31px }
+.studio-row.studio-item .studio-hex { font:12px var(--number); padding-inline:6px; max-width:108px }
+.studio-row.studio-item input[type=number] { cursor:text; font-variant-numeric:tabular-nums }
+.studio-undo { color:var(--glass-accent); font-size:12px; padding:4px; min-width:34px; flex:none }
+.studio-undo:disabled { color:var(--muted); opacity:.48; cursor:default }
+.studio-help { margin:8px 0; color:var(--muted); font-size:13px }
+@media (max-width:755px) {
+  #dialogStudio .studio-fields { max-height:none }
+  #dialogStudio .studio-tabs button { padding-inline:2px }
+  .studio-key { width:46% }
+}

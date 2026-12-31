@@ -1,6 +1,10 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
 import '../api/launcher_api.dart';
 
-/// 图库路径、图片正文和标注正文留在宿主，只向主题提供选择器所需的逻辑字段。
+/// 图库路径、原图和标注正文留在宿主。预览仅在单独授权后按需缩小。
 class ThemeStickerService {
   ThemeStickerService({
     required this.api,
@@ -132,6 +136,77 @@ class ThemeStickerService {
       }
     }
     return List<Map<String, Object?>>.unmodifiable(result);
+  }
+
+  /// 只从宿主当前图库索引查找，拒绝任意文件输入。单批串行解码，
+  /// 限制每批的工作量，动画图只取首帧，原图和 EXIF 留在宿主。
+  Future<Map<String, String>> thumbnails(List<String> ids) async {
+    _check('stickers.preview');
+    if (ids.isEmpty ||
+        ids.length > 8 ||
+        ids.toSet().length != ids.length ||
+        !ids.every(_id)) {
+      throw const LauncherApiException('无效的缩略图列表', code: 'INVALID_PARAMS');
+    }
+    final requested = ids.toSet();
+    final catalog = <String, String>{};
+    for (final group in _groups(await _read())) {
+      for (final item in group['items'] as List) {
+        if (item is Map && requested.contains(item['id'])) {
+          catalog[item['id'] as String] = group['key'] as String;
+        }
+      }
+    }
+    final result = <String, String>{};
+    for (final id in ids) {
+      final emotion = catalog[id];
+      if (emotion == null) continue;
+      _check('stickers.preview');
+      try {
+        final bytes = await api.getBytes('/api/stickers/image',
+            queryParameters: {
+              'emotion': emotion,
+              'name': id,
+            },
+            timeoutSeconds: 4);
+        _check('stickers.preview');
+        if (bytes.lengthInBytes > 8 * 1024 * 1024) continue;
+        final preview = await _preview(bytes);
+        if (preview != null) result[id] = preview;
+      } catch (_) {
+        // 一张过期、损坏或暂时离线的图片不影响本批的其他图片。
+      }
+      _check('stickers.preview');
+      _check('stickers.read');
+    }
+    return result;
+  }
+
+  static Future<String?> _preview(Uint8List bytes) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final w = descriptor.width, h = descriptor.height;
+      if (w < 1 || h < 1 || w > 8192 || h > 8192 || w * h > 16000000) {
+        return null;
+      }
+      final scale = 96 / (w > h ? w : h);
+      codec = await descriptor.instantiateCodec(
+          targetWidth: (w * scale).round().clamp(1, w),
+          targetHeight: (h * scale).round().clamp(1, h));
+      image = (await codec.getNextFrame()).image;
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null || data.lengthInBytes > 49152) return null;
+      return 'data:image/png;base64,${base64Encode(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes))}';
+    } finally {
+      image?.dispose();
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer.dispose();
+    }
   }
 
   Future<void> rescan() async {

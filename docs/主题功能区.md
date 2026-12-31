@@ -1,8 +1,10 @@
 # 用功能区制作鲸鲸完整主题
 
-适用于 Windows 完整 HTML 主题和 SDK 1.1.0。面向主线的主题用 4.10.0 作为最低客户端版本。4.9.3 仅支持专门移植了 SDK 1.1 的本地配套版，普通 4.9.3 仍使用 SDK 1.0。包格式继续使用 schema 1。
+适用于 Windows 4.10.0 配套启动器、完整 HTML 主题和 SDK 1.1.0。包格式继续使用 schema 1。
 
-主题决定顶栏、导航、分组、各区位置、快捷键、过渡和视觉。宿主把正在编辑的功能区绘制在 WebView2 上方，直接复用启动器的表单、校验、文件选择、保存和业务动作。用户留在主题窗口完成操作。内核、微信、插件市场、文件权限及各业务原有的启用条件继续生效。
+作者可以用 `selfdraw` 模板自行渲染分区，也可以在 `workspace` 模板中嵌入宿主表单。两者都可自定顶栏、导航、分组、快捷键和动效。当前 SDK 支持 54 个业务分区和 290 个操作入口，运行时请读取可用状态。宿主负责业务校验、敏感输入和授权。完整主题与独立启动动画在「外观与主题」切换，插件市场负责文件管理。
+
+新建自绘工程可运行 `node scripts/theme-dev.js init my-desk selfdraw`。查阅工程中的 `.whale-dev/theme-self-draw.md` 和 `.whale-dev/whale.d.ts`。用 `node scripts/theme-dev.js inspect persona.presets` 查看当前分区的命令、读取权限与执行路径。下文演示嵌入式编辑器。
 
 ## 从模板开始
 
@@ -14,7 +16,9 @@ cd ../my-skin
 node .whale-dev/theme-dev.js serve . 4173
 ~~~
 
-浏览器打开 http://127.0.0.1:4173 。修改 `ui/index.html`、`ui/style.css` 和 `ui/app.js` 后刷新。预览复用宿主的测量、弹窗和绑定逻辑，用模拟数据标注功能区位置。实际 Windows 控件、授权和业务结果要在配套启动器验收。单独打开另一个终端，在主题目录执行打包。
+Windows 4.10 配套版中，选择主题后直接使用清单声明的能力。无需逐项授权。调用写入、窗口操作或页面命令时，从用户的点击或键盘操作直接发起。一次输入对应一次请求，批量保存使用字段补丁。预加载、后台页面、过期页面和定时任务不能代替用户操作，遇到 `USER_ACTION_REQUIRED` 等待用户再次操作，不自动重试。已选中的有效条目会直接调用原版按钮，缺少目标时宿主提供选择器。删除、取消提醒、重启内核、覆盖未保存的人设及安装功能插件仍保留原版的业务确认。新建定时提醒会核对收件人、内容和发送时间。
+
+浏览器打开 http://127.0.0.1:4173 。修改 `ui/index.html`、`ui/style.css` 和 `ui/app.js` 后刷新。预览复用宿主的测量、弹窗和绑定逻辑，用模拟数据标注功能区位置。实际 Windows 控件和业务结果要在配套启动器验收。单独打开另一个终端，在主题目录执行打包。
 
 ~~~powershell
 node .whale-dev/theme-dev.js validate .
@@ -111,18 +115,20 @@ button.onclick = async () => {
 ~~~
 
 - `features.list()` 返回 `id`、`page`、`label`、`keywords`、`actions`。按需要重排或只显示部分入口。每次打开菜单时用 `panel.actions()` 取最新的 `action`、`label` 和 `enabled`，不要缓存可用状态。
-- `panel.menu()` 或 `whale.features.menu()` 显示内置命令菜单，取消返回 null。自绘按钮可调用 `panel.invoke(action)` 或 `whale.features.invoke(id, action)`，只对正在展示的功能区生效。宿主再次核对状态并要求用户确认。完成回调不表示外部服务已执行成功，应从业务界面读取结果。
+- `panel.menu()` 或 `whale.features.menu()` 显示内置命令菜单，取消返回 null。自绘按钮可调用 `panel.invoke(action)` 或 `whale.features.invoke(id, action)`，只对正在展示的功能区生效。宿主核对状态并调用对应按钮。完成回调不表示外部服务已执行成功，应从业务界面读取结果。
 - `panel.update({dark:true})` 更新样式，`panel.dispose()` 或 `whale.features.unmount()` 卸载编辑区。独立工具栏由 `await whale.features.toolbar('#system', options)` 创建，使用它自己的 update 和 dispose。
 - `ui.show(id, options)` 返回面板句柄。`ui.panel`、`ui.toolbar` 指向绑定的组件。离开主题前可调用 `await ui.dispose()`。
-- `await whale.features.open('persona.knowledge')` 弹出编辑器。`await whale.features.run('plugins.overview','install')` 还会发起一个动作。返回句柄的 `await editor.close()` 或 `await editor.dispose()` 主动关闭，`await editor.closed` 等待窗口关闭。用户取消授权时 run 会恢复先前的编辑器并拒绝 Promise。
+- `await whale.features.open('persona.knowledge')` 弹出编辑器。`await whale.features.run('plugins.overview','install')` 还会发起一个动作。返回句柄的 `await editor.close()` 或 `await editor.dispose()` 主动关闭，`await editor.closed` 等待窗口关闭。用户取消选择时 run 会恢复先前的编辑器并拒绝 Promise。
 
 ### 位置、样式与草稿
 
 一个完整主题文档同时有一个业务编辑区和一个系统工具栏。编辑区至少预留 360 × 128 逻辑像素。控件是由 Flutter 绘制的独立层，HTML 不能给其中的某个输入框套 CSS。可选样式包括六位十六进制 `accent`，布尔值 `dark`、`still`、`visible` 和 `flat`，以及需要定位的 `field`。用 `flat:true` 将标题和背景交给主题。将已自行提供按钮的操作 ID 放入 `headerActions`，宿主会收起匹配的重复标题按钮。
 
+可在 `theme.json.dialog` 统一设置确认框、输入框、菜单、功能选择器和业务弹窗。运行 `node .whale-dev/theme-dev.js dialogs routes` 查看内置名称。想要自定义 HTML 编辑器，可以给标题加 `data-whale-title`，给操作按钮加 `data-whale-role="confirm"`，再调用 `whale.dialogs.decorate(element, 'editor')`。调用宿主弹窗和单独设计按钮的示例见工程里的 `.whale-dev/theme-self-draw.md`。
+
 SDK 监听尺寸、滚动、隐藏状态和对话框。在界面上使用标准 `<dialog>.showModal()`，控件会自动避让。自绘遮罩应先 `await panel.update({visible:false})`，关闭时恢复 true。避免把槽位放到有复杂裁切、三维变换或持续位移动画的容器内。
 
-切换前宿主会尝试提交需要自动保存的内容。收到 `SAVE_PENDING` 时保留原界面与句柄，用户校正后再试。可先 await 新挂载再移除旧容器。忙碌时可能返回 `FEATURE_BUSY`，切换后旧调用可能返回 `FEATURE_INACTIVE` 或 `THEME_INACTIVE`。操作暂不可用时为 `FEATURE_UNAVAILABLE`。取消命令授权返回 `USER_CANCELLED`，缺少声明或拒绝设置写入为 `PERMISSION_DENIED`。不要自动重复有副作用的操作。
+切换前宿主会尝试提交需要自动保存的内容。收到 `SAVE_PENDING` 时保留原界面与句柄，用户校正后再试。可先 await 新挂载再移除旧容器。忙碌时可能返回 `FEATURE_BUSY`，切换后旧调用可能返回 `FEATURE_INACTIVE` 或 `THEME_INACTIVE`。操作暂不可用时为 `FEATURE_UNAVAILABLE`。取消选择返回 `USER_CANCELLED`，缺少声明或拒绝设置写入为 `PERMISSION_DENIED`。不要自动重复有副作用的操作。
 
 ## 字段与权限
 
@@ -131,7 +137,7 @@ SDK 监听尺寸、滚动、隐藏状态和对话框。在界面上使用标准 
 | `features.embed` | 列出功能区、挂载编辑区和工具栏、读取操作状态、列出并定位设置字段 |
 | `features.invoke` | 需要同时声明 features.embed，允许请求当前功能区命令。编辑器内点击原有控件沿用原确认流程 |
 | `settings.fields.read` | 按路径读取标有 direct 的布尔或数值字段 |
-| `settings.fields.write` | 校验字段、上下限和整数规则后由用户核准写入 |
+| `settings.fields.write` | 由用户提交，校验字段、上下限和整数规则后写入 |
 | 既有业务权限 | 沿用运行控制、人设、语音、提醒等各自的 SDK 权限。嵌入编辑器不会自动获得这些数据 |
 
 ~~~js
@@ -166,7 +172,7 @@ await whale.features.run('moments.assistant', 'reviewReply')
 
 ## 功能区和操作 ID
 
-下表由配套启动器目录生成。每行对应一个功能区，共 11 个页面、54 个功能区和 289 个“功能区 + 操作”组合。不同功能区可使用相同操作名。生成的项目自带 `.whale-dev/catalog.json` 和 `.whale-dev/whale.d.ts`。用 `node .whale-dev/theme-dev.js list 图库` 搜索命令或字段。
+下表由配套启动器目录生成。每行对应一个功能区，共 11 个页面、54 个功能区和 290 个“功能区 + 操作”组合。不同功能区可使用相同操作名。生成的项目自带 `.whale-dev/catalog.json` 和 `.whale-dev/whale.d.ts`。用 `node .whale-dev/theme-dev.js list 图库` 搜索命令或字段。
 
 | 功能区 | ID | 操作 |
 |---|---|---|
@@ -181,7 +187,7 @@ await whale.features.run('moments.assistant', 'reviewReply')
 | 表达方式 | `persona.expression` | `refresh`、`save`、`discard` |
 | 上下文与记忆 | `persona.memory` | `refresh`、`save`、`memoryChats`、`clearMemory`、`discard` |
 | 知识库 | `persona.knowledge` | `loadKnowledge`、`pickTarget`、`import`、`saveKnowledge`、`cancelEdit`、`editKnowledge`、`deleteKnowledge`、`changeScope` |
-| 图库 | `stickers.gallery` | `refresh`、`rescan`、`add`、`directory`、`createCategory`、`renameCategory`、`removeCategory`、`importPresets`、`match`、`importMeanings`、`exportMeanings`、`recognize`、`commonTags`、`categories`、`select`、`share`、`recognizeSelected`、`shareSelected`、`openCategory`、`openFolder`、`editImage`、`toggleImage`、`deleteImage`、`data` |
+| 图库 | `stickers.gallery` | `refresh`、`recent`、`rescan`、`add`、`directory`、`createCategory`、`renameCategory`、`removeCategory`、`importPresets`、`match`、`importMeanings`、`exportMeanings`、`recognize`、`commonTags`、`categories`、`select`、`share`、`recognizeSelected`、`shareSelected`、`openCategory`、`openFolder`、`editImage`、`toggleImage`、`deleteImage`、`data` |
 | 发送规则 | `stickers.rules` | `refresh`、`rescan`、`directory`、`pickDirectory`、`testSend`、`save`、`data`、`saveAndRefresh` |
 | 表情包管理 | `stickers.packs` | `refresh`、`rescan`、`directory`、`importLocal`、`share`、`market`、`refreshPacks`、`refreshMarket`、`previewPack`、`togglePack`、`rebuildPack`、`uninstallPack` |
 | 发送设置 | `voice.delivery` | `refresh`、`save` |
@@ -210,8 +216,8 @@ await whale.features.run('moments.assistant', 'reviewReply')
 | 功能插件 | `plugins.plugins` | `refresh`、`install`、`toggle`、`terms`、`discover`、`installed`、`details`、`manage`、`settings`、`toggleItem`、`uninstall`、`installFromMarket`、`favorite`、`discuss`、`document`、`clearSearch` |
 | 人设包 | `plugins.personas` | `refresh`、`install`、`toggle`、`terms`、`discover`、`installed`、`details`、`managePersona`、`document`、`clearSearch` |
 | 表情包 | `plugins.stickers` | `refresh`、`install`、`terms`、`discover`、`installed`、`details`、`manage`、`toggleItem`、`rebuild`、`uninstall`、`document`、`clearSearch` |
-| 主题包 | `plugins.themes` | `refresh`、`install`、`toggle`、`terms`、`discover`、`installed`、`details`、`manage`、`toggleItem`、`uninstall`、`installFromMarket`、`favorite`、`discuss`、`rollback`、`document`、`clearSearch` |
-| 我的主题 | `themes.installed` | `refresh`、`apply` |
+| 主题包 | `plugins.themes` | `refresh`、`install`、`terms`、`discover`、`installed`、`details`、`manage`、`uninstall`、`installFromMarket`、`favorite`、`discuss`、`rollback`、`document`、`clearSearch` |
+| 切换主题 | `themes.installed` | `refresh`、`apply`、`restore`、`startup` |
 | 内置外观 | `themes.builtin` | `refresh`、`restore`、`backdrop`、`clearBackdrop`、`save` |
 | 聊天接口 | `settings.api.chat` | `refresh`、`test`、`save`、`defaults` |
 | 看图接口 | `settings.api.vision` | `refresh`、`test`、`save`、`copyChat` |

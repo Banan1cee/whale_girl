@@ -1,6 +1,9 @@
 import '../../data/theme/theme_features.dart';
 import '../launcher_settings_service.dart';
 import 'theme_settings_fields.dart';
+import 'theme_page_fields.dart';
+import 'theme_frame_timings.dart';
+import 'theme_dialog_request.dart';
 import '../../data/theme/theme_persona_presets_service.dart';
 import '../../data/theme/theme_bridge_control_service.dart';
 import '../../data/theme/theme_voice_service.dart';
@@ -23,11 +26,14 @@ class ThemeBridge {
       required this.openNative,
       this.navigate,
       this.presentFeature,
+      this.presentDialog,
       this.presentToolbar,
       this.confirmFieldPatch,
       this.onFeatureChanged,
       this.invokeFeature,
       this.featureActions,
+      this.describeFeature,
+      this.executeFeature,
       this.confirmRuntimeControl,
       this.confirmSettingsUpdate,
       this.windowOperation,
@@ -45,9 +51,13 @@ class ThemeBridge {
   final void Function(LauncherPage page)? navigate;
   final ThemeFeaturePresenter? presentFeature;
   final ThemeFeaturePresenter? presentToolbar;
+  final Future<Object?> Function(ThemeDialogRequest)? presentDialog;
   final Future<bool> Function(Map<String, String>)? confirmFieldPatch;
   final Future<void> Function(LauncherPage page)? onFeatureChanged;
   final ThemeFeatureInvoker? invokeFeature;
+  final Future<String?> Function(
+      ThemeFeature, String, bool Function(), String?)? executeFeature;
+  final Map<String, Object?>? Function(ThemeFeature, bool)? describeFeature;
   final List<Map<String, Object?>>? Function(ThemeFeature)? featureActions;
   final Future<bool> Function(String method)? confirmRuntimeControl;
   final Future<bool> Function(Map<String, Object?> patch)?
@@ -63,12 +73,18 @@ class ThemeBridge {
   final LauncherThemePackage? initializationPackage;
   final bool initializationOnly;
   bool _disposed = false;
+  bool _previewing = false;
   bool get _isCurrent => !_disposed && isActive();
   LauncherThemePackage? get _package =>
       initializationPackage ?? controller.activeExecutableTheme?.package;
   bool _declared(String permission) =>
       _package?.metadata['permissions'] is List &&
       (_package!.metadata['permissions'] as List).contains(permission);
+
+  int? pluginRevision() =>
+      _isCurrent && !initializationOnly && _declared('plugins.read')
+          ? controller.pluginMarket.installationRevision
+          : null;
 
   Future<Map<String, Object?>> callAsync(Object? request) async {
     final result = await _dispatch(request);
@@ -79,6 +95,8 @@ class ThemeBridge {
         onFeatureChanged != null) {
       final method = request['method'] as String;
       final page = switch (method) {
+        'features.update' => LauncherPage.values
+            .byName(ThemeFeature.byId[request['params']['id']]!.page),
         'settings.updateFields' => LauncherPage.settings,
         'settings.update' => LauncherPage.themes,
         'voice.update' => LauncherPage.voice,
@@ -122,6 +140,21 @@ class ThemeBridge {
     }
     final method = request['method'] as String;
     final params = request['params'] as Map;
+    if (method == 'assets.readText') {
+      final path = params['path'];
+      if (params.length != 1 || path is! String) {
+        return failure('INVALID_PARAMS');
+      }
+      final theme = initializationOnly
+          ? controller.pendingTheme
+          : controller.activeExecutableTheme;
+      if (theme == null || !identical(theme.package, _package)) {
+        return failure('THEME_INACTIVE');
+      }
+      final text = theme.assetText(path);
+      if (text == null) return failure('ASSET_NOT_FOUND');
+      return {'ok': true, 'result': text};
+    }
     if (initializationOnly &&
         !{
           'persona.list',
@@ -133,6 +166,71 @@ class ThemeBridge {
           'navigation.getCurrent'
         }.contains(method)) {
       return failure('METHOD_NOT_ALLOWED');
+    }
+    if (method.startsWith('dialogs.')) {
+      final package = _package;
+      if (package == null || !identical(package, controller.activeTheme)) {
+        return failure('THEME_INACTIVE');
+      }
+      try {
+        if (method == 'dialogs.catalog') {
+          if (params.isNotEmpty) return failure('INVALID_PARAMS');
+          return {'ok': true, 'result': themeDialogContract};
+        }
+        if (method == 'dialogs.configure') {
+          final prefs = LauncherDialogPreferences.parse(params);
+          controller.setThemeDialogPreferences(prefs);
+          return {'ok': true, 'result': null};
+        }
+        if (method == 'dialogs.get') {
+          final title = params['title'];
+          if (params.length > 2 ||
+              params.keys.any((k) => k != 'variant' && k != 'title') ||
+              (params.containsKey('title') &&
+                  (title is! String ||
+                      title.length > 120 ||
+                      !params.containsKey('variant'))) ||
+              (params.containsKey('variant') &&
+                  !LauncherDialogStyle.acceptsVariant(params['variant']))) {
+            return failure('INVALID_PARAMS');
+          }
+          final prefs = controller.themeDialogPreferences;
+          final night = prefs.dark ??
+              (package.colors['background']?.computeLuminance() ?? 0) < .5;
+          final style = package.dialogStyle.merge(prefs.style);
+          return {
+            'ok': true,
+            'result': {
+              'dark': night,
+              'still': prefs.still,
+              'solid': prefs.solid,
+              'style': params.isEmpty
+                  ? style.values
+                  : style
+                      .resolve(params['variant'] as String,
+                          dark: night, title: title as String?)
+                      .values
+            }
+          };
+        }
+        if (method != 'dialogs.show' || presentDialog == null) {
+          return failure('METHOD_NOT_ALLOWED');
+        }
+        final request = ThemeDialogRequest.parse(params);
+        if (request == null) return failure('INVALID_PARAMS');
+        if (!controller.acquireThemeRuntimeOperation()) return failure('BUSY');
+        try {
+          final result = await presentDialog!(request);
+          if (!_isCurrent) return failure('THEME_INACTIVE');
+          return {'ok': true, 'result': result};
+        } finally {
+          controller.releaseThemeRuntimeOperation();
+        }
+      } on LauncherThemeException {
+        return failure('INVALID_PARAMS');
+      } catch (_) {
+        return failure('DIALOG_FAILED');
+      }
     }
     if (const {
       'settings.fields',
@@ -193,6 +291,18 @@ class ThemeBridge {
       try {
         String? error;
         switch (method) {
+          case 'features.profile':
+            final window = params['ms'];
+            if (params.length != 1 ||
+                window is! int ||
+                window < 250 ||
+                window > 3000) {
+              return failure('INVALID_PARAMS');
+            }
+            final report = await ThemeFrameTimings.sample(window);
+            if (!_isCurrent) return failure('THEME_INACTIVE');
+            if (report == null) return failure('FEATURE_BUSY');
+            return {'ok': true, 'result': report};
           case 'features.list':
             if (params.isNotEmpty) return failure('INVALID_PARAMS');
             return {
@@ -212,6 +322,97 @@ class ThemeBridge {
               return failure('INVALID_PARAMS');
             }
             error = await presentToolbar!(view, () => _isCurrent);
+          case 'features.fields':
+          case 'features.update':
+            final feature = ThemeFeature.byId[params['id']];
+            final fields = ThemePageField.groups[params['id']];
+            final write = method == 'features.update';
+            if (feature == null ||
+                fields == null ||
+                params.length != (write ? 2 : 1)) {
+              return failure('INVALID_PARAMS');
+            }
+            bool active() => _isCurrent && controller.page.name == feature.page;
+            if (!active()) return failure('FEATURE_INACTIVE');
+            if (!_declared(feature.readPermission) ||
+                !_declared('settings.fields.read')) {
+              return failure('PERMISSION_DENIED');
+            }
+            if (!write) {
+              final data = await controller.api.config();
+              if (!active()) return failure('FEATURE_INACTIVE');
+              final config = data['config'];
+              if (config is! Map) return failure('SETTINGS_OPERATION_FAILED');
+              return {
+                'ok': true,
+                'result': [for (final field in fields) field.field(config)]
+              };
+            }
+            if (!_declared('settings.fields.write') ||
+                !_declared('features.invoke') ||
+                !_declared(ThemePageField.writePermission(feature.id)) ||
+                confirmFieldPatch == null) {
+              return failure('PERMISSION_DENIED');
+            }
+            final patch = ThemePageField.validate(feature.id, params['patch']);
+            if (patch == null) return failure('INVALID_PARAMS');
+            if (!controller.acquireThemeRuntimeOperation()) {
+              return failure('BUSY');
+            }
+            try {
+              final confirmed = await confirmFieldPatch!({
+                for (final f in fields)
+                  if (patch.containsKey(f.path))
+                    f.path: f.describe(patch[f.path])
+              });
+              if (!active()) return failure('THEME_INACTIVE');
+              if (!confirmed) return failure('USER_CANCELLED');
+              await LauncherSettingsService(controller.api)
+                  .saveGroup(configPatch: patch);
+              if (!_isCurrent) return failure('THEME_INACTIVE');
+              return {'ok': true, 'result': null};
+            } finally {
+              controller.releaseThemeRuntimeOperation();
+            }
+          case 'features.describe':
+          case 'features.execute':
+            final execute = method == 'features.execute';
+            final feature = ThemeFeature.byId[params['id']];
+            final action = params['action'];
+            final target = params['target'];
+            if (feature == null ||
+                params.length != (execute ? (target == null ? 2 : 3) : 1) ||
+                (target != null &&
+                    (target is! String ||
+                        target.isEmpty ||
+                        target.length > 512)) ||
+                (execute &&
+                    (action is! String || !feature.canRequest(action)))) {
+              return failure('INVALID_PARAMS');
+            }
+            bool active() => _isCurrent && controller.page.name == feature.page;
+            if (!active()) return failure('FEATURE_INACTIVE');
+            if (execute) {
+              if (!_declared('features.invoke')) {
+                return failure('PERMISSION_DENIED');
+              }
+              if (executeFeature == null) return failure('METHOD_NOT_ALLOWED');
+              if (target != null && !_declared(feature.readPermission)) {
+                return failure('PERMISSION_DENIED');
+              }
+              error = await executeFeature!(
+                  feature, action as String, active, target as String?);
+            } else {
+              if (describeFeature == null) return failure('METHOD_NOT_ALLOWED');
+              error = await presentFeature!(
+                  ThemeFeatureViewport.forDocument(feature), active);
+              if (error != null) return failure(error);
+              if (!active()) return failure('FEATURE_INACTIVE');
+              final model =
+                  describeFeature!(feature, _declared(feature.readPermission));
+              if (model == null) return failure('FEATURE_INACTIVE');
+              return {'ok': true, 'result': model};
+            }
           case 'features.present':
             final view = ThemeFeatureViewport.parse(params);
             if (view == null) return failure('INVALID_PARAMS');
@@ -366,7 +567,7 @@ class ThemeBridge {
       try {
         if (!await confirmBusinessUpdate!(
             method, Map<String, Object?>.from(params))) {
-          return failure('PERMISSION_DENIED');
+          return failure('USER_CANCELLED');
         }
         if (!_isCurrent) return failure('THEME_INACTIVE');
         if (!DateTime.now().isBefore(deadline)) return failure('THEME_TIMEOUT');
@@ -554,6 +755,29 @@ class ThemeBridge {
           return failure('STICKERS_OPERATION_FAILED');
         }
       }
+      if (method == 'stickers.thumbnails') {
+        if (!_declared('stickers.read') || !_declared('stickers.preview')) {
+          return failure('PERMISSION_DENIED');
+        }
+        final ids = params['ids'];
+        if (params.length != 1 ||
+            ids is! List ||
+            ids.length > 8 ||
+            ids.any((e) => e is! String)) {
+          return failure('INVALID_PARAMS');
+        }
+        if (_previewing) return failure('BUSY');
+        _previewing = true;
+        try {
+          final result = await service.thumbnails(ids.cast<String>());
+          if (!_isCurrent) return failure('THEME_INACTIVE');
+          return {'ok': true, 'result': result};
+        } on LauncherApiException catch (error) {
+          return failure(error.code ?? 'STICKERS_OPERATION_FAILED');
+        } finally {
+          _previewing = false;
+        }
+      }
       if (method != 'stickers.rescan') return failure('METHOD_NOT_ALLOWED');
       if (!_declared('stickers.write') || confirmStickerRescan == null) {
         return failure('PERMISSION_DENIED');
@@ -580,7 +804,8 @@ class ThemeBridge {
     if (method == 'diagnostics.summary' || method == 'plugins.list') {
       final service = ThemeBusinessSummaryService(
           readSnapshot: () => controller.snapshot,
-          loadInstalled: controller.pluginMarket.listInstalled,
+          loadInstalled: controller.pluginMarket.installedSnapshot,
+          isCurrentTheme: controller.isCurrentTheme,
           hasPermission: _declared,
           isActive: () => _isCurrent);
       if (method == 'diagnostics.summary' && params.isNotEmpty) {
@@ -739,7 +964,7 @@ class ThemeBridge {
       try {
         final approved = await confirmReminderOperation!(
             method, Map<String, Object?>.from(params));
-        if (!approved) return failure('PERMISSION_DENIED');
+        if (!approved) return failure('USER_CANCELLED');
         if (!_isCurrent) return failure('THEME_INACTIVE');
         if (DateTime.now().difference(started) >= const Duration(seconds: 60)) {
           return failure('THEME_TIMEOUT');
@@ -840,7 +1065,7 @@ class ThemeBridge {
     }
     if (method.startsWith('storage.')) {
       if (!_declared('storage')) return failure('PERMISSION_DENIED');
-      final id = _package?.id;
+      final id = _package?.storageId;
       if (id == null) return failure('THEME_INACTIVE');
       final store = controller.storageForTheme(id);
       try {
@@ -985,10 +1210,16 @@ class ThemeBridge {
         if (params.isNotEmpty) return failure('INVALID_PARAMS');
         result = {
           'runtimeRead': true,
+          'dialogs': presentDialog != null && !initializationOnly,
+          'dialogStyle': !initializationOnly,
           'runtimeEvents': true,
           'nativeNavigation': true,
           'featuresEmbed': _declared('features.embed') &&
               presentFeature != null &&
+              !initializationOnly,
+          'pageModels': _declared('features.embed') &&
+              presentFeature != null &&
+              describeFeature != null &&
               !initializationOnly,
           'featuresToolbar': _declared('features.embed') &&
               presentToolbar != null &&
@@ -1038,6 +1269,9 @@ class ThemeBridge {
               controller.platform.bridgeSupported,
           'momentsContentRead': _declared('moments.content.read'),
           'stickersRead': _declared('stickers.read'),
+          'stickersPreview': _declared('stickers.preview') &&
+              _declared('stickers.read') &&
+              !initializationOnly,
           'stickersWrite':
               _declared('stickers.write') && confirmStickerRescan != null,
           'diagnosticsRead': _declared('diagnostics.read'),
