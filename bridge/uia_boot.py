@@ -351,7 +351,7 @@ def _ensure_com() -> bool:
 
 # ── 判据 ───────────────────────────────────────────────────────────
 def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *,
-               account_window=False, main_pid=0, expected_pid=0) -> str:
+               account_window=False, main_pid=0, expected_pid=0, strict=False) -> str:
     """看控件树到底物化了没有：'ok' / 'shell' / 'unreachable'。
 
     账号择窗需要指定句柄自己的会话列表或完整聊天页，通用表格不能证明这是聊天主窗。
@@ -372,7 +372,8 @@ def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *,
             root = None
         if root is not None:
             try:
-                state = _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes, expected_pid)
+                state = _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes,
+                                       expected_pid, strict)
                 if state != "render":
                     return state
                 # 从托盘展开时 4.2.2.16 可能先只交出一个渲染窗。只在原预算里再取一次根，
@@ -393,7 +394,7 @@ def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *,
         time.sleep(0.15)
 
 
-def _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes, expected_pid=0):
+def _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes, expected_pid=0, strict=False):
     if __package__:
         from . import uia_tree
     else:
@@ -417,22 +418,39 @@ def _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes, ex
             return "unreachable"
         markers = SESSION_MARKERS
 
-    if is_main and max_nodes > 0 and time.monotonic() < deadline and uia_tree.native_session_list(root):
+    listed = is_main and max_nodes > 0 and time.monotonic() < deadline and uia_tree.native_session_list(root)
+    if listed and not strict:
         return "ok" if time.monotonic() < deadline and root.NativeWindowHandle == hwnd else "unreachable"
-    detail_nodes, count, cn = [], 0, ""
-    for _, node in uia_tree.descendants(root, deadline=deadline, max_nodes=max_nodes):
+    detail_nodes, count, panels, cn = [], 0, 0, ""
+    for _, node in uia_tree.descendants(root, deadline=deadline, max_nodes=max_nodes, strict=strict):
         count += 1
+        if strict and owner_pid and node.ProcessId != owner_pid:
+            return "unreachable"
         try:
             cn = node.ClassName or ""
+            if strict and node.ControlTypeName == 'PaneControl':
+                panels += 1
         except Exception:
+            if strict:
+                return "unreachable"
             cn = ""
         key = uia_tree.control_id(node)
-        if cn in markers or key == 'session_list':
+        if cn in markers or uia_tree.is_list_table(node):
             if owner_pid and node.ProcessId != owner_pid:
                 return "unreachable"
-            return "ok" if time.monotonic() < deadline else "unreachable"
+            if not strict:
+                return "ok" if time.monotonic() < deadline else "unreachable"
+            listed = True
         if is_main and key in uia_tree.CHAT_DETAIL_ROLES:
             detail_nodes.append((key, node))
+    if strict:
+        if (time.monotonic() >= deadline or root.NativeWindowHandle != hwnd
+                or (owner_pid and root.ProcessId != owner_pid)):
+            return "unreachable"
+        if listed:
+            return "ok"
+        if count == panels == 2:
+            return "window_only"
     if is_main and count == 1 and cn == 'MMUIRenderSubWindowHW':
         return "render"
     if (len(detail_nodes) >= len(uia_tree.CHAT_DETAIL_ROLES) and root.ProcessId

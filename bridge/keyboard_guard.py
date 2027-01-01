@@ -37,6 +37,7 @@ class KeyboardGuard:
         self.operation = operation
         self.pause = pause
         self._saved_text = self._written_text = None
+        self._composer_key = None
         self.desktop = WindowsDesktop()
         self.gui = runtime.gui
         self.hwnd = int(runtime.ACCOUNT.get('hwnd') or 0)
@@ -191,12 +192,23 @@ class KeyboardGuard:
                 or not control_id_matches(edit, 'chat_input_field')
                 or _input_title(edit.Name) != chat or self.uia.current_chat() != chat):
             raise KeyboardStopped('keyboard_chat_changed')
+        # UIA 控件对象可能被复用。首次核对时就保存标识的副本，不能在读取后
+        # 再从同一对象取两次标识，也不能把回车后新建的空框当成本次提交证据。
+        runtime_id = tuple(edit.GetRuntimeId() or ())
+        if not runtime_id or self._composer_key not in (None, (chat, runtime_id)):
+            raise KeyboardStopped('keyboard_chat_changed')
+        self._composer_key = (chat, runtime_id)
         self.window()
         return edit
 
-    def composer(self, chat, expected=None):
+    def read_composer(self, chat):
         edit = self.edit(chat)
         value = control_value(edit)
+        # 原生取值可能阻塞，返回时用户已在同一窗口切换会话。
+        return self.edit(chat), value
+
+    def composer(self, chat, expected=None):
+        edit, value = self.read_composer(chat)
         if not (is_blank(value) if expected is None else matches_text(value, expected)):
             raise KeyboardStopped('keyboard_composer_unverified')
         self.focus(edit)

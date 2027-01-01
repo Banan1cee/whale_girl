@@ -70,6 +70,38 @@ class SubmissionTests(SafeFixture):
         self.assertEqual(self.send(), 'uncertain')
         self.assertNotIn(13, self.d.keys)
 
+    def test_switch_during_final_value_read_cannot_authorize_the_next_key(self):
+        for before_paste in (True, False):
+            for change in ('chat', 'control'):
+                with self.subTest(before_paste=before_paste, change=change):
+                    self.setup_chat()
+                    body_reads = 0
+                    changed = False
+
+                    def read():
+                        nonlocal body_reads, changed
+                        value = self.d.composer.value
+                        if self.d.keys == [86]:
+                            body_reads += 1
+                        # 粘贴前 Ctrl 已按下。回车前先等正文完整，再做最后一次核对。
+                        at_paste = self.d.native.keybd_event.called and not self.d.keys
+                        if (at_paste if before_paste else body_reads == 2):
+                            changed = True
+                            if change == 'chat':
+                                self.d.composer.Name = self.u.current_chat.return_value = 'other-chat'
+                            else:
+                                self.d.composer.GetRuntimeId = lambda: [99]
+                        return NS(Value=value)
+
+                    self.d.composer.GetValuePattern = read
+                    self.assertEqual(self.send(), 'uncertain')
+                    self.assertTrue(changed)
+                    self.assertEqual(self.d.keys, [] if before_paste else [86])
+                    if before_paste:
+                        self.assertEqual(self.d.native.keybd_event.call_args.args[:3], (17, 0, 2))
+                    self.r.recover_uia.assert_not_called()
+                    self.assertEqual(self.d.clip, 'fixture-old-clipboard')
+
     def test_foreground_must_be_ready_before_session_navigation(self):
         self.setup_chat()
         self.r.snapshot_win_state.return_value['fg'] = 999
@@ -154,6 +186,31 @@ class SubmissionTests(SafeFixture):
         self.d.composer.GetValuePattern = read
         self.assertEqual(self.send(), 'uncertain')
         self.assertEqual(self.d.keys, [86, 13])
+
+    def test_replaced_editor_cannot_confirm_the_original_submission(self):
+        for during_read in (True, False):
+            with self.subTest(during_read=during_read):
+                self.setup_chat()
+                original = self.d.change
+
+                def replace():
+                    self.d.composer.GetRuntimeId = lambda: [99]
+
+                def change(event):
+                    original(event)
+                    if not during_read and event == 'key:2':
+                        replace()
+
+                def read():
+                    if during_read and 13 in self.d.keys:
+                        replace()
+                    return NS(Value=self.d.composer.value)
+
+                self.d.change = change
+                self.d.composer.GetValuePattern = read
+                self.assertEqual(self.send(), 'uncertain')
+                self.assertEqual(self.d.keys, [86, 13])
+                self.r.recover_uia.assert_not_called()
 
     def test_mention_uses_refreshed_window_origin_for_ocr_and_click(self):
         self.setup_chat()

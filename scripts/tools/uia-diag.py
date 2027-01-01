@@ -84,7 +84,7 @@ def main():
         if levels['permission_mismatch']:
             print("自检进程权限低于微信。请用相同的普通权限重新打开微信和鲸鲸。")
             return 3
-        state = tree_state(hwnd, timeout=2, account_window=True)
+        state = tree_state(hwnd, timeout=2, expected_pid=pid, strict=True, account_window=True)
         # 微信重开或切换账号时，忽略已经过期的诊断结果。
         if _candidates(expected) != windows:
             print("检查期间微信窗口发生变化，请确认账号后重试。")
@@ -104,14 +104,15 @@ def main():
         print("自检进程以低完整性运行，可能读不到微信控件。请在正常的 Windows 桌面会话中重新启动鲸鲸。")
     elif state == 'login':
         print("微信停在登录界面，请完成登录后重试。")
-    elif state == 'shell':
+    elif state in ('shell', 'window_only'):
         import win32gui
         try:
             where = ("已最小化" if win32gui.IsIconic(hwnd) else
                      "已隐藏到托盘" if not win32gui.IsWindowVisible(hwnd) else "已打开")
         except Exception:
             where = "状态已变化"
-        print(f"微信主窗口{where}，暂时读不到聊天控件。请展开微信，点开一个会话后重试。")
+        detail = "只读到两个面板，未发现会话列表或聊天页" if state == 'window_only' else "暂时读不到聊天控件"
+        print(f"微信主窗口{where}，{detail}。请展开微信，点开一个会话后重试。")
     else:
         print("暂时读不到微信控件。请检查微信是否响应，以及诊断页中的进程权限。")
     return 1

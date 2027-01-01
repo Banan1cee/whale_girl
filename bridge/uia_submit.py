@@ -25,8 +25,8 @@ class Composer:
 
     def _focus(self):
         guard = self.guard
-        edit = guard.edit(self.chat)
-        if not is_blank(control_value(edit)):
+        edit, value = guard.read_composer(self.chat)
+        if not is_blank(value):
             raise KeyboardStopped('draft_changed')
         if not guard.desktop.focused(edit, guard.hwnd):
             guard.window()
@@ -107,12 +107,7 @@ class Composer:
             self.guard.restore_clipboard()
 
     def value(self):
-        edit = self.guard.edit(self.chat)
-        value = control_value(edit)
-        # 空值可能在用户切换会话之后才返回。必须核对它仍来自原会话的同一个输入框。
-        after = self.guard.edit(self.chat)
-        if not edit.GetRuntimeId() or edit.GetRuntimeId() != after.GetRuntimeId():
-            raise KeyboardStopped('keyboard_chat_changed')
+        _, value = self.guard.read_composer(self.chat)
         return value
 
 
