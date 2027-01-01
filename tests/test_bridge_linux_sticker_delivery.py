@@ -109,6 +109,25 @@ class LinuxStickerDeliveryTests(unittest.TestCase):
         self.assertEqual(len(jobs), 1)
         return jobs[0]
 
+    def test_reserved_image_stops_if_control_changes_during_navigation(self):
+        reservation = dict(id="reserved", chatUsername="filehelper", generation="generation")
+        gate = {"jobs": [dict(reservation, status="reserved")]}
+        active = [True]
+        self.navigator.select.side_effect = lambda _: active.clear()
+        with mock.patch.object(daemon, "_get", return_value=gate), \
+             mock.patch.object(daemon, "_post") as post, \
+             mock.patch.object(daemon, "read_messages", return_value=[]), \
+             mock.patch.object(daemon, "ImageClipboardSender", StickerSender):
+            done = daemon.process_sticker_queue(
+                atspi=object(), navigator=self.navigator, catalog=self.catalog, workdir=self.root,
+                account=account(), keys={}, token="test-token", jobs=self.jobs,
+                control=SimpleNamespace(auto_allowed=lambda: bool(active)), reservation=reservation,
+                target_id=target().stable_id)
+        self.assertFalse(done)
+        self.navigator.select.assert_called_once()
+        post.assert_not_called()
+        self.assertEqual(StickerSender.calls, [])
+
     def test_confirmed_new_native_media_row_acks_confirmed_once(self):
         posts = []
         changed = self.run_queue(
@@ -408,8 +427,10 @@ class ReservedStickerTests(unittest.TestCase):
         self.assertEqual(len(StickerSender.calls), 1)
 
     def test_takeover_after_claim_cancels_before_paste(self):
-        self.control.auto_allowed.side_effect = [True, False]
+        self.control.auto_allowed.side_effect = lambda: not any(
+            path == '/api/stickers/claim' for path, _ in self.posts)
         self.assertTrue(self.deliver(self.stored()))
+        self.assertEqual(self.posts[0][0], '/api/stickers/claim')
         self.assertEqual(self.posts[-1][1]['status'], 'cancelled')
         self.assertEqual(StickerSender.calls, [])
 
