@@ -60,6 +60,8 @@ int _compareNumericVersions(String left, String right) {
   return 0;
 }
 
+const deprecatedPluginCalls = {'message.submit@1': 'message.send@1'};
+
 const independentPluginCalls = {
   'message.sendImage@1': '排队发送图片',
   'message.sendCover@1': '排队发送语音封面',
@@ -97,6 +99,9 @@ class PluginManifest {
   final Map<String, dynamic>? settingsSchema;
   final String minAppVersion;
   final String description;
+
+  Iterable<String> get availableCalls =>
+      calls.where((key) => !deprecatedPluginCalls.containsKey(key));
 
   bool get requiresFullAccess => level == 4;
   bool get requiresChatAccess =>
@@ -483,14 +488,14 @@ class PluginInstallPermissions {
     this.fullAccessApproved = false,
     this.chatAccessApproved = false,
     this.approvedProviders = const <String>[],
-    this.approvedCalls = const <String>[],
+    this.approvedCalls,
     this.approvedDataAccess = const <String>[],
   });
 
   final bool fullAccessApproved;
   final bool chatAccessApproved;
   final List<String> approvedProviders;
-  final List<String> approvedCalls;
+  final List<String>? approvedCalls;
   final List<String> approvedDataAccess;
 }
 
@@ -1382,6 +1387,14 @@ class PluginMarketService {
     if (manifest.requiresChatAccess && !permissions.chatAccessApproved) {
       throw const PluginMarketException('3 级插件需要明确确认聊天数据访问。');
     }
+    final approvedCalls = permissions.approvedCalls ??
+        manifest.availableCalls
+            .where((call) => !independentPluginCalls.containsKey(call))
+            .toList(growable: false);
+    if (approvedCalls.toSet().length != approvedCalls.length ||
+        !approvedCalls.every(manifest.availableCalls.contains)) {
+      throw const PluginMarketException('宿主调用包含未声明、重复或已弃用的项。');
+    }
     final settings = await readSettings(id);
     final grant = <String, dynamic>{
       'enabled': true,
@@ -1396,11 +1409,7 @@ class PluginMarketService {
       'packageHash': item.bundle.packageSha256,
       'manifestHash': item.bundle.manifestSha256,
       'entryHash': item.bundle.entrySha256,
-      'approvedCalls': permissions.approvedCalls.isEmpty
-          ? manifest.calls
-              .where((call) => !independentPluginCalls.containsKey(call))
-              .toList(growable: false)
-          : permissions.approvedCalls,
+      'approvedCalls': approvedCalls,
       'approvedProviders': permissions.approvedProviders.isEmpty
           ? manifest.provides.keys.toList(growable: false)
           : permissions.approvedProviders,
@@ -1797,7 +1806,11 @@ class PluginMarketService {
       if (value is! Map<String, dynamic> || value['enabled'] != true) {
         return false;
       }
-      return value['level'] == bundle.manifest.level &&
+      final approved = value['approvedCalls'];
+      return approved is List &&
+          approved.toSet().length == approved.length &&
+          approved.every(bundle.manifest.availableCalls.contains) &&
+          value['level'] == bundle.manifest.level &&
           value['packageHash'] == bundle.packageSha256 &&
           value['manifestHash'] == bundle.manifestSha256 &&
           value['entryHash'] == bundle.entrySha256;

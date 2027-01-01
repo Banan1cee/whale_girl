@@ -13,7 +13,7 @@
  * 发言范围（禁言 / 白名单）不在能力里另判一套：排进队列不等于能发，桥接真正发送前
  * 用 src/core/wechatSendPolicy 的同一个规则核对；这里只保留插件身份（必须有插件上下文）。
  *
- * message.submit@1 保持注册表里的 enabled:false：它是已发布协议里的保留能力，
+ * message.submit@1 保持注册表里的 enabled:false：它已弃用，改用 message.send@1，
  * 故意不实现，插件调用时由分发层直接报 host_capability_disabled。
  */
 

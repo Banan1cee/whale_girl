@@ -39,10 +39,12 @@ test('CAPABILITIES 与注册表逐条一致，且不含手写增量', () => {
 });
 
 test('保留能力 message.submit@1 仍是「插件可见但未开放」，发送走 message.send@1', () => {
+  assert.equal(new Set(registry.levels[4].calls).size, registry.levels[4].calls.length);
   const submit = CAPABILITIES.find(row => row.name === 'message.submit@1');
   assert.deepEqual(submit, {
     name: 'message.submit@1', sideEffect: 'external-message', requiresConsent: true,
     enabled: false, pluginVisible: true, implemented: null,
+    deprecated: true, replacement: 'message.send@1',
   });
   const send = createSdkCatalog({ capabilities: dispatcherWith([]) }).find(row => row.name === 'message.send@1');
   assert.equal(send.enabled, true);

@@ -31,7 +31,10 @@ Future<PluginInstallPermissions?> confirmPluginEnable(
   final selected = <String>{};
   final warnings = <String>[
     if (manifest.provides.isNotEmpty) '扩展点：${manifest.provides.keys.join('、')}',
-    if (manifest.calls.isNotEmpty) '宿主调用：${manifest.calls.join('、')}',
+    if (manifest.availableCalls.isNotEmpty)
+      '宿主调用：${manifest.availableCalls.join('、')}',
+    for (final key in manifest.calls.where(deprecatedPluginCalls.containsKey))
+      '$key 已弃用，不会授权。请插件作者改用 ${deprecatedPluginCalls[key]}。',
     if (manifest.dataAccess.isNotEmpty) '数据访问：${manifest.dataAccess.join('、')}',
     if (manifest.requiresFullAccess) '此插件是 4 级 Node，以当前用户权限执行，不是沙箱。',
     if (manifest.requiresChatAccess) '此插件会读取当前聊天内容，可能在发送前改写回复。',
@@ -67,7 +70,7 @@ Future<PluginInstallPermissions?> confirmPluginEnable(
   );
   if (!confirmed) return null;
   return PluginInstallPermissions(
-    approvedCalls: manifest.calls
+    approvedCalls: manifest.availableCalls
         .where((call) => !optional.contains(call) || selected.contains(call))
         .toList(growable: false),
     fullAccessApproved: manifest.requiresFullAccess,

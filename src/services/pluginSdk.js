@@ -24,6 +24,7 @@ function staticRow(name) {
     requiresConsent: spec.requiresConsent === true,
     enabled: spec.enabled !== false,
     pluginVisible: PLUGIN_VISIBLE.has(name),
+    ...(spec.deprecated ? { deprecated: true, replacement: spec.replacement } : {}),
     // 静态清单不知道宿主装了哪些实现：null = 需要 createSdkCatalog(runtime) 才能判断。
     implemented: null,
   };

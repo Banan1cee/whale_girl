@@ -132,7 +132,7 @@ void main() {
             'provides': {
               'tool.run@1': {'mode': 'tool', 'scope': 'manual'}
             },
-            'calls': [...ordinary, image, cover]
+            'calls': [...ordinary, image, cover, 'message.submit@1']
           })))
       ..addFile(ArchiveFile.string('plugin.js', 'module.exports = {};'));
     final item = (await tester.runAsync(() async {
@@ -150,6 +150,8 @@ void main() {
       final result =
           confirmPluginEnable(tester.element(find.byType(Scaffold)), item);
       await tester.pumpAndSettle();
+      expect(find.textContaining('message.submit@1 已弃用', findRichText: true),
+          findsOneWidget);
       for (final key in [image, cover]) {
         final box = find.byWidgetPredicate(
             (w) => w is LauncherCheckbox && w.label.contains(key));
@@ -170,6 +172,22 @@ void main() {
             File('${item.installDirectory}/grant.json').readAsStringSync());
         expect(grant['approvedCalls'],
             unorderedEquals([...ordinary, ...selected]));
+        final file = File('${item.installDirectory}/grant.json');
+        await file.writeAsString(jsonEncode({
+          ...grant as Map,
+          'approvedCalls': [...ordinary, 'message.submit@1']
+        }));
+        expect((await market.listInstalled()).single.enabled, isFalse);
+        await market.enable(item.id,
+            const PluginInstallPermissions(fullAccessApproved: true));
+        expect(jsonDecode(await file.readAsString())['approvedCalls'], ordinary);
+        await expectLater(
+            market.enable(
+                item.id,
+                const PluginInstallPermissions(
+                    fullAccessApproved: true,
+                    approvedCalls: ['message.submit@1'])),
+            throwsA(isA<PluginMarketException>()));
         await market.disable(item.id);
       });
     }
