@@ -151,6 +151,7 @@ function create(runtime) {
       const chatId = text(input.chatId, 120).trim();
       if (!chatId) throw error('invalid_host_capability_input');
       const displayName = text(input.name, 80) || chatId;
+      runtime.stickerService?.requireEnabled?.();
       const localFile = text(input.file, 400).trim();
       if (localFile) {
         const authorization = capturePluginAuthorization(plugin);
@@ -187,7 +188,7 @@ function create(runtime) {
       };
       // 显示名只用于展示/搜索；定位会话必须用 canonical chatId，否则改昵称或
       // 备注不同时桥接会找不到会话，甚至命中另一位同名联系人。
-      const item = runtime.stickerService.enqueueImage(cachedFile, displayName, authorization, chatId);
+      const item = runtime.stickerService.enqueueImage(cachedFile, displayName, authorization, chatId, image.sha256);
       return { id: String(item.id ?? '').slice(0, 80), status: 'queued', confirmed: false };
     },
   };

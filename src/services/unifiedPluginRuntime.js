@@ -23,7 +23,7 @@ const PUBLIC_HOST_ERRORS = new Set([
   'moments_task_not_found', 'plugin_connection_settings_forbidden',
   'invalid_image_url', 'invalid_image', 'image_dimensions_invalid', 'image_too_large',
   'image_redirect_blocked', 'image_timeout', 'image_download_failed', 'image_download_aborted',
-  'image_cache_invalid', 'image_root_invalid',
+  'image_cache_invalid', 'image_root_invalid', 'image_file_unavailable', 'stickers_disabled',
   'cover_id_invalid', 'cover_root_invalid', 'cover_order_invalid', 'cover_order_not_ready',
   'cover_artifact_unknown', 'cover_artifact_invalid', 'cover_artifact_unsafe', 'cover_artifact_changed',
   'plugin_process_unknown', 'plugin_process_forbidden', 'plugin_process_key_conflict',
