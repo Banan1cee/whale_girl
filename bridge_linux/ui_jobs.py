@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import threading
 import time
 from contextlib import contextmanager
@@ -28,6 +29,29 @@ def _job_id(target_id: str, idempotency_key: str) -> str:
         f"{target_id}\0{idempotency_key}".encode("utf-8")
     ).hexdigest()[:32]
     return f"job:{digest}"
+
+
+def text_job_rows(job: dict, jobs: Iterable[dict], messages: Iterable[dict], *,
+                  target_username: str) -> list[dict]:
+    """Accept only fresh, unclaimed text evidence near the actual submission."""
+    from .messages import message_key
+    submitted = job.get("submittedAt")
+    count = len(job.get("bubbles") or [])
+    # 旧任务仅有整单时间戳，不能据此推断所有分段都已提交。
+    attempted = job.get("submittedBubbles", 1)
+    if (not target_username or type(submitted) not in (int, float) or submitted <= 0
+            or not math.isfinite(submitted) or not count
+            or type(attempted) is not int or attempted != count):
+        return []
+    end = submitted + min(300, 30 + 10 * count)
+    used = {key for other in jobs if other.get("id") != job.get("id")
+            and other.get("status") == "confirmed" and other.get("targetId") == job.get("targetId")
+            for key in (other.get("evidence") or {}).get("matchedMessageIds", [])}
+    return [row for row in messages if row.get("username") == target_username
+            and (row.get("msg_id") or (row.get("shard") and row.get("local_id")))
+            and type(row.get("create_time")) in (int, float) and submitted - 60 <= row["create_time"] <= end
+            and message_key(row) not in used and row.get("type", "文本") == "文本"
+            and row.get("content") != "[文本]"]
 
 
 class UiJobStore:
@@ -198,7 +222,8 @@ class UiJobStore:
             })
             return dict(job)
 
-    def mark_sending(self, job_id: str, owner: str, *, submit_method: str) -> dict[str, Any]:
+    def mark_sending(self, job_id: str, owner: str, *, submit_method: str,
+                     baseline: Mapping[str, Any] | None = None) -> dict[str, Any]:
         with self._locked():
             job = self._state["jobs"].get(str(job_id))
             if not isinstance(job, dict):
@@ -208,12 +233,26 @@ class UiJobStore:
             if float(job.get("claimExpiresAt") or 0) <= self.clock():
                 raise UiJobError("job_claim_expired", "UI job claim expired before submission")
             now = self.clock()
+            if baseline is not None:
+                # 预检失败后可重新领取。只保留本次导航结束后、首次提交前的基线。
+                job.update(baseline=dict(baseline), submittedBubbles=0)
             job.update({
                 "status": "sending",
                 "submittedAt": now,
                 "submitMethod": str(submit_method or "auto"),
                 "updatedAt": now,
             })
+            return dict(job)
+
+    def note_submitted_bubble(self, job_id: str, owner: str) -> dict[str, Any]:
+        with self._locked():
+            job = self._state["jobs"].get(job_id)
+            if not job or job.get("status") != "sending" or job.get("owner") != owner:
+                raise UiJobError("job_not_owned", "UI job submission is not owned by this writer")
+            count = job["submittedBubbles"] + 1
+            if count > len(job["bubbles"]):
+                raise UiJobError("job_already_submitted", "all bubbles have already been submitted")
+            job.update(submittedBubbles=count, updatedAt=self.clock())
             return dict(job)
 
     def complete(
@@ -247,7 +286,8 @@ class UiJobStore:
             return dict(job)
 
     def reconcile_send(self, job_id: str, *, target_id: str, target_username: str,
-                       own_username: str, messages: Iterable[dict[str, Any]]) -> dict[str, Any]:
+                       own_username: str, messages: Iterable[dict[str, Any]],
+                       strict_window: bool = False) -> dict[str, Any]:
         from .readback import SendBaseline, confirm_send
 
         with self._locked():
@@ -261,6 +301,9 @@ class UiJobStore:
             if not isinstance(cursor, list) or len(cursor) != 4 or not target_username:
                 raise UiJobError('job_baseline_invalid', 'a verified send baseline is required')
             before = SendBaseline(tuple(cursor), frozenset(stored.get('messageKeys') or []))
+            if strict_window:
+                messages = text_job_rows(job, self._state['jobs'].values(), messages,
+                                         target_username=target_username)
             evidence = confirm_send(before, messages, own_username=own_username,
                                     bubbles=job['bubbles'], submitted=True,
                                     target_username=target_username)

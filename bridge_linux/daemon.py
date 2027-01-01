@@ -51,7 +51,7 @@ from .readback import (
 )
 from .runtime_control import ControlLease
 from .settings import inbound_token, load_config, sending_enabled
-from .ui_jobs import UiJobError, UiJobStore
+from .ui_jobs import UiJobError, UiJobStore, _job_id, text_job_rows
 from .version_gate import check_client_version
 
 STOP = False
@@ -653,6 +653,53 @@ def outbox_record_decision(record, sender_enabled: bool) -> str:
     return "blocked"
 
 
+def reconcile_db_outbox(record: dict, *, msg_id: str, target_id: str,
+                        username: str, own_username: str, rows: list[dict],
+                        jobs: UiJobStore) -> str | None:
+    """Reconcile an already-submitted text reply without ever resending it."""
+    if (record.get("status") not in {"uncertain", "sending"}
+            or record.get("source") != "db" or record.get("targetId") != target_id
+            or not target_id or not username or not own_username):
+        return None
+    stored = record.get("baseline")
+    if not isinstance(stored, dict) or not isinstance(record.get("reply"), dict) or not msg_id:
+        return None
+    cursor = stored.get("cursor")
+    keys = stored.get("messageKeys")
+    bubbles = outbox_reply(record.get("reply") or {})["bubbles"]
+    if (not isinstance(cursor, list) or len(cursor) != 4
+            or any(type(value) is not int for value in cursor[:3]) or not isinstance(cursor[3], str)
+            or not isinstance(keys, list) or any(not isinstance(key, str) for key in keys)
+            or not bubbles):
+        return None
+    job_id = _job_id(target_id, msg_id)
+    snapshot = jobs.snapshot()
+    job = next((j for j in snapshot["jobs"] if j.get("id") == job_id), None)
+    if (not job or job.get("status") not in {"uncertain", "confirmed"}
+            or job.get("targetId") != target_id or job.get("baseline") != stored
+            or job.get("bubbles") != bubbles or not job.get("submittedAt")):
+        return None
+    before = SendBaseline(tuple(cursor), frozenset(keys))
+    rows = text_job_rows(job, snapshot["jobs"], rows, target_username=username)
+    if job["status"] == "confirmed":
+        from .messages import message_key
+        prior_ids = set((job.get("evidence") or {}).get("matchedMessageIds", []))
+        rows = [row for row in rows if message_key(row) in prior_ids]
+    evidence = confirm_send(before, rows, own_username=own_username, bubbles=bubbles,
+                            submitted=True, target_username=username)
+    if evidence.get("status") != "confirmed":
+        return None
+    if job["status"] == "uncertain":
+        try:
+            job = jobs.reconcile_send(job_id, target_id=target_id, target_username=username,
+                                      own_username=own_username, messages=rows, strict_window=True)
+        except UiJobError:
+            return None
+        if job.get("status") != "confirmed":
+            return None
+    return "sticker_pending" if record["reply"].get("sticker") else "confirmed"
+
+
 def db_chat_owned_by_atspi(username: str, atspi_owns_filehelper: bool) -> bool:
     return bool(atspi_owns_filehelper and str(username or "") == "filehelper")
 
@@ -674,7 +721,8 @@ def _inbound_payload(title: str, text: str, msg_id: str) -> dict:
     }
 
 
-def _send_reply(sender: AtspiWechat, title: str, result: dict) -> str:
+def _send_reply(sender: AtspiWechat, title: str, result: dict, *,
+                can_submit=None, on_submitted=None) -> str:
     bubbles = result.get("bubbles")
     if not isinstance(bubbles, list):
         bubbles = [result.get("reply")] if result.get("reply") else []
@@ -682,12 +730,16 @@ def _send_reply(sender: AtspiWechat, title: str, result: dict) -> str:
     for bubble in bubbles:
         if not isinstance(bubble, str) or not bubble.strip():
             continue
+        if can_submit is not None and not can_submit():
+            return "uncertain" if sent_any else "not_sent"
         outcome = sender.send_text(
             bubble,
             title,
             submit_method="auto",
             verify_timeout=3.0,
         )
+        if outcome.status in {"sent", "uncertain"} and on_submitted is not None:
+            on_submitted()
         if outcome.status == "uncertain":
             return "uncertain"
         if outcome.status not in {"sent"}:
@@ -986,9 +1038,13 @@ def process_sticker_queue(
     control: ControlLease,
     reservation: dict | None = None,
     target_id: str = "",
+    can_submit=None,
 ) -> bool:
     """Return whether a queue item was handled, not whether delivery was confirmed."""
-    if not control.auto_allowed():
+    def allowed():
+        return control.auto_allowed() and (can_submit is None or can_submit())
+
+    if not allowed():
         return False
     if reservation is not None:
         # 预留任务不在手动队列里，且只能发回原账号的原会话，不能按同名联系人猜测。
@@ -1089,6 +1145,8 @@ def process_sticker_queue(
             navigator.select(target.stable_id)
         except (AtspiBridgeError, CatalogError):
             continue
+        if not allowed():
+            return changed
         try:
             before_rows = read_messages(workdir, target.username, limit=100, strict=True)
         except (OSError, ValueError):
@@ -1180,7 +1238,7 @@ def process_sticker_queue(
                 if claimed.get("id") == job_id:
                     ack(job_id, "failed", "reservation_mismatch")
                 return True
-            if not control.auto_allowed():
+            if not allowed():
                 complete_local(claim, "cancelled", "manual_control_active")
                 ack(job_id, "cancelled", "manual_control_active")
                 return True
@@ -1378,8 +1436,19 @@ def run() -> int:
 
     def same_account():
         config = load_config()
-        return (sending_enabled(config) and _pid_is_wechat(pid)
-                and _active_accounts(pid, find_accounts(configured_db_root(config))) == [account])
+        if not sending_enabled(config) or not _pid_is_wechat(pid):
+            return False
+        accounts = find_accounts(configured_db_root(config))
+        wanted = str((config.get("wechat") or {}).get("account") or "").strip()
+        return ((not wanted or _select_account(accounts, config) == account)
+                and _active_accounts(pid, accounts) == [account])
+
+    def can_submit():
+        try:
+            return (not STOP and control.auto_allowed() and same_account()
+                    and int(atspi.find_application().get_process_id()) == pid)
+        except (OSError, ValueError, TypeError, RuntimeError):
+            return False
 
     while not STOP:
         if not _pid_is_wechat(pid):
@@ -1525,7 +1594,20 @@ def run() -> int:
                         record = outbox.setdefault("items", {}).get(key)
                         record_decision = outbox_record_decision(record, sender_enabled)
                         if record_decision == "blocked":
-                            break
+                            if (isinstance(record, dict) and record.get("status") in {"uncertain", "sending"}
+                                    and same_account()):
+                                reconciled = reconcile_db_outbox(
+                                    record, msg_id=msg_id, target_id=target.stable_id,
+                                    username=username, own_username=account.account.rsplit("_", 1)[0],
+                                    rows=read_messages(workdir, username, limit=100, strict=True), jobs=jobs,
+                                )
+                                if reconciled:
+                                    set_outbox_status(outbox, key, reconciled)
+                                    write_outbox(outbox, outbox_path)
+                                    record_decision = outbox_record_decision(record, sender_enabled)
+                                    print("[bridge] late database confirmation", flush=True)
+                            if record_decision == "blocked":
+                                break
                         if record_decision == "confirmed":
                             _commit_db_entry(state, username, message)
                             entry = _db_entry(state, username)
@@ -1572,53 +1654,55 @@ def run() -> int:
                             if not control.auto_allowed():
                                 jobs.pause("manual_control_or_recovery")
                                 break
-                            target_id = str(record.get("targetId") or target.stable_id)
+                            target_id = str(record.get("targetId") or "")
                             target_title = target.title
                             if target_id != target.stable_id:
                                 set_outbox_status(outbox, key, "uncertain")
                                 write_outbox(outbox, outbox_path)
                                 break
-                            if navigator is None:
+                            if navigator is None or not can_submit():
                                 break
-                            before_rows = read_messages(workdir, username, limit=100, strict=True)
-                            before = message_baseline(before_rows)
                             record["targetId"] = target_id
                             record["targetTitle"] = target_title
-                            record["baseline"] = {
-                                "cursor": list(before.cursor),
-                                "messageKeys": sorted(before.message_keys),
-                            }
+                            bubbles = outbox_reply(record["reply"])["bubbles"]
                             owner = f"bridge:{os.getpid()}"
                             ui_job = jobs.create(
                                 target_id=target_id,
                                 target_title=target_title,
-                                bubbles=outbox_reply(record["reply"])["bubbles"],
-                                baseline=record["baseline"],
+                                bubbles=bubbles,
+                                baseline={},
                                 idempotency_key=msg_id,
                             )
+                            if ui_job.get("bubbles") != bubbles:
+                                break
                             try:
                                 ui_job = jobs.claim(
                                     str(ui_job["id"]),
                                     owner,
                                     ttl_seconds=300,
                                 )
-                                ui_job = jobs.mark_sending(
-                                    str(ui_job["id"]),
-                                    owner,
-                                    submit_method="atspi",
-                                )
                             except UiJobError as exc:
                                 if exc.code == "job_uncertain":
                                     set_outbox_status(outbox, key, "uncertain")
                                     write_outbox(outbox, outbox_path)
                                 break
-                            set_outbox_status(outbox, key, "sending")
-                            write_outbox(outbox, outbox_path)
+                            readback_keys = {rel: keys[rel] for rel in message_database_paths(keys)}
                             try:
                                 if not control.auto_allowed():
                                     raise AtspiBridgeError('manual_control_active', 'automatic UI writes are paused')
                                 navigator.select(target_id)
-                            except (AtspiBridgeError, CatalogError) as exc:
+                                if not can_submit():
+                                    raise AtspiBridgeError('submission_paused', 'account or control changed')
+                                # 导航可能耗时且期间可能有人手发同文，回读必须从实际提交前开始。
+                                refresh_account(account, readback_keys, workdir)
+                                before = message_baseline(read_messages(workdir, username, limit=100, strict=True))
+                                record["baseline"] = {
+                                    "cursor": list(before.cursor),
+                                    "messageKeys": sorted(before.message_keys),
+                                }
+                                ui_job = jobs.mark_sending(str(ui_job["id"]), owner, submit_method="atspi",
+                                                           baseline=record["baseline"])
+                            except Exception as exc:
                                 jobs.complete(
                                     str(ui_job["id"]),
                                     owner,
@@ -1632,7 +1716,13 @@ def run() -> int:
                                     flush=True,
                                 )
                                 break
-                            status = _send_reply(atspi, target_title, record["reply"])
+                            set_outbox_status(outbox, key, "sending")
+                            write_outbox(outbox, outbox_path)
+                            job_id = str(ui_job["id"])
+                            status = _send_reply(
+                                atspi, target_title, record["reply"], can_submit=can_submit,
+                                on_submitted=lambda: jobs.note_submitted_bubble(job_id, owner),
+                            )
                             submitted = status in {"sent", "uncertain"}
                             if not submitted:
                                 jobs.complete(
@@ -1644,22 +1734,34 @@ def run() -> int:
                                 set_outbox_status(outbox, key, "pending")
                                 write_outbox(outbox, outbox_path)
                                 break
-                            deadline = time.monotonic() + 6.0
+                            deadline = time.monotonic() + 20.0
                             evidence = {}
+                            attempts = 0
+                            ui_job = jobs.get(job_id)
                             while True:
+                                if not ui_job or ui_job.get("submittedBubbles") != len(bubbles):
+                                    evidence = {"status": "uncertain", "reason": "partial_submission"}
+                                    break
+                                if STOP or not same_account():
+                                    evidence = {"status": "uncertain", "reason": "account_unverified"}
+                                    break
+                                attempts += 1
+                                started = time.monotonic()
                                 try:
-                                    refresh_account(account, keys, workdir)
+                                    refresh_account(account, readback_keys, workdir)
                                     after_rows = read_messages(
                                         workdir,
                                         username,
                                         limit=100,
                                         strict=True,
                                     )
+                                    after_rows = text_job_rows(ui_job, jobs.snapshot()["jobs"], after_rows,
+                                                               target_username=username)
                                     evidence = confirm_send(
                                         before,
                                         after_rows,
                                         own_username=account.account.rsplit("_", 1)[0],
-                                        bubbles=outbox_reply(record["reply"])["bubbles"],
+                                        bubbles=bubbles,
                                         submitted=True,
                                         target_username=username,
                                     )
@@ -1670,6 +1772,7 @@ def run() -> int:
                                         "matchedMessageIds": [],
                                         "bodyLogged": False,
                                     }
+                                print(f"[bridge] readback attempt={attempts} elapsed_ms={int((time.monotonic()-started)*1000)} status={evidence.get('status')}", flush=True)
                                 if evidence.get("status") == "confirmed":
                                     break
                                 if time.monotonic() >= deadline:
@@ -1713,7 +1816,7 @@ def run() -> int:
                             if navigator is None or not atspi_ready or not process_sticker_queue(
                                 atspi=atspi, navigator=navigator, catalog=catalog, workdir=workdir,
                                 account=account, keys=keys, token=token, jobs=jobs, control=control,
-                                reservation=reservation, target_id=target.stable_id,
+                                reservation=reservation, target_id=target.stable_id, can_submit=can_submit,
                             ):
                                 break
                             set_outbox_status(outbox, key, "sticker_finished")
