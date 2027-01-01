@@ -130,7 +130,7 @@ class ProbeOwnershipTests(unittest.TestCase):
                'user32': SimpleNamespace(GetForegroundWindow=lambda: 4242),
                '_clear_composer': clear_spy}
         functions('bridge/bg_sender.py',
-                  ['_composer_text', '_read_typed_composer', '_input_snapshot',
+                  ['_composer_text', '_wrong_root', '_read_typed_composer', '_input_snapshot',
                    '_draft_may_have_changed', '_is_blank', '_reset_typed_composer'], env)
         input_before = env['_input_snapshot']()
         _, value, stable = env['_read_typed_composer'](4242, 'fixture-chat', '鲸')

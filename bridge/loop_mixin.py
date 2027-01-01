@@ -154,7 +154,7 @@ class LoopMixin:
         注意：指定了账号但窗口还没确认时**不能直接返回**。以前这里返回
         「等待确认」，而确认窗口又依赖 UIA 会话树，最后两边互相等，控件树
         永远是空壳。现在先让 UIA 物化，窗口归属仍由 pick_account_window 决定，
-        没确认前绝不把挑中的窗口写进 ACCOUNT。心跳另行核验账号和会话树。
+        没确认前绝不把挑中的窗口写进 ACCOUNT。已锁定的窗口与心跳均只读核验。
         """
         if G.uia_boot is None:
             return self._UIA_READY
@@ -163,19 +163,27 @@ class LoopMixin:
         account = self.ACCOUNT.copy()
         prefer = int(account.get('hwnd') or 0) if account.get('verified') else 0
         pid = account.get('pid') if prefer else None
+        if pid and self.verified_wechat_pid() != pid:
+            return {'ok': False, 'reason': 'window_changed'}
         now = G.time.time()
         cached = self._UIA_READY.get('res') or {}
-        if (not force and now - self._UIA_READY['ts'] < 30
-                and (cached.get('hwnd') or 0) == prefer and (cached.get('pid') or None) == pid):
-            return self._UIA_READY
+        if not force and now - self._UIA_READY['ts'] < 30:
+            if (cached.get('hwnd') or 0) == prefer and (cached.get('pid') or None) == pid:
+                return self._UIA_READY
+            if not prefer:
+                # 绑定消失不代表获准立即改用任意窗口，也不能复用旧账号的成功结果。
+                return {'ok': False, 'reason': 'window_changed'}
         try:
             binding = {'expected_pid': pid} if pid else {}
             res = G.uia_boot.ensure(prefer_hwnd=prefer, log=G.log,
                                     strict=bool(prefer), wake=wake, **binding)
-            if self.ACCOUNT != account:
-                return {'ok': False, 'reason': 'window_changed'}
         except Exception as e:
             res = {'ok': False, 'reason': 'exception: %r' % (e,)}
+        # 原生读取期间句柄可能被新进程复用，此时 ACCOUNT 本身不一定已刷新。
+        if (self.ACCOUNT != account or (pid and self.verified_wechat_pid() != pid)
+                or (prefer and res.get('ok') and (res.get('hwnd') != prefer
+                                                  or (pid and res.get('pid') != pid)))):
+            return {'ok': False, 'reason': 'window_changed'}
         try:
             msg = G.uia_boot.describe(res)
         except Exception:

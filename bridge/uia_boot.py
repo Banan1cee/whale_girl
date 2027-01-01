@@ -350,10 +350,12 @@ def _ensure_com() -> bool:
     return True
 
 # ── 判据 ───────────────────────────────────────────────────────────
-def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *, account_window=False, main_pid=0) -> str:
+def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *,
+               account_window=False, main_pid=0, expected_pid=0) -> str:
     """看控件树到底物化了没有：'ok' / 'shell' / 'unreachable'。
 
     账号择窗需要指定句柄自己的会话列表或完整聊天页，通用表格不能证明这是聊天主窗。
+    expected_pid 核对已绑定窗口，main_pid 用于额外要求 MainWindow 的备用候选。
     """
     try:
         import uiautomation as auto
@@ -370,7 +372,7 @@ def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *, accoun
             root = None
         if root is not None:
             try:
-                state = _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes)
+                state = _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes, expected_pid)
                 if state != "render":
                     return state
                 # 从托盘展开时 4.2.2.16 可能先只交出一个渲染窗。只在原预算里再取一次根，
@@ -380,7 +382,7 @@ def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *, accoun
                 import win32gui
                 if not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):
                     return "shell"
-                main_pid = root.ProcessId
+                main_pid = main_pid or expected_pid or root.ProcessId
                 retried = True
                 time.sleep(0.08)
                 continue
@@ -391,7 +393,7 @@ def tree_state(hwnd: int, timeout: float = 1.0, max_nodes: int = 1200, *, accoun
         time.sleep(0.15)
 
 
-def _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes):
+def _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes, expected_pid=0):
     if __package__:
         from . import uia_tree
     else:
@@ -399,7 +401,8 @@ def _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes):
 
     markers = TREE_MARKERS
     is_main = False
-    if account_window or main_pid:
+    owner_pid = expected_pid or main_pid
+    if account_window or owner_pid:
         try:
             if int(root.NativeWindowHandle or 0) != hwnd:
                 return "unreachable"
@@ -407,6 +410,8 @@ def _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes):
                 return "login"
             is_main = root.ClassName == "mmui::MainWindow"
             if main_pid and (not is_main or root.ProcessId != main_pid):
+                return "unreachable"
+            if expected_pid and root.ProcessId != expected_pid:
                 return "unreachable"
         except Exception:
             return "unreachable"
@@ -423,7 +428,7 @@ def _tree_snapshot(root, hwnd, account_window, main_pid, deadline, max_nodes):
             cn = ""
         key = uia_tree.control_id(node)
         if cn in markers or key == 'session_list':
-            if main_pid and node.ProcessId != main_pid:
+            if owner_pid and node.ProcessId != owner_pid:
                 return "unreachable"
             return "ok" if time.monotonic() < deadline else "unreachable"
         if is_main and key in uia_tree.CHAT_DETAIL_ROLES:
@@ -1027,19 +1032,19 @@ def ensure(prefer_hwnd: int = 0, log=None, max_candidates: int = 6,
         return {"ok": False, "reason": "no_window"}
 
     hwnd, pid, version = win["hwnd"], win["pid"], win.get("version") or ""
-    state = tree_state(hwnd, timeout=0.8)
+    state = (tree_state(hwnd, timeout=0.8, account_window=True, expected_pid=pid)
+             if strict else tree_state(hwnd, timeout=0.8))
     if state == "ok":
         return {"ok": True, "reason": "already", "hwnd": hwnd, "pid": pid,
                 "version": version, "tree": state}
 
-    if not wake:
-        # 心跳/巡检只读状态，不能把微信窗口弹出来吓用户；真正发送时再唤醒。
+    if not wake or strict:
+        # 锁定窗口后只核对同一进程的会话树，不使用全局热键或主动激活。
         return {"ok": False, "reason": "asleep", "hwnd": hwnd, "pid": pid,
                 "version": version, "tree": state}
 
     # 4.2 上最常见的情形：窗口缩在托盘里，UI 子树被销毁 → 先让它正常打开一次
-    # 多开时全局热键可能唤起另一个账号。锁定窗口后仅允许对指定进程预热。
-    if not strict and restore_wechat(win, log=log):
+    if restore_wechat(win, log=log):
         # restore 内部 win.update(w2) 可能已经换到新窗口（H6）：返回值必须从
         # 更新后的 win 重新取，别用上面 504 行的旧局部变量（对照下面延迟分支
         # 拿 w2["hwnd"] 的写法），否则 engine 会把过期 hwnd 写进 ACCOUNT。
