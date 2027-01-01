@@ -41,7 +41,7 @@ def visual_status(client: AtspiWechat, target: str) -> dict:
 
     nodes = client.nodes(target)
     controller = X11WindowController()
-    window = controller.find_main_window(nodes.application.get_process_id(), nodes.title)
+    window = controller.find_main_window(nodes.application.get_process_id(), nodes.title, frame_bounds=nodes.frame_bounds)
     controller.assert_foreground(window)
     native = _gdk_window(window.xid)
     image = Gdk.pixbuf_get_from_window(native, 0, 0, native.get_width(), native.get_height())

@@ -224,6 +224,39 @@ class BridgeLinuxAtspiTests(unittest.TestCase):
         self.assertEqual(status["messageCount"], 0)
         self.assertEqual(status["messageListPath"], [0, 1, 1])
 
+    def test_overlapping_window_never_provides_another_editors_frame(self):
+        desktop, _, _ = make_app()
+        app = desktop.children[0]
+        chat = app.children[0]
+        app.children.insert(0, FakeNode("微信", "frame", bounds=(0, 0, 800, 600)))
+        nodes = AtspiWechat(desktop).nodes(TARGET)
+        self.assertEqual(nodes.editor_path[0], 1)
+        self.assertEqual(nodes.frame_bounds, chat.bounds)
+
+    def test_message_list_from_another_frame_cannot_prove_an_editor(self):
+        desktop, _, _ = make_app()
+        app = desktop.children[0]
+        chat = app.children[0]
+        messages = chat.children[1].children.pop(1)
+        app.children.append(FakeNode("微信", "frame", [messages], bounds=chat.bounds))
+        with self.assertRaises(AtspiBridgeError) as error:
+            AtspiWechat(desktop).nodes(TARGET)
+        self.assertEqual(error.exception.code, "chat_view_not_ready")
+
+    def test_changed_pid_after_activation_cannot_receive_a_draft(self):
+        desktop, editor, send = make_app()
+        send.action_names = ("SetFocus",)
+        desktop.children[0].get_process_id = mock.Mock(side_effect=[23, 24])
+        client = AtspiWechat(desktop)
+        with mock.patch("bridge_linux.x11.X11WindowController", autospec=True) as controller, \
+             mock.patch.object(atspi, "_mouse_click") as click:
+            controller.return_value.activate.return_value.bounds = desktop.children[0].bounds
+            with self.assertRaises(AtspiBridgeError) as error:
+                client.send_text(MARKER, TARGET)
+        self.assertEqual(error.exception.code, "foreground_target_changed")
+        self.assertEqual(editor.text, "")
+        click.assert_not_called()
+
     def test_hidden_and_left_session_lists_are_not_selected(self):
         desktop, _, _ = make_app(message_items=("alpha", "beta"))
         nodes = AtspiWechat(desktop).nodes(TARGET)

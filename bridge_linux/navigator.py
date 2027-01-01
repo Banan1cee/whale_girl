@@ -97,18 +97,25 @@ class AtspiNavigationAdapter:
             if _action(matches[0].node).do_action(click_index) is False:
                 raise AtspiBridgeError('session_activate_rejected', 'conversation activation rejected')
         else:
+            def row_frame(app, row):
+                frames = [item for item in _walk(app) if item.role == 'frame'
+                          and _visible(item.node) and row.path[:len(item.path)] == item.path]
+                if len(frames) != 1:
+                    raise AtspiBridgeError('session_frame_ambiguous', 'conversation frame is not unique')
+                return frames[0].path, _bounds(frames[0].node)
+
             application = self.client.find_application()
+            pid = application.get_process_id()
+            frame_path, frame_bounds = row_frame(application, matches[0])
             controller = X11WindowController()
-            window = controller.activate(controller.find_main_window(application.get_process_id()))
+            window = controller.activate(controller.find_main_window(pid, frame_bounds=frame_bounds))
             matches = exact()
-            if len(matches) != 1:
+            fresh = self.client.find_application()
+            if (len(matches) != 1 or fresh.get_process_id() != pid
+                    or row_frame(fresh, matches[0]) != (frame_path, frame_bounds)):
                 raise AtspiBridgeError('session_changed', 'conversation changed before activation')
             target = matches[0]
-            frames = [item for item in _walk(application) if item.role == 'frame'
-                      and _visible(item.node) and target.path[:len(item.path)] == item.path]
-            if len(frames) != 1:
-                raise AtspiBridgeError('session_frame_ambiguous', 'conversation frame is not unique')
-            bounds = map_atspi_bounds(_bounds(frames[0].node), _bounds(target.node), window.bounds)
+            bounds = map_atspi_bounds(frame_bounds, _bounds(target.node), window.bounds)
             controller.assert_foreground(window)
             if not _mouse_click(bounds):
                 raise AtspiBridgeError('session_activate_rejected', 'conversation activation rejected')

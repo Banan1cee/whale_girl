@@ -184,23 +184,6 @@ def _inside(inner: tuple[int, int, int, int], outer: tuple[int, int, int, int]) 
     return ix >= ox and iy >= oy and ix + iw <= ox + ow and iy + ih <= oy + oh
 
 
-def _application_frame(app: Any) -> tuple[Any, tuple[int, int, int, int]]:
-    try:
-        count = int(app.get_child_count())
-    except Exception:
-        count = 0
-    for index in range(max(0, count)):
-        try:
-            child = app.get_child_at_index(index)
-        except Exception:
-            continue
-        if _role(child) == "frame":
-            bounds = _bounds(child)
-            if bounds:
-                return child, bounds
-    raise AtspiBridgeError("window_bounds_unavailable", "AT-SPI 无法读取微信主窗几何范围")
-
-
 def _char_count(node: Any) -> int:
     text = _text(node)
     if text is None:
@@ -365,9 +348,38 @@ def _message_names(nodes: list[NodeRef], message_list: Optional[NodeRef]) -> tup
 
 def inspect_wechat_tree(app: Any, expected_chat: str = "") -> UiNodes:
     """Return the verified main-chat structure or raise AtspiBridgeError."""
-    nodes = list(_walk(app))
+    # 同一进程下的窗口可能互相覆盖，不能用另一个窗口的边界或消息列表证明当前编辑框。
+    frames: dict[tuple[int, ...], list[NodeRef]] = {}
+    for item in _walk(app):
+        if len(item.path) == 1 and item.role == "frame":
+            frames[item.path] = []
+        if item.path[:1] in frames:
+            frames[item.path[:1]].append(item)
+    match = None
+    failure = AtspiBridgeError("window_bounds_unavailable", "AT-SPI 无法读取微信主窗几何范围")
+    for nodes in frames.values():
+        frame_bounds = _bounds(nodes[0].node)
+        if not frame_bounds:
+            continue
+        try:
+            candidate = _inspect_chat_frame(app, expected_chat, nodes, frame_bounds)
+        except AtspiBridgeError as exc:
+            if exc.code not in {"target_mismatch", "chat_view_not_ready"}:
+                raise
+            if failure.code != "chat_view_not_ready":
+                failure = exc
+            continue
+        if match is not None:
+            raise AtspiBridgeError("ambiguous_chat_view", "AT-SPI 同时发现多个聊天窗口，拒绝选择")
+        match = candidate
+    if match is None:
+        raise failure
+    return match
+
+
+def _inspect_chat_frame(app: Any, expected_chat: str, nodes: list[NodeRef],
+                        frame_bounds: tuple[int, int, int, int]) -> UiNodes:
     by_path = {item.path: item for item in nodes}
-    _, frame_bounds = _application_frame(app)
     search_inputs = tuple(
         item for item in nodes
         if item.role in EDITABLE_ROLES
@@ -609,10 +621,12 @@ class AtspiWechat:
             raise AtspiBridgeError("window_pid_unavailable", "无法取得微信 PID，拒绝鼠标点击") from exc
         controller = X11WindowController()
         try:
-            window = controller.find_main_window(pid, nodes.title)
+            window = controller.find_main_window(pid, nodes.title, frame_bounds=nodes.frame_bounds)
             window = controller.activate(window)
             fresh = self.nodes(wanted)
-            if fresh.title != nodes.title or _text_value(fresh.input_node) != payload:
+            if (fresh.title != nodes.title or _text_value(fresh.input_node) != payload
+                    or int(fresh.application.get_process_id()) != pid
+                    or fresh.frame_bounds != nodes.frame_bounds or fresh.editor_path != nodes.editor_path):
                 raise AtspiBridgeError("foreground_target_changed", "激活微信后会话或草稿发生变化，拒绝点击")
             controller.assert_foreground(window)
             physical = map_atspi_bounds(
