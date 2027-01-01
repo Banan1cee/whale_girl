@@ -78,7 +78,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            python3-cryptography python3-gi gir1.2-atspi-2.0 \
+            python3-cryptography python3-zstandard python3-gi gir1.2-atspi-2.0 \
             at-spi2-core dbus-x11 xvfb openbox x11-utils ffmpeg
       - name: Python bridge tests
         run: /usr/bin/python3 -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v

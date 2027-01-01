@@ -660,8 +660,32 @@ def decrypt_account(
     return work
 
 
+def _decode_zstd(content: bytes) -> bytes | None:
+    try:
+        import zstandard
+    except ImportError:
+        return None
+    limit = 4 * 1024 * 1024
+    try:
+        params = zstandard.get_frame_parameters(content)
+        size = params.content_size
+        if not 0 < size <= limit or params.window_size > limit:
+            return None
+        decoded = zstandard.ZstdDecompressor().decompress(
+            content, max_output_size=limit, allow_extra_data=False,
+        )
+        return decoded if len(decoded) == size else None
+    except (zstandard.ZstdError, TypeError, AttributeError):
+        # 旧版系统包若不支持拒绝尾随数据，保留占位符，不能退回宽松解码。
+        return None
+
+
 def _friendly_text(content, mtype: str) -> str:
     if isinstance(content, bytes):
+        if content.startswith(bytes.fromhex("28b52ffd")):
+            content = _decode_zstd(content)
+            if content is None:
+                return f"[{mtype}]"
         try:
             text = content.decode("utf-8")
         except UnicodeDecodeError:
@@ -711,11 +735,11 @@ def read_messages(
     *,
     strict: bool = False,
 ) -> list[dict]:
-    import re
     # The suffix is an external WeChat schema identifier, not a security hash.
     table_digest = hashlib.new("MD5".lower(), user.encode("utf-8"), usedforsecurity=False)
     table = "Msg_" + table_digest.hexdigest()
     rows: list[dict] = []
+    limit = max(1, int(limit))
     message_dir = workdir / "message"
     if not message_dir.is_dir():
         return rows
@@ -739,13 +763,10 @@ def read_messages(
                 "SELECT local_id, local_type, real_sender_id, create_time, "
                 "message_content, compress_content, sort_seq FROM " + table + " "
                 "ORDER BY sort_seq DESC, local_id ASC LIMIT ?",
-                (max(1, int(limit)),),
+                (limit,),
             ).fetchall()
             for row in reversed(selected):
                 mtype = type_names.get(int(row["local_type"] or 0), str(row["local_type"] or ""))
-                content = _friendly_text(row["message_content"], mtype)
-                if content == f"[{mtype}]" and row["compress_content"]:
-                    content = _friendly_text(row["compress_content"], mtype)
                 sender_id = int(row["real_sender_id"] or 0)
                 rows.append({
                     "username": user,
@@ -755,18 +776,28 @@ def read_messages(
                     "sender_id": sender_id,
                     "sender_username": names.get(sender_id, ""),
                     "create_time": int(row["create_time"] or 0),
-                    "content": content,
+                    "content": row["message_content"],
+                    "compressed": row["compress_content"],
                     "sort_seq": int(row["sort_seq"] or 0),
                     "shard": db.name,
                 })
+            # 先按全局游标截取，避免每个分片分别解压最多 limit 个 4 MiB 帧。
+            rows.sort(key=lambda item: (item["sort_seq"], item["local_id"]))
+            del rows[:-limit]
         except sqlite3.Error:
             if strict:
                 raise
             continue
         finally:
             conn.close()
-    rows.sort(key=lambda item: (item["sort_seq"], item["local_id"]))
-    return rows[-max(1, int(limit)):]
+    for item in rows:
+        mtype = item["type"]
+        compressed = item.pop("compressed")
+        content = _friendly_text(item["content"], mtype)
+        if content == f"[{mtype}]" and compressed:
+            content = _friendly_text(compressed, mtype)
+        item["content"] = content
+    return rows
 
 
 def decrypt_database(source: Path, destination: Path, key: bytes) -> None:
