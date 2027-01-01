@@ -354,7 +354,7 @@ class AccountMixin:
             if nm and nm != uname:
                 out.append(nm)
             # 有经解析的默认群标题时，不再从可能更新到一半的成员快照加另一个别名。
-            if not out or (nm and nm != uname):
+            if not out:
                 try:
                     nicks = []
                     for m in self.db.get_group_members(uname) or []:

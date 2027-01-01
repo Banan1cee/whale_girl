@@ -1,7 +1,10 @@
 """Group UI targets must come from the group's own contact, never a member."""
+import ctypes
+import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from bridge_ast import load_function
 from test_care_target_name import env_with
@@ -105,6 +108,63 @@ class GroupSendResolutionTests(unittest.TestCase):
         self.assertEqual(env['ui_chat_name']('12345@chatroom'), '')
         self.assertEqual(env['name_cache'], {})
 
+    def test_named_two_person_group_does_not_add_the_only_member_alias(self):
+        env = self.environment(group_name='TestGroup')
+        group = self.group(members=('FriendA',), name='TestGroup')
+        env['db'].get_group_members.return_value = group['members']
+        self.assertEqual(env['aliases_for'](group['username'], 'TestGroup'), ['TestGroup'])
+        env['alias_cache'].clear()
+        self.assertEqual(env['aliases_for'](group['username']), ['TestGroup'])
+
+    def test_named_group_with_several_members_keeps_only_the_group_name(self):
+        env = self.environment(group_name='项目讨论')
+        group = self.group(members=('小林', '小雨', '小文'), name='项目讨论')
+        env['db'].get_group_members.return_value = group['members']
+        self.assertEqual(env['aliases_for'](group['username'], '项目讨论'), ['项目讨论'])
+
+    def test_unnamed_group_still_falls_back_to_member_names(self):
+        env = self.environment(group_name='12345@chatroom')
+        two = self.group(members=('FriendA',))
+        env['db'].get_group_members.return_value = two['members']
+        self.assertEqual(env['aliases_for'](two['username']), ['FriendA'])
+        env['alias_cache'].clear()
+        many = self.group(members=('小林', '小雨'))
+        env['db'].get_group_members.return_value = many['members']
+        self.assertEqual(env['aliases_for'](many['username'], '12345@chatroom'), ['小林、小雨'])
+
+    def test_background_open_chat_does_not_treat_the_member_friend_as_a_second_group(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        with patch.object(ctypes, 'WinDLL', Mock(), create=True), \
+                patch.object(ctypes, 'windll', Mock(), create=True):
+            from bridge import bg_sender as bg
+        try:
+            from send_attempt import logical_operation
+        except ImportError:
+            from bridge.send_attempt import logical_operation
+
+        env = self.environment(group_name='TestGroup')
+        group = self.group(members=('FriendA',), name='TestGroup')
+        env['db'].get_group_members.return_value = group['members']
+        aliases = env['aliases_for'](group['username'], 'TestGroup')
+
+        clicked = []
+        sender = SimpleNamespace(hwnd=4242, click_screen=lambda *xy: clicked.append(xy))
+        ctrl = SimpleNamespace(BoundingRectangle=SimpleNamespace(left=0, top=0, right=200, bottom=40))
+        friend = SimpleNamespace(BoundingRectangle=SimpleNamespace(left=0, top=40, right=200, bottom=80))
+        rows = [('TestGroup', ctrl), ('FriendA', friend)]
+        info = dict(nodes=[1] * 200, edit=object(), value='', send_xy=(1, 2),
+                    chat='别的会话', rows=rows, tabs=[])
+        log = Mock()
+        with logical_operation() as operation:
+            operation.bind_identity(group['username'])
+            with patch.object(bg, 'read_ui', side_effect=[info, dict(info, chat='TestGroup')]), \
+                    patch.object(bg.time, 'sleep'):
+                opened = bg.open_chat(sender, aliases, log=log)
+        logged = ' '.join(str(call) for call in log.call_args_list)
+        self.assertNotIn('有多个同名会话候选', logged)
+        self.assertEqual(aliases, ['TestGroup'])
+        self.assertTrue(opened)
+        self.assertEqual(clicked, [(100, 20)])
 
 if __name__ == '__main__':
     unittest.main()
