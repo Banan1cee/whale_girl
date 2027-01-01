@@ -4,11 +4,53 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const dns = require('node:dns');
+const https = require('node:https');
+const net = require('node:net');
+
 const HOST = 'api.gengwiki.com';
 const MAX_BYTES = 1024 * 1024;
 const MAX_SIDE = 500;
 const TIMEOUT_MS = 10000;
-const STICKER_PATH = /^\/v1\/stickers\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/image$/i;
+const reserved = new net.BlockList();
+for (const [ip, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+  ['203.0.113.0', 24], ['224.0.0.0', 3],
+]) reserved.addSubnet(ip, bits);
+reserved.addSubnet('2001::', 23, 'ipv6');
+reserved.addSubnet('2001:db8::', 32, 'ipv6');
+reserved.addSubnet('2002::', 16, 'ipv6');
+reserved.addSubnet('3fff::', 20, 'ipv6');
+
+function publicAddress(ip) {
+  if (net.isIPv4(ip)) return !reserved.check(ip);
+  return net.isIPv6(ip) && /^[23][0-9a-f]{3}:/i.test(ip) && !reserved.check(ip, 'ipv6');
+}
+
+// 将校验过的地址直接交给本次 TLS 连接，避免校验后再次解析域名。
+function publicLookup(host, options, callback) {
+  dns.lookup(host, { all: true }, (error, addresses) => {
+    if (error) return callback(fail('image_download_failed', 502));
+    const allowed = addresses.filter(({ address }) => publicAddress(address));
+    if (!allowed.length) return callback(fail('invalid_image_url'));
+    if (options.all) return callback(null, allowed);
+    callback(null, allowed[0].address, allowed[0].family);
+  });
+}
+
+function download(url, { signal }) {
+  return new Promise((resolve, reject) => {
+    https.get(url, { signal, agent: false, lookup: publicLookup }, res => {
+      resolve({
+        status: res.statusCode,
+        headers: { get: key => res.headers[key] },
+        body: res,
+      });
+    }).on('error', reject);
+  });
+}
 
 function fail(code, statusCode = 400) {
   return Object.assign(new Error(code), { code, statusCode });
@@ -17,8 +59,11 @@ function fail(code, statusCode = 400) {
 function stickerUrl(value) {
   let url;
   try { url = new URL(String(value || '')); } catch { throw fail('invalid_image_url'); }
-  if (url.protocol !== 'https:' || url.hostname !== HOST || url.port || url.username || url.password
-    || url.search || url.hash || !STICKER_PATH.test(url.pathname)) throw fail('invalid_image_url');
+  const host = url.hostname.replace(/^\[|\]$|\.$/g, '');
+  if (url.protocol !== 'https:' || !host || url.port || url.username || url.password
+    || /(^|\.)(localhost|local)$/i.test(host)
+    || (net.isIP(host) && !publicAddress(host))) throw fail('invalid_image_url');
+  url.hash = '';
   return url;
 }
 
@@ -67,7 +112,7 @@ function validateImage(bytes) {
   return { ...meta, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
 }
 
-async function fetchImage(value, { fetchImpl = globalThis.fetch, signal, timeoutMs = TIMEOUT_MS } = {}) {
+async function fetchImage(value, { fetchImpl = download, signal, timeoutMs = TIMEOUT_MS } = {}) {
   const url = stickerUrl(value);
   if (typeof fetchImpl !== 'function') throw fail('image_download_failed', 503);
   const controller = new AbortController();
@@ -79,36 +124,34 @@ async function fetchImage(value, { fetchImpl = globalThis.fetch, signal, timeout
   try {
     const response = await fetchImpl(url.href, { method: 'GET', redirect: 'manual', signal: controller.signal });
     if (response.status >= 300 && response.status < 400) throw fail('image_redirect_blocked');
-    if (!response.ok) throw fail('image_download_failed', response.status === 429 ? 429 : 502);
+    if (response.status < 200 || response.status >= 300) throw fail('image_download_failed', response.status === 429 ? 429 : 502);
     const type = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
     if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(type)) throw fail('invalid_image');
     if (Number(response.headers.get('content-length')) > MAX_BYTES) throw fail('image_too_large', 413);
-    const reader = response.body?.getReader();
-    if (!reader) throw fail('invalid_image');
+    if (!response.body) throw fail('invalid_image');
     const chunks = [];
     let bytes = 0;
-    for (;;) {
-      const { done, value: chunk } = await reader.read();
-      if (done) break;
+    for await (const chunk of response.body) {
       bytes += chunk.byteLength;
       if (bytes > MAX_BYTES) throw fail('image_too_large', 413);
       chunks.push(Buffer.from(chunk));
     }
     const body = Buffer.concat(chunks);
-    return { url: url.href, body, ...validateImage(body) };
+    return { folder: url.hostname === HOST ? '梗Wiki' : '.plugin-outbox', body, ...validateImage(body) };
   } catch (err) {
     if (controller.signal.aborted) throw fail(timedOut ? 'image_timeout' : 'image_download_aborted', timedOut ? 504 : 499);
-    if (err?.code) throw err;
+    if (err?.statusCode) throw err;
     throw fail('image_download_failed', 502);
   } finally {
     clearTimeout(timer);
+    controller.abort();
     signal?.removeEventListener('abort', abort);
   }
 }
 
 function saveImage(root, image) {
   if (!root || !path.isAbsolute(root)) throw fail('image_root_invalid', 500);
-  const dir = path.join(root, '梗Wiki');
+  const dir = path.join(root, image.folder);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, image.sha256 + image.ext);
   if (!fs.existsSync(file)) {

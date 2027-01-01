@@ -375,7 +375,8 @@ class StickerService {
     const existing = [...this.jobs.values()].find(j => ACTIVE.has(j.status) && (j.pluginId || '') === owner
       && (j.chat === chat || j.chatUsername === chat));
     if (existing) return { ...existing, deduplicated: true };
-    return this.add({ emotion: stickers.extraKey('梗Wiki'), path: file }, chat, '', '', 'queued', attribution);
+    const category = path.basename(path.dirname(file)) === '.plugin-outbox' ? 'plugin-image' : '梗Wiki';
+    return this.add({ emotion: stickers.extraKey(category), path: file }, chat, '', '', 'queued', attribution);
   }
 
   enqueueFile(source, chat, chatName = '', attribution = null) {

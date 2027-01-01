@@ -120,13 +120,13 @@ function create(runtime) {
       }
       let image;
       try {
-        image = await remoteImage.fetchImage(input.url, { fetchImpl: runtime.fetchImpl || globalThis.fetch });
+        image = await remoteImage.fetchImage(input.url, { fetchImpl: runtime.fetchImpl });
       } catch (failure) {
         if (failure?.code) throw failure;
         throw error('image_download_failed');
       }
       const root = stickers.stickerDir(runtime.config, runtime.config.root);
-      stickers.safeDirectory(path.join(root, '梗Wiki'));
+      stickers.safeDirectory(path.join(root, image.folder));
       const cachedFile = remoteImage.saveImage(root, image);
       const authorization = {
         ...capturePluginAuthorization(plugin),
