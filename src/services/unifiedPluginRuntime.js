@@ -11,6 +11,20 @@ const { validateManifest, validateEntrySize, declaresChatData, CHAT_DATA_PROVIDE
 
 const PROVIDER_CAPABILITIES = Object.freeze(Object.keys(registry.providers));
 const HOST_CAPABILITIES = Object.freeze(Object.keys(registry.calls));
+// 只回传稳定的协议错误码，不把系统错误、路径、密钥或上游响应带进插件。
+const PUBLIC_HOST_ERRORS = new Set([
+  'host_input_limit', 'host_output_limit', 'host_capability_unavailable',
+  'invalid_host_capability_input', 'host_capability_queue_limit', 'host_capability_reentrant',
+  'capability_aborted', 'capability_shutdown', 'feature_control_forbidden', 'feature_control_not_allowed',
+  'invalid_image_url', 'invalid_image', 'image_dimensions_invalid', 'image_too_large',
+  'image_redirect_blocked', 'image_timeout', 'image_download_failed', 'image_download_aborted',
+  'image_cache_invalid', 'image_root_invalid',
+  'cover_id_invalid', 'cover_root_invalid', 'cover_order_invalid', 'cover_order_not_ready',
+  'cover_artifact_unknown', 'cover_artifact_invalid', 'cover_artifact_unsafe', 'cover_artifact_changed',
+  'plugin_process_unknown', 'plugin_process_forbidden', 'plugin_process_key_conflict',
+  'plugin_process_limit', 'plugin_process_spawn_failed', 'plugin_process_cancelled',
+  'plugin_relay_bind_failed', 'plugin_relay_upstream_invalid', 'plugin_relay_path_invalid',
+]);
 const { limits, files } = registry;
 const { agentTools: agentPolicy } = registry;
 const agentContract = registry.providers[agentPolicy.capability];
@@ -509,8 +523,7 @@ class UnifiedPluginRuntime {
     } catch (failure) {
       const code = failure?.code;
       if (code === 'grant_revoked' || code === 'capability_timeout') this.finish(job, error(code));
-      else reply({ ok: false, code: ['host_input_limit', 'host_output_limit', 'host_capability_unavailable'].includes(code)
-        ? code : 'host_call_failed' });
+      else reply({ ok: false, code: PUBLIC_HOST_ERRORS.has(code) ? code : 'host_call_failed' });
     } finally { job.calls.delete(id); }
   }
 
