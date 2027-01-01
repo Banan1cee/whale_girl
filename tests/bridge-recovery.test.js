@@ -35,8 +35,11 @@ test('键盘兜底必须先核对会话，防发错人', () => {
 test('键盘粘贴和回车时重新核对当前会话、草稿及焦点', () => {
   const edit = method('keyboard_guard.py', 'edit');
   assert.match(edit, /_input_title\(edit\.Name\) != chat or self\.uia\.current_chat\(\) != chat\):\s+raise KeyboardStopped/);
+  assert.match(edit, /runtime_id = tuple\(edit\.GetRuntimeId\(\) or \(\)\)[\s\S]*self\._composer_key not in \(None, \(chat, runtime_id\)\):\s+raise KeyboardStopped/);
+  const read = method('keyboard_guard.py', 'read_composer');
+  assert.match(read, /edit = self\.edit\(chat\)\s+value = control_value\(edit\)[\s\S]*return self\.edit\(chat\), value/);
   const composer = method('keyboard_guard.py', 'composer');
-  assert.match(composer, /self\.edit\(chat\)[\s\S]*is_blank\(value\)[\s\S]*matches_text\(value, expected\)[\s\S]*raise KeyboardStopped/);
+  assert.match(composer, /self\.read_composer\(chat\)[\s\S]*is_blank\(value\)[\s\S]*matches_text\(value, expected\)[\s\S]*raise KeyboardStopped[\s\S]*self\.focus\(edit\)/);
   const tap = method('keyboard_guard.py', 'tap');
   assert.match(tap, /control = verify\(\)[\s\S]*VK_CONTROL, 0, 0, 0[\s\S]*verify\(\) is None[\s\S]*keybd_event\(vk, 0, 0, 0\)/);
 });
