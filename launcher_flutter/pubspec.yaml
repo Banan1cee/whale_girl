@@ -37,6 +37,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/branding/app.png
+    - windows/runner/resources/app_icon.ico
     - assets/config/windows-settings.json
     # 只打包明确列出的独立主题包，开发示例和预览脚本不会被自动带入。
     - examples/whalehaus/

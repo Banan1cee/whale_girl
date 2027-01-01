@@ -15,6 +15,7 @@ import '../../data/theme/theme_features.dart';
 import '../../data/theme/launcher_theme_package.dart';
 import '../../data/api/launcher_announcements.dart';
 import '../../platform/launcher_window.dart';
+import '../../platform/windows_launcher_tray.dart';
 import '../widgets/announcement_dialog.dart';
 import '../widgets/update_dialog.dart';
 import '../widgets/launcher_links.dart';
@@ -43,6 +44,8 @@ Future<bool> _confirmLauncherRestart(BuildContext context) =>
         body: '只会重启由 Flutter 启动器接管的进程。外部启动的内核不会被强行终止。',
         confirm: '重启');
 
+enum _CloseChoice { minimize, exit }
+
 class LauncherShell extends StatefulWidget {
   const LauncherShell(
       {super.key, required this.controller, this.announcementInbox});
@@ -59,6 +62,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   bool _closing = false;
   late final LauncherAnnouncementInbox _announcementInbox;
   late final bool _ownsAnnouncementInbox;
+  WindowsLauncherTray? _tray;
 
   @override
   void initState() {
@@ -77,7 +81,11 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         // 只有工作台已经接管关闭事件后，才拦截系统关闭。启动出错仍能直接退出。
         if (!mounted) return;
-        if (platform.isWindows) unawaited(windowManager.setPreventClose(true));
+        if (platform.isWindows) {
+          unawaited(windowManager.setPreventClose(true));
+          _tray = WindowsLauncherTray(onWindowClose);
+          unawaited(_tray!.start());
+        }
         unawaited(_runStartupChecks());
       });
     }
@@ -124,16 +132,53 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   @override
   void dispose() {
     windowManager.removeListener(this);
+    unawaited(_tray?.dispose());
     _featureSearch.dispose();
     _announcementInbox.removeListener(_onAnnouncementsChanged);
     if (_ownsAnnouncementInbox) _announcementInbox.dispose();
     super.dispose();
   }
 
+  Future<bool> _confirmWindowsExit() async {
+    await WindowsLauncherTray.reveal();
+    if (!mounted || controller.exiting) return false;
+    final choice = await showLauncherDialog<_CloseChoice>(
+      variant: 'close',
+      title: '关闭鲸鲸',
+      context: context,
+      builder: (context) => LauncherDialog(
+        width: 480,
+        title: const H2('关闭鲸鲸'),
+        actions: [
+          LauncherButton('取消', onPressed: () => Navigator.pop(context)),
+          LauncherButton('退出鲸鲸',
+              onPressed: () => Navigator.pop(context, _CloseChoice.exit)),
+          LauncherButton('最小化到后台',
+              kind: LauncherButtonKind.primary,
+              onPressed: () => Navigator.pop(context, _CloseChoice.minimize)),
+        ],
+        child: const Text('最小化后可从任务栏重新打开窗口。退出会先保存设置，'
+            '再停止本启动器接管的内核与桥接。'),
+      ),
+    );
+    if (!mounted || controller.exiting) return false;
+    if (choice == _CloseChoice.minimize) await windowManager.minimize();
+    return choice == _CloseChoice.exit;
+  }
+
   @override
   void onWindowClose() async {
-    if (_closing || controller.exiting) return;
+    if (!mounted || _closing || controller.exiting) return;
     _closing = true;
+    try {
+      if (controller.platform.isWindows && !await _confirmWindowsExit()) return;
+      await _finishClose();
+    } finally {
+      _closing = false;
+    }
+  }
+
+  Future<void> _finishClose() async {
     await _announcementInbox.flushReadState().timeout(
           const Duration(seconds: 3),
           onTimeout: () {},
@@ -141,10 +186,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     var stopLinuxRuntime = false;
     if (controller.platform.usesManagedRuntime &&
         await controller.platform.linuxCloseAction() == 'ask') {
-      if (!mounted) {
-        _closing = false;
-        return;
-      }
+      if (!mounted) return;
       final choice = await showLauncherDialog<bool>(
         variant: 'close',
         title: '关闭鲸鲸',
@@ -162,19 +204,14 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
           child: const Text('关闭窗口后是否继续后台运行？'),
         ),
       );
-      if (choice == null) {
-        _closing = false;
-        return;
-      }
+      if (choice == null) return;
       stopLinuxRuntime = choice;
     }
     final saved = await AutoSaveForm.flushAll();
-    if (!saved) {
-      // 保存失败或超时时保留窗口，让用户能看到失败提示并重试。
-      _closing = false;
-      return;
-    }
+    // 保存失败或超时时保留窗口，让用户能看到失败提示并重试。
+    if (!saved || !mounted || controller.exiting) return;
     await controller.shutdownForExit(stopLinuxRuntime: stopLinuxRuntime);
+    await _tray?.dispose();
     await closeLauncherWindow(controller.platform);
   }
 
