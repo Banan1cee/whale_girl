@@ -83,11 +83,60 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
         if (!mounted) return;
         if (platform.isWindows) {
           unawaited(windowManager.setPreventClose(true));
-          _tray = WindowsLauncherTray(onWindowClose);
+          _tray = WindowsLauncherTray(onWindowClose,
+              status: _trayStatus, run: _runTrayAction);
+          controller.addListener(_tray!.refresh);
           unawaited(_tray!.start());
         }
         unawaited(_runStartupChecks());
       });
+    }
+  }
+
+  TrayStatus _trayStatus() {
+    final snap = controller.snapshot;
+    return TrayStatus(
+      nodeUp: snap.nodeUp,
+      nodeReady: snap.nodeReady,
+      kernelOwned: controller.kernelOwned,
+      externalNode: snap.externalNode,
+      bridgeOnline: snap.bridgeOnline,
+      bridgeOwned: controller.bridgeOwned,
+      busy: _closing || controller.exiting || controller.isBusy,
+      updateBlocked: controller.updateBlocked,
+      bridgeSupported: controller.platform.bridgeSupported,
+    );
+  }
+
+  Future<void> _runTrayAction(TrayAction action) async {
+    switch (action) {
+      case TrayAction.start:
+        await controller.startAll();
+      case TrayAction.stop:
+        await controller.stopAll();
+      case TrayAction.restart:
+        await WindowsLauncherTray.reveal();
+        if (!mounted || !_trayStatus().allows(action)) return;
+        if (!await _confirmLauncherRestart(context)) return;
+        if (!mounted || !_trayStatus().allows(action)) return;
+        await controller.restartAll();
+      case TrayAction.bridge:
+        try {
+          await controller.restartBridge(strict: true);
+        } catch (_) {
+          // 控制器已记录失败原因，恢复窗口让用户查看。
+          if (mounted && !_closing && !controller.exiting) {
+            await WindowsLauncherTray.reveal();
+          }
+          return;
+        }
+    }
+    if (!mounted || _closing || controller.exiting) return;
+    final failed = action == TrayAction.stop
+        ? controller.kernelOwned || controller.bridgeOwned
+        : controller.startIssue != null || !controller.kernelOwned;
+    if (failed) {
+      await WindowsLauncherTray.reveal();
     }
   }
 
@@ -132,6 +181,7 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   @override
   void dispose() {
     windowManager.removeListener(this);
+    if (_tray != null) controller.removeListener(_tray!.refresh);
     unawaited(_tray?.dispose());
     _featureSearch.dispose();
     _announcementInbox.removeListener(_onAnnouncementsChanged);

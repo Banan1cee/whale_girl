@@ -9,7 +9,7 @@ Future<PluginInstallPermissions?> showPluginPermissionsDialog(
   required bool enabled,
 }) {
   final providers = manifest.provides.keys.toSet();
-  // 普通宿主调用默认勾选；发图与语音封面会触达微信外部副作用，必须由用户单独勾选。
+  // 普通宿主调用默认勾选；发图、原音频与翻唱会触达微信外部副作用，必须由用户单独勾选。
   // 不勾选时不会出现在 approvedCalls 中，非 UI 调用默认也不授予它们。
   final calls = manifest.defaultCalls.toSet();
   final dataAccess = manifest.dataAccess.toSet();
@@ -65,7 +65,7 @@ Future<PluginInstallPermissions?> showPluginPermissionsDialog(
             if (hasIndependentCalls) ...[
               const SizedBox(height: 6),
               const Small(
-                  'message.sendImage@1（排队发送图片）与 message.sendCover@1（排队发送语音封面）属于独立授权：默认不勾选，只有你明确勾选后才会授权；排队不等于已送达，可能产生外部副作用。'),
+                  '标有「独立授权」的发送操作默认不勾选。仅勾选你允许插件向微信发送的内容，排队不代表已送达。'),
             ],
             if (manifest.requiresFullAccess)
               LauncherCheckbox(
@@ -103,12 +103,16 @@ Future<PluginInstallPermissions?> showPluginPermissionsDialog(
               const H2('宿主调用'),
               for (final key
                   in manifest.calls.where(pluginDisabledCalls.contains))
-                Small('$key（宿主未开放）'),
+                Small(pluginDeprecatedCalls.containsKey(key)
+                    ? '$key 已弃用，不会授权。请插件作者改用 ${pluginDeprecatedCalls[key]}。'
+                    : '$key（宿主未开放）'),
               for (final key in manifest.availableCalls)
                 LauncherCheckbox(
                   value: calls.contains(key),
                   label: switch (key) {
-                    'message.sendCover@1' => '$key（独立授权：向微信排队发送语音封面，需手动勾选）',
+                    'message.sendAudio@1' =>
+                      '$key（独立授权：将本地或网络 WAV 作为微信语音发送）',
+                    'message.sendCover@1' => '$key（独立授权：发送翻唱订单的原音频）',
                     'message.sendImage@1' => '$key（独立授权：向微信排队发送图片，需手动勾选）',
                     _ => key,
                   },

@@ -271,3 +271,10 @@ test('R29 start racing stopAll closes the late listener and rejects its start', 
   assert.equal(server.listening, false);
   assert.equal(manager.servers.size, 0);
 });
+
+test('IPv6 本机上游与内核生成的地址一致，只转发本机 API', () => {
+  assert.deepEqual(relayTarget('http://[::1]:8787', '/api/status?x=1'),
+    { hostname: '::1', port: '8787', path: '/api/status?x=1' });
+  assert.throws(() => relayTarget('http://[::2]:8787', '/api/status'), { code: 'plugin_relay_upstream_invalid' });
+  assert.throws(() => relayTarget('http://[::1]:8787', '/private'), { code: 'plugin_relay_path_invalid' });
+});

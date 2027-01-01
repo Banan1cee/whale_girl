@@ -1,5 +1,8 @@
 import hashlib
 import importlib.util
+import json
+import threading
+from types import SimpleNamespace
 import os
 import subprocess
 import sys
@@ -68,6 +71,82 @@ class CoverAudioTests(unittest.TestCase):
             self.assertEqual(args[-2], root)
             self.assertEqual(Path(args[-1]).parent, Path(root).resolve() / "data" / "voice-send-jobs")
             self.assertTrue(args[-1].endswith(".json"))
+
+    def test_voice_mixin_delivers_verified_plugin_wave_only_after_authorization(self):
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / 'custom-data'
+            directory = data / 'plugin-audio-outbox'
+            directory.mkdir(parents=True)
+            audio_id = 'c' * 32
+            original = wav()
+            digest = hashlib.sha256(original).hexdigest()
+            (directory / (audio_id + '.wav')).write_bytes(original)
+            engine = SimpleNamespace(ROOT=root, DATA_DIR=str(data), BACKGROUND_SEND=False, log=Mock())
+            loader = importlib.util.spec_from_file_location('voice_mixin', ROOT / 'bridge' / 'voice_mixin.py')
+            voice = importlib.util.module_from_spec(loader)
+            with patch.dict(sys.modules, {'engine': engine, 'cover_audio': cover}):
+                loader.loader.exec_module(voice)
+            bot = voice.VoiceMixin()
+            bot.ACCOUNT = {'hwnd': 1}
+            bot.gui_lock, bot.send_lock = threading.RLock(), threading.RLock()
+            bot.gui = Mock()
+            bot.gui._get_uia.return_value.current_chat.return_value = 'fixture-chat'
+            bot.bind_gui_window = Mock()
+            bot.aliases_for = Mock(return_value=['fixture-chat'])
+            bot.group_is_alive = bot.account_send_allowed = bot.send_policy_allows = Mock(return_value=True)
+            bot.sticker_quarantine_allows = Mock(return_value=True)
+            jobs = []
+
+            class Process:
+                def __init__(self, args, **kwargs):
+                    self.job = args[-1]
+                    jobs.append((json.loads(Path(self.job).read_text(encoding='utf-8')),
+                                 Path(self.job + '.wav').read_bytes()))
+                    Path(self.job + '.ready').write_text('ready')
+
+                def poll(self):
+                    if Path(self.job + '.go').exists():
+                        Path(self.job + '.result').write_text('{"Status":"sent_unconfirmed"}')
+                        return 0
+                    return None
+
+                def wait(self, timeout=None):
+                    return 0
+
+            args = (audio_id, digest, len(original), 'fixture-chat', 'fixture-id')
+            outcome = {}
+            with patch.object(cover.subprocess, 'Popen', Process):
+                self.assertFalse(bot.send_audio_reply(*args, cancelled=lambda: True))
+                self.assertEqual(jobs, [])
+                self.assertTrue(bot.send_audio_reply(*args, cancelled=lambda: False, outcome=outcome))
+            self.assertEqual(len(jobs), 1)
+            self.assertEqual(jobs[0][0]['Sha256'], digest)
+            self.assertEqual(jobs[0][1], original)
+            self.assertEqual(outcome['Status'], 'sent_unconfirmed')
+            bot.bind_gui_window.assert_called_once_with(bot.gui)
+
+    def test_plugin_wave_accepts_only_fixed_outbox_and_verifies_content_before_recording(self):
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / 'custom-data'
+            directory = data / 'plugin-audio-outbox'
+            directory.mkdir(parents=True)
+            for invalid in ['../private', '', None, 'b' * 33]:
+                with self.assertRaisesRegex(ValueError, 'invalid_audio'):
+                    cover.plugin_wave(str(data), invalid)
+            audio_id = 'b' * 32
+            trusted, relative = cover.plugin_wave(str(data), audio_id)
+            self.assertEqual(cover._trusted_root(trusted), str(directory.resolve()))
+            self.assertEqual(relative, audio_id + '.wav')
+            source = directory / relative
+            source.write_bytes(wav(sample=1))
+            outcome = {}
+            with patch.object(cover.subprocess, 'Popen') as worker:
+                sent = cover.deliver(root, audio_id, trusted, relative, hashlib.sha256(wav()).hexdigest(),
+                                     len(wav()), 1, lambda: 'fixture-chat', lambda *args: None, outcome=outcome)
+            self.assertFalse(sent)
+            self.assertEqual(outcome['Status'], 'failed')
+            worker.assert_not_called()
+
     def test_configured_root_only_reads_host_config_cover_data_root(self):
         with tempfile.TemporaryDirectory() as root:
             trusted = cover.configured_root({'cover': {'dataRoot': root}})

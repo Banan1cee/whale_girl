@@ -151,7 +151,7 @@ void main() {
     }
   });
 
-  test('发图与封面默认不授权，显式勾选后才进入 grant.approvedCalls', () async {
+  test('发图、原音频与翻唱默认不授权，显式勾选后才进入 grant.approvedCalls', () async {
     final root = await Directory.systemTemp.createTemp('whale-plugin-grant-');
     final service = PluginMarketService(
         rootDirectory: root.path, hostVersion: '4.3.0');
@@ -167,6 +167,7 @@ void main() {
           'message.send@1',
           'message.sendImage@1',
           'message.sendCover@1',
+          'message.sendAudio@1',
         ],
       };
       await service.install(service.validatePackage(archiveFor(manifest)));
@@ -182,7 +183,16 @@ void main() {
           '4.3.0',
           const PluginInstallPermissions(fullAccessApproved: true));
       expect(await grant(), ['message.send@1'],
-          reason: '未显式选择时不能自动授予发图或语音封面');
+          reason: '未显式选择时不能自动授予发图、原音频或翻唱');
+
+      await service.enableForHost(
+          'send-tools',
+          '4.3.0',
+          const PluginInstallPermissions(
+            fullAccessApproved: true,
+            approvedCalls: ['message.sendAudio@1'],
+          ));
+      expect(await grant(), ['message.sendAudio@1']);
 
       await service.enableForHost(
           'send-tools',

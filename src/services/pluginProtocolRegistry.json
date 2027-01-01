@@ -79,6 +79,7 @@
         "message.send@1",
         "message.sendCover@1",
         "message.sendImage@1",
+        "message.sendAudio@1",
         "settings.read@1",
         "features.read@1",
         "features.control@1",
@@ -469,7 +470,9 @@
       "outputSchema": "message.submit.output@1",
       "sideEffect": "external-message",
       "requiresConsent": true,
-      "enabled": false
+      "enabled": false,
+      "deprecated": true,
+      "replacement": "message.send@1"
     },
     "pat.ack@1": {
       "inputSchema": "pat.ack.input@1",
@@ -816,6 +819,7 @@
     },
     "message.sendCover@1": {
       "inputSchema": "message.sendCover.input@1",
+      "independentApproval": true,
       "outputSchema": "message.submit.output@1",
       "sideEffect": "external-message",
       "requiresConsent": true,
@@ -823,6 +827,15 @@
     },
     "message.sendImage@1": {
       "inputSchema": "message.sendImage.input@1",
+      "independentApproval": true,
+      "outputSchema": "message.submit.output@1",
+      "sideEffect": "external-message",
+      "requiresConsent": true,
+      "enabled": true
+    },
+    "message.sendAudio@1": {
+      "inputSchema": "message.sendAudio.input@1",
+      "independentApproval": true,
       "outputSchema": "message.submit.output@1",
       "sideEffect": "external-message",
       "requiresConsent": true,
@@ -2070,6 +2083,41 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 400
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "chatType": {
+          "type": "string",
+          "enum": [
+            "private",
+            "group"
+          ]
+        }
+      },
+      "required": [
+        "chatId"
+      ],
+      "additionalProperties": false
+    },
+    "message.sendAudio.input@1": {
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
         },
         "name": {
           "type": "string",

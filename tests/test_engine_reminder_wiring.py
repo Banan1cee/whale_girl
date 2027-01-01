@@ -75,6 +75,7 @@ class ActualRuntimeReminderTests(unittest.TestCase):
         self.runtime.send_at = Mock(return_value=True)
         self.runtime.send_voice_reply = Mock(return_value=True)
         self.runtime.send_cover_reply = Mock(return_value=True)
+        self.runtime.send_audio_reply = Mock(return_value=True)
 
     def load(self, name, path):
         spec = importlib.util.spec_from_file_location(name, path)
@@ -168,6 +169,33 @@ class ActualRuntimeReminderTests(unittest.TestCase):
         cancelled = self.runtime.send_voice_reply.call_args.kwargs['cancelled']
         self.http.post.return_value = self.response({'ok': False})
         self.assertTrue(cancelled())
+
+    def test_plugin_audio_rechecks_permission_and_never_uses_tts_or_cover_order(self):
+        runner = self.assemble(self.item(
+            kind='plugin', delivery='audio', pluginCall='message.sendAudio@1',
+            audioId='b' * 32, audioSha256='a' * 64, audioSize=16044,
+            audioPath='not-trusted', audioRoot='not-trusted'))
+        self.assertEqual(runner.step()[0], 1)
+        self.runtime.send_audio_reply.assert_called_once()
+        self.assertEqual(self.runtime.send_audio_reply.call_args.args,
+                         ('b' * 32, 'a' * 64, 16044, 'fixture-chat', 'fixture-room'))
+        self.runtime.send_at.assert_not_called()
+        self.runtime.send_voice_reply.assert_not_called()
+        self.runtime.send_cover_reply.assert_not_called()
+        cancelled = self.runtime.send_audio_reply.call_args.kwargs['cancelled']
+        self.http.post.return_value = self.response({'ok': False})
+        self.assertTrue(cancelled())
+
+    def test_mismatched_audio_delivery_is_never_sent_as_text_or_voice(self):
+        for delivery, call in [('text', 'message.sendAudio@1'), ('voice', 'message.sendAudio@1'),
+                               ('audio', 'message.send@1')]:
+            with self.subTest(delivery=delivery, call=call):
+                runner = self.assemble(self.item(kind='plugin', delivery=delivery, pluginCall=call))
+                self.assertEqual(runner.step()[0], 0)
+                self.runtime.send_audio_reply.assert_not_called()
+                self.runtime.send_text.assert_not_called()
+                self.runtime.send_at.assert_not_called()
+                self.runtime.send_voice_reply.assert_not_called()
 
     def test_plugin_cover_uses_original_audio_callback_and_permission_recheck(self):
         runner = self.assemble(self.item(

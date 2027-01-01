@@ -90,4 +90,39 @@ void main() {
     expect(result!.approvedDataAccess, isEmpty);
     expect(result!.chatAccessApproved, isFalse);
   });
+
+  testWidgets('原音频单独授权，与图片和翻唱互不联动', (tester) async {
+    final manifest = PluginManifest.parse({
+      ...marketEntry('wav-test').manifest.raw,
+      'level': 4,
+      'runtime': 'node-full',
+      'entry': 'plugin.js',
+      'calls': [
+        'message.sendAudio@1',
+        'message.sendImage@1',
+        'message.sendCover@1'
+      ],
+    });
+    await tester.pumpWidget(themed(const SizedBox()));
+    final result = showPluginPermissionsDialog(
+        tester.element(find.byType(Scaffold)), manifest, enabled: false);
+    await tester.pumpAndSettle();
+    for (final call in manifest.calls) {
+      final box = find.byWidgetPredicate(
+          (w) => w is LauncherCheckbox && w.label.contains(call));
+      expect(tester.widget<LauncherCheckbox>(box).value, isFalse);
+      if (call == 'message.sendAudio@1') {
+        await tester.ensureVisible(box);
+        await tester.tap(box);
+        await tester.pumpAndSettle();
+      }
+    }
+    final confirm = find.text('我确认授予完整系统权限');
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存选择并启用'));
+    await tester.pumpAndSettle();
+    expect((await result)!.approvedCalls, ['message.sendAudio@1']);
+  });
 }
