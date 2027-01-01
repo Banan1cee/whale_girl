@@ -26,6 +26,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 
 const MAX_TEXT = 16000;
+const TERMINAL_STATUS = new Set(['done', 'failed', 'canceled', 'unconfirmed']);
 
 // 调用方取消或截止时间已到时必须停手：只让分发层事后判超时的话，
 // 下载完成后仍会把任务排进队列，调用方却以为没有发生副作用。
@@ -53,7 +54,7 @@ function create(runtime) {
           : state === 'confirmed' ? 'done'
             : state === 'cancelled' || state === 'expired' ? 'canceled'
               : ['sending', 'done', 'failed', 'canceled', 'unconfirmed'].includes(state) ? state : 'unknown';
-      const finishedAt = item?.finishedAt || ownedSticker?.at || 0;
+      const finishedAt = TERMINAL_STATUS.has(status) ? (item?.finishedAt || ownedSticker?.finishedAt || 0) : 0;
       return { id: input.id, status, confirmed: status === 'done',
         ...(Number.isFinite(finishedAt) && finishedAt > 0 ? { finishedAt: Math.max(0, finishedAt) } : {}) };
     },
@@ -120,6 +121,7 @@ function create(runtime) {
       const chatId = text(input.chatId, 120).trim();
       if (!chatId) throw error('invalid_host_capability_input');
       const displayName = text(input.name, 80) || chatId;
+      runtime.stickerService?.requireEnabled?.();
       const localFile = text(input.file, 400).trim();
       if (localFile) {
         const authorization = capturePluginAuthorization(plugin);
@@ -154,7 +156,7 @@ function create(runtime) {
       };
       // 显示名只用于展示/搜索；定位会话必须用 canonical chatId，否则改昵称或
       // 备注不同时桥接会找不到会话，甚至命中另一位同名联系人。
-      const item = runtime.stickerService.enqueueImage(cachedFile, displayName, authorization, chatId);
+      const item = runtime.stickerService.enqueueImage(cachedFile, displayName, authorization, chatId, image.sha256);
       return { id: String(item.id ?? '').slice(0, 80), status: 'queued', confirmed: false };
     },
   };

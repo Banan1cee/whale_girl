@@ -13,7 +13,9 @@ const ACTIVE = new Set(['queued', 'reserved', 'sending']);
 const TERMINAL = new Set(['confirmed', 'unconfirmed', 'failed', 'cancelled']);
 // status 结果缓存：启动器 2s 拉一次，1.5s 内直接复用上一次扫描结果
 const STATUS_CACHE_MS = 1500;
-function fail(message, statusCode = 400) { return Object.assign(new Error(message), { statusCode }); }
+function fail(message, statusCode = 400, code) {
+  return Object.assign(new Error(message), { statusCode }, code ? { code } : {});
+}
 
 /** Ephemeral, one-shot delivery jobs. Never replay a persisted queue after restart. */
 class StickerService {
@@ -235,9 +237,9 @@ class StickerService {
     if (cost > 20) probe.emit(this.logger, cost > 200 ? 'warn' : 'debug', `reconcile 耗时=${probe.ms(cost)}ms 启用=${enabled}`);
     return enabled;
   }
-  requireEnabled() { if (!this.reconcile()) throw fail('表情包功能未开启', 404); }
+  requireEnabled() { if (!this.reconcile()) throw fail('表情包功能未开启', 404, 'stickers_disabled'); }
   add(hit, chat, chatUsername = '', key = '', status = 'queued', attribution = null) {
-    if ([...this.jobs.values()].filter((j) => ACTIVE.has(j.status)).length >= 20) throw fail('表情包任务已满，请先等待现有任务结束', 429);
+    if ([...this.jobs.values()].filter((j) => ACTIVE.has(j.status)).length >= 20) throw fail('表情包任务已满，请先等待现有任务结束', 429, 'host_capability_queue_limit');
     const job = { id: crypto.randomUUID(), ...hit, chat, chatUsername, key, status, generation: this.generation, at: this.now(), error: '' };
     // 插件排的队要记归属：授权撤回后由 reconcile 直接作废，不能让已撤回的插件借队列继续发。
     if (attribution && attribution.pluginId) {
@@ -269,6 +271,8 @@ class StickerService {
 
   /** 记一条动作账：模型看不见「发出去了」这件事，只能靠这里回读 */
   _note(job, status) {
+    // 插件任务没有聊天记录，也要在返回前记下真实的结束时刻。
+    if (job && TERMINAL.has(status)) job.finishedAt = this.now();
     if (job?.emotion?.startsWith('pack:') && TERMINAL.has(status)) {
       this._cleanPackImage(job);
     }
@@ -365,42 +369,53 @@ class StickerService {
     const file = stickers.choose(stickers.imagesFor(stickers.stickerDir(this.config, this.config.root), emotion), this.rng);
     return this.add({ emotion, path: file }, chat, '', '', 'queued', attribution);
   }
-  enqueueImage(file, chat, attribution = null, chatUsername = '') {
+  enqueueImage(file, chat, attribution = null, chatUsername = '', expectedHash = '') {
     this.requireEnabled();
     chat = String(chat || '').trim();
     if (!chat || chat.length > 160 || /[\r\n\x00-\x1f]/.test(chat)) throw fail('请输入明确的目标会话名称');
     const root = stickers.stickerDir(this.config, this.config.root);
-    if (!stickers.regularFile(file, root)) throw fail('图片文件已删除或不安全');
+    if (!stickers.regularFile(file, root)) throw fail('图片文件已删除或不安全', 400, 'image_cache_invalid');
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
+    // 插件请求的是具体图片。只按收件人判重会让后一张不同内容的图复用前一张回执。
+    const imageHash = owner ? meanings.imageHash(file, root) : '';
+    if (owner && (!imageHash || (expectedHash && expectedHash !== imageHash))) {
+      throw fail('受管图片副本已变化', 400, 'image_cache_invalid');
+    }
     // 备注可能变化或同名，有会话 ID 时只按 ID 判重。
     const canonical = String(chatUsername || '').trim();
     const existing = [...this.jobs.values()].find(j => ACTIVE.has(j.status) && (j.pluginId || '') === owner
-      && (j.chatUsername || j.chat) === (canonical || chat));
+      && (!owner || j.imageHash === imageHash) && (j.chatUsername || j.chat) === (canonical || chat));
     if (existing) return { ...existing, deduplicated: true };
     const category = path.basename(path.dirname(file)) === '.plugin-outbox' ? 'plugin-image' : '梗Wiki';
-    return this.add({ emotion: stickers.extraKey(category), path: file }, chat, canonical, '', 'queued', attribution);
+    return this.add({ emotion: stickers.extraKey(category), path: file, ...(imageHash && { imageHash }) }, chat, canonical, '', 'queued', attribution);
   }
 
   enqueueFile(source, chat, chatName = '', attribution = null) {
     this.requireEnabled();
     const original = path.resolve(String(source || ''));
     const ext = path.extname(original).toLowerCase();
-    if (!['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext)) throw fail('只支持 PNG/JPG/GIF/WEBP 图片');
+    if (!['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext)) throw fail('只支持 PNG/JPG/GIF/WEBP 图片', 400, 'invalid_image');
     let stat;
-    try { stat = fs.statSync(original); } catch { throw fail('图片文件不存在或无法读取'); }
+    try { stat = fs.statSync(original); } catch { throw fail('图片文件不存在或无法读取', 400, 'image_file_unavailable'); }
     if (!stat.isFile() || stat.size < 1 || stat.size > 4 * 1024 * 1024) {
-      throw fail('图片必须是 1 字节到 4 MB 的普通文件');
+      throw fail('图片必须是 1 字节到 4 MB 的普通文件', 400,
+        stat.size > 4 * 1024 * 1024 ? 'image_too_large' : 'invalid_image');
     }
-    const hash = crypto.createHash('sha256').update(fs.readFileSync(original)).digest('hex');
+    let bytes;
+    try { bytes = fs.readFileSync(original); } catch { throw fail('图片文件不存在或无法读取', 400, 'image_file_unavailable'); }
+    if (bytes.length !== stat.size) throw fail('读取时图片大小已变化', 400, 'invalid_image');
+    const hash = crypto.createHash('sha256').update(bytes).digest('hex');
     const directory = path.join(stickers.stickerDir(this.config, this.config.root), '.plugin-outbox');
-    fs.mkdirSync(directory, { recursive: true });
+    stickers.safeDirectory(directory);
     const target = path.join(directory, hash + ext);
-    if (!fs.existsSync(target)) fs.copyFileSync(original, target);
+    try { fs.writeFileSync(target, bytes, { flag:'wx', mode:0o600 }); }
+    catch (err) { if (err.code !== 'EEXIST') throw fail('无法保存图片副本', 400, 'image_cache_invalid'); }
+    if (meanings.imageHash(target, directory) !== hash) throw fail('受管图片副本已变化', 400, 'image_cache_invalid');
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
     const existing = [...this.jobs.values()].find(job => ACTIVE.has(job.status)
-      && (job.pluginId || '') === owner && job.path === target && (job.chatUsername || job.chat) === chat);
+      && (job.pluginId || '') === owner && job.imageHash === hash && (job.chatUsername || job.chat) === chat);
     if (existing) return { ...existing, deduplicated: true };
-    return this.add({ emotion: stickers.extraKey('plugin-image'), path: target }, chatName || chat, chat, '', 'queued', attribution);
+    return this.add({ emotion: stickers.extraKey('plugin-image'), path: target, imageHash: hash }, chatName || chat, chat, '', 'queued', attribution);
   }
   pending() {
     this.requireEnabled();

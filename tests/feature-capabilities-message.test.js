@@ -15,6 +15,8 @@ const path = require('node:path');
 const { UnifiedCapabilityDispatcher } = require('../src/services/unifiedCapabilityDispatcher');
 const { createFeatureCapabilities } = require('../src/services/features');
 
+const { loadConfig } = require('../src/infra/config');
+const { StickerService } = require('../src/services/stickerService');
 const remoteImage = require('../src/services/remoteImage');
 
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=';
@@ -322,4 +324,52 @@ test('message.sendImage@1 落盘后、入队前再次检查取消，不把任务
     remoteImage.saveImage = originalSave;
   }
   assert.deepEqual(queued, []);
+});
+
+test('同一插件向同一会话连续发两张不同的网络图片，分别排队且只对相同内容去重', async t => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'whale-photo-'));
+  const config = loadConfig({ root, env: {} });
+  config.root = root;
+  config.features.stickers = true;
+  config.sticker.mode = 'category';
+  let now = 1760000000000;
+  const stickerService = new StickerService(config, { now: () => now });
+  stickerService.pluginAllowed = () => true;
+  t.after(async () => {
+    await stickerService.stop();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 80 });
+  });
+  const png = Buffer.from(PNG_BASE64, 'base64');
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  const runtime = { config, stickerService, reminders: { items: [] },
+    fetchImpl: async url => url.endsWith('gif')
+      ? new Response(gif, { headers: { 'content-type': 'image/gif' } })
+      : new Response(png, { headers: { 'content-type': 'image/png' } }) };
+  const dispatcher = new UnifiedCapabilityDispatcher({ plugins: { isApproved: () => true } });
+  for (const [name, handler] of Object.entries(createFeatureCapabilities(runtime))) dispatcher.defineHost(name, handler);
+  const plugin = imagePlugin();
+  const send = args => dispatcher.invokeHost('message.sendImage@1',
+    { chatId: 'peer-a', name: '测试联系人', ...args }, { plugin });
+  const first = await send({ url: 'https://example.org/a.png?token=old' });
+  const second = await send({ url: 'https://example.org/b.gif' });
+  assert.notEqual(first.id, second.id);
+  assert.equal((await send({ url: 'https://example.org/a.png?token=new' })).id, first.id);
+  assert.equal(stickerService.jobs.size, 2);
+  const receipt = id => dispatcher.invokeHost('message.status@1', { id }, { plugin });
+  assert.equal((await receipt(first.id)).finishedAt, undefined);
+  now += 5000;
+  stickerService.claim(second.id);
+  now += 1000;
+  stickerService.ack(second.id, 'confirmed');
+  assert.deepEqual(await receipt(second.id), { id: second.id, status: 'done', confirmed: true, finishedAt: now });
+  const stored = stickerService.jobs.get(first.id).path;
+  fs.writeFileSync(stored, gif);
+  assert.throws(() => stickerService.claim(first.id));
+  assert.equal((await receipt(first.id)).finishedAt, now);
+  const file = path.join(root, 'a.png');
+  fs.writeFileSync(file, png);
+  await assert.rejects(send({ file }), { code: 'image_cache_invalid' });
+  await assert.rejects(send({ file: path.join(root, 'missing.png') }), { code: 'image_file_unavailable' });
+  config.features.stickers = false;
+  await assert.rejects(send({ file }), { code: 'stickers_disabled' });
 });
