@@ -177,12 +177,18 @@ def run(root: str, path_text: str) -> int:
         if str(job.get("Mode") or "tts").lower() == "cover":
             _verify_cover(audio, str(job.get("Sha256") or ""), int(job.get("Size") or 0))
         else:
-            key = voice_media.load_key(voice_media.key_file(root, settings["Provider"]))
+            local = settings["Provider"] == voice_media.LOCAL_PROVIDER
+            # 只有文件传输助手试发任务自带合成预算。排队期间用户可能已切到本机服务。
+            if local and "SynthTimeoutSec" in job:
+                raise ValueError("本机语音请在电脑上使用本地试听")
+            key = "" if local else voice_media.load_key(voice_media.key_file(root, settings["Provider"]))
             timeout = min(90, max(5, float(settings.get("SynthTimeoutSec") or 85)),
                           max(5, float(job.get("SynthTimeoutSec") or 90)))
             instructions = job.get("Instructions")
             if not isinstance(instructions, str) or len(instructions) > 8000:
                 instructions = settings.get("Instructions", "")
+            if local:
+                instructions = ""
             metrics = voice_media.synthesize(
                 settings,
                 key,

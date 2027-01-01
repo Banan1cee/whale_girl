@@ -66,6 +66,7 @@ class _VoicePageState extends State<VoicePage> {
       _models = [],
       _voices = [];
   bool _loading = true, _busy = false, _cancelling = false;
+  bool get _local => provider == 'local-openai';
   String? _testId;
   final Map<String, int> _requestRevision = {};
   String _status = '正在读取语音配置…';
@@ -190,6 +191,17 @@ class _VoicePageState extends State<VoicePage> {
         (speed == null || !speed.isFinite || speed < 0.5 || speed > 2)) {
       throw const FormatException('火山引擎语速倍率须为 0.5～2.0');
     }
+    if (_local) {
+      final id = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*$');
+      for (final field in [_model, _voice]) {
+        final value = field.text.trim();
+        if (!id.hasMatch(value) ||
+            RegExp(r'\.(wav|mp3|flac|ogg|m4a|aac)$', caseSensitive: false)
+                .hasMatch(value)) {
+          throw const FormatException('请填写本机模型和音色 ID，不能使用路径或参考文件');
+        }
+      }
+    }
     final standardVoice = _model.text == 'standard'
         ? _voice.text.trim()
         : '${_settings['StandardVoice'] ?? ''}';
@@ -205,7 +217,7 @@ class _VoicePageState extends State<VoicePage> {
         'CloneVoice': cloneVoice,
         'Speed': speed,
       },
-      'Instructions': _instructions.text.trim(),
+      'Instructions': _local ? '' : _instructions.text.trim(),
       'RecordingHotkey': _hotkey.text.trim(),
       'Probability': chance,
       'SynthTimeoutSec': timeout
@@ -234,7 +246,7 @@ class _VoicePageState extends State<VoicePage> {
       rethrow;
     }
     final savedDraft = _draftSnapshot();
-    final key = _key.text;
+    final key = _local ? '' : _key.text;
     final drafts = widget.controller.themeSettingsDrafts;
     try {
       final result =
@@ -260,7 +272,7 @@ class _VoicePageState extends State<VoicePage> {
   }
 
   Future<void> _action(String action) async {
-    if (_busy) return;
+    if (_busy || (_local && action != 'preview')) return;
     if (action == 'test') {
       if (!await showAppDialog(context,
           title: '发送测试语音',
@@ -292,10 +304,10 @@ class _VoicePageState extends State<VoicePage> {
             })
           : await host.call(action, {
               'provider': provider,
-              'key': _key.text,
+              'key': _local ? '' : _key.text,
               'model': _model.text,
               if (action == 'preview') ...{
-                'settings': _snapshot(),
+                'settings': _previewSettings(),
                 'text': _preview.text
               },
               'search': _search.text
@@ -320,6 +332,16 @@ class _VoicePageState extends State<VoicePage> {
         });
       }
     }
+  }
+
+  Map<String, dynamic> _previewSettings() {
+    final settings = _snapshot();
+    if (!_local) return settings;
+    // 试听不需要历史厂商的配置、设备或快捷键。
+    return {
+      for (final name in ['Provider', 'Model', 'Voice', 'SynthTimeoutSec'])
+        name: settings[name],
+    };
   }
 
   void _rememberModelVoice() {
@@ -408,10 +430,18 @@ class _VoicePageState extends State<VoicePage> {
         'Speed': _speed.text,
       },
     };
+    if (next['Id'] == 'local-openai') {
+      final saved = profiles[next['Id']];
+      if (saved is! Map ||
+          (saved['ModelVoices'] != null && saved['ModelVoices'] is! Map)) {
+        profiles.remove(next['Id']);
+      }
+    }
     final profile = profiles[next['Id']] ?? next['defaults'];
     _change(() {
       _settings['Profiles'] = profiles;
       _settings['Provider'] = next['Id'];
+      _settings.remove('Address');
       _key.clear();
       _models = _maps(next['models']);
       _voices = _maps(next['voices']);
@@ -421,6 +451,15 @@ class _VoicePageState extends State<VoicePage> {
             Map<String, dynamic>.from((profile['ModelVoices'] as Map?) ?? {});
         _voice.text = '${modelVoices[_model.text] ?? profile['Voice'] ?? ''}';
         _instructions.text = '${profile['Instructions'] ?? ''}';
+      }
+      if (_local) {
+        // 切换服务只保存选择。即使旧服务已开启，首次使用本机服务也要单独确认。
+        _settings['Enabled'] = false;
+        _settings['StandardVoice'] = '';
+        _settings['CloneVoice'] = '';
+        _instructions.clear();
+        _search.clear();
+        _status = '已切到本机语音。可先试听，再手动开启语音发送。';
       }
       if (next['Id'] == 'volcengine') {
         _model.text =
@@ -509,14 +548,14 @@ class _VoicePageState extends State<VoicePage> {
                   .openPath('${providerInfo?['KeyUrl']}')),
       'save': ThemeFeatureAction(
           '保存语音配置',
-          _busy || _loading || _settings.isEmpty
+          _local || _busy || _loading || _settings.isEmpty
               ? null
               : () => _form.currentState?.submit()),
-      'checkKey': ThemeFeatureAction(
-          '测试语音服务密钥', _busy || _loading ? null : () => _action('check-key')),
+      'checkKey': ThemeFeatureAction('测试语音服务密钥',
+          _local || _busy || _loading ? null : () => _action('check-key')),
       'test': ThemeFeatureAction(
           '向文件传输助手发送测试语音',
-          _busy || _testId != null || _settings['Enabled'] != true
+          _local || _busy || _testId != null || _settings['Enabled'] != true
               ? null
               : () => _action('test')),
       'cancelTest': ThemeFeatureAction(
@@ -524,12 +563,12 @@ class _VoicePageState extends State<VoicePage> {
       'driver': ThemeFeatureAction(
           '打开官方驱动安装程序', _busy || _loading ? null : _installDriver),
       'refresh': ThemeFeatureAction('刷新语音配置', _busy ? null : _refresh),
-      'models':
-          ThemeFeatureAction('获取模型', _busy ? null : () => _action('models')),
-      'voices':
-          ThemeFeatureAction('获取音色', _busy ? null : () => _action('voices')),
-      'preview':
-          ThemeFeatureAction('试听语音', _busy ? null : () => _action('preview')),
+      'models': ThemeFeatureAction(
+          '获取模型', _local || _busy ? null : () => _action('models')),
+      'voices': ThemeFeatureAction(
+          '获取音色', _local || _busy ? null : () => _action('voices')),
+      'preview': ThemeFeatureAction(
+          '试听语音', _local || _busy ? null : () => _action('preview')),
     });
     if (scope != null && scope.document) {
       scope.project(loading: _loading, summary: {
@@ -621,32 +660,58 @@ class _VoicePageState extends State<VoicePage> {
                                     .toList(),
                                 onChanged: _changeProvider)),
                         const SizedBox(height: 10),
-                        LauncherField(
-                            label: '当前厂商 API Key（留空保留）',
-                            rule: _rules[_key],
-                            controller: _key,
-                            obscure: true),
-                        Small(providerInfo?['hasKey'] == true
-                            ? '当前厂商已保存 Key'
-                            : '当前厂商未保存 Key'),
-                        const SizedBox(height: 10),
-                        Wrap(spacing: 8, runSpacing: 8, children: [
-                          LauncherButton('打开当前厂商的 Key 页面',
-                              onPressed: () => widget.controller.platform
-                                  .openPath('${providerInfo?['KeyUrl']}')),
-                          if (provider != 'volcengine')
-                            LauncherButton('测试 API Key 连接',
-                                onPressed:
-                                    _busy ? null : () => _action('check-key')),
-                          if (provider != 'volcengine')
-                            LauncherButton('刷新模型',
-                                onPressed:
-                                    _busy ? null : () => _action('models')),
-                          if (provider != 'volcengine')
-                            LauncherButton('刷新音色',
-                                onPressed:
-                                    _busy ? null : () => _action('voices')),
-                        ]),
+                        if (_local) ...[
+                          const Small(
+                              '请先在本机启动兼容 OpenAI 语音合成接口的服务。固定地址为 http://127.0.0.1:8880/v1/audio/speech。'),
+                          const SizedBox(height: 8),
+                          const Small(
+                              '仅发送文本、模型和音色 ID，要求服务直接返回 WAV，最长等待 30 秒。请确认本机服务如何处理文本。'),
+                          const SizedBox(height: 10),
+                          LauncherField(
+                              label: '本机模型 ID',
+                              rule: _rules[_model],
+                              controller: _model),
+                          LauncherField(
+                              label: '本机音色 ID',
+                              rule: _rules[_voice],
+                              controller: _voice),
+                          LauncherField(
+                              label: '试听文本',
+                              autoSave: false,
+                              controller: _preview),
+                          const Small('试听只在电脑播放。切换到本机服务后，需要手动开启语音发送。'),
+                          LauncherButton('本地试听',
+                              onPressed:
+                                  _busy ? null : () => _action('preview')),
+                        ] else ...[
+                          LauncherField(
+                              label: '当前厂商 API Key（留空保留）',
+                              rule: _rules[_key],
+                              controller: _key,
+                              obscure: true),
+                          Small(providerInfo?['hasKey'] == true
+                              ? '当前厂商已保存 Key'
+                              : '当前厂商未保存 Key'),
+                          const SizedBox(height: 10),
+                          Wrap(spacing: 8, runSpacing: 8, children: [
+                            LauncherButton('打开当前厂商的 Key 页面',
+                                onPressed: () => widget.controller.platform
+                                    .openPath('${providerInfo?['KeyUrl']}')),
+                            if (provider != 'volcengine')
+                              LauncherButton('测试 API Key 连接',
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _action('check-key')),
+                            if (provider != 'volcengine')
+                              LauncherButton('刷新模型',
+                                  onPressed:
+                                      _busy ? null : () => _action('models')),
+                            if (provider != 'volcengine')
+                              LauncherButton('刷新音色',
+                                  onPressed:
+                                      _busy ? null : () => _action('voices')),
+                          ]),
+                        ],
                         const SizedBox(height: 10),
                         if (provider == 'volcengine') ...[
                           FieldRow(
@@ -702,7 +767,7 @@ class _VoicePageState extends State<VoicePage> {
                           LauncherButton('本地试听',
                               onPressed:
                                   _busy ? null : () => _action('preview')),
-                        ] else ...[
+                        ] else if (!_local) ...[
                           _choices('模型', _models, _model),
                           const SizedBox(height: 10),
                           LauncherField(
@@ -713,7 +778,7 @@ class _VoicePageState extends State<VoicePage> {
                           _choices('音色', _voices, _voice),
                         ],
                         const SizedBox(height: 10),
-                        if (provider != 'volcengine')
+                        if (provider != 'volcengine' && !_local)
                           LauncherField(
                               label: '语气指令',
                               rule: _rules[_instructions],
@@ -763,7 +828,7 @@ class _VoicePageState extends State<VoicePage> {
                           if (_testId != null)
                             LauncherButton('取消本次测试',
                                 onPressed: _cancelling ? null : _cancelTest)
-                          else
+                          else if (!_local)
                             LauncherButton('发送测试语音到文件传输助手',
                                 onPressed: _busy || _settings['Enabled'] != true
                                     ? null

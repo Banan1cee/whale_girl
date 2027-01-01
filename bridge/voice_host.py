@@ -41,6 +41,8 @@ def _test(root: str, progress=None) -> str:
     import psutil
 
     settings = voice_media.load_settings(root)
+    if settings["Provider"] == voice_media.LOCAL_PROVIDER:
+        raise ValueError("本机语音请在电脑上使用本地试听")
     if settings.get("Enabled") is not True:
         raise RuntimeError("请先打开语音发送实验开关")
     directory = Path(root) / "data" / "voice-send-tests"
@@ -135,11 +137,17 @@ def _choices(rows):
 def _phone_voice(root, request):
     action = request["action"]
     settings = voice_media.load_settings(root)
+    # 手机试发会先保存设置。即使已有本机配置，也不允许手机代为开启或替换。
+    if (settings["Provider"] == voice_media.LOCAL_PROVIDER
+            or _text(request, "provider").strip() == voice_media.LOCAL_PROVIDER):
+        raise ValueError("本机语音仅可在电脑上设置和试听")
     if action == "voice-read":
         devices, device_error = _devices()
         profiles = []
         for row in voice_media.provider_rows(root):
             pid = row["Id"]
+            if pid == voice_media.LOCAL_PROVIDER:
+                continue
             profile = settings if pid == settings["Provider"] else settings["Profiles"].get(pid)
             if not isinstance(profile, dict):
                 profile = row["defaults"]
@@ -264,6 +272,8 @@ def run(root: str, request: dict) -> object:
         return {"ok": True, "settings": settings}
     if action in ("check-key", "models", "voices"):
         provider_id = _text(request, "provider")
+        if provider_id.strip() == voice_media.LOCAL_PROVIDER:
+            raise ValueError("本机语音无需密钥，请直接填写本机模型和音色 ID")
         key = _text(request, "key") or voice_media.load_key(
             voice_media.key_file(root, provider_id)
         )
@@ -288,13 +298,14 @@ def run(root: str, request: dict) -> object:
         import tempfile
         import winsound
         settings = voice_media.normalize_settings(request.get("settings"))
-        if settings["Provider"] != "volcengine":
-            raise ValueError("请选择火山引擎语音")
+        local = settings["Provider"] == voice_media.LOCAL_PROVIDER
+        if not local and settings["Provider"] != "volcengine":
+            raise ValueError("请选择火山引擎或本机语音")
         text = _text(request, "text").strip()
         if not 1 <= len(text) <= 200:
             raise ValueError("试听文本应为 1～200 字")
-        key = _text(request, "key") or voice_media.load_key(voice_media.key_file(root, "volcengine"))
-        if not key:
+        key = "" if local else (_text(request, "key") or voice_media.load_key(voice_media.key_file(root, "volcengine")))
+        if not local and not key:
             raise ValueError("请先填写火山引擎 API Key")
         with tempfile.TemporaryDirectory() as directory:
             file = str(Path(directory) / "preview.wav")

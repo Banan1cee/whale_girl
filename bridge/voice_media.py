@@ -26,6 +26,10 @@ DEEPSEEK_MODEL = "deepseek-tts"
 DEEPSEEK_DEFAULT_VOICE = "stella"
 VOLCENGINE_BASE = "https://openspeech.bytedance.com/api/v3/tts/unidirectional"
 VOLCENGINE_STANDARD_VOICE = "zh_female_vv_uranus_bigtts"
+LOCAL_PROVIDER = "local-openai"
+LOCAL_SPEECH_PATH = "/v1/audio/speech"
+LOCAL_SPEECH_ADDRESS = "http://127.0.0.1:8880" + LOCAL_SPEECH_PATH
+LOCAL_AUDIO_LIMIT = 12 * 1024 * 1024
 
 PROVIDERS = {
     "breezeblue": {
@@ -63,6 +67,13 @@ PROVIDERS = {
         "model": "standard",
         "voice": VOLCENGINE_STANDARD_VOICE,
     },
+    LOCAL_PROVIDER: {
+        "name": "本机语音（OpenAI 兼容）",
+        "base": LOCAL_SPEECH_ADDRESS,
+        "key_url": "",
+        "model": "tts-1",
+        "voice": "default",
+    },
 }
 
 DEFAULT_SETTINGS = {
@@ -86,7 +97,8 @@ DEFAULT_SETTINGS = {
 
 
 def provider(value: str) -> dict[str, str]:
-    item = PROVIDERS.get(str(value or "").strip())
+    # 地址选择和随后的请求分支必须按同一 ID 判定，避免空白变体走到云端鉴权分支。
+    item = PROVIDERS.get(value) if isinstance(value, str) else None
     if not item:
         raise ValueError("不支持的语音厂商，请重新选择")
     return item
@@ -94,6 +106,8 @@ def provider(value: str) -> dict[str, str]:
 
 def key_file(root: str | os.PathLike[str], provider_id: str) -> Path:
     provider(provider_id)
+    if provider_id == LOCAL_PROVIDER:
+        raise ValueError("本机语音不用密钥")
     name = "voice-send-breeze.key" if provider_id == "breezeblue" else f"voice-send-{provider_id}.key"
     return Path(root) / "data" / name
 
@@ -107,7 +121,7 @@ def provider_rows(root: str) -> list[dict[str, Any]]:
                 "Name": item["name"],
                 "KeyUrl": item["key_url"],
                 "defaults": {"Model": item["model"], "Voice": item["voice"], "Instructions": ""},
-                "hasKey": bool(load_key(key_file(root, provider_id))),
+                "hasKey": provider_id != LOCAL_PROVIDER and bool(load_key(key_file(root, provider_id))),
                 "models": provider_choices(provider_id, [], item["model"], False),
                 "voices": provider_choices(provider_id, [], item["voice"], True, item["model"]),
             }
@@ -167,6 +181,17 @@ def require_device(saved: str) -> str:
     return resolved
 
 
+def _check_local_settings(settings: dict[str, Any]) -> None:
+    if settings.get("Address") not in (None, "", LOCAL_SPEECH_ADDRESS):
+        raise ValueError("本机语音地址固定为 " + LOCAL_SPEECH_ADDRESS)
+    for name in ("Model", "Voice"):
+        value = settings.get(name)
+        if (not isinstance(value, str) or len(value) > 160
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*", value)
+                or value.lower().endswith((".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac"))):
+            raise ValueError("本机模型和音色请填写服务提供的 ID，不能使用路径或参考文件")
+
+
 def normalize_settings(raw: Any) -> dict[str, Any]:
     source = raw if isinstance(raw, dict) else {}
     value = dict(DEFAULT_SETTINGS)
@@ -192,9 +217,16 @@ def normalize_settings(raw: Any) -> dict[str, Any]:
         value["Speed"] = float(value.get("Speed", 1.0))
     except (TypeError, ValueError):
         value["Speed"] = 1.0
-    provider_id = value["Provider"] or "breezeblue"
+    provider_id = value["Provider"].strip() or "breezeblue"
     provider(provider_id)
     value["Provider"] = provider_id
+    if provider_id == LOCAL_PROVIDER:
+        # 顶层默认值属于云端。只使用桌面明确选择的本机参数，不继承云端音色和提示词。
+        item = PROVIDERS[LOCAL_PROVIDER]
+        value.update(Address=source.get("Address") or LOCAL_SPEECH_ADDRESS,
+                     Model=source.get("Model", item["model"]), Voice=source.get("Voice", item["voice"]),
+                     Instructions="", StandardVoice="", CloneVoice="", Speed=1.0)
+        _check_local_settings(value)
     if provider_id == "volcengine":
         if value["Model"] not in ("standard", "clone"):
             value["Model"] = "standard"
@@ -254,6 +286,13 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
     value["RecordingHotkey"] = shortcut_label(value["RecordingHotkey"])
     item = provider(value["Provider"])
     value["Address"] = item["base"]
+    local = value["Provider"] == LOCAL_PROVIDER
+    existing = load_settings(root)
+    if local:
+        if str(new_key or "").strip():
+            raise ValueError("本机语音不用密钥")
+        if value["Enabled"] and existing["Provider"] != LOCAL_PROVIDER:
+            raise ValueError("请先保存本机语音设置，再手动开启语音发送")
     if value["Provider"] == "volcengine" and value["Model"] == "clone" and not value["Voice"].strip():
         raise ValueError("请填写已训练的复刻音色 ID")
     if value["Enabled"]:
@@ -262,10 +301,10 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
         value["Device"] = resolve_device(value["Device"], list_audio_devices())
         if not value["Device"]:
             raise ValueError("所选声卡不可用")
-        if not str(new_key or "").strip() and not load_key(key_file(root, value["Provider"])):
+        if not local and not str(new_key or "").strip() and not load_key(key_file(root, value["Provider"])):
             raise ValueError("请先配置当前厂商的 Key")
-    save_key(key_file(root, value["Provider"]), new_key)
-    existing = load_settings(root)
+    if not local:
+        save_key(key_file(root, value["Provider"]), new_key)
     profiles = dict(existing.get("Profiles", {}))
     profiles.update(value["Profiles"])
     previous = profiles.get(value["Provider"])
@@ -514,6 +553,95 @@ def _volc_error(code, mode, message=""):
     return RuntimeError(f"火山引擎合成失败（{code}）：{hint}")
 
 
+def _local_speech(settings, text, timeout, started):
+    """固定 IPv4 回环直连，不读取代理、认证、参考文件或服务端返回的其他地址。"""
+    import http.client
+    import socket
+    import threading
+
+    _check_local_settings(settings)
+    limit = float(timeout)
+    if not math.isfinite(limit) or limit <= 0:
+        raise ValueError("本机语音合成超时设置无效")
+    limit = min(limit, 30)
+    deadline = started + limit
+    body = json.dumps({"model": settings["Model"], "voice": settings["Voice"],
+                       "input": text, "response_format": "wav"}, ensure_ascii=False).encode("utf-8")
+    conn = http.client.HTTPConnection("127.0.0.1", 8880, timeout=limit)
+    timer = None
+    try:
+        conn.connect()
+        sock = conn.sock
+
+        def stop():
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        # socket 的超时只限制单次读取。总时限必须也覆盖持续滴流的响应头与正文。
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError()
+        timer = threading.Timer(remaining, stop)
+        timer.daemon = True
+        timer.start()
+        conn.request("POST", LOCAL_SPEECH_PATH, body=body, headers={
+            "Content-Type": "application/json", "Accept": "audio/wav", "Connection": "close"})
+        response = conn.getresponse()
+        try:
+            headers_ms = int((time.monotonic() - started) * 1000)
+            if response.status != 200:
+                raise RuntimeError(f"本机语音服务 HTTP {response.status}，请核对模型、音色和接口")
+            mime = response.getheader("Content-Type", "").partition(";")[0].strip().lower()
+            if (mime not in ("audio/wav", "audio/x-wav", "application/octet-stream")
+                    or response.getheader("Content-Encoding", "identity").lower() != "identity"):
+                raise ValueError("本机语音服务须返回未压缩的 WAV 文件")
+            length = response.getheader("Content-Length")
+            if length is not None and (not re.fullmatch(r"[0-9]{1,10}", length) or int(length) > LOCAL_AUDIO_LIMIT):
+                raise ValueError("本机语音响应长度无效或过大")
+            audio = bytearray()
+            while True:
+                chunk = response.read1(65536)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError()
+                if not chunk:
+                    break
+                if len(audio) + len(chunk) > LOCAL_AUDIO_LIMIT:
+                    raise ValueError("本机语音响应过大")
+                audio.extend(chunk)
+            if length is not None and len(audio) != int(length):
+                raise ValueError("本机语音下载不完整")
+        finally:
+            response.close()
+    except (OSError, http.client.HTTPException) as exc:
+        if isinstance(exc, TimeoutError) or time.monotonic() >= deadline:
+            raise TimeoutError("本机语音合成超时") from None
+        raise RuntimeError("本机语音连接失败，请确认服务已在 127.0.0.1:8880 启动") from None
+    finally:
+        if timer is not None:
+            timer.cancel()
+        conn.close()
+
+    # 先验证再写入任务目录，只保留 16 位 PCM 采样，不让附加数据进入播放器。
+    try:
+        with wave.open(io.BytesIO(finalize_wave(audio)), "rb") as source:
+            frames, rate, channels = source.getnframes(), source.getframerate(), source.getnchannels()
+            if (channels not in (1, 2) or source.getsampwidth() != 2 or not 8000 <= rate <= 48000
+                    or not rate <= frames <= 55 * rate):
+                raise ValueError("本机语音需为 1～55 秒、8～48 kHz、16 位单声道或双声道 PCM WAV")
+            pcm = source.readframes(frames)
+            if len(pcm) != frames * channels * 2:
+                raise ValueError("本机语音采样不完整")
+    except (wave.Error, EOFError):
+        raise ValueError("本机语音 WAV 格式不支持") from None
+    output = io.BytesIO()
+    with wave.open(output, "wb") as target:
+        target.setparams((channels, 2, rate, 0, "NONE", ""))
+        target.writeframes(pcm)
+    return output.getvalue(), headers_ms
+
+
 def synthesize(
     settings: dict[str, Any],
     key: str,
@@ -526,9 +654,13 @@ def synthesize(
     item = provider(provider_id)
     model = settings["Model"]
     voice = settings["Voice"]
-    if not 1 <= len(text or "") <= 1000:
+    if not isinstance(text, str) or not 1 <= len(text) <= 1000:
         raise ValueError("请输入 1～1000 字")
     started = time.monotonic()
+    if provider_id == LOCAL_PROVIDER:
+        audio, headers_ms = _local_speech(settings, text, timeout, started)
+        Path(file).write_bytes(audio)
+        return {"RequestMs": int((time.monotonic() - started) * 1000), "HeadersMs": headers_ms, "HttpStatus": 200}
     headers = _headers(provider_id, key)
     with _session() as session:
         if provider_id == "breezeblue":
@@ -697,6 +829,8 @@ def provider_choices(
     model: str = "",
 ) -> list[dict[str, str]]:
     item = provider(provider_id)
+    if provider_id == LOCAL_PROVIDER:
+        return []
     if provider_id == "breezeblue":
         selected = selected or (BREEZE_DEFAULT_VOICE if voices else BREEZE_DEFAULT_MODEL)
         presets = (
@@ -795,6 +929,8 @@ def provider_choices(
 
 def catalog(provider_id: str, key: str, voices: bool, search: str = "", model: str = "") -> list[dict[str, str]]:
     provider(provider_id)
+    if provider_id == LOCAL_PROVIDER:
+        raise ValueError("请直接填写本机模型和音色 ID")
     if provider_id in ("deepseek", "volcengine"):
         options = provider_choices(provider_id, [], "", voices, model)
         if provider_id == "volcengine" and voices and search.strip():
@@ -866,6 +1002,8 @@ def catalog(provider_id: str, key: str, voices: bool, search: str = "", model: s
 
 def check_key(provider_id: str, key: str) -> tuple[bool, str]:
     provider(provider_id)
+    if provider_id == LOCAL_PROVIDER:
+        raise ValueError("本机语音不用密钥")
     if not str(key or "").strip():
         return False, "请先填写 " + PROVIDERS[provider_id]["name"] + " Key"
     if provider_id == "volcengine":

@@ -17,7 +17,9 @@ class _Fixture extends VoiceHost {
   @override
   bool get supported => true;
   bool enabled = false, reject = false, network = false;
+  bool damagedLocalProfile = false;
   int saved = 0, tests = 0;
+  Map<String, dynamic>? preview;
   final keyWrites = <String, String>{};
   Map<String, dynamic>? last;
   final delayed = Completer<Map<String, dynamic>>();
@@ -47,7 +49,9 @@ class _Fixture extends VoiceHost {
             'Device': 'cable',
             'Private': true,
             'Groups': true,
-            'Profiles': <String, dynamic>{},
+            'Profiles': <String, dynamic>{
+              if (damagedLocalProfile) 'local-openai': 'invalid-profile',
+            },
           },
           'devices': <Map<String, dynamic>>[
             {'id': 'cable', 'name': 'CABLE Input'}
@@ -82,6 +86,19 @@ class _Fixture extends VoiceHost {
               'voices': <Map<String, dynamic>>[
                 {'Id': 'stella', 'Name': '海星'}
               ]
+            },
+            {
+              'Id': 'local-openai',
+              'Name': '本机语音（OpenAI 兼容）',
+              'KeyUrl': '',
+              'hasKey': false,
+              'defaults': {
+                'Model': 'tts-1',
+                'Voice': 'default',
+                'Instructions': ''
+              },
+              'models': <Map<String, dynamic>>[],
+              'voices': <Map<String, dynamic>>[],
             }
           ]
         };
@@ -89,6 +106,9 @@ class _Fixture extends VoiceHost {
         throw StateError('offline');
       case 'voices':
         return delayed.future;
+      case 'preview':
+        preview = body;
+        return {'ok': true, 'message': '本机试听完成'};
       case 'save':
         if (reject) throw StateError('所选声卡不可用');
         last = body['settings'] as Map<String, dynamic>;
@@ -141,6 +161,50 @@ Finder combo(String id) =>
 
 void main() {
   const toggle = '启用语音发送（实验性）';
+  testWidgets('本机语音先关自动发送，试听隔离密钥，切回云端保留原选择', (t) async {
+    final h = _Fixture()..enabled = true;
+    await _showVoice(t, h);
+    const local = '本机语音（OpenAI 兼容）';
+    final key = find.byWidgetPredicate((w) => w is TextField && w.obscureText);
+    await t.enterText(key, 'synthetic');
+    await tap(t, combo('BreezeBlue'));
+    await tap(t, find.text(local).last);
+    expect(h.keyWrites, {'breezeblue': 'synthetic'});
+    expect(h.last!['Provider'], 'local-openai');
+    expect(h.last!['Enabled'], isFalse);
+    expect(h.last!['Voice'], 'default');
+    expect(h.last!['Instructions'], '');
+    expect(key, findsNothing);
+    expect(find.text('测试 API Key 连接'), findsNothing);
+    expect(find.text('刷新音色'), findsNothing);
+    expect(find.text('发送测试语音到文件传输助手'), findsNothing);
+    expect(find.textContaining('http://127.0.0.1:8880/v1/audio/speech'),
+        findsOneWidget);
+    await tap(t, find.text('本地试听'));
+    expect(h.preview!['key'], '');
+    expect(h.preview!['settings']['Voice'], 'default');
+    expect((h.preview!['settings'] as Map).keys.toSet(),
+        {'Provider', 'Model', 'Voice', 'SynthTimeoutSec'});
+    expect(h.tests, 0);
+    expect(h.enabled, isFalse);
+    await tap(t, find.text(toggle));
+    expect(h.enabled, isTrue);
+    await tap(t, combo(local));
+    await tap(t, find.text('BreezeBlue').last);
+    expect(h.last!['Model'], 'first');
+    expect(h.last!['Voice'], 'v1');
+    expect(h.keyWrites, {'breezeblue': 'synthetic'});
+    expect(h.tests, 0);
+  });
+  testWidgets('损坏的本机选项不能继承刚才使用的云端音色', (t) async {
+    final h = _Fixture()..damagedLocalProfile = true;
+    await _showVoice(t, h);
+    await tap(t, combo('BreezeBlue'));
+    await tap(t, find.text('本机语音（OpenAI 兼容）').last);
+    expect(h.last!['Model'], 'tts-1');
+    expect(h.last!['Voice'], 'default');
+    expect(h.enabled, isFalse);
+  });
   testWidgets('合成超时越界时保留草稿，仍可关闭语音', (t) async {
     final h = _Fixture()..enabled = true;
     await _showVoice(t, h);

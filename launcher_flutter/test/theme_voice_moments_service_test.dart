@@ -90,7 +90,42 @@ class ChoiceHost extends Host {
 
 Matcher code(String c) =>
     isA<LauncherApiException>().having((e) => e.code, 'code', c);
+
+class LocalHost extends ChoiceHost {
+  bool local = false;
+  @override
+  Future<Map<String, dynamic>> call(String action,
+      [Map<String, dynamic> body = const {}]) async {
+    final result = await super.call(action, body);
+    if (action == 'load') {
+      (result['providers'] as List).add({
+        'Id': 'local-openai',
+        'Name': '本机语音',
+        'defaults': {'Model': 'model-a', 'Voice': 'voice-a'}
+      });
+      if (local) (result['settings'] as Map)['Provider'] = 'local-openai';
+    }
+    return result;
+  }
+}
+
 void main() {
+  test('theme cannot select, enable or replace desktop-only local speech',
+      () async {
+    final h = LocalHost();
+    final s = ThemeVoiceService(
+        host: h, hasPermission: (_) => true, isActive: () => true);
+    expect(
+        (await s.providers()).any((p) => p['id'] == 'local-openai'), isFalse);
+    await expectLater(s.update({'provider': 'local-openai', 'enabled': true}),
+        throwsA(code('INVALID_PARAMS')));
+    h.local = true;
+    await expectLater(
+        s.update({'enabled': true}), throwsA(code('INVALID_PARAMS')));
+    await expectLater(
+        s.update({'provider': 'other'}), throwsA(code('INVALID_PARAMS')));
+    expect(h.saves, 0);
+  });
   test(
       'voice projection excludes host private settings and update preserves them',
       () async {
