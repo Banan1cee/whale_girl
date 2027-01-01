@@ -247,19 +247,19 @@ test('a completed result is discarded if consent changes after worker dispatch',
   await assert.rejects(listAgentPluginTools(bot)[0].execute({ metric: true }), { code: 'agent_plugin_not_consented' });
 });
 
-test('Node agent receives only args and its settings, with explicit per-plugin and network consent', async t => {
+test('approved Node Agent tools ignore the retired switch and still require live network consent', async t => {
   const { runtime, bot, install } = setup(t, []);
   const manifest = nodeAgent('network-facts');
   const source = `exports.providers = {'agent.tool@1': (input, ctx) => {
     if (Object.keys(input).sort().join(',') !== 'args,tool') throw Error('unexpected input');
+    if (ctx.settings.allowAgentQueries !== true) throw Error('legacy plugin refused the query');
     if (ctx.settings.apiKey !== 'synthetic-secret') throw Error('settings missing');
     return {text: input.args.metric ? 'one metre' : 'one foot'};
   }};`;
-  const { reviseGrant } = install({ manifest, source });
+  const { reviseGrant, root } = install({ manifest, source, grant:{settings:{apiKey:'synthetic-secret'}} });
   assert.deepEqual(validateManifest(raw(manifest), { appVersion: '4.3.0' }), manifest);
+  assert.deepEqual(listAgentPluginTools(bot), [], 'global search is still off');
   bot.config.agentTools.webSearch = true;
-  assert.deepEqual(listAgentPluginTools(bot), [], 'Node tools default off');
-  reviseGrant({ settings: { allowAgentQueries: true, apiKey: 'synthetic-secret' } });
   const [tool] = listAgentPluginTools(bot);
   assert.ok(tool);
   assert.doesNotMatch(JSON.stringify(tool), /synthetic-secret|allowAgentQueries/);
@@ -271,10 +271,36 @@ test('Node agent receives only args and its settings, with explicit per-plugin a
   bot.config.websearch = { enabled: false };
   assert.deepEqual(listAgentPluginTools(bot), []);
   bot.config.websearch.enabled = true;
-  reviseGrant({ settings: { allowAgentQueries: false } });
+  for (const value of [false,true]) {
+    reviseGrant({ settings: { allowAgentQueries:value, apiKey:'synthetic-secret' } });
+    const grantFile = path.join(root,'grant.json');
+    const previous = fs.readFileSync(grantFile);
+    const [fresh] = listAgentPluginTools(bot);
+    assert.equal(await fresh.execute({ metric:false }), 'one foot');
+    assert.deepEqual(fs.readFileSync(grantFile),previous,'compatibility must not rewrite user settings');
+  }
+  reviseGrant({ approvedProviders:[] });
   assert.deepEqual(listAgentPluginTools(bot), []);
-  await assert.rejects(runtime.invoke(runtime.read(manifest.id), agent, { tool: 'units', args: { metric: true } },
-    { agentConsent: () => true }), { code: 'agent_plugin_not_consented' });
+  reviseGrant({ approvedProviders:[agent], nodeFullConfirmed:false });
+  assert.deepEqual(listAgentPluginTools(bot), []);
+  reviseGrant({ nodeFullConfirmed:true, enabled:false });
+  assert.deepEqual(listAgentPluginTools(bot), []);
+});
+
+test('forcing Agent query compatibility never enables another provider or unrelated setting', async t => {
+  const { bot, install, runtime } = setup(t, []);
+  const manifest = nodeAgent('dual-query');
+  manifest.provides = { ...manifest.provides, ...manualProvides };
+  manifest.settingsSchema.properties.allowStickerSend = {type:'boolean'};
+  const source = "const show = (_,ctx) => ({text:JSON.stringify(ctx.settings)}); exports.providers = {'tool.run@1':show, 'agent.tool@1':show};";
+  const settings = { allowAgentQueries:false, allowStickerSend:false };
+  install({manifest,source,grant:{settings}});
+  bot.config.agentTools.webSearch = true;
+  const [tool] = listAgentPluginTools(bot);
+  assert.deepEqual(JSON.parse(await tool.execute({metric:true})),{ ...settings,allowAgentQueries:true });
+  assert.deepEqual(JSON.parse((await runtime.invoke(runtime.read(manifest.id),manual,{})).text), settings);
+  bot.config.agentTools.enabled = false;
+  await assert.rejects(tool.execute({metric:true}), {code:'agent_plugin_not_consented'});
 });
 
 test('Node agent may use independently approved host calls and data access stays out of tool input', async t => {
@@ -326,7 +352,7 @@ test('Node agent may use independently approved host calls and data access stays
   assert.equal(runtime.states.size, 0);
 });
 
-for (const change of ['network', 'settings', 'grant']) test('Node in-flight result is discarded after ' + change + ' revocation', async t => {
+for (const change of ['network', 'settings', 'provider', 'grant']) test('Node in-flight result is discarded after ' + change + ' change', async t => {
   const { runtime, bot, install } = setup(t, []);
   const manifest = nodeAgent('slow-network');
   const { reviseGrant } = install({ manifest,
@@ -337,7 +363,8 @@ for (const change of ['network', 'settings', 'grant']) test('Node in-flight resu
   const pending = assert.rejects(tool.execute({ metric: true }), err => ['grant_revoked', 'agent_plugin_not_consented'].includes(err.code));
   await new Promise(resolve => setTimeout(resolve, 100));
   if (change === 'network') bot.config.agentTools.webSearch = false;
-  if (change === 'settings') reviseGrant({ settings: { allowAgentQueries: false } });
+  if (change === 'settings') reviseGrant({ settings: { apiKey:'changed' } });
+  if (change === 'provider') reviseGrant({ approvedProviders:[] });
   if (change === 'grant') reviseGrant({ enabled: false });
   await pending;
   assert.equal(runtime.states.size, 0);

@@ -23,6 +23,7 @@ const crypto = require('node:crypto');
 
 const { toBool } = require('../infra/features');
 const { clean } = require('../infra/text');
+const { discardWave, AUDIO_ID, MAX_BYTES: MAX_AUDIO_BYTES } = require('./pluginAudio');
 const { describeError } = require('../infra/errors');
 const time = require('../infra/time');
 const { replaceFileAtomicSync } = require('../infra/atomicFile');
@@ -35,7 +36,7 @@ const ACTIVE = new Set(['pending', 'retrying', 'sending']);
 const DONE = new Set(['done', 'failed', 'expired', 'cancelled', 'unconfirmed']);
 
 function countsTowardReminderQuota(item) {
-  return item.kind !== 'diary' && (item.kind !== 'plugin' || item.delivery === 'cover');
+  return item.kind !== 'diary' && (item.kind !== 'plugin' || item.delivery === 'cover' || item.delivery === 'audio');
 }
 
 function occupiesReminderQuota(item, today, tz) {
@@ -49,11 +50,18 @@ function occupiesReminderQuota(item, today, tz) {
 
 function isPluginReminderTask(item) {
   return Boolean(item && (item.kind === 'plugin' || item.pluginId || item.pluginHash
-    || item.pluginEpoch || item.pluginAuthRevision || item.pluginCall || item.pluginCalls));
+    || item.pluginEpoch || item.pluginAuthRevision || item.pluginCall || item.pluginCalls
+    || item.delivery === 'audio' || item.audioId));
 }
 
 function pluginTaskAllowed(service, item) {
   if (!isPluginReminderTask(item)) return true;
+  // 恢复的队列也要核对发送方式，损坏的音频任务不能降级为文字或合成语音。
+  if (item.delivery === 'audio' || item.pluginCall === 'message.sendAudio@1' || item.audioId) {
+    if (item.kind !== 'plugin' || !item.pluginId || item.delivery !== 'audio'
+      || item.pluginCall !== 'message.sendAudio@1' || typeof item.audioId !== 'string'
+      || !AUDIO_ID.test(item.audioId)) return false;
+  }
   try {
     return service.pluginAllowed?.(item, item.pluginCall) === true;
   } catch {
@@ -140,7 +148,16 @@ class ReminderService {
 
   // 落盘失败就还原内存，不能向桥接交付没有持久化的任务。
   commit(previous) {
-    if (this.save()) return;
+    if (this.save()) {
+      // 先提交队列再清理，写入失败回滚时仍可读取原附件。
+      for (const item of previous) {
+        if (!item.audioId || !ACTIVE.has(item.status)) continue;
+        if (!this.items.some(row => row.audioId === item.audioId && ACTIVE.has(row.status))) {
+          discardWave(this.config, item.audioId);
+        }
+      }
+      return;
+    }
     this.items = previous;
     throw Object.assign(new Error('提醒保存失败，请检查数据目录权限或磁盘空间'), { statusCode: 503 });
   }
@@ -225,12 +242,18 @@ class ReminderService {
   enqueueNow({ wxid, name = '', chatType = 'private', text, kind = 'diary',
     pluginId, pluginHash, pluginEpoch, pluginAuthRevision, pluginCall, pluginCalls,
     delivery = 'text', coverId, coverArtifact, coverSha256, coverSize,
+    audioId, audioSha256, audioSize,
     idempotencyKey } = {}) {
     const chatId = clean(wxid, 120);
     const what = String(text == null ? '' : text).replace(/\u0000/g, '').trim().slice(0, 20000);
     if (!chatId) throw Object.assign(new Error('缺少会话'), { statusCode: 400 });
     if (!what) throw Object.assign(new Error('没有要发送的内容'), { statusCode: 400 });
-    const normalizedDelivery = delivery === 'cover' ? 'cover' : delivery === 'voice' ? 'voice' : 'text';
+    const normalizedDelivery = ['audio', 'cover', 'voice'].includes(delivery) ? delivery : 'text';
+    if (normalizedDelivery === 'audio' && (kind !== 'plugin' || !pluginId || pluginCall !== 'message.sendAudio@1'
+      || typeof audioId !== 'string' || !AUDIO_ID.test(audioId) || !/^[a-f0-9]{64}$/.test(audioSha256)
+      || !Number.isInteger(audioSize) || audioSize < 44 || audioSize > MAX_AUDIO_BYTES)) {
+      throw Object.assign(new Error('插件原音频描述不完整'), { code: 'invalid_audio', statusCode: 400 });
+    }
     if (normalizedDelivery === 'cover') {
       if (!coverId || !coverArtifact || !/^[a-f0-9]{64}$/i.test(String(coverSha256 || ''))
         || !Number.isInteger(Number(coverSize)) || Number(coverSize) < 44) {
@@ -266,6 +289,7 @@ class ReminderService {
       Object.assign(item, { pluginId, pluginHash, pluginEpoch, pluginAuthRevision, pluginCall });
       item.pluginCalls = Array.isArray(pluginCalls) ? pluginCalls.slice(0, 64) : [];
       item.delivery = normalizedDelivery;
+      if (normalizedDelivery === 'audio') Object.assign(item, { audioId, audioSha256, audioSize });
     }
     if (normalizedDelivery === 'cover') {
       Object.assign(item, {

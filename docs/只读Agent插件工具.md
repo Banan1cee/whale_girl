@@ -12,7 +12,7 @@
 
 **2 级受限 Wasm**（`runtime: "wasm-restricted"`、`entry: "plugin.wasm"`）和 **4 级 Node**（`runtime: "node-full"`、`entry: "plugin.js"`）可以声明 `agent.tool@1`。2 级适合静态查表或纯计算；4 级适合联网查询，但拥有当前系统用户权限，宿主不能保证它只读，启用时仍必须确认完整系统权限。
 
-在 `whale-plugin/1` 的 `plugin.json` 中加入以下字段。`provides["agent.tool@1"]` 固定为 `{"mode":"tool","scope":"agent"}`，且必须与 `agentTools` 同时出现；不提供 Agent 工具时不要写 `agentTools`。2 级 Wasm 必须保持 `calls: []` 且不得申请聊天数据权限；4 级 Node 可以按需声明 `calls` / `dataAccess`，但必须提供布尔设置 `allowAgentQueries`，且不支持旧 `compat` 信封。如下示例会公布 `plugin_unit-facts_units`；同一插件的每个 `agentTools` 键是一个独立的模型工具，但共享 `agent.tool@1` 授权。
+在 `whale-plugin/1` 的 `plugin.json` 中加入以下字段。`provides["agent.tool@1"]` 固定为 `{"mode":"tool","scope":"agent"}`，且必须与 `agentTools` 同时出现；不提供 Agent 工具时不要写 `agentTools`。2 级 Wasm 必须保持 `calls: []` 且不得申请聊天数据权限；4 级 Node 可以按需声明 `calls` / `dataAccess`，保留协议要求的布尔兼容字段 `allowAgentQueries`，不支持旧 `compat` 信封。如下示例会公布 `plugin_unit-facts_units`；同一插件的每个 `agentTools` 键是一个独立的模型工具，但共享 `agent.tool@1` 授权。
 
 ```json
 {
@@ -38,7 +38,9 @@
 
 ## Node 联网工具与授权
 
-4 级工具不得声明 `compat`，并在 `settingsSchema` 中提供布尔字段 `allowAgentQueries`，默认关闭（代码兜底，不写 schema default）。只有保存值严格为 `true`，且插件获批启用、聊天工具开启、`agentTools.webSearch === true`、`websearch.enabled !== false` 时才向模型公布。此开关是 4 级的逐插件同意，不使用 2 级的 ID 允许列表。
+4.10 配套版移除了 4 级联网工具的单独查询开关。确认完整系统权限、启用插件并批准 `agent.tool@1` 后，当聊天工具开启、`agentTools.webSearch === true` 且 `websearch.enabled !== false` 时，模型可按需查询。无需添加 2 级工具 ID。撤销 `agent.tool@1` 或停用插件即可停止该插件的 Agent 调用。
+
+协议仍要求 `settingsSchema.properties.allowAgentQueries` 为布尔类型，以兼容既有包。启动器隐藏该字段，即使旧值为 `false` 或缺失，内核也仅在获批的 Node Agent 调用中传入 `true`。读取旧配置不会重写磁盘。插件不应再要求用户设置这个字段。
 
 Node provider 签名为 `exports.providers['agent.tool@1'] = async ({tool,args}, {settings,signal,host,state}) => ({text})`。Agent provider 本身只收到校验后的工具参数及自己的插件设置，不接收聊天历史、当前消息、会话标识或系统提示；`state` 固定为空对象且不保存返回值中的 state；`dataAccess` 只影响同一插件的聊天 provider。设置可包含 API Key，但模型只能看到工具定义和返回 text；作者必须禁止在返回值和日志中泄露设置。`host.call` 只能使用清单声明、用户逐项批准且当前授权仍有效的能力；4 级仍非安全沙箱。
 
@@ -46,7 +48,7 @@ Node provider 签名为 `exports.providers['agent.tool@1'] = async ({tool,args},
 
 ### 梗 Wiki 官方插件
 
-插件由鲸鲸维护，提供 `search_memes({q,limit})` 与 `get_meme({slug})`，同时支持卡片手动查询。只访问固定官方 HTTP API，不依赖 Python，Key 可空但查询范围受限。安装启用后在插件设置开启「允许聊天自动查询」即可逐插件同意；不接人物、人设、表情包。
+插件由鲸鲸维护，提供 `search_memes({q,limit})` 与 `get_meme({slug})`，同时支持卡片手动查询。只访问固定官方 HTTP API，不依赖 Python，Key 可空但查询范围受限。批准 `agent.tool@1` 后遵循以上联网条件，不接人物、人设、表情包。
 
 「官方」徽标来自随启动器发布的官方审核摘要：Flutter 启动器使用编译进应用的 `launcher_flutter/lib/data/plugins/official_plugin_records.dart`（与 `launcher/Assets/official-plugins.json` 同步），不读取市场自报。每条记录登记 ID、版本、插件清单（`manifestSha256`）、目录展示清单（`catalogSha256`）、入口（`entrySha256`）和 ZIP（`packageSha256`）摘要；市场展示核对清单与展示清单摘要，本地缓存按 ID、版本和 ZIP 摘要重新匹配，已安装展示另核对实际部署文件。新版本必须重新登记，修改包或仅冒用「鲸鲸」作者名不会获标。官方身份不替代安全审核或完整权限确认，也不表示梗 Wiki 平台出品。
 
