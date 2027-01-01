@@ -151,7 +151,7 @@ async function fetchImage(value, { fetchImpl = download, signal, timeoutMs = TIM
 
 function saveImage(root, image) {
   if (!root || !path.isAbsolute(root)) throw fail('image_root_invalid', 500);
-  const dir = path.join(root, image.folder);
+  const dir = path.join(root, image.folder === '.plugin-outbox' ? image.folder : '梗Wiki');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, image.sha256 + image.ext);
   if (!fs.existsSync(file)) {
@@ -163,7 +163,10 @@ function saveImage(root, image) {
     }
   }
   const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== image.body.length) throw fail('image_cache_invalid', 500);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== image.body.length
+      || crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== image.sha256) {
+    throw fail('image_cache_invalid', 500);
+  }
   return file;
 }
 

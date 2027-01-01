@@ -15,6 +15,13 @@ const path = require('node:path');
 const { UnifiedCapabilityDispatcher } = require('../src/services/unifiedCapabilityDispatcher');
 const { createFeatureCapabilities } = require('../src/services/features');
 
+const remoteImage = require('../src/services/remoteImage');
+
+const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=';
+const IMAGE_URL = 'https://api.gengwiki.com/v1/stickers/123e4567-e89b-42d3-a456-426614174000/image';
+const imagePlugin = () => ({ id: 'img', packageHash: 'h', epoch: 'e', authRevision: 'a',
+  calls: ['message.sendImage@1', 'message.status@1'] });
+
 function fixture(enqueueNow) {
   const sent = [];
   const runtime = {
@@ -107,8 +114,8 @@ for (const [url, folder] of [
       ), { headers: { 'content-type': 'image/png' } });
     },
     stickerService: {
-      enqueueImage(file, chat, attribution) {
-        queued.push({ file, chat, attribution });
+      enqueueImage(file, chat, attribution, chatUsername) {
+        queued.push({ file, chat, attribution, chatUsername });
         return { id: 'sticker-1' };
       },
     },
@@ -123,6 +130,8 @@ for (const [url, folder] of [
   assert.deepEqual(out, { id: 'sticker-1', status: 'queued', confirmed: false });
   assert.equal(queued.length, 1);
   assert.equal(queued[0].chat, '测试会话');
+  assert.equal(queued[0].chatUsername, 'wxid_a', 'canonical chatId 必须单独交给桥接定位');
+  assert.equal(queued[0].attribution.pluginCall, 'message.sendImage@1');
   assert.equal(path.dirname(queued[0].file), path.join(root, 'data', 'stickers', folder));
   assert.match(path.basename(queued[0].file), /^[0-9a-f]{64}\.png$/);
   assert.equal(fs.existsSync(queued[0].file), true);
@@ -238,4 +247,79 @@ test('下载使用已检查的公网地址，不再解析，保留签名参数',
   });
   assert.equal((await fetchImage(url)).ext, '.gif');
   assert.equal(dns.lookup.mock.callCount(), 1);
+});
+
+function downloadableFixture(t, fetchImpl) {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'whale-send-image-stop-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 }));
+  const queued = [];
+  const runtime = {
+    config: { root, sticker: { dir: 'data/stickers' } },
+    fetchImpl,
+    stickerService: {
+      enqueueImage(...args) { queued.push(args); return { id: 'image-x' }; },
+    },
+  };
+  const dispatcher = new UnifiedCapabilityDispatcher({ plugins: { isApproved: () => true } });
+  for (const [name, handler] of Object.entries(createFeatureCapabilities(runtime))) dispatcher.defineHost(name, handler);
+  return { dispatcher, queued };
+}
+
+function hangingFetch(onStart) {
+  return (url, { signal }) => {
+    onStart(signal);
+    return new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+    });
+  };
+}
+
+test('message.sendImage@1 下载中取消：signal 透传，抛 capability_aborted 且不入队', async t => {
+  let enteredResolve;
+  const entered = new Promise(resolve => { enteredResolve = resolve; });
+  let fetchSignal;
+  const { dispatcher, queued } = downloadableFixture(t, hangingFetch(signal => {
+    fetchSignal = signal;
+    enteredResolve();
+  }));
+  const controller = new AbortController();
+  const pending = assert.rejects(dispatcher.invokeHost('message.sendImage@1',
+    { chatId: 'wxid_a', name: '阿海', url: IMAGE_URL },
+    { plugin: imagePlugin(), signal: controller.signal }), { code: 'capability_aborted' });
+  await entered;
+  controller.abort();
+  await pending;
+  assert.equal(fetchSignal.aborted, true, '下载请求必须能收到取消信号');
+  assert.deepEqual(queued, []);
+});
+
+test('message.sendImage@1 下载受 deadline 约束：超时抛 capability_timeout 且不入队', async t => {
+  let fetchSignal;
+  const { dispatcher, queued } = downloadableFixture(t, hangingFetch(signal => { fetchSignal = signal; }));
+  const deadline = Date.now() + 120;
+  await assert.rejects(dispatcher.invokeHost('message.sendImage@1',
+    { chatId: 'wxid_a', url: IMAGE_URL }, { plugin: imagePlugin(), deadline }),
+  { code: 'capability_timeout' });
+  assert.equal(fetchSignal?.aborted, true, '截止时间到了要中止下载');
+  assert.deepEqual(queued, []);
+});
+
+test('message.sendImage@1 落盘后、入队前再次检查取消，不把任务排给已取消的调用', async t => {
+  const { dispatcher, queued } = downloadableFixture(t, async () => new Response(
+    Buffer.from(PNG_BASE64, 'base64'), { headers: { 'content-type': 'image/png' } }));
+  const controller = new AbortController();
+  const originalSave = remoteImage.saveImage;
+  remoteImage.saveImage = (...args) => {
+    const file = originalSave(...args);
+    controller.abort();
+    return file;
+  };
+  try {
+    await assert.rejects(dispatcher.invokeHost('message.sendImage@1',
+      { chatId: 'wxid_a', name: '阿海', url: IMAGE_URL },
+      { plugin: imagePlugin(), signal: controller.signal }), { code: 'capability_aborted' });
+  } finally {
+    remoteImage.saveImage = originalSave;
+  }
+  assert.deepEqual(queued, []);
 });

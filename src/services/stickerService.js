@@ -365,18 +365,20 @@ class StickerService {
     const file = stickers.choose(stickers.imagesFor(stickers.stickerDir(this.config, this.config.root), emotion), this.rng);
     return this.add({ emotion, path: file }, chat, '', '', 'queued', attribution);
   }
-  enqueueImage(file, chat, attribution = null) {
+  enqueueImage(file, chat, attribution = null, chatUsername = '') {
     this.requireEnabled();
     chat = String(chat || '').trim();
     if (!chat || chat.length > 160 || /[\r\n\x00-\x1f]/.test(chat)) throw fail('请输入明确的目标会话名称');
     const root = stickers.stickerDir(this.config, this.config.root);
     if (!stickers.regularFile(file, root)) throw fail('图片文件已删除或不安全');
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
+    // 备注可能变化或同名，有会话 ID 时只按 ID 判重。
+    const canonical = String(chatUsername || '').trim();
     const existing = [...this.jobs.values()].find(j => ACTIVE.has(j.status) && (j.pluginId || '') === owner
-      && (j.chat === chat || j.chatUsername === chat));
+      && (j.chatUsername || j.chat) === (canonical || chat));
     if (existing) return { ...existing, deduplicated: true };
     const category = path.basename(path.dirname(file)) === '.plugin-outbox' ? 'plugin-image' : '梗Wiki';
-    return this.add({ emotion: stickers.extraKey(category), path: file }, chat, '', '', 'queued', attribution);
+    return this.add({ emotion: stickers.extraKey(category), path: file }, chat, canonical, '', 'queued', attribution);
   }
 
   enqueueFile(source, chat, chatName = '', attribution = null) {
@@ -396,9 +398,9 @@ class StickerService {
     if (!fs.existsSync(target)) fs.copyFileSync(original, target);
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
     const existing = [...this.jobs.values()].find(job => ACTIVE.has(job.status)
-      && (job.pluginId || '') === owner && job.path === target && job.chat === chat);
+      && (job.pluginId || '') === owner && job.path === target && (job.chatUsername || job.chat) === chat);
     if (existing) return { ...existing, deduplicated: true };
-    return this.add({ emotion: stickers.extraKey('plugin-image'), path: target }, chat, chatName, '', 'queued', attribution);
+    return this.add({ emotion: stickers.extraKey('plugin-image'), path: target }, chatName || chat, chat, '', 'queued', attribution);
   }
   pending() {
     this.requireEnabled();
