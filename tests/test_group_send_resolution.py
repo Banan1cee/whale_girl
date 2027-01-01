@@ -21,6 +21,8 @@ class GroupSendResolutionTests(unittest.TestCase):
                    name_cache={}, alias_cache={}, sessions={}, me='self-test')
         load_function('display_name', env)
         load_function('aliases_for', env)
+        load_function('_unique_group_aliases', env)
+        load_function('_group_title_maps_uniquely', env)
         return env
 
     @staticmethod
@@ -165,6 +167,64 @@ class GroupSendResolutionTests(unittest.TestCase):
         self.assertEqual(aliases, ['TestGroup'])
         self.assertTrue(opened)
         self.assertEqual(clicked, [(100, 20)])
+
+    def test_hidden_named_group_does_not_send_to_visible_contact_with_same_remark(self):
+        """目标群在第 41 行不可见时，不能把同名备注的联系人 B 当成这个群。"""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        with patch.object(ctypes, 'WinDLL', Mock(), create=True), \
+                patch.object(ctypes, 'windll', Mock(), create=True):
+            from bridge import bg_sender as bg
+        try:
+            from send_attempt import logical_operation
+        except ImportError:
+            from bridge.send_attempt import logical_operation
+
+        env = self.environment(group_name='TestGroup')
+        group = self.group(members=('FriendA',), name='TestGroup')
+        env['db'].get_group_members.return_value = group['members']
+        env['db'].search_contact.return_value = [
+            {'username': group['username'], 'nick_name': 'TestGroup', 'remark': ''},
+            {'username': 'wxid_friend_a', 'nick_name': 'FriendA', 'remark': ''},
+            {'username': 'wxid_b', 'nick_name': '联系人B', 'remark': 'TestGroup'},
+        ]
+        aliases = env['aliases_for'](group['username'], 'TestGroup')
+
+        clicked = []
+        typed = []
+        submitted = []
+        sender = SimpleNamespace(
+            hwnd=4242,
+            click_screen=lambda *xy: clicked.append(xy),
+            type_text=lambda text, **kwargs: typed.append(text) or (True, []),
+        )
+        friend = SimpleNamespace(BoundingRectangle=SimpleNamespace(left=0, top=0, right=200, bottom=40))
+        contact_b = SimpleNamespace(BoundingRectangle=SimpleNamespace(left=0, top=40, right=200, bottom=80))
+        filler = SimpleNamespace(BoundingRectangle=SimpleNamespace(left=0, top=80, right=200, bottom=120))
+        # 可见列表只有前 40 行：私聊 FriendA、备注为 TestGroup 的联系人 B，以及其它会话。
+        # 目标群 TestGroup 在第 41 行，不在这份列表里。
+        rows = [('FriendA', friend), ('TestGroup', contact_b)]
+        rows.extend((f'其他会话{i}', filler) for i in range(38))
+        self.assertEqual(len(rows), 40)
+        info = dict(nodes=[1] * 200, edit=object(), value='', send_xy=(1, 2),
+                    chat='别的会话', rows=rows, tabs=[])
+        log = Mock()
+
+        # 与 bg_send 相同：没有可核对的群标题时，在打开会话、输入和提交之前停止。
+        if aliases:
+            with logical_operation() as operation:
+                operation.bind_identity(group['username'])
+                with patch.object(bg, 'read_ui', side_effect=[info, dict(info, chat='TestGroup')]), \
+                        patch.object(bg.time, 'sleep'):
+                    opened = bg.open_chat(sender, aliases, log=log)
+            if opened:
+                sender.type_text('hello')
+                submitted.append('hello')
+
+        self.assertEqual(
+            {'clicked': clicked, 'typed': typed, 'submitted': submitted, 'aliases': aliases},
+            {'clicked': [], 'typed': [], 'submitted': [], 'aliases': []},
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

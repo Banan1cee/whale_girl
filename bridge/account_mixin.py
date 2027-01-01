@@ -308,7 +308,10 @@ class AccountMixin:
         """
         key = (username or '', shown or '')
         if key in self.alias_cache:
-            return self.alias_cache[key]
+            cached = self.alias_cache[key]
+            if str(username or '').strip().endswith('@chatroom'):
+                return self._unique_group_aliases(str(username or '').strip(), cached)
+            return cached
         uname = str(username or '').strip()
         shown = str(shown or '').strip()
         out = []
@@ -373,7 +376,111 @@ class AccountMixin:
             out = [x for x in dict.fromkeys(out) if x and not is_raw_chat_id(x)]
         if not partial and out:
             self.alias_cache[key] = out
+        if uname.endswith('@chatroom'):
+            return self._unique_group_aliases(uname, out)
         return out
+
+    def _unique_group_aliases(self, username, aliases):
+        """群名或备注必须唯一对应这个群 ID，否则不能拿这个标题去开会话。
+
+        会话快照只有 username，没有 nick_name / remark，身份核对无法排除
+        另一个同名私聊。目标群不在可见的前 40 行时，剩下的同名行可能是别人。
+        联系人库读不到、搜索被截断、或另一个联系人/群占用了同一显示名时，
+        丢掉这个候选，让发送在输入和提交之前停下。
+        """
+        aliases = [str(a).strip() for a in (aliases or []) if str(a or '').strip()]
+        if not aliases:
+            return []
+        kept = []
+        for title in aliases:
+            if self._group_title_maps_uniquely(username, title):
+                kept.append(title)
+        return kept
+
+    def _group_title_maps_uniquely(self, username, title):
+        title = str(title or '').strip()
+        username = str(username or '').strip()
+        if not title or not username:
+            return False
+
+        def displayed(remark, nick):
+            remark = str(remark or '').strip()
+            nick = str(nick or '').strip()
+            return remark or nick
+
+        owners = set()
+        rows = None
+        conn = None
+        try:
+            conn = self.db._contact_conn()
+        except Exception:
+            conn = None
+        if conn is not None:
+            try:
+                rows = conn.execute(
+                    "SELECT username, nick_name, remark FROM contact "
+                    "WHERE trim(remark)=? OR trim(nick_name)=?",
+                    (title, title),
+                ).fetchall()
+            except Exception:
+                return False
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        else:
+            try:
+                rows = self.db.search_contact(title)
+            except Exception:
+                return False
+            if not isinstance(rows, list) or len(rows) >= 50:
+                return False
+        if rows is None:
+            return False
+        for row in rows:
+            def field(name, index, row=row):
+                if isinstance(row, dict):
+                    return row.get(name)
+                try:
+                    return row[name]
+                except Exception:
+                    try:
+                        return row[index]
+                    except Exception:
+                        return ''
+            uid = str(field('username', 0) or '').strip()
+            nick = str(field('nick_name', 1) or '').strip()
+            remark = str(field('remark', 2) or '').strip()
+            if not uid:
+                continue
+            if title in (displayed(remark, nick), remark, nick):
+                owners.add(uid)
+        try:
+            groups = self.db.get_groups()
+        except Exception:
+            return False
+        if groups is None:
+            groups = []
+        if not isinstance(groups, list):
+            return False
+        for room in groups:
+            if not isinstance(room, dict):
+                continue
+            uid = str(room.get('username') or '').strip()
+            if not uid:
+                continue
+            name = str(room.get('name') or '').strip()
+            remark = ''
+            try:
+                remark = str(self.db.get_nickname(uid) or '').strip()
+            except Exception:
+                return False
+            if remark and is_raw_chat_id(remark):
+                remark = ''
+            if title in (displayed(remark, name if name != uid else ''), remark, name):
+                owners.add(uid)
+        return not (owners - {username})
 
     @staticmethod
     def _account_locked(fn):
