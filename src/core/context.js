@@ -25,7 +25,7 @@ function makeStamper(timeZone = '') {
   let seen = false;
   return (ts) => {
     const t = Number(ts) || 0;
-    if (!t) return '';
+    if (!t || !Number.isFinite(new Date(t).getTime())) return '';
     let need = false;
     if (!seen) need = true;
     else if (t - prevTs >= STAMP_GAP_MS) need = true;
@@ -140,26 +140,29 @@ function buildTurns(msg, history, memoryBlock = '', tailBlock = '', timeZone = '
         + (tail ? '\n\n' + tail : ''),
     }];
   }
-  const push = (role, content) => {
-    const limit = isGroup ? 900 : MAX_TURN_CHARS;
-    const trimmed = String(content || '').slice(0, limit);
+  const stamp = makeStamper(timeZone);
+  const push = (role, content, ts) => {
+    const trimmed = String(content || '').slice(0, MAX_TURN_CHARS);
     if (!trimmed) return;
-    turns.push({ role, content: trimmed });
+    // 标记不占用正文的 1800 字额度，仍计入下方的总 token 预算。
+    turns.push({ role, content: stamp(ts) + trimmed });
   };
+  // 私聊也要按需打时间点：群聊事件里已经有「时间」字段，但私聊原来一条时间标记都没有，
+  // 模型只剩 system 里一行「今天是…」，不知道现在几点、也不知道两条消息隔了多久
+  // （实测会把昨晚的对话当成「今天聊得挺好」）。首条 / 隔 5 分钟以上 / 跨天 才标，规则同群聊。
   for (const m of past) {
     if (m.error || !m.text) continue;
     if (m.role === 'assistant') {
-      push('assistant', m.text);
+      push('assistant', m.text, m.ts);
       if (m.server_tool_calls && turns.at(-1)?.role === 'assistant') turns.at(-1).server_tool_calls = m.server_tool_calls;
     } else {
-      push('user', m.text);
+      push('user', m.text, m.ts);
     }
   }
   // 保证最后一条是当前用户消息，并明确这是当前事件而非历史。
   const current = msg.cleanText || msg.text;
   const currentBody = String(current || '');
-  // 收集等待只读桥接计时器，不把内部接收时间拼进模型正文。
-  push('user', currentBody);
+  push('user', currentBody, msg.ts);
   // 记忆块和本轮状态都不参与上面 1,800 字的单条截断（预算由 memory / persona 层控制）
   if (memory) {
     const last = turns[turns.length - 1];

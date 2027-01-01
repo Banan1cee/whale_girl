@@ -20,6 +20,18 @@ function timeLabel(date = new Date()) {
   return `${hh}:${mm}`;
 }
 
+/** 一天里的时段（配合当前时刻用，别让模型把 21 点当成白天） */
+function dayPart(date = new Date()) {
+  const h = date.getHours();
+  if (h < 5) return '凌晨';
+  if (h < 8) return '早上';
+  if (h < 12) return '上午';
+  if (h < 14) return '中午';
+  if (h < 18) return '下午';
+  if (h < 23) return '晚上';
+  return '深夜';
+}
+
 /**
  * 完整日期短语：2026年10月29日 周四 15:44。
  * 现场问题：提示词里原来只给「周四 15:44」，没有年月日，问她「今天几月几号」
@@ -41,7 +53,11 @@ function nowPhrase(date = new Date()) {
 /*       每轮会变的东西全部进最后一条 user 消息的「本轮状态」（尾部）。   */
 /* ------------------------------------------------------------------ */
 
-const TIME_RULES = '【时间】日期和星期以程序日期为准。具体时刻以本轮提供的本地时间或可用时钟工具的结果为准，不从旧消息推算。';
+const TIME_RULES = [
+  '【时间】日期和星期以程序日期为准。当前时刻看本轮状态里的「现在时刻」或可用时钟工具的结果。',
+  '- 聊天记录里的 [MM-DD HH:mm] 前缀是消息的记录时间（本地时间），只用来判断「刚才 / 昨天 / 隔了多久」，不要在回复里写这种方括号日期或时间标记。',
+  '- 别自己编时间，别从旧消息推算现在的日期或时刻。',
+].join('\n');
 
 /** 日期行：每天只变这一次，缓存每天失效一次可以接受 */
 function dayLine(now = new Date()) {
@@ -204,6 +220,9 @@ function buildBlocks({ config, msg = {}, masterReason, profile, notes = [], even
   if (toolsBlock) statics.push(toolsBlock);
 
   /* ── 本轮状态：只跟这一条消息有关 ── */
+  // 当前时刻：只有「今天是…」的日期行不够——几点、白天晚上、距上一条隔了多久都得有依据。
+  const nowView = now instanceof Date ? now : new Date(now);
+  dynamic.push(`- 现在时刻：${timeLabel(nowView)}（${dayPart(nowView)}）。`);
   dynamic.push(isGroup
     ? `- 本条说话者：微信群「${chatTitle}」的「${userName}」。`
     : `- 本条说话者：「${userName}」。`);
