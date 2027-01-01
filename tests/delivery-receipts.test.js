@@ -14,6 +14,7 @@ const { Gateway } = require('../src/adapters/gateway');
 
 const TOKEN = 'receipt-test-token';
 const opened = new Set();
+const account = { account_wxid: 'fixture-local-owner', account_ok: true };
 
 async function boot() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-receipt-'));
@@ -23,6 +24,7 @@ async function boot() {
   }));
   const app = await startServer({ root, env: { WHALE_LOG_FILE: '' }, port: 0, openBrowser: false });
   app.runtime.bot.mockChunkDelayMs = 0;
+  app.runtime.gateways.get('wechat').heartbeat(account);
   opened.add(app);
   return { app, root };
 }
@@ -162,11 +164,19 @@ test('确定失败后的重投带 msg_id/note 绕过查重补答，但不重放�
   const dup = await wire();
   assert.equal(dup.action, 'ignore');
   assert.equal(dup.reason, 'duplicate');
-  const replay = await wire({ note: 'replay_confirmed_failure' });
+  const claim = { note: 'replay_confirmed_failure', replayDeliveryId: first.deliveryId };
+  assert.equal((await wire(claim)).action, 'ignore', '未确认失败，不能仅凭 note 再投');
+  assert.equal((await ack(app, { deliveryId: first.deliveryId, status: 'failed', note: 'text_not_sent' })).body.status, 'failed');
+  const replay = await wire(claim);
   assert.equal(replay.action, 'reply', '确定失败后的补答不应被当成普通重复消息吞掉');
+  assert.equal(replay.reply, first.reply);
+  assert.deepEqual(replay.bubbles, first.bubbles);
+  assert.notEqual(replay.deliveryId, first.deliveryId);
+  assert.equal((await wire(claim)).action, 'ignore');
   const key = app.runtime.bot.sessionKey(app.runtime.bot.normalize({ platform: 'wechat', chatId: 'fixture-replay', chatType: 'private' }));
   const users = app.runtime.bot.store.messages(key, 20).filter(m => m.role === 'user' && m.msgId === 'receipt-replay-1');
   assert.equal(users.length, 1, '补答不能把同一条用户消息再落一次库');
+  assert.equal(app.runtime.bot.store.messages(key, 20).filter(m => m.role === 'assistant').length, 1);
   // 同 msgId 换正文仍按普通重复吞掉，不能靠改文字重复生成回复。
   const noNote = await wire({ msg_id: 'receipt-replay-2', text: '在吗？' });
   assert.equal(noNote.action, 'reply');
@@ -179,4 +189,137 @@ test('确定失败后的重投带 msg_id/note 绕过查重补答，但不重放�
     body: JSON.stringify({ chat_id: 'fixture-replay', chat_type: 'private', sender_id: 'fixture-user', text: '在吗', msg_id: 'receipt-replay-1', note: 'replay_confirmed_failure', local: false }),
   }).then(r => r.json());
   assert.equal(spoof.action, 'ignore', '非本地桥接请求不能声明补答');
+});
+
+test('补答必须绑定原会话、发送者、内容、桥接凭据与当前投递，只复用一次已存文字', async t => {
+  const { app, root } = await boot();
+  t.after(() => app.close());
+  const msgId = 'retry-identity';
+  const first = await reply(app, msgId);
+  const gateway = app.runtime.gateways.get('wechat');
+  const wire = (extra = {}, requestHeaders = headers) => fetch(app.url + '/webhook/wechat', {
+    method: 'POST', headers: requestHeaders,
+    body: JSON.stringify({ chat_id: 'fixture-chat', chat_type: 'private', sender_id: 'fixture-user',
+      text: '在吗', msg_id: msgId, replayDeliveryId: first.deliveryId, note: 'replay_confirmed_failure', ...extra }),
+  }).then(r => r.json());
+  assert.equal(gateway.reportDelivery(first.deliveryId, 'text_not_sent'), true);
+  const botCalls = t.mock.method(app.runtime.bot, 'handle');
+  for (const change of [{ chat_id: 'another-chat' }, { chat_type: 'group' }, { sender_id: 'another' },
+    { text: 'changed' }, { msg_id: 'unrelated' }, { replayDeliveryId: '0'.repeat(32) }, { replayDeliveryId: '' }]) {
+    assert.equal((await wire(change)).action, 'ignore', Object.keys(change)[0]);
+  }
+  assert.equal((await wire({ local: true }, { ...headers, 'x-whale-bridge': '0' })).action, 'ignore');
+  gateway.heartbeat({ account_wxid: 'other-owner', account_ok: true });
+  assert.equal((await wire()).action, 'ignore');
+  gateway.heartbeat({});
+  assert.equal((await wire()).action, 'ignore', '缺少账号的心跳不能放行补答');
+  gateway.heartbeat({ ...account, account_ok: null });
+  assert.equal((await wire()).action, 'ignore', '账号未核验时不能仅凭相同标识放行');
+  gateway.heartbeat(account);
+  gateway.bridge.lastSeen -= 60000;
+  assert.equal((await wire()).action, 'ignore', '过期心跳不能授权补答');
+  gateway.heartbeat(account);
+  assert.equal((await status(app, msgId)).body.status, 'failed');
+  assert.equal((await status(app, msgId, { 'x-whale-delivery': '0'.repeat(32) })).body.known, false);
+  const oldGroups = app.runtime.bot.config.group;
+  app.runtime.bot.config.group = { ...oldGroups, mutedGroups: ['fixture-chat'] };
+  assert.equal((await wire()).action, 'ignore', '后来撤销发言权限不能补发');
+  app.runtime.bot.config.group = oldGroups;
+  const results = await Promise.all([wire(), wire()]);
+  assert.deepEqual(results.map(r => r.action).sort(), ['ignore', 'reply']);
+  const second = results.find(r => r.action === 'reply');
+  assert.equal(second.reply, first.reply);
+  assert.equal(second.sticker, undefined);
+  assert.equal(second.pat, undefined);
+  assert.equal(botCalls.mock.callCount(), 0, '不能再触发插件、指令、提醒、模型或落库');
+  assert.equal(gateway.reportDelivery(second.deliveryId, 'text_not_sent'), true);
+  assert.equal((await wire()).action, 'ignore', '第一轮旧请求不能消耗第二轮失败');
+  assert.equal((await wire({ replayDeliveryId: second.deliveryId })).action, 'reply');
+  const saved = fs.readFileSync(path.join(root, 'data', 'bridge-deliveries.json'), 'utf8');
+  for (const value of ['fixture-chat', 'fixture-user', first.reply, '在吗']) assert.equal(saved.includes(value), false);
+});
+
+test('重启后核对失败单，不重跑业务管线，清空聊天后不再补答', async t => {
+  const { app, root } = await boot();
+  t.after(() => app.close());
+  for (const id of ['reboot-replay', 'erased-replay']) {
+    const first = await reply(app, id);
+    await ack(app, { deliveryId: first.deliveryId, status: 'failed', note: 'text_not_sent' });
+    const gateway = new Gateway({ platform: 'wechat', bot: app.runtime.bot, options: { inboundToken: TOKEN },
+      ledgerPath: path.join(root, 'data', 'bridge-deliveries.json') });
+    gateway.heartbeat(account);
+    const input = { chat_id: 'fixture-chat', sender_id: 'fixture-user', text: '在吗',
+      msg_id: id, note: 'replay_confirmed_failure', replayDeliveryId: first.deliveryId };
+    if (id === 'erased-replay') t.mock.method(app.runtime.bot.store, 'messages', () => []);
+    const replay = await gateway.handleInbound(input, { local: true, trustedBridge: true });
+    assert.equal(replay.action, id === 'erased-replay' ? 'ignore' : 'reply');
+    if (replay.action === 'reply') {
+      assert.equal(replay.reply, first.reply);
+      const again = new Gateway({ platform: 'wechat', bot: app.runtime.bot, ledgerPath: gateway.ledgerPath });
+      again.heartbeat(account);
+      assert.equal((await again.handleInbound(input, { local: true, trustedBridge: true })).action, 'ignore');
+    }
+  }
+});
+
+test('未绑定或过期的账号不得创建可重放凭据，正常首次应答不受影响', async t => {
+  const { app } = await boot();
+  t.after(() => app.close());
+  const gateway = app.runtime.gateways.get('wechat');
+  for (const [id, info] of [
+    ['unverified', { account_wxid: account.account_wxid }],
+    ['missing-id', { account_ok: true }],
+    ['expired-account', account],
+  ]) {
+    gateway.heartbeat(info);
+    if (id === 'expired-account') gateway.bridge.lastSeen -= 60000;
+    const first = await reply(app, id);
+    assert.equal(first.action, 'reply');
+    assert.equal(gateway.deliveryLedger.get(id).binding, '', id);
+  }
+});
+
+test('错误单号、缺失投递编号、混用 URL 凭据均不能伪造失败，临时说明不落盘', async t => {
+  const { app, root } = await boot();
+  t.after(() => app.close());
+  const msgId = 'ack-guard';
+  const first = await reply(app, msgId);
+  assert.equal((await ack(app, { msgId, status: 'failed' })).status, 400);
+  assert.equal((await ack(app, { msgId: 'wrong-id', deliveryId: first.deliveryId, status: 'failed' })).status, 404);
+  const spoof = await fetch(app.url + '/api/bridge/delivery-ack?token=' + TOKEN, {
+    method: 'POST', headers: { ...headers, 'x-bot-token': 'wrong' },
+    body: JSON.stringify({ deliveryId: first.deliveryId, status: 'failed' }),
+  });
+  assert.equal(spoof.status, 403);
+  assert.equal((await status(app, msgId)).body.status, 'pending');
+  const note = 'fixture-text-not-for-ledger';
+  await ack(app, { msgId, deliveryId: first.deliveryId, status: 'uncertain', note });
+  assert.equal(fs.readFileSync(path.join(root, 'data', 'bridge-deliveries.json'), 'utf8').includes(note), false);
+});
+
+test('部分已发不能被迟到失败降级，重复回执不刷新保留时限', () => {
+  const g = new Gateway({ platform: 'wechat' });
+  const msgId = 'partial-receipt';
+  const id = g.issueDeliveryId(msgId);
+  assert.equal(g.reportDelivery(id, 'text_partially_sent'), true);
+  g.ackDelivery({ deliveryId: id, msgId, status: 'failed', note: 'text_not_sent' });
+  assert.equal(g.messageStatusById(msgId).status, 'uncertain');
+  const id2 = g.issueDeliveryId('stale');
+  g.ackDelivery({ deliveryId: id2, status: 'done', note: 'sent' });
+  const saved = g.deliveryLedger.get('stale');
+  saved.updatedAt -= 10000;
+  g.ackDelivery({ deliveryId: id2, status: 'done', note: 'again' });
+  assert.equal(g.messageStatusById('stale').updatedAt, saved.updatedAt);
+  saved.updatedAt -= 8 * 86400000;
+  assert.equal(g.messageStatusById('stale').known, false);
+});
+
+test('台账落盘失败不能把尚未持久化的终态当作已确认', t => {
+  const g = new Gateway({ platform: 'wechat' });
+  const id = g.issueDeliveryId('persist-done');
+  t.mock.method(g, '_saveDeliveryLedger', () => false);
+  const ack = { msgId: 'persist-done', deliveryId: id, status: 'done', note: 'sent' };
+  assert.equal(g.ackDelivery(ack), null);
+  assert.equal(g.messageStatusById('persist-done').status, 'pending');
+  assert.equal(g.ackDelivery(ack), null);
 });

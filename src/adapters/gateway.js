@@ -1,11 +1,13 @@
 'use strict';
 
 const { isLocalRequest } = require('../infra/localIpc');
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const { sendDenial } = require('../core/wechatSendPolicy');
+const { isMuted, isSilent } = require('../core/sessionState');
+const { splitBubbles } = require('../persona/messageText');
 const { describeError } = require('../infra/errors');
 const { tagName, textMeta } = require('../infra/privacy');
 
@@ -30,9 +32,26 @@ const DELIVERY_STATES = new Set(['pending', 'done', 'failed', 'uncertain']);
 const DELIVERY_LEDGER_MAX = 2048;
 const DELIVERY_LEDGER_TTL = 7 * 86400000;
 const DELIVERY_NOTE_MAX = 200;
+const DELIVERY_NOTES = new Set([
+  'awaiting_bridge', 'sent', 'db_confirmed', 'text_unconfirmed', 'text_partially_sent',
+  'foreground_timeout', 'foreground_changed', 'rate_limited', 'text_not_sent',
+  'voice_confirmed', 'voice_unconfirmed', 'sticker_confirmed', 'sticker_unconfirmed',
+]);
 
 function cleanDeliveryNote(value) {
-  return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, DELIVERY_NOTE_MAX);
+  return DELIVERY_NOTES.has(value) ? value : '';
+}
+
+function deliveryKey(value) {
+  return typeof value === 'string' && value.trim() && value.length <= DELIVERY_NOTE_MAX
+    && !/[\u0000-\u001f\u007f]/.test(value) ? value : '';
+}
+
+// 只存绑定摘要。补答从原会话已落库的消息还原，绝不把用户输入再送进业务管线。
+function replyBinding(account, msg, reply, bubbles) {
+  return createHash('sha256').update(JSON.stringify([
+    account, msg.msgId, msg.chatType, msg.chatId, msg.senderId, msg.text, msg.contentSource, reply, bubbles,
+  ])).digest('hex');
 }
 
 function firstDefined(obj, keys) {
@@ -87,8 +106,6 @@ function normalizeInbound(payload, platform, { local = false } = {}) {
     mentionedNames: Array.isArray(mentions) ? mentions : [],
     selfNames: Array.isArray(selfNames) ? selfNames.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 20) : [],
     msgId: String(firstDefined(body, ['msg_id', 'msgId', 'message_id', 'messageId', 'id']) ?? ''),
-    // 只有本地桥接能声明对账重投；外部 webhook 不能借 note 绕过查重。
-    ...(local ? { note: String(body.note ?? '').slice(0, 120) } : {}),
     chatTitle: String(firstDefined(body, ['chat_title', 'chatTitle', 'room_name', 'roomName', 'group_name', 'groupName', 'title']) ?? ''),
     noReply,
     pat,
@@ -250,12 +267,13 @@ class Gateway {
     };
   }
 
-  verifyToken(req, body) {
+  verifyToken(req, body, { headerOnly = false } = {}) {
     const expected = String(this.options.inboundToken || '');
     if (!expected.trim()) return false; // 空凭据不能变成免鉴权入口。
     if (/^change-me-wechat$/.test(expected)) {
       if (!isLocalRequest(req)) return false;
     }
+    if (headerOnly) return req.headers['x-bot-token'] === expected;
     const header = req.headers['x-bot-token'] || req.headers['x-bot-signature'];
     const query = req.url && req.url.includes('token=')
       ? new URL(req.url, 'http://localhost').searchParams.get('token')
@@ -264,19 +282,23 @@ class Gateway {
     return [header, query, fromBody].some((v) => String(v || '') === expected);
   }
 
-  // 回执只用于统计本地桥接已明确放弃的回复，不保存会话和正文，也不触发重投。
-  issueDeliveryId(msgId = '') {
+  // 同一 msgId 的每次尝试使用独立编号，旧单的迟到回执不能覆盖下一次。
+  issueDeliveryId(msgId = '', binding = '', replay = false) {
     const now = Date.now();
     for (const [id, row] of this.localDeliveries) {
       if (row.expires > now && this.localDeliveries.size < 1024) break;
       this.localDeliveries.delete(id);
     }
     const id = randomBytes(16).toString('hex');
-    const key = typeof msgId === 'string' ? msgId.slice(0, DELIVERY_NOTE_MAX) : '';
+    const key = deliveryKey(msgId);
     this.localDeliveries.set(id, { expires: now + 5 * 60000, msgId: key });
     if (key) {
       // 新一次回复尝试重新从 pending 开始；旧尝试的迟到回执由 deliveryId 拦下。
-      this._setDelivery(key, { status: 'pending', note: 'awaiting_bridge', deliveryId: id, updatedAt: now });
+      const saved = this._setDelivery(key, { status: 'pending', note: 'awaiting_bridge', deliveryId: id, updatedAt: now, binding });
+      if (replay && !saved) {
+        this.localDeliveries.delete(id);
+        return '';
+      }
     }
     return id;
   }
@@ -286,13 +308,15 @@ class Gateway {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.ledgerPath, 'utf8'));
       for (const row of Array.isArray(parsed?.items) ? parsed.items : []) {
-        if (!row || typeof row.msgId !== 'string' || !row.msgId || !DELIVERY_STATES.has(row.status)) continue;
+        if (!deliveryKey(row?.msgId) || !DELIVERY_STATES.has(row.status)
+            || !Number.isFinite(row.updatedAt) || !/^[a-f0-9]{32}$/.test(row.deliveryId)) continue;
         if (this.deliveryLedger.size >= DELIVERY_LEDGER_MAX) break;
         this.deliveryLedger.set(row.msgId, {
           msgId: row.msgId,
           status: row.status,
           note: cleanDeliveryNote(row.note),
-          deliveryId: typeof row.deliveryId === 'string' ? row.deliveryId : '',
+          deliveryId: row.deliveryId,
+          binding: typeof row.binding === 'string' && /^[0-9a-f]{64}$/.test(row.binding) ? row.binding : '',
           updatedAt: Number(row.updatedAt) || 0,
         });
       }
@@ -310,15 +334,17 @@ class Gateway {
   }
 
   _saveDeliveryLedger() {
-    if (!this.ledgerPath) return;
+    this._pruneDeliveryLedger();
+    if (!this.ledgerPath) return true;
     try {
-      this._pruneDeliveryLedger();
       fs.mkdirSync(path.dirname(this.ledgerPath), { recursive: true });
       const tmp = this.ledgerPath + '.tmp';
       fs.writeFileSync(tmp, JSON.stringify({ version: 1, items: [...this.deliveryLedger.values()] }), 'utf8');
       fs.renameSync(tmp, this.ledgerPath);
+      return true;
     } catch (err) {
       this.logger?.warn?.('[delivery] 送达台账落盘失败 type=' + (err?.code || err?.name || 'Error'));
+      return false;
     }
   }
 
@@ -328,15 +354,20 @@ class Gateway {
     // 删除再插入，让 Map 的顺序对应最近更新时间，淘汰时只丢最旧记录。
     this.deliveryLedger.delete(msgId);
     this.deliveryLedger.set(msgId, row);
-    this._saveDeliveryLedger();
-    return { ...row };
+    if (this._saveDeliveryLedger()) return { ...row };
+    // 失败时不能让下一次幂等回执误认内存状态已经持久化。
+    if (previous) this.deliveryLedger.set(msgId, previous);
+    else this.deliveryLedger.delete(msgId);
+    return null;
   }
 
   /** 只读查询：未知 msgId 只报 pending（未证实成功或失败，绝不自动重投）。 */
-  messageStatusById(msgId) {
-    const key = typeof msgId === 'string' ? msgId.slice(0, DELIVERY_NOTE_MAX) : '';
+  messageStatusById(msgId, deliveryId = '') {
+    const key = deliveryKey(msgId);
     const row = key ? this.deliveryLedger.get(key) : null;
-    if (!row) return { msgId: key, status: 'pending', note: 'unknown', updatedAt: 0, known: false };
+    if (!row || Date.now() - row.updatedAt > DELIVERY_LEDGER_TTL || (deliveryId && row.deliveryId !== deliveryId)) {
+      return { msgId: key, status: 'pending', note: 'unknown', updatedAt: 0, known: false };
+    }
     return { msgId: key, status: row.status, note: row.note, updatedAt: row.updatedAt, known: true };
   }
 
@@ -344,24 +375,19 @@ class Gateway {
   ackDelivery({ deliveryId = '', msgId = '', status = '', note = '' } = {}) {
     const now = Date.now();
     const id = typeof deliveryId === 'string' ? deliveryId : '';
-    const requested = typeof msgId === 'string' ? msgId.slice(0, DELIVERY_NOTE_MAX) : '';
+    const requested = deliveryKey(msgId);
     const issued = id ? this.localDeliveries.get(id) : null;
     const key = requested || issued?.msgId || '';
-    if (!key || !['done', 'failed', 'uncertain'].includes(status)) return null;
+    if (!id || !key || (msgId && !requested) || !['done', 'failed', 'uncertain'].includes(status)) return null;
     const current = this.deliveryLedger.get(key);
-    // 必须对应内核发出过的回复（或台账里仍有的 msgId），不能凭空造送达记录。
-    if (!issued && !current) return null;
-    if (issued && requested && issued.msgId && issued.msgId !== requested) return null;
-    if (current && id && current.deliveryId && current.deliveryId !== id) return { ...current };
-    if (current && current.status === 'done' && status !== 'done') return { ...current };
-    if (current && current.status === 'failed' && status !== 'failed') return { ...current };
-    const clean = cleanDeliveryNote(note);
-    // 同一状态重复回执不改写第一次的原因，避免补记把真实证据覆盖掉。
-    const nextNote = current && current.status === status ? (current.note || clean) : clean;
+    if (!current || now - current.updatedAt > DELIVERY_LEDGER_TTL || (issued && issued.msgId !== key)) return null;
+    // 重启后从台账核对投递编号。相同回执不能续期，后到失败也不能推翻部分已发。
+    if (current.deliveryId !== id || current.status === status || current.status === 'done'
+        || current.status === 'failed' || (current.status === 'uncertain' && status !== 'done')) return { ...current };
     return this._setDelivery(key, {
       status,
-      note: nextNote,
-      deliveryId: id || current?.deliveryId || '',
+      note: cleanDeliveryNote(note),
+      deliveryId: id,
       updatedAt: now,
     });
   }
@@ -383,16 +409,14 @@ class Gateway {
     if (issued.msgId) {
       const current = this.deliveryLedger.get(issued.msgId);
       // done/failed 是终态；同一 deliveryId 的迟到失败不能把已确认送达改回去。
-      const terminal = current && (current.status === 'done' || current.status === 'failed');
-      if (!terminal && (!current || !current.deliveryId || current.deliveryId === id)) {
-        this._setDelivery(issued.msgId, {
-          // 部分已发无法证明零提交，只能记 uncertain，绝不触发整条补答。
-          status: reason === 'text_unconfirmed' || reason === 'text_partially_sent' ? 'uncertain' : 'failed',
-          note: reason,
-          deliveryId: id,
-          updatedAt: Date.now(),
-        });
-      }
+      if (!current || current.deliveryId !== id || current.status !== 'pending') return true;
+      this._setDelivery(issued.msgId, {
+        // 部分已发无法证明零提交，只能记 uncertain，绝不触发整条补答。
+        status: reason === 'text_unconfirmed' || reason === 'text_partially_sent' ? 'uncertain' : 'failed',
+        note: reason,
+        deliveryId: id,
+        updatedAt: Date.now(),
+      });
     }
     if (reason === 'text_unconfirmed' || reason === 'text_partially_sent') this.stats.unconfirmed += 1;
     else this.stats.failed += 1;
@@ -401,8 +425,46 @@ class Gateway {
     return true;
   }
 
-  async handleInbound(payload, { local = false } = {}) {
+  _verifiedDeliveryAccount() {
+    // 启动、切号和桥接重启期间账号可能尚未核验。空值不能成为跨重启的共同身份。
+    if (this.bridge.accountOk !== true || !this.bridgeStatus().online) return '';
+    return this.bridge.accountWxid.trim();
+  }
+
+  _replayReply(msg, previousId) {
+    const skipped = { ok: true, action: 'ignore', reason: 'replay_unverified' };
+    const row = this.deliveryLedger.get(msg.msgId);
+    const account = this._verifiedDeliveryAccount();
+    if (!row?.binding || row.deliveryId !== previousId || row.status !== 'failed'
+        || Date.now() - row.updatedAt > DELIVERY_LEDGER_TTL || this.options.outboundUrl
+        || !account || sendDenial(this.bot.config, msg, this.bot.contacts)) return skipped;
+    const key = this.bot.sessionKey(this.bot.normalize(msg));
+    const state = this.bot.store.getState(key);
+    if (isMuted(state) || isSilent(state)) return skipped;
+    for (const entry of this.bot.store.messages(key, 24)) {
+      if (entry.role !== 'assistant' || entry.replyToUserId !== msg.senderId || !entry.text || entry.error) continue;
+      const reply = entry.text;
+      for (const preferSeparate of [false, true]) {
+        const bubbles = splitBubbles(reply, { maxBubbles: this.bot.config.chat?.maxBubbles, preferSeparate });
+        if (replyBinding(account, msg, reply, bubbles) !== row.binding) continue;
+        // 核实、换号和落盘必须在首个 await 前完成，并发重投只能有一个领取者。
+        const deliveryId = this.issueDeliveryId(msg.msgId, row.binding, true);
+        if (!deliveryId) return skipped;
+        return { ok: true, action: 'reply', deliveryId, reply, bubbles, separateText: true };
+      }
+    }
+    return skipped;
+  }
+
+  async handleInbound(payload, { local = false, trustedBridge = false } = {}) {
     const msg = normalizeInbound(payload, this.platform, { local });
+    if (payload?.note === REPLAY_NOTE || payload?.data?.note === REPLAY_NOTE) {
+      if (!local || !trustedBridge || this.platform !== 'wechat' || msg.noReply || msg.pat) {
+        return { ok: true, action: 'ignore', reason: 'replay_unverified' };
+      }
+      return this._replayReply(msg, payload.replayDeliveryId);
+    }
+    const account = local && trustedBridge ? this._verifiedDeliveryAccount() : '';
     if (local && this.platform !== 'wechat') {
       // 微信有独立心跳。入站只更新 lastMessageAt，不能给旧账号、权限和窗口能力续期。
       this.bridge.lastSeen = Date.now();
@@ -524,12 +586,17 @@ class Gateway {
     } catch (err) {
       this.logger && this.logger.warn && this.logger.warn('挑表情包失败：' + describeError(err));
     }
+    const bubbles = result.bubbles || [result.reply];
+    const canReplay = localWechat && account && account === this._verifiedDeliveryAccount()
+      && !result.commandType && result.reason !== 'command'
+      && !result.error && !wantsPat && !msg.pat && !this.options.outboundUrl;
+    const binding = canReplay ? replyBinding(account, msg, result.reply, bubbles) : '';
     return {
       ok: true,
       action: 'reply',
       reply: result.reply,
-      ...(localWechat ? { deliveryId: this.issueDeliveryId(msg.msgId) } : {}),
-      bubbles: result.bubbles || [result.reply],
+      ...(localWechat ? { deliveryId: this.issueDeliveryId(msg.msgId, binding) } : {}),
+      bubbles,
       ...(wantsPat ? { pat: true, ...(patId ? { patId } : {}) } : {}),
       ...(sticker ? { sticker } : {}),
       ...(localWechat && result.separateText ? { separateText: true } : {}),

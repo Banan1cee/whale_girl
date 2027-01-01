@@ -4,7 +4,7 @@
 
 作者可以用 `selfdraw` 模板自行渲染分区，也可以在 `workspace` 模板中嵌入宿主表单。两者都可自定顶栏、导航、分组、快捷键和动效。当前 SDK 支持 54 个业务分区和 290 个操作入口，运行时请读取可用状态。宿主负责业务校验、敏感输入和授权。完整主题与独立启动动画在「外观与主题」切换，插件市场负责文件管理。
 
-新建自绘工程可运行 `node scripts/theme-dev.js init my-desk selfdraw`。查阅工程中的 `.whale-dev/theme-self-draw.md` 和 `.whale-dev/whale.d.ts`。用 `node scripts/theme-dev.js inspect persona.presets` 查看当前分区的命令、读取权限与执行路径。下文演示嵌入式编辑器。
+新建自绘工程可运行 `node scripts/theme-dev.js init my-desk selfdraw`。先读工程中的 `README.md`，再运行 `node scripts/theme-dev.js locate my-desk persona.presets` 查看修改入口、分区命令、读取权限与执行路径。精简模板从 `ui/app.js` 开始，玻璃构成从 `ui/pages/persona.js` 开始。结构由作者决定。完整说明和类型见 `.whale-dev/theme-self-draw.md` 和 `.whale-dev/whale.d.ts`。下文演示嵌入式编辑器。
 
 ## 从模板开始
 

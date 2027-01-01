@@ -819,7 +819,10 @@ class ReceiverMixin:
                 json={'deliveryId': delivery_id, 'msgId': msg_id, 'status': status, 'note': str(note or '')[:200]},
                 headers=headers, timeout=3, allow_redirects=False)
             if response.status_code == 200:
-                return True
+                data = response.json()
+                if (isinstance(data, dict) and data.get('ok') is True and data.get('msgId', msg_id) == msg_id
+                        and data.get('status', status) == status):
+                    return True
         except Exception:
             # 异常可能带请求地址或凭据；与旧回执一致，只记失败类型。
             pass
@@ -875,6 +878,10 @@ class ReceiverMixin:
             """把这一轮回复的发送结果留到 flush_chat，决定 inbox 是对账还是归档。"""
             msg['_inbox_reply_state'] = state
             msg['_inbox_reply_note'] = str(note or '')[:200]
+
+        def acknowledge_confirmed(note):
+            if not self._report_delivery_ack(data['deliveryId'], payload['msg_id'], 'done', note, headers):
+                reply_outcome('uncertain', note)
 
         try:
             username = msg.get('username') or ''
@@ -1067,8 +1074,9 @@ class ReceiverMixin:
                 content = quote_content_text(quote, description)
             payload = {'chat_id': username, 'chat_type': 'group' if is_group else 'private', 'user_id': sender or 'unknown', 'senderId': sender or 'unknown', 'sender_id': sender or 'unknown', 'senderName': nickname, 'nickname': nickname, 'text': content, 'msg_id': msg.get('msg_id') or '%s:%s:%s' % (username, msg.get('shard') or '', msg.get('local_id')), 'at_me': addressed, 'mentioned_names': _mentioned_names, 'self_names': _payload_names, 'chat_title': self.display_name(username) if is_group else ''}
             # 对账重投的说明随请求带给内核，用于识别补答而不是新消息。
-            if msg.get('note'):
-                payload['note'] = str(msg['note'])[:200]
+            if msg.get('note') == 'replay_confirmed_failure':
+                payload['note'] = msg['note']
+                payload['replayDeliveryId'] = msg.get('_inbox_delivery_id') or ''
             if getattr(self, 'inbox', None) and msg.get('_inbox_ids'):
                 try:
                     self.inbox.annotate(msg['_inbox_ids'], msg_id=payload['msg_id'])
@@ -1127,6 +1135,10 @@ class ReceiverMixin:
                 if data.get('skipped') == 'adapter_disabled':
                     G.log_throttled('adapter-disabled', '微信网关未开启，请在启动器设置中开启 gateway.wechat.enabled')
                     return
+                if (getattr(self, 'inbox', None) and msg.get('_inbox_ids')
+                        and isinstance(data.get('deliveryId'), str) and re.fullmatch('[0-9a-f]{32}', data['deliveryId'])):
+                    # 先绑定本次投递，重启后只认这一单的回执。
+                    self.inbox.annotate(msg['_inbox_ids'], delivery_id=data['deliveryId'])
             except Exception as e:
                 if msg.get('_inbox_ids') and not msg.get('_inbox_effect'):
                     # 发送态未落盘，尚未调用内核。交给批次处理统一退还占位。
@@ -1194,10 +1206,18 @@ class ReceiverMixin:
                 return
             if data.get('stickerOnly') is True:
                 sticker = data.get('sticker')
+                result = None
                 if G.STICKER_TEST_ON and isinstance(sticker, dict):
                     result = self.claim_and_send_sticker(sticker, expected_chat=target, expected_username=username)
                     if flow:
                         flow.sticker(result)
+                if data.get('deliveryId'):
+                    # 图片任务有独立领取和重试机制，这里只记证据，绝不补发配文。
+                    if isinstance(result, dict) and result.get('status') == 'confirmed':
+                        acknowledge_confirmed('sticker_confirmed')
+                    else:
+                        self._report_delivery_ack(data['deliveryId'], payload['msg_id'], 'uncertain', 'sticker_unconfirmed', headers)
+                        reply_outcome('uncertain', 'sticker_unconfirmed')
                 return
             G.log('[delivery] stage=reply chatType=%s bubbles=%d chars=%d' % ('group' if is_group else 'private', len(bubbles), sum((len(x or '') for x in bubbles))))
             first = True
@@ -1224,10 +1244,10 @@ class ReceiverMixin:
                         if data.get('deliveryId'):
                             voice_status = str(voice_outcome.get('Status') or 'unconfirmed')
                             if voice_status == 'confirmed':
-                                self._report_delivery_ack(data['deliveryId'], payload['msg_id'], 'done', 'voice_confirmed', headers)
+                                acknowledge_confirmed('voice_confirmed')
                             else:
-                                self._report_delivery_ack(data['deliveryId'], payload['msg_id'], 'uncertain', 'voice_' + voice_status, headers)
-                                reply_outcome('uncertain', 'voice_' + voice_status)
+                                self._report_delivery_ack(data['deliveryId'], payload['msg_id'], 'uncertain', 'voice_unconfirmed', headers)
+                                reply_outcome('uncertain', 'voice_unconfirmed')
                         return
                     G.log('[voice] stage=delivery result=text_fallback reason=prepare_or_synthesis_failed')
             for line in bubbles:
@@ -1255,6 +1275,8 @@ class ReceiverMixin:
                 result = last_result()
                 fresh = result is not None and result is not before
                 uncertain = fresh and result.status == 'uncertain'
+                if not sent and data.get('deliveryId') and (not fresh or result.may_have_sent or result.handled):
+                    uncertain = True
                 if not sent or uncertain:
                     reason = 'text_unconfirmed' if uncertain else 'text_not_sent'
                     if sent_bubbles or pat_submitted:
@@ -1282,10 +1304,15 @@ class ReceiverMixin:
                     return
                 first = False
                 sent_bubbles += 1
+                if data.get('deliveryId') and (not fresh or result.status != 'confirmed'):
+                    reply_outcome('uncertain', 'text_unconfirmed')
                 G.time.sleep(0.6)
-            # 全部气泡都已处理：这是桥接能给出的最好确认，回写 done 让内核不再停在 pending。
+            # 布尔值只代表已处理。每个气泡都有本轮确认才可回写 done。
             if data.get('deliveryId'):
-                self._report_delivery_ack(data['deliveryId'], payload['msg_id'], 'done', 'sent', headers)
+                if msg.get('_inbox_reply_state') == 'uncertain':
+                    self._report_delivery_ack(data['deliveryId'], payload['msg_id'], 'uncertain', 'text_unconfirmed', headers)
+                else:
+                    acknowledge_confirmed('sent')
             _stk = data.get('sticker') or None
             if G.STICKER_TEST_ON and isinstance(_stk, dict):
                 result = self.claim_and_send_sticker(_stk, expected_chat=target, expected_username=username)
@@ -1310,6 +1337,14 @@ class ReceiverMixin:
         群消息正文前面带的 "wxid_xxx:" 前缀要先逐条剥掉，不然合并后
         模型会看到一串 wxid（原来每条各自剥，合并后只剥一次就漏了）。
         """
+        from itertools import groupby
+        from inbox import message_id_of
+        # 原批次补答、其他补答和新消息各自保留单号，防止一条补答吞掉后来的新问题。
+        groups = [list(group) for _, group in groupby(run, key=lambda item:
+                  (item.get('msg_id'), item.get('_inbox_delivery_id'))
+                  if item.get('note') == 'replay_confirmed_failure' else None)]
+        if len(groups) > 1:
+            return [msg for group in groups for msg in (self.merge_text_batch(group, username) if len(group) > 1 else group)]
         merged = dict(run[-1])
         parts = []
         ids = []
@@ -1329,9 +1364,9 @@ class ReceiverMixin:
         merged['content'] = '\n'.join(parts)
         merged['local_id'] = '|'.join(ids)
         merged['_inbox_ids'] = [key for item in run for key in item.get('_inbox_ids', [])]
-        merged['msg_id'] = '%s:%s:%s' % (merged.get('username') or username or '', merged.get('shard') or '', merged['local_id'])
-        if not merged.get('note'):
-            merged['note'] = next((m.get('note') for m in run if m.get('note')), '')
+        if merged.get('note') != 'replay_confirmed_failure':
+            merged.pop('msg_id', None)
+            merged['msg_id'] = message_id_of(merged)
         G.log('合并 %d 条连发消息一起回：%s' % (len(run), G.safe_text(' / '.join(parts))))
         return [merged]
 
@@ -1424,6 +1459,7 @@ class ReceiverMixin:
     def reconcile_uncertain(self, limit=50):
         """按 msg_id 问内核送达状态：done 归档，只有确证 failed 才重投，其余继续隔离。"""
         from urllib.parse import quote, urlsplit
+        from inbox import CONFIRMED_NOTES
         summary = {'checked': 0, 'done': 0, 'failed': 0, 'kept': 0}
         inbox = getattr(self, 'inbox', None)
         if inbox is None:
@@ -1448,34 +1484,50 @@ class ReceiverMixin:
             cursor = None
             rows = inbox.uncertain(limit)
         last_checked = None
+        requeued = set()
         for row in rows:
+            last_checked = row
+            if row['id'] in requeued:
+                continue
             msg_id = row.get('msg_id')
-            if not msg_id:
+            delivery_id = row.get('delivery_id')
+            if not msg_id or not delivery_id:
                 summary['kept'] += 1
-                last_checked = row
                 continue
             summary['checked'] += 1
+            if row['note'] in CONFIRMED_NOTES:
+                if self._report_delivery_ack(delivery_id, msg_id, 'done', row['note'], headers):
+                    inbox.transition([row['id']], 'done', 'reconciled_done')
+                    summary['done'] += 1
+                else:
+                    summary['kept'] += 1
+                continue
             try:
                 response = G.LOCAL_HTTP.get(
                     base + '/api/bridge/message-status?msgId=' + quote(msg_id, safe=''),
-                    headers=headers, timeout=3, allow_redirects=False)
+                    headers={**headers, 'x-whale-delivery': delivery_id}, timeout=3, allow_redirects=False)
                 data = response.json() if response.status_code == 200 else None
-                status = data.get('status') if isinstance(data, dict) else None
+                valid = (isinstance(data, dict) and data.get('ok') is True and data.get('known') is True
+                         and data.get('msgId') == msg_id)
+                status = data.get('status') if valid else None
             except Exception as exc:
                 G.log_throttled('reconcile-http:' + type(exc).__name__,
                                 '不确定条目查询失败 type=%s' % type(exc).__name__, ttl=60)
                 summary['kept'] += 1
                 break
-            last_checked = row
             if status == 'done':
                 inbox.transition([row['id']], 'done', 'reconciled_done')
                 summary['done'] += 1
             elif status == 'failed':
-                if inbox.requeue_for_replay([row['id']]):
-                    summary['failed'] += 1
+                moved = inbox.requeue_for_replay([row['id']], msg_id=msg_id, delivery_id=delivery_id)
+                if moved:
+                    requeued.update(moved)
+                    summary['failed'] += len(moved)
+                else:
+                    summary['kept'] += 1
             else:
                 summary['kept'] += 1
-        if last_checked is not None and len(rows) >= limit:
+        if last_checked is not None and (len(rows) >= limit or last_checked is not rows[-1]):
             self._reconcile_cursor = (last_checked['at'], last_checked['rowid'])
         elif len(rows) < limit:
             self._reconcile_cursor = None

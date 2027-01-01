@@ -337,6 +337,25 @@ function installTools(directory) {
   fs.copyFileSync(guide, path.join(tools,'theme-self-draw.md'), fs.constants.COPYFILE_EXCL);
 }
 
+function projectGuide(variant) {
+  const start = variant === 'whalehaus' ? [
+    '在 `ui/pages/` 找页面。每个文件用 `sections` 列出分区和操作，用 `load` 读取数据，用 `render` 绘制内容。',
+    '例如，环境检查在 `ui/pages/diagnostics.js`。工作台与诊断页共用的状态文字和连接进度在 `ui/runtime.js`，样式在 `ui/runtime.css`。',
+    '切换主题在 `ui/pages/themes.js`，下载和管理文件在 `ui/pages/plugins.js`。侧栏和工作台外框在 `ui/index.html`。'
+  ] : [
+    '从 `ui/app.js` 开始。改 `render` 调整页面内容，改 `status` 调整运行反馈。样式在 `ui/style.css`。',
+    '用 `entry.id` 区分页面，读取 `model` 并在用户操作时调用 `run(command)`。导航、取消旧请求、调用原生编辑器由 `ui/host.js` 处理。'
+  ];
+  return [
+    '# 第一次改页面', ...start, '下面的命令在当前工程目录运行。',
+    '```sh\nnode .whale-dev/theme-dev.js list 自检\nnode .whale-dev/theme-dev.js locate . diagnostics.checks\nnode .whale-dev/theme-dev.js serve . 4173\n```',
+    '浏览器预览使用示例数据。改完后停止预览并打包。',
+    '```sh\nnode .whale-dev/theme-dev.js validate .\nnode .whale-dev/theme-dev.js pack . ../my-theme.zip\n```',
+    '在鲸鲸 4.10 的插件市场导入 ZIP，在「外观与主题」启用。用鼠标单击看得见的按钮，确认正文、操作结果、失败反馈以及切回原生外观。只通过预览或打包不能作为桌面点击验收。',
+    '工程可以自行组织。新增脚本和样式要在 `theme.json` 的 `ui.assets` 声明，并在 HTML 中引用。清单的 `ui.script` 由宿主加载一次。这个说明文件和 `.whale-dev/` 不进入主题包。'
+  ].join('\n\n')+'\n';
+}
+
 function initialize(directory, variant = 'full') {
   if (!['full', 'light', 'minimal', 'color', 'dialog', 'partial', 'startup', 'workspace', 'selfdraw', 'whalehaus'].includes(variant)) throw new Error('Template must be full, light, minimal, color, dialog, startup, partial, workspace, selfdraw or whalehaus');
   const destination = path.resolve(directory);
@@ -363,6 +382,9 @@ function initialize(directory, variant = 'full') {
       fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
     }
     installTools(destination);
+    if (variant === 'selfdraw' || variant === 'whalehaus') {
+      fs.writeFileSync(path.join(destination,'README.md'),projectGuide(variant),{flag:'wx'});
+    }
   } catch (error) {
     fs.rmSync(destination, {recursive: true, force: true});
     throw error;
@@ -461,7 +483,43 @@ function previewServer(directory) {
   });
 }
 
-function run([command, directory, output]) {
+function describeFeature(id) {
+  const {features, fields, labels={}, models, pageFields} = developerCatalog();
+  const entry = features.find(feature => feature.id === id);
+  if (!entry) throw new Error('Unknown feature. Run list [keyword] to find a feature ID.');
+  const {permission,requests} = models[entry.id];
+  return {
+    ...entry, permission,
+    actions: entry.actions.map(action => ({
+      action, label: labels[entry.id]?.[action] || action,
+      method: requests.includes(action) ? 'pages.execute' : 'features.run'
+    })),
+    pageFields: pageFields[entry.id] ?? null,
+    settings: fields.filter(field => field.feature === entry.id)
+  };
+}
+
+// 只读清单声明的资源。作者可以改目录结构，也可以完全不用示例的分区注册表。
+function locateFeature(directory, id) {
+  const feature = describeFeature(id);
+  const {theme, files} = validate(directory);
+  const ui = theme.ui;
+  const surface = ui?.layout === 'full' ? ui : ui?.surfaces?.find(item =>
+    (item.pages || [item.page]).some(key => key === feature.page || key === '*'));
+  if (!surface) throw new Error('No HTML surface for ' + feature.page + ' in this theme.');
+  const expected = 'ui/pages/' + feature.page + '.js';
+  const module = files.get(expected)?.toString('utf8');
+  const split = module?.includes('window.WhalePages.' + feature.page);
+  const edit = split ? expected : surface.script || surface.entry;
+  const shared = [];
+  if (split && (id === 'diagnostics.checks' || id === 'status.overview')) {
+    for (const file of ['ui/runtime.js', 'ui/runtime.css']) if (files.has(file)) shared.push(file);
+  }
+  if (!split && files.has('ui/host.js')) shared.push('ui/host.js');
+  return {edit, shared, entryHtml: surface.entry, ...feature};
+}
+
+function run([command, directory, output, ...extra]) {
   if (command === 'dialogs') {
     const {dialogStyle} = developerCatalog();
     if (output !== undefined || directory && !Object.hasOwn(dialogStyle,directory)) {
@@ -481,15 +539,13 @@ function run([command, directory, output]) {
     return;
   }
   if (command === 'inspect') {
-    const {features,fields,labels={},models,pageFields}=developerCatalog();
-    const entry=features.find(f=>f.id===directory);
-    if(!entry || output!==undefined)throw new Error('inspect <feature-id> (see list)');
-    const {permission,requests}=models[entry.id];
-    console.log(JSON.stringify({...entry,permission,
-      actions:entry.actions.map(action=>({action,label:labels[entry.id]?.[action]||action,
-        method:requests.includes(action)?'pages.execute':'features.run'})),
-      pageFields:pageFields[entry.id]??null,settings:fields.filter(f=>f.feature===entry.id)
-    },null,2));
+    if (!directory || output !== undefined) throw new Error('inspect <feature-id> (see list)');
+    console.log(JSON.stringify(describeFeature(directory),null,2));
+    return;
+  }
+  if (command === 'locate') {
+    if (!directory || !output || extra.length) throw new Error('locate <directory> <feature-id>');
+    console.log(JSON.stringify(locateFeature(directory, output),null,2));
     return;
   }
   if (command === 'init') {
@@ -498,7 +554,7 @@ function run([command, directory, output]) {
     return;
   }
   if (!['validate', 'pack', 'serve'].includes(command) || !directory || (command === 'pack' && !output)) {
-    throw new Error('Usage: node scripts/theme-dev.js list [keyword] | inspect <feature-id> | dialogs [group] | init <new-directory> [selfdraw|workspace] | validate <directory> | pack <directory> <output.zip> | serve <directory> [port]');
+    throw new Error('Usage: node scripts/theme-dev.js list [keyword] | inspect <feature-id> | locate <directory> <feature-id> | dialogs [group] | init <new-directory> [selfdraw|workspace] | validate <directory> | pack <directory> <output.zip> | serve <directory> [port]');
   }
   const result = validate(directory);
   if (command === 'serve') {
@@ -517,4 +573,4 @@ if (require.main === module) {
   try { run(process.argv.slice(2)); }
   catch (error) { console.error(error.message); process.exitCode = 1; }
 }
-module.exports = {validate, validatePermissions, validateDialogSpec, developerCatalog, zip, previewServer, initialize, installTools, run};
+module.exports = {validate, validatePermissions, validateDialogSpec, developerCatalog, zip, previewServer, initialize, installTools, locateFeature, run};

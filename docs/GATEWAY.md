@@ -122,16 +122,18 @@ token 为空或与配置不一致一律返回 `403`：
 
 ### 按 msgId 的送达台账与桥接对账
 
-内核为每条本地回复按入站 `msgId` 保存送达状态，只保留 `msgId / 状态 / 固定原因 / deliveryId / 更新时间`，不保存正文，默认最多 2048 条、保留 7 天，并写入 `data/bridge-deliveries.json` 供重启后查询。
+内核按入站 `msgId` 保存本地回复的投递编号、状态、固定原因和更新时间。允许补答的文字还保存账号、会话、发送者、原消息和回复的绑定摘要。记录位于 `data/bridge-deliveries.json`，不另存正文，最多 2048 条，有效期七天。
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/bridge/message-status?msgId=...` | 只读四态查询：`pending`（未证实送达，含未知单号）/ `done` / `failed` / `uncertain`。未知单号返回 `pending` 且 `known:false`，不得据此重投。 |
-| `POST /api/bridge/delivery-ack` | 桥接回写 `{deliveryId, msgId, status, note}`；`status` 为 `done / failed / uncertain`，`note` 只写固定原因。`done` 与 `failed` 为终态，`uncertain` 可由后到确证推进；新一次回复尝试会换 `deliveryId` 并回到 `pending`，旧单回执不能覆盖。 |
+| `GET /api/bridge/message-status?msgId=...` | 只读查询 `pending`、`done`、`failed` 或 `uncertain`。桥接对账时附 `x-whale-delivery` 核对本次投递。未知或不匹配时返回 `pending` 和 `known: false`，不得据此补发。 |
+| `POST /api/bridge/delivery-ack` | `deliveryId` 必填，`status` 为 `done`、`failed` 或 `uncertain`，`note` 只记固定原因。重启后还要带原 `msgId`。`done` 与 `failed` 是本次投递的终态，`uncertain` 只能由确证推进到 `done`。补答会分配新编号，旧回执不能覆盖。 |
 
 以上接口与旧 `/api/bridge/delivery-fail` 一样，只接受回环、`x-whale-bridge: 1` 和正确的 `x-bot-token`。旧 `delivery-fail` 回执会按绑定的 `msgId` 同步进台账：`text_unconfirmed` 与 `text_partially_sent` 记 `uncertain`（部分已发绝不整条补答），其余原因记 `failed`。
 
-桥接的持久收件箱在 `pending()` 续列时携带 `msg_id` 与 `note`；`uncertain` 条目保留正文和原因供对账，`reconcile_uncertain` 每轮按游标轮转分批核对（前一批未决不挡住后面的终态回执），只在内核明确返回 `failed` 时把它放回队列，重投请求带原 `msg_id` 和固定 `note: replay_confirmed_failure` 请内核补答，不重复落库、提醒或管理命令。内核返回 `done` 时归档并清空正文；`uncertain/pending` 保持隔离，达重试上限或过期后清除。
+桥接按游标轮转分批核对未决记录，前一批未决不会挡住后面的回执。确认已经发送、只缺成功回执时，清空入站正文，重启后只补回执。未知、部分已发或有可能已经提交的消息保持隔离。未决数据的保留期限见[隐私说明](PRIVACY.md)。
+
+只有明确未提交且同一投递已确认 `failed` 时，桥接才以原 `msg_id`、`replayDeliveryId` 和 `note: replay_confirmed_failure` 请求补答。内核要求有效的本机桥接请求头、原账号处于已核验且在线状态、当前允许发送，并从原会话最近 24 条记录中核实原有文字和气泡。无法核对就不发送。补答只交回原文字，不重新调用模型、插件、提醒或管理命令，也不重复发送附带的表情或拍一拍。
 
 ### GET 校验（平台回调验证）
 

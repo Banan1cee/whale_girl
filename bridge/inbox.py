@@ -8,6 +8,8 @@ import time
 
 
 RETRY_DELAYS = (1, 2, 4, 8, 16, 16, 16, 16)
+REPLAY_REASONS = ('rate_limited', 'foreground_timeout', 'foreground_changed', 'text_not_sent')
+CONFIRMED_NOTES = ('sent', 'voice_confirmed', 'sticker_confirmed')
 
 
 def definitely_not_submitted(exc):
@@ -37,9 +39,10 @@ class InboxWriteError(RuntimeError):
 def message_id_of(msg):
     """与 receiver 推给内核的 msg_id 保持同一格式；队列里存下来供对账。"""
     stored = msg.get('msg_id')
-    if isinstance(stored, str) and stored.strip():
-        return stored.strip()[:200]
-    return '%s:%s:%s' % (msg.get('username') or '', msg.get('shard') or '', msg.get('local_id'))
+    if not isinstance(stored, str) or not stored.strip():
+        stored = '%s:%s:%s' % (msg.get('username') or '', msg.get('shard') or '', msg.get('local_id'))
+    # 不能直接截断长批次的单号，否则相同前缀的两个批次会查到同一回执。
+    return stored if len(stored) <= 200 else 'batch:' + hashlib.sha256(stored.encode()).hexdigest()
 
 
 class Inbox:
@@ -59,6 +62,8 @@ class Inbox:
                 self.db.execute('ALTER TABLE inbox ADD COLUMN msg_id TEXT')
             if 'note' not in columns:
                 self.db.execute('ALTER TABLE inbox ADD COLUMN note TEXT')
+            if 'delivery_id' not in columns:
+                self.db.execute('ALTER TABLE inbox ADD COLUMN delivery_id TEXT')
             self.db.execute("CREATE TABLE IF NOT EXISTS inbox_retry "
                             "(id TEXT PRIMARY KEY, retries INTEGER NOT NULL, retry_at REAL NOT NULL)")
             # 发送中途断掉的结果不明，保留正文供确定失败后重投；旧实现清空正文后无法对账。
@@ -90,11 +95,11 @@ class Inbox:
                 self.transition([key], state)
                 self.deferred.pop(key, None)
             rows = self.db.execute(
-                "SELECT i.id,i.body,COALESCE(r.retries,0),i.msg_id,i.note FROM inbox i LEFT JOIN inbox_retry r ON r.id=i.id "
+                "SELECT i.id,i.body,COALESCE(r.retries,0),i.msg_id,i.note,i.delivery_id FROM inbox i LEFT JOIN inbox_retry r ON r.id=i.id "
                 "WHERE i.state='pending' AND (r.retry_at IS NULL OR r.retry_at<=?) ORDER BY i.at,i.rowid LIMIT ?",
                 (time.time(), limit + len(self.active))).fetchall()
             result = []
-            for key, body, retries, msg_id, note in rows:
+            for key, body, retries, msg_id, note, delivery_id in rows:
                 if key not in self.active:
                     msg = json.loads(body)
                     msg['_inbox_ids'] = [key]
@@ -102,6 +107,8 @@ class Inbox:
                     # 续列必须带 msg_id/note：重投时要让内核认得出是同一单，又能识别补答请求。
                     msg['msg_id'] = msg_id or message_id_of(msg)
                     msg['note'] = note or ''
+                    if delivery_id:
+                        msg['_inbox_delivery_id'] = delivery_id
                     result.append(msg)
                     self.active.add(key)
                     if len(result) >= limit:
@@ -120,16 +127,20 @@ class Inbox:
                 for key in ids:
                     if terminal:
                         self.db.execute('DELETE FROM inbox_retry WHERE id=?', (key,))
-                        self.db.execute('UPDATE inbox SET state=?,body=NULL,note=? WHERE id=?', (state, str(note or '')[:200], key))
+                        self.db.execute('UPDATE inbox SET state=?,body=NULL,note=?,delivery_id=NULL WHERE id=?',
+                                        (state, str(note or '')[:200], key))
                     elif state == 'uncertain':
                         # 保留重试计数，让后续确定失败的重投仍受次数上限约束。
                         self.db.execute('UPDATE inbox SET state=?,note=? WHERE id=?', (state, str(note or '')[:200], key))
+                        if note in CONFIRMED_NOTES:
+                            # 已经确认发送的只需补交回执，不再保留入站正文。
+                            self.db.execute('UPDATE inbox SET body=NULL WHERE id=?', (key,))
                     else:
                         self.db.execute('UPDATE inbox SET state=? WHERE id=?', (state, key))
-            if terminal:
+            if terminal or state == 'uncertain':
                 self.active.difference_update(ids)
 
-    def annotate(self, ids, *, msg_id=None, note=None):
+    def annotate(self, ids, *, msg_id=None, note=None, delivery_id=None):
         """合并消息/重投会派生新 msg_id 或对账原因，写回同一批队列条目。"""
         ids = [key for key in (ids or []) if key]
         if not ids:
@@ -140,6 +151,8 @@ class Inbox:
                     self.db.execute('UPDATE inbox SET msg_id=? WHERE id=?', (str(msg_id)[:200], key))
                 if note is not None:
                     self.db.execute('UPDATE inbox SET note=? WHERE id=?', (str(note)[:200], key))
+                if delivery_id is not None:
+                    self.db.execute('UPDATE inbox SET delivery_id=? WHERE id=?', (delivery_id, key))
 
     def uncertain(self, limit=50, after=None):
         """列出待对账条目（只有单号和原因，不返回正文）。
@@ -150,37 +163,45 @@ class Inbox:
         with self.lock:
             if after is None:
                 rows = self.db.execute(
-                    "SELECT id,msg_id,note,at,rowid FROM inbox WHERE state='uncertain' ORDER BY at,rowid LIMIT ?",
+                    "SELECT id,msg_id,note,at,rowid,delivery_id FROM inbox WHERE state='uncertain' ORDER BY at,rowid LIMIT ?",
                     (int(limit),)).fetchall()
             else:
                 rows = self.db.execute(
-                    "SELECT id,msg_id,note,at,rowid FROM inbox WHERE state='uncertain' "
+                    "SELECT id,msg_id,note,at,rowid,delivery_id FROM inbox WHERE state='uncertain' "
                     "AND (at>? OR (at=? AND rowid>?)) ORDER BY at,rowid LIMIT ?",
                     (after[0], after[0], after[1], int(limit))).fetchall()
         return [{'id': row[0], 'msg_id': row[1] or '', 'note': row[2] or '', 'at': row[3],
-                 'rowid': row[4]} for row in rows]
+                 'rowid': row[4], 'delivery_id': row[5] or ''} for row in rows]
 
-    def requeue_for_replay(self, ids, note='replay_confirmed_failure'):
+    def requeue_for_replay(self, ids, *, msg_id='', delivery_id=''):
         """只有内核确认 failed 的条目才回 pending；沿用重试表限制补答次数。"""
         moved = []
         with self.lock:
             now = time.time()
             with self.db:
+                if msg_id and delivery_id:
+                    # 同一个合并请求可能跨过查询页尾，必须一起退回，不能拆成两条补答。
+                    batch = self.db.execute(
+                        "SELECT id FROM inbox WHERE state='uncertain' AND msg_id=? AND delivery_id=?",
+                        (msg_id, delivery_id)).fetchall()
+                    ids = [item[0] for item in batch]
                 for key in ids or []:
                     row = self.db.execute(
-                        "SELECT i.body,i.state,COALESCE(r.retries,0) FROM inbox i "
+                        "SELECT i.body,i.state,COALESCE(r.retries,0),i.note,i.delivery_id FROM inbox i "
                         "LEFT JOIN inbox_retry r ON r.id=i.id WHERE i.id=?", (key,)).fetchone()
-                    if not row or row[1] != 'uncertain' or row[0] is None:
+                    if (not row or row[1] != 'uncertain' or row[0] is None
+                            or row[3] not in REPLAY_REASONS or not row[4]):
                         continue
                     retries = row[2]
                     if retries >= len(RETRY_DELAYS):
                         self.db.execute('DELETE FROM inbox_retry WHERE id=?', (key,))
                         self.db.execute("UPDATE inbox SET state='expired',body=NULL,note='replay_limit' WHERE id=?", (key,))
+                        self.active.discard(key)
                         continue
                     delay = 0 if retries == 0 else RETRY_DELAYS[retries]
                     self.db.execute('INSERT OR REPLACE INTO inbox_retry VALUES (?,?,?)',
                                      (key, retries + 1, now + delay))
-                    self.db.execute("UPDATE inbox SET state='pending',note=? WHERE id=?", (str(note)[:200], key))
+                    self.db.execute("UPDATE inbox SET state='pending',note='replay_confirmed_failure' WHERE id=?", (key,))
                     moved.append(key)
             self.active.difference_update(moved)
         return moved

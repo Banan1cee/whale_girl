@@ -51,6 +51,10 @@ Map<String, Object?> correlateThemeHostResponse(String id, Object? value) {
 }
 
 class LauncherThemeSurfaceHost extends StatelessWidget {
+  @visibleForTesting
+  static InAppWebViewController? webViewForTesting(BuildContext context) =>
+      context.findAncestorStateOfType<_HtmlSurfaceState>()?._controller;
+
   const LauncherThemeSurfaceHost({
     super.key,
     required this.theme,
@@ -189,7 +193,8 @@ class _HtmlSurface extends StatefulWidget {
   State<_HtmlSurface> createState() => _HtmlSurfaceState();
 }
 
-class _HtmlSurfaceState extends State<_HtmlSurface> {
+class _HtmlSurfaceState extends State<_HtmlSurface>
+    with WidgetsBindingObserver {
   InAppWebViewController? _controller;
   final _actions = ThemeUserActions();
   bool _readyAccepted = false;
@@ -197,6 +202,15 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   bool _visible = true;
   bool _loaded = false;
   bool _paused = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _actions.clear();
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -294,6 +308,8 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _actions.clear();
     _loadDeadline.cancel();
     widget.featureSearch?.removeListener(_openSearch);
     _subscription?.stop();
@@ -370,6 +386,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.featureSearch?.addListener(_openSearch);
     _loadDeadline = ThemeLoadDeadline(onTimeout: () {
       if (!mounted || _failureReported) return;

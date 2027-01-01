@@ -116,12 +116,6 @@
 #systemBar { display:none; flex:none; height:var(--tool); width:282px; --glass-opacity:.52; --glass-opacity-text:.52; --glass-opacity-dark:.54; --glass-opacity-text-dark:.54 }
 .integrated #systemBar { display:block }
 .work-heading {color:var(--ink)}
-.work-heading .operations .more-commands {gap:8px;padding-inline:13px}
-.more-commands .mark {width:31px;height:14px;margin:0}
-.more-commands .mark i {width:11px;height:11px;flex:none}
-.more-commands .mark i+i {margin-left:-1px}
-.more-commands .mark i+i+i {width:12px;height:12px}
-@media(max-width:1050px) { .more-commands .menu-label {display:none} }
 dialog[data-whale-commands] {
   background:color-mix(in srgb,var(--card) 93%,transparent) !important;
   color:var(--ink) !important; font-family:inherit !important;

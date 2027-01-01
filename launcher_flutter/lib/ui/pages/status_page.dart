@@ -255,11 +255,29 @@ class _StatusPageState extends State<StatusPage> {
       }),
     });
     if (scope != null && scope.document) {
+      // 页面只需要计数和开关状态。聊天内容、日志、主机标识留在原生详情中。
+      final usage = c.snapshot.lastUsage;
       scope.project(loading: _loading, summary: {
         'running': c.snapshot.nodeUp,
         'ready': c.snapshot.nodeReady,
         'bridgeConnected': c.snapshot.bridgeOnline,
-        'wechatConnected': c.snapshot.wechatOnline
+        'wechatConnected': c.snapshot.wechatOnline,
+        if (section == 'activity' && c.snapshot.nodeReady && _error == null)
+          'recentCount': _recent.length,
+        if (section == 'usage' && c.snapshot.nodeReady && usage != null)
+          for (final key in [
+            'promptTokens',
+            'completionTokens',
+            'cacheHitTokens'
+          ])
+            if (usage[key] case final int count when count >= 0) key: count,
+        if (section == 'host') ...{
+          'phoneReady': c.phoneControlReady,
+          if (_hostSupported) ...{
+            'autoStart': _host['autoStart'] == true,
+            'displayControl': _host['displayControl'] == true,
+          }
+        }
       });
       return const SizedBox.shrink();
     }

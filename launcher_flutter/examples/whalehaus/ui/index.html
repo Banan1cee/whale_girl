@@ -32,9 +32,23 @@ SOFTWARE.
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="workspace.css">
   <link rel="stylesheet" href="workbench.css">
+  <link rel="stylesheet" href="runtime.css">
   <link rel="stylesheet" href="dialog-studio.css">
   <script defer src="dialog-studio.js"></script>
   <script defer src="controls.js"></script>
+  <script defer src="pages.js"></script>
+  <script defer src="runtime.js"></script>
+  <script defer src="pages/persona.js"></script>
+  <script defer src="pages/voice.js"></script>
+  <script defer src="pages/moments.js"></script>
+  <script defer src="pages/themes.js"></script>
+  <script defer src="pages/reminders.js"></script>
+  <script defer src="pages/bridge.js"></script>
+  <script defer src="pages/stickers.js"></script>
+  <script defer src="pages/diagnostics.js"></script>
+  <script defer src="pages/settings.js"></script>
+  <script defer src="pages/plugins.js"></script>
+  <script defer src="pages/status.js"></script>
   <script defer src="workbench.js"></script>
   <script defer src="liquid-glass.js"></script>
 </head>
@@ -137,7 +151,7 @@ SOFTWARE.
               <div class="uptime"><svg class="ic"><use href="#i-time"/></svg><span id="timeLabel">运行时长</span><strong id="duration">—</strong></div>
               <div class="runtime-tools">
                 <button class="glass glass-prominent primary pill" data-glass-interactive id="statusLink" title="查看最近动态、用量和主机控制" data-feature="status.overview"><span>状态详情</span><svg class="ic"><use href="#i-right"/></svg></button>
-                <button class="glass icon-btn" id="power" aria-label="运行控制" title="运行控制" data-glass-interactive hidden><svg class="ic"><use href="#i-power"/></svg></button>
+                <button class="glass icon-btn" id="power" aria-label="运行控制" title="运行控制" data-glass-interactive hidden><svg class="ic"><use href="#i-power"/></svg><span hidden></span></button>
               </div>
             </div>
           </section>
@@ -148,7 +162,7 @@ SOFTWARE.
                 <button id="info" class="icon-btn hint" aria-label="统计说明" title="统计说明"><svg class="ic"><use href="#i-info"/></svg></button>
                 <button class="text-btn" data-go="diagnostics">查看诊断<svg class="ic"><use href="#i-right"/></svg></button>
               </div>
-              <div id="counters" class="counters"></div>
+              <div id="counters" class="counters" hidden></div>
               <div id="statsMsg" class="stats-note" role="status"></div>
             </section>
             <section class="glass panel health" data-glass-bezel="22" data-glass-blur="8" data-glass-bend="out" data-glass-refraction="1.2" aria-labelledby="healthTitle">

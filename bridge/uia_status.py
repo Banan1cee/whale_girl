@@ -92,6 +92,42 @@ class PassiveUiaProbe:
     def _busy(self):
         return self.engine.SEND_STATE.get('active') or self.runtime.foreground_is_moments()
 
+    def _recheck_shell(self, target):
+        """4.2.2.16 换窗后可能先返回空壳。在本轮预算内只补一次被动读取。"""
+        r = self.runtime
+        if target.selected and target.selected != target.account:
+            return 'shell'
+        warm = getattr(r, '_UIA_READY', {}).get('res') or {}
+        warmed = (warm.get('ok') and warm.get('hwnd') == target.hwnd
+                  and warm.get('pid') == target.pid)
+        if warmed:
+            if warm.get('version') != '4.2.2.16':
+                return 'shell'
+        elif not target.selected or r.ACCOUNT.get('why') != '微信进程持有该账号数据库':
+            return 'shell'
+
+        def current():
+            # UIA 原生读取可能卡住，心跳决不能带着发送锁进入该调用。
+            return (not self._closed and not self._busy() and not r.send_lock.locked()
+                    and self._target() == target and r.verified_wechat_pid() == target.pid
+                    and _expanded(target.hwnd) and self.engine.time.monotonic() < self._deadline)
+
+        if not current():
+            return 'shell'
+        boot = self.engine.uia_boot
+        if not warmed:
+            win = boot.pick_window(target.hwnd, strict=True)
+            if (not win or win['hwnd'] != target.hwnd or win['pid'] != target.pid
+                    or win.get('version') != '4.2.2.16' or not current()):
+                return 'shell'
+        # tree_state 的最小时限是 0.2 秒，剩余不足就留到下一个心跳。
+        remaining = self._deadline - self.engine.time.monotonic()
+        if remaining < 0.2:
+            return 'shell'
+        state = boot.tree_state(target.hwnd, timeout=min(0.3, remaining),
+                                account_window=True, expected_pid=target.pid)
+        return state if current() else 'shell'
+
     def _read(self):
         r = self.runtime
         if self._busy():
@@ -121,6 +157,10 @@ class PassiveUiaProbe:
         tree = self.engine.uia_boot.tree_state(target.hwnd, timeout=PROBE_SECONDS, account_window=True)
         if target != self._target() or pid != r.verified_wechat_pid() or self._busy():
             return UiaStatus('checking')
+        if tree == 'shell':
+            tree = self._recheck_shell(target)
+            if target != self._target() or pid != r.verified_wechat_pid() or self._busy():
+                return UiaStatus('checking')
         if tree == 'ok':
             return UiaStatus('ready', *levels)
         if tree in ('shell', 'login'):

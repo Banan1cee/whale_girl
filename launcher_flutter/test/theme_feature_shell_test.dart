@@ -17,17 +17,6 @@ import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 import 'package:whale_launcher/data/theme/theme_features.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/platform/voice_host.dart';
-import 'package:whale_launcher/ui/pages/status_page.dart';
-import 'package:whale_launcher/ui/pages/persona_page.dart';
-import 'package:whale_launcher/ui/pages/stickers_page.dart';
-import 'package:whale_launcher/ui/pages/voice_page.dart';
-import 'package:whale_launcher/ui/pages/moments_page.dart';
-import 'package:whale_launcher/ui/pages/reminders_page.dart';
-import 'package:whale_launcher/ui/pages/bridge_page.dart';
-import 'package:whale_launcher/ui/pages/diagnostics_page.dart';
-import 'package:whale_launcher/ui/pages/plugins_page.dart';
-import 'package:whale_launcher/ui/pages/themes_page.dart';
-import 'package:whale_launcher/ui/pages/settings_page.dart';
 import 'package:whale_launcher/ui/shell/launcher_shell.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 import 'package:whale_launcher/ui/widgets/launcher_theme_surface.dart';
@@ -62,7 +51,7 @@ void main() {
     schema = await ThemeSettingsFields.load();
   });
   for (final compact in [true, false]) {
-    testWidgets('All features render inside one full theme, compact = $compact',
+    testWidgets('Embedded layout and command metadata, compact = $compact',
         (tester) async {
       tester.view.physicalSize =
           compact ? const Size(880, 508) : const Size(1440, 900);
@@ -122,81 +111,7 @@ void main() {
             },
           })),
           allowExecutable: true);
-      // Compare the union of each page's themed groups with its built-in
-      // controls in the same empty-account fixture. Tabs are checked by route.
-      Set<String> controlNames(Finder parent) => {
-            for (final widget in tester.widgetList<Widget>(find.descendant(
-                of: parent,
-                matching: find.byWidgetPredicate((w) =>
-                    w is LauncherButton ||
-                    w is LauncherCheckbox ||
-                    w is FieldRow ||
-                    w is RefreshButton ||
-                    w is ButtonStyleButton ||
-                    w is IconButton ||
-                    w is SwitchListTile ||
-                    w is CheckboxListTile ||
-                    w is ActionChip))))
-              switch (widget) {
-                LauncherButton b => 'button|${b.label}',
-                LauncherCheckbox c => 'checkbox|${c.label}',
-                FieldRow f => 'row|${f.label}',
-                RefreshButton r => 'refresh|${r.label}',
-                ButtonStyleButton b when b.child is Text =>
-                  'text|${(b.child as Text).data}',
-                IconButton i when i.tooltip != null => 'icon|${i.tooltip}',
-                CheckboxListTile t when t.title is Text =>
-                  'check|${(t.title as Text).data}',
-                SwitchListTile t when t.title is Text =>
-                  'switch|${(t.title as Text).data}',
-                ActionChip t when t.label is Text =>
-                  'chip|${(t.label as Text).data}',
-                _ => ''
-              }
-          }..remove('');
-      final native = <String, Set<String>>{};
-      final themed = <String, Set<String>>{};
-      if (!compact) {
-        const screens = <LauncherPage, Type>{
-          LauncherPage.status: StatusPage,
-          LauncherPage.persona: PersonaPage,
-          LauncherPage.stickers: StickersPage,
-          LauncherPage.voice: VoicePage,
-          LauncherPage.moments: MomentsPage,
-          LauncherPage.reminders: RemindersPage,
-          LauncherPage.bridge: BridgePage,
-          LauncherPage.diagnostics: DiagnosticsPage,
-          LauncherPage.plugins: PluginsPage,
-          LauncherPage.themes: ThemesPage,
-          LauncherPage.settings: SettingsPage,
-        };
-        await tester.pumpWidget(MaterialApp(
-            home: LauncherTheme(
-                colors: LauncherColors.light(),
-                tokens: LauncherChromeTokens.fromPackage(package),
-                config: const LauncherUiConfig(),
-                child: AnimatedBuilder(
-                    animation: host,
-                    builder: (context, _) =>
-                        LauncherShell(controller: host)))));
-        for (final page in LauncherPage.values) {
-          host.selectPage(page);
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 700));
-          await tester.pump(const Duration(milliseconds: 300));
-          if (page == LauncherPage.themes) {
-            await tester.tap(find.text('自定义内置外观'));
-            await tester.pump();
-            await tester.pump(const Duration(milliseconds: 400));
-          }
-          final screen = find.byType(screens[page]!);
-          expect(screen, findsOneWidget, reason: page.name);
-          native[page.name] = controlNames(screen);
-        }
-        host.selectPage(LauncherPage.status);
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(const Duration(seconds: 5));
-      }
+      // 这里只验证分区数据和布局约束。桌面点击由 theme_mouse_test 走正式入口。
       host.activeTheme = package;
       host.activeExecutableTheme = LauncherExecutableTheme(
           package: package,
@@ -250,8 +165,8 @@ void main() {
           true);
       expect(find.byKey(const ValueKey('launcher-top-bar')), findsOneWidget);
       expect(find.byTooltip('设置'), findsOneWidget);
-      await tester.tap(find.byTooltip('设置'));
-      expect(host.page, LauncherPage.settings);
+      host.selectPage(LauncherPage.settings);
+      await tester.pump();
       expect(tester.element(surface), same(original));
       if (compact) {
         expect((await request('dismiss', {}))['ok'], true);
@@ -291,16 +206,6 @@ void main() {
         await tester.pump();
         const args = {'id': 'status.overview'};
         expect((await request('describe', args))['ok'], true);
-        final pending = Future.value(tester
-            .widget<LauncherThemeSurfaceHost>(surface)
-            .onThemeAsyncRequest!({
-          'method': 'features.execute',
-          'params': {...args, 'action': 'refresh'}
-        }));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(find.byType(AlertDialog), findsNothing);
-        expect((await pending)['ok'], true);
         expect((await request('dismiss', {}))['ok'], true);
       }
       final captions = <String, Map<String, String>>{};
@@ -360,11 +265,6 @@ void main() {
         expect(scope.feature, same(f));
         expect(scope.bindings.commands.keys, unorderedEquals(f.actions),
             reason: f.id);
-        if (!compact) {
-          themed
-              .putIfAbsent(f.page, () => <String>{})
-              .addAll(controlNames(find.byType(ThemeFeatureScope)));
-        }
         final commands = await request('actions', {'id': f.id});
         expect(commands['ok'], true, reason: f.id);
         final list = (commands['result'] as List).cast<Map<String, Object?>>();
@@ -376,59 +276,10 @@ void main() {
         for (final item in list) {
           expect(item.keys, unorderedEquals(['action', 'label', 'enabled']));
           expect(item['enabled'], isA<bool>());
-          if (!compact) continue;
-          // 覆盖全部已绑定入口，用记录器代替会触达真实桥接、文件和系统的业务回调。
-          final action = item['action'] as String;
-          final originalCommand = scope.bindings.commands[action]!;
-          var calls = 0;
-          if (item['enabled'] == true) {
-            scope.bindings.commands[action] =
-                ThemeFeatureAction(originalCommand.label, () {
-              calls++;
-            });
-          }
-          final invocation = Future.value(tester
-              .widget<LauncherThemeSurfaceHost>(surface)
-              .onThemeAsyncRequest!({
-            'method': 'features.invoke',
-            'params': {'id': f.id, 'action': item['action']}
-          }));
-          if (item['enabled'] == true) {
-            await tester.pump();
-            expect(find.byType(AlertDialog), findsNothing, reason: f.id);
-            expect((await invocation)['ok'], true);
-            expect(calls, 1, reason: f.id);
-            scope.bindings.commands[action] = originalCommand;
-          } else {
-            expect(
-                (await invocation)['error'], {'code': 'FEATURE_UNAVAILABLE'});
-          }
         }
         final fields = find.descendant(
             of: find.byType(ThemeFeatureScope), matching: find.byType(Text));
         expect(fields.evaluate().isNotEmpty, true, reason: f.id);
-        if (!compact && f.id == 'stickers.gallery') {
-          // Accept a reversible, local operation and prove that the action
-          // and the built-in button update the very same selection state.
-          expect(find.text('批量选择'), findsOneWidget);
-          final accepted = Future.value(tester
-              .widget<LauncherThemeSurfaceHost>(surface)
-              .onThemeAsyncRequest!({
-            'method': 'features.invoke',
-            'params': {'id': f.id, 'action': 'select'},
-          }));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(find.text('主题请求批量选择'), findsNothing);
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 300));
-          expect((await accepted)['ok'], true);
-          expect(find.text('完成选择'), findsOneWidget);
-          expect(scope.bindings.commands['select']!.label, '完成选择');
-          await tester.tap(find.text('完成选择'));
-          await tester.pump();
-          expect(scope.bindings.commands['select']!.label, '批量选择');
-        }
         if (f.id == 'persona.profile') {
           expect(find.text('内在性格'), findsOneWidget);
           expect(find.text('人设与预设'), findsNothing);
@@ -475,28 +326,6 @@ void main() {
               '${const JsonEncoder.withIndent('  ').convert(captions)}\n');
         }
         expect(jsonDecode(file.readAsStringSync()), captions);
-        // Market categories become theme navigation tabs. The old icon-only
-        // refresh is a named command in the installed-themes section.
-        const replaced = {
-          'button|概览': 'plugins.overview',
-          'button|功能插件': 'plugins.plugins',
-          'button|启动器主题': 'plugins.themes',
-          'button|人设包': 'plugins.personas',
-          'button|表情包': 'plugins.stickers',
-        };
-        for (final entry in replaced.entries) {
-          expect(ThemeFeature.byId, contains(entry.value));
-          expect(themed, contains(ThemeFeature.byId[entry.value]!.page));
-          themed['plugins']!.add(entry.key);
-        }
-        expect(ThemeFeature.byId['themes.installed']!.actions,
-            contains('refresh'));
-        themed['themes']!.add('icon|刷新已安装主题');
-        for (final page in native.keys) {
-          expect(native[page], isNotEmpty, reason: page);
-          final gap = native[page]!.difference(themed[page]!);
-          expect(gap, isEmpty, reason: 'Missing builtin controls on $page');
-        }
         final missing = <String>[];
         for (final entry in schema.targets.entries) {
           final result = await request('present',

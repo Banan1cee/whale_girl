@@ -70,6 +70,29 @@
       try { listener(Object.freeze({...detail})); } catch (_) { /* Isolate listeners. */ }
     }
   };
+  const optionalStatus = {
+    operation: ['starting','stopping'],
+    startupIssue: ['updateRequired','otherWindow','incomplete','memory','blocked','timeout',
+      'pipe','exited','unverified','bridge','failed']
+  };
+  function setRuntime(next) {
+    const draft = {...status};
+    for (const [key, value] of Object.entries(next)) {
+      if (Object.hasOwn(optionalStatus,key)) {
+        if (value === null) { delete draft[key]; continue; }
+        if (!optionalStatus[key].includes(value)) throw new Error('Invalid mock status');
+      } else if (!Object.hasOwn(status,key) || typeof value !== typeof status[key]) {
+        throw new Error('Invalid mock status');
+      }
+      draft[key] = value;
+    }
+    if (!draft.busy) delete draft.operation;
+    if (draft.busy || (draft.ready && (draft.bridgeConnected || draft.startupIssue !== 'bridge'))) {
+      delete draft.startupIssue;
+    }
+    status = draft;
+    emit('runtime.changed', snapshot());
+  }
   async function readText(path) {
     const files = window.whalePreviewAssets || {};
     if (typeof path !== 'string' || !Object.hasOwn(files, path)) {
@@ -300,9 +323,9 @@
     ready: async () => ({...info}),
     app: Object.freeze({getInfo: async () => ({...info})}),
     runtime: Object.freeze({getStatus: async () => snapshot(),
-      start: async () => { request('runtime.start', {}); status = {...status, running: true}; return null; },
-      stop: async () => { request('runtime.stop', {}); status = {...status, running: false}; return null; },
-      restart: async () => { request('runtime.restart', {}); return null; }}),
+      start: async () => { request('runtime.start', {}); setRuntime({running:true,ready:true,busy:false,startupIssue:null}); return null; },
+      stop: async () => { request('runtime.stop', {}); setRuntime({running:false,ready:false,busy:false,bridgeConnected:false,wechatConnected:false,uptimeSeconds:0,startupIssue:null}); return null; },
+      restart: async () => { request('runtime.restart', {}); setRuntime({running:true,ready:true,busy:false,uptimeSeconds:0,startupIssue:null}); return null; }}),
     theme: Object.freeze({ready: async () => null,presented: async () => null}),
     assets: Object.freeze({readText, readJson: async path => JSON.parse(await readText(path))}),
     capabilities: Object.freeze({get: async () => ({dialogs:!!shared?.dialogApi,dialogStyle:!!shared?.dialogApi,runtimeRead: true, runtimeEvents: true,
@@ -432,13 +455,7 @@
       return null;
     }}),
   }), writable: false, configurable: false});
-  window.whalePreview = Object.freeze({setRuntime(next) {
-    for (const key of Object.keys(next)) {
-      if (!(key in status) || typeof next[key] !== typeof status[key]) throw new Error('Invalid mock status');
-    }
-    status = {...status, ...next};
-    emit('runtime.changed', snapshot());
-  }, onOperation(listener) {
+  window.whalePreview = Object.freeze({setRuntime, onOperation(listener) {
     window.addEventListener('whale-preview:operation', listener);
     return () => window.removeEventListener('whale-preview:operation', listener);
   }});
