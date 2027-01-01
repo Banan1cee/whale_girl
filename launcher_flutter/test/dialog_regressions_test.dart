@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:archive/archive.dart' show Archive, ArchiveFile, ZipEncoder;
 import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -104,6 +105,76 @@ Future<void> waitForDialogState(
 }
 
 void main() {
+  testWidgets('independent image and cover grants for a local Node ZIP',
+      (tester) async {
+    final root = Directory.systemTemp.createTempSync('grant-');
+    final market = PluginMarketService(rootDirectory: root.path);
+    addTearDown(() {
+      market.close();
+      root.deleteSync(recursive: true);
+    });
+    const image = 'message.sendImage@1', cover = 'message.sendCover@1';
+    const ordinary = ['message.send@1', 'message.status@1'];
+    final archive = Archive()
+      ..addFile(ArchiveFile.string(
+          'plugin.json',
+          jsonEncode({
+            'format': 'whale-plugin/1',
+            'id': 'local-node',
+            'name': '本地插件',
+            'author': 'Test',
+            'version': '1.0.0',
+            'minAppVersion': '4.3.0',
+            'description': '测试插件',
+            'level': 4,
+            'runtime': 'node-full',
+            'entry': 'plugin.js',
+            'provides': {
+              'tool.run@1': {'mode': 'tool', 'scope': 'manual'}
+            },
+            'calls': [...ordinary, image, cover]
+          })))
+      ..addFile(ArchiveFile.string('plugin.js', 'module.exports = {};'));
+    final item = (await tester.runAsync(() async {
+      await market
+          .install(market.validatePackage(ZipEncoder().encodeBytes(archive)));
+      return (await market.listInstalled()).single;
+    }))!;
+    await tester.pumpWidget(fixture(const SizedBox()));
+    for (final selected in [
+      <String>[],
+      [image],
+      [cover],
+      [image, cover]
+    ]) {
+      final result =
+          confirmPluginEnable(tester.element(find.byType(Scaffold)), item);
+      await tester.pumpAndSettle();
+      for (final key in [image, cover]) {
+        final box = find.byWidgetPredicate(
+            (w) => w is LauncherCheckbox && w.label.contains(key));
+        expect(box, findsOneWidget);
+        expect(tester.widget<LauncherCheckbox>(box).value, isFalse);
+        if (selected.contains(key)) {
+          await tester.ensureVisible(box);
+          await tester.tap(box);
+          await tester.pumpAndSettle();
+        }
+      }
+      await tester.tap(find.text('确认完整权限并启用'));
+      await tester.pumpAndSettle();
+      final permissions = (await result)!;
+      await tester.runAsync(() async {
+        await market.enable(item.id, permissions);
+        final grant = jsonDecode(
+            File('${item.installDirectory}/grant.json').readAsStringSync());
+        expect(grant['approvedCalls'],
+            unorderedEquals([...ordinary, ...selected]));
+        await market.disable(item.id);
+      });
+    }
+  });
+
   for (final size in [
     const Size(390, 508),
     const Size(600, 800),

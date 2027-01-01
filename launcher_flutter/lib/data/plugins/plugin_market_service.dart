@@ -60,6 +60,11 @@ int _compareNumericVersions(String left, String right) {
   return 0;
 }
 
+const independentPluginCalls = {
+  'message.sendImage@1': '排队发送图片',
+  'message.sendCover@1': '排队发送语音封面',
+};
+
 class PluginManifest {
   const PluginManifest({
     required this.raw,
@@ -1393,11 +1398,7 @@ class PluginMarketService {
       'entryHash': item.bundle.entrySha256,
       'approvedCalls': permissions.approvedCalls.isEmpty
           ? manifest.calls
-              .where(
-                (call) =>
-                    call != 'message.sendCover@1' &&
-                    call != 'message.sendImage@1',
-              )
+              .where((call) => !independentPluginCalls.containsKey(call))
               .toList(growable: false)
           : permissions.approvedCalls,
       'approvedProviders': permissions.approvedProviders.isEmpty

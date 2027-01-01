@@ -23,6 +23,58 @@ import '../../data/plugins/plugin_settings_validation.dart';
 
 part 'sticker_pack_market.dart';
 
+Future<PluginInstallPermissions?> confirmPluginEnable(
+    BuildContext context, InstalledPlugin item) async {
+  final manifest = item.manifest;
+  final optional =
+      manifest.calls.where(independentPluginCalls.containsKey).toSet();
+  final selected = <String>{};
+  final warnings = <String>[
+    if (manifest.provides.isNotEmpty) '扩展点：${manifest.provides.keys.join('、')}',
+    if (manifest.calls.isNotEmpty) '宿主调用：${manifest.calls.join('、')}',
+    if (manifest.dataAccess.isNotEmpty) '数据访问：${manifest.dataAccess.join('、')}',
+    if (manifest.requiresFullAccess) '此插件是 4 级 Node，以当前用户权限执行，不是沙箱。',
+    if (manifest.requiresChatAccess) '此插件会读取当前聊天内容，可能在发送前改写回复。',
+  ].join('\n');
+  final confirmed = await showAppDialog(
+    context,
+    title: '${item.enabled ? '更新权限并启用' : '启用'} ${manifest.name}',
+    extra: optional.isEmpty
+        ? null
+        : StatefulBuilder(
+            builder: (context, update) =>
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const SizedBox(height: 12),
+                  const Small('以下调用需独立授权。仅勾选你允许插件向微信发送的内容，排队不代表已送达。'),
+                  for (final call in optional)
+                    LauncherCheckbox(
+                      autoSave: false,
+                      label: '${independentPluginCalls[call]}（$call）',
+                      value: selected.contains(call),
+                      onChanged: (value) => update(() {
+                        if (value) {
+                          selected.add(call);
+                        } else {
+                          selected.remove(call);
+                        }
+                      }),
+                    ),
+                ])),
+    body: '$warnings\n\n停用权限不能撤销插件已经产生的副作用。',
+    confirm: manifest.requiresFullAccess ? '确认完整权限并启用' : '确认并启用',
+    cancel: '取消',
+    danger: manifest.requiresFullAccess || manifest.requiresChatAccess,
+  );
+  if (!confirmed) return null;
+  return PluginInstallPermissions(
+    approvedCalls: manifest.calls
+        .where((call) => !optional.contains(call) || selected.contains(call))
+        .toList(growable: false),
+    fullAccessApproved: manifest.requiresFullAccess,
+    chatAccessApproved: manifest.requiresChatAccess,
+  );
+}
+
 enum _MarketSection {
   overview('概览'),
   plugins('功能插件'),
@@ -1306,33 +1358,11 @@ class _PluginsPageState extends State<PluginsPage> {
       if (mounted) setState(() => _status = '已选中主题 ${manifest.name}。');
       return;
     }
-    final warnings = <String>[
-      if (manifest.provides.isNotEmpty)
-        '扩展点：${manifest.provides.keys.join('、')}',
-      if (manifest.calls.isNotEmpty) '宿主调用：${manifest.calls.join('、')}',
-      if (manifest.dataAccess.isNotEmpty)
-        '数据访问：${manifest.dataAccess.join('、')}',
-      if (manifest.requiresFullAccess) '此插件是 4 级 Node，以当前用户权限执行，不是沙箱。',
-      if (manifest.requiresChatAccess) '此插件会读取当前聊天内容，可能在发送前改写回复。',
-    ].join('\n');
-    final confirmed = await showAppDialog(
-      context,
-      title: '${item.enabled ? '更新权限并启用' : '启用'} ${manifest.name}',
-      body: '$warnings\n\n停用权限不能撤销插件已经产生的副作用。',
-      confirm: manifest.requiresFullAccess ? '确认完整权限并启用' : '确认并启用',
-      cancel: '取消',
-      danger: manifest.requiresFullAccess || manifest.requiresChatAccess,
-    );
-    if (!confirmed || !mounted) return;
+    final permissions = await confirmPluginEnable(context, item);
+    if (permissions == null || !mounted) return;
     setState(() => _busyId = item.id);
     try {
-      await market.enable(
-        item.id,
-        PluginInstallPermissions(
-          fullAccessApproved: manifest.requiresFullAccess,
-          chatAccessApproved: manifest.requiresChatAccess,
-        ),
-      );
+      await market.enable(item.id, permissions);
       await _refresh();
       if (mounted) setState(() => _status = '已启用 ${manifest.name}。');
     } catch (error) {

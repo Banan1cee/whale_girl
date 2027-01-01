@@ -1224,6 +1224,7 @@ Future<bool> showAppDialog(
   BuildContext context, {
   required String title,
   required String body,
+  Widget? extra,
   String confirm = '确定',
   String cancel = '取消',
   bool danger = false,
@@ -1247,21 +1248,27 @@ Future<bool> showAppDialog(
                   danger: danger,
                   onPressed: () => Navigator.pop(dialogContext, true)),
             ],
-            child: SelectableText(body,
-                style: TextStyle(
-                    color: c.text2,
-                    fontSize: LauncherTheme.of(context)
-                        .tokens
-                        .font('dialog', LauncherTokens.body, 'size'),
-                    fontWeight: LauncherTheme.of(context)
-                        .tokens
-                        .fontWeight('dialog', 400),
-                    height: LauncherTheme.of(context)
-                        .tokens
-                        .font('dialog', 1.55, 'lineHeight'),
-                    letterSpacing: LauncherTheme.of(context)
-                        .tokens
-                        .font('dialog', 0, 'letterSpacing'))))),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SelectableText(body,
+                      style: TextStyle(
+                          color: c.text2,
+                          fontSize: LauncherTheme.of(context)
+                              .tokens
+                              .font('dialog', LauncherTokens.body, 'size'),
+                          fontWeight: LauncherTheme.of(context)
+                              .tokens
+                              .fontWeight('dialog', 400),
+                          height: LauncherTheme.of(context)
+                              .tokens
+                              .font('dialog', 1.55, 'lineHeight'),
+                          letterSpacing: LauncherTheme.of(context)
+                              .tokens
+                              .font('dialog', 0, 'letterSpacing'))),
+                  if (extra != null) extra
+                ]))),
   );
   return result ?? false;
 }
