@@ -23,7 +23,7 @@ class ReplyStickerCancelTests(unittest.TestCase):
                         log=Mock(), time=SimpleNamespace(sleep=Mock()),
                         data={'sticker': self.item}, username='peer-test', target='测试会话',
                         first=True, mention=None, is_group=False, flow=None, voice_options={},
-                        bubbles=['first', 'second'], send_text=Mock(return_value=False))
+                        bubbles=['first', 'second'], send_text=Mock(return_value=False), pat_submitted=False)
         init(self.env)
         load_function('cancel_reply_sticker', self.env)
 
@@ -45,7 +45,10 @@ class ReplyStickerCancelTests(unittest.TestCase):
         first = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
                      and any(isinstance(t, ast.Name) and t.id == 'first' for t in n.targets)
                      and isinstance(n.value, ast.Constant) and n.value.value is True)
-        wrapper.body = [first, node]
+        sent = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == 'sent_bubbles' for t in n.targets)
+                    and isinstance(n.value, ast.Constant) and n.value.value == 0)
+        wrapper.body = [first, sent, node]
         if include_sticker:
             pending = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
                            and any(isinstance(t, ast.Name) and t.id == '_stk' for t in n.targets))

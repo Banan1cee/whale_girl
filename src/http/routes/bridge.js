@@ -4,6 +4,11 @@ const { json, readBody } = require('../util');
 const { isLoopbackRequest } = require('../security');
 const { refreshFor } = require('../../services/contacts');
 
+function bridgeAuthorized(gateway, req) {
+  return isLoopbackRequest(req) && req.headers['x-whale-bridge'] === '1'
+    && gateway?.verifyToken(req, null, { headerOnly: true });
+}
+
 module.exports = function register(router) {
   // 桥接心跳：让状态接口知道「桥接在不在、UIA 通不通」。没这个，服务端只能看到
   // 「我收到了消息」，根本不知道回复有没有可能发出去。
@@ -21,12 +26,11 @@ module.exports = function register(router) {
 
   router.post('/api/bridge/delivery-fail', async (runtime, req, res) => {
     const gateway = runtime.gateways.get('wechat');
-    if (!isLoopbackRequest(req) || req.headers['x-whale-bridge'] !== '1' ||
-        !req.headers['x-bot-token'] || !gateway?.verifyToken(req, null)) {
+    if (!bridgeAuthorized(gateway, req)) {
       return json(res, 403, { ok: false, error: '需要本机桥接凭据' });
     }
     const body = await readBody(req);
-    if (!['rate_limited', 'foreground_timeout', 'foreground_changed', 'text_not_sent', 'text_unconfirmed'].includes(body?.reason)
+    if (!['rate_limited', 'foreground_timeout', 'foreground_changed', 'text_not_sent', 'text_unconfirmed', 'text_partially_sent'].includes(body?.reason)
         || typeof body.deliveryId !== 'string' ||
         !/^[a-f0-9]{32}$/.test(body.deliveryId)) {
       return json(res, 400, { ok: false, error: '回执不正确' });
@@ -35,6 +39,40 @@ module.exports = function register(router) {
       return json(res, 404, { ok: false, error: '回执已失效' });
     }
     return json(res, 200, { ok: true });
+  });
+
+  // 桥接发送完成后回写真实结果；done/failed/uncertain 都按 msgId 记进台账。
+  router.post('/api/bridge/delivery-ack', async (runtime, req, res) => {
+    const gateway = runtime.gateways.get('wechat');
+    if (!bridgeAuthorized(gateway, req)) {
+      return json(res, 403, { ok: false, error: '需要本机桥接凭据' });
+    }
+    const body = await readBody(req);
+    const msgId = typeof body?.msgId === 'string' ? body.msgId : '';
+    const deliveryId = body?.deliveryId === undefined ? '' : body.deliveryId;
+    const note = body?.note === undefined ? '' : body.note;
+    if (!['done', 'failed', 'uncertain'].includes(body?.status)
+        || typeof deliveryId !== 'string' || !/^[a-f0-9]{32}$/.test(deliveryId)
+        || (body.msgId !== undefined && (!msgId.trim() || msgId.length > 200 || /[\u0000-\u001f\u007f]/.test(msgId)))
+        || (note !== '' && (typeof note !== 'string' || note.length > 200))) {
+      return json(res, 400, { ok: false, error: '回执不正确' });
+    }
+    const row = gateway.ackDelivery({ deliveryId, msgId, status: body.status, note });
+    if (!row || row.deliveryId !== deliveryId) return json(res, 404, { ok: false, error: '回执已失效' });
+    return json(res, 200, { ok: true, msgId: row.msgId, status: row.status, note: row.note });
+  });
+
+  // 只读按 msgId 查询送达四态；未知单号只报 pending，不触发任何重投。
+  router.get('/api/bridge/message-status', async (runtime, req, res, info) => {
+    const gateway = runtime.gateways.get('wechat');
+    if (!bridgeAuthorized(gateway, req)) {
+      return json(res, 403, { ok: false, error: '需要本机桥接凭据' });
+    }
+    const msgId = info.url.searchParams.get('msgId') || '';
+    if (!msgId.trim() || msgId.length > 200 || /[\u0000-\u001f\u007f]/.test(msgId)) {
+      return json(res, 400, { ok: false, error: '缺少 msgId' });
+    }
+    return json(res, 200, { ok: true, ...gateway.messageStatusById(msgId, req.headers['x-whale-delivery']) });
   });
 
   // 网关入口：POST /webhook/{platform}（当前只有 wechat）
@@ -66,7 +104,7 @@ module.exports = function register(router) {
     // 本地桥接会带 x-whale-bridge: 1（或 body.local=true）。它靠 HTTP 响应拿回复，
     // 所以「没配 outboundUrl」对它是正常的，不该按「发不出去」报警。
     const isLocalBridge = String(req.headers['x-whale-bridge'] || '') === '1' || Boolean(body && body.local);
-    const result = await gateway.handleInbound(body, { local: isLocalBridge });
+    const result = await gateway.handleInbound(body, { local: isLocalBridge, trustedBridge: bridgeAuthorized(gateway, req) });
     return json(res, 200, result);
   });
 };
