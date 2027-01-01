@@ -77,6 +77,8 @@ class PassiveDiagnostics(unittest.TestCase):
             self.assertEqual(self.run_tool('--wechat-pid', '120', '--probe'), 0)
             self.assertEqual([call.args[0] for call in self.tree.call_args_list], [12])
             self.assertTrue(self.tree.call_args.kwargs['account_window'])
+            self.assertEqual(self.tree.call_args.kwargs['expected_pid'], 120)
+            self.assertTrue(self.tree.call_args.kwargs['strict'])
             self.assertIsNone(self.com_client.gen_dir)
             self.assertNotIn(str(ROOT), self.output)
 
@@ -121,6 +123,13 @@ class PassiveDiagnostics(unittest.TestCase):
         self.assertNotEqual(self.run_tool('--wechat-pid', '120'), 0)
         self.assertIn('低完整性', self.output)
         self.assertNotIn('微信是管理员', self.output)
+
+    def test_two_panels_have_an_actionable_read_only_explanation(self):
+        self.tree.return_value = 'window_only'
+        self.assertNotEqual(self.run_tool('--wechat-pid', '120'), 0)
+        self.assertIn('两个面板', self.output)
+        self.assertIn('点开一个会话', self.output)
+        self.assertNotIn('可读', self.output)
 
     def test_launcher_child_is_bounded_isolated_and_forwards_pid(self):
         with patch.object(os.path, 'isfile', return_value=True), \

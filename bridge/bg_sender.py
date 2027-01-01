@@ -125,7 +125,6 @@ WM_RBUTTONUP = 0x0205
 
 SPI_GETSCREENREADER = 0x0046
 SPI_SETSCREENREADER = 0x0047
-SPIF_UPDATEINIFILE = 0x01
 SPIF_SENDCHANGE = 0x02
 
 ERROR_ACCESS_DENIED = 5
@@ -277,82 +276,98 @@ def _is_blank(value):
 
 # ---------------------------------------------------------------- 物化（文档 §4.1）
 class _ScreenReader:
-    """系统「屏幕阅读器」标志：开一次，进程内保持，退出时还原。
+    """仅还原本进程已确认的临时变化。这个标志不能证明讲述人是否运行。
 
-    文档要求「必须还原」。对一个常驻桥接来说，每条消息开一次关一次会让树反复塌缩
-    （关掉标志后控件树会缩回去，下一条又要等 1 秒），所以这里按**进程生命周期**
-    管理：第一次发送时打开，`atexit` / `shutdown()` 还原。
-
-    注意：看门狗用 `os._exit()` 强杀进程时 atexit 不会跑，标志会留在开着的状态。
-    下次启动时 `_restore()` 会把它关掉，所以最多残留到下一次启动。
+    强制退出时不会执行 atexit，下一次启动不能推断旧状态，更不能据此关闭用户设置。
     """
 
     _lock = threading.Lock()
-    _on = False
-    _prev = 0
-
-    _verified = False
+    _started = False
+    _owned = False
+    _closed = False
+    _restored = None
     _last_error = ""
 
     @classmethod
+    def _read(cls):
+        # GET 的第三个参数是 BOOL*。失败时指针里的零不能解释为当前关闭。
+        value = wintypes.BOOL(-1)
+        try:
+            if not user32.SystemParametersInfoW(SPI_GETSCREENREADER, 0, ctypes.byref(value), 0):
+                cls._last_error = "GET WinError %s" % ctypes.get_last_error()
+                return None
+        except Exception as exc:
+            cls._last_error = "GET " + type(exc).__name__
+            return None
+        if value.value not in (0, 1):
+            cls._last_error = "GET 未返回有效状态"
+            return None
+        return bool(value.value)
+
+    @classmethod
     def _set(cls, value):
+        # SET 用 uiParam 传布尔值，pvParam 留空。只通知当前会话，不写用户配置。
         try:
-            ok = user32.SystemParametersInfoW(
-                SPI_SETSCREENREADER, 0, ctypes.c_void_p(1 if value else 0),
-                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
-            )
-            if not ok:
-                cls._last_error = "WinError %s" % ctypes.get_last_error()
-        except Exception as e:                  # noqa: BLE001
-            cls._last_error = repr(e)
-            ok = False
-        readback = ctypes.c_uint(0)
-        try:
-            user32.SystemParametersInfoW(SPI_GETSCREENREADER, 0,
-                                         ctypes.byref(readback), 0)
-        except Exception:
-            readback = ctypes.c_uint(0 if value else 1)
-        cls._verified = bool(ok and int(readback.value) == (1 if value else 0))
-        if not cls._verified and not cls._last_error:
-            cls._last_error = "读回值=%s" % int(readback.value)
-        return cls._verified
+            if not user32.SystemParametersInfoW(SPI_SETSCREENREADER, int(value), None, SPIF_SENDCHANGE):
+                cls._last_error = "SET WinError %s" % ctypes.get_last_error()
+                return False
+        except Exception as exc:
+            cls._last_error = "SET " + type(exc).__name__
+            return False
+        observed = cls._read()
+        if observed is None:
+            return False
+        if observed != value:
+            cls._last_error = "读回状态不一致"
+            return False
+        cls._last_error = ""
+        return True
 
     @classmethod
     def enable(cls):
         with cls._lock:
-            if cls._on:
-                return cls._verified
-            prev = ctypes.c_uint(0)
-            try:
-                user32.SystemParametersInfoW(SPI_GETSCREENREADER, 0,
-                                             ctypes.byref(prev), 0)
-            except Exception:
-                prev = ctypes.c_uint(0)
-            cls._prev = int(prev.value)
-            cls._set(True)
-            cls._on = True
-            return cls._verified
+            if cls._closed:
+                return False
+            first = not cls._started
+            cls._started = True
+            current = cls._read()
+            if current is True:
+                return True
+            # 只尝试一次。观察到用户已关闭或状态不可知时不再重开，也不在退出时覆盖。
+            cls._owned = False
+            if current is None:
+                return False
+            if not first:
+                cls._last_error = "读屏标志已关闭，保留当前状态"
+                return False
+            cls._owned = cls._set(True)
+            return cls._owned
 
     @classmethod
     def restore(cls):
         with cls._lock:
-            if not cls._on:
-                return
-            cls._set(bool(cls._prev))
-            cls._on = False
+            if cls._closed:
+                return cls._restored
+            cls._closed = True
+            if cls._owned:
+                cls._owned = False
+                current = cls._read()
+                if current is True:
+                    cls._restored = cls._set(False)
+                elif current is None:
+                    cls._restored = False
+            return cls._restored
 
     @classmethod
     def enabled(cls):
-        v = ctypes.c_uint(0)
-        try:
-            user32.SystemParametersInfoW(SPI_GETSCREENREADER, 0,
-                                         ctypes.byref(v), 0)
-        except Exception:
-            return False
-        # 4.2 实测：树起来了标志也可能读回 0，所以这里只作调试参考；
-        # 真正是否生效以「设定后立刻读回」的 _verified 为准。
-
-        return bool(v.value)
+        with cls._lock:
+            current = cls._read()
+            if current is True:
+                # 即使首次发送前只做过自检，也要尊重之后观察到的手动关闭。
+                cls._started = True
+            else:
+                cls._owned = False
+            return current
 
 
 def find_hwnd():
@@ -1216,6 +1231,8 @@ def _descendants(control):
     文档 §4.1 注意事项第 2 条：用 `FindAll` 而不是 `TreeWalker`。逐层走的时候
     中间层没物化就断了，只能拿到 62~67 个节点；`FindAll(Descendants)` 能拿到 160+。
     """
+    deadline = time.monotonic() + 2.0
+    arr = None
     try:
         from uiautomation.uiautomation import _AutomationClient
         uia = _AutomationClient.instance().IUIAutomation
@@ -1225,13 +1242,18 @@ def _descendants(control):
             out = []
             for i in range(arr.Length):
                 c = auto.Control.CreateControlFromElement(arr.GetElement(i))
-                if c is not None:
-                    out.append(c)
+                if c is None or time.monotonic() >= deadline:
+                    return []
+                out.append(c)
+            if len(out) == 2:
+                out.extend(node for _, node in uia_tree.render_children(control, out, deadline=deadline))
             return out
     except Exception:
-        pass
+        if arr is not None:
+            # 已经拿到枚举结果后某个元素失效，不能依据残缺数组选择唯一输入框。
+            return []
     # 新版聊天页的输入框和发送工具栏都在十几层之后，六层只能看到导航栏。
-    return [node for _, node in uia_tree.descendants(control, deadline=time.monotonic() + 2.0)]
+    return [node for _, node in uia_tree.descendants(control, deadline=deadline)]
 
 
 def composer_title(text):
@@ -2273,7 +2295,7 @@ def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
 
 # ---------------------------------------------------------------- 自检（文档 §11）
 def probe(hwnd=0, log=print, with_send=None, unhide=True):
-    """最小可用清单：物化 → 读 → 报数。默认不发消息。
+    """默认只读当前窗口，不显示窗口、不触发热键或修改系统标志。
 
     `with_send` 传字符串时顺便发一条（用于验证写通道），返回结果里带 `sent`。
     """
@@ -2281,7 +2303,7 @@ def probe(hwnd=0, log=print, with_send=None, unhide=True):
     result = {"hwnd": 0, "iconic": False, "visible": False, "nodes": 0, "edit": False,
               "chat": None, "value": None, "send_xy": None, "rows": [],
               "fg_before": 0, "fg_after": 0, "stolen": False,
-              "screen_reader": False, "sent": None}
+              "screen_reader": None, "sent": None}
 
     result["fg_before"] = int(user32.GetForegroundWindow() or 0)
     try:
@@ -2298,7 +2320,7 @@ def probe(hwnd=0, log=print, with_send=None, unhide=True):
         % (hwnd, result["iconic"], result["visible"]))
 
     try:
-        info = _ensure_tree(hwnd, log=log, unhide=unhide)
+        info = read_ui(hwnd)
         result["screen_reader"] = _ScreenReader.enabled()
         result["nodes"] = len(info["nodes"])
         result["edit"] = info["edit"] is not None
@@ -2307,7 +2329,7 @@ def probe(hwnd=0, log=print, with_send=None, unhide=True):
         result["send_xy"] = info["send_xy"]
         result["rows"] = [n for n, _c in info["rows"]][:8]
 
-        log("① 物化：节点数 = %d（160+ 说明成功；2 说明没物化）" % result["nodes"])
+        log("① 只读检查：节点数 = %d" % result["nodes"])
         log("② 读：输入框 = %s | 当前会话 = %s | 输入框内容 = %s"
             % (result["edit"], safe_name(result["chat"]), safe_text(result["value"])))
         log("   发送按钮中心 = %s" % (result["send_xy"],))
@@ -2317,7 +2339,7 @@ def probe(hwnd=0, log=print, with_send=None, unhide=True):
             log("   ！" + hint)
 
         if with_send:
-            ok, why = send(with_send, chat=None, hwnd=hwnd, log=log)
+            ok, why = send(with_send, chat=None, hwnd=hwnd, log=log, unhide=unhide)
             result["sent"] = {"ok": ok, "reason": why}
             log("③ 写：发送 = %s（%s）" % (ok, why))
     finally:
@@ -2331,7 +2353,7 @@ def probe(hwnd=0, log=print, with_send=None, unhide=True):
 
 def shutdown():
     """进程退出时还原 `SPI_SETSCREENREADER`。"""
-    _ScreenReader.restore()
+    return _ScreenReader.restore()
 
 
 import atexit  # noqa: E402  （放在文件尾部，避免污染上面的常量区）

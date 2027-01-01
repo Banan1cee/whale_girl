@@ -1023,19 +1023,17 @@ class InputChannelTests(unittest.TestCase):
     def test_screen_reader_write_checks_flags_and_readback(self):
         calls = []
 
-        def spi(action, _ui, param, flags):
-            calls.append((action, param.value if hasattr(param, 'value') else param, flags))
+        def spi(action, ui, param, flags):
+            calls.append((action, ui, param is None, flags))
             if action == bg.SPI_GETSCREENREADER:
-                ctypes.cast(param, ctypes.POINTER(ctypes.c_uint))[0] = 1
+                ctypes.cast(param, ctypes.POINTER(ctypes.wintypes.BOOL))[0] = 1
             return True
 
         with patch.object(bg.user32, 'SystemParametersInfoW', side_effect=spi), \
-                patch.object(bg._ScreenReader, '_on', False), \
-                patch.object(bg._ScreenReader, '_verified', False):
+                patch.object(bg._ScreenReader, '_last_error', ''):
             self.assertTrue(bg._ScreenReader._set(True))
-        set_call = [c for c in calls if c[0] == bg.SPI_SETSCREENREADER][0]
-        self.assertEqual(set_call[2], bg.SPIF_UPDATEINIFILE | bg.SPIF_SENDCHANGE)
-        self.assertEqual(set_call[1], 1)
+        # Win32 SET 的布尔值在 uiParam。只广播本次变化，不写用户配置。
+        self.assertEqual(calls, [(0x0047, 1, True, 0x02), (0x0046, 0, False, 0)])
 
 
 if __name__ == '__main__':
