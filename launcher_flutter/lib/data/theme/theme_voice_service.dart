@@ -79,6 +79,7 @@ class ThemeVoiceService {
         for (final row in data['providers'] as List)
           if (row is Map &&
               row['Id'] is String &&
+              row['Id'] != 'local-openai' &&
               RegExp(r'^[a-zA-Z0-9_-]{1,80}$').hasMatch(row['Id'] as String) &&
               row['Name'] is String)
             {
@@ -221,7 +222,13 @@ class ThemeVoiceService {
       {DateTime? deadline}) async {
     _check('voice.write', deadline);
     validatePatch(patch);
+    if (patch['provider'] == 'local-openai') {
+      throw const LauncherApiException('本机语音仅可在桌面设置', code: 'INVALID_PARAMS');
+    }
     final current = await _load('voice.write', deadline);
+    if (current['Provider'] == 'local-openai') {
+      throw const LauncherApiException('本机语音仅可在桌面设置', code: 'INVALID_PARAMS');
+    }
     var next = Map<String, dynamic>.from(current);
     if (patch.containsKey('provider') &&
         patch['provider'] != current['Provider']) {
