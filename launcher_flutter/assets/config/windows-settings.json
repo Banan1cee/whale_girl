@@ -2067,7 +2067,7 @@
       "id": "advanced.runtime",
       "section": "advanced",
       "title": "高级",
-      "note": "改完要重启的项都在这里（对话预算和时区例外，改完立刻生效）。",
+      "note": "改完要重启的项都在这里（对话预算、时区和记忆共享例外，改完立刻生效）。",
       "layout": "advanced-tab",
       "saveMode": "per-field /api/config",
       "fields": [
@@ -2096,6 +2096,103 @@
             "path": "memory.dialogueBudget",
             "requestPath": "patch.memory.dialogueBudget",
             "readPath": "config.memory.dialogueBudget"
+          },
+          "group": "advanced.runtime"
+        },
+        {
+          "path": "memory.crossChatShare",
+          "label": "跨会话共享记忆",
+          "kind": "bool",
+          "hint": "默认关闭。名单内的私聊和群聊能互相引用所选记忆。移除或关闭会停止后续共享，不会撤回已经生成的回复。",
+          "min": null,
+          "max": null,
+          "step": null,
+          "options": [],
+          "unit": "",
+          "isInteger": false,
+          "inputMin": null,
+          "inputMax": null,
+          "optionsSource": null,
+          "editable": true,
+          "multiple": false,
+          "valueType": "boolean",
+          "visibleWhen": null,
+          "interface": {
+            "kind": "config-patch",
+            "method": "POST",
+            "endpoint": "/api/config",
+            "path": "memory.crossChatShare",
+            "requestPath": "patch.memory.crossChatShare",
+            "readPath": "config.memory.crossChatShare"
+          },
+          "group": "advanced.runtime"
+        },
+        {
+          "path": "memory.shareChats",
+          "label": "共享记忆会话白名单",
+          "kind": "multiline",
+          "hint": "一行一个完整会话 key（如 wechat:u:wxid_xxx 或 wechat:g:xxx@chatroom）。必须双方都在名单里才能互读；留空 = 不共享。",
+          "min": null,
+          "max": null,
+          "step": null,
+          "options": [],
+          "unit": "",
+          "isInteger": false,
+          "inputMin": null,
+          "inputMax": null,
+          "optionsSource": null,
+          "editable": true,
+          "multiple": false,
+          "valueType": "array-or-string",
+          "visibleWhen": null,
+          "interface": {
+            "kind": "config-patch",
+            "method": "POST",
+            "endpoint": "/api/config",
+            "path": "memory.shareChats",
+            "requestPath": "patch.memory.shareChats",
+            "readPath": "config.memory.shareChats"
+          },
+          "group": "advanced.runtime"
+        },
+        {
+          "path": "memory.shareKinds",
+          "label": "允许共享的记忆类别",
+          "kind": "multiselect",
+          "hint": "默认只选称呼。事实和事件需另选。系统会过滤已识别的敏感内容，但可能漏判。请只添加允许互相公开信息的会话。",
+          "min": null,
+          "max": null,
+          "step": null,
+          "options": [
+            {
+              "value": "social",
+              "label": "称呼/社交"
+            },
+            {
+              "value": "fact",
+              "label": "事实与偏好"
+            },
+            {
+              "value": "event",
+              "label": "事件"
+            }
+          ],
+          "unit": "",
+          "isInteger": false,
+          "inputMin": null,
+          "inputMax": null,
+          "optionsSource": null,
+          "editable": true,
+          "multiple": true,
+          "valueType": "array",
+          "visibleWhen": null,
+          "interface": {
+            "kind": "config-patch",
+            "method": "POST",
+            "endpoint": "/api/config",
+            "path": "memory.shareKinds",
+            "requestPath": "patch.memory.shareKinds",
+            "readPath": "config.memory.shareKinds"
           },
           "group": "advanced.runtime"
         },

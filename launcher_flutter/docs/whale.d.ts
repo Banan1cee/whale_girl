@@ -172,6 +172,9 @@ type WhaleSettingPath =
   'features.memorySnapshot' |
   'features.mediaCleanup' |
   'memory.dialogueBudget' |
+  'memory.crossChatShare' |
+  'memory.shareChats' |
+  'memory.shareKinds' |
   'env.timezone' |
   'server.host' |
   'server.port' |

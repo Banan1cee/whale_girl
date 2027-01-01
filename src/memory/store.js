@@ -20,6 +20,8 @@ const recordStore = require('./recordStore');
 const { chatHash } = require('./hash');
 const format = require('./format');
 const extractor = require('./extractor');
+const social = require('./social');
+const share = require('./share');
 const { usableMessage } = require('./text');
 const formatVersion = require('./formatVersion');
 const budgetPlan = require('./budgetPlan');
@@ -90,6 +92,8 @@ class Store {
     };
     // 预算分片：唯一事实源，见 src/memory/budgetPlan.js
     this.plan = budgetPlan.planBudget(this.limits.dialogueBudget, { relations: this.limits.relationsEnabled });
+    // 共享默认关闭：只有显式配置的总开关、双方白名单和类别都满足时读取才跨会话。
+    this.sharePolicy = share.normalizeSharePolicy(limits);
     this.sessions = new Map();
     this.digest = [];
     this.stats = { messages: 0, replies: 0 };
@@ -227,6 +231,9 @@ class Store {
     const chat = this._peekChat(key);
     if (!chat) return false;
     this._archiveCache?.delete(chat.chatId);
+    // 替换文案可自定义，跨会话引用不能靠匹配默认提示来判断原文是否已隐藏。
+    const last = chat.messages.at(-1);
+    if (last) last.redacted = true;
     return this.chatStore.redactLast(chat, replacement);
   }
 
@@ -277,6 +284,14 @@ class Store {
       uid: id, scope: `chat:${chat.hash}`, source: { chatId: chat.chatId, messageIds: [entry.id] },
       now: entry.ts, explicit: true,
     });
+    // 重复偏好会沿用第一条来源。后一次自述若要求保密，只收紧该人、本群、本条命中的偏好。
+    if (entry.uid === id && share.isSensitiveText(entry.text)) {
+      const keys = new Set(facts.filter((f) => f.key && f.source === entry.id).map((f) => f.key));
+      for (const item of merged) {
+        if (item.scope === `chat:${chat.hash}` && item.subject === id && item.state === 'active'
+            && keys.has(item.meta?.key)) item.meta.private = true;
+      }
+    }
     const capped = record.capByKind(merged, {
       caps: { preference: LIMITS.maxPreferencesPerPerson, fact: LIMITS.maxPreferencesPerPerson },
       now: entry.ts,
@@ -329,6 +344,9 @@ class Store {
       if (err && err.code === 'MEMORY_CHAT_MISMATCH') throw err;
       if (this.logger) this.logger.warn('自述抽取失败（不影响聊天）：' + describeError(err));
     }
+
+    // 群内反复出现的称呼是社交事实，和「自述」分开统计；只记录本群，是否跨会话读由白名单决定。
+    this._onSocialMentions(chat, entry);
 
     // 连续 20 条 user 消息：轻量候选，只写偏好，不写 L2
     if (chat.meta.stats.userMessagesSinceExtract >= LIMITS.factExtractEveryUserMessages) {
@@ -404,6 +422,24 @@ class Store {
     } catch (err) {
       if (err && err.code === 'MEMORY_CHAT_MISMATCH') throw err;
       if (this.logger) this.logger.warn('关系边抽取失败（不影响聊天）：' + describeError(err));
+    }
+  }
+
+  /** 同一群友对鲸鲸的称呼或要求被喊的称呼重复到阈值时，写一条 social 记录。 */
+  _onSocialMentions(chat, entry) {
+    if (!chat || chat.chatType !== 'group' || !entry || !entry.uid || !entry.text) return;
+    try {
+      const hits = social.findRepeated(chat.messages, entry.uid);
+      if (!hits.length) return;
+      // 只在刚跨过阈值时落一条；后续消息仍会从同一批原文重新统计，避免每句都重写同一称呼。
+      for (const hit of hits) {
+        if (hit.count !== social.REPEAT_THRESHOLD) continue;
+        const fact = social.socialFact(entry, hit);
+        if (fact) this._writeFacts(chat, entry.uid, [fact], entry);
+      }
+    } catch (err) {
+      if (err && err.code === 'MEMORY_CHAT_MISMATCH') throw err;
+      if (this.logger) this.logger.warn('群内称呼抽取失败（不影响聊天）：' + describeError(err));
     }
   }
 
@@ -550,9 +586,19 @@ class Store {
       uid,
       topK: plan.caps.events,
     });
+    // 只在当前会话也位于白名单时读取其他白名单会话；关闭开关后这里直接返回空。
+    const shared = share.collectShared({
+      chatStore: this.chatStore,
+      // 不把未知或被截断的会话 key 当作获准接收记忆的会话。
+      currentKey: stored && !stored.deleted && stored.chatId === key ? key : '',
+      query,
+      now: at,
+      policy: this.sharePolicy,
+    });
     const block = format.buildMemoryBlock({
       card,
       events,
+      shared: shared.lines,
       summary: chat.summary.text,
       // 这个块里同时装了「人物卡 + 事件」和「摘要」，所以上限是两者之和；
       // 只给 memory 的话，摘要一长就会把卡的展示空间挤掉。
@@ -561,6 +607,8 @@ class Store {
       memoryBudget: plan.memory,
       caps: plan.caps,
     });
+    // 预算不足时 format 会整行丢共享内容；对外的 shared 只报真正进入提示词的记录。
+    const injectedShared = shared.items.filter((item) => block.includes(item.line));
     // 「这条消息提到了谁」：只做内部状态，不进任何界面；名字对不上人就整块不输出。
     const relationCtx = this._buildRelationsBlock(chat, { uid, mentionedNames, relationsEnabled });
     return {
@@ -568,6 +616,9 @@ class Store {
       card,
       events,
       block,
+      shared: injectedShared.map((item) => ({ category: item.category, text: item.body })),
+      sharedTokens: estimateBudgetTokens(injectedShared.map((item) => item.line).join('\n')),
+      memoryNotice: format.memoryScopeNotice(block.includes('[共享]')),
       relationsBlock: relationCtx.block,
       relationsTokens: relationCtx.tokens,
       relations: relationCtx.edges,
@@ -703,6 +754,9 @@ class Store {
     const textValue = trimText(raw.text, 80);
     if (!textValue) return activePreferenceTexts(this._viewCard(chat, uid));
     const kind = ['fact', 'preference', 'promise', 'recent', 'taboo'].includes(raw.kind) ? raw.kind : (meta.kind || 'fact');
+    // 旧接口会把未知类型回退成 fact。保留本地兼容行为，但不能因此放大读取范围。
+    const localOnly = (raw.kind != null && raw.kind !== kind) || raw.private || raw.sensitive
+      || meta.private || meta.sensitive || share.isSensitiveText(raw.text);
     const lastMsg = chat.messages[chat.messages.length - 1];
     const now = this._now();
     this._saveSubjectRecords(chat, uid, (list) => {
@@ -715,7 +769,7 @@ class Store {
         subject: String(uid),
         source: { chatId: chat.chatId, messageIds: [meta.source || (lastMsg && lastMsg.id)].filter(Boolean) },
         confidence: Number.isFinite(Number(meta.confidence)) ? Number(meta.confidence) : importanceToConfidence(raw.importance || meta.importance),
-        meta: { tag: kind, explicit: meta.explicit !== false },
+        meta: { tag: kind, explicit: meta.explicit !== false, ...(localOnly ? { private: true } : {}) },
       });
       if (!item) return list;
       const map = new Map(list.map((r) => [r.id, r]));
@@ -756,7 +810,7 @@ class Store {
         subject: String(uid),
         source: { chatId: chat.chatId, messageIds: [lastMsg && lastMsg.id].filter(Boolean) },
         confidence: 1,
-        meta: { tag: 'fact', explicit: true },
+        meta: { tag: 'fact', explicit: true, ...(share.isSensitiveText(textValue) ? { private: true } : {}) },
       });
       if (!item) return list;
       const map = new Map(list.map((r) => [r.id, r]));
@@ -863,6 +917,8 @@ class Store {
         const features = require('../infra/features');
         this.limits.relationsEnabled = features.isOn(cfg, 'relations');
       } catch { /* 读不到就保持原值 */ }
+      // 热更新撤掉整个 memory 设置时也要撤销旧的读取权限。
+      this.sharePolicy = share.normalizeSharePolicy(cfg.memory);
     }
     if (cfg && cfg.chat) {
       const wanted = Math.max(
@@ -1296,8 +1352,6 @@ class Store {
 }
 
 module.exports = { Store, readStoreFile, trimText };
-
-
 
 
 
