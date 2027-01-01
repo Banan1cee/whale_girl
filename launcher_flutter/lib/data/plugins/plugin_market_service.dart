@@ -178,6 +178,44 @@ class PluginManifest {
   final String description;
 
   bool get requiresFullAccess => level == 4;
+  bool get hasNetworkAgent =>
+      level == 4 && provides.containsKey('agent.tool@1');
+
+  // 旧市场协议仍要求包声明此字段。清单原件参与签名和摘要校验，
+  // 只对作者设置表单做投影，避免影响同名的普通插件设置。
+  static const _agentFlag = 'allowAgentQueries';
+  bool get _hasAgentFlag {
+    final fields = settingsSchema?['properties'];
+    return hasNetworkAgent && fields is Map && fields.containsKey(_agentFlag);
+  }
+
+  Map<String, dynamic>? get editableSettingsSchema {
+    final schema = settingsSchema;
+    if (schema == null || !_hasAgentFlag) return schema;
+    final required = schema['required'];
+    return {
+      ...schema,
+      'properties': Map<String, dynamic>.from(schema['properties'] as Map)
+        ..remove(_agentFlag),
+      if (required is List)
+        'required': required.where((k) => k != _agentFlag).toList(),
+    };
+  }
+
+  Map<String, dynamic> editableSettings(Map<String, dynamic> value) {
+    if (!_hasAgentFlag) return value;
+    return Map<String, dynamic>.from(value)..remove(_agentFlag);
+  }
+
+  Map<String, dynamic> _storedSettings(Map<String, dynamic> value) {
+    final settings = editableSettings(value);
+    final required = settingsSchema?['required'];
+    if (_hasAgentFlag && required is List && required.contains(_agentFlag)) {
+      settings[_agentFlag] = true;
+    }
+    return settings;
+  }
+
   bool get requiresChatAccess => requiresChatAccessFor(provides.keys);
 
   // The kernel checks the approved hooks, not every hook in the manifest.
@@ -2305,7 +2343,8 @@ class PluginMarketService {
       manifest.dataAccess,
       'dataAccess',
     );
-    final settings = await _readSettings(item.installDirectory);
+    final settings =
+        manifest._storedSettings(await _readSettings(item.installDirectory));
     _validateSettings(manifest, settings);
     final grant = <String, dynamic>{
       'enabled': true,
@@ -2402,7 +2441,8 @@ class PluginMarketService {
   Future<Map<String, dynamic>> readSettings(String id) async {
     final installed = await findInstalled(id);
     if (installed == null) return <String, dynamic>{};
-    return _readSettings(installed.installDirectory);
+    return installed.manifest
+        .editableSettings(await _readSettings(installed.installDirectory));
   }
 
   Future<Map<String, dynamic>> _readSettings(String directory) async {
@@ -2440,7 +2480,8 @@ class PluginMarketService {
     if (installed == null) {
       throw const PluginMarketException('插件尚未安装。');
     }
-    final encoded = _validateSettings(installed.manifest, settings);
+    final stored = installed.manifest._storedSettings(settings);
+    final encoded = _validateSettings(installed.manifest, stored);
     final installDir = installed.installDirectory;
     if (FileSystemEntity.typeSync(installDir, followLinks: false) !=
         FileSystemEntityType.directory) {
@@ -2453,7 +2494,7 @@ class PluginMarketService {
       try {
         final value = jsonDecode(await grantFile.readAsString());
         if (value is Map<String, dynamic>) {
-          value['settings'] = settings;
+          value['settings'] = stored;
           await _atomicWrite(
             grantFile,
             Uint8List.fromList(utf8.encode(jsonEncode(value))),

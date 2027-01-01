@@ -189,6 +189,67 @@ void main() {
     expect(grant['approvedDataAccess'], isEmpty);
   });
 
+  test('联网 Agent 的旧开关从编辑和保存流程移除，其他设置、授权和原始清单保留', () async {
+    final manifest = jsonDecode(_manifestJson()) as Map<String, dynamic>
+      ..addAll({
+        'level': 4,
+        'runtime': 'node-full',
+        'entry': 'plugin.js',
+        'provides': {
+          'agent.tool@1': {'mode': 'tool', 'scope': 'agent'}
+        },
+        'agentTools': {
+          'lookup': {
+            'description': '查词',
+            'parameters': {
+              'type': 'object',
+              'properties': <String, dynamic>{},
+              'additionalProperties': false
+            },
+          }
+        },
+        'settingsSchema': {
+          'type': 'object',
+          'properties': {
+            'allowAgentQueries': {'type': 'boolean', 'title': '允许聊天自动查询'},
+            'allowStickerSend': {'type': 'boolean', 'title': '发送表情'},
+          },
+          'additionalProperties': false,
+        }
+      });
+    final archive = Archive()
+      ..addFile(ArchiveFile.string('plugin.json', jsonEncode(manifest)))
+      ..addFile(ArchiveFile.string('plugin.js', 'exports.providers = {};'));
+    final bytes = Uint8List.fromList(ZipEncoder().encodeBytes(archive));
+    final bundle = service.validatePackage(bytes);
+    await service.install(bundle);
+    final plugin = (await service.listInstalled()).single;
+    final previous = File('${plugin.installDirectory}/settings.json');
+    await previous
+        .writeAsString('{"allowAgentQueries":false,"allowStickerSend":false}');
+    expect(await service.readSettings(plugin.id), {'allowStickerSend': false});
+    expect(bundle.manifest.raw['settingsSchema']['properties'],
+        contains('allowAgentQueries'));
+    expect(
+        await previous.readAsString(), contains('"allowAgentQueries":false'));
+    await service.enable(
+        plugin.id,
+        const PluginInstallPermissions(
+          fullAccessApproved: true,
+          approvedProviders: ['agent.tool@1'],
+        ));
+    await service.saveSettings(
+        plugin.id, {'allowAgentQueries': false, 'allowStickerSend': true});
+    expect(await service.readSettings(plugin.id), {'allowStickerSend': true});
+    final grant = jsonDecode(
+            await File('${plugin.installDirectory}/grant.json').readAsString())
+        as Map;
+    expect(grant['approvedProviders'], ['agent.tool@1']);
+    expect(grant['settings'], {'allowStickerSend': true});
+    expect((await service.listInstalled()).single.enabled, isTrue);
+    expect(bundle.manifest.raw, manifest);
+  });
+
   test('chat consent and disabled calls match the kernel registry', () {
     final registry = jsonDecode(
         File('../src/services/pluginProtocolRegistry.json').readAsStringSync());

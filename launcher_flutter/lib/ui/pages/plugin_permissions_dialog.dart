@@ -57,6 +57,11 @@ Future<PluginInstallPermissions?> showPluginPermissionsDialog(
             Small(manifest.requiresFullAccess
                 ? '4 级 Node 插件会以当前用户权限运行，可访问文件、网络和启动进程；下方选择只限制宿主能力，不能撤销系统权限。'
                 : '默认勾选清单声明的权限。取消单项后，宿主将拒绝对应调用或数据访问。'),
+            if (manifest.hasNetworkAgent) ...[
+              const SizedBox(height: 6),
+              const Small(
+                  '批准 agent.tool@1 后，聊天工具和联网功能开启时，模型可自动调用此插件，将查询参数发往外部服务。'),
+            ],
             if (hasIndependentCalls) ...[
               const SizedBox(height: 6),
               const Small(

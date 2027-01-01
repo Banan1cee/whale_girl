@@ -8,6 +8,39 @@ import 'support/market_fixtures.dart';
 import 'support/themed.dart';
 
 void main() {
+  testWidgets('授权弹窗说明自动联网，撤销 Agent 扩展点后不再授予它', (tester) async {
+    final manifest = PluginManifest.parse({
+      ...marketEntry('network-example').manifest.raw,
+      'level': 4,
+      'runtime': 'node-full',
+      'entry': 'plugin.js',
+      'provides': {
+        'agent.tool@1': {'mode': 'tool', 'scope': 'agent'}
+      },
+    });
+    PluginInstallPermissions? result;
+    await tester.pumpWidget(themed(Builder(builder: (context) {
+      return LauncherButton('打开', onPressed: () async {
+        result = await showPluginPermissionsDialog(context, manifest,
+            enabled: false);
+      });
+    })));
+    Future<void> tap(String label) async {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('打开');
+    expect(find.textContaining('将查询参数发往外部服务'), findsOneWidget);
+    await tap('我确认授予完整系统权限');
+    await tap('agent.tool@1');
+    await tap('保存选择并启用');
+    expect(result!.fullAccessApproved, isTrue);
+    expect(result!.approvedProviders, isEmpty);
+  });
+
   testWidgets('用户取消全部聊天扩展点后可以重新勾选，并须重新确认聊天访问', (tester) async {
     final manifest = PluginManifest.parse({
       ...marketEntry('chat-test').manifest.raw,

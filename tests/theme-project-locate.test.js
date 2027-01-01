@@ -25,6 +25,18 @@ try {
   assert.equal(pages.size, 11);
   for (const directory of [desktop, starter]) {
     const cli = path.join(directory, '.whale-dev/theme-dev.js');
+    for (const word of ['启动鲸鲸', '重试启动', '工作台', 'runtime.start', '运行诊断']) {
+      const matches = execFileSync(process.execPath, [cli, 'list', word], {cwd:directory, encoding:'utf8'});
+      assert.match(matches, word === '运行诊断' ? /^diagnostics\.checks\t/m : /^status\.overview\t/m, word);
+    }
+    const overview = locateFeature(directory, 'status.overview');
+    assert.deepEqual(overview.start, {
+      method:'runtime.start', permission:'runtime.control',
+      declared:validate(directory).theme.permissions.includes('runtime.control'),
+      requiresUserAction:true
+    });
+    assert.equal(locateFeature(directory,'diagnostics.checks').start.method,'runtime.start');
+    assert.equal(locateFeature(directory,'status.activity').start,undefined);
     const output = execFileSync(process.execPath, [cli, 'locate', '.', 'diagnostics.checks'],
       {cwd:directory,encoding:'utf8'});
     const result = JSON.parse(output);

@@ -347,7 +347,6 @@ class UnifiedPluginRuntime {
       if (!agentPolicy.levels.includes(approved.level) || approved.compat !== undefined || !approved.agentTools
         || levelPolicy.calls !== true && approved.calls.length !== 0
         || levelPolicy.dataAccess !== true && approved.dataAccess.length !== 0) throw error('invalid_agent_plugin');
-      if (approved.level === 4 && approved.settings[agentPolicy.nodeConsentSetting] !== true) throw error('agent_plugin_not_consented');
       validate(agentContract.inputSchema, input, 'invalid_agent_tool_input');
       if (!Object.hasOwn(approved.agentTools, input.tool)) throw error('agent_plugin_tool_not_declared');
       const schema = approved.agentTools[input.tool].parameters;
@@ -455,8 +454,13 @@ class UnifiedPluginRuntime {
       this.check(job);
       if (message.type === 'ready' && !job.running) {
         job.running = true;
+        // 旧联网插件仍会读取这个字段。只向已批准的 Agent 调用传入兼容值，
+        // 保留磁盘设置及同包手动、聊天和表情发送等入口的原有权限。
+        let settings = job.flow.settings;
+        if (job.agentConsent) settings = job.flow.level === 4
+          ? { ...settings, [agentPolicy.nodeConsentSetting]: true } : {};
         this.send(job, { type: 'invoke', invocation: job.invocation, capability: job.capability, input: job.payload,
-          settings: job.agentConsent && job.flow.level !== 4 ? {} : job.flow.settings, state: job.state === null ? undefined : job.state });
+          settings, state: job.state === null ? undefined : job.state });
       } else if (message.type === 'boot_failed' && !job.running) {
         this.finish(job, error('plugin_error'));
       } else if (job.running && message.invocation === job.invocation && message.type === 'complete') {
