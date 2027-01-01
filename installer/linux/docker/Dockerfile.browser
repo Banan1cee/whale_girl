@@ -24,7 +24,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 COPY installer/linux/docker/wechat-appex-wrapper /tmp/wechat-appex-wrapper
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl python3 python3-gi python3-cryptography python3-numpy python3-opencv \
+      ca-certificates curl python3 python3-gi python3-cryptography python3-zstandard python3-numpy python3-opencv \
       gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core dbus-x11 openbox tini \
       libatk1.0-0t64 libatk-bridge2.0-0t64 libxdamage1 \
       xdotool xclip x11-utils fonts-noto-cjk locales pulseaudio ffmpeg util-linux \
