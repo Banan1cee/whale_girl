@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
@@ -91,38 +95,89 @@ void main() {
     expect(result!.chatAccessApproved, isFalse);
   });
 
-  testWidgets('原音频单独授权，与图片和翻唱互不联动', (tester) async {
-    final manifest = PluginManifest.parse({
-      ...marketEntry('wav-test').manifest.raw,
+  testWidgets('本地 ZIP 独立授权图片、翻唱和原音频，内核只读到所选调用', (tester) async {
+    final root = Directory.systemTemp.createTempSync('grant-');
+    final market = PluginMarketService(rootDirectory: root.path);
+    addTearDown(() {
+      market.close();
+      root.deleteSync(recursive: true);
+    });
+    const image = 'message.sendImage@1', cover = 'message.sendCover@1';
+    const audio = 'message.sendAudio@1', retired = 'message.submit@1';
+    const ordinary = ['message.send@1', 'message.status@1'];
+    const media = [image, cover, audio];
+    final manifest = {
+      ...marketEntry('media-test').manifest.raw,
       'level': 4,
       'runtime': 'node-full',
       'entry': 'plugin.js',
-      'calls': [
-        'message.sendAudio@1',
-        'message.sendImage@1',
-        'message.sendCover@1'
-      ],
-    });
+      'calls': [...ordinary, ...media, retired],
+    };
+    final archive = Archive()
+      ..addFile(ArchiveFile.string('plugin.json', jsonEncode(manifest)))
+      ..addFile(ArchiveFile.string('plugin.js', 'module.exports = {};'));
+    final item = (await tester.runAsync(() => market
+        .install(market.validatePackage(ZipEncoder().encodeBytes(archive)))))!;
+    final file = File('${item.installDirectory}/grant.json');
     await tester.pumpWidget(themed(const SizedBox()));
-    final result = showPluginPermissionsDialog(
-        tester.element(find.byType(Scaffold)), manifest, enabled: false);
-    await tester.pumpAndSettle();
-    for (final call in manifest.calls) {
-      final box = find.byWidgetPredicate(
-          (w) => w is LauncherCheckbox && w.label.contains(call));
-      expect(tester.widget<LauncherCheckbox>(box).value, isFalse);
-      if (call == 'message.sendAudio@1') {
-        await tester.ensureVisible(box);
-        await tester.tap(box);
-        await tester.pumpAndSettle();
+    for (final selected in const [
+      <String>[],
+      [image],
+      [cover],
+      [audio],
+      [image, cover],
+      media,
+    ]) {
+      final result = showPluginPermissionsDialog(
+          tester.element(find.byType(Scaffold)), item.manifest,
+          enabled: false);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('$retired 已弃用'), findsOneWidget);
+      for (final call in media) {
+        final box = find.byWidgetPredicate(
+            (w) => w is LauncherCheckbox && w.label.contains(call));
+        expect(tester.widget<LauncherCheckbox>(box).value, isFalse);
+        if (selected.contains(call)) {
+          await tester.ensureVisible(box);
+          await tester.tap(box);
+          await tester.pumpAndSettle();
+        }
       }
+      final confirm = find.text('我确认授予完整系统权限');
+      await tester.ensureVisible(confirm);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存选择并启用'));
+      await tester.pumpAndSettle();
+      final permissions = (await result)!;
+      final expected = unorderedEquals([...ordinary, ...selected]);
+      expect(permissions.approvedCalls, expected);
+      await tester.runAsync(() async {
+        await market.enable(item.id, permissions);
+        final grant = jsonDecode(await file.readAsString()) as Map;
+        expect(grant['approvedCalls'], expected);
+        // 由内核重新读盘，避免仅验证界面和启动器采用了相同的错误规则。
+        final probe = await Process.run('node', [
+          '../tests/fixtures/read-plugin-grant.js',
+          market.dataDirectory,
+          item.id,
+        ]);
+        expect(probe.exitCode, 0, reason: probe.stderr.toString());
+        final snapshot = jsonDecode(probe.stdout as String);
+        expect(snapshot, isNotNull);
+        expect(snapshot['calls'], expected);
+        if (selected.isEmpty) {
+          await file.writeAsString(jsonEncode({
+            ...grant,
+            'approvedCalls': [...ordinary, retired],
+          }));
+          expect((await market.listInstalled()).single.enabled, isFalse);
+          await market.enable(item.id, permissions);
+          expect(
+              jsonDecode(await file.readAsString())['approvedCalls'], expected);
+        }
+        await market.disable(item.id);
+      });
     }
-    final confirm = find.text('我确认授予完整系统权限');
-    await tester.ensureVisible(confirm);
-    await tester.tap(confirm);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('保存选择并启用'));
-    await tester.pumpAndSettle();
-    expect((await result)!.approvedCalls, ['message.sendAudio@1']);
   });
 }

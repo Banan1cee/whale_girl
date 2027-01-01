@@ -54,6 +54,8 @@ test('插件图片复制到宿主附件区，按同一目标和内容去重并�
   };
   const first = service.enqueueFile(source, 'wxid_fixture', '文件传输助手', attribution);
   const second = service.enqueueFile(source, 'wxid_fixture', '文件传输助手', attribution);
+  assert.equal(first.chat, '文件传输助手');
+  assert.equal(first.chatUsername, 'wxid_fixture');
   assert.equal(second.id, first.id);
   assert.match(path.basename(first.path), /^[a-f0-9]{64}\.gif$/);
   assert.deepEqual(fs.readFileSync(first.path), GIF);
@@ -62,19 +64,25 @@ test('插件图片复制到宿主附件区，按同一目标和内容去重并�
   assert.equal(service.jobs.get(first.id).pluginId, 'xmding');
 });
 
-test('远程图片缓存可进入现有表情队列并受同一领取校验', (t) => {
-  const { root, cfg } = fixture(t);
-  const dir = path.join(stickers.stickerDir(cfg, root), '梗Wiki');
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, 'remote.gif');
-  fs.writeFileSync(file, GIF);
-  const service = new StickerService(cfg);
-  const job = service.enqueueImage(file, '文件传输助手');
-  assert.equal(job.path, file);
-  assert.equal(job.emotion, 'x:梗Wiki');
-  assert.equal(service.claim(job.id).status, 'sending');
-  assert.equal(service.ack(job.id, 'confirmed').status, 'confirmed');
-});
+for (const [folder, emotion] of [['梗Wiki', 'x:梗Wiki'], ['.plugin-outbox', 'x:plugin-image']]) {
+  test(folder + ' 远程图片缓存按会话 ID 去重并受同一领取校验', (t) => {
+    const { root, cfg } = fixture(t);
+    const dir = path.join(stickers.stickerDir(cfg, root), folder);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'remote.gif');
+    fs.writeFileSync(file, GIF);
+    const service = new StickerService(cfg);
+    const job = service.enqueueImage(file, '文件传输助手', null, 'peer-a');
+    assert.equal(job.chatUsername, 'peer-a');
+    const sameName = service.enqueueImage(file, '文件传输助手', null, 'peer-b');
+    assert.notEqual(job.id, sameName.id);
+    assert.equal(service.enqueueImage(file, '改名', null, 'peer-a').id, job.id);
+    assert.equal(job.path, file);
+    assert.equal(job.emotion, emotion);
+    assert.equal(service.claim(job.id).status, 'sending');
+    assert.equal(service.ack(job.id, 'confirmed').status, 'confirmed');
+  });
+}
 
 test('预留任务取消必须匹配代次和会话，不能取消已领取任务', (t) => {
   const { root, cfg } = fixture(t);
