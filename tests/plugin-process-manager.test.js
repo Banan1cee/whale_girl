@@ -13,7 +13,10 @@ function fixture(t) {
   let approved = true;
   const manager = new PluginProcessManager({ current: flow => approved && flow.id === plugin.id
     && flow.authRevision === plugin.authRevision ? plugin : null });
-  t.after(() => manager.stop());
+  t.after(async () => {
+    await manager.stop();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  });
   const start = (script, extra = {}) => manager.start({ command: process.execPath, args: ['-e', script],
     requestKey: 'fixture', timeoutMs: 2000, ...extra }, plugin);
   return { manager, plugin, dir, start, revoke: () => { approved = false; manager.reconcile(); } };
@@ -66,4 +69,26 @@ test('spawn failure is explicit; command never uses a shell; inherited environme
   assert.equal(env.USERPROFILE, process.env.USERPROFILE);
   await assert.rejects(f.start('', { command: 'node' }), { code:'invalid_host_capability_input' });
   await assert.rejects(f.start('', { env: { KEY: 42 } }), { code:'invalid_host_capability_input' });
+});
+
+test('日志允许双点前缀文件名并创建数据目录内的子目录', async t => {
+  const f = fixture(t);
+  for (const logFile of ['..report.log', 'logs/nested/out.log']) {
+    const job = await f.start("process.stdout.write('ok')", { requestKey: logFile, logFile });
+    await until(() => f.manager.status(job, f.plugin).status === 'completed');
+    assert.equal(fs.readFileSync(path.join(f.dir, logFile), 'utf8'), 'ok');
+  }
+});
+
+test('日志拒绝越界、普通文件父级以及链接目录', async t => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.dir, 'not-dir'), '');
+  for (const logFile of ['../outside.log', 'not-dir/test.log', '.']) {
+    await assert.rejects(f.start('', { requestKey: logFile, logFile }), { code: 'invalid_host_capability_input' });
+  }
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-other-log-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.symlinkSync(outside, path.join(f.dir, 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(f.start('', { logFile: 'alias/new/log.txt' }), { code: 'invalid_host_capability_input' });
+  assert.deepEqual(fs.readdirSync(outside), []);
 });
