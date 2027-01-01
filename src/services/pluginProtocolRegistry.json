@@ -469,7 +469,9 @@
       "outputSchema": "message.submit.output@1",
       "sideEffect": "external-message",
       "requiresConsent": true,
-      "enabled": false
+      "enabled": false,
+      "deprecated": true,
+      "replacement": "message.send@1"
     },
     "pat.ack@1": {
       "inputSchema": "pat.ack.input@1",

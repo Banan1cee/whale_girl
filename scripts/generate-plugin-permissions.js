@@ -19,6 +19,10 @@ function render() {
     'const _pluginMinTimeout = ' + limits.minExecutionTimeoutMs + ';',
     'const _pluginMaxTimeout = ' + limits.maxExecutionTimeoutMs + ';',
     'const pluginDisabledCalls =' + names(declared.filter(key => calls[key].enabled === false)) + ';',
+    'const pluginDeprecatedCalls = <String, String>{',
+    ...declared.filter(key => calls[key].deprecated).map(key =>
+      '  ' + literal(key) + ': ' + literal(calls[key].replacement) + ','),
+    '};',
     'const _chatDataProviders =' + names(Object.keys(providers).filter(key =>
       key.startsWith('chat.') && providers[key].dataAccess?.length)) + ';', '',
   ];

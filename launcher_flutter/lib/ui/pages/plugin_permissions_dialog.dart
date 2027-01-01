@@ -98,7 +98,9 @@ Future<PluginInstallPermissions?> showPluginPermissionsDialog(
               const H2('宿主调用'),
               for (final key
                   in manifest.calls.where(pluginDisabledCalls.contains))
-                Small('$key（宿主未开放）'),
+                Small(pluginDeprecatedCalls.containsKey(key)
+                    ? '$key 已弃用，不会授权。请插件作者改用 ${pluginDeprecatedCalls[key]}。'
+                    : '$key（宿主未开放）'),
               for (final key in manifest.availableCalls)
                 LauncherCheckbox(
                   value: calls.contains(key),
