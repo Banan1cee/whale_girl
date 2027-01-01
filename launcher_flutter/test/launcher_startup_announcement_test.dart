@@ -28,6 +28,17 @@ void main() {
       // 保留真实启动分支，首帧的关闭保护需要与公告检查一同运行。
       const channel = MethodChannel('window_manager');
       final messenger = tester.binding.defaultBinaryMessenger;
+      const tray = MethodChannel('tray_manager');
+      final trayCalls = <String>[];
+      messenger.setMockMethodCallHandler(tray, (call) async {
+        trayCalls.add(call.method);
+        if (!popup) throw MissingPluginException();
+        if (call.method == 'setIcon') {
+          expect(call.arguments['iconPath'], endsWith('app_icon.ico'));
+        }
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(tray, null));
       final closeGuards = <bool>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method != 'setPreventClose') throw MissingPluginException();
@@ -86,6 +97,13 @@ void main() {
       }
 
       await start();
+      expect(trayCalls, contains('setIcon'));
+      if (popup) {
+        expect(trayCalls,
+            containsAllInOrder(['setIcon', 'setToolTip', 'setContextMenu']));
+      } else {
+        expect(trayCalls, isNot(contains('setContextMenu')));
+      }
       if (popup) {
         await waitFor(() => find.text(noticeTitle).evaluate().isNotEmpty);
         expect(find.text(noticeTitle), findsOneWidget);
@@ -110,6 +128,8 @@ void main() {
       final saved = await tester.runAsync(() => reader.loadFeed());
       expect(saved?.readIds, contains(noticeId));
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      if (popup) expect(trayCalls.last, 'destroy');
       await start();
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();

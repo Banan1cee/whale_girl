@@ -19,7 +19,7 @@ import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 import 'package:window_manager/window_manager.dart';
 
 void main() {
-  testWidgets('Windows 表单保存失败保留窗口，重试完成后只请求一次原生关闭', (tester) async {
+  testWidgets('Windows 取消或后台保留窗口，退出保存失败能重试且只关闭一次', (tester) async {
     tester.view.physicalSize = const Size(1280, 820);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -38,6 +38,7 @@ void main() {
     );
     addTearDown(controller.dispose);
     final calls = <MethodCall>[];
+    var minimized = false;
     final dispatcher = PlatformDispatcher.instance;
     final previous = dispatcher.onError;
     addTearDown(() => dispatcher.onError = previous);
@@ -46,6 +47,9 @@ void main() {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
+      if (call.method == 'isMinimized') return minimized;
+      if (call.method == 'minimize') minimized = true;
+      if (call.method == 'restore') minimized = false;
       return true;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -72,17 +76,37 @@ void main() {
     ));
     await tester.pumpAndSettle();
     final listener = tester.state(find.byType(LauncherShell)) as WindowListener;
-    key.currentState!.changed();
-    listener.onWindowClose();
-    await tester.pumpAndSettle();
+    Future<void> choose(String action) async {
+      listener.onWindowClose();
+      listener.onWindowClose();
+      await tester.pumpAndSettle();
+      expect(find.text('最小化到后台'), findsOneWidget);
+      expect(find.text('退出鲸鲸'), findsOneWidget);
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+    }
+
+    await choose('取消');
+    expect(controller.exiting, isFalse);
+    expect(attempts, 0);
+    await choose('最小化到后台');
+    expect(attempts, 0);
+    expect(minimized, isTrue);
+    expect(controller.exiting, isFalse);
+    // 不启动定时保存，单独验证退出路径触发的持久化。
+    key.currentState!.restoreDraft();
+    await choose('退出鲸鲸');
+    expect(minimized, isFalse);
+    expect(calls.where((c) => c.method == 'restore'), hasLength(1));
     expect(find.textContaining('尚未保存'), findsOneWidget);
     expect(controller.exiting, isFalse);
-    expect(calls, isEmpty);
-    listener.onWindowClose();
+    await choose('退出鲸鲸');
     listener.onWindowClose();
     await tester.pump();
     expect(attempts, 2);
-    expect(calls, isEmpty);
+    expect(calls.map((c) => c.method),
+        everyElement(isIn(['isMinimized', 'restore', 'focus', 'minimize'])));
+    calls.clear();
     retry.complete();
     await tester.pumpAndSettle();
     expect(controller.exiting, isTrue);
