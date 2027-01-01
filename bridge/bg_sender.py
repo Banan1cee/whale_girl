@@ -444,7 +444,7 @@ def _wake_with_hotkey(hwnd, log=None):
         return False
 
 
-def _ensure_tree(hwnd, log=None, unhide=True, want_edit=False, wake=True):
+def _ensure_tree(hwnd, log=None, unhide=True, want_edit=False, wake=True, need_value=False):
     """保证控件树是物化的，返回一次 `read_ui()` 结果。
 
     顺序：
@@ -460,6 +460,10 @@ def _ensure_tree(hwnd, log=None, unhide=True, want_edit=False, wake=True):
     log = log or _noop
 
     info = read_ui(hwnd)
+    # 切换会话后和正文输入后只能读一次新快照。等待与核对必须交给掌握会话、
+    # 时限和取消状态的调用方，不能在这里跳过中间快照或触发全局设置、热激活。
+    if need_value:
+        return info
     if wake and len(info["nodes"]) <= 1:
         log("后台通道：控件树只有 %d 个节点，直接唤醒微信（跳过 SPI/gate 空转）"
             % len(info["nodes"]))
@@ -909,6 +913,15 @@ def _target_composer(info, chat):
     return info.get("edit") is not None and (not chat or _chat_is_target(info.get("chat"), chat)[0])
 
 
+def _wrong_root(info, hwnd):
+    """树消失可以再读，已读到其他窗口或失效根则必须停止。"""
+    root = info.get("ctrl")
+    try:
+        return root is not None and int(root.NativeWindowHandle) != hwnd
+    except Exception:
+        return True
+
+
 def _composer_key(hwnd, info):
     """输入前固定进程、原始标题及控件实例。控件重建后宁可放弃清理。"""
     try:
@@ -966,6 +979,7 @@ def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15,
         # stalled timer must not turn a bounded UIA wait into an unbounded loop.
         max_reads = max(attempts, min(64, int(max(0.0, deadline - time.monotonic())
                                       / max(0.001, gap)) + 2))
+    recovered = False
     for attempt in range(max_reads):
         if should_stop and should_stop():
             return info, observed, False
@@ -980,6 +994,24 @@ def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15,
             if deadline is not None and time.monotonic() >= deadline:
                 return info, observed, False
         info = read_ui(hwnd)
+        # 原生读取也可能阻塞。过期的完整正文不能交给调用方当作提交凭据。
+        if (_wrong_root(info, hwnd) or (should_stop and should_stop())
+                or (deadline is not None and time.monotonic() >= deadline)):
+            return {}, None, False
+        # 微信 4.2.2.16 可能先丢失 Value，再撤销整棵树。仅正文限时回读可恢复一次。
+        # 已读到其他会话时直接停止，恢复期间不切换窗口、不重写正文。
+        if (deadline is not None and not recovered and info.get("value") is None
+                and (not info.get("chat") or _target_composer(info, chat))
+                and (info.get("edit") is not None or len(info.get("nodes", ())) < MIN_NODES)):
+            recovered = True
+            info = _ensure_tree(hwnd, unhide=False, wake=False, want_edit=True, need_value=True)
+            if _wrong_root(info, hwnd) or (should_stop and should_stop()) or time.monotonic() >= deadline:
+                return {}, None, False
+        if (recovered and not info.get("chat") and info.get("edit") is None
+                and len(info.get("nodes", ())) < MIN_NODES):
+            # 等待 Qt 重建，但沿用原来的次数和截止时间，不重新输入。
+            previous = observed = None
+            continue
         if not _target_composer(info, chat):
             return info, None, False
         value = info.get("value")
@@ -989,7 +1021,7 @@ def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15,
         # WM_CHAR 逐字落入，UIA 连续读到同一段前缀也可能只是队列尚未排空。
         if attempt >= 3 and value == previous and observed:
             if not expected.startswith(observed):
-                return info, observed, True
+                return info, observed, not recovered
             # A stable prefix can still be WM_CHAR messages waiting in Qt's
             # queue. With a send deadline, wait for the original write to land;
             # never append a guessed suffix or replace a possibly user-edited draft.
@@ -1855,7 +1887,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
     use_value = foreground_guard is not None or version in uia_tree.WHOLE_TEXT_VERSIONS or "\n" in text
     foreground_value = foreground_guard is not None or (use_value and _has_foreground(hwnd))
     background_value = use_value and not foreground_value
-    guard = foreground_guard or (background_guard if use_value else None)
+    # 旧版逐字投递在等待控件恢复期间同样可能换号或撤权。
+    guard = foreground_guard or background_guard
     if foreground_value:
         if not _has_foreground(hwnd):
             return False, "foreground_required"
@@ -1922,9 +1955,18 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 return False, reason
 
             info = read_ui(hwnd)                   # 切过会话要重读（按钮位置会变）
-            if info["edit"] is None and foreground_guard is None:
-                # 点完会话后微信会重建一次控件树（实测 150 → 81 再回来），补一次物化
-                info = _ensure_tree(hwnd, log=log, unhide=False, wake=False)
+            if _wrong_root(info, hwnd):
+                return False, "gate_changed"
+            if foreground_guard is None and (info["edit"] is None or (
+                    info.get("value") is None and _target_composer(info, chat))):
+                if stopped() or not operation.can_continue():
+                    return False, "gate_changed"
+                chat = chat or info.get("chat")
+                if not chat or (info.get("chat") and not _chat_is_target(info["chat"], chat)[0]):
+                    return False, "chat_mismatch"
+                info = _ensure_tree(hwnd, log=log, unhide=False, wake=False, want_edit=True, need_value=True)
+                if _wrong_root(info, hwnd) or stopped() or not operation.can_continue():
+                    return False, "gate_changed"
             # 导航期间用户可能重新最小化微信，旧的 UIA 矩形仍然可读。
             if user32.IsIconic(hwnd):
                 return False, "minimized"
@@ -1997,7 +2039,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 current = read_ui(hwnd)
                 if user32.IsIconic(hwnd):
                     return False, "input_dirty" if draft_dirty else "minimized"
-                if not _target_composer(current, chat) or not _is_blank(current.get("value")):
+                if (_wrong_root(current, hwnd) or not _target_composer(current, chat)
+                        or not _is_blank(current.get("value"))):
                     return False, "input_dirty" if attempt else "input_not_empty"
                 expected = _composer_text(_expected_text(text, mode, strip_unencodable))
                 if not expected:
@@ -2078,7 +2121,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 mode = confirmed
 
             info = read_ui(hwnd)
-            if not _target_composer(info, chat) or not matches_text(info.get("value"), expected):
+            if (_wrong_root(info, hwnd) or not _target_composer(info, chat)
+                    or not matches_text(info.get("value"), expected)):
                 return abort()
             if skipped:
                 log("后台通道：GBK 编不了 %d 个字符，已跳过" % len(skipped))
@@ -2102,7 +2146,8 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if chat and not _chat_is_target(info.get("chat"), chat)[0]:
                     sender.end_input()
                     return False, "chat_mismatch"
-                if not _target_composer(info, chat) or not matches_text(info.get("value"), expected):
+                if (_wrong_root(info, hwnd) or not _target_composer(info, chat)
+                        or not matches_text(info.get("value"), expected)):
                     return abort()
                 xy = info.get("send_xy")
                 button = info.get("send_button")
@@ -2112,8 +2157,10 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 # 复核期间用户可能接管输入或弹出另一个对话框，旧坐标不能复用。
                 info = read_ui(hwnd)
                 xy, button = info.get("send_xy"), info.get("send_button")
-                if (not _target_composer(info, chat) or not matches_text(info.get("value"), expected)
-                        or not xy or button is None or not button.IsEnabled):
+                if (_wrong_root(info, hwnd) or not _target_composer(info, chat)
+                        or not matches_text(info.get("value"), expected)
+                        or not xy or ((use_value or require_button) and button is None)
+                        or (button is not None and not button.IsEnabled)):
                     return abort()
             if draft_key and (_composer_key(hwnd, info) != draft_key or info.get('value') != text):
                 return abort()
@@ -2162,7 +2209,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                     break
                 info = read_ui(hwnd)
                 v = info.get("value")
-                if not _target_composer(info, chat) or v is None:
+                if _wrong_root(info, hwnd) or not _target_composer(info, chat) or v is None:
                     log("后台通道：发送后无法确认原会话输入框，按已提交处理（避免重复）")
                     return True, "sent_unverified"
                 # 点击后即使读到同名会话的空框，也要确认仍是写入时的进程与控件。
