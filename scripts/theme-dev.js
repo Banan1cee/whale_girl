@@ -485,7 +485,7 @@ function previewServer(directory) {
 
 // 启动走独立的运行时接口。和分区命令分开列出，避免作者误用 features.run。
 const runtimeSections = new Map([
-  ['status.overview', '工作台 启动鲸鲸 重试启动 启动失败 启动按钮 runtime.start'],
+  ['status.overview', '工作台首页 启动鲸鲸 重试启动 启动失败 启动按钮 运行控制 #power runtime.start'],
   ['diagnostics.checks', '运行诊断 启动鲸鲸 重试启动 启动失败 启动按钮 runtime.start']
 ]);
 
@@ -529,6 +529,16 @@ function locateFeature(directory, id) {
       declared:(theme.permissions || []).includes('runtime.control'),
       requiresUserAction:true
     };
+  }
+  // 首页电源按钮在分区之外。仅当页面、控件和脚本都匹配参考工程时才补充这些路径。
+  if (split && id === 'status.overview' && surface.script &&
+      /<button\b[^>]*\sid=["']power["']/.test(files.get(surface.entry)?.toString('utf8')) &&
+      files.get(surface.script)?.includes('#power')) {
+    const button = {selector:'#power', edit:surface.entry, handler:surface.script};
+    if (files.get('ui/style.css')?.includes('#power.start-now')) button.style = 'ui/style.css';
+    if (files.get('ui/runtime.js')?.includes('启动鲸鲸')) button.label = 'ui/runtime.js';
+    if (files.get('ui/controls.js')?.includes('runtimeMenu')) button.menu = 'ui/controls.js';
+    result.homeButton = button;
   }
   return result;
 }

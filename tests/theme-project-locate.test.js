@@ -30,6 +30,15 @@ try {
       assert.match(matches, word === '运行诊断' ? /^diagnostics\.checks\t/m : /^status\.overview\t/m, word);
     }
     const overview = locateFeature(directory, 'status.overview');
+    if (directory === desktop) {
+      assert.deepEqual(overview.homeButton, {
+        selector:'#power', edit:'ui/index.html', handler:'ui/app.js',
+        style:'ui/style.css', label:'ui/runtime.js', menu:'ui/controls.js'
+      });
+      const found = execFileSync(process.execPath,[cli,'list','工作台首页'],{cwd:directory,encoding:'utf8'});
+      assert.match(found,/^status\.overview\t/m);
+    } else assert.equal(overview.homeButton,undefined);
+    assert.equal(locateFeature(directory,'diagnostics.checks').homeButton,undefined);
     assert.deepEqual(overview.start, {
       method:'runtime.start', permission:'runtime.control',
       declared:validate(directory).theme.permissions.includes('runtime.control'),
@@ -51,6 +60,9 @@ try {
   assert.throws(()=>locateFeature(starter, 'unknown.page'), /Unknown feature/);
   assert.throws(()=>locateFeature(partial,'diagnostics.checks'), /No HTML surface/);
   assert.equal(locateFeature(partial,'status.overview').entryHtml, 'ui/status.html');
+  const entry = path.join(desktop,'ui/index.html');
+  fs.writeFileSync(entry,fs.readFileSync(entry,'utf8').replace('id="power"','id="custom-action"'));
+  assert.equal(locateFeature(desktop,'status.overview').homeButton,undefined);
 
   // 只读取开发工具的状态数据，不安装客户端、不构造按钮或调用业务命令。
   const window = {};
