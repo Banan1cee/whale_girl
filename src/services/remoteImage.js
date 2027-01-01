@@ -4,22 +4,18 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { fetchMedia, mediaUrl } = require('./publicMedia');
+
 const HOST = 'api.gengwiki.com';
 const MAX_BYTES = 1024 * 1024;
 const MAX_SIDE = 500;
-const TIMEOUT_MS = 10000;
-const STICKER_PATH = /^\/v1\/stickers\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/image$/i;
 
 function fail(code, statusCode = 400) {
   return Object.assign(new Error(code), { code, statusCode });
 }
 
 function stickerUrl(value) {
-  let url;
-  try { url = new URL(String(value || '')); } catch { throw fail('invalid_image_url'); }
-  if (url.protocol !== 'https:' || url.hostname !== HOST || url.port || url.username || url.password
-    || url.search || url.hash || !STICKER_PATH.test(url.pathname)) throw fail('invalid_image_url');
-  return url;
+  return mediaUrl(value, 'image');
 }
 
 function imageMeta(bytes) {
@@ -67,48 +63,17 @@ function validateImage(bytes) {
   return { ...meta, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
 }
 
-async function fetchImage(value, { fetchImpl = globalThis.fetch, signal, timeoutMs = TIMEOUT_MS } = {}) {
-  const url = stickerUrl(value);
-  if (typeof fetchImpl !== 'function') throw fail('image_download_failed', 503);
-  const controller = new AbortController();
-  let timedOut = false;
-  const abort = () => controller.abort();
-  signal?.addEventListener('abort', abort, { once: true });
-  if (signal?.aborted) abort();
-  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
-  try {
-    const response = await fetchImpl(url.href, { method: 'GET', redirect: 'manual', signal: controller.signal });
-    if (response.status >= 300 && response.status < 400) throw fail('image_redirect_blocked');
-    if (!response.ok) throw fail('image_download_failed', response.status === 429 ? 429 : 502);
-    const type = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(type)) throw fail('invalid_image');
-    if (Number(response.headers.get('content-length')) > MAX_BYTES) throw fail('image_too_large', 413);
-    const reader = response.body?.getReader();
-    if (!reader) throw fail('invalid_image');
-    const chunks = [];
-    let bytes = 0;
-    for (;;) {
-      const { done, value: chunk } = await reader.read();
-      if (done) break;
-      bytes += chunk.byteLength;
-      if (bytes > MAX_BYTES) throw fail('image_too_large', 413);
-      chunks.push(Buffer.from(chunk));
-    }
-    const body = Buffer.concat(chunks);
-    return { url: url.href, body, ...validateImage(body) };
-  } catch (err) {
-    if (controller.signal.aborted) throw fail(timedOut ? 'image_timeout' : 'image_download_aborted', timedOut ? 504 : 499);
-    if (err?.code) throw err;
-    throw fail('image_download_failed', 502);
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', abort);
-  }
+async function fetchImage(value, { fetchImpl, signal, timeoutMs } = {}) {
+  const { hostname, body } = await fetchMedia(value, {
+    kind: 'image', types: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+    maxBytes: MAX_BYTES, fetchImpl, signal, timeoutMs,
+  });
+  return { folder: hostname === HOST ? '梗Wiki' : '.plugin-outbox', body, ...validateImage(body) };
 }
 
 function saveImage(root, image) {
   if (!root || !path.isAbsolute(root)) throw fail('image_root_invalid', 500);
-  const dir = path.join(root, '梗Wiki');
+  const dir = path.join(root, image.folder === '.plugin-outbox' ? image.folder : '梗Wiki');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, image.sha256 + image.ext);
   if (!fs.existsSync(file)) {

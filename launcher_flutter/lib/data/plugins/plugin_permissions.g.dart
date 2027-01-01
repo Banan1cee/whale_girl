@@ -5,6 +5,10 @@ part of 'plugin_market_service.dart';
 const _pluginMinTimeout = 100;
 const _pluginMaxTimeout = 120000;
 const pluginDisabledCalls = <String>{'message.submit@1'};
+const pluginIndependentlyApprovedCalls = <String>{'message.sendCover@1', 'message.sendImage@1', 'message.sendAudio@1'};
+const pluginDeprecatedCalls = <String, String>{
+  'message.submit@1': 'message.send@1',
+};
 const _chatDataProviders = <String>{'chat.generate@1', 'chat.reply@1', 'chat.pre_reply@1', 'chat.prompt@1', 'chat.before_send@1', 'chat.received@1'};
 
 const _providersByLevel = <int, Set<String>>{
@@ -53,6 +57,7 @@ const _callsByLevel = <int, Set<String>>{
     'message.send@1',
     'message.sendCover@1',
     'message.sendImage@1',
+    'message.sendAudio@1',
     'settings.read@1',
     'features.read@1',
     'features.control@1',

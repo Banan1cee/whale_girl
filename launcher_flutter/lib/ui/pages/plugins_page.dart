@@ -3041,13 +3041,13 @@ class PluginSettingsEditor extends StatefulWidget {
 
 class PluginSettingsEditorState extends State<PluginSettingsEditor> {
   bool _raw = false;
+  late final _schema = widget.item.manifest.editableSettingsSchema;
   void discardDraft() => widget.drafts.close(_draftScope);
   late final String _draftScope = _scope();
 
   String _scope() {
-    final schema = widget.item.manifest.settingsSchema;
     final digest = sha256
-        .convert(utf8.encode(jsonEncode(schema ?? const <String, dynamic>{})))
+        .convert(utf8.encode(jsonEncode(_schema ?? const <String, dynamic>{})))
         .toString()
         .substring(0, 16);
     return 'launcher/plugin-settings/${widget.item.id}/$digest';
@@ -3056,13 +3056,13 @@ class PluginSettingsEditorState extends State<PluginSettingsEditor> {
   @override
   void initState() {
     super.initState();
-    final initialRaw =
-        const JsonEncoder.withIndent('  ').convert(widget.current);
+    final initialRaw = const JsonEncoder.withIndent('  ')
+        .convert(widget.item.manifest.editableSettings(widget.current));
     widget.drafts.open(_draftScope, <String, Object?>{'raw': initialRaw});
     final draft = widget.drafts.read(_draftScope);
     _editor.text = '${draft['raw'] ?? initialRaw}';
     _editor.addListener(_stageRawDraft);
-    final schema = widget.item.manifest.settingsSchema;
+    final schema = _schema;
     if (schema != null) {
       try {
         final value = jsonDecode(_editor.text);
@@ -3103,7 +3103,7 @@ class PluginSettingsEditorState extends State<PluginSettingsEditor> {
       if (value is! Map<String, dynamic>) {
         throw const FormatException('设置必须是 JSON 对象');
       }
-      final schema = widget.item.manifest.settingsSchema;
+      final schema = _schema;
       if (schema != null) validatePluginSettings(schema, value);
       final submitted = Map<String, dynamic>.from(value);
       final submittedRaw = _editor.text;
@@ -3139,7 +3139,9 @@ class PluginSettingsEditorState extends State<PluginSettingsEditor> {
           children: [
             const Small('保存设置只更新 settings 快照，不会重新选择或扩大权限集合。'),
             const SizedBox(height: 12),
-            if (widget.item.manifest.settingsSchema != null) ...[
+            if (widget.item.manifest.hasNetworkAgent)
+              const Small('联网 Agent 获得授权后自动查询，仍遵循聊天工具和联网总开关。'),
+            if (_schema != null) ...[
               LauncherButton(_raw ? '返回表单' : '编辑原始 JSON',
                   onPressed: _busy
                       ? null
@@ -3150,8 +3152,7 @@ class PluginSettingsEditorState extends State<PluginSettingsEditor> {
                               throw const FormatException('设置必须是 JSON 对象');
                             }
                             if (_raw) {
-                              validatePluginSettings(
-                                  widget.item.manifest.settingsSchema!, value);
+                              validatePluginSettings(_schema, value);
                             }
                             setState(() {
                               _raw = !_raw;
@@ -3163,9 +3164,9 @@ class PluginSettingsEditorState extends State<PluginSettingsEditor> {
                         }),
               const SizedBox(height: 8),
             ],
-            if (!_raw && widget.item.manifest.settingsSchema != null)
+            if (!_raw && _schema != null)
               PluginSettingsForm(
-                  schema: widget.item.manifest.settingsSchema!,
+                  schema: _schema,
                   value: jsonDecode(_editor.text) as Map<String, dynamic>,
                   enabled: !_busy,
                   onChanged: (value) {

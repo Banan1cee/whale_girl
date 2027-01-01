@@ -1725,8 +1725,10 @@ class BackgroundStickerTests(unittest.TestCase):
     def test_text_only_mode_does_not_open_voice_or_cover_recording(self):
         self.media.bg._running_wechat_version.return_value = (4, 2, 2, 16)
         engine = Obj(BACKGROUND_SEND=True, BG_SEND={'enabled': True, 'fallback': True},
-                     voice_reply=Mock(), log=Mock())
+                     CURRENT_CONFIG={}, DATA_DIR='fixture-data', voice_reply=Mock(), log=Mock())
         cover = Mock()
+        cover.configured_root.side_effect = ValueError('missing cover directory')
+        cover.plugin_wave.side_effect = ValueError('missing plugin audio')
         with patch.dict(sys.modules, engine=engine, cover_audio=cover):
             spec = importlib.util.spec_from_file_location('uia_voice_fixture', ROOT / 'bridge' / 'voice_mixin.py')
             fixture = importlib.util.module_from_spec(spec)
@@ -1735,12 +1737,16 @@ class BackgroundStickerTests(unittest.TestCase):
         bot.ACCOUNT = {'hwnd': 100}
         bot.group_is_alive = bot.account_send_allowed = bot.send_policy_allows = lambda *args: True
         for method, args in ((bot.send_voice_reply, ('text', 'Peer', 'peer')),
-                             (bot.send_cover_reply, ('cover', 'file', 'digest', 1, 'Peer', 'peer'))):
-            outcome = {}
-            self.assertFalse(method(*args, outcome=outcome))
-            self.assertEqual(outcome['Status'], 'failed')
-            self.assertIn('后台仅发送文字', outcome['Error'])
-            self.assertIn('4.2.2.16', outcome['Error'])
+                             (bot.send_cover_reply, ('cover', 'file', 'digest', 1, 'Peer', 'peer')),
+                             (bot.send_audio_reply, ('a' * 32, 'digest', 1, 'Peer', 'peer'))):
+            with self.subTest(method=method.__name__):
+                outcome = {}
+                self.assertFalse(method(*args, outcome=outcome))
+                self.assertEqual(outcome['Status'], 'failed')
+                self.assertIn('后台仅发送文字', outcome['Error'])
+                self.assertIn('4.2.2.16', outcome['Error'])
+        cover.configured_root.assert_not_called()
+        cover.plugin_wave.assert_not_called()
         engine.voice_reply.deliver.assert_not_called()
         cover.deliver.assert_not_called()
         self.media.session.assert_not_called()

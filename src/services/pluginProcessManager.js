@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { pluginDataPath } = require('./pluginDataPath');
 const { spawn, execFile } = require('node:child_process');
 const { randomUUID, createHash } = require('node:crypto');
 const { capturePluginAuthorization, isPluginTaskAuthorized } = require('./pluginTaskAuthorization');
@@ -56,37 +57,45 @@ class PluginProcessManager {
     }
     const running = [...this.jobs.values()].filter(active);
     if (running.length >= 8 || running.filter(job => job.pluginId === authorization.pluginId).length >= 2) throw error('plugin_process_limit');
-    if (!path.isAbsolute(input.command) || input.command.includes('\0')
-      || input.args.some(arg => arg.includes('\0'))) throw error('invalid_host_capability_input');
-    const cwd = input.cwd || plugin.pluginData;
-    if (!path.isAbsolute(cwd)) throw error('invalid_host_capability_input');
+    if (input.command.includes('\0') || input.args.some(arg => arg.includes('\0'))
+      || input.cwd?.includes('\0')) throw error('invalid_host_capability_input');
+    // 兼容原有绝对路径，不在 PATH 搜索未指定路径的程序。
+    if (!path.isAbsolute(input.command) && !/[\\/]/.test(input.command)) throw error('invalid_host_capability_input');
+    const command = path.isAbsolute(input.command) ? input.command
+      : pluginDataPath(plugin.pluginData, input.command, 'file');
+    const cwd = input.cwd && path.isAbsolute(input.cwd) ? input.cwd
+      : pluginDataPath(plugin.pluginData, input.cwd || '.', 'directory');
     const env = pluginEnvironment(input.env || {});
-    let logFile;
-    if (input.logFile) {
-      const target = path.resolve(plugin.pluginData, input.logFile);
-      const relative = path.relative(plugin.pluginData, target);
-      if (!relative || relative.startsWith('..') || path.isAbsolute(relative)
-        || (() => { const root = fs.realpathSync(plugin.pluginData); const parent = fs.realpathSync(path.dirname(target)); const rel = path.relative(root, parent); return rel.startsWith('..') || path.isAbsolute(rel); })()
-        || (fs.existsSync(target) && (!fs.lstatSync(target).isFile() || fs.lstatSync(target).isSymbolicLink()))) {
-        throw error('invalid_host_capability_input');
-      }
-      logFile = target;
-    }
+    const logFile = input.logFile ? pluginDataPath(plugin.pluginData, input.logFile, 'log') : null;
+    // 固定文件描述符，防止子进程运行期间替换日志路径后写入其他文件。
+    let logFd = logFile ? fs.openSync(logFile, fs.constants.O_WRONLY | fs.constants.O_CREAT |
+      fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW || 0), 0o600) : null;
+    const closeLog = () => {
+      if (logFd !== null) { fs.closeSync(logFd); logFd = null; }
+    };
+    let written = logFd === null ? 0 : fs.fstatSync(logFd).size;
     const job = { ...authorization, pluginCall: 'process.start@1', taskId: randomUUID(),
       requestKey: input.requestKey, signature, status: 'starting', startedAt: Date.now() };
     this.jobs.set(job.taskId, job);
     // 子进程由宿主创建，脱离一次性 worker 的进程树；终止责任留在此管理器。
-    const child = spawn(input.command, input.args, { cwd, env, shell: false,
-      windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    let child;
+    try {
+      child = spawn(command, input.args, { cwd, env, shell: false,
+        windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch {
+      closeLog();
+      this.jobs.delete(job.taskId);
+      throw error('plugin_process_spawn_failed');
+    }
     job.child = child;
-    let written = logFile && fs.existsSync(logFile) ? fs.statSync(logFile).size : 0;
     const record = chunk => {
-      if (!logFile || written >= 4 * 1024 * 1024) return;
+      if (logFd === null || written >= 4 * 1024 * 1024) return;
       const part = chunk.subarray(0, 4 * 1024 * 1024 - written);
-      try { fs.appendFileSync(logFile, part); written += part.length; } catch { logFile = null; }
+      try { fs.appendFileSync(logFd, part); written += part.length; } catch { closeLog(); }
     };
     child.stdout.on('data', record); child.stderr.on('data', record);
     job.exited = new Promise(resolve => child.once('close', code => {
+      closeLog();
       clearTimeout(job.timer); job.finishedAt = Date.now(); job.exitCode = Number.isInteger(code) ? code : null;
       if (job.status !== 'stopping') job.status = code === 0 ? 'completed' : 'failed';
       else job.status = 'cancelled';
