@@ -208,3 +208,10 @@ test('桌面 IPC 非法路径在读取正文前拒绝，且无上游时仍返回
   assert.equal(unavailable.status, 503);
   assert.deepEqual(JSON.parse(unavailable.body), { ok: false, error: 'host_not_ready' });
 });
+
+test('IPv6 本机上游与内核生成的地址一致，只转发本机 API', () => {
+  assert.deepEqual(relayTarget('http://[::1]:8787', '/api/status?x=1'),
+    { hostname: '::1', port: '8787', path: '/api/status?x=1' });
+  assert.throws(() => relayTarget('http://[::2]:8787', '/api/status'), { code: 'plugin_relay_upstream_invalid' });
+  assert.throws(() => relayTarget('http://[::1]:8787', '/private'), { code: 'plugin_relay_path_invalid' });
+});

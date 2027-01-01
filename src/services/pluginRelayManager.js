@@ -32,12 +32,14 @@ function relayTarget(base, requestUrl) {
   } catch {
     throw failure('plugin_relay_upstream_invalid');
   }
+  // URL.hostname 保留 IPv6 方括号，http.request 的 hostname 参数要求裸地址。
+  const hostname = baseUrl.hostname === '[::1]' ? '::1' : baseUrl.hostname;
   if (baseUrl.protocol !== 'http:' || baseUrl.username || baseUrl.password
-    || !loopback(baseUrl.hostname) || baseUrl.pathname !== '/' || baseUrl.search || baseUrl.hash) {
+    || !loopback(hostname) || baseUrl.pathname !== '/' || baseUrl.search || baseUrl.hash) {
     throw failure('plugin_relay_upstream_invalid');
   }
   return {
-    hostname: baseUrl.hostname,
+    hostname,
     port: baseUrl.port || '80',
     path: relayPath(requestUrl),
   };
