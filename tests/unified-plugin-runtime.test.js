@@ -362,3 +362,29 @@ test('deadline includes queue time and an active timeout retires a busy Worker',
   await active;
   assert.equal(await runtime.invoke(flow, 'tool.run@1', 'ok'), 'ok');
 });
+
+test('插件只收到公开业务错误码，未知异常不透传路径或正文', async t => {
+  const { runtime, install } = setup(t);
+  const { PluginHost } = require('../src/services/pluginHost');
+  const host = new PluginHost({ config: {}, plugins: runtime });
+  runtime.hostCall = (name, ...args) => {
+    if (name === 'status.read@1') throw Object.assign(new Error('private path'), { code: 'private detail' });
+    return host.call(name, ...args);
+  };
+  install('errors', `exports.providers = { 'tool.run@1': async (_, {host}) => {
+    const responses = [];
+    for (const [name, input] of [
+      ['message.sendImage@1', {chatId:'peer', url:'http://localhost/a'}],
+      ['message.sendCover@1', {chatId:'peer', coverId:'clip'}],
+      ['message.send@1', {}],
+      ['status.read@1', {}],
+    ]) {
+      try { await host.call(name, input); }
+      catch (e) { responses.push([e.code, e.message]); }
+    }
+    return responses;
+  } };`, { calls: ['message.sendImage@1', 'message.sendCover@1', 'message.send@1', 'status.read@1'] });
+  const [flow] = runtime.installed();
+  const codes = ['invalid_image_url', 'cover_root_invalid', 'invalid_host_capability_input', 'host_call_failed'];
+  assert.deepEqual(await runtime.invoke(flow, 'tool.run@1', {}), codes.map(code => [code, code]));
+});
