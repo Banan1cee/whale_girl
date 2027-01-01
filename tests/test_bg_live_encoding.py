@@ -15,6 +15,49 @@ from bridge import bg_sender as bg
 
 
 class ComposerRecoveryTests(unittest.TestCase):
+    def test_recovery_only_reads_and_observes_intermediate_chat_change(self):
+        missing = dict(chat=None, edit=None, value=None, nodes=[])
+        ready = dict(chat='目标', edit=object(), value='正文', nodes=[1] * 150)
+        for second, expected in ((missing, True), (dict(ready, value=None), True),
+                                 (dict(ready, value=None, chat='其他'), False)):
+            with self.subTest(chat=second['chat']), \
+                    patch.object(bg, 'read_ui', side_effect=[missing, second, ready]) as read, \
+                    patch.object(bg, '_wake_with_hotkey') as wake, \
+                    patch.object(bg, 'user32') as win, \
+                    patch.object(bg._ScreenReader, 'enable') as spi, \
+                    patch.object(bg, '_gate_pulse') as activate, patch.object(bg.time, 'sleep'):
+                _, _, stable = bg._read_typed_composer(
+                    42, '目标', '正文', deadline=time.monotonic() + 5)
+                self.assertEqual(stable, expected)
+                self.assertEqual(read.call_count, 3 if expected else 2)
+                wake.assert_not_called()
+                win.ShowWindow.assert_not_called()
+                spi.assert_not_called()
+                activate.assert_not_called()
+
+    def test_slow_read_cannot_authorize_recovery_or_submission(self):
+        for value in (None, '正文'):
+            tick = [0.0]
+
+            def read(_hwnd):
+                tick[0] += 1.0
+                return dict(chat='目标', edit=object(), value=value, nodes=[1] * 150)
+
+            with self.subTest(value=value), patch.object(bg, 'read_ui', side_effect=read), \
+                    patch.object(bg, '_ensure_tree') as recover, \
+                    patch.object(bg.time, 'monotonic', side_effect=lambda: tick[0]):
+                info, observed, stable = bg._read_typed_composer(42, '目标', '正文', deadline=0.5)
+                self.assertEqual((info.get('value'), observed, stable), (None, None, False))
+                recover.assert_not_called()
+
+    def test_cancelled_read_does_not_start_recovery(self):
+        missing = dict(chat=None, edit=None, value=None, nodes=[])
+        with patch.object(bg, 'read_ui', return_value=missing) as read, \
+                patch.object(bg, '_ensure_tree') as recover:
+            self.assertFalse(bg._read_typed_composer(
+                42, '目标', '正文', deadline=time.monotonic() + 5, should_stop=lambda: read.called)[2])
+            recover.assert_not_called()
+
     def test_missing_tree_or_value_recovers_once(self):
         ready = dict(chat='目标', edit=object(), value='正文', nodes=[1] * 150)
         for missing in (dict(chat=None, edit=None, value=None, nodes=[]),
@@ -168,6 +211,49 @@ class BackgroundWindowFixture(unittest.TestCase):
 
 
 class LiveEncodingTests(BackgroundWindowFixture):
+    def test_background_recovery_preserves_window_and_never_replays_text(self):
+        original = bg.read_ui
+        for root, chat, expected_clicks in ((4242, '测试群', 1), (77, '测试群', 0), (4242, '其他', 0)):
+            self.state.update(actual='utf16', foreground=9876, text='', modes=[], clicks=0, sent=[])
+            reads = 0
+
+            def read(hwnd):
+                nonlocal reads
+                info = original(hwnd)
+                if self.state['modes']:
+                    reads += 1
+                    if reads == 1:
+                        info.update(value=None, edit=None, chat=None, nodes=[])
+                    elif reads == 2:
+                        info.update(ctrl=SimpleNamespace(NativeWindowHandle=root), chat=chat)
+                return info
+
+            with self.subTest(root=root, chat=chat), patch.object(bg, 'read_ui', side_effect=read), \
+                    patch.object(bg, '_ensure_tree', side_effect=lambda hwnd, **_: read(hwnd)):
+                result = self.send(char_mode='utf16', background_guard=lambda: True)
+                self.assertEqual(result[0], bool(expected_clicks))
+                self.assertEqual(self.state['clicks'], expected_clicks)
+                self.assertEqual(self.state['modes'], ['utf16'])
+                self.assertEqual(self.state['clears'], 0)
+
+    def test_revoked_background_permission_during_read_stops_legacy_click(self):
+        self.state.update(actual='utf16', foreground=9876, send_button=SimpleNamespace(IsEnabled=True))
+        original = bg.read_ui
+        allowed = [True]
+
+        def read(hwnd):
+            info = original(hwnd)
+            if self.state['modes'] and allowed[0]:
+                allowed[0] = False
+                info['value'] = None
+            return info
+
+        with patch.object(bg, 'read_ui', side_effect=read):
+            self.assertFalse(self.send(char_mode='utf16', background_guard=lambda: allowed[0])[0])
+        self.assertEqual(self.state['modes'], ['utf16'])
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertEqual(self.state['clears'], 0)
+
     def send(self, **kwargs):
         return bg.send('鲸鲸测试', chat='测试群', hwnd=4242, **kwargs)
 
