@@ -12,19 +12,20 @@ async function main() {
     const nodes = new Map();
     const makeNode = () => ({textContent: '', disabled: false, children: [],
       replaceChildren(...items) {this.children = items;},
-      addEventListener() {}});
+      addEventListener(event, callback) {this[event] = callback;}});
     for (const id of ['business-tools', 'sticker-summary', 'sticker-items', 'diagnostic-summary',
       'installed-plugins', 'plugin-summary', 'business-notice', 'refresh-business', 'rescan-stickers']) {
       assert.ok(html.includes(`id="${id}"`), `${name}: ${id}`);
       nodes.set('#' + id, makeNode());
     }
-    let pluginFailure = false, canRescan = true;
+    let rescanWrites = 0, denied = false, pluginFailure = false, canRescan = true;
     const context = vm.createContext({document: {querySelector: id => nodes.get(id), createElement: makeNode},
       whale: {
         capabilities: {get: async () => ({stickersWrite: canRescan})},
         stickers: {
           getStatus: async () => ({enabled: true, total: 1, categories: [{id: 'happy'}]}),
           list: async ({limit}) => {assert.equal(limit, 20); return [{label: '<b>分类</b>', tags: ['问候']}];},
+          rescan: async () => {if (denied) throw {code: 'PERMISSION_DENIED'}; rescanWrites++;},
         },
         diagnostics: {summary: async () => ({ready: true, hasError: false,
           counters: {received: 8, replied: 7, failed: 1}})},
@@ -42,14 +43,28 @@ async function main() {
     assert.match(nodes.get('#installed-plugins').children[0].textContent, /<script>title<\/script>/);
     assert.match(nodes.get('#diagnostic-summary').textContent, /接收 8 · 回复 7 · 失败 1/);
     const rescan = nodes.get('#rescan-stickers');
+    denied = true;
+    await rescan.click({currentTarget: rescan});
+    assert.equal(rescanWrites, 0);
+    assert.match(nodes.get('#business-notice').textContent, /PERMISSION_DENIED/);
+    assert.equal(rescan.disabled, false);
+    denied = false;
+    await rescan.click({currentTarget: rescan});
+    assert.equal(rescanWrites, 1);
+    assert.equal(nodes.get('#business-notice').textContent, '表情包已重新扫描。');
     pluginFailure = true;
     canRescan = false;
-    await context.refresh();
+    const button = nodes.get('#refresh-business');
+    const event = {currentTarget: button};
+    const pending = button.click(event);
+    event.currentTarget = null;
+    await pending;
+    assert.equal(button.disabled, false);
     assert.equal(rescan.disabled, true);
     assert.match(nodes.get('#plugin-summary').textContent, /PLUGINS_OPERATION_FAILED/);
     assert.match(nodes.get('#diagnostic-summary').textContent, /服务就绪/,
       'one unavailable business must not discard other summaries');
   }
-  console.log('HTML theme summary and escaping checks passed');
+  console.log('HTML theme business example tests passed');
 }
 main().catch(error => {console.error(error); process.exitCode = 1;});
