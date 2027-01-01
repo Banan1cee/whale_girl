@@ -89,13 +89,13 @@ class LinuxNavigationTests(unittest.TestCase):
              mock.patch('bridge_linux.atspi._click_action_index', return_value=None), \
              mock.patch('bridge_linux.atspi._walk', return_value=[frame]), \
              mock.patch('bridge_linux.login._visible', return_value=True), \
-             mock.patch('bridge_linux.atspi._bounds', side_effect=[(0, 0, 800, 600), (10, 30, 100, 40)]), \
+             mock.patch('bridge_linux.atspi._bounds', side_effect=[(0, 0, 800, 600), (0, 0, 800, 600), (10, 30, 100, 40)]), \
              mock.patch('bridge_linux.x11.X11WindowController', autospec=True) as controller, \
              mock.patch('bridge_linux.x11.map_atspi_bounds', return_value=(20, 60, 200, 80)) as mapped, \
              mock.patch('bridge_linux.atspi._mouse_click', return_value=True) as click, \
              mock.patch('bridge_linux.navigator.time.sleep'):
             self.assertTrue(adapter._activate('Target'))
-        controller.return_value.find_main_window.assert_called_once_with(123)
+        controller.return_value.find_main_window.assert_called_once_with(123, frame_bounds=(0, 0, 800, 600))
         controller.return_value.assert_foreground.assert_called_once()
         mapped.assert_called_once()
         click.assert_called_once_with((20, 60, 200, 80))
@@ -108,6 +108,26 @@ class LinuxNavigationTests(unittest.TestCase):
             with self.assertRaises(Exception) as raised:
                 adapter._activate('Target')
         self.assertEqual(raised.exception.code, 'search_ambiguous')
+        click.assert_not_called()
+
+    def test_same_named_row_moving_to_another_frame_does_not_trigger_click(self):
+        client = mock.Mock()
+        client.find_application.return_value.get_process_id.return_value = 123
+        adapter = AtspiNavigationAdapter(client)
+        rows = [SimpleNamespace(path=(i, 1, 0), name='Target', node=object()) for i in (0, 1)]
+        frames = [SimpleNamespace(path=(i,), node=object(), role='frame') for i in (0, 1)]
+        with mock.patch.object(adapter, '_rows', side_effect=[[rows[0]], [rows[1]]]), \
+             mock.patch('bridge_linux.atspi._click_action_index', return_value=None), \
+             mock.patch('bridge_linux.atspi._walk', return_value=frames), \
+             mock.patch('bridge_linux.login._visible', return_value=True), \
+             mock.patch('bridge_linux.atspi._bounds', side_effect=[(0, 0, 800, 600), (900, 0, 800, 600), (910, 30, 100, 40)]), \
+             mock.patch('bridge_linux.x11.X11WindowController', autospec=True) as controller, \
+             mock.patch('bridge_linux.atspi._mouse_click') as click, \
+             mock.patch('bridge_linux.navigator.time.sleep'):
+            controller.return_value.activate.return_value.bounds = (0, 0, 800, 600)
+            with self.assertRaises(Exception) as error:
+                adapter._activate('Target')
+        self.assertEqual(error.exception.code, 'session_changed')
         click.assert_not_called()
 
     def setUp(self):

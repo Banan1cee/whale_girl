@@ -89,7 +89,7 @@ def _inspect(request: dict) -> dict:
         checks['target'] = bool(nodes.title and AtspiNavigationAdapter(client).selected_row() == nodes.title)
         checks['draft'] = _clear(nodes.input_node)
         controller = X11WindowController()
-        window = controller.find_main_window(int(nodes.application.get_process_id()), nodes.title)
+        window = controller.find_main_window(int(nodes.application.get_process_id()), nodes.title, frame_bounds=nodes.frame_bounds)
         controller.assert_foreground(window)
         checks['focus'] = True
         return checks

@@ -100,6 +100,41 @@ class LinuxMediaTests(unittest.TestCase):
         controller.return_value.assert_foreground.assert_called()
         click.assert_called_once_with((1,2,30,20))
 
+    def test_image_rechecks_frame_and_pid_before_touching_clipboard(self):
+        for pid, bounds in ((124, (0, 0, 800, 600)), (123, (900, 0, 800, 600))):
+            with self.subTest(pid=pid, bounds=bounds):
+                client = mock.Mock(control=None)
+                original, fresh = mock.Mock(), mock.Mock()
+                for nodes in (original, fresh):
+                    nodes.title, nodes.editor_path = 'Target', (0, 1)
+                original.application.get_process_id.return_value = 123
+                original.frame_bounds = (0, 0, 800, 600)
+                fresh.application.get_process_id.return_value = pid
+                fresh.frame_bounds = bounds
+                client.nodes.side_effect = [original, fresh]
+                sender = ImageClipboardSender(client)
+                with mock.patch('bridge_linux.media.validate_media_file'), \
+                     mock.patch.object(sender, '_require', return_value='/tool'), \
+                     mock.patch('bridge_linux.media._clear', return_value=True), \
+                     mock.patch('bridge_linux.media.X11WindowController', autospec=True), \
+                     mock.patch('bridge_linux.media.subprocess.run') as run:
+                    with self.assertRaises(MediaError) as error:
+                        sender.send('/fixture.png', 'Target')
+                self.assertEqual(error.exception.code, 'foreground_target_changed')
+                run.assert_not_called()
+
+    def test_voice_button_belongs_to_the_composer_frame(self):
+        client = mock.Mock(control=None)
+        client.nodes.return_value.editor_path = (0, 2, 1)
+        button = mock.Mock(role='push button', path=(1, 3))
+        button.name = '发语音'
+        with mock.patch('bridge_linux.atspi._walk', return_value=[button]), \
+             mock.patch('bridge_linux.atspi._bounds', return_value=(1, 2, 3, 4)), \
+             mock.patch('bridge_linux.login._visible', return_value=True):
+            with self.assertRaises(MediaError) as error:
+                VoicePressSender(client)._voice_button('Target')
+        self.assertEqual(error.exception.code, 'voice_button_unavailable')
+
     def test_image_validation_uses_absolute_regular_file(self):
         root = Path(tempfile.mkdtemp(prefix="whale-linux-media-"))
         image = root / "image.png"
