@@ -98,14 +98,17 @@ test('异常长的队列项 id 会被截断到输出 schema 的 80 字符上限'
   assert.equal(out.confirmed, false);
 });
 
-test('message.sendImage@1 只下载受控梗 Wiki 图片并排入表情队列', async t => {
+for (const [url, folder] of [
+  ['https://api.gengwiki.com/v1/stickers/123e4567-e89b-42d3-a456-426614174000/image', '梗Wiki'],
+  ['https://cdn.example.org/art/42.png?expires=123&sig=a%2Fb', '.plugin-outbox'],
+]) test('message.sendImage@1 下载并排队 ' + folder, async t => {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'whale-send-image-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const queued = [];
   const runtime = {
     config: { root, sticker: { dir: 'data/stickers' } },
-    fetchImpl: async url => {
-      assert.equal(url, 'https://api.gengwiki.com/v1/stickers/123e4567-e89b-42d3-a456-426614174000/image');
+    fetchImpl: async requested => {
+      assert.equal(requested, url);
       return new Response(Buffer.from(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=',
         'base64',
@@ -123,18 +126,19 @@ test('message.sendImage@1 只下载受控梗 Wiki 图片并排入表情队列', 
   const out = await dispatcher.invokeHost('message.sendImage@1', {
     chatId: 'wxid_a',
     name: '测试会话',
-    url: 'https://api.gengwiki.com/v1/stickers/123e4567-e89b-42d3-a456-426614174000/image',
+    url,
   }, { plugin: { id: 'img', packageHash: 'h', epoch: 'e', authRevision: 'a', calls: ['message.sendImage@1'] } });
   assert.deepEqual(out, { id: 'sticker-1', status: 'queued', confirmed: false });
   assert.equal(queued.length, 1);
   assert.equal(queued[0].chat, '测试会话');
   assert.equal(queued[0].chatUsername, 'wxid_a', 'canonical chatId 必须单独交给桥接定位');
   assert.equal(queued[0].attribution.pluginCall, 'message.sendImage@1');
-  assert.match(queued[0].file, /data[\\/]stickers[\\/]梗Wiki[\\/][0-9a-f]{64}\.png$/);
+  assert.equal(path.dirname(queued[0].file), path.join(root, 'data', 'stickers', folder));
+  assert.match(path.basename(queued[0].file), /^[0-9a-f]{64}\.png$/);
   assert.equal(fs.existsSync(queued[0].file), true);
 });
 
-test('message.sendImage@1 拒绝非梗 Wiki URL、重定向和非图片', async t => {
+test('message.sendImage@1 拒绝不安全地址、重定向和非图片', async t => {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'whale-send-image-bad-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const runtime = {
@@ -148,6 +152,12 @@ test('message.sendImage@1 拒绝非梗 Wiki URL、重定向和非图片', async 
   await assert.rejects(dispatcher.invokeHost('message.sendImage@1', {
     chatId: 'c', url: 'http://api.gengwiki.com/v1/stickers/123e4567-e89b-42d3-a456-426614174000/image',
   }, { plugin }), { code: 'invalid_image_url' });
+  for (const url of ['https://localhost/a', 'https://127.1/a', 'https://[::1]/a',
+    'https://10.0.0.1/a', 'https://[::ffff:192.168.1.1]/a', 'https://169.254.169.254/a',
+    'https://user:pwd@example.org/a', 'file:///a.png', 'https://[fc00::1]/a']) {
+    await assert.rejects(dispatcher.invokeHost('message.sendImage@1', { chatId: 'c', url },
+      { plugin }), { code: 'invalid_image_url' });
+  }
   runtime.fetchImpl = async () => new Response('', { status: 302, headers: { location: 'https://example.com/' } });
   await assert.rejects(dispatcher.invokeHost('message.sendImage@1', {
     chatId: 'c', url: 'https://api.gengwiki.com/v1/stickers/123e4567-e89b-42d3-a456-426614174000/image',
@@ -386,4 +396,41 @@ test('message.sendImage@1 落盘后、入队前再次检查取消，不把任务
     remoteImage.saveImage = originalSave;
   }
   assert.deepEqual(queued, []);
+});
+
+test('远程图片下载在实际连接前拒绝解析到内网的域名', async t => {
+  const dns = require('node:dns');
+  const { fetchImage } = require('../src/services/remoteImage');
+  t.mock.method(dns, 'lookup', (host, options, callback) => {
+    assert.equal(host, 'cdn.example.org');
+    process.nextTick(callback, null, [{ address: '10.0.0.2', family: 4 }]);
+  });
+  await assert.rejects(fetchImage('https://cdn.example.org/image'), { code: 'invalid_image_url' });
+  assert.equal(dns.lookup.mock.callCount(), 1);
+});
+
+test('下载使用已检查的公网地址，不再解析，保留签名参数', async t => {
+  const dns = require('node:dns');
+  const https = require('node:https');
+  const { Readable } = require('node:stream');
+  const { EventEmitter } = require('node:events');
+  const { fetchImage } = require('../src/services/remoteImage');
+  const url = 'https://cdn.example.org/image?sig=a%2Fb';
+  const external = { address: '1.1.1.1', family: 4 };
+  t.mock.method(dns, 'lookup', (host, options, callback) => {
+    callback(null, [{ address: '::1', family: 6 }, external]);
+  });
+  t.mock.method(https, 'get', (href, options, respond) => {
+    assert.equal(href, url);
+    assert.equal(options.agent, false);
+    options.lookup('cdn.example.org', { all: true }, (err, addresses) => {
+      assert.ifError(err);
+      assert.deepEqual(addresses, [external]);
+      const stream = Readable.from([Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')]);
+      respond(Object.assign(stream, { statusCode: 200, headers: { 'content-type': 'image/gif' } }));
+    });
+    return new EventEmitter();
+  });
+  assert.equal((await fetchImage(url)).ext, '.gif');
+  assert.equal(dns.lookup.mock.callCount(), 1);
 });

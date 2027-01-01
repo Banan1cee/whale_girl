@@ -134,7 +134,7 @@ function create(runtime) {
       let image;
       try {
         image = await remoteImage.fetchImage(input.url, {
-          fetchImpl: runtime.fetchImpl || globalThis.fetch,
+          fetchImpl: runtime.fetchImpl,
           signal,
           ...(Number.isFinite(deadline) ? { timeoutMs: Math.max(1, Math.min(10000, deadline - Date.now())) } : {}),
         });
@@ -147,7 +147,7 @@ function create(runtime) {
       }
       throwIfStopped(signal, deadline);
       const root = stickers.stickerDir(runtime.config, runtime.config.root);
-      stickers.safeDirectory(path.join(root, '梗Wiki'));
+      stickers.safeDirectory(path.join(root, image.folder));
       const cachedFile = remoteImage.saveImage(root, image);
       throwIfStopped(signal, deadline);
       const authorization = {

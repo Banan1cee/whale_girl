@@ -429,7 +429,8 @@ class StickerService {
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
     const existing = this._activeTarget(chat, canonical, owner);
     if (existing) return { ...existing, deduplicated: true };
-    return this.add({ emotion: stickers.extraKey('梗Wiki'), path: file }, chat, canonical, '', 'queued', attribution);
+    const category = path.basename(path.dirname(file)) === '.plugin-outbox' ? 'plugin-image' : '梗Wiki';
+    return this.add({ emotion: stickers.extraKey(category), path: file }, chat, canonical, '', 'queued', attribution);
   }
 
   enqueueFile(source, chat, chatName = '', attribution = null) {
