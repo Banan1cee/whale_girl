@@ -51,7 +51,7 @@ function create(runtime) {
       const status = ['pending', 'retry', 'retrying'].includes(state) ? 'queued'
         : state === 'queued' || state === 'reserved' ? 'queued'
           : state === 'confirmed' ? 'done'
-            : state === 'cancelled' ? 'canceled'
+            : state === 'cancelled' || state === 'expired' ? 'canceled'
               : ['sending', 'done', 'failed', 'canceled', 'unconfirmed'].includes(state) ? state : 'unknown';
       const finishedAt = item?.finishedAt || ownedSticker?.at || 0;
       return { id: input.id, status, confirmed: status === 'done',

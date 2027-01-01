@@ -16,6 +16,8 @@ const PUBLIC_HOST_ERRORS = new Set([
   'host_input_limit', 'host_output_limit', 'host_capability_unavailable',
   'invalid_host_capability_input', 'host_capability_queue_limit', 'host_capability_reentrant',
   'capability_aborted', 'capability_shutdown', 'feature_control_forbidden', 'feature_control_not_allowed',
+  'account_not_verified', 'wechat_gateway_unavailable', 'memory_unavailable',
+  'moments_publisher_unavailable', 'reminder_not_found', 'plugin_relay_request_invalid', 'plugin_relay_timeout',
   'invalid_image_url', 'invalid_image', 'image_dimensions_invalid', 'image_too_large',
   'image_redirect_blocked', 'image_timeout', 'image_download_failed', 'image_download_aborted',
   'image_cache_invalid', 'image_root_invalid',

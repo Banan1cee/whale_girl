@@ -172,6 +172,15 @@ void main() {
             File('${item.installDirectory}/grant.json').readAsStringSync());
         expect(grant['approvedCalls'],
             unorderedEquals([...ordinary, ...selected]));
+        final kernel = await Process.run('node', [
+          '../tests/fixtures/read-plugin-grant.js',
+          market.dataDirectory,
+          item.id,
+        ]);
+        expect(kernel.exitCode, 0, reason: kernel.stderr.toString());
+        final snapshot = jsonDecode(kernel.stdout as String);
+        expect(snapshot, isNotNull);
+        expect(snapshot['calls'], unorderedEquals([...ordinary, ...selected]));
         final file = File('${item.installDirectory}/grant.json');
         await file.writeAsString(jsonEncode({
           ...grant as Map,

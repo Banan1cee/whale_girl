@@ -377,14 +377,16 @@ test('插件只收到公开业务错误码，未知异常不透传路径或正�
       ['message.sendImage@1', {chatId:'peer', url:'http://localhost/a'}],
       ['message.sendCover@1', {chatId:'peer', coverId:'clip'}],
       ['message.send@1', {}],
+      ['wechat.status@1', {}],
       ['status.read@1', {}],
     ]) {
       try { await host.call(name, input); }
       catch (e) { responses.push([e.code, e.message]); }
     }
     return responses;
-  } };`, { calls: ['message.sendImage@1', 'message.sendCover@1', 'message.send@1', 'status.read@1'] });
+  } };`, { calls: ['message.sendImage@1', 'message.sendCover@1', 'message.send@1', 'wechat.status@1', 'status.read@1'] });
   const [flow] = runtime.installed();
-  const codes = ['invalid_image_url', 'cover_root_invalid', 'invalid_host_capability_input', 'host_call_failed'];
+  const codes = ['invalid_image_url', 'cover_root_invalid', 'invalid_host_capability_input',
+    'wechat_gateway_unavailable', 'host_call_failed'];
   assert.deepEqual(await runtime.invoke(flow, 'tool.run@1', {}), codes.map(code => [code, code]));
 });

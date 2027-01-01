@@ -64,7 +64,7 @@ const deprecatedPluginCalls = {'message.submit@1': 'message.send@1'};
 
 const independentPluginCalls = {
   'message.sendImage@1': '排队发送图片',
-  'message.sendCover@1': '排队发送语音封面',
+  'message.sendCover@1': '排队发送翻唱原音频',
 };
 
 class PluginManifest {

@@ -171,7 +171,7 @@ test('message.status 回执只属于同一安装和授权代次，排队与未�
  const p={...plugin('owner'),calls:['message.status@1','message.send@1']};
  const d=new UnifiedCapabilityDispatcher({plugins:{isApproved:()=>true}});const item={id:'owned',kind:'plugin',pluginId:p.id,pluginHash:p.packageHash,pluginEpoch:p.epoch,pluginAuthRevision:p.authRevision,status:'pending',finishedAt:0,text:'不公开的正文',error:'private path'};
  const handlers=createFeatureCapabilities({reminders:{items:[item]}});for(const [n,h] of Object.entries(handlers))d.defineHost(n,h);
- for(const [state,status,confirmed] of [['pending','queued',false],['retry','queued',false],['sending','sending',false],['unconfirmed','unconfirmed',false],['failed','failed',false],['canceled','canceled',false],['done','done',true]]){item.status=state;assert.deepEqual(await d.invokeHost('message.status@1',{id:'owned'},{plugin:p}),{id:'owned',status,confirmed});}
+ for(const [state,status,confirmed] of [['pending','queued',false],['retry','queued',false],['sending','sending',false],['unconfirmed','unconfirmed',false],['failed','failed',false],['expired','canceled',false],['canceled','canceled',false],['done','done',true]]){item.status=state;assert.deepEqual(await d.invokeHost('message.status@1',{id:'owned'},{plugin:p}),{id:'owned',status,confirmed});}
  for(const other of [{...p,id:'other'},{...p,packageHash:'new'},{...p,epoch:'new'},{...p,authRevision:'new'}])assert.deepEqual(await d.invokeHost('message.status@1',{id:'owned'},{plugin:other}),{id:'owned',status:'unknown',confirmed:false});
 });
 
