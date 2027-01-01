@@ -28,7 +28,7 @@ const compiler = ['g++', 'clang++'].find(name =>
 if (compiler) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'theme-lifetime-'));
   try {
-    for (const name of ['theme_webview_texture.h', 'theme_webview_lifetime.h', 'theme_window_messages.h']) {
+    for (const name of ['theme_webview_texture.h', 'theme_webview_lifetime.h', 'theme_window_messages.h', 'theme_webview_replies.h']) {
       fs.copyFileSync(path.join(windows, name), path.join(temp, name));
     }
     fs.copyFileSync(path.join(windows, 'runner/ui_thread_policy.h'), path.join(temp, 'ui_thread_policy.h'));

@@ -24,7 +24,7 @@ main().catch(error => console.error(error.code));
 | `whale.app.getInfo()` | `version`、`sdkVersion`、`platform` |
 | `whale.theme.ready()` | 首屏初始化完成后确认候选主题可显示 |
 | `whale.capabilities.get()` | 当前已实现能力的布尔值，字段以 [`whale.d.ts`](whale.d.ts) 为准 |
-| `whale.runtime.getStatus()` | `running`、`ready`、`bridgeConnected`、`wechatConnected`、`uptimeSeconds`、`busy` |
+| `whale.runtime.getStatus()` | `running`、`ready`、`bridgeConnected`、`wechatConnected`、`uptimeSeconds`、`busy`，以及可选的 `operation` 和 `startupIssue` |
 | `whale.runtime.start/stop/restart()` | 需 `runtime.control`；按原版控制运行状态，等待上限 60 秒 |
 | `whale.navigation.getCurrent()` | 返回 `{page}` 宿主当前选中页 |
 | `whale.navigation.navigate(page)` | 切换主题页面，保留主题呈现方式 |
@@ -55,11 +55,16 @@ main().catch(error => console.error(error.code));
 
 ```javascript
 const unsubscribe = whale.events.on('runtime.changed', status => {
-  document.querySelector('#status').textContent = status.running ? '运行中' : '已停止';
+  const label = document.querySelector('#status');
+  if (status.busy) label.textContent = status.operation === 'stopping' ? '正在停止' : '正在启动';
+  else if (status.startupIssue) label.textContent = '启动受阻，请查看运行诊断';
+  else label.textContent = status.ready ? '内核已就绪' : status.running ? '等待内核就绪' : '尚未启动';
 });
 // 页面组件卸载时调用，避免在同一文档内重复注册。
 // unsubscribe();
 ```
+
+启动进度与失败原因见[启动反馈示例](theme-self-draw.md#展示启动进度)。`status.activity` 的摘要可包含 `recentCount`，`status.usage` 可返回最近一次调用的 `promptTokens`、`completionTokens`、`cacheHitTokens`。`status.host` 按主机能力提供 `phoneReady`、`autoStart` 和 `displayControl`。没有测量值的字段可以省略。
 
 宿主在文档完成加载后发送首次运行状态和有权限读取的外观设置，之后只推送变化。较晚注册的订阅者可以分别调用 `runtime.getStatus()` 与 `settings.get()` 获取当前快照。运行状态事件不携带配置及日志正文。`storage.changed` 只包含递增序号、操作类型和可选键名，不包含值。主题可在事件后调用 `storage.get(key)` 读取自己的最新值。重复注册同一函数仅保留一份，回调拿到只读快照。回调抛错不会中断其他回调。重载、加载失败和销毁时宿主解除监听，主题失效时停止推送。
 

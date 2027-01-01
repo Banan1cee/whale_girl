@@ -4,6 +4,8 @@
 
 ## 十分钟跑通第一个分区
 
+先改一处看得见的内容。用 `selfdraw` 新建工程后，打开 `ui/app.js`。在 `render` 里改分区标题和操作顺序，在 `status` 里改启动反馈。公共的握手、导航、过期请求取消和原生编辑器调用已经放进 `ui/host.js`。这些文件是可替换的示例，SDK 不限定目录和布局。
+
 Windows 4.10 配套版中，选择主题后直接使用清单声明的能力。无需逐项授权。调用写入、窗口操作或页面命令时，从用户的点击或键盘操作直接发起。一次输入对应一次请求，批量保存使用字段补丁。预加载、后台页面、过期页面和定时任务不能代替用户操作，遇到 `USER_ACTION_REQUIRED` 等待用户再次操作，不自动重试。已选中的有效条目会直接调用原版按钮，缺少目标时宿主提供选择器。删除、取消提醒、重启内核、覆盖未保存的人设及安装功能插件仍保留原版的业务确认。新建定时提醒会核对收件人、内容和发送时间。
 
 在启动器源码仓库或插件市场作者工具根目录使用 Node.js 22 及以上版本。新建目录名会成为主题 ID。以下命令不需要安装 npm 依赖。
@@ -12,6 +14,7 @@ Windows 4.10 配套版中，选择主题后直接使用清单声明的能力。�
 node scripts/theme-dev.js init my-desk selfdraw
 cd my-desk
 node .whale-dev/theme-dev.js list 写日记时间
+node .whale-dev/theme-dev.js locate . reminders.diary
 node .whale-dev/theme-dev.js inspect reminders.diary
 node .whale-dev/theme-dev.js dialogs routes
 node .whale-dev/theme-dev.js serve . 4173
@@ -25,6 +28,36 @@ node .whale-dev/theme-dev.js pack . ../my-desk.zip
 ~~~
 
 `.whale-dev/` 内含目录、类型、预览 SDK 和本指南，均不打进 ZIP。发布前更换名称、作者和版本，核对权限和第三方许可。用插件市场安装、更新或移除包，在「外观与主题」切换完整主题、恢复原生外观或独立选择下次启动动画。
+
+## 找到要修改的页面
+
+在工程目录运行 `node .whale-dev/theme-dev.js locate . diagnostics.checks`。返回的 `edit` 是本工程的修改入口，`shared` 是相关的共用文件。命令还列出分区权限、操作、执行路径和可编辑字段。工具只读取已声明资源，不执行主题脚本。自定义目录无法识别分区时，会给出清单里的页面入口。
+
+| 想改的内容 | 玻璃构成中的位置 |
+| --- | --- |
+| 环境检查页面有哪些操作 | `ui/pages/diagnostics.js` |
+| 工作台和环境检查怎样解释启动进度 | `ui/runtime.js` 和 `ui/runtime.css` |
+| 主题与启动动画的选择、玻璃偏好 | `ui/pages/themes.js` |
+| 主题文件下载、卸载 | `ui/pages/plugins.js` |
+| 人设分区的字段与操作 | `ui/pages/persona.js` |
+
+每个页面可独立声明 `sections`、`load` 和 `render`。主操作和正文中的操作只放一次。由页面自行绘制的操作可列入示例中的 `handled`，仍要接上原有命令或编辑器。消息计数在内核就绪后再展示。未知心跳、未检测和明确失败要区分。
+
+预览使用样例数据。交付前在 Windows 4.10 的可见窗口里单击原来的入口，记录实际显示的文字、切换后正文、失败反馈和重启后的选择。不要新增测试按钮、直接调用回调或用脚本合成网页点击代替桌面验收。涉及账号或不可撤销的操作，单独记录实际验证范围。
+
+## 展示启动进度
+
+用 `whale.runtime.getStatus()` 读取首帧，此后监听 `runtime.changed`。忙碌时可选的 `operation` 为 `starting` 或 `stopping`。依次检查 `running`、`ready`、`bridgeConnected` 和 `wechatConnected`，避免刚创建进程就显示微信已连接。没有消息计数时不要补零，心跳年龄小于零表示未收到有效心跳。
+
+启动受阻时 `startupIssue` 仅给出原因码。可以引导检查更新（`updateRequired`）、另一个窗口（`otherWindow`）、缺失文件（`incomplete`）、记忆转换（`memory`）、本机通信（`pipe`）、微信桥接（`bridge`）或日志（`blocked`、`timeout`、`exited`、`unverified`、`failed`）。字段缺失时按连接状态展示。端口重试沿用宿主返回的可用操作及风险确认。
+
+下面的三行只在本地浏览器预览中逐行运行，可检查等待、失败和恢复时的文案。不会启动内核。
+
+~~~js
+whalePreview.setRuntime({busy:true,operation:'starting',running:false,ready:false})
+whalePreview.setRuntime({busy:false,startupIssue:'incomplete'})
+whalePreview.setRuntime({running:true,ready:true,bridgeConnected:true,wechatConnected:true})
+~~~
 
 | 起点 | 适合的需求 |
 | --- | --- |

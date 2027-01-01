@@ -1200,7 +1200,11 @@ class ThemeBridge {
           'bridgeConnected': state.bridgeOnline,
           'wechatConnected': state.wechatOnline,
           'uptimeSeconds': state.uptimeSeconds,
-          'busy': controller.isBusy
+          'busy': controller.isBusy,
+          if (controller.isBusy)
+            'operation': controller.shuttingDown ? 'stopping' : 'starting',
+          if (controller.startIssue case final issue?)
+            'startupIssue': issue.name,
         };
       case 'settings.get':
         if (!_declared('settings.read')) return failure('PERMISSION_DENIED');

@@ -1,18 +1,19 @@
 # 开发和打包 HTML 主题
 
-完整示例 [鲸鲸 · 玻璃构成 2.4.0](../examples/whalehaus) 是独立于 Dart 的 19 个主题文件，保留 Liquid Glass for the Web 的许可。仅配套 Windows 4.10，使用 SDK 1.1 的自绘页面能力。调用前请检查 `capabilities.get()` 的 `pageModels`。
+完整示例 [鲸鲸 · 玻璃构成 2.4.0](../examples/whalehaus) 包含 33 个独立于 Dart 的主题文件。11 个页面分别放在 `ui/pages/`，保留 Liquid Glass for the Web 的许可。仅配套 Windows 4.10，使用 SDK 1.1 的自绘页面能力。调用前请检查 `capabilities.get()` 的 `pageModels`。
 
 在仓库根目录运行以下命令，只需要 Node 22 或更新版本，无需安装 npm 依赖。
 
 ```sh
 node scripts/theme-dev.js dialogs routes
 node scripts/theme-dev.js dialogs button
+node scripts/theme-dev.js locate launcher_flutter/examples/whalehaus diagnostics.checks
 node scripts/theme-dev.js validate launcher_flutter/examples/whalehaus
 node scripts/theme-dev.js pack launcher_flutter/examples/whalehaus artifacts/whalehaus-2.4.0.zip
 node scripts/theme-dev.js serve launcher_flutter/examples/whalehaus 4173
 ```
 
-原包 SHA-256 为 `c4af2f9a45bc0750e5ef4d62f594434bad2bf1b3769f909a763a75c67053a5a7`。开发工具按包路径排序并固定 ZIP 日期，使用未改动的示例文件即可复现原包。另建自己的工程请运行 `node scripts/theme-dev.js init ../my-glass whalehaus`，新工程会使用新 ID。发布前请填写自己的名称、作者和版本，保留第三方许可。
+原包 SHA-256 为 `74c1b7f313922c5a22b74074bd8097cdae940f83c936e2431450e081247592f5`。开发工具按包路径排序并固定 ZIP 日期，使用未改动的示例文件即可复现原包。另建自己的工程请运行 `node scripts/theme-dev.js init ../my-glass whalehaus`，新工程会使用新 ID。发布前请填写自己的名称、作者和版本，保留第三方许可。
 
 输出目录需要预先存在。为避免覆盖已有主题包，打包工具拒绝覆盖已有文件。工具只打包声明的文件，README、浏览器预览文件和其他源码不会进入 ZIP。它检查资源路径、链接、文件存在性、重复声明、类型、UTF-8 和体积限制。宿主的导入校验仍是安装兼容性的最终判断，当前工具不代替完整 Flutter 协议校验。
 

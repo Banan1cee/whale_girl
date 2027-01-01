@@ -236,7 +236,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
       if (choices != null) {
         final matches = target == null
             ? null
-            : choices().where((item) => item.publicId == target).singleOrNull;
+            : ThemeActionChoice.byPublicId(choices(), target);
         if (target != null && matches == null) return 'FEATURE_UNAVAILABLE';
         // 自绘列表已选好对象时直接沿用原按钮。没有目标编号才打开宿主选择器。
         final selected = matches ??
@@ -254,11 +254,7 @@ class ThemeFeatureLayerState extends State<ThemeFeatureLayer>
         if (confirmed?.label != command.label || confirmed?.choices == null) {
           return 'FEATURE_UNAVAILABLE';
         }
-        final fresh = confirmed!.choices!().where((item) =>
-            item.key == selected.key &&
-            item.label == selected.label &&
-            (target == null || item.publicId == target));
-        final chosen = fresh.singleOrNull;
+        final chosen = selected.recheck(confirmed!.choices!(), target);
         if (chosen == null) return 'FEATURE_UNAVAILABLE';
         await chosen.run();
         return null;

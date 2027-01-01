@@ -45,7 +45,7 @@ Windows 运行包保留 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，Flu
 - [HTML 主题 SDK](docs/theme-sdk.md) 与 [SDK 操作说明](docs/theme-sdk-operations.md)：接口、事件、
   权限、原生确认、错误与验证边界；编辑器类型声明见 [`docs/whale.d.ts`](docs/whale.d.ts)。
 - [业务页面与主题接口映射](docs/theme-business-interfaces.md)：各原生页面已实现的主题能力与限制。
-- 内置 [Whalehaus 2.2.0](examples/whalehaus) 的资源结构、校验方法和打包命令见[开发文档](docs/theme-development.md)。
+- 内置 [鲸鲸 · 玻璃构成](examples/whalehaus) 的资源结构、校验方法和打包命令见[开发文档](docs/theme-development.md)。
 
 ## 验证
 
@@ -56,6 +56,16 @@ flutter analyze
 flutter test
 node scripts/test-local-configuration.cjs
 ```
+
+在有桌面会话和 WebView2 的 Windows 上另跑一次主题点击验收，保持窗口可见。
+
+```powershell
+flutter test -d windows integration_test/theme_mouse_test.dart
+```
+
+用例沿 Flutter 鼠标命中路径操作 WebView2。网页只提供控件位置和可见内容。切页要等正文出现，并核对图库多选、搜索、收展、弹窗、主题往返及持久化结果。在隔离的空安装目录里单击「启动鲸鲸」，确认页面会解释缺失文件并提供重试。此项不连接微信。
+
+交付时还要打开实际 Windows 包，从看到的控件位置操作，记录点击前后的界面。分别注明桌面实点、集成检查与协议检查的结果。直接调用业务回调、向网页注入点击或放一个临时按钮，都无法说明用户能点到原来的按钮。
 
 在仓库根目录还需要运行：
 

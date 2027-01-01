@@ -36,4 +36,34 @@ void main() {
     expect(accepts('features.invoke'), isFalse);
     expect(accepts('storage.set'), isTrue);
   });
+
+  testWidgets('cancelled and outside taps revoke pending WebView writes',
+      (tester) async {
+    final gate = ThemeUserActions();
+    bool write() => gate.accept('settings.update', visible: true);
+    await tester.pumpWidget(MaterialApp(
+      home: Align(
+        alignment: Alignment.topLeft,
+        child: gate.listen(const SizedBox(
+          width: 96,
+          height: 96,
+          child: ColoredBox(color: Colors.blue),
+        )),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    const inside = Offset(20, 20);
+    final gesture = await tester.startGesture(inside);
+    await gesture.cancel();
+    expect(write(), isFalse);
+    await tester.tapAt(inside);
+    await tester.tapAt(const Offset(140, 140));
+    expect(write(), isFalse);
+    await tester.tapAt(inside);
+    expect(write(), isTrue);
+    expect(write(), isFalse);
+    gate.confirmed();
+    expect(write(), isTrue);
+    expect(write(), isFalse);
+  });
 }

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -33,7 +34,10 @@ class ThemeUserActions {
 
   final _elapsed = Stopwatch();
   int? _pointer;
-  void _begin() {
+  bool _released = false;
+
+  void _begin({bool released = false}) {
+    _released = released;
     _elapsed
       ..reset()
       ..start();
@@ -41,6 +45,7 @@ class ThemeUserActions {
 
   void clear() {
     _pointer = null;
+    _released = false;
     _elapsed.stop();
   }
 
@@ -56,14 +61,20 @@ class ThemeUserActions {
   /// 用户在宿主弹窗确认后，允许提交紧跟着的单次业务请求。
   void confirmed() => _begin();
 
-  Widget listen(Widget child) => Focus(
+  Widget listen(Widget child) => TapRegion(
+      onTapOutside: (_) => clear(),
+      child: Focus(
         canRequestFocus: false,
         skipTraversal: true,
         onFocusChange: (hasFocus) {
-          if (!hasFocus) clear();
+          // WebView2 会在按下期间或松开之后接走键盘焦点。网页的 click
+          // 还在跨进程排队。失焦只作废键盘和按下阶段的许可，保留同一
+          // 指针的配对。点到别处、切页、取消或执行过一次仍全部失效。
+          if (!hasFocus && !_released) _elapsed.stop();
         },
         onKeyEvent: (_, event) {
           if (event is KeyDownEvent &&
+              !event.synthesized &&
               (event.logicalKey == LogicalKeyboardKey.enter ||
                   event.logicalKey == LogicalKeyboardKey.numpadEnter ||
                   event.logicalKey == LogicalKeyboardKey.space ||
@@ -76,16 +87,21 @@ class ThemeUserActions {
         child: Listener(
           onPointerDown: (event) {
             clear();
-            if ((event.buttons & 1) == 0 || event.synthesized) return;
+            if (event.buttons != kPrimaryButton || event.synthesized) return;
             _pointer = event.pointer;
             _begin();
           },
           onPointerUp: (event) {
-            if (_pointer == event.pointer && !event.synthesized) _begin();
+            if (_pointer != event.pointer) return;
             _pointer = null;
+            if (event.synthesized) {
+              clear();
+            } else {
+              _begin(released: true);
+            }
           },
           onPointerCancel: (_) => clear(),
           child: child,
         ),
-      );
+      ));
 }

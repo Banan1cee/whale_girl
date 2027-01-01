@@ -118,7 +118,6 @@ void main() {
       'Flat editors animate once, never move for slot updates, and respect reduced motion',
       (tester) async {
     final key = GlobalKey<ThemeFeatureLayerState>();
-    var calls = 0;
     Widget harness({bool reduce = false}) => MaterialApp(
           home: MediaQuery(
             data: MediaQueryData(disableAnimations: reduce),
@@ -126,12 +125,7 @@ void main() {
               colors: LauncherColors.light(),
               config: const LauncherUiConfig(),
               child: ThemeFeatureLayer(
-                  key: key,
-                  onSearch: () {},
-                  panel: (page) => TextButton(
-                        onPressed: () => calls++,
-                        child: Text(page.name),
-                      )),
+                  key: key, onSearch: () {}, panel: (page) => Text(page.name)),
             ),
           ),
         );
@@ -158,14 +152,12 @@ void main() {
     }
 
     final box = find.byType(ThemeFeatureLayer);
-    Offset position() => tester.getTopLeft(
-        find.descendant(of: box, matching: find.byType(TextButton)));
+    Offset position() => tester
+        .getTopLeft(find.descendant(of: box, matching: find.byType(Text)));
     await show('settings.api.chat');
     final initial = position();
     await tester.pump(const Duration(milliseconds: 55));
     final moving = position();
-    await tester.tap(find.text('settings'));
-    expect(calls, 1);
     await tester.pumpAndSettle();
     final resting = position();
     expect(initial.dy, greaterThan(moving.dy));

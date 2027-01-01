@@ -26,6 +26,19 @@ class ThemeActionChoice {
   final String label;
   final FutureOr<void> Function() run;
   final WidgetBuilder? thumbnail;
+
+  static ThemeActionChoice? byPublicId(
+          Iterable<ThemeActionChoice> choices, String id) =>
+      choices.where((item) => item.publicId == id).singleOrNull;
+
+  ThemeActionChoice? recheck(
+          Iterable<ThemeActionChoice> choices, String? target) =>
+      choices
+          .where((item) =>
+              item.key == key &&
+              item.label == label &&
+              (target == null || item.publicId == target))
+          .singleOrNull;
 }
 
 class ThemeFeatureBindings {

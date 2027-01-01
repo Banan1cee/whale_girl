@@ -45,6 +45,21 @@ enum LauncherPage {
   final String group;
 }
 
+/// 主题仅接收有限的状态码。异常原文可能包含本机路径、账号或日志。
+enum LauncherStartIssue {
+  updateRequired,
+  otherWindow,
+  incomplete,
+  memory,
+  blocked,
+  timeout,
+  pipe,
+  exited,
+  unverified,
+  bridge,
+  failed,
+}
+
 enum _KernelWaitOutcome { ready, exited, external, timedOut }
 
 class LauncherAppController extends ChangeNotifier {
@@ -1133,6 +1148,19 @@ class LauncherAppController extends ChangeNotifier {
   bool _startCancelled(int generation) =>
       _disposed || _exiting || generation != _bridgeGeneration;
 
+  LauncherStartIssue? _startIssue;
+  LauncherStartIssue? get startIssue {
+    if (isBusy) return null;
+    if (snapshot.nodeReady) {
+      return !snapshot.bridgeOnline && _startIssue == LauncherStartIssue.bridge
+          ? _startIssue
+          : null;
+    }
+    if (updateBlocked) return LauncherStartIssue.updateRequired;
+    if (canRetryLoopback) return LauncherStartIssue.pipe;
+    return _startIssue;
+  }
+
   bool _pipeUnavailable = false;
   bool get canRetryLoopback =>
       _pipeUnavailable &&
@@ -1163,6 +1191,7 @@ class LauncherAppController extends ChangeNotifier {
     }
     _pipeUnavailable = false;
     final generation = _bridgeGeneration;
+    _startIssue = null;
     starting = true;
     notifyListeners();
     try {
@@ -1174,6 +1203,7 @@ class LauncherAppController extends ChangeNotifier {
         await _registerPhoneControl();
         if (_startCancelled(generation)) return;
         if (_otherWindowControlsStartup) {
+          _startIssue = LauncherStartIssue.otherWindow;
           statusText = '此目录已有启动器，请在原窗口启动，或关闭原窗口后重试。';
           return;
         }
@@ -1205,6 +1235,7 @@ class LauncherAppController extends ChangeNotifier {
       _KernelWaitOutcome? outcome;
       var spawned = false;
       if (loopbackOnce && (kernelOwned || snapshot.nodeUp || bridgeOwned)) {
+        _startIssue = LauncherStartIssue.blocked;
         statusText = '内核状态已改变，没有另起本机端口。';
         return;
       }
@@ -1225,15 +1256,26 @@ class LauncherAppController extends ChangeNotifier {
       } else {
         final blocked = api.blockedStartReason;
         if (blocked != null) {
+          _startIssue = LauncherStartIssue.blocked;
           statusText = blocked;
           return;
         }
         if (platform.isWindows) {
-          await _prepareMemory(generation);
+          try {
+            await _prepareMemory(generation);
+          } catch (_) {
+            if (!_startCancelled(generation)) {
+              _startIssue = platform.kernelAvailable
+                  ? LauncherStartIssue.memory
+                  : LauncherStartIssue.incomplete;
+            }
+            rethrow;
+          }
           if (_startCancelled(generation)) return;
           // 记忆准备期间其他窗口可能已经占用了数据目录。
           final reason = api.blockedStartReason;
           if (reason != null || snapshot.nodeUp) {
+            _startIssue = LauncherStartIssue.blocked;
             statusText = reason ?? '准备期间已有内核启动，请重新连接。';
             return;
           }
@@ -1255,6 +1297,7 @@ class LauncherAppController extends ChangeNotifier {
       }
 
       if (outcome == _KernelWaitOutcome.timedOut) {
+        _startIssue = LauncherStartIssue.timeout;
         if (spawned && kernelOwned) {
           final child = _kernel;
           _kernel = null;
@@ -1284,6 +1327,7 @@ class LauncherAppController extends ChangeNotifier {
           _appendLog('W', statusText);
           return;
         }
+        _startIssue = LauncherStartIssue.exited;
         statusText = code == null ? '内核启动失败：进程提前退出' : '内核启动失败：进程已退出（退出码 $code）';
         return;
       }
@@ -1297,6 +1341,7 @@ class LauncherAppController extends ChangeNotifier {
         }
         await refreshStatus();
         if (!snapshot.externalNode) {
+          _startIssue = LauncherStartIssue.unverified;
           statusText = '内核启动失败：未确认内核归属';
           return;
         }
@@ -1322,6 +1367,7 @@ class LauncherAppController extends ChangeNotifier {
                 snapshot.externalNode ? '检测到外部内核，桥接正在连接微信…' : '内核已启动，桥接正在连接微信…';
           }
         } catch (error) {
+          _startIssue = LauncherStartIssue.bridge;
           statusText = '内核已启动；桥接未启动：$error';
         }
       } else if (!platform.bridgeSupported) {
@@ -1331,7 +1377,13 @@ class LauncherAppController extends ChangeNotifier {
       }
       await _refreshStatus(fresh: true);
     } catch (error) {
-      if (!_startCancelled(generation)) statusText = '启动失败：$error';
+      if (!_startCancelled(generation)) {
+        _startIssue ??=
+            !platform.usesManagedRuntime && !platform.kernelAvailable
+                ? LauncherStartIssue.incomplete
+                : LauncherStartIssue.failed;
+        statusText = '启动失败：$error';
+      }
     } finally {
       starting = false;
       if (!_disposed) notifyListeners();
@@ -1358,6 +1410,7 @@ class LauncherAppController extends ChangeNotifier {
   Future<void> stopAll({bool force = false}) async {
     if (shuttingDown) return;
     _cancelRecovery();
+    _startIssue = null;
     shuttingDown = true;
     var stoppedNormally = false;
     statusText = '正在停止内核与桥接…';

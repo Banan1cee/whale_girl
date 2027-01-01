@@ -35,9 +35,6 @@
   const label = key => pages[key][0];
   const decimals = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 2});
   const num = n => Number.isFinite(n) && n >= 0 ? decimals.format(n) : '—';
-  const unit = (n, suffix) => Number.isFinite(n) && n >= 0 ? num(n) + suffix : '—';
-  const limit = (n, suffix) => n === 0 ? '不限' : unit(n,suffix);
-  const toggleText = enabled => enabled === true ? '已开启' : enabled === false ? '已关闭' : '—';
   const pad = n => String(n).padStart(2, '0');
   const stamp = date => [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join(':');
   const now = () => performance.now();
@@ -397,7 +394,8 @@
     const text = (d.getMonth()+1) + ' 月 ' + d.getDate() + ' 日　星期' + '日一二三四五六'[d.getDay()];
     if ($('#date').textContent !== text) $('#date').textContent = text;
     let value = '';
-    if (runtime.running && Number.isFinite(runtime.uptimeSeconds) && runtime.uptimeSeconds >= 0) {
+    if (runtime.running && !getStatus().busy && !runtime.startupIssue &&
+        Number.isFinite(runtime.uptimeSeconds) && runtime.uptimeSeconds >= 0) {
       const sec = Math.floor(runtime.uptimeSeconds + Math.max(0,now()-timeAt)/1000);
       const days = Math.floor(sec / 86400);
       value = (days ? days + ' 天 ' : '') + [Math.floor(sec/3600)%24,Math.floor(sec/60)%60,sec%60].map(pad).join(':');
@@ -412,30 +410,67 @@
     node.textContent = text;
     node.className = mode;
   }
+  let pendingRuntime='';
+  function getStatus() {
+    if (!pendingRuntime || runtime.busy) return runtime;
+    return {...runtime,busy:true,operation:pendingRuntime};
+  }
+  async function runRuntime(method) {
+    if (pendingRuntime || runtime.busy) return;
+    pendingRuntime=method==='stop'?'stopping':'starting';
+    renderRuntime(runtime);
+    try {
+      await sdk.runtime[method]();
+    } finally {
+      const before=runtimeVersion;
+      const latest=await sdk.runtime.getStatus().catch(()=>null);
+      pendingRuntime='';
+      renderRuntime(before===runtimeVersion && latest ? latest : runtime);
+    }
+  }
   function renderRuntime(s) {
     timeAt = now();
     runtime = s;
     matchCharacter(s);
-    const running = s.running === true;
-    const ready = running && s.ready;
-    const bridge = ready && s.bridgeConnected;
-    const online = bridge && s.wechatConnected;
-    const title = s.busy ? '正在处理' : !running ? '鲸鲸休息中' : !ready ? '鲸鲸启动中' :
-      !bridge ? '桥接未连接' : !online ? '微信未连接' : '鲸鲸在线';
-    if ($('#headline').textContent !== title) $('#headline').textContent = title;
-    $('#timeLabel').textContent = running ? '运行时长' : s.busy ? '请稍候' : '点击电源键唤醒鲸鲸';
-    const trouble = ready && !s.busy && !online;
+    const status=getStatus();
+    const view=window.WhaleRuntime.describe(status);
+    const {running, ready, bridgeConnected:bridge, wechatConnected:online}=status;
+    $('#headline').textContent=view.title;
+    $('#headline').classList.toggle('long',view.title.length>8);
+    $('#timeLabel').textContent=running && !status.busy && !status.startupIssue
+      ? '运行时长' : view.hint;
     const link = $('#statusLink');
-    link.dataset.feature = trouble ? 'bridge.accounts' : 'status.overview';
-    $('span',link).textContent = trouble ? '检查连接' : '状态详情';
-    link.title = trouble ? '检查微信连接' : '查看最近动态、用量和主机控制';
-    $('#power').disabled = !!s.busy;
-    signal('chip', !running ? '已停止' : ready ? '已就绪' : '未就绪', !running ? '' : ready ? 'good' : 'wait');
-    signal('bridge', bridge ? '已连接' : '未连接', bridge ? 'good' : ready ? 'wait' : '');
-    signal('chat', online ? '已连接' : '未连接', online ? 'good' : bridge ? 'wait' : '');
+    link.dataset.feature = ready && !status.busy && !online ? 'bridge.accounts' : 'status.overview';
+    $('span',link).textContent = link.dataset.feature==='bridge.accounts'?'检查连接':'状态详情';
+    link.title=view.hint;
+    const power=$('#power');
+    const start=!running && !status.busy && !view.target && !!view.action;
+    power.disabled=!!status.busy;
+    power.classList.toggle('start-now',start);
+    power.classList.toggle('icon-btn',!start);
+    const caption=$('span',power);
+    caption.hidden=!start;
+    caption.textContent=start?view.action:'';
+    setLabel(power,start?view.action:'运行控制');
+    const kernel= status.operation==='stopping'?'正在停止':ready?'已就绪':
+      status.startupIssue?'启动受阻':running||status.busy?'启动中':'未启动';
+    signal('chip',kernel,ready?'good':running||status.startupIssue?'wait':'');
+    signal('bridge',bridge?'已连接':ready?'待连接':'等待内核',bridge?'good':ready?'wait':'');
+    signal('chat',online?'已连接':bridge?'等待登录':'待检测',online?'good':bridge?'wait':'');
+    handle?.updateRuntime?.(status);
     clock();
   }
   function displayStats(summary, note = '') {
+    const measured=!!(summary?.ready && summary.counters);
+    $('#counters').hidden=!measured;
+    if(!measured){
+      const message=note || (runtime.busy?'等内核就绪后，消息统计会自动更新。':
+        runtime.ready?'暂时读不到统计，请稍后刷新。':'启动后，这里会显示本次运行收到、回复和发送的消息数。');
+      lastStats=null;
+      $('#statsMsg').textContent=message;
+      $('#lastRead').textContent=message;
+      return;
+    }
     for (const key of Object.keys(stats)) {
       const n = summary?.counters?.[key];
       const figure = $('#' + key);
@@ -446,88 +481,17 @@
       figure.classList.toggle('long',figure.textContent.length >= 6);
       figure.parentNode.classList.toggle('bad', key === 'failed' && available && n > 0);
     }
-    lastStats = summary ? new Date() : null;
+    lastStats = new Date();
     $('#statsMsg').textContent = note;
-    $('#lastRead').textContent = lastStats ? '最近更新　' + stamp(lastStats) : note || '尚未取得统计。';
+    $('#lastRead').textContent = '最近更新　' + stamp(lastStats);
   }
 
-  function panel(title, ...nodes) {
-    return el('section','panel glass detail-panel',el('div','section-head',el('h2','',title)),...nodes);
-  }
-  function rows(entries) {
-    return el('div','entries',...entries.map(([key,value]) =>
-      el('div','entry',el('span','',key),el('b','',value ?? '—'))));
-  }
-  function showPrefs(host) {
-    const group = el('div','preferences');
-    const switches = [
-      ['night','深色模式','同步调整工作台和功能区的配色。'],
-      ['still','减少动态效果',reduced.matches ? '系统已启用减少动态效果。' : '停用漂浮、回弹和切页动画。'],
-      ['solid','降低透明度','加实玻璃底色，减少背景干扰。'],
-      ['compact','收起侧栏文字','窄窗口会自动缩成图标栏。']
-    ];
-    const material = controls.choice('material',[[0,'晶透'],[1,'柔雾']],prefs.glassStyle,v=>savePref('glassStyle',v));
-    material.setAttribute('aria-label','玻璃材质');
-    group.append(el('div','material',el('b','','玻璃材质'),material));
-    for (const [key,name,desc] of switches) {
-      const {line,input}=controls.toggle(name,prefs[key],desc);
-      input.dataset.pref=key;
-      input.setAttribute('aria-checked',String(prefs[key]));
-      line.prepend(icon(({still:'motion',solid:'eye',compact:'panel'})[key] || key));
-      input.addEventListener('change',()=>{
-        if (key==='night') changeNight(line);
-        else savePref(key,input.checked);
-      });
-      group.append(line);
-    }
-    if (sdk.dialogs?.confirm && capabilities.dialogs) {
-      const groupLabel=button('text-btn','预览弹窗');
-      groupLabel.addEventListener('click',()=>previewLayout());
-      const editButton=button('text-btn','自定义弹窗');
-      editButton.prepend(icon('edit'));
-      editButton.addEventListener('click',editDialogs);
-      const layouts=controls.choice('popupLayout',[[0,'靠右'],[1,'等宽'],[2,'纵向']],activeLayout(),selectLayout);
-      layouts.setAttribute('aria-label','弹窗按钮排列');
-      if(!sdk.dialogs.catalog||!sdk.dialogs.resolve)editButton.hidden=true;
-      group.append(el('div','material popup-layout',editButton,layouts,groupLabel));
-    }
-    const edit = button('text-btn','编辑快捷入口','action','edit');
-    edit.append(icon('right'));
-    const about = panel('鲸鲸 · 玻璃构成', rows([['主题版本','2.4.0'],['鲸鲸版本', app.version],
-      ['主题接口',app.sdkVersion],['原创角色','上善无形']]),edit);
-    // The glass renderer owns both pseudo-elements. Allocate actual layout
-    // space to the illustrations so neither can sit over a switch.
-    const appearance = panel('工作台外观',group);
-    for (const card of [appearance,about]) {
-      const art = el('div','pref-art');
-      art.setAttribute('aria-hidden','true');
-      card.append(art);
-    }
-    host.append(el('div','columns',appearance,about));
-  }
   // The launcher owns the feature catalog. The theme owns how it is arranged.
   let features = [], featureMap = new Map(), current = '', handle, toolbar;
   const recent = new Map();
   let desk, focusPath;
   const local = {id:'themes.glass',page:'themes',label:'玻璃与动效',keywords:'透明度 晶透 侧栏 夜间 弹窗 按钮 边框 字体',actions:[]};
   const firstChoice = {persona:'persona.profile', themes:local.id};
-  const shortcuts = {
-    'status.overview':['power'], 'persona.presets':['create-preset','presets'],
-    'persona.profile':['edit-persona'], 'stickers.gallery':['rescan'],
-    'voice.delivery':['voice-rules'], 'voice.model':['voice-choices'],
-    'moments.publish':['publication'], 'moments.cache':['feed'],
-    'reminders.list':['new-reminder','reminder-list'], 'reminders.rules':['reminder-rules'],
-    'bridge.console':['restart-bridge'], 'diagnostics.checks':['runtime'],
-    'settings.api.chat':['sampling'], 'settings.admin':[], 'settings.system':['base'], 'settings.advanced.group':['pacing'], 'themes.builtin':[]
-  };
-  const highlights = {
-    'persona.owners':['addOwner','添加主人'], 'persona.memory':['memoryChats','读取会话'],
-    'stickers.gallery':['add','添加图片'], 'diagnostics.logs':['export','导出日志'],
-    'diagnostics.checks':['uia','UIA 自检'], 'diagnostics.environment':['data','数据目录'],
-    'plugins.overview':['install','安装本地包'], 'bridge.scope':['contacts','选择联系人'],
-    'voice.model':['preview','试听'], 'reminders.group':['pickGroups','选择群聊'],
-    'settings.advanced.runtime':['importMemory','转换旧版记忆']
-  };
   const featureStyle = () => ({
     dark:prefs.night, still:!smooth(), accent:prefs.night?'#85B8FF':'#184FDF'
   });
@@ -559,15 +523,9 @@
     const sub = el('div','work-heading');
     const number = el('span','chapter',pad(list.indexOf(item)+1));
     sub.append(number,el('h2','',item.label),el('i','accent-dot'));
-    const art = el('span','mark',el('i'),el('i'),el('i'));
-    art.setAttribute('aria-hidden','true');
-    const ops = controls.shortcuts(page,shortcuts[current] || [],item.id);
-    if (item.id === 'themes.glass') {
-      const edit = button('pill','常用入口','action','edit');
-      edit.prepend(icon('edit'));
-      ops.append(edit);
-    }
-    const quick = highlights[item.id] ||
+    const spec=window.WhalePages[item.page]?.sections[item.id] || {};
+    const ops=controls.shortcuts(page, spec.shortcuts || []);
+    const quick = spec.primary ||
       (item.id.startsWith('settings.api.') ? ['test','测试连接'] : null);
     if (quick && capabilities.featuresInvoke && item.actions.includes(quick[0])) {
       const b = button('pill primary',quick[1],'invoke',quick[0]);
@@ -575,17 +533,8 @@
         contacts:'persona',test:'chip',pickGroups:'chat'})[quick[0]] || 'right'));
       ops.append(b);
     }
-    if (capabilities.featuresInvoke && item.actions.length>1) {
-      const menu=button('pill more-commands','','action','commands');
-      menu.setAttribute('aria-label',item.label+'的全部操作');
-      menu.setAttribute('aria-haspopup','dialog');
-      menu.title='全部操作';
-      menu.append(art,el('span','menu-label','更多'));
-      ops.append(menu);
-      sub.append(ops);
-    } else {
-      sub.append(ops,art);
-    }
+    if(ops.childElementCount)sub.append(ops);
+    if(item.id==='diagnostics.checks')sub.hidden=true;
     for(const element of $$('.glass',ops)) element.dataset.glassTier='b';
     return sub;
   }
@@ -623,7 +572,10 @@
       details.replaceChildren(tabs);
       const box = el('div','theme-options');
       details.append(heading,box);
-      showPrefs(box);
+      window.WhalePages.themes.showPrefs(box, {
+        el, button, icon, prefs, controls, sdk, capabilities, app, reduced,
+        savePref, changeNight, editDialogs, previewLayout, activeLayout, selectLayout
+      });
     } else {
       // 常驻玻璃底片只包围同一份 DOM 标题和正文，侧栏变化无需对齐另一层表单。
       const panel=$('.editor-panel',details);
@@ -938,11 +890,9 @@
     switch (d.action || btn.id) {
       case 'refresh': case 'reload': return readPage(true);
       case 'night': return changeNight();
-      case 'power': return controls.runtimeMenu();
-      case 'commands':
-        return handle?.menu().catch(error=>{
-          if (error.code!=='USER_CANCELLED') toast(featureIssue(error));
-        });
+      case 'power':
+        if(btn.classList.contains('start-now'))return runRuntime('start').catch(e=>toast(featureIssue(e)));
+        return controls.runtimeMenu();
       case 'search': return find();
       case 'info': sdk.dialogs?.decorate?.($('#about'),'about'); return $('#about').showModal();
       case 'mobileMenu': return drawer(true);
@@ -1294,11 +1244,16 @@
     backdrop=cacheBackdrop();
     light();
     unsub.push(sdk.events.on('runtime.changed', value => {
-      const changed = runtime.running !== value.running || runtime.ready !== value.ready ||
+      const done = runtime.busy && !value.busy;
+      const changed = runtime.busy !== value.busy || runtime.startupIssue !== value.startupIssue ||
+        runtime.running !== value.running || runtime.ready !== value.ready ||
         runtime.bridgeConnected !== value.bridgeConnected || runtime.wechatConnected !== value.wechatConnected;
       ++runtimeVersion;
       renderRuntime(value);
-      if (active && changed && ['status','bridge','diagnostics'].includes(page)) readPage();
+      if (!active) return;
+      if(done && !pendingRuntime && !handle?.updateRuntime)toast(window.WhaleRuntime.describe(value).title);
+      if(changed && !current && page==='status')readPage();
+      if(changed && current==='bridge.accounts' && !handle?.busy)handle?.refresh();
     }));
     unsub.push(sdk.events.on('navigation.changed', state => {
       const target=state?.page;
@@ -1371,10 +1326,10 @@
       active=true;
       controls=window.createWhaleControls({
         sdk,$,el,icon,button,toast,hint,label,caps:capabilities,features,fields,
-        getStatus:()=>runtime,update:()=>{ if(active){readPage(true,true);handle?.refresh();} }
+        getStatus,runRuntime,update:()=>{ if(active){readPage(true,true);handle?.refresh();} }
       });
       desk=window.createWhaleWorkspace({sdk,el,button,icon,toast,controls,fields,style:featureStyle,
-        issue:featureIssue,app,play,smooth,open:openFeature,caps:capabilities,
+        issue:featureIssue,app,play,smooth,open:openFeature,caps:capabilities,getStatus,runRuntime,
         changed:session=>{handle=session;}});
       defaultLinks.forEach((key,i)=>{
         const op=controls.actions.get(key);
@@ -1383,13 +1338,15 @@
       renderFavorites();
 
       $('#power').hidden = !capabilities.runtimeControl;
+      await Promise.all(Object.keys(prefs).map(readPref));
+      syncDialogs();
+      // 先确定侧栏宽度并为宿主工具栏留位。SDK 只测量已解除 inert 的区域。
+      const integrated = capabilities.featuresToolbar && !mobile.matches;
+      if (integrated) root.classList.add('integrated');
       $('#shell').inert = false;
       $('#startup').hidden = true;
       ticker = setInterval(() => { if (!document.hidden && !current && page==='status') clock(); },1000);
-      await Promise.all(Object.keys(prefs).map(readPref));
-      syncDialogs();
-      if (capabilities.featuresToolbar && !mobile.matches) {
-        root.classList.add('integrated');
+      if (integrated) {
         try { toolbar = await sdk.features.toolbar('#systemBar',featureStyle()); }
         catch { root.classList.remove('integrated'); }
       }
@@ -1405,11 +1362,26 @@
         else setTimeout(warm,950);
       });
     } catch (error) {
-      stop();
+      // 清理失败也不能让用户看到一整页已经失去监听器的控件。
       $('#shell').inert = true;
-      $('#startup').hidden = false;
-      $('#startup').textContent = error.message==='FEATURES_REQUIRED' ?
-        '请使用支持页面自绘的鲸鲸 4.10 Windows 配套启动器。' : '未能加载功能目录，请重启鲸鲸或用安全模式恢复内置外观。';
+      const notice = $('#startup');
+      notice.hidden = false;
+      notice.textContent = error?.message==='FEATURES_REQUIRED' ?
+        '请使用支持页面自绘的鲸鲸 4.10 Windows 配套启动器。' : '玻璃构成未能打开。可用安全模式启动鲸鲸，恢复原生主题。';
+      if (sdk?.pages?.execute) {
+        const recover = document.createElement('button');
+        recover.type = 'button';
+        recover.textContent = '恢复原生主题';
+        recover.addEventListener('click', async () => {
+          recover.disabled = true;
+          try { await sdk.pages.execute('themes.installed', 'restore'); }
+          catch {
+            notice.textContent = '恢复失败。请关闭此窗口，使用 WhaleLauncher.exe --safe-mode 启动。';
+          } finally { recover.disabled = false; }
+        });
+        notice.append(recover);
+      }
+      stop();
     }
   }
   // 本地预览可在首个微任务就返回 SDK 快照，必须先完成 defer 脚本的解析。

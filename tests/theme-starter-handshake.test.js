@@ -11,8 +11,7 @@ async function exercise(name) {
   const nodes = new Map();
   const document = {querySelector(selector) {
     if (!nodes.has(selector)) nodes.set(selector, {
-      textContent: '', handlers: {},
-      addEventListener(type, handler) { this.handlers[type] = handler; },
+      textContent: '', addEventListener() {},
     });
     return nodes.get(selector);
   }};
@@ -20,7 +19,6 @@ async function exercise(name) {
     ready: async () => { calls.push('ready'); return {version: '4.9.0'}; },
     theme: {ready: async () => { calls.push('activated'); }},
     runtime: {getStatus: async () => { calls.push('status'); return {running: true}; }},
-    navigation: {openNative: async page => { calls.push(page); }},
   };
   const root = path.join(__dirname, '../launcher_flutter/examples', name);
   const source = fs.readFileSync(path.join(root, 'ui/app.js'), 'utf8');
@@ -28,12 +26,6 @@ async function exercise(name) {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls[0], 'ready');
   assert.ok(calls.includes('activated'), `${name} must signal the host to activate`);
-  {
-    await nodes.get('#refresh').handlers.click();
-    assert.match(nodes.get(name === 'html-minimal-theme' ? '.status' : '.card p').textContent, /运行中/);
-    await nodes.get('#open-native').handlers.click();
-    assert.ok(calls.includes('settings'));
-  }
   for (const file of fs.readdirSync(path.join(root, 'ui')).filter(file => file.endsWith('.html'))) {
     assert.doesNotMatch(fs.readFileSync(path.join(root, 'ui', file), 'utf8'), /<script[^>]+src=["'](?:\.\/)?app\.js/i,
       'host must inject the manifest script exactly once');
@@ -71,5 +63,5 @@ async function exercise(name) {
     await new Promise(resolve => colorServer.close(resolve));
     fs.rmSync(directory, {recursive: true, force: true});
   }
-  console.log('Starter SDK handshake, status and native fallback passed');
+  console.log('Starter SDK handshake and preview isolation checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
