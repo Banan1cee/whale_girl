@@ -30,7 +30,7 @@ const EPOCH_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const KNOWN_ENTRIES = [...new Set(Object.values(registry.levels).map(level => level.entry))];
 const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
-const DEFAULT_CALL_EXCLUSIONS = new Set(['message.sendCover@1', 'message.sendImage@1']);
+
 
 const ERROR_MESSAGES = Object.freeze({
   invalid_request: 'Invalid request.',
@@ -599,7 +599,7 @@ function defaultApprovals(manifest) {
   const enabledCalls = manifest.calls.filter(name => registry.calls[name]?.enabled === true);
   return {
     providers: Object.keys(manifest.provides),
-    calls: enabledCalls.filter(name => !DEFAULT_CALL_EXCLUSIONS.has(name)),
+    calls: enabledCalls.filter(name => !registry.calls[name].independentApproval),
     dataAccess: (manifest.dataAccess || []).slice(),
   };
 }

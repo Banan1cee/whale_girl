@@ -44,16 +44,6 @@ const Map<int, String> pluginAppVersionFloors = <int, String>{
   1: '4.1.2',
   2: '1.0.0',
 };
-// CHANGELOG 4.5: these two calls are independently authorized. The WPF
-// reference excluded them from the implicit grant used by non-UI callers, while
-// still allowing an explicit per-call selection. Keep that boundary: they are
-// never granted automatically, only when the user checks them or an explicit
-// approvedCalls list includes them.
-const Set<String> pluginIndependentlyApprovedCalls = <String>{
-  'message.sendImage@1',
-  'message.sendCover@1',
-};
-
 final _grantEpoch = RegExp(
     r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$',
     caseSensitive: false);

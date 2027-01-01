@@ -172,7 +172,7 @@ test('message.status 回执只属于同一安装和授权代次，排队与未�
  const p={...plugin('owner'),calls:['message.status@1','message.send@1']};
  const d=new UnifiedCapabilityDispatcher({plugins:{isApproved:()=>true}});const item={id:'owned',kind:'plugin',pluginId:p.id,pluginHash:p.packageHash,pluginEpoch:p.epoch,pluginAuthRevision:p.authRevision,status:'pending',finishedAt:0,text:'不公开的正文',error:'private path'};
  const handlers=createFeatureCapabilities({reminders:{items:[item]}});for(const [n,h] of Object.entries(handlers))d.defineHost(n,h);
- for(const [state,status,confirmed] of [['pending','queued',false],['retry','queued',false],['sending','sending',false],['unconfirmed','unconfirmed',false],['failed','failed',false],['canceled','canceled',false],['done','done',true]]){item.status=state;assert.deepEqual(await d.invokeHost('message.status@1',{id:'owned'},{plugin:p}),{id:'owned',status,confirmed});}
+ for(const [state,status,confirmed] of [['pending','queued',false],['retry','queued',false],['sending','sending',false],['unconfirmed','unconfirmed',false],['failed','failed',false],['expired','canceled',false],['canceled','canceled',false],['done','done',true]]){item.status=state;assert.deepEqual(await d.invokeHost('message.status@1',{id:'owned'},{plugin:p}),{id:'owned',status,confirmed});}
  for(const other of [{...p,id:'other'},{...p,packageHash:'new'},{...p,epoch:'new'},{...p,authRevision:'new'}])assert.deepEqual(await d.invokeHost('message.status@1',{id:'owned'},{plugin:other}),{id:'owned',status:'unknown',confirmed:false});
  // finishedAt 只描述终态；排队中即使旧数据里有时间戳也不能返回，完成态才返回真实完成时间。
  item.finishedAt=1760000001000;
@@ -241,15 +241,15 @@ test('message.sendImage@1 文件分支：enqueueFile 的第二参是 canonical c
   for (const [name, handler] of Object.entries(createFeatureCapabilities(runtime))) dispatcher.defineHost(name, handler);
   const p = imagePlugin();
   assert.deepEqual(await dispatcher.invokeHost('message.sendImage@1',
-    { chatId: 'wxid_a', name: '阿海', file: 'C:/tmp/source.png' }, { plugin: p }),
+    { chatId: 'wxid_a', name: '阿海', file: path.resolve('source.png') }, { plugin: p }),
   { id: 'file-1', status: 'queued', confirmed: false });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].source, 'C:/tmp/source.png');
+  assert.equal(calls[0].source, path.resolve('source.png'));
   assert.equal(calls[0].chat, 'wxid_a');
   assert.equal(calls[0].chatName, '阿海');
   assert.equal(calls[0].attribution.pluginCall, 'message.sendImage@1');
 
-  await dispatcher.invokeHost('message.sendImage@1', { chatId: 'wxid_b', file: 'C:/tmp/source.png' }, { plugin: p });
+  await dispatcher.invokeHost('message.sendImage@1', { chatId: 'wxid_b', file: path.resolve('source.png') }, { plugin: p });
   assert.equal(calls[1].chat, 'wxid_b');
   assert.equal(calls[1].chatName, 'wxid_b', '没给 name 时显示名回退为 chatId');
 });
@@ -276,11 +276,12 @@ test('真实 StickerService：sendImage 两分支写对 chat/chatUsername，完�
   const dispatcher = new UnifiedCapabilityDispatcher({ plugins: { isApproved: () => true } });
   for (const [name, handler] of Object.entries(createFeatureCapabilities(runtime))) dispatcher.defineHost(name, handler);
   const p = imagePlugin();
+  p.pluginData = root;
   const source = path.join(root, 'source.png');
   fs.writeFileSync(source, Buffer.from(PNG_BASE64, 'base64'));
 
   const fileOut = await dispatcher.invokeHost('message.sendImage@1',
-    { chatId: 'wxid_a', name: '阿海', file: source }, { plugin: p });
+    { chatId: 'wxid_a', name: '阿海', file: 'source.png' }, { plugin: p });
   assert.equal(fileOut.status, 'queued');
   const fileJob = service.jobs.get(fileOut.id);
   assert.equal(fileJob.chat, '阿海');

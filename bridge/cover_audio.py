@@ -86,6 +86,14 @@ def configured_root(config):
     return TrustedCoverRoot(_root(value))
 
 
+def plugin_wave(data_dir, audio_id):
+    """只接受宿主数据目录及不可解释为路径的编号，忽略队列中的任意自定义路径。"""
+    if not isinstance(audio_id, str) or not re.fullmatch(r"[0-9a-f]{32}", audio_id):
+        raise ValueError("invalid_audio")
+    directory = _root(os.path.join(_root(data_dir), "plugin-audio-outbox"))
+    return TrustedCoverRoot(directory), audio_id + ".wav"
+
+
 def _trusted_root(value):
     if not isinstance(value, TrustedCoverRoot):
         raise ValueError("cover_root_untrusted")
@@ -344,7 +352,7 @@ def deliver(root, cover_id, cover_root, cover_artifact, cover_sha256, cover_size
             status = result.get("Status")
             if outcome is not None:
                 outcome.update(Status=status, Error=str(result.get("Error", "")))
-            log("翻唱原音频：", status, result.get("Error", ""))
+            log("原音频：", status, result.get("Error", ""))
             return status in ("sent_unconfirmed", "uncertain")
         if outcome is not None:
             outcome.update(Status="uncertain" if released else "failed", Error="未收到原音频工作进程结果")
@@ -352,7 +360,7 @@ def deliver(root, cover_id, cover_root, cover_artifact, cover_sha256, cover_size
     except Exception as exc:
         if outcome is not None:
             outcome.update(Status="uncertain" if released else "failed", Error=str(exc))
-        log("翻唱原音频未完成：", str(exc))
+        log("原音频未完成：", type(exc).__name__)
         return released
     finally:
         if process is not None and process.poll() is None:

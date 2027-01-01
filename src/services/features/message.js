@@ -7,8 +7,7 @@
  * 插件 id + 安装包摘要，撤销授权后队列里未发出的任务会被取消、已领取的标未确认。
  * 返回 queued 只代表「已排队」，不是微信已送达；插件不得把它当送达证据。
  *
- * 语音发送只在这里用 delivery:'voice' 表达，队列项交给宿主发送通道处理，
- * 不另开一项能力（否则「发语音」会绕过发送队列的授权与额度语义）。
+ * 文字转语音走 delivery:'voice'；播放已有 WAV 要求独立授权，仍由原队列处理。
  *
  * 发言范围（禁言 / 白名单）不在能力里另判一套：排进队列不等于能发，桥接真正发送前
  * 用 src/core/wechatSendPolicy 的同一个规则核对；这里只保留插件身份（必须有插件上下文）。
@@ -22,6 +21,8 @@ const { capturePluginAuthorization } = require('../pluginTaskAuthorization');
 const { resolveCoverArtifact } = require('../coverArtifact');
 const stickers = require('../../adapters/stickers');
 const remoteImage = require('../remoteImage');
+const { getWave, stageWave, discardWave } = require('../pluginAudio');
+const { pluginDataPath } = require('../pluginDataPath');
 const crypto = require('node:crypto');
 const path = require('node:path');
 
@@ -52,7 +53,7 @@ function create(runtime) {
       const status = ['pending', 'retry', 'retrying'].includes(state) ? 'queued'
         : state === 'queued' || state === 'reserved' ? 'queued'
           : state === 'confirmed' ? 'done'
-            : state === 'cancelled' ? 'canceled'
+            : state === 'cancelled' || state === 'expired' ? 'canceled'
               : ['sending', 'done', 'failed', 'canceled', 'unconfirmed'].includes(state) ? state : 'unknown';
       // finishedAt 只在终态有值：表情任务的 at 是创建时间，不能冒充完成时间。
       const finishedAt = TERMINAL_STATUS.has(status) ? (item?.finishedAt || ownedSticker?.finishedAt || 0) : 0;
@@ -115,6 +116,34 @@ function create(runtime) {
       return { id: String(item.id ?? '').slice(0, 80), status: 'queued', confirmed: false };
     },
 
+    'message.sendAudio@1': async (input, plugin, { signal, deadline } = {}) => {
+      if (!plugin) throw error('plugin_required');
+      const chatId = text(input.chatId, 120).trim();
+      if (!chatId) throw error('invalid_host_capability_input');
+      const owner = capturePluginAuthorization(plugin);
+      throwIfStopped(signal, deadline);
+      const remaining = Number.isFinite(deadline) ? deadline - Date.now() : Infinity;
+      let audio;
+      try {
+        const body = await getWave(input, plugin, { fetchImpl: runtime.fetchImpl, signal,
+          timeoutMs: Math.max(1, Math.min(10000, remaining)) });
+        throwIfStopped(signal, deadline);
+        audio = stageWave(runtime.config, body);
+        throwIfStopped(signal, deadline);
+        const item = runtime.reminders.enqueueNow({
+          wxid: chatId, name: text(input.name, 80), chatType: input.chatType,
+          kind: 'plugin', text: '插件原音频', delivery: 'audio', pluginCall: 'message.sendAudio@1',
+          ...owner, ...audio,
+        });
+        return { id: item.id, status: 'queued', confirmed: false };
+      } catch (failure) {
+        if (audio) discardWave(runtime.config, audio.audioId);
+        throwIfStopped(signal, deadline);
+        if (failure?.code === 'audio_timeout' && remaining < 10000) throw error('capability_timeout');
+        throw failure;
+      }
+    },
+
     'message.sendImage@1': async (input, plugin, { signal, deadline } = {}) => {
       if (!plugin) throw error('plugin_required');
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw error('invalid_host_capability_input');
@@ -125,7 +154,9 @@ function create(runtime) {
       const localFile = text(input.file, 400).trim();
       if (localFile) {
         const authorization = capturePluginAuthorization(plugin);
-        const item = runtime.stickerService.enqueueFile(localFile, chatId, displayName,
+        const source = path.isAbsolute(localFile) ? localFile
+          : pluginDataPath(plugin.pluginData, localFile, 'file');
+        const item = runtime.stickerService.enqueueFile(source, chatId, displayName,
           { ...authorization, pluginCall: 'message.sendImage@1' });
         return { id: String(item.id ?? '').slice(0, 80), status: 'queued', confirmed: false };
       }

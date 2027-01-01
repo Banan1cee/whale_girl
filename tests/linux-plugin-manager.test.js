@@ -378,6 +378,18 @@ test('3-level chat confirmation, permission subsets, undeclared selections, and 
   assert.deepEqual(grant.approvedProviders, ['chat.reply@1']);
   assert.deepEqual(grant.approvedDataAccess, ['chat.history']);
 
+  const audioId = 'audio-grant-demo';
+  const audioZip = packageFixture(context, 'audio-grant-demo.zip', {
+    manifest: manifestFor({ id: audioId, calls: ['message.sendAudio@1', 'message.send@1'] }),
+  });
+  ok(context, { operation: 'install', zipPath: audioZip });
+  ok(context, { operation: 'enable', id: audioId, fullAccessApproved: true });
+  const audioGrant = path.join(context.pluginsDir, audioId, 'grant.json');
+  assert.deepEqual(readJson(audioGrant).approvedCalls, ['message.send@1']);
+  ok(context, { operation: 'enable', id: audioId, fullAccessApproved: true,
+    approvedCalls: ['message.sendAudio@1'] });
+  assert.deepEqual(readJson(audioGrant).approvedCalls, ['message.sendAudio@1']);
+
   const disabledId = 'disabled-call-demo';
   const disabledZip = packageFixture(context, 'disabled-call-demo.zip', {
     manifest: manifestFor({ id: disabledId, calls: ['message.submit@1'] }),
