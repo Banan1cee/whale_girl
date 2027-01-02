@@ -93,6 +93,26 @@ void main() {
     }
   });
 
+  test('新版只提供完整包时，即使本地运行库匹配也直接测速下载完整包', () async {
+    final dir = await runtime();
+    final release = LauncherUpdate('4.6.3.1', 1, '', '', 28, hash, 'windows',
+        full, {'full': ReleasePackage(full, data.length, hash)});
+    expect(await update.preferSlim(dir.path), isTrue);
+    expect(await release.preferSlim(dir.path), isFalse);
+    final probes = <String>{};
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('.txt')) {
+        return http.Response('$hash  $full', 200);
+      }
+      expect(request.url.path, endsWith(full));
+      if (isProbe(request)) probes.add(request.url.host);
+      return rangeResponse(request, data);
+    });
+    await checkFull(WindowsUpdate(release, client, downloads: downloads)
+        .download((_) {}, root: dir.path));
+    expect(probes, downloadHosts);
+  });
+
   test('Python 标准库与随包文件清单不符时先选完整包，避免精简安装器拒装', () async {
     final dir = await runtime();
     await File('${dir.path}/runtime/files.sha256.json')
@@ -119,7 +139,7 @@ void main() {
         .download((_) {});
     expect(first.file.parent.path, downloads.path);
     expect(second.file.path, first.file.path);
-    expect(requests, downloadHosts.length + 32);
+    expect(requests, downloadHosts.length + 4);
   });
 
   test('下载目录同名文件校验失败时保留原件，旧清单也能复用新文件', () async {
@@ -140,7 +160,7 @@ void main() {
             downloads: downloads)
         .download((_) {});
     expect(legacy.file.path, first.file.path);
-    expect(requests, downloadHosts.length + 32);
+    expect(requests, downloadHosts.length + 4);
     expect(downloads.listSync(), hasLength(2));
   });
 
@@ -157,7 +177,7 @@ void main() {
   });
 
   for (final mode in ['small', 'legacy', 'ignore', 'invalid', 'cancel']) {
-    test('每次测速且固定 32 路，从不退回单连接：$mode', () async {
+    test('每次测速，小包从 4 路起步，禁止单连接整包下载：$mode', () async {
       final bytes = Uint8List(1024 * 1024 + 7)..last = 23;
       final digest = sha256.convert(bytes).toString();
       final release = LauncherUpdate(
@@ -202,16 +222,16 @@ void main() {
         final file = (await result).file;
         expect((await sha256.bind(file.openRead()).first).toString(), digest);
         expect(downloads.listSync(), hasLength(1));
-        expect(events.any((m) => m.contains('32 路并发')), isTrue);
+        expect(events.any((m) => m.contains('4 路并发')), isTrue);
       }
       expect(probes, downloadHosts);
       if (mode != 'cancel') {
-        expect(segments, hasLength(mode == 'ignore' ? 0 : 32));
+        expect(segments, hasLength(mode == 'ignore' ? 0 : 4));
       }
     });
   }
 
-  test('自动测速排除错误源，最快的有效镜像在回环 HTTP 上并发 32 路并按序组装', () async {
+  test('自动测速排除错误源，最快的镜像在回环 HTTP 上从 4 路扩容，分片无重叠', () async {
     final bytes = Uint8List(32 * 1024 * 1024 + 19);
     for (var i = 0; i < bytes.length; i += 4096) {
       bytes[i] = i ~/ 4096 % 251;
@@ -232,8 +252,11 @@ void main() {
         ..headers.addAll(req.headers));
     });
     final probes = <String>{};
-    final starts = <int>{};
+    final ranges = <int, int>{};
+    final events = <String>[];
+    var active = 0, peak = 0;
     final simultaneous = Completer<void>();
+    final expanded = Completer<void>();
     server.listen((req) async {
       final host = req.uri.pathSegments.first;
       final response = req.response;
@@ -269,13 +292,21 @@ void main() {
         return;
       } else {
         expect(host, 'ghfast.top');
-        starts.add(start);
-        if (starts.length == 32) simultaneous.complete();
+        expect(ranges.containsKey(start), isFalse);
+        ranges[start] = end;
+        active++;
+        if (active > peak) peak = active;
+        if (ranges.length == 4) simultaneous.complete();
         // 不先放行首个分片，避免把串行请求误判为并发。
         await simultaneous.future.timeout(const Duration(seconds: 5));
+        if (!expanded.isCompleted && events.last.contains('8 路并发')) {
+          if (active == 8) expanded.complete();
+          await expanded.future.timeout(const Duration(seconds: 5));
+        }
         if (start == 0) {
           await Future<void>.delayed(const Duration(milliseconds: 30));
         }
+        active--;
       }
       response.statusCode = 206;
       response.headers
@@ -285,11 +316,98 @@ void main() {
       await response.close();
     });
     final setup = await WindowsUpdate(release, client, downloads: downloads)
-        .download((_) {});
-    expect(probes, {'github.com', 'gh-proxy.com', 'ghproxy.net', 'ghfast.top'});
-    expect(starts, hasLength(32));
+        .download(events.add);
+    expect(probes, downloadHosts);
+    final lanes = events.where((m) => m.contains('路并发'));
+    expect(lanes.first, contains('4 路并发'));
+    expect(lanes.any((m) => m.contains('8 路并发')), isTrue);
+    expect(expanded.isCompleted, isTrue);
+    expect(peak, inInclusiveRange(8, 32));
+    var offset = 0;
+    for (final start in ranges.keys.toList()..sort()) {
+      expect(start, offset);
+      offset = ranges[start]! + 1;
+    }
+    expect(offset, bytes.length);
     expect((await sha256.bind(setup.file.openRead()).first).toString(), digest);
   });
+
+  for (final pressure in [
+    'busy',
+    'reset',
+    'retry-after',
+    'rate-limit',
+    'interrupted'
+  ]) {
+    test('扩容后服务器受限时降档或换源，已完成的字节不重复计数：$pressure', () async {
+      final bytes = Uint8List(12 * 1024 * 1024 + 73)..last = 42;
+      final digest = sha256.convert(bytes).toString();
+      final release = LauncherUpdate('4.6.3.1', 1, '', '', 28, hash, 'windows',
+          full, {'full': ReleasePackage(full, bytes.length, digest)});
+      final lanes = <int>[];
+      final requests = <String, List<String>>{};
+      final switched = pressure == 'rate-limit' || pressure == 'retry-after';
+      String? interrupted, missing;
+      var lastPercent = 0;
+      final client = MockClient.streaming((req, _) async {
+        if (req.url.path.endsWith('.txt')) {
+          return http.StreamedResponse(
+              Stream.value(utf8.encode('$digest  $full')), 200);
+        }
+        final response = rangeResponse(req, bytes);
+        final headers = {'content-range': response.headers['content-range']!};
+        if (!isProbe(req)) {
+          final range = req.headers['range']!;
+          (requests[req.url.host] ??= []).add(range);
+          if (lanes.last == 8 && interrupted == null) {
+            interrupted = range;
+            if (pressure == 'reset') {
+              throw const SocketException('connection reset');
+            }
+            if (pressure != 'interrupted') {
+              return http.StreamedResponse(
+                  const Stream.empty(), pressure == 'rate-limit' ? 429 : 503,
+                  headers: {
+                    if (pressure == 'retry-after') 'retry-after': '30'
+                  });
+            }
+            final parts = range.substring(6).split('-');
+            missing = 'bytes=${int.parse(parts.first) + 17}-${parts.last}';
+            return http.StreamedResponse(
+                Stream.value(response.bodyBytes.sublist(0, 17)), 206,
+                headers: headers);
+          }
+        }
+        return http.StreamedResponse(Stream.value(response.bodyBytes), 206,
+            headers: headers);
+      });
+      final setup = await WindowsUpdate(release, client, downloads: downloads)
+          .download((event) {
+        final match = RegExp(r'(\d+) 路并发').firstMatch(event);
+        if (match == null) return;
+        final target = int.parse(match[1]!);
+        if (lanes.isEmpty || lanes.last != target) lanes.add(target);
+        final percent = RegExp(r'(\d+)%').firstMatch(event);
+        if (percent == null) {
+          lastPercent = 0;
+        } else {
+          final value = int.parse(percent[1]!);
+          expect(value, inInclusiveRange(lastPercent, 100));
+          lastPercent = value;
+        }
+      });
+      expect(lanes.take(3), [4, 8, 4]);
+      expect(interrupted, isNotNull);
+      expect(requests, hasLength(switched ? 2 : 1));
+      final first = requests.values.first;
+      expect(first.where((r) => r == interrupted),
+          hasLength(pressure == 'busy' || pressure == 'reset' ? 2 : 1));
+      if (pressure == 'interrupted') expect(first, contains(missing));
+      expect(lastPercent, 100);
+      expect(
+          (await sha256.bind(setup.file.openRead()).first).toString(), digest);
+    });
+  }
 
   for (final scenario in [
     'legacy',
@@ -333,7 +451,7 @@ void main() {
       });
       final file = await WindowsUpdate(update, client, downloads: downloads)
           .download((_) {}, root: dir.path);
-      expect(requested, List.filled(32, reuse ? slim : full));
+      expect(requested, List.filled(4, reuse ? slim : full));
       expect(await file.file.readAsBytes(), reuse ? small : data);
     });
   }
@@ -374,14 +492,14 @@ void main() {
     final events = <String>[];
     await checkFull(WindowsUpdate(update, client, downloads: downloads)
         .download(events.add, root: dir.path));
-    expect(attempts.length, downloadHosts.length * 2 + 32);
+    expect(attempts.length, downloadHosts.length * 2 + 4);
     expect(events.any((event) => event.contains('完整包')), isTrue);
   });
 
   for (final mode in ['resume', 'ignore range', 'bad range', 'truncated']) {
     test('分片中断只补当前缺口，源异常时用下一个源重新并发：$mode', () async {
       final parts = <String, List<String>>{};
-      final end = data.length ~/ 32 - 1;
+      final end = data.length ~/ 4 - 1;
       final client = MockClient.streaming((r, body) async {
         if (r.url.path.endsWith('.txt')) {
           return http.StreamedResponse(Stream.value(utf8.encode(sums)), 200);
@@ -419,10 +537,10 @@ void main() {
       await checkFull(
           WindowsUpdate(update, client, downloads: downloads).download((_) {}));
       expect(parts.values.first, contains('bytes=5-$end'));
-      expect(parts.values.first, hasLength(33));
+      expect(parts.values.first, hasLength(5));
       final switched = mode == 'ignore range' || mode == 'bad range';
       expect(parts, hasLength(switched ? 2 : 1));
-      if (switched) expect(parts.values.last, hasLength(32));
+      if (switched) expect(parts.values.last, hasLength(4));
     });
   }
 
@@ -540,7 +658,7 @@ void main() {
     });
     await checkFull(
         WindowsUpdate(update, client, downloads: downloads).download((_) {}));
-    expect(calls, 32);
+    expect(calls, 4);
   });
 
   test('a transient checksum error retries the pinned Windows release',

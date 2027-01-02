@@ -12,9 +12,12 @@ enum _Source {
 
 typedef _Route = ({_Source source, int size, int micros});
 
+class _SourceBusy extends HttpException {
+  const _SourceBusy() : super('HTTP 503');
+}
+
 extension _WindowsTransfer on WindowsUpdate {
   static const _probeBytes = 256 * 1024;
-  static const _parallelism = 32;
 
   bool _matchesRange(
       http.StreamedResponse response, int start, int end, int size) {
@@ -39,7 +42,7 @@ extension _WindowsTransfer on WindowsUpdate {
               response.headers['content-range']?.split('/').last ?? '');
       final length = total != null && total < _probeBytes ? total : _probeBytes;
       if (total == null ||
-          total < _parallelism ||
+          total < UpdateConcurrency.minimum ||
           total > WindowsUpdate._limit ||
           !_matchesRange(response, 0, length - 1, total)) {
         await response.stream.listen(null).cancel();
@@ -61,68 +64,108 @@ extension _WindowsTransfer on WindowsUpdate {
   }
 
   Future<void> _segments(
-      String url, File file, int size, void Function(int) progress) async {
+      String url, File file, int size, void Function(int, int) progress) async {
     final abort = Completer<void>();
+    final drained = Completer<void>();
     final output = await file.open(mode: FileMode.write);
+    final control = UpdateConcurrency();
+    final watch = Stopwatch()..start();
+    final retries = <(int, int)>[];
     var pending = Future<void>.value();
-    var received = 0;
-    Future<void> segment(int i) async {
-      final start = size * i ~/ _parallelism;
-      final end = size * (i + 1) ~/ _parallelism - 1;
+    var received = 0, cursor = 0, active = 0;
+    late void Function() fill;
+    Object? failure;
+    StackTrace? trace;
+
+    Future<void> segment(int start, int end, bool retry) async {
       var position = start;
+      final launchedAt = control.target;
       try {
-        for (var attempt = 0;; attempt++) {
-          if (abort.isCompleted) return;
-          final response =
-              await _open(url, offset: position, end: end, group: abort);
-          if (!_matchesRange(response, position, end, size)) {
-            await response.stream.listen(null).cancel();
-            throw const HttpException('分片范围不匹配');
-          }
-          try {
-            await for (final chunk
-                in response.stream.timeout(const Duration(seconds: 25))) {
-              _checkActive();
-              if (abort.isCompleted) return;
-              if (position + chunk.length > end + 1) {
-                throw const HttpException('分片过长');
-              }
-              // 同一文件句柄不能并发 seek。每路只保留当前块，落盘后再接收下一块。
-              pending = pending.then((_) async {
-                await output.setPosition(position);
-                await output.writeFrom(chunk);
-                position += chunk.length;
-                received += chunk.length;
-                progress(received);
-              });
-              await pending;
-            }
-            if (position != end + 1) throw const HttpException('分片不完整');
-            return;
-          } on Exception catch (error) {
-            _checkActive();
-            // 中断只补本路的缺口，绝不把分片请求改成整包单连接。
-            final interrupted = error is SocketException ||
-                error is http.ClientException ||
-                error is TimeoutException ||
-                (error is HttpException && error.message == '分片不完整');
-            if (!interrupted ||
-                attempt != 0 ||
-                position <= start ||
-                position > end) {
-              rethrow;
-            }
-          }
+        final response =
+            await _open(url, offset: start, end: end, group: abort);
+        if (!_matchesRange(response, start, end, size)) {
+          await response.stream.listen(null).cancel();
+          throw const HttpException('分片范围不匹配');
         }
-      } catch (_) {
-        if (!abort.isCompleted) abort.complete();
-        rethrow;
+        await for (final chunk
+            in response.stream.timeout(const Duration(seconds: 25))) {
+          _checkActive();
+          if (abort.isCompleted) return;
+          if (position + chunk.length > end + 1) {
+            throw const HttpException('分片过长');
+          }
+          // 同一文件句柄不能并发 seek。每路只保留当前块，落盘后再接收下一块。
+          pending = pending.then((_) async {
+            await output.setPosition(position);
+            await output.writeFrom(chunk);
+            position += chunk.length;
+            received += chunk.length;
+          });
+          await pending;
+          if (abort.isCompleted) return;
+          control.record(watch.elapsed, received, size - cursor,
+              active: active);
+          progress(received, control.target);
+          if (active < control.target) fill();
+        }
+        if (position != end + 1) throw const HttpException('分片不完整');
+      } on Exception catch (error) {
+        _checkActive();
+        final interrupted = error is SocketException ||
+            error is http.ClientException ||
+            error is TimeoutException ||
+            (error is HttpException && error.message == '分片不完整');
+        // 部分镜像会直接断开超过限制的连接，连响应头都不会返回。
+        final overloaded = launchedAt > UpdateConcurrency.minimum &&
+            (error is _SourceBusy || interrupted);
+        if (abort.isCompleted ||
+            retry ||
+            position > end ||
+            !(overloaded || (interrupted && position > start))) {
+          rethrow;
+        }
+        // 同一批分片受限只降一次。缺口重新排队，等空出连接再补，避免重试超限。
+        if (launchedAt <= control.target) {
+          control.backOff(watch.elapsed, received);
+          progress(received, control.target);
+        }
+        retries.add((position, end));
       }
     }
 
+    // 每条连接完成后再领下一段。降档时保留已发出的请求，空出的名额不再补齐。
+    fill = () {
+      while (!abort.isCompleted &&
+          active < control.target &&
+          (cursor < size || retries.isNotEmpty)) {
+        final retry = retries.isNotEmpty;
+        final int start, end;
+        if (retry) {
+          (start, end) = retries.removeLast();
+        } else {
+          start = cursor;
+          cursor += control.nextLength(size - cursor, control.target - active);
+          end = cursor - 1;
+        }
+        active++;
+        unawaited(segment(start, end, retry)
+            .catchError((Object error, StackTrace stack) {
+          failure ??= error;
+          trace ??= stack;
+          if (!abort.isCompleted) abort.complete();
+        }).whenComplete(() {
+          active--;
+          fill();
+        }));
+      }
+      if (active == 0) drained.complete();
+    };
+
     try {
-      // 等同源请求全部结束再换源，下一轮打开文件时截断，避免迟到的分片混写。
-      await Future.wait(List.generate(_parallelism, segment));
+      fill();
+      // 先等同源请求与写入全部结束再换源，避免迟到的分片混写。
+      await drained.future;
+      if (failure != null) Error.throwWithStackTrace(failure!, trace!);
     } finally {
       await output.close();
     }
@@ -159,16 +202,18 @@ extension _WindowsTransfer on WindowsUpdate {
       final host = route.source.label;
       final target = '${route.source.prefix}$url';
       final total = route.size;
-      final desc = '$label · $host · $_parallelism 路并发';
+      var lanes = UpdateConcurrency.minimum;
+      String desc() => '$label · $host · $lanes 路并发';
       var percent = -1;
-      progress('正在下载（$desc）…');
+      progress('正在下载（${desc()}）…');
       try {
-        await _segments(target, file, total, (received) {
+        await _segments(target, file, total, (received, targetLanes) {
           final next = received * 100 ~/ total;
-          if (next == percent) return;
+          if (next == percent && lanes == targetLanes) return;
+          lanes = targetLanes;
           percent = next;
           progress('正在下载 $next%（${(received / 1048576).toStringAsFixed(1)} / '
-              '${(total / 1048576).toStringAsFixed(1)} MiB） · $desc');
+              '${(total / 1048576).toStringAsFixed(1)} MiB） · ${desc()}');
         });
         _checkActive();
         if ((await sha256.bind(file.openRead()).first).toString() == hash) {
@@ -184,6 +229,6 @@ extension _WindowsTransfer on WindowsUpdate {
     }
     _checkActive();
     throw _SourcesExhausted(
-        '$label分片下载失败（${failures.join("、")}）。没有可用的 $_parallelism 路并发下载源，请稍后重试。');
+        '$label分片下载失败（${failures.join("、")}）。没有可用的分片下载源，请稍后重试。');
   }
 }

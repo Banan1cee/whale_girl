@@ -104,7 +104,7 @@ void main() {
     expect(requests.first, '$base/download/$tag/SHA256SUMS.txt');
     expect(
         requests.skip(1), everyElement(endsWith('$base/download/$tag/$file')));
-    expect(requests, hasLength(1 + downloadHosts.length + 32));
+    expect(requests, hasLength(1 + downloadHosts.length + 4));
     expect(await setup.file.readAsBytes(), bytes);
   });
 
@@ -236,8 +236,8 @@ void main() {
     await WindowsUpdate(release, client, downloads: downloads)
         .download(messages.add);
     expect(messages.any((m) => m.contains('自动测速')), isTrue);
-    expect(messages.any((m) => m.contains('100%') && m.contains('32 路并发')),
-        isTrue);
+    expect(
+        messages.any((m) => m.contains('100%') && m.contains('4 路并发')), isTrue);
   });
 
   test('mismatched, conflicting and missing checksums fail closed', () async {

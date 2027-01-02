@@ -53,7 +53,7 @@ void main() {
     const slim = 'whale-girl-4.6.4.1-slim.exe';
     final data = Uint8List(2 * 1024 * 1024);
     final hash = sha256.convert(data).toString();
-    final slimData = Uint8List(1024 * 1024)..last = 42;
+    final slimData = Uint8List(1024 * 1024 + 19)..last = 42;
     final slimHash = sha256.convert(slimData).toString();
     final binary = utf8.encode('runtime');
     final id = sha256.convert(binary).toString();
@@ -145,7 +145,7 @@ void main() {
     await waitFor(tester, find.textContaining('找不到当前 Windows 安装目录'));
     expect(File('${downloads.path}/$slim').existsSync(), isTrue);
     expect(probes, downloadHosts);
-    expect(segments, 32);
+    expect(segments, 4);
     await tester.pumpWidget(const SizedBox.shrink());
     await show();
     expect(find.text('继续安装'), findsOneWidget);
@@ -156,7 +156,7 @@ void main() {
     await tester.tap(find.text('继续安装'));
     await waitFor(tester, find.textContaining('找不到当前 Windows 安装目录'));
     expect(checks, 2);
-    expect(segments, 32);
+    expect(segments, 4);
 
     expected = full;
     probes.clear();
@@ -164,7 +164,7 @@ void main() {
     await waitFor(tester, find.textContaining('找不到当前 Windows 安装目录'));
     expect(File('${downloads.path}/$full').existsSync(), isTrue);
     expect(probes, downloadHosts);
-    expect(segments, 64);
+    expect(segments, 8);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await show();

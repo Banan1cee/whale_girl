@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import 'launcher_update.dart';
+import 'update_concurrency.dart';
 import 'windows_installer.dart';
 
 part 'windows_transfer.dart';
@@ -59,6 +60,11 @@ class WindowsUpdate {
     if (response.statusCode != (end == null ? 200 : 206)) {
       await response.stream.listen(null).cancel();
       if (response.statusCode == 200) throw const HttpException('不支持分片');
+      if (end != null &&
+          response.statusCode == 503 &&
+          !response.headers.containsKey('retry-after')) {
+        throw const _SourceBusy();
+      }
       throw HttpException('HTTP ${response.statusCode}');
     }
     return response;
