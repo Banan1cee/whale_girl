@@ -159,8 +159,11 @@ async function main() {
       assert.equal(team.split(profile).length, 2, `${person.login} 的主页只展示一次`);
     }
     assert.doesNotMatch(team.slice(team.indexOf('致谢与贡献者')).split('<ul class="contributor-list">')[0], /whale_girl|仓库/);
-    assert.match(team, /已关闭 Issue/);
-    assert.match(team, /已合并 PR/);
+    assert.doesNotMatch(team, /已关闭 Issue|已合并 PR/);
+    assert.match(team, /反馈微信消息无法发送/);
+    assert.match(team, /语音发送支持 DeepSeek TTS/);
+    assert.match(updatedHome, /transparency\/#public-supporters/);
+    assert.match(read('support/index.html'), /support-hero[\s\S]*通过爱发电支持团队[\s\S]*查看打赏公示/);
     assert.ok(home.includes('class="repo-star" href="https://github.com/Banan1cee/whale_girl"'));
     assert.ok(!home.includes('class="star-count"'), '没有 Star 数据时仍保留仓库入口');
     assert.ok(home.includes('--seaside-preview:url(data:image/jpeg;base64,'));
@@ -259,13 +262,17 @@ async function main() {
 
     const tag = 'windows-v4.10.0';
     const intro = releaseBanner(tag).markdown;
-    const details = '### 新增\n\n- 支持切换主题。\n- ![外链](https://example.com/image.png)';
+    const details = '### 新增\n\n- 支持切换主题。\n- ![外链](https://example.com/image.png)\n\n> 提醒\n>\n> 说明';
     const gift = release(tag, {
       body: (intro + details).replaceAll('\n', '\r\n'),
-      assets: ['whale-girl-4.10.0-setup.exe', 'SHA256SUMS.txt', 'release-manifest.json'].map(name => ({ name })),
+      assets: ['SHA256SUMS.txt', 'release-manifest.json', 'whale-girl-4.10.0-setup.exe'].map(name => ({ name, size: 1024,
+        browser_download_url: 'https://github.com/Banan1cee/whale_girl/releases/download/' + tag + '/' + name })),
     });
     buildSite({ root, output, data: { ...data, latest: gift, releases: [gift, old] } });
     const page = read('downloads/windows-v4.10.0/index.html');
+    assert.ok(!page.includes('<blockquote></blockquote>'));
+    assert.ok(page.indexOf('下载 Windows 安装包') >= 0 && page.indexOf('下载 Windows 安装包') < page.indexOf('本页目录'));
+    assert.ok(page.indexOf('本页目录') < page.indexOf('SHA256SUMS.txt'));
     assert.match(page, /<a href="\.\.\/\.\.\/" aria-label="鲸鲸官网"><img class="release-banner" src="\.\.\/\.\.\/images\/release-4\.10\.webp" alt="鲸鲸新版本 4\.10"[^>]*>.*全部发行版本/s);
     assert.ok(fs.existsSync(path.join(output, 'images/release-4.10.webp')));
     assert.doesNotMatch(page, /raw\.githubusercontent\.com|src="https:\/\/example\.com/);

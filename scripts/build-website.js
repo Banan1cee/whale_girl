@@ -72,6 +72,7 @@ function notes(body) {
       headings.push({ id, title: heading[1] });
       result.push(`<h2 id="${id}">${e(heading[1])}</h2>`);
     }
+    else if (/^>\s*$/.test(line)) continue;
     else if (/^>/.test(line)) result.push(`<blockquote>${e(line.replace(/^>\s?/, ''))}</blockquote>`);
     else if (line.trim()) result.push(`<p>${e(line)}</p>`);
   }
@@ -303,7 +304,7 @@ function memberAvatar(member, prefix) {
 }
 
 function contributionText(person) {
-  return [person.pullRequests && '已合并 PR', person.issues && '已关闭 Issue'].filter(Boolean).join(' · ');
+  return [person.pullRequests && `贡献 ${person.pullRequests} 项改动`, person.issues && `提交 ${person.issues} 条反馈`].filter(Boolean).join(' · ');
 }
 
 function teamCards(team, prefix, preview = false) {
@@ -377,15 +378,25 @@ function releasePage(item, latest) {
         && Number.isSafeInteger(asset.size) && asset.size >= 0;
     } catch { return false; }
   });
+  const installer = assets.find(file => /^whale-girl-.*-setup\.exe$/i.test(file.name) && !/-slim[.-]/i.test(file.name));
+  const other = assets.filter(file => file !== installer);
+  const hash = file => /^sha256:[a-f0-9]{64}$/i.test(file.digest || '')
+    ? `<p class="hash">SHA-256 <code>${e(file.digest.slice(7))}</code></p>` : '';
+  const download = installer ? `<h2>Windows 完整包</h2>
+    ${link(installer.browser_download_url, '下载 Windows 安装包 · ' + size(installer.size), 'button')}
+    <p class="installer-name">${e(installer.name)}</p><p>${packageHint(installer.name)}</p><p>已安装鲸鲸？可在启动器中「检查更新」。</p>` : '<h2>下载文件</h2>';
+  const files = other.map(file => `<article class="asset-row">${link(file.browser_download_url, file.name)}
+    <p>${packageHint(file.name)} ${size(file.size)}</p>${hash(file)}</article>`).join('');
   return (banner ? `<a href="../../" aria-label="鲸鲸官网"><img class="release-banner" src="../../${e(banner.image)}" alt="${e(banner.alt)}" width="2172" height="724"></a>` : '')
     + `<a class="back-link" href="../">← 全部发行版本</a>`
     + intro(item.prerelease ? 'PREVIEW RELEASE' : 'WHALE GIRL / RELEASE', e(releaseTitle(item)), `<time datetime="${date(item.published_at)}">${date(item.published_at)}</time> · ${item.prerelease ? '预览版' : '正式版'}`)
     + (item.prerelease ? '<div class="notice">这是预览版本，可能存在不稳定行为。安装前请备份配置与数据。</div>' : item.tag_name !== latest.tag_name ? '<div class="notice">这是历史版本，可能缺少后续修复。恢复旧版前请阅读<a href="../../guide/#recovery">升级与恢复步骤</a>，并使用配套的升级前完整备份。</div>' : '')
     + `<div class="release-layout"><section class="release-notes"><p class="eyebrow">WHAT CHANGED</p><h2>完整更新说明</h2>${renderedNotes.html}</section>
-      <aside class="release-downloads info-panel"><p class="eyebrow">OFFICIAL RELEASE FILES</p><h2>下载 ${e(slug)}</h2><p>选择这个版本的官方发行文件。Windows 安装包通常以 <code>-setup.exe</code> 结尾。</p>
-      <div class="asset-list">${assets.length ? assets.map(asset => `<article class="asset-row"><div><h3>${e(asset.name)}</h3>${packageHint(asset.name) ? `<p>${packageHint(asset.name)}</p>` : ''}<p>${size(asset.size)}</p>${/^sha256:[a-f0-9]{64}$/i.test(asset.digest || '') ? `<p class="hash">SHA-256 <code>${e(asset.digest.slice(7))}</code></p>` : ''}</div>${link(asset.browser_download_url, '下载文件', 'button secondary')}</article>`).join('') : '<p class="empty-state">此版本未附带可下载文件，请查看原始发行页。</p>'}</div>
-      <p>如提供 <code>SHA256SUMS.txt</code>，请一并下载并核对。</p><div class="stack-links">${link(`${APP}/releases/tag/${encodeURIComponent(slug)}`, '原始发行页')}${link(`${APP}/blob/main/docs/DOWNLOAD.md`, '下载与校验指南')}</div>
-      <nav class="note-toc" aria-label="更新说明目录"><h3>本页目录</h3>${renderedNotes.headings.map(heading => `<a href="#${heading.id}">${e(heading.title)}</a>`).join('')}</nav></aside></div>`;
+      <aside class="release-downloads info-panel">${download}
+      ${renderedNotes.headings.length ? `<nav class="note-toc" aria-label="更新说明目录"><h3>本页目录</h3>${renderedNotes.headings.map(heading => `<a href="#${heading.id}">${e(heading.title)}</a>`).join('')}</nav>` : ''}
+      ${installer ? `<details class="release-files"><summary>其他文件与校验信息</summary>${hash(installer)}${files}</details>`
+    : files || '<p>此版本未附带可下载文件，请查看原始发行页。</p>'}
+      <div class="stack-links">${link(`${APP}/releases/tag/${encodeURIComponent(slug)}`, '原始发行页')}${link(`${APP}/blob/main/docs/DOWNLOAD.md`, '下载与校验指南')}</div></aside></div>`;
 }
 
 function pluginKind(item) { return item.Kind === 'persona' ? 'persona' : 'plugin'; }
@@ -534,11 +545,18 @@ function validateTips(tips) {
 
 function supportPage(support) {
   const channels = support.channels.filter(channel => channel.enabled);
-  const channelCards = channels.map((channel, index) => `<article class="support-channel" data-channel="${e(channel.id)}"><div class="channel-heading"><span class="channel-mark" aria-hidden="true">${String(index + 1).padStart(2, '0')}</span><span class="tag">${channel.type === 'qrcode' ? '扫码支持' : '平台支持'}</span></div><h2>${e(channel.name)}</h2><p>${e(channel.description)}</p>${channel.type === 'link' ? link(channel.url, channel.button, 'button') : `<details class="qr-details"><summary class="button secondary">${e(channel.button)} <span aria-hidden="true">＋</span></summary><div class="qr-content"><img src="../${e(channel.image)}" alt="${e(channel.name)}收款二维码" width="240" height="240" loading="lazy">${channel.url ? link(channel.url, '打开支持页面') : ''}</div></details>`}${channel.instructions ? `<p class="channel-instructions">${e(channel.instructions)}</p>` : ''}</article>`).join('');
-  return '<h1 class="page-title">支持我们</h1>'
-    + `<div class="support-layout"><section class="support-story"><p class="eyebrow">A LITTLE SUPPORT. A LONGER STORY.</p><h2>谢谢你，<br>让创作继续。</h2><p>${e(support.message)}</p><div class="support-whale" aria-hidden="true"><span class="support-orbit"></span><img src="../whale.svg" alt="" width="640" height="420"><i></i><i></i></div><div class="support-story-bottom"><span class="tag">团队创作打赏</span><a class="text-link" href="./transparency/">查看打赏公示 <span aria-hidden="true">↗</span></a></div></section><section class="support-methods" aria-labelledby="support-methods-heading"><div class="section-heading"><div><p class="eyebrow">CHOOSE YOUR WAY</p><h2 id="support-methods-heading">用你喜欢的方式。</h2></div><span class="section-count">${channels.length} 个已开放渠道</span></div><div class="support-channels">${channelCards || '<p class="empty-state">暂未开放打赏渠道。反馈、测试和创作，也是一种支持。</p>'}</div><div class="support-assurance"><span class="live-dot"></span><p>官网不保存支付凭据，不会自动确认到账。请核对对应渠道的收款信息。</p></div></section></div>`
-    + `<section class="page-section"><div class="section-heading"><div><p class="eyebrow">GIVE TIME. SHARE IDEAS.</p><h2>支持，不止一种方式。</h2></div><p>你的时间、经验与创意，同样珍贵。</p></div><div class="contribution-grid">${support.contributions.map((item, index) => `<article class="contribution-card"><span class="contribution-number">0${index + 1}</span><h3>${e(item.title)}</h3><p>${e(item.description)}</p>${item.url.startsWith('https:') ? link(item.url, item.button) : `<a class="text-link" href="../${e(item.url)}">${e(item.button)} <span aria-hidden="true">↗</span></a>`}</article>`).join('')}</div></section>`
-    + `<section class="page-section faq-layout"><div><p class="eyebrow">BEFORE YOU SUPPORT</p><h2>关于这份支持</h2><p>量力而行，心意就很好。</p></div><div class="prose">${support.faq.map(item => `<details><summary>${e(item.question)}<span aria-hidden="true">＋</span></summary><p>${e(item.answer)}</p></details>`).join('')}</div></section>`;
+  const channelCards = channels.map(channel => `<article class="giving-option" data-channel="${e(channel.id)}">
+    ${channels.length > 1 ? `<h2>${e(channel.name)}</h2><p>${e(channel.description)}</p>` : ''}
+    ${channel.type === 'link' ? link(channel.url, channel.button, 'button') : `<details class="qr-details"><summary class="button secondary">${e(channel.button)} <span aria-hidden="true">＋</span></summary><div class="qr-content"><img src="../${e(channel.image)}" alt="${e(channel.name)}收款二维码" width="240" height="240" loading="lazy">${channel.url ? link(channel.url, '打开支持页面') : ''}</div></details>`}${channel.instructions ? `<p class="channel-instructions">${e(channel.instructions)}</p>` : ''}</article>`).join('');
+  return `<section class="support-hero"><div><p class="giving-label">支持我们</p>
+    <h1>${e(support.title)}</h1><p>${e(support.lead)}</p>
+    ${channelCards || '<p>暂未开放打赏渠道。</p>'}
+    <a class="text-link" href="./transparency/">查看打赏公示 ↗</a>
+    <a class="text-link" href="./transparency/#public-supporters">支持者名单 →</a></div>
+    <img src="../whale.svg" alt="" width="640" height="420"></section>
+    <p class="giving-note">自愿打赏，请量力而行。请在对应平台核对收款信息，官网不保存支付凭据，也不会自动确认到账。</p>`
+    + `<section class="page-section"><div class="section-heading"><div><p class="eyebrow">参与社区</p><h2>一起完善鲸鲸</h2></div><p>你的时间、经验与创意，同样珍贵。</p></div><div class="contribution-grid">${support.contributions.map((item, index) => `<article class="contribution-card"><span class="contribution-number">0${index + 1}</span><h3>${e(item.title)}</h3><p>${e(item.description)}</p>${item.url.startsWith('https:') ? link(item.url, item.button) : `<a class="text-link" href="../${e(item.url)}">${e(item.button)} <span aria-hidden="true">↗</span></a>`}</article>`).join('')}</div></section>`
+    + `<section class="page-section faq-layout"><div><p class="eyebrow">打赏须知</p><h2>关于这份支持</h2><p>${e(support.message)}</p></div><div class="prose">${support.faq.map(item => `<details><summary>${e(item.question)}<span aria-hidden="true">＋</span></summary><p>${e(item.answer)}</p></details>`).join('')}</div></section>`;
 }
 
 function tipsPage(tips, support, supporters) {
@@ -574,8 +592,7 @@ function tipsPage(tips, support, supporters) {
 function teamPage(team) {
   const rows = communityOnly(team.activity, team.members).map(person => {
     const credit = team.contributors.find(item => item.login === person.login);
-    const note = credit ? `<small>${e(credit.contribution)}</small>` : '';
-    return `<li>${link('https://github.com/' + person.login, person.login)}<span>${e(contributionText(person))}</span>${note}</li>`;
+    return `<li>${link('https://github.com/' + person.login, person.login)}<span>${e(credit?.contribution || contributionText(person))}</span></li>`;
   });
   return `<section aria-labelledby="team-heading"><h1 class="page-title" id="team-heading">团队成员</h1><p class="team-order">按加入时间先后排列</p>${teamCards(team, '../')}</section>
     <section class="page-section" aria-labelledby="thanks-heading">
@@ -642,7 +659,8 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   };
   fill('stars', Number.isSafeInteger(data.stars) && data.stars >= 0 ? `<span class="star-count">${data.stars}</span>` : '');
   fill('team', teamCards(team, './', true));
-  fill('supporters', supporterList(supporters));
+  fill('supporters', supporterList(supporters) + (supporters?.names.length
+    ? '<div class="support-pages"><a href="./support/transparency/#public-supporters">查看全部支持者 →</a><div hidden><button aria-label="上一页">←</button><span aria-live="polite"></span><button aria-label="下一页">→</button></div></div>' : ''));
   fill('plugins', plugins.length ? pluginCards(plugins.slice(0, 3), './plugins/') : '<p>社区创作正在生长，欢迎提交你的插件。</p>');
   fill('thanks', `<p class="thanks-line wrap">${e(team.thanks)}</p>`);
   fill('overview', `<div class="overview-grid"><a href="./downloads/"><span>最新正式版</span><strong>${e(data.latest.tag_name)}</strong><span>下载与完整更新 ↗</span></a><a href="./plugins/"><span>社区插件</span><strong>${plugins.length}<em> 个</em></strong><span>发现新的可能 ↗</span></a><a href="./team/"><span>一起创造</span><strong>${team.members.length}<em> 位成员</em></strong><span>认识开发团队 ↗</span></a><a href="./support/"><span>持续的创作</span><strong>与你一起</strong><span>支持团队 ↗</span></a></div>`);

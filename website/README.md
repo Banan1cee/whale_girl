@@ -21,7 +21,7 @@
 - `site.js`：所有页面共用的主题和导航；筛选、目录排序与列表重排渐进增强，无 JavaScript 时信息与链接仍可阅读。
 - `site-motion.js`：所有页面共用的海流背景、入场／离场、可打断的状态过渡、指针／按压反馈、筛选重排、站内导航、主题切换、展开／收起、暂停与系统减少动态效果；首页叙事同步公共开关。
 - `content/support.json`：支持页文案、链接／二维码渠道、排序、启停、常见问题与非资金贡献方式。新增渠道只改配置和上传图片，不改页面生成脚本。
-- `content/contributors.json` 保存两个仓库中已合并 PR 和已关闭 Issue 的作者快照。Pages 构建时用已认证的 GitHub CLI 运行 `node scripts/website-contributors.js`，分页核对总数后按账号汇总，失败时使用随源码提供的快照。同步和渲染时均排除团队成员当前账号和 aliases 中的历史账号，致谢仅显示社区人数、公开用户名和贡献类型。
+- `content/contributors.json` 保存两个仓库中已合并 PR 和已关闭 Issue 的作者快照。Pages 构建时用已认证的 GitHub CLI 运行 `node scripts/website-contributors.js`，分页核对总数后按账号汇总，失败时使用随源码提供的快照。同步和渲染时均排除团队成员当前账号和 aliases 中的历史账号，致谢仅显示社区人数、公开用户名和贡献简述。简述按公开 PR 和 Issue 核对后维护在 team.json 的 contributors 中，新增账号暂用贡献数量，避免自动转载未经核对的标题。
 - `content/team.json`：首页和团队页按 members 的加入顺序展示，name 用于保留署名，login 对应当前 GitHub 账号。没有寄语时可列出代表性 PR。
 - `content/tips.json`：人工核对后的公开打赏记录，禁止放入支付原始导出或未经同意的昵称与留言。
 - `style.css`：响应式布局、明暗主题 token、动效；支持系统减少动态效果设置。

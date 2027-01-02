@@ -231,7 +231,7 @@
 
   window.WhaleSiteMotion = { get paused() { return paused; }, get themeReady() { return themeReady; }, transitionList, animate, disclose, menu, dialog, theme };
   update();
-  const items = [...document.querySelectorAll('.page-brand-line, .highlight-panel, .install-brief, .archive-row, .plugin-card, .person-card, .credit-card, .support-story, .support-channel, .contribution-card, .stats-grid>div, .table-scroll, .metadata-panel, .release-downloads, .faq-layout')];
+  const items = [...document.querySelectorAll('.page-brand-line, .highlight-panel, .install-brief, .archive-row, .plugin-card, .person-card, .credit-card, .support-hero, .contribution-card, .stats-grid>div, .table-scroll, .metadata-panel, .release-downloads, .faq-layout')];
   if ('IntersectionObserver' in window) {
     root.classList.add('site-motion-ready');
     const observer = new IntersectionObserver(entries => {
@@ -246,7 +246,7 @@
       presence.set(item, { inView: null, seen: false, delay: index % 3 * 55, locked: false }); observer.observe(item);
     });
   }
-  for (const card of document.querySelectorAll('.plugin-card, .person-card, .support-channel, .contribution-card, .highlight-panel, .whale-signature')) card.addEventListener('pointermove', event => {
+  for (const card of document.querySelectorAll('.plugin-card, .person-card, .contribution-card, .highlight-panel, .whale-signature')) card.addEventListener('pointermove', event => {
     if (paused || !finePointer.matches) return;
     const rect = card.getBoundingClientRect(); card.style.setProperty('--pointer-x', `${event.clientX - rect.left}px`); card.style.setProperty('--pointer-y', `${event.clientY - rect.top}px`);
   });
