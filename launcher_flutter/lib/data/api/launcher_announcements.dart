@@ -116,16 +116,19 @@ class LauncherAnnouncements {
     this.dataDirectory, {
     this.rootDirectory,
     String? version,
+    String? operatingSystem,
     int? epoch,
     List<String>? sources,
     AnnouncementFetcher? fetcher,
-  })  : _version = version,
+  })  : _operatingSystem = operatingSystem ?? Platform.operatingSystem,
+        _version = version,
         _epoch = epoch,
         _sources = sources ?? defaultSources,
         _fetcher = fetcher;
 
   final String dataDirectory;
   final String? rootDirectory;
+  final String _operatingSystem;
   final String? _version;
   final int? _epoch;
   final List<String> _sources;
@@ -552,9 +555,14 @@ class LauncherAnnouncements {
     return time?.toUtc().millisecondsSinceEpoch ?? -8640000000000000;
   }
 
-  static LauncherAnnouncement? _parseItem(
+  LauncherAnnouncement? _parseItem(
       Object? raw, String localVersion, int localEpoch) {
     if (raw is! Map) return null;
+    final platforms = raw['platforms'];
+    if (platforms != null &&
+        (platforms is! List || !platforms.contains(_operatingSystem))) {
+      return null;
+    }
 
     final rawId = raw['id'];
     final id = rawId is String ? rawId.trim() : '';
@@ -576,6 +584,12 @@ class LauncherAnnouncements {
       action = 'none';
     }
     var url = raw['url'] is String ? (raw['url'] as String).trim() : '';
+    // 已发布的微信版本公告和离线缓存没有平台字段。
+    if (_operatingSystem != 'windows' &&
+        url.toLowerCase() ==
+            'https://github.com/cscnk52/wechat-windows-versions') {
+      return null;
+    }
     // 链接不合格时退化成纯文本，不能借公告把人带到任意站点。
     if (action == 'open_url' && !isAllowedUrl(url)) action = 'none';
     if (action != 'open_url') url = '';

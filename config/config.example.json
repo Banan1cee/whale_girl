@@ -172,10 +172,11 @@
     "allowOthers": false
   },
   "wechat": {
-    "_说明": "微信桥接为独立进程。多开时在「微信桥接」页选择账号卡，account 可填账号目录名或微信内部 ID。accountGuard 会在窗口身份不明时阻止发送。dbDir 留空自动查找微信文件，windowHwnd 为调试用窗口句柄。backgroundSend 与 bgSend.enabled 同时开启才允许后台发送。pipelineWorkers 控制并发会话数，同一会话串行处理。pipelineQueueLimit 限制单会话积压条数，本示例为 4，未配置时默认为 8。发送时序支持热更新，切换账号会重启桥接。详见 docs/设置说明.md。",
+    "_说明": "微信桥接为独立进程。Linux 桌面的 linuxSendEnabled 默认关闭，在启动器确认后才允许自动发送，WHALE_LINUX_BRIDGE_SEND 环境变量优先。多开时在「微信桥接」页选择账号卡，account 可填账号目录名或微信内部 ID。accountGuard 会在窗口身份不明时阻止发送。dbDir 留空自动查找微信文件，windowHwnd 为调试用窗口句柄。backgroundSend 与 bgSend.enabled 同时开启才允许后台发送。pipelineWorkers 控制并发会话数，同一会话串行处理。pipelineQueueLimit 限制单会话积压条数，本示例为 4，未配置时默认为 8。发送时序支持热更新，切换账号会重启桥接。详见 docs/设置说明.md。",
     "dbDir": "",
     "account": "",
     "accountGuard": true,
+    "linuxSendEnabled": false,
     "whitelistOnly": false,
     "windowHwnd": 0,
     "staleAfterSec": 120,

@@ -328,10 +328,11 @@ class _StatusPageState extends State<StatusPage> {
                         : snap.nodeUp
                             ? 'warn'
                             : 'idle',
-                    meta: c.platform.bridgeSupported
-                        ? snap.bridgeSummary(
-                            windows: c.platform.isWindows, showTime: true)
-                        : '当前平台暂无成熟桥接',
+                    meta: c.linuxBridgeHint ??
+                        (c.platform.bridgeSupported
+                            ? snap.bridgeSummary(
+                                windows: c.platform.isWindows, showTime: true)
+                            : '当前平台暂无成熟桥接'),
                   ),
                   StatusCard(
                     label: '微信',

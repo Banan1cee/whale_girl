@@ -14,6 +14,10 @@ class VersionGateError(RuntimeError):
     pass
 
 
+class ClientMissingError(VersionGateError):
+    """The client has not been installed yet."""
+
+
 @dataclass(frozen=True)
 class ClientInfo:
     executable: str
@@ -40,7 +44,7 @@ def _dpkg_version(executable: str) -> str:
 def client_version(executable: str | None = None) -> ClientInfo:
     exe = executable or shutil.which("wechat") or ""
     if not exe or not os.path.exists(exe):
-        raise VersionGateError("未找到 Linux 微信客户端（/usr/bin/wechat）")
+        raise ClientMissingError("未找到 Linux 微信客户端（/usr/bin/wechat）")
     version = _dpkg_version(exe)
     if not version:
         raise VersionGateError("无法读取微信客户端版本；首版只支持 Ubuntu 24.04 的官方 deb")

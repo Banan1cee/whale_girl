@@ -267,6 +267,12 @@ void main() {
     final h = _Fixture();
     await _showVoice(t, h);
     expect(find.text('模型与音色'), findsOneWidget);
+    if (Platform.isLinux) {
+      expect(find.textContaining('独立录音通道'), findsWidgets);
+      expect(find.textContaining('VB-CABLE'), findsNothing);
+      expect(find.text('微信录音快捷键'), findsNothing);
+      expect(find.text('发送测试语音到文件传输助手'), findsOneWidget);
+    }
     await tap(t, find.text(toggle));
     await tap(t, find.text('保存语音配置'));
     expect(h.enabled, isTrue);

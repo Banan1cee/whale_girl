@@ -102,6 +102,12 @@ pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $launc
 与 `launcher_runtime/`，不要只把 EXE 复制到别处。安装包、签名与烟测由
 [GitHub Actions 工作流](../docs/打包与签名.md)构建，不在本机构建。
 
+## Linux 构建
+
+Ubuntu 24.04 的构建依赖、可选网页主题组件和窗口启动测试见
+[Linux 部署与验收](../docs/linux-deployment.md#从源码构建桌面启动器)。
+在源码目录运行时保留上级项目目录，启动器需要其中的 `linux/bin/whale-linux` 和本地配置脚本。
+
 ## 验证边界
 
 Flutter 单元/组件测试、JavaScript SDK 契约测试和 Windows release 构建只证明对应的自动化路径。

@@ -13,6 +13,7 @@ void main() {
     var selections = 0;
     var ordinary = 0;
     final api = LauncherApi(
+        localIpcResolver: () async => null,
         localRead: (path) async => path == '/api/persona'
             ? {
                 'ok': true,
@@ -70,6 +71,7 @@ void main() {
       () async {
     var writes = 0;
     final api = LauncherApi(
+        localIpcResolver: () async => null,
         localRead: (_) async => {
               'ok': true,
               'persona': {'sourcePreset': 'new'}
@@ -95,7 +97,9 @@ void main() {
   test('queued preset writes recheck identity and deadline', () async {
     var active = true, writes = 0;
     final gate = Completer<void>();
-    final api = LauncherApi(localWrite: (_, __) async {
+    final api = LauncherApi(
+        localIpcResolver: () async => null,
+        localWrite: (_, __) async {
       writes++;
       return {'ok': true};
     });
@@ -121,6 +125,7 @@ void main() {
   test('preset backend rejection stays failure and preserves fixed error',
       () async {
     final api = LauncherApi(
+        localIpcResolver: () async => null,
         localWrite: (_, __) async => {'ok': false, 'error': 'secret path'});
     final s = ThemePersonaPresetsService(
         api: api,

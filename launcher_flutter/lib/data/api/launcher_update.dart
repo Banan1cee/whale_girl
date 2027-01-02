@@ -81,10 +81,10 @@ class LauncherUpdate {
     if (!packages.containsKey('slim')) return false;
     if (platform == 'docker') return true;
     if (platform != 'linux') return false;
-    final bundled = File(p.join(root, 'runtime', 'node'));
     try {
-      final executable = await bundled.exists() ? bundled.path : 'node';
-      final process = await Process.start(executable, ['-v']);
+      // 精简包不带 Node，当前完整包内置的版本无法证明系统也能运行。
+      final process = await Process.start(
+          'node', [p.join(root, 'src', 'infra', 'nodeRuntime.js')]);
       final output = process.stdout.transform(utf8.decoder).join();
       final errors = process.stderr.drain<void>();
       final status = await process.exitCode.timeout(const Duration(seconds: 4),
@@ -94,8 +94,7 @@ class LauncherUpdate {
       });
       if (status != 0) return false;
       await errors;
-      final major = RegExp(r'^v(\d+)\.').firstMatch((await output).trim())?[1];
-      return (int.tryParse(major ?? '') ?? 0) >= 22;
+      return RegExp(r'^v\d+\.\d+\.\d+$').hasMatch((await output).trim());
     } catch (_) {
       return false;
     }

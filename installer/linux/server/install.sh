@@ -25,8 +25,8 @@ if [ -x "$SOURCE_ROOT/runtime/node" ]; then
 elif [ -x "$INSTALL_ROOT/runtime/node" ]; then
   NODE="$INSTALL_ROOT/runtime/node"
 fi
-if ! "$NODE" -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
-  echo 'Install Node.js >=22 or use the full archive.' >&2
+if ! "$NODE" "$SOURCE_ROOT/src/infra/nodeRuntime.js"; then
+  echo 'Install Node.js >=24.24.0 or use the full archive.' >&2
   exit 1
 fi
 

@@ -17,7 +17,10 @@ for edition in browser headless; do
     test -f docs/linux-deployment.md
     test ! -e docs/CHANGELOG.md
     test ! -e docs/插件免责声明.md
-    test ! -d bridge
+    # Linux 也要用共享的 FFmpeg 定位模块，不能把 Windows 桥接一起打入镜像。
+    test -f bridge/ffmpeg_runtime.py
+    test ! -L bridge/ffmpeg_runtime.py
+    test "$(find bridge -mindepth 1 -print)" = bridge/ffmpeg_runtime.py
     test ! -d vendor
   ' sh "$version"
 done

@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:async';
 import 'package:flutter_eval/flutter_eval.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_theme.dart';
@@ -52,7 +51,7 @@ Map<String, Object?> correlateThemeHostResponse(String id, Object? value) {
 
 class LauncherThemeSurfaceHost extends StatelessWidget {
   @visibleForTesting
-  static InAppWebViewController? webViewForTesting(BuildContext context) =>
+  static ThemeWebController? webViewForTesting(BuildContext context) =>
       context.findAncestorStateOfType<_HtmlSurfaceState>()?._controller;
 
   const LauncherThemeSurfaceHost({
@@ -195,7 +194,7 @@ class _HtmlSurface extends StatefulWidget {
 
 class _HtmlSurfaceState extends State<_HtmlSurface>
     with WidgetsBindingObserver {
-  InAppWebViewController? _controller;
+  ThemeWebController? _controller;
   final _actions = ThemeUserActions();
   bool _readyAccepted = false;
   Widget? _view;
@@ -325,7 +324,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface>
         .catchError((Object _) => null);
   }
 
-  void _subscribe(InAppWebViewController controller) {
+  void _subscribe(ThemeWebController controller) {
     _subscription?.stop();
     final source = widget.stateChanges;
     final request = widget.onThemeRequest;
@@ -427,6 +426,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface>
     final view = _view ??= buildThemeWebView(
       document: _document,
       transparent: false,
+      onActivation: _actions.keyPressed,
       onLoadFailure: () {
         if (!mounted || _failureReported) return;
         setState(() => _error = '无法打开主题入口');
@@ -544,10 +544,10 @@ class _HtmlSurfaceState extends State<_HtmlSurface>
         _subscription?.stop();
         if (!_failureReported) _loadDeadline.start();
       },
-      onReceivedError: (controller, request, error) {
-        if (mounted && (request.isForMainFrame ?? false)) {
+      onReceivedError: (message) {
+        if (mounted) {
           _subscription?.stop();
-          setState(() => _error = '${error.description} (${error.type})');
+          setState(() => _error = message);
           _reportFailure();
         }
       },

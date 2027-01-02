@@ -122,7 +122,14 @@ test('all feature parity entries expose separate code and certification statuses
 test('native browser uses the supervisor to share private X11 and DBus', () => {
   const install = read('installer/linux/selkies/install.sh');
   assert.match(install, /WHALE_STREAM_MANAGER=supervisor/);
+  assert.doesNotMatch(install, /(?:install|chmod).*\b0?755\s+\/etc\/whale-girl\/?\s*$/m);
   assert.match(install, /whale-girl\.service\.d/);
   assert.doesNotMatch(install, /User=whale-girl/);
   assert.match(read('installer/linux/server/install.sh'), /gir1\.2-gtk-3\.0/);
+});
+
+test('the service CLI runs the packaged verifier with its configured service environment', () => {
+  const wrapper = read('linux/bin/whale-linux');
+  assert.match(wrapper, /"verify-runtime"[\s\S]*?shift\s+exec \/usr\/bin\/python3 -B .*installer\/linux\/verify-runtime\.py["']? "\$@"/);
+  assert.match(read('docs/linux-deployment.md'), /sudo whale-linux verify-runtime --expect-profile server-headless/);
 });

@@ -44,7 +44,10 @@ test('五端分别选正式版，支持单包、双包及独立 Linux 桌面附�
   assert.equal(imageReferences('1.0.2',refs('1.0.3')),null);
   assert.doesNotMatch(selectUpdate('docker','0.1.0',feeds.docker,'24','unknown').download,/-slim/);
   assert.doesNotMatch(selectUpdate('linux','0.1.0',feeds.linux,'21').download,/-slim/);
-  assert.match(selectUpdate('linux','0.1.0',feeds.linux,'22').download,/-slim/);
+  for (const version of ['22', '24', '24.23.99']) {
+    assert.doesNotMatch(selectUpdate('linux','0.1.0',feeds.linux,version).download,/-slim/);
+  }
+  assert.match(selectUpdate('linux','0.1.0',feeds.linux,'24.24.0').download,/-slim/);
 });
 
 function temp(t) {

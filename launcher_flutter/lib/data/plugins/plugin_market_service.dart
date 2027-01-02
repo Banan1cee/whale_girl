@@ -943,8 +943,8 @@ class PluginMarketService {
   String get pluginsRoot => _pluginsRoot ?? preferredPluginsRoot;
   String get _catalogCachePath => p.join(pluginsRoot, 'market-index-v5.json');
 
-  /// Current desktop app version, read from the same package.json that the
-  /// launcher UI displays. Callers/tests may override it explicitly. An empty
+  /// Linux publishes separately. Use the bundled core version to check the
+  /// plugin protocol without changing the version shown by the updater. An empty
   /// value means no package.json was available (plain unit-test temp dirs);
   /// real launcher flows always pass or have the version.
   String get hostVersion {
@@ -963,7 +963,9 @@ class PluginMarketService {
         File(p.join(rootDirectory, 'package.json')).readAsStringSync(),
       );
       if (decoded is! Map<String, dynamic>) return '';
-      final version = decoded['version'];
+      final version = decoded['platform'] == 'linux'
+          ? decoded['coreVersion'] ?? decoded['version']
+          : decoded['version'];
       if (version is! String) return '';
       final text = version.trim();
       // Same format as launcher_version.dart.

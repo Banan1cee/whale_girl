@@ -1,10 +1,10 @@
 import errno
 import json
+import os
 import subprocess
 import tempfile
 import threading
 import unittest
-import os
 from pathlib import Path
 from unittest import mock
 
@@ -458,6 +458,22 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
         self.assertIsNot(runtime._components['bridge'], bridge)
         self.assertIsNone(runtime._components['bridge'].process.poll())
 
+    def test_web_inherits_only_explicit_deployment_overrides_as_managed_settings(self):
+        runtime, _, _ = self.make_runtime()
+        runtime.environ.update({
+            'WHALE_LINUX_PROFILE': 'server-browser',
+            'WHALE_LINUX_BROWSER_DESKTOP': '1',
+            'WHALE_STREAM_PORT': '3111',
+            'WHALE_LINUX_MANAGED_SETTINGS': '{"unrelated":true}',
+        })
+        runtime.config = validate_linux_config(runtime.full_config['linux'], environ=runtime.environ)
+        spec = next(item for item in runtime._specs() if item.name == 'web')
+        managed = json.loads(spec.env['WHALE_LINUX_MANAGED_SETTINGS'])
+        self.assertEqual(managed, {
+            'linux.profile': 'server-browser', 'linux.browserDesktop': True, 'linux.ports.stream': 3111,
+        })
+        self.assertEqual(runtime.full_config['linux']['profile'], 'server-headless')
+
     def make_runtime(self, *, profile='server-headless'):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -748,6 +764,14 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
                 runtime.sleep = lambda _: runtime.stop_event.set()
                 self.assertEqual(Supervisor._wait_bridge(runtime, timeout=1), expected)
 
+    def test_restarting_bridge_reports_its_confirmed_state_immediately(self):
+        runtime, _, _ = self.make_runtime()
+        runtime.start_components()
+        runtime._wait_bridge = lambda: "waiting-login"
+        result = runtime.dispatch("restart-bridge", {})
+        self.assertEqual(result["components"]["bridge"]["state"], "waiting-login")
+        self.assertTrue(result["ok"])
+
     def test_restart_bridge_after_stop_kernel_rejects_before_spawn(self):
         runtime, _, _ = self.make_runtime(profile='desktop')
         runtime.start_components()
@@ -796,6 +820,40 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
             runtime.dispatch('restart-wechat', {})
         self.assertIsNone(runtime._components['bridge'].process.poll())
 
+    def test_stopping_bridge_removes_own_marker_not_another_session(self):
+        for owns in [False, True]:
+            runtime, _, _ = self.make_runtime(profile='desktop')
+            runtime.start_components()
+            marker = bridge_ready_file(runtime.environ)
+            pid = runtime._components['bridge'].pid
+            write_json(marker, {'ready': True, 'pid': pid if owns else pid + 1})
+            runtime.dispatch('stop-kernel', {})
+            self.assertEqual(marker.exists(), not owns)
+
+    def test_desktop_resume_is_bound_to_confirmed_processes_permission_and_epoch(self):
+        runtime, _, _ = self.make_runtime(profile='desktop')
+        runtime.popen = mock.Mock(side_effect=[FakeProcess(101), FakeProcess(202)])
+        runtime.start_components()
+        epoch = runtime.lease.mark_recovery(reason='startup')['epoch']
+        expected = dict(kernelPid=101, bridgePid=202, epoch=epoch)
+        ready = dict.fromkeys(('account', 'target', 'focus', 'draft', 'queue', 'control'), True)
+        with mock.patch.object(runtime, '_recovery_checks', return_value=ready) as checks:
+            for changed in [expected, {}, dict(expected, kernelPid=999), dict(expected, bridgePid=999),
+                            dict(expected, epoch=epoch + 1)]:
+                with self.assertRaises(ControlError):
+                    runtime.dispatch('control-recover', {'expected': changed})
+                self.assertFalse(runtime.lease.auto_allowed())
+                write_json(runtime.config_path, {'wechat': {'linuxSendEnabled': True}})
+            checks.assert_not_called()
+            checks.return_value = dict(ready, focus=False)
+            with self.assertRaisesRegex(ControlError, 'focus'):
+                runtime.dispatch('control-recover', {'expected': expected, 'checks': ready})
+            self.assertFalse(runtime.lease.auto_allowed())
+            checks.return_value = ready
+            result = runtime.dispatch('control-recover', {'expected': expected})
+            self.assertTrue(result['autoAllowed'])
+            self.assertGreater(result['epoch'], epoch)
+
     def test_recovery_ignores_caller_supplied_positive_checks(self):
         runtime, _, _ = self.make_runtime()
         runtime.lease.mark_recovery(reason='fixture')
@@ -804,6 +862,38 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
                 runtime.dispatch('control-recover', {'checks': dict.fromkeys(
                     ('account', 'target', 'focus', 'draft', 'queue', 'control'), True)})
         self.assertFalse(runtime.lease.auto_allowed())
+
+    def test_retire_desktop_requires_the_same_process_and_an_explicitly_stopped_stack(self):
+        runtime, _, _ = self.make_runtime(profile='desktop')
+        runtime.environ['WHALE_LINUX_DETACHED'] = '1'
+        owner = {'pid': os.getpid()}
+        with self.assertRaises(ControlError):
+            runtime.dispatch('retire-desktop', owner)
+        runtime.start_components()
+        with self.assertRaises(ControlError):
+            runtime.dispatch('retire-desktop', owner)
+        runtime.dispatch('stop-kernel', {})
+        with self.assertRaises(ControlError):
+            runtime.dispatch('retire-desktop', {'pid': os.getpid() + 1})
+        runtime.lease.claim('cli')
+        with self.assertRaises(ControlError):
+            runtime.dispatch('retire-desktop', owner)
+        runtime.lease.release('cli')
+        self.assertFalse(runtime.stop_event.is_set())
+        self.assertTrue(runtime.dispatch('retire-desktop', owner)['stopping'])
+        self.assertTrue(runtime.stop_event.is_set())
+        with self.assertRaises(ControlError):
+            runtime.dispatch('start', {})
+
+    def test_retire_desktop_leaves_services_and_foreground_supervisors_running(self):
+        for profile in ('desktop', 'server-headless', 'server-browser'):
+            with self.subTest(profile=profile):
+                runtime, _, _ = self.make_runtime(profile=profile)
+                runtime.start_components()
+                runtime.dispatch('stop-kernel', {})
+                with self.assertRaises(ControlError):
+                    runtime.dispatch('retire-desktop', {'pid': os.getpid()})
+                self.assertFalse(runtime.stop_event.is_set())
 
     def test_managed_wechat_exit_is_reported_without_claiming_it_is_running(self):
         session = BaseSession({"profile": "server-headless"}, environ={})
@@ -817,6 +907,58 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
     def test_runtime_entrypoint_methods_belong_to_supervisor(self):
         for name in ("diagnostics", "request_stop", "run"):
             self.assertTrue(callable(getattr(Supervisor, name, None)), name)
+
+    def test_startup_never_reports_healthy_between_spawning_components(self):
+        for profile in ('desktop', 'server-headless', 'server-browser'):
+            with self.subTest(profile=profile):
+                runtime, _, _ = self.make_runtime(profile=profile)
+                if profile == 'server-browser':
+                    runtime.config['stream']['manager'] = 'supervisor'
+                snapshots = []
+
+                def capture():
+                    snapshots.append(runtime.dispatch('status', {}))
+
+                def wait_kernel():
+                    capture()
+                    return fake_kernel_ready(runtime)
+
+                def wait_bridge():
+                    capture()
+                    return 'waiting-login'
+
+                def wait_port(*args, **kwargs):
+                    capture()
+                    return True
+
+                runtime._wait_kernel = wait_kernel
+                runtime._wait_bridge = wait_bridge
+                runtime._wait_port = wait_port
+                ready = runtime.start_components()
+                self.assertEqual(len(snapshots), len(ready['components']))
+                for item in snapshots:
+                    self.assertFalse(item['ok'], list(item['components']))
+                    self.assertEqual(item['overall'], 'degraded')
+                self.assertEqual(ready['components']['bridge']['state'], 'waiting-login')
+                self.assertTrue(ready['ok'])
+                for name in list(runtime._components):
+                    missing = runtime._components.pop(name)
+                    try:
+                        self.assertFalse(runtime.status()['ok'], name)
+                    finally:
+                        runtime._components[name] = missing
+
+    def test_cold_server_start_can_wait_beyond_twenty_seconds_without_trusting_the_wrong_pid(self):
+        runtime, _, _ = self.make_runtime()
+        runtime._start_component('kernel')
+        runtime.sleep = mock.Mock()
+        pid = runtime._components['kernel'].pid
+        with mock.patch('bridge_linux.supervisor.time.monotonic', side_effect=[0, 1, 24]), \
+                mock.patch.object(runtime, '_http_json', side_effect=[
+                    {'ok': True, 'pid': pid + 1}, {'ok': True, 'pid': pid},
+                ]) as request:
+            self.assertTrue(Supervisor._wait_kernel(runtime))
+        self.assertEqual(request.call_count, 2)
 
     def test_start_components_owns_session_kernel_and_bridge(self):
         root = Path(tempfile.mkdtemp(prefix="whale-linux-supervisor-"))
