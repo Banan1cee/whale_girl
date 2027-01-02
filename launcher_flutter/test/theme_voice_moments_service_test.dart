@@ -196,6 +196,7 @@ void main() {
       () async {
     final writes = <Object?>[];
     final api = LauncherApi(
+        localIpcResolver: () async => null,
         localRead: (_) async => {
               'ok': true,
               'settings': {
@@ -223,7 +224,9 @@ void main() {
   test('moments rejects private fields and implicit enable with zero writes',
       () async {
     var writes = 0;
-    final api = LauncherApi(localWrite: (_, __) async {
+    final api = LauncherApi(
+        localIpcResolver: () async => null,
+        localWrite: (_, __) async {
       writes++;
       return {'ok': true};
     });
@@ -245,7 +248,9 @@ void main() {
   });
   test('moments missing permission and inactive reject before read', () async {
     var calls = 0;
-    final api = LauncherApi(localRead: (_) async {
+    final api = LauncherApi(
+        localIpcResolver: () async => null,
+        localRead: (_) async {
       calls++;
       return {'ok': true};
     });
@@ -266,7 +271,9 @@ void main() {
   });
   test('moments late response is reported as timeout', () async {
     final gate = Completer<void>();
-    final api = LauncherApi(localWrite: (_, __) async {
+    final api = LauncherApi(
+        localIpcResolver: () async => null,
+        localWrite: (_, __) async {
       await gate.future;
       return {'ok': true, 'settings': {'interval': 8}};
     });
@@ -321,7 +328,9 @@ void main() {
       'moments content requires independent permission and only projects approved fields',
       () async {
     var reads = 0;
-    final api = LauncherApi(localRead: (_) async {
+    final api = LauncherApi(
+        localIpcResolver: () async => null,
+        localRead: (_) async {
       reads++;
       return {
         'ok': true,
@@ -358,7 +367,9 @@ void main() {
   test('moments content formats kernel create_time seconds locally', () async {
     final local = DateTime(2025, 12, 22, 16, 40);
     final seconds = local.millisecondsSinceEpoch ~/ 1000;
-    final api = LauncherApi(localRead: (_) async {
+    final api = LauncherApi(
+        localIpcResolver: () async => null,
+        localRead: (_) async {
       return {
         'ok': true,
         'snapshot': {

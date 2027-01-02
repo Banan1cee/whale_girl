@@ -26,7 +26,9 @@ void main() {
       var writes = 0;
       final controller = LauncherAppController(
         platform: LauncherPlatform(directory.path),
-        api: LauncherApi(localRead: (_) async => {'ok': false},
+        api: LauncherApi(
+            localIpcResolver: () async => null,
+            localRead: (_) async => {'ok': false},
             localWrite: (_, __) async { writes++; return {'ok': true}; }),
       );
       addTearDown(() { controller.dispose(); directory.deleteSync(recursive: true); });

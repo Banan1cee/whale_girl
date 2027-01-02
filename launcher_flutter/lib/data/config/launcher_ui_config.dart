@@ -124,8 +124,11 @@ class LauncherUiConfigStore {
   Future<LauncherUiConfig> load() async {
     try {
       final preferred = File(path);
-      var file = await preferred.exists() ? preferred : File(_fallbackPath);
-      if (!await file.exists()) file = File(_workspaceFallbackPath);
+      var file = preferred;
+      if (!Platform.isLinux) {
+        if (!await file.exists()) file = File(_fallbackPath);
+        if (!await file.exists()) file = File(_workspaceFallbackPath);
+      }
       if (!await file.exists()) return const LauncherUiConfig();
       final decoded = jsonDecode(await file.readAsString());
       if (decoded is! Map<String, dynamic>) return const LauncherUiConfig();
@@ -153,6 +156,7 @@ class LauncherUiConfigStore {
       await file.parent.create(recursive: true);
       await file.writeAsString(content, flush: true);
     } on FileSystemException {
+      if (Platform.isLinux) rethrow;
       file = File(_fallbackPath);
       try {
         await file.parent.create(recursive: true);

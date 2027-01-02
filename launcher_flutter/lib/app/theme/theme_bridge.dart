@@ -325,7 +325,9 @@ class ThemeBridge {
           case 'features.fields':
           case 'features.update':
             final feature = ThemeFeature.byId[params['id']];
-            final fields = ThemePageField.groups[params['id']];
+            final linux =
+                controller.platform.isLinux && !controller.platform.isWindows;
+            final fields = ThemePageField.forHost(params['id'], linux: linux);
             final write = method == 'features.update';
             if (feature == null ||
                 fields == null ||
@@ -354,7 +356,8 @@ class ThemeBridge {
                 confirmFieldPatch == null) {
               return failure('PERMISSION_DENIED');
             }
-            final patch = ThemePageField.validate(feature.id, params['patch']);
+            final patch = ThemePageField.validate(feature.id, params['patch'],
+                linux: linux);
             if (patch == null) return failure('INVALID_PARAMS');
             if (!controller.acquireThemeRuntimeOperation()) {
               return failure('BUSY');

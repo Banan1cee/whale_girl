@@ -151,8 +151,27 @@ class ThemePageField {
         _ => throw const FormatException('Unknown group')
       };
 
-  static Map<String, Object>? validate(String id, Object? raw) {
+  static List<ThemePageField>? forHost(Object? id, {required bool linux}) {
     final fields = groups[id];
+    if (fields == null || !linux) return fields;
+    if (id == 'bridge.delivery') {
+      return const [
+        ThemePageField('wechat.bgSend.unhideWindow', '允许恢复最小化窗口', true),
+        ThemePageField('wechat.bgSend.verify', '发送后等待回读确认', true),
+        ThemePageField('wechat.bgSend.stripUnencodable', '过滤不可编码的字符', true),
+      ];
+    }
+    if (id == 'bridge.compatibility') {
+      return fields
+          .where((field) => field.path != 'wechat.imageFetchMode')
+          .toList();
+    }
+    return fields;
+  }
+
+  static Map<String, Object>? validate(String id, Object? raw,
+      {bool linux = false}) {
+    final fields = forHost(id, linux: linux);
     if (fields == null ||
         raw is! Map ||
         raw.isEmpty ||

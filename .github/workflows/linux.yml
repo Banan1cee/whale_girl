@@ -4,21 +4,62 @@ on:
   pull_request:
     paths:
       - 'server.js'
+      - 'package.json'
+      - 'config/config.example.json'
+      - 'src/infra/nodeRuntime.js'
+      - 'src/infra/config*.js'
+      - 'src/infra/atomicFile.js'
+      - 'tests/config-path.test.js'
+      - 'src/infra/runtimeVersion.js'
       - 'src/infra/localIpc.js'
       - 'src/memory/dataLock.js'
       - 'tests/localIpc.test.js'
+      - 'src/services/launcherSnapshot.js'
+      - 'scripts/package-payload.js'
+      - 'scripts/platform-version.js'
+      - 'scripts/check-platform-update.js'
+      - 'tests/flutter-diagnostic-export.test.js'
+      - 'tests/platform-*.test.js'
+      - 'tests/package-payload.test.js'
+      - 'tests/launcher-offline-config.test.js'
+      - 'launcher_flutter/linux/**'
+      - 'launcher_flutter/pubspec.*'
       - 'launcher_flutter/lib/platform/linux_runtime_client.dart'
       - 'launcher_flutter/lib/platform/launcher_platform.dart'
       - 'launcher_flutter/lib/platform/desktop_endpoint.dart'
       - 'launcher_flutter/lib/app/launcher_controller.dart'
+      - 'launcher_flutter/lib/app/launcher_lifecycle.dart'
+      - 'launcher_flutter/lib/data/theme/**'
+      - 'launcher_flutter/lib/app/theme/**'
+      - 'launcher_flutter/lib/ui/widgets/theme_*.dart'
+      - 'launcher_flutter/lib/ui/widgets/linux_send_recovery.dart'
+      - 'launcher_flutter/lib/ui/widgets/launcher_theme_surface.dart'
+      - 'launcher_flutter/lib/ui/widgets/launcher_widgets.dart'
+      - 'launcher_flutter/lib/platform/voice_host.dart'
+      - 'launcher_flutter/scripts/*.cjs'
+      - 'launcher_flutter/lib/ui/pages/status_page.dart'
+      - 'launcher_flutter/lib/ui/pages/settings_page.dart'
+      - 'launcher_flutter/lib/ui/pages/bridge_page.dart'
+      - 'launcher_flutter/lib/ui/pages/moments_page.dart'
+      - 'launcher_flutter/lib/ui/pages/diagnostics_page.dart'
+      - 'launcher_flutter/lib/ui/pages/voice_page.dart'
+      - 'launcher_flutter/test/linux_*'
+      - 'launcher_flutter/test/launcher_lifecycle_test.dart'
+      - 'launcher_flutter/test/launcher_status_refresh_test.dart'
+      - 'launcher_flutter/test/settings_behavior_test.dart'
+      - 'launcher_flutter/test/launcher_announcements_test.dart'
+      - 'launcher_flutter/test/theme_multifile_test.dart'
       - 'launcher_flutter/lib/data/api/**'
       - 'launcher_flutter/test/**/*ipc*'
       - 'launcher_flutter/test/*kernel_integration_test.dart'
       - 'launcher_flutter/test/desktop_http_identity_test.dart'
       - 'launcher_flutter/test/unix_socket_client_test.dart'
       - 'bridge_linux/**'
+      - 'bridge/voice_media.py'
+      - 'bridge/voice_policy.py'
       - 'scripts/ffmpeg/**'
       - 'tests/fixtures/ffmpeg/**'
+      - 'tests/fixtures/linux-voice/**'
       - 'linux/**'
       - 'installer/linux/**'
       - 'compose.yaml'
@@ -33,21 +74,62 @@ on:
     tags: ['linux-v*', 'docker-v*']
     paths:
       - 'server.js'
+      - 'package.json'
+      - 'config/config.example.json'
+      - 'src/infra/nodeRuntime.js'
+      - 'src/infra/config*.js'
+      - 'src/infra/atomicFile.js'
+      - 'tests/config-path.test.js'
+      - 'src/infra/runtimeVersion.js'
       - 'src/infra/localIpc.js'
       - 'src/memory/dataLock.js'
       - 'tests/localIpc.test.js'
+      - 'src/services/launcherSnapshot.js'
+      - 'scripts/package-payload.js'
+      - 'scripts/platform-version.js'
+      - 'scripts/check-platform-update.js'
+      - 'tests/flutter-diagnostic-export.test.js'
+      - 'tests/platform-*.test.js'
+      - 'tests/package-payload.test.js'
+      - 'tests/launcher-offline-config.test.js'
+      - 'launcher_flutter/linux/**'
+      - 'launcher_flutter/pubspec.*'
       - 'launcher_flutter/lib/platform/linux_runtime_client.dart'
       - 'launcher_flutter/lib/platform/launcher_platform.dart'
       - 'launcher_flutter/lib/platform/desktop_endpoint.dart'
       - 'launcher_flutter/lib/app/launcher_controller.dart'
+      - 'launcher_flutter/lib/app/launcher_lifecycle.dart'
+      - 'launcher_flutter/lib/data/theme/**'
+      - 'launcher_flutter/lib/app/theme/**'
+      - 'launcher_flutter/lib/ui/widgets/theme_*.dart'
+      - 'launcher_flutter/lib/ui/widgets/linux_send_recovery.dart'
+      - 'launcher_flutter/lib/ui/widgets/launcher_theme_surface.dart'
+      - 'launcher_flutter/lib/ui/widgets/launcher_widgets.dart'
+      - 'launcher_flutter/lib/platform/voice_host.dart'
+      - 'launcher_flutter/scripts/*.cjs'
+      - 'launcher_flutter/lib/ui/pages/status_page.dart'
+      - 'launcher_flutter/lib/ui/pages/settings_page.dart'
+      - 'launcher_flutter/lib/ui/pages/bridge_page.dart'
+      - 'launcher_flutter/lib/ui/pages/moments_page.dart'
+      - 'launcher_flutter/lib/ui/pages/diagnostics_page.dart'
+      - 'launcher_flutter/lib/ui/pages/voice_page.dart'
+      - 'launcher_flutter/test/linux_*'
+      - 'launcher_flutter/test/launcher_lifecycle_test.dart'
+      - 'launcher_flutter/test/launcher_status_refresh_test.dart'
+      - 'launcher_flutter/test/settings_behavior_test.dart'
+      - 'launcher_flutter/test/launcher_announcements_test.dart'
+      - 'launcher_flutter/test/theme_multifile_test.dart'
       - 'launcher_flutter/lib/data/api/**'
       - 'launcher_flutter/test/**/*ipc*'
       - 'launcher_flutter/test/*kernel_integration_test.dart'
       - 'launcher_flutter/test/desktop_http_identity_test.dart'
       - 'launcher_flutter/test/unix_socket_client_test.dart'
       - 'bridge_linux/**'
+      - 'bridge/voice_media.py'
+      - 'bridge/voice_policy.py'
       - 'scripts/ffmpeg/**'
       - 'tests/fixtures/ffmpeg/**'
+      - 'tests/fixtures/linux-voice/**'
       - 'linux/**'
       - 'installer/linux/**'
       - 'compose.yaml'
@@ -78,12 +160,22 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            python3-cryptography python3-zstandard python3-gi gir1.2-atspi-2.0 \
-            at-spi2-core dbus-x11 xvfb openbox x11-utils ffmpeg
+            python3-cryptography python3-requests python3-zstandard python3-gi gir1.2-atspi-2.0 \
+            at-spi2-core dbus-x11 xvfb xauth openbox x11-utils ffmpeg \
+            gir1.2-gtk-3.0 libatk-adaptor pulseaudio pulseaudio-utils
       - name: Python bridge tests
         run: /usr/bin/python3 -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v
+      - name: Isolated GTK, AT-SPI and PulseAudio voice test
+        run: /usr/bin/python3 -B tests/fixtures/linux-voice/smoke.py
       - name: Node Linux runtime tests
         run: |
+          node tests/linux-launcher-build.test.js
+          node tests/linux-desktop-reset.test.js
+          node tests/config-path.test.js
+          node tests/flutter-diagnostic-export.test.js
+          node tests/platform-version.test.js
+          node tests/package-payload.test.js
+          node tests/launcher-offline-config.test.js
           node tests/linux-runtime-supervisor.test.js
           node tests/linux-runtime-control.test.js
           node tests/localIpc.test.js
@@ -134,13 +226,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libepoxy-dev libsecret-1-dev libwayland-dev
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libepoxy-dev libsecret-1-dev libwayland-dev libayatana-appindicator3-dev libwebkit2gtk-4.1-dev bubblewrap xdg-dbus-proxy \
+            python3-requests python3-cryptography dbus-x11 xvfb xauth xdotool openbox libgl1-mesa-dri libgles2 fonts-noto-cjk
       - name: Analyze and test
         working-directory: launcher_flutter
         run: |
           flutter pub get
           flutter analyze
           flutter test
+      - name: Build and open the Linux desktop launcher
+        run: |
+          version=$(node -p "require('./scripts/platform-version').resolvePlatform('linux').version")
+          (cd launcher_flutter && flutter build linux --release --build-name="$version" --no-tree-shake-icons)
+          test -s launcher_flutter/build/linux/x64/release/bundle/lib/libwhale_theme_webkit.so
+          dbus-run-session -- xvfb-run -a bash installer/linux/smoke-launcher.sh
 
   # 手动运行跨平台测试时，在原生 macOS 上验证内核的启动、切换和退出。
   desktop-macos:
@@ -213,9 +312,10 @@ jobs:
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then node scripts/platform-version.js linux --tag "$GITHUB_REF_NAME"; fi
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libepoxy-dev libsecret-1-dev libwayland-dev
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libepoxy-dev libsecret-1-dev libwayland-dev libayatana-appindicator3-dev libwebkit2gtk-4.1-dev bubblewrap xdg-dbus-proxy
           version=$(node -p "require('./scripts/platform-version').resolvePlatform('linux').version")
-          (cd launcher_flutter && flutter build linux --release --build-name="$version")
+          (cd launcher_flutter && flutter build linux --release --build-name="$version" --no-tree-shake-icons)
+          test -s launcher_flutter/build/linux/x64/release/bundle/lib/libwhale_theme_webkit.so
           sudo apt-get install -y --no-install-recommends python3-pil
           PYTHON=/usr/bin/python3 bash scripts/ffmpeg/build_native.sh --fetch runtime/ffmpeg/bin
           bash installer/linux/build-server-package.sh
@@ -226,32 +326,10 @@ jobs:
         run: |
           gh api --paginate --slurp 'repos/Banan1cee/whale_girl/releases?per_page=100' > history.json || echo '[]' > history.json
           node scripts/package-report.js linux artifacts/linux history.json
-          cd artifacts/linux
-          sha256sum -c SHA256SUMS.txt
-          for file in *.tar.gz; do tar tzf "$file" >/dev/null; done
-          for file in whale-linux-server-*.tar.gz whale-linux-desktop-*.tar.gz; do
-            root=$(tar -tzf "$file" | awk -F/ 'NF > 1 { print $1; exit }')
-            case "$file" in
-              *desktop*) profile=linux-desktop ;;
-              *) profile=linux-server ;;
-            esac
-            expected=$(node -e 'process.stdout.write(require("./scripts/package-payload").documents(process.argv[1]).join("\n"))' "$profile")
-            actual=$(tar -tzf "$file" | sed -n "s#^$root/\(docs/.*\.md\)$#\1#p")
-            if ! diff -u <(printf '%s\n' "$expected" | LC_ALL=C sort) <(printf '%s\n' "$actual" | LC_ALL=C sort); then
-              echo "Unexpected documentation set in $file" >&2
-              exit 1
-            fi
-            tar -xOf "$file" "$root/docs/NOTICE.md" >/dev/null
-            tar -xOf "$file" "$root/docs/PRIVACY.md" >/dev/null
-            tar -xOf "$file" "$root/docs/linux-deployment.md" >/dev/null
-            if tar -tzf "$file" | grep -Eq "$root/docs/(BUGS|CHANGELOG|README\.en)\.md$"; then
-              echo "Unexpected Windows/root development docs in $file" >&2
-              exit 1
-            fi
-            if tar -tzf "$file" | grep -Eq "^$root/(bridge/|vendor/|runtime/python/)"; then
-              echo "Windows-only bridge or development vendor/runtime files in $file" >&2
-              exit 1
-            fi
+          set -o pipefail
+          (cd artifacts/linux && sha256sum -c SHA256SUMS.txt)
+          for file in artifacts/linux/whale-linux-{server,desktop}-*.tar.gz; do
+            tar -tzf "$file" | node scripts/package-payload.js verify-linux "$file"
           done
       - name: Attest Linux archives
         uses: actions/attest-build-provenance@v2

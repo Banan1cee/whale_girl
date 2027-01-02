@@ -100,7 +100,7 @@ async function verify({ directory, browser, screenshots }) {
       await cdp('Page.navigate', { url: origin + route }); await loaded;
       if (scripting) await evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))');
     }
-    const routes = ['/', '/downloads/', '/downloads/v3.60/', '/plugins/', '/plugins/followup-window/', '/support/', '/support/transparency/', '/team/'];
+    const routes = ['/', '/downloads/', '/downloads/v3.60/', '/plugins/', '/plugins/followup-window/', '/support/', '/team/'];
     fs.mkdirSync(screenshots, { recursive: true });
     const frames = count => evaluate(`new Promise(resolve=>{let left=${count};function tick(){if(--left<=0)resolve();else requestAnimationFrame(tick)}requestAnimationFrame(tick)})`);
     const settle = () => evaluate('Promise.all(document.getAnimations().filter(a=>a.playState!=="paused"&&a.effect.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})))');
@@ -117,30 +117,109 @@ async function verify({ directory, browser, screenshots }) {
           assert.deepEqual(result.failures, [], `教程 ${theme} 存在低对比度文字`);
         }
       }
-      const guide = await evaluate(`(() => {
-        const nav = document.querySelector('.guide-nav');
-        const toggle = nav.querySelector('button');
-        const compact = toggle.offsetWidth > 0;
-        if (compact) toggle.click();
-        const input = nav.querySelector('input');
-        input.value = 'Tailscale';
-        input.dispatchEvent(new Event('input'));
-        const links = [...nav.querySelectorAll('a')].filter(a => a.offsetWidth);
-        links[0]?.click();
-        return { compact, links: links.map(a => a.hash), expanded: toggle.getAttribute('aria-expanded'),
+      const guide = await evaluate(`(async () => {
+        const button = document.querySelector('.guide-open');
+        const compact = button.offsetWidth > 0;
+        const article = document.querySelector('.guide-content');
+        const before = article.getBoundingClientRect().top;
+        if (compact) button.click();
+        const shift = article.getBoundingClientRect().top - before;
+        const drawer = document.querySelector('#guide-drawer');
+        if (compact) drawer.querySelector('button').click();
+        document.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true}));
+        const search = document.querySelector('#guide-search-dialog input');
+        search.value = 'Tailscale';
+        search.dispatchEvent(new Event('input'));
+        const until = async condition => {
+          const end = performance.now() + 5000;
+          while (!condition()) {
+            if (performance.now() > end) throw new Error('等待文档内容超时：' + location.href);
+            await new Promise(resolve => requestAnimationFrame(resolve));
+          }
+        };
+        await until(() => document.querySelector('.guide-results a'));
+        search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+        const match = document.querySelector('[data-doc]').dataset.doc;
+        document.querySelector('[data-tab="features"]').click();
+        if (compact) button.click();
+        document.querySelector('.guide-links [data-key="knowledge"]').click();
+        await until(() => document.querySelector('[data-doc="knowledge"]') && !drawer.open);
+        const sameView = article === document.querySelector('.guide-content') && !drawer.open &&
+          document.querySelectorAll('.guide-content article').length === 1 &&
+          !!document.querySelector('#guide-sections a') &&
+          document.querySelector('.guide-nav a[aria-current]').dataset.key === 'knowledge';
+        await until(() => !document.querySelector('dialog[open]'));
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.testCopy = text; } } });
+        document.querySelector('[data-format="markdown"]').click();
+        await until(() => window.testCopy?.startsWith('# 知识库') && window.testCopy.includes('## 在哪里管理'));
+        document.querySelector('[data-format="link"]').click();
+        await until(() => window.testCopy === location.href);
+        const slash = String.fromCharCode(92);
+        const table = document.createElement('table');
+        table.insertRow().insertCell().textContent = '示例';
+        table.insertRow().insertCell().textContent = 'D:' + slash + 'a|b';
+        article.querySelector('[data-doc]').append(table);
+        document.querySelector('[data-format="markdown"]').click();
+        await until(() => window.testCopy.includes('D:' + slash + slash + 'a' + slash + '|b'));
+        table.remove();
+        delete navigator.clipboard;
+        scrollTo({ top: 300, behavior: 'instant' });
+        history.back();
+        await until(() => document.querySelector('[data-doc="workbench-43"]'));
+        history.forward();
+        await until(() => document.querySelector('[data-doc="knowledge"]') && Math.abs(scrollY - 300) < 2);
+        const manual = document.querySelector('.guide-nav a[data-key="install"]');
+        if (!manual.href.endsWith('/guide/#install')) throw new Error('其他文章的链接随当前文章发生了改变');
+        return { compact, shift, match, sameView,
           overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth };
       })()`);
-      assert.deepEqual(guide, { compact: width <= 850, links: ['#phone-control'], expanded: 'false', overflow: false });
+      assert.deepEqual(guide, { compact: width <= 900, shift: 0, match: 'phone-control', sameView: true, overflow: false });
       for (const route of routes) {
         await visit(route);
         await settle();
-        const measured = await evaluate(`({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,main:!!document.querySelector('main h1'),broken:[...document.images].filter(i=>i.complete&&!i.naturalWidth).map(i=>i.getAttribute('src'))})`);
+        // 短页没有垂直滚动条时，clientWidth 仍可能包含预留的滚动条槽。
+        const measured = await evaluate(`({width:Math.min(document.documentElement.offsetWidth,document.documentElement.clientWidth),scroll:document.documentElement.scrollWidth,main:!!document.querySelector('main h1'),broken:[...document.images].filter(i=>i.complete&&!i.naturalWidth).map(i=>i.getAttribute('src'))})`);
         assert.ok(measured.main, `${route}: 缺少主标题`);
         assert.equal(measured.scroll, measured.width, `${route} 在 ${width}px 出现整页横向溢出`);
         assert.deepEqual(measured.broken, [], `${route}: 图片加载失败`);
         assert.ok(await evaluate("!!document.querySelector('.brand img')?.naturalWidth"), `${route} 页头有真实鲸鲸标识`);
+        if (route === '/support/') {
+          const list = await evaluate(`(() => {
+            const preview = document.querySelector('.supporter-preview');
+            if (!preview) return null;
+            const names = [...document.querySelectorAll('#public-supporters li')];
+            const columns = getComputedStyle(preview).gridTemplateColumns.split(' ').length;
+            return { total: names.length, capacity: 2 * columns, visible: names.filter(n => n.offsetHeight).length,
+              more: !!document.querySelector('.supporter-more summary')?.offsetHeight };
+          })()`);
+          if (list) {
+            assert.equal(list.visible, Math.min(list.total, list.capacity), '支持页首次展示最多两行昵称');
+            assert.equal(list.more, list.total > list.capacity, '只有名单超出两行才显示展开入口');
+            if (list.more) {
+              const click = () => evaluate("document.querySelector('.supporter-more summary').click()");
+              await click(); await frames(2); await click(); await click(); await settle();
+              assert.equal(await evaluate("[...document.querySelectorAll('#public-supporters li')].filter(n=>n.offsetHeight).length"), list.total, '快速开合后展示完整名单');
+              await click(); await settle();
+              assert.equal(await evaluate("document.querySelector('.supporter-more').open"), false, '名单可原地收起');
+            }
+          }
+        }
+        const alignment = await evaluate(`(() => {
+          const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+          const repo = bounds('.nav-actions .repo-star');
+          const download = bounds('.nav-actions .button.small');
+          const links = [...document.querySelectorAll('.footer-links a')].map(a => a.getBoundingClientRect());
+          const menu = bounds('.nav-links');
+          return {
+            adjacent: repo.width > 0 && download.width > 0 && repo.right < download.left
+              && Math.abs(repo.top - download.top) < 1 && Math.abs(repo.height - download.height) < 1,
+            clear: !menu.width || menu.right <= bounds('.nav-actions').left,
+            aligned: links.length === 3 && links.every(rect => rect.width && Math.abs(rect.top - links[0].top) < 1),
+          };
+        })()`);
+        assert.deepEqual(alignment, { adjacent: true, clear: true, aligned: true }, `${route} 在 ${width}px 的页头和页脚对齐`);
         if (width === 1440) {
-          const density = await evaluate(`({cards:[...document.querySelectorAll('.plugin-card,.archive-row,.person-card,.support-channel')].filter(e=>{const r=e.getBoundingClientRect();return r.top>=76&&r.bottom<=innerHeight}).length,columns:getComputedStyle(document.querySelector('.plugin-grid,.team-grid,.support-layout,.release-layout')||document.querySelector('main')).gridTemplateColumns})`);
+          const density = await evaluate(`({cards:[...document.querySelectorAll('.plugin-card,.archive-row,.person-card,.giving-option')].filter(e=>{const r=e.getBoundingClientRect();return r.top>=76&&r.bottom<=innerHeight}).length,columns:getComputedStyle(document.querySelector('.plugin-grid,.team-grid,.support-hero,.release-layout')||document.querySelector('main')).gridTemplateColumns})`);
           if (route === '/plugins/' && density.cards < 3) {
             const debug = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
             fs.writeFileSync(path.join(screenshots, 'density-debug.png'), Buffer.from(debug.data, 'base64'));
@@ -154,6 +233,19 @@ async function verify({ directory, browser, screenshots }) {
           const advanced = await evaluate('window.__proofAnimation.currentTime');
           assert.ok(advanced > motion.time, `${route} 动效时间轴在推进`);
           evidence.push({ route, width, fullyVisibleCards: density.cards, columns: density.columns, animation: motion.name, progressed: true, pauseVerified: false });
+        }
+        if (route === '/plugins/followup-window/') {
+          const detail = await evaluate(`(() => {
+            const panel = document.querySelector('.plugin-facts');
+            const facts = panel.getBoundingClientRect();
+            const cta = document.querySelector('.plugin-actions .button').getBoundingClientRect();
+            const normalFlow = [...document.querySelectorAll('.plugin-detail, .plugin-detail *')]
+              .every(el => !['fixed', 'sticky'].includes(getComputedStyle(el).position));
+            return { normalFlow, aboveAction: facts.bottom <= cta.top,
+              columns: getComputedStyle(panel).gridTemplateColumns.split(' ').length };
+          })()`);
+          assert.deepEqual(detail, { normalFlow: true, aboveAction: true, columns: width > 850 ? 4 : 2 },
+            '插件资料在下载入口上方分列，随正文自然滚动');
         }
         if (route === '/plugins/') {
           const filtered = await evaluate(`(()=>{const input=document.querySelector('input');input.value='接话窗口';input.dispatchEvent(new Event('input',{bubbles:true}));return [...document.querySelectorAll('[data-filter-item]')].filter(i=>!i.hidden).length})()`);
@@ -186,7 +278,20 @@ async function verify({ directory, browser, screenshots }) {
         assert.notEqual(before, after, '主题按钮生效');
         await settle();
         if (width === 1440) {
+          if (route === '/downloads/') {
+            assert.ok(await evaluate("getComputedStyle(document.querySelector('.highlight-panel .button')).transitionProperty.includes('transform')"),
+              '下载按钮悬停位移有过渡');
+            await evaluate("scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})");
+            await frames(4); await settle();
+            assert.equal(await evaluate("getComputedStyle(document.querySelector('.highlight-panel')).opacity"), '1', '回滚前保留已展示的正式版卡片');
+            await evaluate("scrollTo({top:0,behavior:'instant'})");
+          }
+          if (route === '/') {
+            assert.ok(await evaluate("!document.querySelector('.supporters ol, .support-pages')"), '首页不再展示名单');
+          }
           if (route === '/support/') {
+            assert.ok(await evaluate(`document.querySelector('.support-hero .giving-actions').offsetWidth > 0 && !document.querySelector('.support-hero img[src$="whale.svg"]')`), '打赏区保留渠道入口并移除装饰插画');
+            assert.ok(await evaluate("document.querySelector('#public-supporters').offsetHeight > 0"), '爱发电名单在支持页展示');
             await evaluate("document.querySelector('.faq-layout summary').click()"); await frames(3);
             await evaluate("(()=>{const s=document.querySelector('.faq-layout summary');s.click();s.click()})()");
             await settle();
@@ -198,6 +303,8 @@ async function verify({ directory, browser, screenshots }) {
           }
           if (route === '/plugins/') {
             await evaluate("document.querySelector('[data-kind-choice=\"persona\"]').click()");
+            const moving = await evaluate("document.querySelector('.plugin-grid').getAnimations({subtree:true}).filter(a=>a.effect.getTiming().delay>0).every(a=>['backwards','both'].includes(a.effect.getTiming().fill))");
+            assert.ok(moving, '筛选位移不能在延迟期间闪现终点');
             assert.ok(await evaluate("document.querySelector('.motion-ghost-layer')?.children.length>0"), '筛选旧内容有独立退场，不直接跳没');
             await evaluate("(()=>{document.querySelector('[data-kind-choice=\"plugin\"]').click();document.querySelector('[data-kind-choice=\"\"]').click()})()"); await settle();
             assert.equal(await evaluate("[...document.querySelectorAll('[data-filter-item]')].filter(e=>!e.hidden).length"), await evaluate("document.querySelectorAll('[data-filter-item]').length"), '快速切换后最终筛选正确');
@@ -250,6 +357,28 @@ async function verify({ directory, browser, screenshots }) {
             fs.writeFileSync(path.join(folder, `${String(frame).padStart(2, '0')}.png`), Buffer.from(capture.data, 'base64'));
           }
         }
+        if (route === '/plugins/') {
+          const loaded = pageEvent('Page.loadEventFired', '/guide/#author-skill');
+          await evaluate("document.querySelector('.catalog-guides a[href$=\"#author-skill\"]').click()");
+          await loaded;
+          await evaluate('document.fonts.ready');
+          await frames(2);
+          const target = await evaluate(`(() => {
+            const heading = document.querySelector('[data-doc="author-skill"] h1');
+            const top = heading?.getBoundingClientRect().top;
+            return { id: heading?.id, visible: top >= document.querySelector('.guide-toolbar').getBoundingClientRect().bottom - 1 && top < 330,
+              current: document.querySelector('.guide-nav a[aria-current]')?.dataset.key };
+          })()`);
+          assert.deepEqual(target, { id: 'author-skill', visible: true, current: 'author-skill' }, '从市场直达教程小节，首屏定位且目录同步');
+        }
+        if (route === '/plugins/' && width === 1440) {
+          await evaluate("document.querySelector('.guide-links a[data-key=\"install\"]').click()");
+          await evaluate("document.querySelector('#guide-sections a[href$=\"#install-windows\"]').click()");
+          await evaluate("scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})");
+          await frames(3);
+          assert.equal(await evaluate("document.querySelector('#guide-sections a[aria-current]').hash"), '#install-windows',
+            '页尾目录应高亮选中的可见小节');
+        }
         console.log(`PASS ${width}px ${route}`);
       }
     }
@@ -280,7 +409,7 @@ async function verify({ directory, browser, screenshots }) {
     const clicked = pageEvent('Page.loadEventFired', '站内导航');
     await evaluate("[...document.querySelectorAll('.nav-links a')].find(a=>new URL(a.href).pathname==='/team/').click()");
     await clicked;
-    assert.equal(await evaluate('location.pathname'), '/team/', '离场动画后完成真实导航');
+    assert.equal(await evaluate('location.pathname'), '/team/', '站内链接完成真实导航');
     const back = pageEvent('Page.frameNavigated', '浏览器返回');
     await evaluate('history.back()');
     await back;
@@ -296,6 +425,10 @@ async function verify({ directory, browser, screenshots }) {
     await cdp('Emulation.setScriptExecutionDisabled', { value: true });
     await visit('/guide/', false);
     assert.ok(await evaluate("document.querySelector('.guide-links a[href=\"#install\"]').offsetWidth > 0"), '无脚本仍能使用教程目录');
+    await visit('/guide/knowledge.html', false);
+    assert.ok(await evaluate("document.querySelector('[data-doc=knowledge] h2').offsetWidth > 0"), '无脚本直达参考文档仍有正文');
+    await visit('/support/#public-supporters', false);
+    assert.ok(await evaluate("document.querySelector('#public-supporters ol, #public-supporters .supporters-note').offsetHeight > 0"), '无脚本仍能查看支持者名单或同步说明');
     await visit('/plugins/', false);
     assert.ok(await evaluate('document.querySelectorAll(".plugin-card").length > 0'), '无脚本仍有真实插件内容');
     assert.deepEqual(missing, [], '所有已访问页面的站内资源可加载');

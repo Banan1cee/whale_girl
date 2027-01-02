@@ -6,6 +6,9 @@ set(EPHEMERAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ephemeral")
 # Configuration provided via flutter tool.
 include(${EPHEMERAL_DIR}/generated_config.cmake)
 
+# flutter_eval 动态创建 IconData。直接执行 flutter build linux 也要保留完整字体。
+list(TRANSFORM FLUTTER_TOOL_ENVIRONMENT REPLACE "^TREE_SHAKE_ICONS=true$" "TREE_SHAKE_ICONS=false")
+
 # TODO: Move the rest of this into files in ephemeral. See
 # https://github.com/flutter/flutter/issues/57146.
 

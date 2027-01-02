@@ -15,6 +15,20 @@ function fixture(t) {
   return root;
 }
 
+test('离线主动评论只返回设置，不伪造运行状态或读取账号评论队列', t => {
+  const root = fixture(t);
+  fs.writeFileSync(path.join(root, 'data', 'config.json'), JSON.stringify({
+    moments: { autoCommentMaxPerDay: 6, autoCommentUseImage: false },
+  }));
+  const snapshot = readSnapshot(root, {});
+  const comments = snapshot['/api/moments/auto-comment'];
+  assert.equal(comments.ok, true);
+  assert.equal(comments.settings.maxPerDay, 6);
+  assert.equal(comments.settings.useImage, false);
+  assert.equal(comments.status, undefined);
+  assert.equal(snapshot['/api/moments/comments/snapshot'], undefined);
+});
+
 test('离线保存不能误建已移走的配置，也不能转写另一份旧配置', async t => {
   const root = fixture(t);
   const primary = path.join(root, 'data', 'config.json');
@@ -216,3 +230,32 @@ test('offline saves persist model, persona and Moments settings without launchin
   assert.equal(fs.existsSync(path.join(root, 'data/server-port.txt')), false);
 });
 
+
+test('首次离线读取和保存沿用内核出厂模板，不重写已有配置或在读取时落盘', async t => {
+  const root = fixture(t);
+  fs.mkdirSync(path.join(root, 'config'));
+  const template = require('../config/config.example.json');
+  write(root, 'config/config.example.json', template);
+  const env = { WHALE_DATA_HOME: path.join(root, 'data'), WHALE_CONFIG_HOME: path.join(root, 'settings') };
+  const file = path.join(env.WHALE_CONFIG_HOME, 'config.json');
+  const read = () => readSnapshot(root, env)['/api/config'].config;
+  const first = read();
+  assert.equal(first.chat.privateMaxChars, template.chat.privateMaxChars);
+  assert.equal(first.chat.historyTurns, template.chat.historyTurns);
+  assert.equal(first.chat.groupHistoryTurns, template.chat.groupHistoryTurns);
+  assert.equal(first.wechat.pipelineQueueLimit, template.wechat.pipelineQueueLimit);
+  assert.equal(first.wechat.linuxSendEnabled, false);
+  assert.equal(fs.existsSync(file), false);
+  const save = () => saveLocalConfiguration(root, {
+    path: '/api/config', body: { patch: { 'reminder.maxPerDay': 3 } },
+  }, env);
+  assert.equal((await save()).ok, true);
+  assert.equal(read().chat.historyTurns, first.chat.historyTurns);
+  const onDisk = () => JSON.parse(fs.readFileSync(file));
+  assert.equal(onDisk().wechat.pipelineQueueLimit, template.wechat.pipelineQueueLimit);
+  assert.equal(onDisk().reminder.maxPerDay, 3);
+  write(root, 'settings/config.json', { chat: { historyTurns: 42 } });
+  assert.equal((await save()).ok, true);
+  assert.equal(read().chat.historyTurns, 42);
+  assert.equal(onDisk().wechat, undefined);
+});

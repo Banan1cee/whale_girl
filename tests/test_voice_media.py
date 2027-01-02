@@ -119,7 +119,7 @@ class VoiceMediaTest(unittest.TestCase):
             self.assertEqual(loaded["Speed"], 1.3)
 
     def test_win64_input_union_matches_windows_input_size(self):
-        if ctypes.sizeof(ctypes.c_void_p) == 8:
+        if sys.platform == "win32" and ctypes.sizeof(ctypes.c_void_p) == 8:
             self.assertEqual(ctypes.sizeof(worker.INPUT), 40)
         fields = {name for name, _ in worker.INPUT_UNION._fields_}
         self.assertEqual(fields, {"ki", "mi"})

@@ -62,6 +62,15 @@ class _StatusPlatform extends LauncherPlatform {
 
   @override
   HostControl get hostControl => _host;
+
+  // 在线的 Linux 桥接也要读取暂停状态。组件测试不能触碰实际的运行目录和控制套接字。
+  @override
+  Future<Map<String, dynamic>> linuxRuntimeStatus() async => {
+        'components': {
+          'kernel': {'running': true, 'pid': 4321},
+          'bridge': {'running': true, 'pid': 1234, 'state': 'running'},
+        },
+      };
 }
 
 void main() {

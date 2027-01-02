@@ -112,7 +112,7 @@ def key_file(root: str | os.PathLike[str], provider_id: str) -> Path:
     return Path(root) / "data" / name
 
 
-def provider_rows(root: str) -> list[dict[str, Any]]:
+def provider_rows(root: str, *, has_key: Callable[[str], bool] | None = None) -> list[dict[str, Any]]:
     rows = []
     for provider_id, item in PROVIDERS.items():
         rows.append(
@@ -121,7 +121,9 @@ def provider_rows(root: str) -> list[dict[str, Any]]:
                 "Name": item["name"],
                 "KeyUrl": item["key_url"],
                 "defaults": {"Model": item["model"], "Voice": item["voice"], "Instructions": ""},
-                "hasKey": provider_id != LOCAL_PROVIDER and bool(load_key(key_file(root, provider_id))),
+                "hasKey": provider_id != LOCAL_PROVIDER and (
+                    has_key(provider_id) if has_key else bool(load_key(key_file(root, provider_id)))
+                ),
                 "models": provider_choices(provider_id, [], item["model"], False),
                 "voices": provider_choices(provider_id, [], item["voice"], True, item["model"]),
             }
@@ -273,7 +275,12 @@ def cancel_jobs(root: str) -> None:
                 pass
 
 
-def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
+def prepare_settings(
+    raw: Any, new_key: str, *, existing: dict[str, Any],
+    resolve_output: Callable[[str], str], has_key: Callable[[str], bool],
+    use_hotkey: bool = True,
+) -> dict[str, Any]:
+    """Validate both desktop hosts before updating device or credential state."""
     value = normalize_settings(raw)
     probability = value["Probability"]
     if not math.isfinite(probability) or probability < 0 or probability > 100:
@@ -283,11 +290,11 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
     timeout = value["SynthTimeoutSec"]
     if not math.isfinite(timeout) or timeout < 5 or timeout > 90:
         raise ValueError("合成超时必须为 5～90 秒")
-    value["RecordingHotkey"] = shortcut_label(value["RecordingHotkey"])
+    if use_hotkey:
+        value["RecordingHotkey"] = shortcut_label(value["RecordingHotkey"])
     item = provider(value["Provider"])
     value["Address"] = item["base"]
     local = value["Provider"] == LOCAL_PROVIDER
-    existing = load_settings(root)
     if local:
         if str(new_key or "").strip():
             raise ValueError("本机语音不用密钥")
@@ -298,13 +305,11 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
     if value["Enabled"]:
         if not value["Model"] or not value["Voice"] or not value["Device"]:
             raise ValueError("请选择模型、音色和虚拟声卡")
-        value["Device"] = resolve_device(value["Device"], list_audio_devices())
+        value["Device"] = resolve_output(value["Device"])
         if not value["Device"]:
             raise ValueError("所选声卡不可用")
-        if not local and not str(new_key or "").strip() and not load_key(key_file(root, value["Provider"])):
+        if not local and not str(new_key or "").strip() and not has_key(value["Provider"]):
             raise ValueError("请先配置当前厂商的 Key")
-    if not local:
-        save_key(key_file(root, value["Provider"]), new_key)
     profiles = dict(existing.get("Profiles", {}))
     profiles.update(value["Profiles"])
     previous = profiles.get(value["Provider"])
@@ -326,6 +331,17 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
         "Speed": value["Speed"],
         "ModelVoices": model_voices,
     }
+    return value
+
+
+def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
+    value = prepare_settings(
+        raw, new_key, existing=load_settings(root),
+        resolve_output=lambda device: resolve_device(device, list_audio_devices()),
+        has_key=lambda name: bool(load_key(key_file(root, name))),
+    )
+    if value["Provider"] != LOCAL_PROVIDER:
+        save_key(key_file(root, value["Provider"]), new_key)
     path = Path(root) / "data" / "voice-send.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")

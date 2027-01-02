@@ -70,8 +70,14 @@ test('作者公开的提交邮箱不算泄露，相似地址照样报', () => {
   assert.ok(rulesOf(scanText('联系 ' + '2117286909' + '@' + 'qq.com')).includes('邮箱'));
 });
 
-test('本机用户名路径会命中，别人的路径不会', () => {
-  const user = process.env.USERNAME || 'nobody';
+test('本机用户名路径会命中，别人的路径不会', t => {
+  const user = 'whaleFixtureUser';
+  const original = process.env.USERNAME;
+  t.after(() => {
+    if (original === undefined) delete process.env.USERNAME;
+    else process.env.USERNAME = original;
+  });
+  process.env.USERNAME = user;
   assert.ok(rulesOf(scanText('C:\\Users\\' + user + '\\Documents\\x')).length > 0);
   assert.deepEqual(scanText('C:\\Users\\someoneelse\\x'), [], '别把所有人的路径都算泄露');
 });

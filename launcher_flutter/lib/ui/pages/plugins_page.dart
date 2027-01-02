@@ -1121,7 +1121,7 @@ class _PluginsPageState extends State<PluginsPage> {
       });
       final bytes = await file.readAsBytes();
       final preview = await market.inspectLocalPackage(bytes,
-          hostVersion: c.version, fileName: file.name);
+          hostVersion: c.pluginHostVersion, fileName: file.name);
       if (!mounted) return;
       if (preview.sticker case final encoded?) {
         if (!_stickersEnabled) {
@@ -1210,7 +1210,7 @@ class _PluginsPageState extends State<PluginsPage> {
       );
       if (!confirmed || !mounted || !_canManageFiles(bundle.manifest)) return;
       final installed = await market.install(bundle,
-          replaceExisting: existing != null, hostVersion: c.version);
+          replaceExisting: existing != null, hostVersion: c.pluginHostVersion);
       if (!mounted) return;
       if (installed.manifest.isTheme) {
         // 文件安装完成后直接更新本地列表，切换统一由外观页处理。
@@ -1315,10 +1315,10 @@ class _PluginsPageState extends State<PluginsPage> {
     });
     try {
       final bundle =
-          await market.downloadPackage(entry, hostVersion: c.version);
+          await market.downloadPackage(entry, hostVersion: c.pluginHostVersion);
       if (!mounted || !_canManageFiles(bundle.manifest)) return;
       final installed = await market.install(bundle,
-          replaceExisting: existing != null, hostVersion: c.version);
+          replaceExisting: existing != null, hostVersion: c.pluginHostVersion);
       if (!mounted) return;
       if (entry.manifest.isTheme) {
         setState(() => _status = '已安装 ${entry.name}。请在「外观与主题」中切换。');
@@ -1367,7 +1367,7 @@ class _PluginsPageState extends State<PluginsPage> {
     setState(() => _busyId = item.id);
     try {
       await market.enableForHost(
-          item.id, c.version, permissions, item.bundle.packageSha256);
+          item.id, c.pluginHostVersion, permissions, item.bundle.packageSha256);
       if (mounted) setState(() => _status = '已启用 ${manifest.name}。');
     } catch (error) {
       if (!mounted) return;
@@ -2545,7 +2545,8 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   String? _incompatibility(PluginManifest manifest) =>
-      manifest.hostCompatibilityError(c.version, appEpoch: pluginHostAppEpoch);
+      manifest.hostCompatibilityError(c.pluginHostVersion,
+          appEpoch: pluginHostAppEpoch);
 
   bool _compatible(PluginManifest manifest) =>
       _incompatibility(manifest) == null;
@@ -2704,7 +2705,7 @@ class _PluginsPageState extends State<PluginsPage> {
       Map<LegacyInstalledPlugin, PluginCatalogEntry> candidates) async {
     if (_busyId != null || _loading || candidates.isEmpty) return;
     final service = market;
-    final hostVersion = c.version;
+    final hostVersion = c.pluginHostVersion;
     final capacity = pluginMaxInstalled - _installed.length;
     const capacityError = '新版插件最多可安装 $pluginMaxInstalled 个。'
         '剩余名额不足以升级整批，请先腾出名额。';
@@ -2827,7 +2828,7 @@ class _PluginsPageState extends State<PluginsPage> {
     if (!_pluginCatalogUnavailable) {
       for (final old in _legacyInstalled) {
         final candidate =
-            market.legacyUpgradeCandidate(old, _catalog, c.version);
+            market.legacyUpgradeCandidate(old, _catalog, c.pluginHostVersion);
         if (candidate != null) candidates[old] = candidate;
       }
     }
@@ -2861,7 +2862,7 @@ class _PluginsPageState extends State<PluginsPage> {
   Widget _legacyCard(LegacyInstalledPlugin old) {
     final entry = _pluginCatalogUnavailable
         ? null
-        : market.legacyUpgradeCandidate(old, _catalog, c.version);
+        : market.legacyUpgradeCandidate(old, _catalog, c.pluginHostVersion);
     final info = _legacyStatus(old, entry);
     return PluginMarketCard(
       key: ValueKey('legacy-${old.id}'),

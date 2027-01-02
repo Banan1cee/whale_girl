@@ -48,7 +48,8 @@ function plan(profile, root = ROOT) {
   }
   tree('src', file => /\.(js|json)$/.test(file));
   add('bridge/ffmpeg_runtime.py');
-  tree('bridge_linux', file => file.endsWith('.py'));
+  tree('bridge_linux', file => file.endsWith('.py') &&
+    (profile === 'linux-desktop' || !file.startsWith('voice_')));
   for (const file of [
     'bin/whale-linux', 'bin/whale-linux-service.in', 'openbox/rc.xml',
     'systemd/whale-girl.service.in', 'systemd/whale-girl-user.service.in',
@@ -66,15 +67,19 @@ function plan(profile, root = ROOT) {
   add('scripts/versions/' + platform + '.json');
   for (const file of ['server.js', 'launcher-control.js', 'desktop-proxy.js', 'linux-adapter.js']) add('tools/remote-console/' + file);
   tree('tools/remote-console/public', file => /\.(html|js|css|png|webmanifest)$/.test(file));
+  add('installer/linux/verify-runtime.py');
   tree('installer/linux/selkies', file => file.endsWith('.sh'));
   if (profile === 'docker') {
     for (const file of ['entrypoint.sh', 'healthcheck.sh']) add('installer/linux/docker/' + file);
   } else {
     tree('installer/linux/server', file => file.endsWith('.sh'));
     if (profile === 'linux-desktop') {
+      add('installer/linux/launch-desktop.sh', 'start.sh');
       add('scripts/memory-tool.js');
+      add('bridge/voice_media.py');
+      add('bridge/voice_policy.py');
       tree('installer/linux/desktop', file => file.endsWith('.sh'));
-      for (const file of ['local-stickers.cjs', 'diagnostic-report.cjs']) add('launcher_flutter/scripts/' + file);
+      for (const file of ['local-stickers.cjs', 'diagnostic-report.cjs', 'linux-reset.cjs']) add('launcher_flutter/scripts/' + file);
     }
   }
   return result;
@@ -113,12 +118,48 @@ function verifyDocuments(profile, root) {
   if (JSON.stringify(actual.sort()) !== JSON.stringify(expected.sort())) throw new Error('安装包文档与白名单不一致：' + actual.join(', '));
   return { profile, documents: actual.length };
 }
-module.exports = { documents, plan, stage, verifyDocuments };
+function verifyLinuxArchive(file, listing) {
+  // 复用打包白名单，避免把 Linux 必需的 bridge/ffmpeg_runtime.py 当成 Windows 桥接。
+  const { version } = require('./platform-version').resolvePlatform('linux');
+  const { packageNames } = require('./platform-releases');
+  const name = path.basename(file);
+  const desktop = name.startsWith('whale-linux-desktop-');
+  const profile = desktop ? 'linux-desktop' : 'linux-server';
+  const { full, slim } = packageNames('linux', version, desktop);
+  if (name !== full && name !== slim) throw new Error('Linux 归档文件名异常：' + name);
+  const prefix = full.slice(0, -'.tar.gz'.length) + '/';
+  const required = new Set(plan(profile).map(item => item.target));
+  required.add('runtime/ffmpeg/bin/ffmpeg');
+  if (name === full) required.add('runtime/node');
+  const bundle = 'launcher_flutter/build/linux/x64/release/bundle/';
+  if (desktop) {
+    for (const asset of ['whale_launcher', 'lib/libapp.so', 'data/icudtl.dat', 'data/flutter_assets/AssetManifest.bin']) {
+      required.add(bundle + asset);
+    }
+  }
+  const seen = new Set();
+  for (const entry of listing.split(/\r?\n/)) {
+    if (!entry) continue;
+    if (!entry.startsWith(prefix) || entry.includes('\\') || path.posix.normalize(entry) !== entry || seen.has(entry)) {
+      throw new Error('Linux 归档路径异常：' + entry);
+    }
+    seen.add(entry);
+    if (entry.endsWith('/')) continue;
+    const relative = entry.slice(prefix.length);
+    if (!required.delete(relative) && !(desktop && relative.startsWith(bundle))) {
+      throw new Error('Linux 归档包含清单外文件：' + relative);
+    }
+  }
+  if (required.size) throw new Error('Linux 归档缺少文件：' + [...required].join(', '));
+  return { name, entries: seen.size };
+}
+module.exports = { documents, plan, stage, verifyDocuments, verifyLinuxArchive };
 if (require.main === module) {
   try {
     const [command, profile, target, source] = process.argv.slice(2);
     if (command === 'stage') console.log(JSON.stringify(stage(profile, target, source)));
     else if (command === 'verify-docs') console.log(JSON.stringify(verifyDocuments(profile, target)));
-    else throw new Error('用法：package-payload.js stage|verify-docs <windows|linux-desktop|linux-server|docker> <目录> [源码目录]');
+    else if (command === 'verify-linux') console.log(JSON.stringify(verifyLinuxArchive(profile, fs.readFileSync(0, 'utf8'))));
+    else throw new Error('用法：package-payload.js stage|verify-docs <类型> <目录> [源码目录]，或 tar -tzf <归档> | node scripts/package-payload.js verify-linux <归档>');
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

@@ -97,6 +97,10 @@ class AtspiNavigationAdapter:
             if _action(matches[0].node).do_action(click_index) is False:
                 raise AtspiBridgeError('session_activate_rejected', 'conversation activation rejected')
         else:
+            from .settings import load_config, text_method
+            if text_method(load_config()) == 'action':
+                raise AtspiBridgeError('session_action_required', '后台严格模式不使用鼠标切换会话')
+
             def row_frame(app, row):
                 frames = [item for item in _walk(app) if item.role == 'frame'
                           and _visible(item.node) and row.path[:len(item.path)] == item.path]

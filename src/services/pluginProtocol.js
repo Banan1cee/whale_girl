@@ -202,7 +202,7 @@ function validateCommonMetadata(manifest, policy) {
 
 function validateAppVersion(manifest, { appVersion, appEpoch = 1 } = {}) {
   const epoch = manifest.appEpoch ?? 1;
-  const app = appVersion || require('../../package.json').version;
+  const app = appVersion || require('../infra/runtimeVersion').coreVersion;
   const atLeast = (left, right) => { const compared = compareVersion(left, right); return compared !== null && compared >= 0; };
   const atMost = (left, right) => { const compared = compareVersion(left, right); return compared !== null && compared <= 0; };
   if (manifest.appCompatibility) {

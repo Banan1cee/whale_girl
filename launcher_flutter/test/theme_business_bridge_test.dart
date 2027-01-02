@@ -63,7 +63,9 @@ void main() {
         ...Platform.environment,
         'WHALE_DATA_HOME': directory.path,
       }),
-      api: LauncherApi(localRead: (path) async {
+      api: LauncherApi(
+          localIpcResolver: () async => null,
+          localRead: (path) async {
         reads++;
         return {
           'ok': true,
