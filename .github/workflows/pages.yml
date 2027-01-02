@@ -16,6 +16,7 @@ on:
       - 'scripts/platform-*.js'
       - 'scripts/fetch-website-data.js'
       - 'scripts/wait-pages-artifact.js'
+      - 'scripts/website-contributors.js'
       - 'scripts/website-support.js'
       - 'scripts/website-supporters.js'
   release:
@@ -48,6 +49,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read
+      pull-requests: read
       pages: write
       id-token: write
     env:
@@ -72,6 +75,16 @@ jobs:
           node scripts/fetch-website-data.js "$RUNNER_TEMP/website-data.json"
         env:
           GH_TOKEN: ${{ github.token }}
+
+      - name: 同步两个仓库的贡献者
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if node scripts/website-contributors.js > "$RUNNER_TEMP/contributors.json"; then
+            cp "$RUNNER_TEMP/contributors.json" website/content/contributors.json
+          else
+            echo "::warning::贡献记录同步失败，使用仓库内的完整快照"
+          fi
 
       - name: 校验并生成官网所有页面
         run: |

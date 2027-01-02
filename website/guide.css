@@ -1,0 +1,67 @@
+.page-guide .site-ambient { display:none; }
+.guide-layout {
+  display:grid; grid-template-columns:244px minmax(0,740px); justify-content:center;
+  gap:clamp(32px,6vw,96px); align-items:start;
+}
+.guide-nav {
+  position:sticky; top:100px; max-height:calc(100dvh - 120px);
+  overflow:auto; scrollbar-width:thin;
+  border-right:1px solid var(--line); padding:2px 20px 8px 2px;
+  font-size:14px; color:var(--muted);
+}
+.guide-nav button { display:none; }
+.guide-nav input {
+  position:sticky; top:0; z-index:1;  width:100%; color:var(--text); font:inherit; padding:10px 12px;
+  background:var(--surface); border:1px solid var(--line); border-radius:9px;
+}
+.guide-nav :focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.guide-links strong { display:block; margin:22px 10px 7px; font-size:13px; color:var(--text); }
+.guide-links a { display:block; border-radius:6px; padding:6px 10px; line-height:1.55; }
+.guide-links .level-3 { padding-left:24px; font-size:13px; }
+.guide-links a:hover { background:var(--surface); color:var(--text); }
+.guide-links a[aria-current] { background:var(--surface-raised); color:var(--accent); font-weight:600; }
+.guide-content { min-width:0; overflow-wrap:anywhere; line-height:1.9; font-size:16px; }
+.guide-content h1 { font-size:clamp(30px,3vw,38px); margin-bottom:12px; }
+.guide-content .guide-lead { color:var(--muted); margin:0; font-size:17px; }
+.guide-content .page-section { margin:32px 0 0; padding-top:30px; border-top:1px solid var(--line); }
+.guide-content h2,.guide-content h3 { letter-spacing:normal; line-height:1.45; }
+.guide-content .page-section h2 { font-size:25px; margin:0 0 18px; }
+.guide-content h3 { font-size:20px; margin:30px 0 12px; }
+.guide-content a { color:var(--accent); }
+.guide-content :is(h2,h3) a { text-decoration:none; margin-left:.5em; font-size:.8em; }
+@media (hover:hover) {
+  .guide-content :is(h2,h3):not(:hover,:focus-within) a { opacity:0; }
+}
+.guide-content .page-section p,.guide-content ol { color:var(--text); }
+.guide-content ol { padding:0 0 0 1.6em; margin:16px 0 0; }
+.guide-content ol li { padding-left:6px; margin-bottom:14px; }
+.guide-content li::marker { color:var(--accent); font-weight:600; }
+.guide-content code { background:var(--surface-raised); border-radius:4px; padding:2px 5px; font-size:.93em; }
+.guide-note { background:var(--surface); border-left:3px solid var(--accent); border-radius:0 10px 10px 0; padding:16px 22px; margin-bottom:22px; }
+.guide-note ul { margin:6px 0; padding-left:20px; }
+.guide-content .guide-note p { margin:0; font-size:14px; color:var(--muted); }
+.guide-content details + p { margin-top:20px; }
+.guide-content summary:hover { color:var(--accent); }
+@media (max-width:850px) {
+  .guide-layout { display:block; }
+  .guide-nav { position:static; max-height:none; padding:0; border:0; margin-bottom:22px; }
+  .guide-nav.enhanced {
+    position:sticky; top:76px; z-index:4; max-height:calc(100dvh - 90px);
+    background:var(--bg); border-bottom:1px solid var(--line);
+  }
+  .guide-nav button { position:sticky; top:0; z-index:2; display:flex; align-items:center; width:100%; padding:12px 0; background:var(--bg); color:var(--accent); font-weight:600; }
+  .guide-nav button span { margin-left:auto; color:var(--muted); font-size:13px; font-weight:400; }
+  .guide-nav button::after { content:""; width:7px; height:7px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); margin:0 6px 4px 12px; }
+  .guide-nav button[aria-expanded="true"]::after { transform:rotate(225deg); margin-bottom:-4px; }
+  .guide-nav.enhanced button[aria-expanded="false"] + #guide-index { display:none; }
+  .guide-nav input { top:47px; font-size:16px; }
+  .guide-links a,.guide-links .level-3 { padding-block:10px; font-size:15px; }
+  .guide-links { padding-bottom:12px; }
+  .guide-content :is(h2,h3) { scroll-margin-top:54px; }
+  .guide-content .page-section h2 { font-size:23px; }
+  .guide-content .guide-lead { font-size:16px; }
+  .guide-note { padding:14px 16px; }
+}
+@media (max-width:600px) {
+  .guide-nav.enhanced { top:66px; }
+}
