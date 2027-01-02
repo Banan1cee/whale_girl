@@ -34,7 +34,7 @@ function windowsPackagePlan({ version, runtimeId, manifest, preview = false }) {
   if (manifest.runtime_id !== runtimeId) {
     return fullOnly(`与正式版 ${previous} 的运行库标识不同或旧标识缺失`);
   }
-  return { buildSlim: true, runtimeId, reason: `与正式版 ${previous} 的运行库一致` };
+  return { buildSlim: true, runtimeId, reason: `与正式版 ${previous} 的 Node、Python、FFmpeg 版本一致` };
 }
 
 function readWindowsPackagePlan(root = path.resolve(__dirname, '..')) {

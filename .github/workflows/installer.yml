@@ -359,6 +359,13 @@ jobs:
           & $iscc --help 2>&1 | Select-Object -First 1
           "ISCC=$iscc" >> $env:GITHUB_ENV
 
+      - name: 比较上一 Windows 正式版运行库
+        if: env.BUILD_SLIM == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: node scripts/slim-runtime.js
+
       - name: 编译安装包
         shell: pwsh
         run: |

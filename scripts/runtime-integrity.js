@@ -30,12 +30,17 @@ function runtimeId(root, actual) {
   for (const [component, rel] of [['node', 'node.exe'], ['python', 'python/python.exe'], ['ffmpeg', 'ffmpeg/bin/ffmpeg.exe']]) {
     if (manifest[component]?.sha256 !== actual[rel]) throw new Error(`运行库版本清单不匹配：${component}`);
   }
-  // 同版本的桥接依赖也会变。标识覆盖实际文件，排除自身、文档和每次重建都会变的统计值。
-  const { builtAt, sizes, ...components } = manifest;
-  const files = Object.keys(actual).sort()
-    .filter(rel => ![idName, 'manifest.json', 'README.md'].includes(rel))
-    .map(rel => [rel, actual[rel]]);
-  return sha256(JSON.stringify([components, files]));
+  // 只按核心版本匹配精简包。完整性仍由 verify 逐文件核对。
+  const versions = ['node', 'python', 'ffmpeg'].map(key => {
+    const version = manifest[key].version;
+    if (typeof version !== 'string' || !version.trim()) throw new Error('缺少运行库版本：' + key);
+    return version;
+  });
+  // 保留 Windows 4.10.0 已安装的标识，避免切换算法时强制下载完整包。
+  if (JSON.stringify(versions) === '["v24.24.0","3.12.10","9.1"]') {
+    return '37e432ae77fdb4714d13d1ad468b94f1a1d65bd723daf39e4987de47538acef4';
+  }
+  return sha256(JSON.stringify(versions));
 }
 
 function writeInventory(root) {

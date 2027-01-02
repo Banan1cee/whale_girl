@@ -242,6 +242,8 @@ Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\p
 #ifndef Slim
 Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs; \
     Excludes: "python\Lib\site-packages\PyWin32.chm,*.pdb,*.pyc,wheelhouse\*,.temp\*,.uv-cache\*,.built,__pycache__\*,vb-cable\*,dotnet\*"
+#else
+#include "..\artifacts\slim.iss"
 #endif
 ; 虚拟声卡安装包放在安装目录根部：用户反馈在 runtime 深处根本找不到。
 ; 官方 Pack45 内文件必须同目录，所以整文件夹搬，不拆散。
@@ -420,6 +422,8 @@ begin
   try
     Result := FileExists(Dir + 'python\Lib\site-packages\wechatauto\__init__.py') and
       FileExists(Dir + 'manifest.json') and
+      ((CompareText(GetSHA256OfFile(Dir + 'files.sha256.json'), '{#PreviousInventory}') = 0) or
+       (CompareText(GetSHA256OfFile(Dir + 'files.sha256.json'), '{#GetSHA256OfFile("..\runtime\files.sha256.json")}') = 0)) and
       FileExists(Dir + 'ffmpeg\bin\ffmpeg.exe') and
       (CompareText(GetSHA256OfFile(Dir + 'runtime-id.txt'), '{#GetSHA256OfFile("..\runtime\runtime-id.txt")}') = 0) and
       (CompareText(GetSHA256OfFile(Dir + 'node.exe'), '{#GetSHA256OfFile("..\runtime\node.exe")}') = 0) and

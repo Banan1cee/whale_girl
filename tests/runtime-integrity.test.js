@@ -16,9 +16,9 @@ function fixture(t) {
   }
   const hashes = inventory(root);
   fs.writeFileSync(path.join(root, 'manifest.json'), JSON.stringify({
-    node: { sha256: hashes['node.exe'] },
-    python: { sha256: hashes['python/python.exe'] },
-    ffmpeg: { sha256: hashes['ffmpeg/bin/ffmpeg.exe'] },
+    node: { version: '1', sha256: hashes['node.exe'] },
+    python: { version: '1', sha256: hashes['python/python.exe'] },
+    ffmpeg: { version: '1', sha256: hashes['ffmpeg/bin/ffmpeg.exe'] },
   }));
   writeInventory(root);
   return root;
@@ -53,26 +53,36 @@ test('清单与主程序哈希不一致时阻止打包', (t) => {
   assert.throws(() => verify(root), /版本清单不匹配：node/);
 });
 
-test('只更新逐文件清单也不能沿用旧环境标识，重写后依赖变动可被识别', (t) => {
+test('WeChatAuto 和超过 10 MiB 的新增依赖不影响精简包', t => {
   const root = fixture(t);
-  const readId = () => fs.readFileSync(path.join(root, 'runtime-id.txt'), 'utf8');
+  const id = () => fs.readFileSync(path.join(root, 'runtime-id.txt'), 'utf8');
+  const original = id();
+  const file = path.join(root, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(file));
+  manifest.packages = { 'wechatauto-replica': '2' };
+  fs.writeFileSync(file, JSON.stringify(manifest));
+  const extra = path.join(root, 'python/extra.pyd');
+  fs.writeFileSync(extra, Buffer.alloc(11 * 1024 * 1024));
   writeInventory(root);
-  const original = readId();
-  assert.match(original, /^[a-f0-9]{64}$/);
-  const dependency = path.join(root, 'python', 'bridge.py');
-  fs.writeFileSync(dependency, 'version = 1');
-  fs.writeFileSync(path.join(root, 'files.sha256.json'), JSON.stringify(inventory(root)));
-  assert.throws(() => verify(root), /运行库标识/);
-  writeInventory(root);
-  const added = readId();
-  assert.notEqual(added, original);
-  fs.writeFileSync(dependency, 'version = 2');
-  writeInventory(root);
-  assert.notEqual(readId(), added);
-  fs.unlinkSync(dependency);
-  writeInventory(root);
-  assert.equal(readId(), original);
-  assert.equal(verify(root), 6);
+  assert.equal(id(), original);
+  assert.equal(verify(root), 7);
+  fs.writeFileSync(extra, 'changed');
+  assert.throws(() => verify(root), /文件校验失败/);
+});
+
+test('任一核心版本变化都会改变精简包标识', t => {
+  const root = fixture(t);
+  const file = path.join(root, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(file));
+  const ids = new Set();
+  for (const key of ['node', 'python', 'ffmpeg', null]) {
+    const next = structuredClone(manifest);
+    if (key) next[key].version = '2';
+    fs.writeFileSync(file, JSON.stringify(next));
+    writeInventory(root);
+    ids.add(fs.readFileSync(path.join(root, 'runtime-id.txt'), 'utf8'));
+  }
+  assert.equal(ids.size, 4);
 });
 
 test('运行库重建时间、体积统计和说明文档不影响精简包兼容性', (t) => {
@@ -93,4 +103,19 @@ test('本地准备运行库命中旧缓存时，跳过构建前仍须验证标�
   const cached = script.slice(script.indexOf('if (-not $Force -and'), script.indexOf('0/6 准备目录'));
   assert.match(cached, /runtime-integrity\.js'\)\s+if \(\$LASTEXITCODE -eq 0\) \{[\s\S]*?exit 0/);
   assert.doesNotMatch(cached, /--write/);
+});
+
+test('精简包仅包含上一正式版之后的差异，未变化时不写入运行库', () => {
+  const { slimInclude } = require('../scripts/slim-runtime');
+  const wx = 'python/Lib/site-packages/wechatauto/__init__.py';
+  const before = JSON.stringify({ 'node.exe': 'same', [wx]: 'old', 'old.py': 'old' });
+  const after = JSON.stringify({ 'node.exe': 'same', [wx]: 'new', 'new.pyd': 'new' });
+  assert.doesNotMatch(slimInclude(before, before), /Source:|Type: files/);
+  const delta = slimInclude(before, after);
+  assert.match(delta, /Type: files; Name: "\{app\}\\runtime\\old.py"/);
+  assert.match(delta, /wechatauto\\__init__\.py/);
+  assert.match(delta, /new\.pyd/);
+  assert.match(delta, /files\.sha256\.json/);
+  assert.doesNotMatch(delta, /node\.exe/);
+  assert.throws(() => slimInclude(before, '{"../outside":"x"}'), /非法/);
 });
