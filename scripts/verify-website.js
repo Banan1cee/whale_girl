@@ -139,6 +139,20 @@ async function verify({ directory, browser, screenshots }) {
         assert.equal(measured.scroll, measured.width, `${route} 在 ${width}px 出现整页横向溢出`);
         assert.deepEqual(measured.broken, [], `${route}: 图片加载失败`);
         assert.ok(await evaluate("!!document.querySelector('.brand img')?.naturalWidth"), `${route} 页头有真实鲸鲸标识`);
+        const alignment = await evaluate(`(() => {
+          const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+          const repo = bounds('.nav-actions .repo-star');
+          const download = bounds('.nav-actions .button.small');
+          const links = [...document.querySelectorAll('.footer-links a')].map(a => a.getBoundingClientRect());
+          const menu = bounds('.nav-links');
+          return {
+            adjacent: repo.width > 0 && download.width > 0 && repo.right < download.left
+              && Math.abs(repo.top - download.top) < 1 && Math.abs(repo.height - download.height) < 1,
+            clear: !menu.width || menu.right <= bounds('.nav-actions').left,
+            aligned: links.length === 4 && links.every(rect => rect.width && Math.abs(rect.top - links[0].top) < 1),
+          };
+        })()`);
+        assert.deepEqual(alignment, { adjacent: true, clear: true, aligned: true }, `${route} 在 ${width}px 的页头和页脚对齐`);
         if (width === 1440) {
           const density = await evaluate(`({cards:[...document.querySelectorAll('.plugin-card,.archive-row,.person-card,.support-channel')].filter(e=>{const r=e.getBoundingClientRect();return r.top>=76&&r.bottom<=innerHeight}).length,columns:getComputedStyle(document.querySelector('.plugin-grid,.team-grid,.support-layout,.release-layout')||document.querySelector('main')).gridTemplateColumns})`);
           if (route === '/plugins/' && density.cards < 3) {

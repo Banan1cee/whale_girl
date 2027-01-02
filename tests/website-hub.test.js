@@ -214,6 +214,12 @@ async function main() {
           const html = fs.readFileSync(file, 'utf8');
           assert.ok(!/page-intro|给鲸鲸，更多可能/.test(html), file);
           assert.match(html, /<h1[ >]/);
+          const header = html.match(/<header\b[\s\S]*?<\/header>/)?.[0] || '';
+          const footer = html.match(/<footer class="footer wrap">[\s\S]*?<\/footer>/)?.[0] || '';
+          assert.match(header, /id="theme-toggle"[\s\S]*class="repo-star" href="https:\/\/github\.com\/Banan1cee\/whale_girl"[^>]*>[^<]*GitHub[\s\S]*?<\/a>\s*<a class="button small"[^>]*>免费下载/);
+          assert.equal((header.match(/aria-current="page"/g) || []).length, 1);
+          assert.match(footer, /class="footer-links"[\s\S]*打赏致谢[\s\S]*打赏公示[\s\S]*隐私说明[\s\S]*开源许可/);
+          assert.doesNotMatch(footer, /class="text-link"|>GitHub/);
           for (const match of html.matchAll(/(?:href|src)="([^"#]+)"/g)) {
             const url = match[1].split('#')[0];
             if (/^(?:https?:|mailto:)/.test(url)) continue;

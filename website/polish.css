@@ -108,7 +108,7 @@ html[data-motion="paused"] .signature-avatar,html[data-motion="paused"] .hero-wh
 html[data-motion="paused"] .motion-item{opacity:1!important;translate:none!important}
 @media(prefers-reduced-motion:reduce){.signature-avatar,.hero-whale-mark img{animation:none;translate:none}.button,.icon-button,.motion-control,summary{transition:none}dialog::backdrop{animation:none}::view-transition-old(root),::view-transition-new(root){animation:none}}
 @media(min-width:901px) and (max-width:1199px){.nav-links{gap:12px}.nav .brand-en{display:none}.nav-actions .motion-control span{display:none}}
-@media(max-width:600px){.nav-actions>.button.small{display:none}.nav-actions .motion-control{display:none}}
+@media(max-width:600px){.nav-actions .motion-control{display:none}}
 
 /* 首页和生成的内容页共用导航及响应式边距。 */
 .wrap, .header .nav.wrap {
@@ -122,7 +122,7 @@ html[data-motion="paused"] .motion-item{opacity:1!important;translate:none!impor
 .header .brand-en { color: var(--text); font-size: 15px; font-weight: 600; letter-spacing: -.02em; }
 .header .nav-links { gap: clamp(19px, 2.35vw, 40px); }
 .header .nav-links a { font-size: 14px; font-weight: 500; }
-.header .nav-actions { gap: 16px; }
+.header .nav-actions { gap: 10px; white-space: nowrap; }
 .header .button.small { padding: 0 19px; min-height: 38px; font-size: 14px; gap: 8px; }
 .header .nav-links a[aria-current], .header .nav-links a:hover { color: var(--accent); }
 .header .nav-links a[aria-current]::after { background: currentColor; }
@@ -142,8 +142,66 @@ html[data-motion="paused"] .motion-item{opacity:1!important;translate:none!impor
   .header .brand-icon { width: 34px; height: 34px; }
   .header .brand-en { font-size: 13px; }
 }
-@media (max-width: 370px) {
-  .header .brand-en { display: none; }
+.repo-star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding-inline: 16px;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  background: var(--bg);
+  font-size: 14px;
+  font-weight: 600;
+  transition: color .2s, border-color .2s, background-color .2s;
+}
+.repo-star:hover { color: var(--accent); border-color: currentColor; background: var(--surface); }
+.star-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.star-count::before { content: "★"; color: #c08719; margin-right: 4px; }
+@media (min-width:901px) and (max-width:1250px), (max-width:600px) {
+  .header .brand-en, .star-count, .header .button.small span { display: none; }
+  .header .nav-actions { gap: 6px; }
+  .header .button.small, .repo-star { padding-inline: 12px; font-size: 13px; }
+}
+@media (max-width:400px) {
+  .header .nav-actions, .header .nav { gap: 3px; }
+  .header .brand { gap: 5px; font-size: 16px; }
+  .header .brand-icon { width: 28px; height: 28px; }
+  .header .icon-button { width: 34px; padding: 0; }
+  .header .button.small, .repo-star { padding-inline: 9px; font-size: 12px; }
+}
+
+.footer {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 18px clamp(24px, 3vw, 48px);
+  align-items: center;
+}
+.footer-identity { display: grid; justify-items: start; gap: 8px; }
+.footer-identity .brand { font-size: 17px; letter-spacing: -.02em; }
+.footer-identity small { color: var(--muted); font-size: 12px; }
+.footer-links { display: flex; gap: clamp(18px, 2.4vw, 36px); }
+.footer-links a, .back-top {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  transition: color .2s, background-color .2s, border-color .2s;
+}
+.back-top { width: 40px; border: 1px solid var(--line); border-radius: 50%; }
+.back-top:hover { border-color: currentColor; background: var(--surface); }
+@media (max-width:800px) {
+  .footer { grid-template-columns: 1fr auto; row-gap: 12px; }
+  .footer-links { grid-area: 2 / 1 / 3 / -1; justify-content: space-between; gap: 4px; }
+  .footer-links a { font-size: 13px; }
+}
+@media (max-width:370px) {
+  .footer-motto { display:none; }
 }
 
 .header .button:hover, .welcome .button:hover { box-shadow: 0 7px 20px #3269eb30; }

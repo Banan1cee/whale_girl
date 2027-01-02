@@ -81,25 +81,25 @@ function notes(body) {
   return { html: result.join('\n'), headings };
 }
 
-function header(prefix, current) {
-  const nav = [['', '首页'], ['downloads/', '下载中心'], ['guide/', '使用教程'], ['plugins/', '插件市场'], ['support/', '支持我们'], ['team/', '团队']];
-  return `<a class="skip" href="#main">跳转到主要内容</a><header class="header"><nav class="nav wrap" aria-label="主导航">
-    <a class="brand" href="${prefix}" aria-label="鲸鲸首页"><img class="brand-icon" src="${prefix}images/launcher-icon.png" alt="" width="256" height="256"><span>鲸鲸 <span class="brand-en">Whale Girl</span></span></a>
-    <button class="menu-toggle icon-button" aria-label="打开导航" aria-expanded="false" aria-controls="nav-links"><span></span><span></span></button>
-    <div class="nav-links" id="nav-links">${nav.map(([route, text]) => `<a href="${prefix}${route}"${route === current ? ' aria-current="page"' : ''}>${text}</a>`).join('')}</div>
-    <div class="nav-actions"><button id="theme-toggle" class="icon-button" aria-label="切换明暗主题"><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg></button><a class="button small" href="${prefix}downloads/">免费下载 <span aria-hidden="true">↗</span></a></div>
-  </nav></header>`;
+// 首页是共享导航模板，内页只需调整相对路径和当前栏目。
+function siteFrame(home) {
+  const header = home.match(/<a class="skip"[\s\S]*?<\/header>/)?.[0];
+  const footer = home.match(/<footer class="footer wrap">[\s\S]*?<\/footer>/)?.[0];
+  if (!header || !footer) throw new Error('官网模板缺少页头或页脚');
+  return (prefix, current) => {
+    const relative = html => html.replace(/(href|src)="\.\//g, '$1="' + prefix);
+    const nav = header.replace(' aria-current="page"', '')
+      .replace('href="./' + current + '"', 'href="./' + current + '" aria-current="page"');
+    return { header: relative(nav), footer: relative(footer) };
+  };
 }
 
-function footer(prefix) {
-  return `<footer class="footer wrap"><div class="footer-top"><a class="brand" href="${prefix}"><img class="brand-icon" src="${prefix}images/launcher-icon.png" alt="" width="256" height="256">鲸鲸 <span class="brand-en">Whale Girl</span></a><span>A little whale in your digital world.</span>${link(APP, 'GitHub')}</div><div class="footer-bottom"><span>© <span id="year">2026</span> Whale Girl. 开源，让美好继续发生。</span><div><a href="${prefix}#supporters">打赏致谢</a><a href="${prefix}support/transparency/">打赏公示</a>${link(`${APP}/blob/main/docs/PRIVACY.md`, '隐私说明')}${link(`${APP}/blob/main/LICENSE`, '开源许可')}</div></div></footer>`;
-}
-
-function layout(route, title, description, content, current) {
+function layout(route, title, description, content, current, frame) {
   const depth = route.split('/').filter(Boolean).length;
   const prefix = depth ? '../'.repeat(depth) : './';
+  const { header, footer } = frame(prefix, current);
   const page = route.startsWith('downloads/') && depth > 1 ? 'release' : route.startsWith('plugins/') && depth > 1 ? 'plugin' : depth > 1 ? 'transparency' : route.split('/')[0];
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#ffffff"><meta name="description" content="${e(description)}"><title>${e(title)} — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}${route}"><link rel="icon" href="${prefix}images/launcher-icon.png" type="image/png"><script src="${prefix}theme.js"></script><link rel="stylesheet" href="${prefix}style.css"><link rel="stylesheet" href="${prefix}pages.css"><link rel="stylesheet" href="${prefix}polish.css"><script src="${prefix}site-motion.js" defer></script><script src="${prefix}site.js" defer></script>${page === 'guide' ? '<link rel="stylesheet" href="../guide.css"><script src="../guide.js" defer></script>' : ''}</head><body class="content-page page-${page}" data-page="${page}">${ambient()}${header(prefix, current)}<main id="main" class="wrap page-main">${pageBrand(prefix, page)}${content}</main>${footer(prefix)}</body></html>\n`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#ffffff"><meta name="description" content="${e(description)}"><title>${e(title)} — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}${route}"><link rel="icon" href="${prefix}images/launcher-icon.png" type="image/png"><script src="${prefix}theme.js"></script><link rel="stylesheet" href="${prefix}style.css"><link rel="stylesheet" href="${prefix}pages.css"><link rel="stylesheet" href="${prefix}polish.css"><script src="${prefix}site-motion.js" defer></script><script src="${prefix}site.js" defer></script>${page === 'guide' ? '<link rel="stylesheet" href="../guide.css"><script src="../guide.js" defer></script>' : ''}</head><body id="top" class="content-page page-${page}" data-page="${page}">${ambient()}${header}<main id="main" class="wrap page-main">${pageBrand(prefix, page)}${content}</main>${footer}</body></html>\n`;
 }
 
 function pageBrand() {
@@ -666,10 +666,11 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   fill('overview', `<div class="overview-grid"><a href="./downloads/"><span>最新正式版</span><strong>${e(data.latest.tag_name)}</strong><span>下载与完整更新 ↗</span></a><a href="./plugins/"><span>社区插件</span><strong>${plugins.length}<em> 个</em></strong><span>发现新的可能 ↗</span></a><a href="./team/"><span>一起创造</span><strong>${team.members.length}<em> 位成员</em></strong><span>认识开发团队 ↗</span></a><a href="./support/"><span>持续的创作</span><strong>与你一起</strong><span>支持团队 ↗</span></a></div>`);
   fs.mkdirSync(target, { recursive: true });
   fs.cpSync(site, target, { recursive: true });
+  const frame = siteFrame(home);
   function write(route, title, description, content, current) {
     const folder = path.join(target, route);
     fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(path.join(folder, 'index.html'), layout(route, title, description, content, current));
+    fs.writeFileSync(path.join(folder, 'index.html'), layout(route, title, description, content, current, frame));
   }
   fs.mkdirSync(path.join(target, 'updates'), { recursive: true });
   feeds['linux-desktop'] = require('./platform-releases').platformFeeds(releases, { desktop: true }).linux;
