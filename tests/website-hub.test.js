@@ -56,7 +56,7 @@ async function main() {
   assert.deepEqual(await syncSupporters(async () => { throw new Error('模拟服务不可用'); }),
     { source: 'unavailable', snapshot: null });
 
-  const { contributors } = require('../scripts/website-contributors');
+  const { contributors, communityOnly } = require('../scripts/website-contributors');
   const record = (number, login, type = 'User') => ({ number, author: { login, __typename: type } });
   const page = (nodes, totalCount, hasNextPage = false) => ({
     data: { repository: { records: { nodes, totalCount, pageInfo: { hasNextPage } } } },
@@ -70,6 +70,9 @@ async function main() {
   assert.deepEqual(people, [{ login: 'Alice', pullRequests: 2, issues: 2 }]);
   assert.throws(() => contributors(() => [page([], 1)]), /不完整/);
   assert.throws(() => contributors(() => [page([record(1, 'a'), record(1, 'a')], 2)]), /编号异常/);
+
+  assert.deepEqual(communityOnly([{ login: 'NOW' }, { login: 'old' }, { login: 'guest' }],
+    [{ login: 'now', aliases: ['Old'] }]), [{ login: 'guest' }]);
 
   const pages = [];
   const collected = await collectPages(async page => {
@@ -154,7 +157,7 @@ async function main() {
       const profile = `href="https://github.com/${person.login}"`;
       assert.equal(team.split(profile).length, 2, `${person.login} 的主页只展示一次`);
     }
-    assert.match(team, /whalegirl12\/whale_girl/);
+    assert.doesNotMatch(team.slice(team.indexOf('致谢与贡献者')).split('<ul class="contributor-list">')[0], /whale_girl|仓库/);
     assert.match(team, /已关闭 Issue/);
     assert.match(team, /已合并 PR/);
     assert.ok(home.includes('class="repo-star" href="https://github.com/Banan1cee/whale_girl"'));
@@ -165,6 +168,32 @@ async function main() {
       assert.ok(!page.includes('images/team/Banan1cee.png'));
       assert.equal((page.match(/srcset="data:image\/webp;base64,/g) || []).length, 3);
     }
+    for (const page of [home, team]) {
+      const cards = [...page.matchAll(/<article class="person-card[^"]*"[\s\S]*?<\/article>/g)].map(m => m[0]);
+      assert.equal(cards.length, 4);
+      assert.ok(cards[0].includes('高晨阳') && cards[0].includes('创始人'));
+      assert.ok(cards[1].includes('Muzi') && cards[1].includes('@Muzi0336'));
+      assert.ok(cards[2].includes('xmuzhou') && cards[2].includes('@paperlark'));
+      assert.ok(cards[3].includes('WilliamsSum') && cards[3].includes('微信桥接'));
+      assert.doesNotMatch(cards[3], /<blockquote>|undefined/);
+      assert.doesNotMatch(page, /三位开发者|三人共同/);
+    }
+    const members = JSON.parse(read('content/team.json')).members;
+    for (const member of members.filter(item => item.message)) {
+      assert.ok(team.includes('>个人寄语</span>' + member.message + '</blockquote>'), member.login);
+    }
+    assert.equal((team.match(/class="message-label"/g) || []).length, 3);
+    assert.ok(home.includes('href="./team/">听听我们的寄语'));
+    assert.match(team, /按加入时间先后排列/);
+    assert.doesNotMatch(team, /首要贡献者|贡献排名|主线提交|github.com\/xmuzhou/);
+    const community = team.match(/<ul class="contributor-list">([\s\S]*?)<\/ul>/)[1];
+    const excluded = members.flatMap(member => [member.login, ...(member.aliases || [])]);
+    for (const login of excluded) {
+      assert.ok(!community.includes('github.com/' + login + '"'), login);
+      assert.ok(!activity.some(person => person.login.toLowerCase() === login.toLowerCase()), login);
+    }
+    assert.equal((community.match(/<li>/g) || []).length, activity.length);
+    assert.ok(team.includes(`感谢以下 ${activity.length} 位社区贡献者`));
     assert.match(team, /Muzi0336/);
     assert.match(team, /记忆系统开发/);
     const thanks = team.indexOf('致谢与贡献者');

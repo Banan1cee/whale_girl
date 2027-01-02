@@ -21,8 +21,8 @@
 - `site.js`：所有页面共用的主题和导航；筛选、目录排序与列表重排渐进增强，无 JavaScript 时信息与链接仍可阅读。
 - `site-motion.js`：所有页面共用的海流背景、入场／离场、可打断的状态过渡、指针／按压反馈、筛选重排、站内导航、主题切换、展开／收起、暂停与系统减少动态效果；首页叙事同步公共开关。
 - `content/support.json`：支持页文案、链接／二维码渠道、排序、启停、常见问题与非资金贡献方式。新增渠道只改配置和上传图片，不改页面生成脚本。
-- `content/contributors.json` 保存两个仓库中已合并 PR 和已关闭 Issue 的作者快照。Pages 构建时用已认证的 GitHub CLI 运行 `node scripts/website-contributors.js`，分页核对总数后按账号汇总，失败时使用随源码提供的快照。仅展示公开用户名和次数。
-- `content/team.json`：经团队确认的成员职责、寄语与致谢名单。
+- `content/contributors.json` 保存两个仓库中已合并 PR 和已关闭 Issue 的作者快照。Pages 构建时用已认证的 GitHub CLI 运行 `node scripts/website-contributors.js`，分页核对总数后按账号汇总，失败时使用随源码提供的快照。同步和渲染时均排除团队成员当前账号和 aliases 中的历史账号，致谢仅显示社区人数、公开用户名和贡献类型。
+- `content/team.json`：首页和团队页按 members 的加入顺序展示，name 用于保留署名，login 对应当前 GitHub 账号。没有寄语时可列出代表性 PR。
 - `content/tips.json`：人工核对后的公开打赏记录，禁止放入支付原始导出或未经同意的昵称与留言。
 - `style.css`：响应式布局、明暗主题 token、动效；支持系统减少动态效果设置。
 - `theme.js`：首屏主题初始化；优先本地选择，否则跟随系统。
@@ -159,7 +159,7 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 - `images/launcher-icon.png` 需与 Flutter 启动器 `launcher_flutter/assets/branding/app.png` 字节一致（`tests/documentation.test.js` 校验），同时用于页头、页脚和 favicon。图标原创角色作者为上善无形，本项目图标为二创作品；署名与使用边界见 `docs/NOTICE.md`。
 - 01 / 02 / 03 角色场景使用项目现有鲸鱼娘素材：`assets/stickers/开心/whale-02078503148a8b78.png`、`assets/stickers/傲娇/whale-05e27f4bea539577.png`、`assets/stickers/傲娇/whale-fc820657b91d8fa7.png`。在 `website/images/` 保存 WebP 网页副本（共约 197 KiB），原图未修改。
 - 不引入未授权字体、图片、视频或第三方脚本；新增外部素材需先确认许可证并补充署名。
-- 团队成员头像为对应 GitHub 个人资料头像的本地快照，保存在 `images/team/`，仅用于对应成员身份展示，不作为可再分发的通用素材。成员名称、职责和寄语来自团队确认；不公开提交邮箱。
+- 未提供头像时显示用户名首字母。已有团队成员头像为对应 GitHub 个人资料头像的本地快照，保存在 `images/team/`，仅用于对应成员身份展示，不作为可再分发的通用素材。成员名称、职责和寄语来自团队确认；不公开提交邮箱。
 - 插件市场结构参考 dshmarket.com；打赏、公示的信息组织参考 PRTS、企鹅物流、Thunderbird 与 VideoLAN，未复制其图片、收款码、样式或源代码。没有可靠截图、许可、检测报告时不伪造信息。
 
 ### 视觉与动效

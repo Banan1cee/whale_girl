@@ -147,7 +147,7 @@ async function verify({ directory, browser, screenshots }) {
             console.log(await evaluate("[...document.querySelectorAll('.plugin-card')].slice(0,3).map(e=>({top:e.getBoundingClientRect().top,bottom:e.getBoundingClientRect().bottom,height:e.getBoundingClientRect().height}))"));
           }
           if (route === '/plugins/') assert.ok(density.cards >= 3, '桌面首屏应完整展示一行真实插件内容');
-          if (route === '/team/') assert.ok(density.cards >= 3, '桌面首屏应同时看到三位成员的完整卡片');
+          if (route === '/team/') assert.ok(density.cards === 4, '桌面首屏应按加入顺序完整展示四位开发者');
           const motion = await evaluate(`(()=>{const a=document.getAnimations().find(a=>a.effect?.getComputedTiming().iterations===Infinity&&a.playState==='running');window.__proofAnimation=a;return {exists:!!a,time:a?.currentTime||0,name:a?.animationName||''}})()`);
           assert.ok(motion.exists, `${route} 有实际运行的持续动效`);
           await frames(8);

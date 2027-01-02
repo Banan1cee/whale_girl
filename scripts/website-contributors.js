@@ -44,6 +44,15 @@ function contributors(read = readPages) {
   return [...people.values()].sort((a, b) => a.login.localeCompare(b.login, 'en'));
 }
 
-if (require.main === module) console.log(JSON.stringify(contributors(), null, 2));
+function communityOnly(people, members) {
+  const accounts = new Set(members.flatMap(member => [member.login, ...(member.aliases || [])])
+    .map(login => login.toLowerCase()));
+  return people.filter(person => !accounts.has(person.login.toLowerCase()));
+}
 
-module.exports = { contributors };
+if (require.main === module) {
+  const { members } = require('../website/content/team.json');
+  console.log(JSON.stringify(communityOnly(contributors(), members), null, 2));
+}
+
+module.exports = { contributors, communityOnly };

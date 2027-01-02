@@ -5,6 +5,7 @@ const path = require('node:path');
 const { render, releaseVersion } = require('./render-website-releases');
 const { describeError } = require('../src/infra/errors');
 const { validateSupport } = require('./website-support');
+const { communityOnly } = require('./website-contributors');
 const { COMMIT_ID } = require('./fetch-website-data');
 const { SNAPSHOT_FILE, validateSnapshot } = require('./website-supporters');
 const APP = 'https://github.com/Banan1cee/whale_girl';
@@ -292,19 +293,37 @@ function selectFilter(label, key, options) {
 
 // 小头像随页面到达，旧浏览器仍可选择原始 PNG。
 function memberAvatar(member, prefix) {
+  if (!member.avatarWebp && !member.avatarPng) {
+    return `<span class="person-avatar person-initial" aria-hidden="true">${e(member.login[0].toUpperCase())}</span>`;
+  }
   const png = `<img class="person-avatar" src="${prefix}images/team/${e(member.avatar || member.login)}.png" alt="" width="96" height="96">`;
   if (!member.avatarWebp) return png;
   return `<picture><source type="image/webp" srcset="data:image/webp;base64,${member.avatarWebp}">${png}</picture>`;
 }
 
 function contributionText(person) {
-  if (!person) return '';
-  return [person.pullRequests && `${person.pullRequests} 个已合并 PR`,
-    person.issues && `${person.issues} 个已关闭 Issue`].filter(Boolean).join(' · ');
+  return [person.pullRequests && '已合并 PR', person.issues && '已关闭 Issue'].filter(Boolean).join(' · ');
 }
 
 function teamCards(team, prefix, preview = false) {
-  return `<div class="team-grid">${team.members.map(member => `<article class="person-card"><div class="person-heading">${memberAvatar(member, prefix)}<div><h${preview ? '3' : '2'}>${e(member.name || member.login)}</h${preview ? '3' : '2'}><p class="person-role">${e(member.role)}</p></div></div>${preview ? '' : `<blockquote>${e(member.message)}</blockquote>${member.activity ? `<small>${e(contributionText(member.activity))}</small>` : ''}`}${link(`https://github.com/${member.login}`, member.name ? '@' + member.login : 'GitHub')}</article>`).join('')}</div>`;
+  // 成员数组按加入顺序维护。仓库活动只用于致谢，不决定团队顺序。
+  const heading = preview ? 'h3' : 'h2';
+  const cards = team.members.map(member => {
+    const badge = member.founder ? '<span class="founder-label">创始人</span>' : '';
+    const message = member.message ? `<blockquote><span class="message-label">个人寄语</span>${e(member.message)}</blockquote>` : '';
+    const work = member.work?.map(item => link(`${APP}/pull/${item.pr}`, item.title)).join('') || '';
+    const roles = member.role.split(' · ').map(role => `<span>${e(role)}</span>`).join(' · ');
+    return `<article class="person-card">
+      <div class="person-heading">${memberAvatar(member, prefix)}
+        <div><${heading}>${e(member.name || member.login)}${badge}</${heading}>
+          ${link(`https://github.com/${member.login}`, '@' + member.login)}</div>
+      </div>
+      <div class="person-bio"><p class="person-role">${roles}</p>
+        ${preview ? '' : message + (work ? `<div class="person-work">${work}</div>` : '')}
+      </div>
+    </article>`;
+  });
+  return `<div class="team-grid ${preview ? 'team-preview' : 'team-timeline'}">${cards.join('')}</div>`;
 }
 
 // Android has an independent prerelease channel. Keep it out of desktop update feeds.
@@ -550,16 +569,15 @@ function tipsPage(tips, support, supporters) {
 }
 
 function teamPage(team) {
-  const members = new Set(team.members.map(member => member.login.toLowerCase()));
-  const rows = team.activity.filter(person => !members.has(person.login.toLowerCase())).map(person => {
+  const rows = communityOnly(team.activity, team.members).map(person => {
     const credit = team.contributors.find(item => item.login === person.login);
     const note = credit ? `<small>${e(credit.contribution)}</small>` : '';
     return `<li>${link('https://github.com/' + person.login, person.login)}<span>${e(contributionText(person))}</span>${note}</li>`;
   });
-  return `<section aria-labelledby="team-heading"><h1 class="page-title" id="team-heading">团队成员</h1>${teamCards(team, '../')}</section>
+  return `<section aria-labelledby="team-heading"><h1 class="page-title" id="team-heading">团队成员</h1><p class="team-order">按加入时间先后排列</p>${teamCards(team, '../')}</section>
     <section class="page-section" aria-labelledby="thanks-heading">
       <h2 id="thanks-heading">致谢与贡献者</h2>
-      <p>感谢在 ${link(APP, 'Banan1cee/whale_girl')} 和 ${link('https://github.com/whalegirl12/whale_girl', 'whalegirl12/whale_girl')} 提交 PR 和反馈问题的朋友。共 ${team.activity.length} 个账号，含上方标有贡献记录的团队成员。</p>
+      <p>感谢以下 ${rows.length} 位社区贡献者</p>
       <ul class="contributor-list">${rows.join('')}</ul>
       <div class="credits-grid"><article class="credit-card"><h3>上善无形</h3><p>图标原创角色作者，本项目图标为二创作品。</p>${link(`${APP}/blob/main/docs/NOTICE.md`, '素材署名与使用说明')}</article><article class="credit-card"><h3>上游开源项目</h3><p>感谢 wechatauto-replica、wxauto 及项目使用的开源工具。</p>${link(`${APP}#acknowledgements`, '查看完整致谢')}</article></div><p class="thanks-line">${e(team.thanks)}</p></section>`;
 }
@@ -604,10 +622,10 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   const team = JSON.parse(fs.readFileSync(path.join(site, 'content/team.json'), 'utf8'));
   team.activity = JSON.parse(fs.readFileSync(path.join(site, 'content/contributors.json'), 'utf8'));
   for (const member of team.members) {
-    member.activity = team.activity.find(person => person.login.toLowerCase() === member.login.toLowerCase());
     if (!/^[a-z0-9-]+$/i.test(member.login)) throw new Error('官网成员账号无效');
     const avatar = member.avatar || member.login;
     if (typeof avatar !== 'string' || !/^[a-z0-9-]+$/i.test(avatar)) throw new Error('官网成员头像无效');
+    member.avatarPng = fs.existsSync(path.join(site, 'images/team', avatar + '.png'));
     const file = path.join(site, 'images/team', avatar + '.webp');
     if (fs.existsSync(file)) member.avatarWebp = fs.readFileSync(file, 'base64');
   }
@@ -647,7 +665,7 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   for (const item of plugins) write(`plugins/${item.Id}/`, item.Name, item.Description, pluginDetail(item, data), 'plugins/');
   write('support/', '支持团队创作', support.lead, supportPage(support), 'support/');
   write('support/transparency/', '打赏公示', '查看鲸鲸的爱发电公开支持者与已核对的打赏记录。', tipsPage(tips, support, supporters), 'support/');
-  write('team/', '团队成员与致谢', '认识鲸鲸背后的三位开发者与贡献者。', teamPage(team), 'team/');
+  write('team/', '团队成员与致谢', '认识鲸鲸的开发团队与社区贡献者。', teamPage(team), 'team/');
   const routes = ['', 'downloads/', 'guide/', 'plugins/', 'support/', 'support/transparency/', 'team/', ...releases.map(item => `downloads/${releaseSlug(item.tag_name)}/`), ...plugins.map(item => `plugins/${item.Id}/`)];
   fs.writeFileSync(path.join(target, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${routes.map(route => `<url><loc>${e(ORIGIN + route)}</loc></url>`).join('')}</urlset>\n`);
   fs.writeFileSync(path.join(target, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${ORIGIN}sitemap.xml\n`);
