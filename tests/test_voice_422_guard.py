@@ -133,6 +133,58 @@ class VoiceWorker422Tests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 voice_worker._check_target(100, "Peer", force=True)
 
+    def test_bring_to_foreground_noop_when_already_active(self):
+        fake = types.SimpleNamespace(
+            GetForegroundWindow=Mock(return_value=100),
+            IsIconic=Mock(return_value=False),
+            IsWindowVisible=Mock(return_value=True),
+            ShowWindow=Mock(),
+            SetForegroundWindow=Mock(),
+            SwitchToThisWindow=Mock(),
+        )
+        with patch.object(voice_worker, "user32", fake), \
+             patch.object(voice_worker, "_key") as key, \
+             patch.object(voice_worker.time, "sleep"):
+            voice_worker._bring_to_foreground(100)
+        fake.SetForegroundWindow.assert_not_called()
+        fake.SwitchToThisWindow.assert_not_called()
+        key.assert_not_called()
+
+    def test_bring_to_foreground_retries_with_switch_and_alt_unlock(self):
+        fake = types.SimpleNamespace(
+            GetForegroundWindow=Mock(side_effect=[200, 200, 200, 100]),
+            IsIconic=Mock(return_value=True),
+            IsWindowVisible=Mock(return_value=True),
+            ShowWindow=Mock(),
+            SetForegroundWindow=Mock(),
+            SwitchToThisWindow=Mock(),
+        )
+        with patch.object(voice_worker, "user32", fake), \
+             patch.object(voice_worker, "_key") as key, \
+             patch.object(voice_worker.time, "sleep"):
+            voice_worker._bring_to_foreground(100)
+        self.assertEqual(fake.SetForegroundWindow.call_count, 2)
+        self.assertEqual(fake.SwitchToThisWindow.call_count, 1)
+        self.assertEqual(key.call_args_list, [((0x12, False),), ((0x12, True),)])
+
+    def test_bring_to_foreground_returns_gracefully_after_all_retries(self):
+        fake = types.SimpleNamespace(
+            GetForegroundWindow=Mock(return_value=200),
+            IsIconic=Mock(return_value=False),
+            IsWindowVisible=Mock(return_value=False),
+            ShowWindow=Mock(),
+            SetForegroundWindow=Mock(),
+            SwitchToThisWindow=Mock(),
+        )
+        with patch.object(voice_worker, "user32", fake), \
+             patch.object(voice_worker, "_key") as key, \
+             patch.object(voice_worker.time, "sleep"):
+            voice_worker._bring_to_foreground(100)
+        self.assertEqual(fake.ShowWindow.call_count, 3)
+        self.assertEqual(fake.SetForegroundWindow.call_count, 3)
+        self.assertEqual(fake.SwitchToThisWindow.call_count, 3)
+        self.assertEqual(key.call_count, 4)
+
 
 if __name__ == "__main__":
     unittest.main()

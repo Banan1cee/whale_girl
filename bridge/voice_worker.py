@@ -160,6 +160,36 @@ def _has_recording_button(hwnd: int, shortcut: str) -> bool:
     return False
 
 
+def _bring_to_foreground(hwnd: int) -> None:
+    if int(user32.GetForegroundWindow()) == hwnd:
+        return
+    for attempt in range(3):
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        elif not user32.IsWindowVisible(hwnd):
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+        if attempt > 0:
+            try:
+                _key(0x12, False)  # VK_MENU 解锁 Windows 前台锁
+                _key(0x12, True)
+            except Exception:
+                pass
+            time.sleep(0.04)
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(0.08 if attempt == 0 else 0.1)
+        if int(user32.GetForegroundWindow()) == hwnd:
+            time.sleep(0.15)
+            return
+        try:
+            user32.SwitchToThisWindow(hwnd, True)
+        except Exception:
+            pass
+        time.sleep(0.1)
+        if int(user32.GetForegroundWindow()) == hwnd:
+            time.sleep(0.15)
+            return
+
+
 def _capture(hwnd: int, shortcut: str) -> str:
     foreground = int(user32.GetForegroundWindow())
     if foreground != hwnd:
@@ -285,9 +315,7 @@ def run(root: str, path_text: str) -> int:
         if cancelled():
             raise RuntimeError("语音发送已取消或实验开关已关闭")
         hwnd = int(job.get("Hwnd") or 0)
-        user32.ShowWindow(hwnd, 9)
-        user32.SetForegroundWindow(hwnd)
-        time.sleep(0.2)
+        _bring_to_foreground(hwnd)
         stage = "微信录音按钮与快捷键"
         chat = _capture(hwnd, settings["RecordingHotkey"])
         if chat != str(target.get("Chat") or ""):
