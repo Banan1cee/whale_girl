@@ -57,7 +57,7 @@
     "zstandard": "0.25.0"
   },
   "compat": {
-    "cv2": "979c78157d9b0dae5a27db102cc086be76426309d53e12f7b0927ddc58be2a42"
+    "cv2": "31a35099b9c6234d73e1c5cc7e2f8c45125ea707423133150421ff92eb86d537"
   },
   "sizes": {
     "pythonMB": 103.9,

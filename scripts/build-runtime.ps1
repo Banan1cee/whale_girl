@@ -186,7 +186,7 @@ $cv2Hash = [BitConverter]::ToString($cv2Sha.ComputeHash(
 $cv2Sha.Dispose()
 $pruneHash = Get-Sha256 (Join-Path $root 'scripts\prune-runtime.js')
 $stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|cv2=$cv2Hash|node=$nodeVersion|ffmpeg=$($ffmpegLock.version):$ffmpegArtifactHash|prune=$pruneHash|schema=7"
-$checkCode = "import cv2, numpy as np, wechatauto, psutil, win32com, comtypes, uiautomation, pysilk; import winrt.windows.media.ocr, winrt.windows.graphics.imaging, winrt.windows.storage.streams, winrt.windows.devices.enumeration, winrt.windows.media.devices, winrt.windows.foundation, winrt.windows.foundation.collections, winrt.windows.media.playback; gray = cv2.cvtColor(np.zeros((12, 12, 3), np.uint8), cv2.COLOR_RGB2GRAY); assert cv2.matchTemplate(gray, cv2.resize(gray, (5, 5)), cv2.TM_CCOEFF_NORMED).shape == (8, 8); print('imports ok, wechatauto ' + str(getattr(wechatauto, '__version__', '')))"
+$checkCode = "import cv2, pyautogui, numpy as np, wechatauto, psutil, win32com, comtypes, uiautomation, pysilk; import winrt.windows.media.ocr, winrt.windows.graphics.imaging, winrt.windows.storage.streams, winrt.windows.devices.enumeration, winrt.windows.media.devices, winrt.windows.foundation, winrt.windows.foundation.collections, winrt.windows.media.playback; gray = cv2.cvtColor(np.zeros((12, 12, 3), np.uint8), cv2.COLOR_RGB2GRAY); assert cv2.matchTemplate(gray, cv2.resize(gray, (5, 5)), cv2.TM_CCOEFF_NORMED).shape == (8, 8); print('imports ok, wechatauto ' + str(getattr(wechatauto, '__version__', '')))"
 $marker = Join-Path $runtime '.built'
 $cachedFfmpegOk = (Test-Path -LiteralPath $ffmpegDest -PathType Leaf) -and
   ((Get-FileHash -LiteralPath $ffmpegDest -Algorithm SHA256).Hash.ToLower() -eq $ffmpegArtifactHash)

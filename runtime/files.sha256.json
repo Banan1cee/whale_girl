@@ -1,7 +1,7 @@
 {
   "ffmpeg/bin/ffmpeg.exe": "78e3d828674012c84478cf8955183c1821a2b9fcbb3326c097488cc13e56ff24",
   "ffmpeg/build-info.json": "b49a019a32173849e1d3713cd750ca8fce8bc55f0c0a84bb014d1100b0ddc8cf",
-  "manifest.json": "2ae264bf563fca7b04a075c1c6e5b64c50bbd1b2663b10790c7c9aeecec0eabc",
+  "manifest.json": "7fcb404a2cf540ca0e2f20d580a65bb066bc433cce2ad0354b26aef6b8b37f56",
   "NODE-LICENSE.txt": "64baf6633cdbe45fcb8c0cabcb9c278b325b1ff1f828b51481d4e4e2b4c8c7c6",
   "node.exe": "48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e",
   "python/_asyncio.pyd": "c77de90cad749087a0c5dc5e19d78d24f6ef44e7e5ac19b8420cfc0cea62395d",
@@ -311,7 +311,7 @@
   "python/Lib/site-packages/cryptography-50.0.2.dist-info/sboms/cryptography-rust.cyclonedx.json": "246af194b4c524807c5aaffd2b7ff86c2c9bee3eb3fceeac987709ad76e4e7ef",
   "python/Lib/site-packages/cryptography-50.0.2.dist-info/sboms/sbom.json": "5b5eea08dd952a16eef188f7a85ad439a4409efa0e2bce9ca339a4de9c8db3f0",
   "python/Lib/site-packages/cryptography-50.0.2.dist-info/WHEEL": "9efe56059dbb731c438c822ac4132a2b670e174db90f09059aa246a8bdd2a575",
-  "python/Lib/site-packages/cv2/__init__.py": "2f2046e3b226f5cb594230c9bc6e769d29e1d72cbb238426d63fadd87eacfe25",
+  "python/Lib/site-packages/cv2/__init__.py": "81d7e0682d6dc91945400139a4873f14791c0533c38e27d38accc01c74e93ada",
   "python/Lib/site-packages/idna/__init__.py": "8514c3ed53136a3596ebdf512fa487bbdd7da5a99adcaed82e0363d2c306d3af",
   "python/Lib/site-packages/idna/__main__.py": "e0930aeba5a3e2e2d94ca6c5fac4f72c0c4eb2be9bba283becf98e909091471c",
   "python/Lib/site-packages/idna/cli.py": "2e01972a25e67afdfba5d824013c01e808893916539c0db33f72f37c42b8896a",
@@ -1648,5 +1648,5 @@
   "python/vcruntime140.dll": "052ad6a20d375957e82aa6a3c441ea548d89be0981516ca7eb306e063d5027f4",
   "python/winsound.pyd": "100e8d676777603c7258daf9b2f23ef001f09f1596d8708de359326fff72bddd",
   "README.md": "6af23a5655fb11afecb9cb2871423c6c91bce5cb1650d4a68a24c8dccd227325",
-  "runtime-id.txt": "36325d83087a4e8f404f4d82d954d89d6269caaf6425e3463c3a07f2c8b489dd"
+  "runtime-id.txt": "9d886cca31e74df90f1a149774315c7a8063f16f2488b2527127e6066c4753de"
 }
