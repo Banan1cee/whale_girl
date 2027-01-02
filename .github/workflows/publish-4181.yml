@@ -1,34 +1,48 @@
 name: publish-4181
-
-# 一次性：把 run 44997804420 的发布产物上传到 v4.1.8.1 Release。
-# 产物在 Actions 存储上，普通网络下载不到，只能由 runner 直接推送。
-on:
-  workflow_dispatch:
-
+on: workflow_dispatch
 permissions:
-  contents: write
   actions: read
-
+  contents: write
 jobs:
-  publish:
-    name: 上传安装包到 Release
+  stage:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      GH_TOKEN: ${{ github.token }}
-      ASSET: whale-girl-release-4.1.8.1
-      SOURCE_RUN: '44997804420'
-      TAG: v4.1.8.1
+    timeout-minutes: 8
+    if: github.repository == 'Banan1cee/whale_girl' && github.ref == 'refs/heads/release/transfer-410-53558b' && github.actor == 'Muzi0336'
     steps:
-      - name: 下载该次构建的发布产物
+      - name: Verify tag build
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p dist
-          gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --name "$ASSET" --dir dist
-          ls -l dist
-      - name: 上传到 Release
+          artifact=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/53274359032/artifacts --jq '.artifacts[]|select(.name=="whale-girl-release-windows-4.10.0")|.id')
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip > "$RUNNER_TEMP/release.zip"
+          echo "1aca670cb170ad9efd71bf1cb4454d0f92a256e7ee35fe7f2f1a4273ec92fe67  $RUNNER_TEMP/release.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/release.zip" -d dist
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+          file=whale-girl-4.10.0-setup.exe
+          hash=$(sha256sum "$file" | cut -d' ' -f1)
+          echo "$hash"
+          jq -e --arg hash "$hash" --arg name "$file" '.target=="4.10.0" and .brand_latest=="4.10.0" and .manifest_version==31 and .tag=="windows-v4.10.0" and .channel=="stable" and (.force|not) and (.kill_below|not) and .force_versions==[] and .packages.full.sha256==$hash and .packages.full.name==$name and (.packages.slim|not)' release-manifest.json >/dev/null
+          echo 'Verification completed'
+      - name: Stage assets on existing drafts
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
-      - name: 回读确认
-        run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name)\t\(.size)"'
+          cd dist
+          for id in 507414091 507413996; do
+            api="repos/$GITHUB_REPOSITORY/releases/$id"
+            gh api "$api" > "$RUNNER_TEMP/meta"
+            jq -e '.draft and .author.login=="Muzi0336" and .target_commitish=="53558b1e53c3ccab2cf877840074a67e9aa023a8"' "$RUNNER_TEMP/meta"
+            if [[ $id == 507414091 ]]; then
+              jq -r '.body' "$RUNNER_TEMP/meta" > "$RUNNER_TEMP/expected"
+              test "$(tr -d '\r' < release-body.md)" = "$(tr -d '\r' < "$RUNNER_TEMP/expected")"
+            fi
+            for f in whale-girl-4.10.0-setup.exe SHA256SUMS.txt release-manifest.json; do
+              digest=sha256:$(sha256sum "$f" | cut -d' ' -f1)
+              if jq -e --arg d "$digest" --arg f "$f" '.assets[]|select(.name==$f and .digest==$d)' "$RUNNER_TEMP/meta" >/dev/null; then continue; fi
+              gh api -X POST "https://uploads.github.com/$api/assets?name=$f" -H 'Content-Type: application/octet-stream' --input "$f" | jq -e --arg d "$digest" '.state=="uploaded" and .digest==$d'
+              sleep 2
+            done
+          done
