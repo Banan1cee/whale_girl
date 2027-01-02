@@ -1,7 +1,7 @@
 'use strict';
 
 const MODEL_FAMILIES = [
-  ['openaiReasoning', /^(gpt-5|gpt5|o[134](?:-|$)|chatgpt)/],
+  ['openaiReasoning', /^(gpt-6[.-]|gpt-5|gpt5|o[134](?:-|$)|chatgpt)/],
   ['claude', /^claude/],
   // glm-5.3 与 glm-5.3-flash 都是 thinking-only（智谱对 thinking:{type:"disabled"} 回 400 / 1210），
   // 只能靠 reasoning_effort 降档，所以 flash 也算 glm53 族。

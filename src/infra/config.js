@@ -16,9 +16,9 @@ const { parseBoolean } = require('./configValues');
 
 /**
  * 模型服务预设。needsKey 表示必须填 API Key；本地地址（localhost/内网）会自动免 Key。
- * 新增服务只要往这里加一项。
+ * 新增入口时同时在 providerGroups.js 中指定分组。
  */
-const PROVIDERS = {
+const PROVIDERS = require('./providerGroups').groupedProviders({
   deepseek: {
     label: 'DeepSeek 官方（V4.1 Flash / V4 Pro）',
     baseUrl: 'https://api.deepseek.com',
@@ -30,9 +30,9 @@ const PROVIDERS = {
     visionModels: ['deepseek-flash'],
   },
   zhipu: {
-    label: '智谱 GLM（免费文本 glm-4.7-flash / 免费视觉 glm-4.6v-flash）',
+    label: '智谱 GLM（普通 API）',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    model: 'glm-4.7-flash',
+    model: 'glm-5.4',
     needsKey: true,
     hint: 'bigmodel.cn 注册拿 Key。新款 GLM-5.4；免费文本 glm-4.7-flash / glm-4.5-flash，免费视觉 glm-4.6v-flash / glm-4.1v-thinking-flash。免费额度以平台当前规则为准。',
     models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-4.7-flash', 'glm-4.5-flash', 'glm-4.7', 'glm-4.5-air', 'glm-4.6v-flash', 'glm-4.1v-thinking-flash'],
@@ -60,8 +60,7 @@ const PROVIDERS = {
   qwen: {
     label: '通义千问 DashScope（有免费额度）',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    // 默认用免费额度最稳的 flash 档；plus / max 作为能力升级项。
-    model: 'qwen3.8-flash',
+    model: 'qwen4-max',
     needsKey: true,
     hint: '阿里云百炼开通后拿 Key（sk- 开头）。新款 qwen4-max；低成本/免费试用额度以百炼控制台当前账号为准，常用低成本模型 qwen3.8-flash。语音转写使用专用 qwen3-asr-flash。报 429 请检查额度和限流。',
     models: ['qwen4-max', 'qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3.7-flash'],
@@ -71,12 +70,12 @@ const PROVIDERS = {
   doubao: {
     label: '豆包 Doubao（火山方舟）',
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    model: 'doubao-seed-1-8-251228',
+    model: 'doubao-seed-2-2-turbo-261215',
     needsKey: true,
-    hint: 'console.volcengine.com/ark 创建 API Key；模型需先在「开通管理」开通。默认 doubao-seed-1-8-251228，也支持 doubao-seed-1-6-vision-250815 等视觉模型；模型名可填预置模型 ID 或 ep-xxxxx 接入点',
-    models: ['doubao-seed-1-8-251228', 'doubao-seed-1-6-vision-250815', 'doubao-seed-1-6-flash-250828'],
+    hint: 'console.volcengine.com/ark 创建 API Key；模型需先在「开通管理」开通。默认 doubao-seed-2-2-turbo-261215，也支持 doubao-seed-1-6-vision-250815 等视觉模型；模型名可填预置模型 ID 或 ep-xxxxx 接入点',
+    models: ['doubao-seed-2-2-turbo-261215', 'doubao-seed-2-1-pro-260915', 'doubao-seed-2-1-lite-260915', 'doubao-seed-1-8-251228', 'doubao-seed-1-6-vision-250815', 'doubao-seed-1-6-flash-250828'],
     // 豆包 Seed 1.8 / 1.6 系列都能直接收图片，选它们当聊天模型时看图会自动跟随。
-    visionModels: ['doubao-seed-1-8-251228', 'doubao-seed-1-6-vision-250815', 'doubao-seed-1-6-flash-250828'],
+    visionModels: ['doubao-seed-2-2-turbo-261215', 'doubao-seed-2-1-pro-260915', 'doubao-seed-2-1-lite-260915', 'doubao-seed-1-8-251228', 'doubao-seed-1-6-vision-250815', 'doubao-seed-1-6-flash-250828'],
   },
   tju: {
     label: '天津大学 智能体广场（仅校内网）',
@@ -92,7 +91,7 @@ const PROVIDERS = {
     model: 'qwen3:8b',
     needsKey: false,
     hint: '接口地址和模型名都能自己填：本机默认 http://127.0.0.1:11434/v1，远程 Ollama、局域网或反向代理填对应地址即可。模型只是建议列表（qwen3:8b / llama3.1:8b），不是限制；有鉴权时也可以填 Key',
-    models: ['qwen3:8b', 'llama3.1:8b'],
+    models: ['qwen3:8b', 'qwen4:latest', 'llama3.1:8b'],
   },
   custom: {
     label: '自定义（任意 OpenAI 兼容接口）',
@@ -113,26 +112,35 @@ const PROVIDERS = {
     hint: '在 opencode.ai/console 订阅 Go 后拿 Key（oc_sk_ 开头）。国内账号需在 Settings › Privacy 把 Regions 选 Global，否则 DeepSeek 模型不可用',
     models: [
       'deepseek-v4.1-flash',
-      'deepseek-v4-pro',
-      'glm-5.3',
-      'glm-5.3-flash',
-      'glm-5.2',
+      'kimi-k3.2-flash',
+      'subq-savant-1.4',
+      'subq-savant-1.5',
+      'muse-ember-1.1',
+      'deepseek-v4.1-flash-fast',
+      'glm-5.4',
+      'minimax-m4',
+      'step-5',
+      'beam-contributor',
+      'hy4-flash',
+      'hy4',
+      'longcat-2.5',
+      'iceman-contributor-free',
       'kimi-k3.1-pro',
-      'kimi-k3',
-      'qwen3.8-max',
-      'qwen3.8-flash',
-      'qwen3.7-plus',
-      'hy4-preview',
-      'hy3',
-      'step-5-preview',
       'minimax-m3.1-flash',
+      'gpt-6-luna',
       'mimo-v2.6-flash',
-      'longcat-2.0',
+      'mimo-v2.6-pro',
+      'grok-4.7',
+      'glm-5.3-flash',
+      'glm-5.3',
+      'kimi-k3',
+      'gpt-5.6-luna',
+      'deepseek-v4-pro',
     ],
-    // 代理的是各家原厂模型：DeepSeek flash / GLM-5.3-Flash / Kimi K3 系列 / Qwen max、plus 官方都支持图片输入
-    visionModels: ['deepseek-v4.1-flash', 'glm-5.3-flash', 'kimi-k3.1-pro', 'kimi-k3', 'qwen3.8-max', 'qwen3.7-plus'],
+    // 只对同时出现在 Go 聊天目录中且支持图像的模型开启跟随。
+    visionModels: ['deepseek-v4.1-flash', 'glm-5.3-flash', 'kimi-k3.1-pro', 'kimi-k3', 'kimi-k3.2-flash'],
   },
-};
+});
 
 const DEFAULT_CONFIG = {
   provider: 'deepseek',

@@ -1119,9 +1119,9 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         baseUrl: visibleUrl(current.baseUrl),
         hasKey: current.hasKey === true,
         thinking: current.thinking === true,
-        providers: Object.entries(current.providers || {}).map(([id, option]) => ({
+        providers: Object.entries(current.providers || {}).filter(([id]) => id !== 'tju' || current.provider === id).map(([id, option]) => ({
           id: cleanText(id, 32),
-          label: cleanText(option.label),
+          label: cleanText(option.group ? '【' + option.group + '】' + option.label : option.label),
           model: cleanText(option.model, 80),
           baseUrl: visibleUrl(option.baseUrl),
           thinking: option.thinking === true,
