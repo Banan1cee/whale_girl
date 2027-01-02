@@ -127,10 +127,10 @@ def _try_chat_name(hwnd: int) -> tuple[str, int]:
         pass
     if title_name:
         return title_name, node_count
-    if scanned and node_count == 0:
-        return "", 0
     if has_record_view:
         return _RECORDING_SENTINEL, node_count
+    if scanned and node_count <= 2:
+        return "", 0
     field = root.Control(searchDepth=30, AutomationId="chat_input_field")
     if field.Exists(0.3) and str(field.Name or "").strip():
         return _clean_chat_name(field.Name), max(node_count, 1)
@@ -251,7 +251,7 @@ def _check_target(hwnd: int, chat: str, *, force: bool = False) -> None:
         if _chat_matches(current, chat):
             return
         raise RuntimeError("当前会话已变化，取消本次录音")
-    if node_count == 0 and _is_whole_text_version(hwnd):
+    if _is_whole_text_version(hwnd):
         return
     raise RuntimeError("窗口或会话已变化，取消本次录音")
 

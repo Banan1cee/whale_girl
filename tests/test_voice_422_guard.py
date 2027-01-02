@@ -127,6 +127,18 @@ class VoiceWorker422Tests(unittest.TestCase):
              patch.object(voice_worker, "_is_whole_text_version", return_value=True):
             voice_worker._check_target(100, "Peer", force=True)
 
+        for cnt in (2, 50):
+            with patch.object(voice_worker.user32, "GetForegroundWindow", return_value=100), \
+                 patch.object(voice_worker, "_try_chat_name", return_value=("", cnt)), \
+                 patch.object(voice_worker, "_is_whole_text_version", return_value=True):
+                voice_worker._check_target(100, "Peer", force=True)
+
+        with patch.object(voice_worker.user32, "GetForegroundWindow", return_value=100), \
+             patch.object(voice_worker, "_try_chat_name", return_value=("", 2)), \
+             patch.object(voice_worker, "_is_whole_text_version", return_value=False):
+            with self.assertRaises(RuntimeError):
+                voice_worker._check_target(100, "Peer", force=True)
+
         with patch.object(voice_worker.user32, "GetForegroundWindow", return_value=100), \
              patch.object(voice_worker, "_try_chat_name", return_value=("Other", 10)), \
              patch.object(voice_worker, "_is_whole_text_version", return_value=True):
