@@ -99,10 +99,14 @@ class BackgroundTests(unittest.TestCase):
 
     def test_reply_must_have_one_exact_row(self):
         rows = [('张 三：测试', 10, 20, 30, 40), ('小张三:测试', 2, 2, 2, 2)]
-        self.assertEqual(bg.reply_point(rows, '张三', '测试'), (25, 40))
+        from PIL import Image
+        from moments_reply import recognize_point
+        crop = Image.new('RGB', (320, 200))
+        with patch('moments_ocr.MomentsOCR.recognize', return_value=rows):
+            self.assertEqual(recognize_point(crop, '张三', '测试'), (34, 40))
         for invalid in (rows * 2, rows[1:], [('张三:测试二', 1, 2, 3, 4)]):
-            with self.assertRaises(bg.Unavailable):
-                bg.reply_point(invalid, '张三', '测试')
+            with patch('moments_ocr.MomentsOCR.recognize', return_value=invalid), self.assertRaises(bg.Unavailable):
+                recognize_point(crop, '张三', '测试')
 
     def test_no_overwriting_or_blind_send(self):
         edit = Mock()

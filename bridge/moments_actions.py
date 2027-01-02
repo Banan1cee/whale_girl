@@ -76,6 +76,22 @@ def _open_moments(moment, log=None):
     return opened
 
 
+def _leave_moments(moment, log=None):
+    """只有打开过朋友圈、微信仍在前台时才返回聊天页，不能抢回用户切走的焦点。"""
+    try:
+        import win32gui
+        from keyboard_guard import send_driver
+        gui = moment._wx._gui
+        if not gui.main_hwnd or win32gui.GetForegroundWindow() != gui.main_hwnd:
+            return
+        driver = send_driver(gui)
+        if driver and win32gui.GetForegroundWindow() == gui.main_hwnd:
+            driver.back_to_chat_tab(settle=0.35, max_clicks=1)
+    except Exception as exc:
+        if log:
+            log('朋友圈返回聊天页失败 type=%s' % type(exc).__name__)
+
+
 def _success(resp):
     """``WxResponse`` / bool 统一成成功与否；Mock 或未知类型一律按失败处理。"""
     if isinstance(resp, bool):

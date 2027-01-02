@@ -9,7 +9,8 @@
 2. Like/Comment 的右键单元格兜底一律关闭，只走已确认浮层的 “…” 路线；
 3. 评论框「发送」按钮按实心绿块识别，失败才退回模板和 OCR；
 4. 打开评论框优先点「赞」右侧的评论按钮，不再只按名字找；
-5. 粘贴评论前先清空旧草稿，避免两条评论拼在一起。
+5. 粘贴主动评论前清空旧草稿；
+6. 回复评论单独核对目标和新弹窗，拒绝覆盖已有草稿。
 
 上游原生实现了朋友圈联合匹配、数据库 tid 保留和安全取消点赞。
 这些行为由上游维护，避免本兼容层覆盖上游 API 和状态结果。
@@ -33,6 +34,16 @@ def bind_permission(moment, action, permission):
     if not callable(permission) or permission() is not True:
         return False
     moment._whale_permission_allowed = permission
+    if action in ('reply', 'comments_reply'):
+        # 只替换本次经授权的前台实例，不影响其他账号或上游的只读评论查询。
+        from moments_reply import send_reply
+        from wechatauto.param import WxResponse
+
+        def guarded_reply(item, reply_to=None, content=None, target_text=None):
+            result = send_reply(moment, item, reply_to, content, target_text)
+            return WxResponse.success() if result is True else WxResponse.failure(result)
+
+        moment.ReplyComment = guarded_reply
     if action in ('like', 'unlike'):
         find = getattr(moment, '_find_float_button', None)
         if not callable(find):
@@ -477,13 +488,13 @@ def install(action=None, *, background=False):
     if action is not None:
         if action not in ('like', 'unlike', 'comment', 'reply', 'comments_reply'):
             return False
-        if background:
-            # 后台不走上游的点赞/评论方法，只有定位“…”时需要模板匹配。
-            required = () if action in ('reply', 'comments_reply') else ('contiguous',)
+        if action in ('reply', 'comments_reply'):
+            # 前后台回复都只使用核对过的独立编辑窗口，不依赖主动评论的模板、粘贴和清草稿逻辑。
+            required = ()
+        elif background:
+            required = ('contiguous',)
         elif action in ('like', 'unlike'):
             required = ('contiguous', 'no-right-click')
-        elif action in ('reply', 'comments_reply'):
-            required = ('contiguous', 'comment-send', 'comment-clear')
     applied = []
     failed = []
     for name in required:

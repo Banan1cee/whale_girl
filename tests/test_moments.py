@@ -74,6 +74,36 @@ class MomentsTest(unittest.TestCase):
             self.assertEqual(result, {'status': 'failed', 'error': 'target_ambiguous'})
             moment.ReplyComment.assert_not_called()
 
+    @patch('moments_actions._open_moments', return_value=True)
+    @patch('moments_actions._bring_foreground', return_value=True)
+    def test_reply_outcomes_and_return_to_chat(self, _fg, _open):
+        target = dict(comment_id='target', username='peer', nickname='Peer', content='123')
+        reply = dict(comment_id='answer', username='self', content='ok', ref_comment_id='target')
+        post = dict(tid=1, username='self', nickname='Me', text='post', comments=[target])
+        query = dict(postId='1', commentId='target', authorId='peer', text='123', content='ok',
+                     _permission_allowed=lambda: True)
+        for response, added, state in [
+            ({'status': '失败', 'message': 'reply_not_sent:cell_not_found'}, [], 'failed'),
+            ({'status': '失败', 'message': 'reply_unknown:send_unconfirmed'}, [], 'uncertain'),
+            (_ok(), [], 'uncertain'), (_ok(), [reply], 'sent'),
+            (_ok(), [dict(reply, ref_comment_id='another')], 'uncertain'),
+            (OSError('UI unavailable'), [], 'uncertain'),
+        ]:
+            store, moment = Mock(), Mock()
+            store.get_moment.side_effect = [post, dict(post, comments=[target]+added)]
+            store.get_moments.return_value = [post]
+            moment._wx = SimpleNamespace(_db=SimpleNamespace(wxid='self'))
+            moment.find_moment.return_value = SimpleNamespace(nickname='Me', content='post', _ensure_parsed=lambda: None)
+            moment.ReplyComment.side_effect = [response]
+            with patch.dict(sys.modules, wechatauto=SimpleNamespace(MomentDB=lambda db: store)), \
+                    patch('moments_actions._leave_moments', create=True) as leave:
+                result = reply_to_comment(moment, query)
+                self.assertEqual(result['status'], state)
+                leave.assert_called_once()
+                if state == 'failed':
+                    self.assertEqual(result['error'], 'cell_not_found')
+                    self.assertEqual(store.get_moment.call_count, 1)
+
     def test_comment_reply_permission_is_rechecked_immediately_before_callback(self):
         http = Mock()
         interact = Mock(return_value={'status': 'sent'})
