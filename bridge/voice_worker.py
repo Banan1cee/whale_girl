@@ -90,12 +90,22 @@ def _uia_root(hwnd: int):
 
 
 _last_target_check_at = 0.0
+_RECORDING_SENTINEL = "__WHALE_VOICE_RECORDING__"
+
+
+def _chat_matches(observed: str, expected: str) -> bool:
+    if observed == expected:
+        return True
+    stripped = re.sub(r"\s*[(（]\d+[)）]$", "", str(observed or "")).strip()
+    return bool(stripped) and stripped == expected
 
 
 def _try_chat_name(hwnd: int) -> tuple[str, int]:
     _auto, root = _uia_root(hwnd)
     node_count = 0
     scanned = False
+    title_name = ""
+    has_record_view = False
     try:
         import uia_tree
         for _lvl, node in uia_tree.descendants(
@@ -104,11 +114,23 @@ def _try_chat_name(hwnd: int) -> tuple[str, int]:
             node_count += 1
             if uia_tree.is_chat_input(node) and str(node.Name or "").strip():
                 return _clean_chat_name(node.Name), node_count
+            if not title_name and uia_tree.control_id_matches(node, "current_chat_name_label"):
+                try:
+                    if not node.IsOffscreen and str(node.Name or "").strip():
+                        title_name = str(node.Name).strip()
+                except Exception:
+                    pass
+            if getattr(node, "ClassName", "") == "mmui::ChatVoiceRecordView":
+                has_record_view = True
         scanned = True
     except Exception:
         pass
+    if title_name:
+        return title_name, node_count
     if scanned and node_count == 0:
         return "", 0
+    if has_record_view:
+        return _RECORDING_SENTINEL, node_count
     field = root.Control(searchDepth=30, AutomationId="chat_input_field")
     if field.Exists(0.3) and str(field.Name or "").strip():
         return _clean_chat_name(field.Name), max(node_count, 1)
@@ -202,7 +224,7 @@ def _capture(hwnd: int, shortcut: str) -> str:
         except Exception:
             pass
         chat, _node_count = _try_chat_name(hwnd)
-    if not chat:
+    if not chat or chat == _RECORDING_SENTINEL:
         raise RuntimeError("无法确认当前微信会话")
     if not _has_recording_button(hwnd, shortcut):
         raise RuntimeError(
@@ -215,18 +237,20 @@ def _capture(hwnd: int, shortcut: str) -> str:
 def _check_target(hwnd: int, chat: str, *, force: bool = False) -> None:
     global _last_target_check_at
     if int(user32.GetForegroundWindow()) != hwnd:
-        raise RuntimeError("窗口或会话已变化，取消本次录音")
+        raise RuntimeError("前台窗口已变化，取消本次录音")
     now = time.monotonic()
     if not force and (now - _last_target_check_at) < 0.5:
         return
     _last_target_check_at = now
     current, node_count = _try_chat_name(hwnd)
     if int(user32.GetForegroundWindow()) != hwnd:
-        raise RuntimeError("窗口或会话已变化，取消本次录音")
-    if current:
-        if current != chat:
-            raise RuntimeError("窗口或会话已变化，取消本次录音")
+        raise RuntimeError("前台窗口已变化，取消本次录音")
+    if current == _RECORDING_SENTINEL:
         return
+    if current:
+        if _chat_matches(current, chat):
+            return
+        raise RuntimeError("当前会话已变化，取消本次录音")
     if node_count == 0 and _is_whole_text_version(hwnd):
         return
     raise RuntimeError("窗口或会话已变化，取消本次录音")

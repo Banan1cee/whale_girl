@@ -185,6 +185,36 @@ class VoiceWorker422Tests(unittest.TestCase):
         self.assertEqual(fake.SwitchToThisWindow.call_count, 3)
         self.assertEqual(key.call_count, 4)
 
+    def test_recording_state_falls_back_to_title_and_record_view(self):
+        def node(aid="", cls="", name="", offscreen=False, ctype=""):
+            return types.SimpleNamespace(
+                AutomationId=aid, ClassName=cls, Name=name, IsOffscreen=offscreen, ControlTypeName=ctype
+            )
+
+        fake_root = types.SimpleNamespace(Control=Mock())
+        title_nodes = [(1, node(aid="current_chat_name_label", cls="mmui::XTextView", name="三个宝 (3)"))]
+        with patch.object(voice_worker, "_uia_root", return_value=(None, fake_root)), \
+             patch.object(uia_tree, "descendants", return_value=iter(title_nodes)):
+            self.assertEqual(voice_worker._try_chat_name(100), ("三个宝 (3)", 1))
+        self.assertTrue(voice_worker._chat_matches("三个宝 (3)", "三个宝"))
+        self.assertTrue(voice_worker._chat_matches("三个宝（3）", "三个宝"))
+        self.assertFalse(voice_worker._chat_matches("Other", "三个宝"))
+
+        with patch.object(voice_worker.user32, "GetForegroundWindow", return_value=100), \
+             patch.object(voice_worker, "_try_chat_name", return_value=("三个宝 (3)", 10)):
+            voice_worker._check_target(100, "三个宝", force=True)
+
+        rec_nodes = [(1, node(cls="mmui::ChatVoiceRecordView"))]
+        with patch.object(voice_worker, "_uia_root", return_value=(None, fake_root)), \
+             patch.object(uia_tree, "descendants", return_value=iter(rec_nodes)):
+            self.assertEqual(voice_worker._try_chat_name(100), (voice_worker._RECORDING_SENTINEL, 1))
+
+        with patch.object(voice_worker.user32, "GetForegroundWindow", return_value=100), \
+             patch.object(voice_worker, "_try_chat_name", return_value=(voice_worker._RECORDING_SENTINEL, 1)):
+            voice_worker._check_target(100, "三个宝", force=True)
+            with self.assertRaisesRegex(RuntimeError, "无法确认当前微信会话"):
+                voice_worker._capture(100, "Ctrl+Alt")
+
 
 if __name__ == "__main__":
     unittest.main()
