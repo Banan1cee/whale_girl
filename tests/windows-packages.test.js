@@ -80,6 +80,7 @@ test('双包版缺少任一安装包都不能发布，其他平台继续要求�
 test('仅完整包的发布说明引导覆盖升级，不提示下载不存在的附件', () => {
   const text = '## 4.10.0\n\n### 改进\n\n- 更新运行库。';
   const details = releaseNotes(text, '4.10.0', { buildSlim: false });
+  assert.match(details, /立即更新.*自动下载.*完整安装包/);
   assert.match(details, /完整安装包.*原目录/);
   assert.doesNotMatch(details, /精简|-slim/);
   assert.match(releaseNotes(text, '4.10.0', { buildSlim: true }), /-slim/);

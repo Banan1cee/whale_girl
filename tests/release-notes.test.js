@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { releaseNotes, popupSummary } = require('../scripts/release-notes');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
+const fs = require('node:fs');
 const installGuidance = '\n\n### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。';
 
 test('当前 Windows 发版的真实弹窗摘要和详细说明均可生成', () => {
@@ -12,6 +13,12 @@ test('当前 Windows 发版的真实弹窗摘要和详细说明均可生成', ()
   const { version } = require('../package.json');
   assert.ok(popupSummary(changelog, version));
   assert.ok(releaseNotes(changelog, version));
+});
+
+test('Windows 发布文案只维护一份，文件名随版本变更', () => {
+  const copies = fs.readdirSync(path.join(__dirname, '../scripts/release-copy')).filter(name => name.endsWith('.md'));
+  assert.equal(copies.length, 1);
+  assert.match(copies[0], /^windows-v\d+\.\d+\.\d+(?:\.\d+)?\.md$/);
 });
 
 test('4.10 元旦留言只进弹窗，横幅与官网只进对应的 GitHub 发布页', () => {
@@ -26,8 +33,11 @@ test('4.10 元旦留言只进弹窗，横幅与官网只进对应的 GitHub 发�
   const image = 'https://raw.githubusercontent.com/Banan1cee/whale_girl/windows-v4.10.0/website/images/release-4.10.webp';
   const page = preview('v4.10.0', '--github');
   assert.ok(page.startsWith('[![鲸鲸新版本 4.10](' + image + ')](' + site + ')\n\n[鲸鲸官网](' + site + ')\n\n'));
-  assert.match(page, /新年快乐！[\s\S]*升级前[\s\S]*#### 微信连接与发送[\s\S]*#### 插件与授权/);
-  assert.doesNotMatch(page, /host_call_failed|元旦大礼包到了/);
+  if (fs.existsSync(path.join(__dirname, '../scripts/release-copy/windows-v4.10.0.md'))) {
+    assert.match(page, /新年快乐！[\s\S]*详细更新[\s\S]*立即更新[\s\S]*#### 微信连接与发送[\s\S]*#### 插件与授权/);
+    assert.doesNotMatch(page, /host_call_failed|升级前请先备份数据/);
+  }
+  assert.doesNotMatch(page, /元旦大礼包到了|「自动」和「后台严格」模式只发文字/);
   for (const text of ['host_call_failed', 'WilliamsSum', 'paperlark', 'SDK 1.1', '4 到 32 路']) {
     assert.ok(details.includes(text), text);
   }

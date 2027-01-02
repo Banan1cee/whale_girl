@@ -10,7 +10,7 @@ const RELEASED = '> 已发布（GitHub Releases）';
 const PENDING = '> 未发布';
 const CATEGORIES = ['新增', '改进', '修复', '其他'];
 const INSTALL_GUIDANCE = '### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。';
-const FULL_GUIDANCE = '### 安装说明\n\n本版仅提供 Windows 完整安装包（`-setup.exe`）。升级时请选择原目录覆盖安装，一并更新内置运行环境。';
+const FULL_GUIDANCE = '### 安装说明\n\n在启动器中点「立即更新」，启动器会自动下载并校验 Windows 完整安装包，一并更新内置运行环境。\n\n首次安装或手动更新时，请下载完整安装包（`-setup.exe`）。手动更新请选择原目录覆盖安装。';
 const bundled = (version) => '> 未单独发布，随 ' + version + ' 发布';
 
 // 保留原文位置，以便只替换状态行。非版本二级标题也要截断正文。
