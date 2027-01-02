@@ -159,6 +159,14 @@ class LauncherThemePackage {
   static bool isHtmlEngine(Object? engine) =>
       engine == 'html' || engine == 'webview2';
 
+  bool get usesWebView {
+    final surfaces = runtime['surfaces'];
+    return backgroundHtml.isNotEmpty ||
+        isHtmlEngine(runtime['engine']) ||
+        (surfaces is List &&
+            surfaces.any((s) => s is Map && isHtmlEngine(s['engine'])));
+  }
+
   bool get requiresWebView2 {
     final surfaces = runtime['surfaces'];
     return runtime['engine'] == 'webview2' ||
@@ -1456,8 +1464,8 @@ class LauncherThemeStore {
     File? file;
     for (final candidate in <File>[
       preferred,
-      File(fallbackPath),
-      File(workspaceFallbackPath),
+      if (!Platform.isLinux) File(fallbackPath),
+      if (!Platform.isLinux) File(workspaceFallbackPath),
     ]) {
       if (candidate.existsSync()) {
         file = candidate;
@@ -1526,8 +1534,8 @@ class LauncherThemeStore {
     File? file;
     for (final candidate in <File>[
       File(path),
-      File(fallbackPath),
-      File(workspaceFallbackPath),
+      if (!Platform.isLinux) File(fallbackPath),
+      if (!Platform.isLinux) File(workspaceFallbackPath),
     ]) {
       try {
         await candidate.parent.create(recursive: true);
@@ -1567,8 +1575,8 @@ class LauncherThemeStore {
   Future<void> clear() async {
     for (final file in <File>[
       File(path),
-      File(fallbackPath),
-      File(workspaceFallbackPath),
+      if (!Platform.isLinux) File(fallbackPath),
+      if (!Platform.isLinux) File(workspaceFallbackPath),
     ]) {
       if (await file.exists()) await file.delete();
     }

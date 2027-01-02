@@ -213,7 +213,7 @@ test('按安装清单还原诊断收集器，脱敏导出不依赖源码目录',
   const files = section(iss, 'Files').replaceAll('\\', '/');
   const script = 'launcher_flutter/scripts/diagnostic-report.cjs';
   assert.match(files, /Source: "\.\.\/src\/\*"; DestDir: "\{app\}\/src"/);
-  for (const file of ['src/infra/redact.js', script]) {
+  for (const file of ['src/infra/redact.js', 'src/infra/platform.js', script]) {
     if (file === script && !files.includes('Source: "../' + script + '"; DestDir: "{app}/launcher_flutter/scripts"')) continue;
     fs.mkdirSync(path.dirname(path.join(temp, file)), { recursive: true });
     fs.copyFileSync(path.join(root, file), path.join(temp, file));

@@ -10,7 +10,7 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 
 if [ ! -d "$BUNDLE" ]; then
-  echo "Flutter Linux bundle is missing. Run: (cd launcher_flutter && flutter build linux --release)" >&2
+  echo "Flutter Linux bundle is missing. Run: (cd launcher_flutter && flutter build linux --release --no-tree-shake-icons)" >&2
   exit 1
 fi
 mkdir -p "$OUT"

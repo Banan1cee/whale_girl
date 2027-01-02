@@ -45,7 +45,7 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 
 - Windows 10 或 Windows 11；Linux 为 Ubuntu 24.04 x86_64 代码基线（正式支持待实机认证）
 - 已登录的兼容版微信，建议使用小号。版本选择见[接入微信](docs/接入微信.md)
-- 一个可用的大模型服务：DeepSeek、智谱 GLM、硅基流动、通义千问、豆包、OpenCode，或兼容 OpenAI 的接口
+- 一个可用的大模型服务：DeepSeek、智谱 GLM、通义千问、豆包、腾讯混元、Kimi、OpenAI、Anthropic Claude、Meta Muse、硅基流动、OpenCode 等，或兼容 OpenAI 的接口
 - 可选：Ollama 或其他本地 OpenAI 兼容服务
 - 微信与鲸鲸应使用相同权限级别运行
 - 建议安装到纯 ASCII 路径，例如 `D:\whale-girl`。路径中的中文字符可能导致微信自动化失败
@@ -54,7 +54,7 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 
 1. 从 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载并运行 Windows 安装包。
 2. 打开桌面上的「鲸鲸」快捷方式。
-3. 在「设置 → API 接入」中选择模型服务商并填写所需的 API Key；Ollama 等本地接口不要求鉴权时可留空。看图、语音识别与搜索可在同页对应页签单独配置。
+3. 在「设置 → API 接入」中选择模型服务商并填写所需的 API Key；Ollama 等本地接口不要求鉴权时可留空。提供商按国内模型、国际模型、模型聚合平台、本地模型和自定义模型 API 排列。普通 API 和套餐分别保存密钥，请选择与账号对应的入口。混元新模型请选腾讯混元 TokenHub，原混元平台保留独立入口。更换服务商时会带入预设模型，请先核对账号权限和计费。OpenAI Codex 使用 OpenAI 平台 API Key，不使用 ChatGPT 订阅登录。看图、语音识别与搜索可在同页对应页签单独配置。
 4. 打开「人设」，填写名字、称呼和性格等，并在「主人账号」中从私聊联系人中选择一位或多位主人。需要长期资料时，可在「上下文与记忆 → 知识库」添加条目或导入 TXT / Markdown；私聊 / 群聊历史条数、清空指定对话记忆也在这个分区。
 5. 打开「微信桥接」，选择账号后点击「启动」。
 6. 在「状态」页确认内核和桥接均已运行，再发一条私聊消息验证回复。
@@ -248,7 +248,7 @@ whale-girl/
 
 <img align="right" src="docs/images/readme/coding.webp" width="118" alt="鲸鲸戴着圆眼镜敲代码">
 
-开发、测试、打包和发版步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。内核使用 CommonJS，运行时没有 npm 依赖；Node.js 需要 22 或更新版本（发布使用 24.24.0），接微信另需 Python 3.12，Flutter 启动器需要 Flutter SDK。
+开发、测试、打包和发版步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。内核使用 CommonJS，运行时没有 npm 依赖；Node.js 需要 24.24.0 或更新版本，接微信另需 Python 3.12，Flutter 启动器需要 Flutter SDK。
 
 ```powershell
 npm test                                # Node 全量测试（node --test）

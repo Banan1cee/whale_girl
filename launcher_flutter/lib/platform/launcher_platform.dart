@@ -53,7 +53,8 @@ class LauncherPlatform {
 
   DesktopEndpoint? get desktopEndpoint => _desktopEndpoint;
 
-  late final VoiceHost voiceHost = VoiceHost(rootDirectory);
+  late final VoiceHost voiceHost = VoiceHost(rootDirectory,
+      linux: isLinux && !isWindows, environment: toolEnvironment);
   Future<void> restartWechat(int pid) =>
       runWindowsAction(rootDirectory, wechatPid: pid);
   Future<void> openVoiceDriver() => runWindowsAction(rootDirectory);
@@ -68,6 +69,12 @@ class LauncherPlatform {
 
   String get uiConfigPath => p.join(dataDirectory, 'launcher-ui.json');
   String get logPath => p.join(dataDirectory, 'launcher.log');
+  String get bridgeLogPath => isLinux && !isWindows
+      ? p.join(dataDirectory, 'logs', 'wechat-linux-bridge.log')
+      : logPath;
+  String get kernelLogPath => isLinux && !isWindows
+      ? p.join(dataDirectory, 'logs', 'linux-kernel.log')
+      : logPath;
   String get kernelBaseUrl =>
       hostPlatform.kernelBaseUrl(linuxRuntime.kernelBaseUrl);
 
@@ -165,6 +172,7 @@ class LauncherPlatform {
       '/api/reminders',
       '/api/diary',
       '/api/moments/settings',
+      '/api/moments/auto-comment',
       '/api/moments/publish-settings',
       '/api/stickers/status'
     };
@@ -186,15 +194,21 @@ class LauncherPlatform {
       '/api/moments/publish-settings'
     };
     if (!(body == null ? reads : writes).contains(path)) return null;
-    if (!isWindows && path == '/api/wechat/accounts') return null;
+    if (!isWindows && !isLinux && path == '/api/wechat/accounts') return null;
     if (usesManagedRuntime) {
-      return linuxRuntime.request(
-        body == null ? 'config-read' : 'config-save',
-        <String, dynamic>{
-          'path': path,
-          if (body != null) 'body': body,
-        },
-      );
+      try {
+        final result = await linuxRuntime.request(
+          body == null ? 'config-read' : 'config-save',
+          <String, dynamic>{
+            'path': path,
+            if (body != null) 'body': body,
+          },
+        );
+        invalidateLocalSnapshot();
+        return result;
+      } on LinuxRuntimeAbsent {
+        // 首次启动前或已完全退出。离线写入仍须经过 Linux 配置校验和运行锁。
+      }
     }
     final standalone =
         path == '/api/stickers/status' || path == '/api/wechat/accounts';
@@ -216,15 +230,24 @@ class LauncherPlatform {
     if (!File(p.join(rootDirectory, script)).existsSync()) {
       throw StateError('安装目录缺少本地配置脚本，请使用完整启动器目录。');
     }
+    final managedSave = usesManagedRuntime && body != null;
     final process = await Process.start(
-        nodeRuntime,
-        [
-          script,
-          if (path == '/api/wechat/accounts') '--accounts',
-          if (body != null) '--save',
-          if (snapshotRead) '--track-config',
-        ],
-        environment: _directoryEnvironment,
+        managedSave
+            ? p.join(rootDirectory, 'linux', 'bin', 'whale-linux')
+            : nodeRuntime,
+        managedSave
+            ? ['desktop-save']
+            : [
+                script,
+                if (path == '/api/wechat/accounts') '--accounts',
+                if (body != null) '--save',
+                if (snapshotRead) '--track-config',
+              ],
+        environment: {
+          if (usesManagedRuntime) ...environment,
+          if (managedSave) 'WHALE_ROOT': rootDirectory,
+          ..._directoryEnvironment,
+        },
         workingDirectory: rootDirectory);
     final output = process.stdout.transform(utf8.decoder).join();
     final errors = process.stderr.transform(utf8.decoder).join();
@@ -243,6 +266,9 @@ class LauncherPlatform {
     });
     if (code != 0) {
       await errors;
+      if (managedSave) {
+        throw StateError('本地保存失败，请检查配置、运行状态和目录权限后刷新重试。');
+      }
       throw StateError('本地配置读取失败，请检查 JSON 格式、Node 运行时及目录权限。');
     }
     await errors;
@@ -448,10 +474,9 @@ class LauncherPlatform {
     return info;
   }
 
-  Future<LauncherProcessInfo> startLinuxRuntime() async {
+  Future<Map<String, dynamic>> startLinuxRuntime() async {
     if (!usesManagedRuntime) throw StateError('当前平台不使用托管运行时');
-    await linuxRuntime.start(root: rootDirectory);
-    return LauncherProcessInfo.remote(label: 'Linux runtime');
+    return linuxRuntime.start(root: rootDirectory);
   }
 
   Future<Map<String, dynamic>> stopLinuxRuntime() => linuxRuntime.stop();
@@ -462,6 +487,20 @@ class LauncherPlatform {
   Future<Map<String, dynamic>> restartLinuxBridge() =>
       linuxRuntime.restartBridge();
   Future<Map<String, dynamic>> linuxRuntimeStatus() => linuxRuntime.status();
+
+  Future<void> recoverLinuxControl(Map<String, int> expected) async {
+    // 后台的只读窗口探测最多等待 20 秒，超时后不得重放恢复请求。
+    final client = LinuxRuntimeClient(
+        environment: environment, timeout: const Duration(seconds: 25));
+    final result =
+        await client.request('control-recover', {'expected': expected});
+    if (result['autoAllowed'] != true ||
+        result['recoveryRequired'] != false ||
+        result['owner'] != '') {
+      throw LinuxRuntimeException('control_changed', '自动操作未恢复');
+    }
+  }
+
   Future<Map<String, dynamic>> linuxRuntimeDiagnostics() =>
       linuxRuntime.diagnostics();
   Future<Map<String, dynamic>> linuxRuntimeLogs({
@@ -471,8 +510,74 @@ class LauncherPlatform {
       linuxRuntime.logs(component: component, lines: lines);
   Future<String> linuxCloseAction() => linuxRuntime.closeAction();
 
+  Map<String, String> get toolEnvironment => <String, String>{
+        ...environment,
+        ..._directoryEnvironment,
+        'WHALE_ROOT': rootDirectory,
+      };
+
+  Future<Map<String, dynamic>> _desktopCommand(List<String> args,
+      {bool readOnly = true}) async {
+    final process = await Process.start(
+      p.join(rootDirectory, 'linux', 'bin', 'whale-linux'),
+      args,
+      workingDirectory: rootDirectory,
+      environment: toolEnvironment,
+    );
+    final output = process.stdout.transform(utf8.decoder).join();
+    final errors = process.stderr.drain<void>();
+    final code = await (readOnly
+        ? process.exitCode.timeout(const Duration(seconds: 18), onTimeout: () {
+            process.kill();
+            throw TimeoutException('Linux 环境自检超时');
+          })
+        : process.exitCode);
+    await errors;
+    final payload = jsonDecode(await output) as Map<String, dynamic>;
+    if (code != 0 && args.first != 'doctor') {
+      final error = payload['error'];
+      throw StateError(error is Map && error['message'] is String
+          ? error['message'] as String
+          : 'Linux 桌面操作失败');
+    }
+    return payload;
+  }
+
+  Future<Map<String, bool>> linuxDesktopChecks() async {
+    final checks = (await _desktopCommand(['doctor']))['desktopChecks'];
+    if (checks is! Map || !checks.values.every((v) => v is bool)) {
+      throw StateError('Linux 环境自检未返回有效结果。');
+    }
+    return Map<String, bool>.from(checks);
+  }
+
+  Future<Map<String, dynamic>> inspectLinuxDesktop(int wechatPid) =>
+      _desktopCommand(['desktop-inspect', '--wechat-pid', '$wechatPid']);
+
+  Future<List<String>> resetLinuxDesktop() async {
+    if (!usesManagedRuntime || !isLinux) throw StateError('仅支持 Linux 桌面');
+    try {
+      final current = await linuxRuntimeStatus();
+      if (current['profile'] != 'desktop') throw StateError('只能重置当前桌面实例');
+      final reply = await shutdownLinuxRuntime();
+      if (reply['stopping'] != true) {
+        throw StateError('后台未确认停止，已取消重置');
+      }
+      await linuxRuntime.waitForShutdown();
+    } on LinuxRuntimeAbsent {
+      // 只有本地确认套接字不存在才可进入离线流程。
+    }
+    final result =
+        await _desktopCommand(['desktop-reset', '--confirm'], readOnly: false);
+    if (result['ok'] != true || result['backups'] is! List) {
+      throw StateError('无法确认重置结果，请检查备份目录。');
+    }
+    return List<String>.from(result['backups'] as List);
+  }
+
   Map<String, String> get _directoryEnvironment {
-    if ((environment['WHALE_DATA_HOME']?.trim() ?? '').isEmpty &&
+    if (!usesManagedRuntime &&
+        (environment['WHALE_DATA_HOME']?.trim() ?? '').isEmpty &&
         (environment['WHALE_CONFIG_HOME']?.trim() ?? '').isEmpty) {
       return const {};
     }

@@ -13,6 +13,15 @@ on:
       - '.github/workflows/pages.yml'
       - 'scripts/render-website-releases.js'
       - 'scripts/build-website.js'
+      - 'scripts/website-guide/**'
+      - 'docs/**/*.md'
+      - 'docs/images/**'
+      - 'docs/licenses/**'
+      - 'tools/remote-console/README.md'
+      - 'launcher_flutter/README.md'
+      - 'README.md'
+      - 'CONTRIBUTING.md'
+      - 'LICENSE'
       - 'scripts/platform-*.js'
       - 'scripts/fetch-website-data.js'
       - 'scripts/wait-pages-artifact.js'
@@ -89,6 +98,7 @@ jobs:
       - name: 校验并生成官网所有页面
         run: |
           node tests/website-hub.test.js
+          node tests/website-guide.test.js
           node tests/website-experience.test.js
           node scripts/build-website.js "$RUNNER_TEMP/website-data.json" "$RUNNER_TEMP/site"
 

@@ -61,6 +61,9 @@ class ThemeUserActions {
   /// 用户在宿主弹窗确认后，允许提交紧跟着的单次业务请求。
   void confirmed() => _begin();
 
+  /// WebKitGTK 需要原始按键交给本机输入法，Flutter 不会再收到该事件。
+  void keyPressed() => _begin();
+
   Widget listen(Widget child) => TapRegion(
       onTapOutside: (_) => clear(),
       child: Focus(
@@ -80,7 +83,7 @@ class ThemeUserActions {
                   event.logicalKey == LogicalKeyboardKey.space ||
                   (HardwareKeyboard.instance.isControlPressed &&
                       event.logicalKey == LogicalKeyboardKey.keyS))) {
-            _begin();
+            keyPressed();
           }
           return KeyEventResult.ignored;
         },

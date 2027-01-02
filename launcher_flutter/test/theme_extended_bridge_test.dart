@@ -61,6 +61,7 @@ void main() {
     controller = LauncherAppController(
         platform: LauncherPlatform(root.path),
         api: LauncherApi(
+            localIpcResolver: () async => null,
             localRead: (path) async => switch (path) {
                   '/api/persona' => {
                       'ok': true,

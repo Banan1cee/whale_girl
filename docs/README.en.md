@@ -259,7 +259,7 @@ Not committed; generated at runtime: `data/` (keys, memory and logs), `runtime/`
 
 <img align="right" src="images/readme/coding.webp" width="118" alt="Whale Girl in round glasses, typing away">
 
-Development, tests, packaging and release steps are in [CONTRIBUTING.md](../CONTRIBUTING.md). The kernel uses CommonJS with zero npm runtime dependencies; Node.js 22 or newer is required (releases use 24.24.0), the WeChat bridge also needs Python 3.12, and the Flutter launcher needs the Flutter SDK.
+Development, tests, packaging and release steps are in [CONTRIBUTING.md](../CONTRIBUTING.md). The kernel uses CommonJS with zero npm runtime dependencies; Node.js 24.24.0 or newer is required, the WeChat bridge also needs Python 3.12, and the Flutter launcher needs the Flutter SDK.
 
 ```powershell
 npm test                                # full Node tests (node --test)

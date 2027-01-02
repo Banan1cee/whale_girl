@@ -16,6 +16,15 @@ class LinuxRuntimeException implements Exception {
   String toString() => message;
 }
 
+// 只有本地确认控制接口不存在时才可离线操作。服务端错误码不能触发重放。
+class LinuxRuntimeAbsent extends LinuxRuntimeException {
+  LinuxRuntimeAbsent() : super('runtime_absent', 'Linux runtime 尚未启动。');
+}
+
+Future<bool> _pathMissing(String path) async =>
+    await FileSystemEntity.type(path, followLinks: false) ==
+    FileSystemEntityType.notFound;
+
 Map<String, dynamic> decodeRuntimeResponse(String raw) {
   final lines = const LineSplitter().convert(raw);
   final line = lines.isEmpty ? '' : lines.first;
@@ -207,10 +216,15 @@ class LinuxRuntimeClient {
     String token;
     try {
       token = (await File(paths.$2).readAsString()).trim();
-    } on FileSystemException {
+    } on FileSystemException catch (error) {
+      if (error.osError?.errorCode == 2 &&
+          await _pathMissing(paths.$2) &&
+          await _pathMissing(paths.$1)) {
+        throw LinuxRuntimeAbsent();
+      }
       throw LinuxRuntimeException(
         'runtime_unavailable',
-        'Linux runtime 尚未启动。',
+        '无法读取 Linux runtime 控制令牌。',
       );
     }
     if (!RegExp(r'^[a-f0-9]{64}$', caseSensitive: false).hasMatch(token)) {
@@ -226,7 +240,10 @@ class LinuxRuntimeClient {
         0,
         timeout: timeout,
       );
-    } on SocketException {
+    } on SocketException catch (error) {
+      if (error.osError?.errorCode == 2 && await _pathMissing(paths.$1)) {
+        throw LinuxRuntimeAbsent();
+      }
       throw LinuxRuntimeException(
         'runtime_unavailable',
         '无法连接 Linux runtime 控制接口。',
@@ -264,7 +281,12 @@ class LinuxRuntimeClient {
   }
 
   Future<({String path, String key, int pid})?> kernelEndpoint() async {
-    final data = await request('kernel-endpoint');
+    final Map<String, dynamic> data;
+    try {
+      data = await request('kernel-endpoint');
+    } on LinuxRuntimeAbsent {
+      return null;
+    }
     if (data.isEmpty) return null;
     final path = data['path'];
     final key = data['key'];
@@ -280,12 +302,25 @@ class LinuxRuntimeClient {
     return (path: path, key: key, pid: pid);
   }
 
+  // Supervisor 收到 stop 后会先关闭监听，再删除套接字。继续发 status 可能被重置连接。
+  // 不跟随链接，也不把连接失败当成已停机。真正写入前 CLI 还会再次检查运行锁和数据锁。
+  Future<void> waitForShutdown(
+      {Duration limit = const Duration(seconds: 30)}) async {
+    final (path, _) = await _controlPaths();
+    final elapsed = Stopwatch()..start();
+    while (!await _pathMissing(path)) {
+      if (elapsed.elapsed >= limit) {
+        throw LinuxRuntimeException('runtime_busy', '后台未完全退出，已取消重置');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+  }
+
   Future<Map<String, dynamic>> status() => request('status');
   Future<Map<String, dynamic>> start({String? root}) async {
     try {
       return await request('start');
-    } on LinuxRuntimeException catch (error) {
-      if (error.code != 'runtime_unavailable') rethrow;
+    } on LinuxRuntimeAbsent {
       if (root == null) rethrow;
       final script = p.join(root, 'linux', 'bin', 'whale-linux');
       final result = await Process.run(script, ['start'],

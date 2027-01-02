@@ -27,7 +27,8 @@
 | 类别 | 典型位置 | 内容 | 用途与保留 |
 | --- | --- | --- | --- |
 | 配置与凭据 | `config.json`、`data/settings.json` | 模型/看图/语音识别服务的 `baseUrl`、`apiKey`、模型名；搜索 API 的 Key / Access Secret；网关 token；主人名单与 wxid；监听地址、功能开关 | 让程序按你的选择工作；直到你修改或删除 |
-| 语音合成凭据 | `data/voice-send-breeze.key` 等 `data/voice-send-<服务商>.key` | BreezeBlue 等语音服务的 Key | 使用 Windows DPAPI 加密，绑定当前 Windows 用户；直到删除 |
+| 语音合成凭据 | `data/voice-send-breeze.key` 等 `data/voice-send-<服务商>.key` | BreezeBlue 等语音服务的 Key | Windows 使用 DPAPI 加密，绑定当前用户，直到删除 |
+| Linux 桌面语音凭据 | 数据目录的 `voice/<厂商>.enc`、配置目录的 `voice-secret.key` | 每个云服务商的 Key 与本地保护密钥 | 使用 Fernet 加密，文件权限为 `0600`。能同时读取两个目录的程序仍可使用密钥，备份也需保密 |
 | 自动聊天记忆 | `data/memory/manifest.json`、`data/memory/chats/<chatHash>/`、`data/memory/subjects/<personHash>.json`、`data/memory/archive/`；旧版的 `data/memory/legacy/`、`data/store.json(.journal)` | 按聊天隔离的原文、摘要、人物卡、事实/偏好、关系与事件记录、检查点；按人归并、每条带会话或主体作用域的长期事实/偏好/特质/话题；不活跃会话的归档；旧版数据仅用于迁移/备份 | 让机器人记得上下文。**默认按会话隔离**。开启跨会话共享后，名单内会话可互相引用选中的记录，相关内容可能送往模型并出现在其他会话的回复中。会过滤已识别的敏感信息，仍可能漏判。撤销只对后续检索生效。旧版 `data/memory/shared/` 即使仍在磁盘也不再读取，可手动删除。直到你在启动器清空该对话记忆、重置全部记忆或删除 `data/` |
 | 人设 | `data/persona.json`、`data/personas/` | 你对人设、称呼和群聊风格的调整，自建或隐藏的人设预设 | 用于组装提示词，保留到修改或删除 |
 | 旧版自定义词库 | `data/slang.txt`（如有） | 旧版使用的自定义词条 | 聊天内核不再读取或上传该文件，升级时保留原件 |
@@ -44,7 +45,7 @@
 | 表情资源包 | `data/sticker-packs/` | 已安装的 ZIP 和停用标记，包含图片、图意、向量和作者信息 | 供本地检索，卸载删除包文件，按图片指纹保存的个人标注保留。发送时在当前图库的 `.pack-outbox/` 暂存单张图片，任务结束后尝试删除 |
 | 表情包库 | `data/stickers/`、`data/收集的表情包/` | 你上传的表情包；开启自动收集后保存的收到图片 | 发表情包；直到你删除 |
 | 表情含义 | `data/sticker-semantics/` | 图片指纹、标注及可重建的图库缓存 | 改名或移动后仍可复用标注。删除图片会保留标注，重置含义可清除自定义标注。已确认发送的图意和配字跟随对应会话记录保存 |
-| 语音发送任务 | `data/voice-send.json`、`data/voice-send-jobs/`、`data/voice-send-tests/` | 语音发送开关、临时合成任务和测试文件 | 生成并发送语音；任务完成后清理，异常时可能暂留 |
+| 语音发送任务 | `data/voice-send.json`、`data/voice-send-jobs/`、`data/voice-send-tests/` | 语音发送开关、临时合成任务和测试文件 | 生成并发送语音。Linux 在私有临时目录中合成，试发状态存于运行目录的 `voice-tests/`。正常完成后清理，异常时可能暂留 |
 | 运行日志 | `data/*.log`、`data/logs/run-*/` | 启动状态、错误、窗口/账号现场、消息数量；新日志里账号/会话/昵称只写短哈希，正文只写长度。升级前产生的旧日志可能仍含消息片段 | 排查故障；按大小轮转并只保留有限份 |
 | 判定链与原文副本 | `data/trace/trace-*.jsonl`、`data/trace/raw/` | 判定链只含哈希、长度、原因（保留最近 3 天）；原文副本含最近 24 小时、最多 200 条消息正文，用于回放「为什么回 / 为什么不回」 | 仅本机保存；导出日志包默认不带，必须勾选「包含原文」 |
 | 记忆备份 | `data/backups/` | 记忆、人设预设、`persona.json`、`care-state.json`、`share-state.json` 与脱敏后的 `settings.json`（自动快照不含 Key） | 防误删；默认最多 20 份，总量超过 300 MB 时清理较旧快照 |
@@ -141,7 +142,7 @@
 
 - HTTP 模式默认只监听本机回环地址，并带有 CSRF / Origin 校验和远程 token 闸门。**不要在没有额外保护的情况下把 8787 端口暴露到公网。**
 - 开启 `server.allowRemote` 或配置外部网关后，远程请求会进入本程序；请使用强随机 token、限制来源，并自行承担风险。
-- `config.json` 和 `data/settings.json` 里的 Key 默认是明文（语音合成 Key 使用 Windows DPAPI 加密）。请限制文件权限、使用磁盘加密，不要把 `data\`、`config.json` 或日志提交到 Git。
+- `config.json` 和 `data/settings.json` 里的 Key 默认是明文（语音合成 Key 在 Windows 使用 DPAPI，在 Linux 桌面使用独立保护密钥加密）。请限制文件权限、使用磁盘加密，不要把 `data\`、`config.json` 或日志提交到 Git。
 - 分享日志或诊断包前请先检查：默认日志只写哈希和长度，但诊断包在勾选「包含原文」后仍可能包含消息正文、昵称、账号目录和本机路径。
 - 微信自动化会读取本地数据库并驱动微信窗口，**可能违反微信使用条款并导致账号受限**；是否使用及后果由你自行评估。
 - **插件和主题不是受信任的内置代码。** 4 级插件以 Node.js 运行，拥有与程序进程相同的系统权限，可执行任意代码、访问文件或联网；1–3 级插件在受限 Wasm 沙箱中运行。主题 HTML 运行在受 CSP 与资源拦截约束的 WebView 中，不能自行联网或嵌入远程资源，但声明权限后可经主题 SDK 读取人设、朋友圈、提醒等数据或控制部分宿主能力。请只安装来源可信的插件与主题。

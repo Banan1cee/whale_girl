@@ -57,6 +57,17 @@ function createDesktopProxy({ enabled, control, pairingExpiresAt, password = des
     res.setHeader('Set-Cookie', `${cookieName}=${value}; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? '; Secure' : ''}`);
   }
 
+  async function claim(req, res, current) {
+    await runtime('control-claim', { owner: current.owner, ttlSeconds: 90 });
+    // 等待接管期间浏览器可能已关闭，不能让一个收不到 Cookie 的页面继续占用微信。
+    if (res.destroyed || expired()) {
+      await end(current);
+      throw fail(409, '微信画面请求已失效，请重新打开。');
+    }
+    current.expires = Date.now() + ttl;
+    setCookie(req, res, current.id, 90);
+  }
+
   async function command(req, res, action) {
     if (!enabled) throw fail(404, '轻量版不提供微信画面。');
     if (!sameSite(req) || expired()) throw fail(401, '画面会话已失效，请重新配对。');
@@ -74,9 +85,7 @@ function createDesktopProxy({ enabled, control, pairingExpiresAt, password = des
         const current = session;
         const lease = await runtime('control-status');
         if (lease.owner !== current.owner) { await end(current); throw fail(409, '微信控制权已释放。'); }
-        await runtime('control-claim', { owner: current.owner, ttlSeconds: 90 });
-        current.expires = Date.now() + ttl;
-        setCookie(req, res, current.id, 90);
+        await claim(req, res, current);
         return { expiresAt: current.expires };
       }
       if (action !== 'open') throw fail(400, '未知画面操作。');
@@ -90,11 +99,10 @@ function createDesktopProxy({ enabled, control, pairingExpiresAt, password = des
       const secret = password();
       if (!secret) throw fail(503, '微信画面服务尚未就绪，请稍后重试。');
       const id = randomBytes(24).toString('hex');
-      const current = { id, owner: 'desktop-' + id, port, expires: Date.now() + ttl, sockets: new Set(),
+      const current = { id, owner: 'desktop-' + id, port, expires: 0, sockets: new Set(),
         authorization: 'Basic ' + Buffer.from(`${process.env.SELKIES_BASIC_AUTH_USER || 'whale'}:${secret}`).toString('base64') };
-      await runtime('control-claim', { owner: current.owner, ttlSeconds: 90 });
+      await claim(req, res, current);
       session = current;
-      setCookie(req, res, id, 90);
       return { url: prefix, expiresAt: current.expires };
     } finally { changing = false; }
   }

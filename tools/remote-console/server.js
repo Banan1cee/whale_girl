@@ -6,7 +6,7 @@ const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { actions, appRoot, launcherControl } = require('./launcher-control');
-const { linuxControl } = require('./linux-adapter');
+const { linuxControl, linuxDiagnostics } = require('./linux-adapter');
 const { createDesktopProxy, sameSite } = require('./desktop-proxy');
 const consoleInstance = createHash('sha256').update(path.resolve(__dirname).toUpperCase()).digest('hex');
 
@@ -234,13 +234,14 @@ function groupBoolean(value, fallback) {
   return fallback;
 }
 
-function editableConfig(config) {
+function editableConfig(config, managed = new Map()) {
   if (!config) return null;
   return configGroups.map(([page, label, fields]) => ({
     page,
     label,
     fields: fields.flatMap(([key, name, min, max, step]) => {
-      const value = key.split('.').reduce((part, segment) => part?.[segment], config);
+      const value = managed.has(key) ? managed.get(key)
+        : key.split('.').reduce((part, segment) => part?.[segment], config);
       if (value === undefined || value === null) return [];
       if (min === 'bool') return [{ key, name, type: 'bool', value: groupBoolean(value, false) }];
       if (min === 'text') return typeof value === 'string' ? [{ key, name, type: min, max, value }] : [];
@@ -252,7 +253,7 @@ function editableConfig(config) {
       if (typeof value !== 'number' && typeof value !== 'string') return [];
       const number = typeof value === 'string' && !value.trim() ? NaN : Number(value);
       return Number.isFinite(number) ? [{ key, name, type: 'number', min, max, step, value: number }] : [];
-    }),
+    }).map(field => managed.has(field.key) ? { ...field, managed: true } : field),
   })).filter(section => section.fields.length);
 }
 const count = value => Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
@@ -309,10 +310,15 @@ function project(status, presets, persona, features) {
 
 function createConsole({ token, whalePort = 8787, controlLauncher = launcherControl, managedOffline = false,
   discoverWhalePort = false, pairingExpiresAt = 0, linuxRuntime = process.env.WHALE_LINUX_RUNTIME === '1',
+  linuxManagedSettings = process.env.WHALE_LINUX_MANAGED_SETTINGS,
   desktopPassword, linuxText = process.env.WHALE_MOMENTS_TEXT === '1', kernelViaLauncher = false }) {
   if (!/^[a-f0-9]{48}$/.test(token)) throw new Error('Invalid console pairing key');
   if (!Number.isInteger(whalePort) || whalePort < 1 || whalePort > 65535) throw new Error('Invalid Whale Girl port');
   const expected = Buffer.from('Bearer ' + token);
+  // 部署参数优先于原数据卷中的配置。只在网页投影中覆盖，不改写磁盘上的选择。
+  const managed = new Map(linuxRuntime && linuxManagedSettings
+    ? Object.entries(JSON.parse(linuxManagedSettings)).filter(([key]) => key.startsWith('linux.') && settings.has(key))
+    : []);
   const desktop = createDesktopProxy({ enabled: linuxRuntime, control: controlLauncher,
     pairingExpiresAt, password: desktopPassword });
   let writing = false;
@@ -617,7 +623,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
 
   async function editor() {
     const response = await whale('/api/config');
-    return { groups: editableConfig(response.config) };
+    return { groups: editableConfig(response.config, managed) };
   }
 
   async function launcherFeature(action, data) {
@@ -648,6 +654,8 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         ...(linuxRuntime && state.runtime ? { runtime: {
           overall: cleanText(state.runtime.overall, 40),
           profile: cleanText(state.runtime.profile, 40),
+          serviceManager: state.runtime.serviceManager === 'docker' ? 'docker' : 'systemd',
+          bridgeWaitingLogin: state.runtime.bridgeWaitingLogin === true,
           browserDesktop: state.runtime.browserDesktop === true,
           restartRequired: state.runtime.restartRequired === true,
           restartPending: state.runtime.restartPending === true,
@@ -662,7 +670,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         sessionId: Number.isInteger(state.sessionId) ? state.sessionId : null,
         keepAwake: ['off', 'system', 'display'].includes(state.keepAwake) ? state.keepAwake : 'off',
         remoteProcessLaunch: state.remoteProcessLaunch === true,
-        autoStart: state.autoStart === true,
+        autoStart: linuxRuntime && state.autoStart == null ? null : state.autoStart === true,
         processLaunchAllowed: state.processLaunchAllowed === true,
         hostname: cleanText(state.hostname, 120),
         uptimeSeconds: count(state.uptimeSeconds),
@@ -739,7 +747,8 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
             overall: cleanText(hostState.data.runtime?.overall, 32),
             profile: cleanText(hostState.data.runtime?.profile, 64),
             sessionMode: cleanText(hostState.data.runtime?.sessionMode, 64),
-            autoStart: hostState.data.autoStart === true,
+            autoStart: hostState.data.autoStart == null ? null : hostState.data.autoStart === true,
+            serviceManager: hostState.data.runtime?.serviceManager === 'docker' ? 'docker' : 'systemd',
             browserDesktop: hostState.data.runtime?.browserDesktop === true,
             streamPort: Number(hostState.data.runtime?.ports?.stream || 3001),
             restartRequired: hostState.data.runtime?.restartRequired === true,
@@ -1119,9 +1128,9 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         baseUrl: visibleUrl(current.baseUrl),
         hasKey: current.hasKey === true,
         thinking: current.thinking === true,
-        providers: Object.entries(current.providers || {}).map(([id, option]) => ({
+        providers: Object.entries(current.providers || {}).filter(([id]) => id !== 'tju' || current.provider === id).map(([id, option]) => ({
           id: cleanText(id, 32),
-          label: cleanText(option.label),
+          label: cleanText(option.group ? '【' + option.group + '】' + option.label : option.label),
           model: cleanText(option.model, 80),
           baseUrl: visibleUrl(option.baseUrl),
           thinking: option.thinking === true,
@@ -1172,6 +1181,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         if (!setting || !(setting.accepts?.(data.value) ?? typeof data.value === 'boolean')) {
           throw fail(400, '这个设置不支持远程修改，或该值超出范围。');
         }
+        if (managed.has(data.key)) throw fail(409, '该项由部署配置指定，请在 Docker Compose 或系统服务中修改。');
         if (linuxRuntime && data.key.startsWith('linux.')) {
           const result = await controlLauncher('configuration-save', {
             path: setting.path, body: setting.payload(data.value),
@@ -1257,6 +1267,12 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         let result;
         try { result = await controlLauncher(action); }
         catch (error) { return json(res, 503, { error: error.message }); }
+        if (isDiagnosis && linuxRuntime && result?.ok) {
+          const runtime = result.data;
+          if (!runtime?.components) throw fail(503, '无法读取 Linux 运行状态。');
+          const status = runtime.components.kernel?.running ? await whale('/api/status').catch(() => null) : null;
+          result = linuxDiagnostics(runtime, status);
+        }
         return json(res, result?.ok ? 200 : 409, result || { error: '启动器没有返回结果。' });
       }
       await update(req, isPersona);

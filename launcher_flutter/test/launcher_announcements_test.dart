@@ -58,6 +58,33 @@ void main() {
     return file;
   }
 
+  test('旧版微信安装公告和指定 Windows 的公告不会引导 Linux 下载 Windows 微信', () async {
+    final raw = feedJson([
+      item('generic', '通用通知'),
+      item('legacy', '微信版本兼容性提醒',
+          action: 'open_url',
+          url: 'https://github.com/cscnk52/wechat-windows-versions'),
+      {
+        ...item('win', 'Windows 版本说明'),
+        'platforms': ['windows']
+      },
+      {
+        ...item('linux', 'Linux 版本说明'),
+        'platforms': ['linux']
+      },
+    ]);
+    await writeCache(raw);
+    for (final os in ['linux', 'windows']) {
+      final notices = await LauncherAnnouncements(dir.path,
+          operatingSystem: os, sources: const []).load();
+      expect(
+          notices.map((n) => n.id),
+          unorderedEquals(os == 'linux'
+              ? ['generic', 'linux']
+              : ['generic', 'legacy', 'win']));
+    }
+  });
+
   test('announcement local override loads without kernel or network', () async {
     await writeLocal('''
       {"schema":1,"manifest_version":1,"announcements":[

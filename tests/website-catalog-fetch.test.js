@@ -110,6 +110,7 @@ test('插件声明的兼容上界一路带到官网，不再只显示下界', as
   t.after(() => fs.rmSync(output, { recursive: true, force: true }));
   buildSite({ root: path.resolve(__dirname, '..'), output, data });
   const detail = fs.readFileSync(path.join(output, 'plugins/example-tool/index.html'), 'utf8');
+  assert.match(detail, /契约代次 1[\s\S]*?4\.1\.5 – 4\.3\.9[\s\S]*?契约代次 2[\s\S]*?1\.0\.0 及以上/);
   assert.match(detail, /最高声明版本是 4\.3\.9/);
   assert.match(detail, /4\.3\.0 – 4\.3\.9/);
   const card = fs.readFileSync(path.join(output, 'plugins/index.html'), 'utf8');

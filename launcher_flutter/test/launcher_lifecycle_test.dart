@@ -302,12 +302,14 @@ class _ManagedPlatform extends LauncherPlatform {
   int shutdowns = 0;
   bool ignoreStop = false;
   int? reportedKernel;
+  String bridgeState = 'running';
+  int statusRequests = 0;
 
   LauncherRuntimeSnapshot get status => LauncherRuntimeSnapshot(
         nodeUp: kernel > 0,
         nodeReady: kernel > 0,
         kernelPid: kernel,
-        bridgeOnline: bridge > 0,
+        bridgeOnline: bridge > 0 && bridgeState == 'running',
         bridgeLastSeenSeconds: bridge > 0 ? 4 : -1,
       );
 
@@ -317,7 +319,11 @@ class _ManagedPlatform extends LauncherPlatform {
         'ok': kernel != 0,
         'components': {
           'kernel': {'running': kernel > 0, 'pid': reportedKernel ?? kernel},
-          'bridge': {'running': bridge > 0, 'pid': bridge},
+          'bridge': {
+            'running': bridge > 0,
+            'pid': bridge,
+            'state': bridgeState
+          },
         },
       };
 
@@ -325,8 +331,13 @@ class _ManagedPlatform extends LauncherPlatform {
   Future<String> linuxCloseAction() async => 'keep-running';
 
   @override
-  Future<LauncherProcessInfo> startLinuxRuntime() async =>
-      LauncherProcessInfo.remote(label: 'Linux runtime');
+  Future<Map<String, dynamic>> linuxRuntimeStatus() async {
+    statusRequests++;
+    return response;
+  }
+
+  @override
+  Future<Map<String, dynamic>> startLinuxRuntime() async => response;
 
   @override
   Future<Map<String, dynamic>> stopLinuxRuntime() async {
@@ -645,6 +656,45 @@ void main() {
       );
       addTearDown(app.dispose);
       await app.refreshStatus();
+    });
+
+    test('重开窗口首次有效响应只显示同一内核的微信等待原因', () async {
+      // 已连接的原窗口也查询一次自动操作状态。新窗口只允许额外发出一次查询。
+      expect(platform.statusRequests, 1);
+      platform.bridgeState = 'waiting-client';
+      final reopened = LauncherAppController(
+        platform: platform,
+        api: _LifecycleApi(() async => platform.status),
+      );
+      addTearDown(reopened.dispose);
+      await reopened.refreshStatus();
+      expect(platform.statusRequests, 2);
+      expect(reopened.linuxBridgeHint, contains('安装 Linux 微信'));
+      expect(reopened.snapshot.bridgeOnline, isFalse);
+
+      platform.reportedKernel = platform.kernel + 1;
+      await reopened.refreshStatus();
+      expect(reopened.linuxBridgeHint, isNull);
+    });
+
+    test('内核启动后等待安装或登录微信时，不能把桥接报成就绪', () async {
+      for (final state in ['waiting-client', 'waiting-login']) {
+        platform.bridgeState = state;
+        final before = platform.statusRequests;
+        await app.startAll();
+        expect(platform.statusRequests, before, reason: '启动回包中已经有同一进程的桥接状态');
+        expect(app.snapshot.nodeReady, isTrue);
+        expect(app.snapshot.bridgeOnline, isFalse);
+        expect(
+            app.statusText, contains(state == 'waiting-client' ? '安装' : '登录'));
+        expect(app.statusText, isNot(contains('已就绪')));
+        final hint = app.linuxBridgeHint!;
+        await app.refreshStatus();
+        expect(app.logs.where((line) => line.contains(hint)), hasLength(1));
+      }
+      platform.reportedKernel = 960;
+      await app.startAll();
+      expect(app.statusText, isNot(contains('登录')));
     });
 
     test('重开窗口后显式停止只发一次 stop-kernel，保留后台的关闭策略不变', () async {

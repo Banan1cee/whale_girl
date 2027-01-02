@@ -31,6 +31,8 @@ class BridgeModuleContracts(unittest.TestCase):
     def sticker_environment(self):
         fixture = sticker_tests.BridgeContractTest()
         fixture.setUp()
+        # 此处只验证前台图片路径，不探测本机的 Windows 微信版本。
+        fixture.env['BACKGROUND_SEND'] = False
         return fixture.send_environment(), fixture
 
     def test_node_image_jobs_pass_bridge_path_validation(self):

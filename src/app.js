@@ -45,7 +45,7 @@ const { createStreamingChat } = require('./services/streamingChat');
 const { isPluginTaskAuthorized } = require('./services/pluginTaskAuthorization');
 const { sendDenial } = require('./core/wechatSendPolicy');
 
-const VERSION = require('../package.json').version;
+const { coreVersion, packageVersion: VERSION } = require('./infra/runtimeVersion');
 
 function submittedForDispatch(result) {
   const reply = Boolean(result && result.action === 'reply');
@@ -146,7 +146,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     store,
     startedAt: Date.now(),
     version: VERSION,
-    coreVersion: VERSION,
+    coreVersion,
     packageVersion: String(env.WHALE_PACKAGE_VERSION || VERSION),
     platform: process.platform,
     loopProbe,
@@ -199,7 +199,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   });
   runtime.trace = trace;
   runtime.locationProbe = location.createLocationService();
-  runtime.bot = new Bot({ config, store, llm: runtime.llm, logger: child('pipeline'), trace, locationProbe: runtime.locationProbe, version: VERSION });
+  runtime.bot = new Bot({ config, store, llm: runtime.llm, logger: child('pipeline'), trace, locationProbe: runtime.locationProbe, version: coreVersion });
   // 主人问起日记时，聊天模型通过 [[diary:日期]] 标记读取；不给它直接塞全文。
   runtime.bot.diary = runtime.diary;
   // 本机所在地：后台探一次（Windows 定位服务优先，挂 VPN 也准），之后定期刷新。

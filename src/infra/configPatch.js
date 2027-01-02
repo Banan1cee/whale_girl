@@ -6,7 +6,7 @@ const path = require('node:path');
 const { loadConfig, DEFAULT_CONFIG } = require('./config');
 const { getByPath } = require('./objpath');
 const { describeError } = require('./errors');
-const { replaceFileAtomicSync } = require('./atomicFile');
+const { writeConfigFile } = require('./configPath');
 const {
   SECRET_PATHS,
   isPlainObject,
@@ -94,7 +94,7 @@ function clearSettingsShadow(runtime, paths) {
   }
   if (cleared.length) {
     try {
-      replaceFileAtomicSync(file, JSON.stringify(cur, null, 2), 'utf8');
+      writeConfigFile(file, JSON.stringify(cur, null, 2));
     } catch (err) {
       runtime.logger?.error?.('清理 settings.json 覆盖项失败：' + describeError(err));
       // 没真正清掉就返回空，调用方不会假装“已清掉旧覆盖项”。
@@ -176,7 +176,7 @@ function reloadRuntimeConfig(runtime, raw) {
 function applyConfigPatch(runtime, patch) {
   const file = runtime.config.paths.configFile;
   // 只有从未读到配置的首次保存才允许新建。编辑器替换文件时不能从空对象覆盖原设置。
-  const raw = readRawConfig(file, !runtime.config.configExists);
+  const raw = readRawConfig(file, !runtime.config.configExists, runtime.config.initialConfig);
   const pending = prepareConfigPatch(runtime.config, patch);
   const changed = pending.map(([p]) => p);
   if (!changed.length) return { changed, cleared: [] };
@@ -205,7 +205,7 @@ function clearSecrets(runtime, paths) {
   }
 
   const file = runtime.config.paths.configFile;
-  const raw = readRawConfig(file, !runtime.config.configExists);
+  const raw = readRawConfig(file, !runtime.config.configExists, runtime.config.initialConfig);
   let changed = false;
   for (const p of list) {
     if (deleteByPath(raw, p)) {
@@ -213,7 +213,7 @@ function clearSecrets(runtime, paths) {
       changed = true;
     }
   }
-  if (changed) replaceFileAtomicSync(file, JSON.stringify(raw, null, 2) + '\n', 'utf8');
+  if (changed) writeConfigFile(file, JSON.stringify(raw, null, 2) + '\n');
 
   // settings.json 只有同路径的旧覆盖项才删；不去猜顶层 apiKey，免得误删聊天 Key。
   const settingsFile = runtime.config.paths.settingsFile;
@@ -239,7 +239,7 @@ function clearSecrets(runtime, paths) {
         }
       }
     }
-    if (settingsChanged) replaceFileAtomicSync(settingsFile, JSON.stringify(st, null, 2), 'utf8');
+    if (settingsChanged) writeConfigFile(settingsFile, JSON.stringify(st, null, 2));
   } catch { /* 没有 settings.json 或写不了：config 已经清掉，运行时会以后者为准 */ }
 
   reloadRuntimeConfig(runtime, raw);

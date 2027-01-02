@@ -59,8 +59,35 @@ test('逐平台取有对应资产的最高稳定版，桌面和服务端不串�
   assert.equal(feeds.macos.latest, '1.2.0');
   assert.equal(feeds.android.latest, null);
   assert.equal(selectUpdate('docker', '0.9.9', feeds.docker).available, true);
-  assert.match(selectUpdate('linux', '0.1.0', feeds.linux, '22.0.0').download, /-slim\.tar\.gz$/);
+  for (const version of ['24.24.0', '24.24.1', '25.0.0']) {
+    assert.match(selectUpdate('linux', '0.1.0', feeds.linux, version).download, /-slim\.tar\.gz$/);
+  }
+  for (const version of ['22.24.0', '24.23.99', '24.24.0-rc.1', 'invalid']) {
+    assert.match(selectUpdate('linux', '0.1.0', feeds.linux, version).download, /0\.3\.0\.tar\.gz$/);
+  }
   assert.match(selectUpdate('linux', '0.1.0', feeds.linux, '20.0.0').download, /0\.3\.0\.tar\.gz$/);
   assert.equal(selectUpdate('linux', '0.3.0', feeds.linux).available, false);
   assert.throws(() => selectUpdate('docker', '0.1.0', feeds.linux));
+});
+
+test('Linux 发布包保留内核兼容版本，更新仍使用 Linux 独立版本', t => {
+  const { execFileSync } = require('node:child_process');
+  const root = fixture();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'package.json');
+  const script = require.resolve('../scripts/platform-version');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    execFileSync(process.execPath, [script, 'linux', '--stage', file]);
+    const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(pkg.version, resolvePlatform('linux').version);
+    assert.equal(pkg.coreVersion, require('../package.json').version);
+    assert.equal(pkg.updateEpoch, 0);
+  }
+  fs.mkdirSync(path.join(root, 'src', 'infra'), { recursive: true });
+  const runtime = path.join(root, 'src', 'infra', 'runtimeVersion.js');
+  fs.copyFileSync(require.resolve('../src/infra/runtimeVersion'), runtime);
+  assert.deepEqual(require(runtime), {
+    coreVersion: require('../package.json').version,
+    packageVersion: resolvePlatform('linux').version,
+  });
 });
