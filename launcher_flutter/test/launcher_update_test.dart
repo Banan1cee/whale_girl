@@ -10,6 +10,12 @@ import 'package:whale_launcher/data/api/launcher_update_policy.dart';
 import 'package:whale_launcher/data/api/remote_feed.dart';
 
 void main() {
+  late Directory downloads;
+  setUp(() async {
+    downloads = await Directory.systemTemp.createTemp('wg-downloads-');
+    addTearDown(() => downloads.delete(recursive: true));
+  });
+
   test('精确强制名单、熔断、旧清单时间和跨代策略互不串用', () {
     LauncherUpdate parse(Map<String, dynamic> fields) => LauncherUpdate.parse(
         jsonEncode({'latest': '4.6.4', 'epoch': 1, ...fields}))!;
@@ -91,13 +97,13 @@ void main() {
           ? http.Response('$hash  $file', 200)
           : http.Response.bytes(bytes, 200);
     });
-    final setup = await WindowsUpdate(update, client).download((_) {});
-    addTearDown(() => setup.parent.delete(recursive: true));
+    final setup = await WindowsUpdate(update, client, downloads: downloads)
+        .download((_) {});
     expect(requests, [
       '$base/download/$tag/SHA256SUMS.txt',
       '$base/download/$tag/$file',
     ]);
-    expect(await setup.readAsBytes(), bytes);
+    expect(await setup.file.readAsBytes(), bytes);
   });
 
   test('platform tags and file names must match the running client', () {
@@ -168,21 +174,22 @@ void main() {
     }
     const slim = 'whale-girl-4.4.1-slim.exe';
     final update = LauncherUpdate('4.4.1', 1, '', '', 0, hash);
+    var serial = 0;
     Future<String> download(bool includeSlim,
         {bool forceFull = false, int? size}) async {
       final client = MockClient((req) async => req.url.path.endsWith('.txt')
           ? http.Response(
               includeSlim ? '$hash  $name\n$hash  $slim' : '$hash  $name', 200)
           : http.Response.bytes(bytes, 200));
-      final file = await WindowsUpdate(
+      final installer = await WindowsUpdate(
               size == null
                   ? update
                   : LauncherUpdate('4.4.1', 1, '', '', 0, hash, 'windows', '',
                       {'slim': ReleasePackage(slim, size, hash)}),
-              client)
+              client,
+              downloads: Directory('${downloads.path}/${serial++}'))
           .download((_) {}, root: root.path, forceFull: forceFull);
-      addTearDown(() => file.parent.delete(recursive: true));
-      return file.uri.pathSegments.last;
+      return installer.file.uri.pathSegments.last;
     }
 
     expect(await download(true), slim);
@@ -207,9 +214,9 @@ void main() {
       }
       return http.Response.bytes(bytes, 200);
     });
-    final setup = await WindowsUpdate(release, client).download((_) {});
-    addTearDown(() => setup.parent.delete(recursive: true));
-    expect(await setup.readAsBytes(), bytes);
+    final setup = await WindowsUpdate(release, client, downloads: downloads)
+        .download((_) {});
+    expect(await setup.file.readAsBytes(), bytes);
   });
 
   test('download reports bytes without content length', () async {
@@ -221,8 +228,8 @@ void main() {
                 : bytes),
             200));
     addTearDown(client.close);
-    final setup = await WindowsUpdate(release, client).download(messages.add);
-    addTearDown(() => setup.parent.delete(recursive: true));
+    await WindowsUpdate(release, client, downloads: downloads)
+        .download(messages.add);
     expect(messages, contains('正在连接官方下载源…'));
     expect(messages.any((m) => m.contains('MB（总大小未知）')), isTrue);
   });
@@ -234,7 +241,8 @@ void main() {
     final client = MockClient((req) async => http.Response(
         req.url.path.endsWith('.txt') ? '$hash  $name' : 'broken', 200));
     await expectLater(
-        WindowsUpdate(release, client).download((_) {}), throwsFormatException);
+        WindowsUpdate(release, client, downloads: downloads).download((_) {}),
+        throwsFormatException);
   });
 
   test('popup keeps summary and details separate', () {

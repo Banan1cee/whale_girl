@@ -50,7 +50,8 @@
 | 记忆备份 | `data/backups/` | 记忆、人设预设、`persona.json`、`care-state.json`、`share-state.json` 与脱敏后的 `settings.json`（自动快照不含 Key） | 防误删；默认最多 20 份，总量超过 300 MB 时清理较旧快照 |
 | 微信本地数据 | 微信自己的数据库目录 | 微信 4.x 的本地聊天数据库 | 桥接以只读方式解密读取；程序不会把它上传给维护者 |
 | 桥接临时文件 | `%TEMP%\wechatauto_db\`、`%LOCALAPPDATA%\wechatauto_keys\` | 解密后的临时数据库工作副本、数据库密钥缓存 | 读取微信消息；由桥接和微信自动化库管理 |
-| 更新状态 | `%LOCALAPPDATA%\WhaleGirl\update-state.json` | 最近一次更新清单缓存 | 断网时判断更新策略；可删除 |
+| 旧版 WPF 更新状态 | `%LOCALAPPDATA%\WhaleGirl\update-state.json` | 旧版的更新清单缓存 | 可删除。Flutter 启动器只在进程内缓存检查结果 1 分钟 |
+| Windows 更新安装包 | 系统“下载”文件夹 | 通过校验的完整包或精简包 | 安装后保留，方便重试。检查更新时仅核对目标版本的候选文件，可自行删除 |
 | 诊断包 | 由你点击「导出日志」生成 | 运行环境、账号/窗口现场、消息统计、脱敏后的配置、日志；默认不含消息原文和第三方库日志 | 只在导出时生成；勾选「包含原文」才会带最近 30 分钟消息正文，是否发送由你决定 |
 | 朋友圈 | `data/moments/latest.json`、`state.json`、`auto-comment-<账号哈希>.json`、`comments/<账号哈希>.json`、`publish-state.json`、`post-images/`、`incoming/` | 最近一次读取的快照（动态 id、昵称、正文、时间、媒体数量和是否本人/已点赞的布尔值）；自动点赞的已尝试/已点赞 id 与计数；主动评论的动态 id、时间、状态和字数日志（不含动态正文与评论）；评论助手记录中的动态与评论正文、作者昵称/ID、回复草稿和结果；发表状态（日期、计数、状态/错误码、文案哈希、配图分类，不含草稿全文）；发表配图与自动评论时解密出的本地缓存配图 | 用于读取、自动点赞/评论、评论助手和实验性发表；不写入聊天记忆；直到你删除对应文件或整个 `data/moments/` |
 | 启动器缓存 | 启动器数据目录中的 `announcements-cache.json`、`announcements.json`、`announcements-state.json`、`launcher-ui.json` 等 | 公告 JSON 的缓存或本地覆盖文件、已读公告 ID 与已读时间（最多保留 500 条）、界面偏好 | 离线展示公告、避免同一条公告反复弹窗或计未读、记住界面；直到删除，已读记录不会上传 |
@@ -86,7 +87,7 @@
 | 天气 | Open-Meteo 地理编码与预报接口 | 城市名或经纬度、预报参数 | 查询今明两天常规天气 |
 | 所在地探测 | Windows 定位服务；BigDataCloud；`ipinfo.io`；Open-Meteo 地理编码 | ① 本机定位请求；② 经纬度；③ 出口 IP；④ 城市名 | 环境块开启且未手填地点（默认自动探测，可关） |
 | 读链接 | 链接指向的网站 | 该 URL 和常规请求头；返回的网页内容会作为本轮资料，可能随提示词发往你配置的模型 | 消息里有链接且链接读取开启 |
-| 检查/下载更新 | GitHub（`github.com/Banan1cee/whale_girl` Releases、`raw.githubusercontent.com`）、`cdn.jsdelivr.net`、`gh-proxy.com`、`ghfast.top` 等镜像 | 版本清单或安装包请求；不含聊天内容 | 启动器检查更新或你点击更新 |
+| 检查/下载更新 | GitHub（`github.com/Banan1cee/whale_girl` Releases、`raw.githubusercontent.com`）、`wgirl.zyyc.cc`、`gh-proxy.com`、`ghproxy.net`、`ghfast.top` | 版本清单、校验清单、测速或安装包分片请求，不含聊天内容和本机路径 | 启动器检查版本。点击更新后，自动测速会访问多个下载源，手动选择时只从指定来源传输安装包 |
 | 公告 | `raw.githubusercontent.com`、`cdn.jsdelivr.net`、项目官网 `wgirl.zyyc.cc` | 获取静态公告 JSON；不发送聊天内容或已读记录 | 桌面启动器启动时、运行期间每 6 小时静默检查，以及启动读取失败后点击通知入口重试时；结果缓存在启动器数据目录 |
 | 插件市场 / 主题市场 | `raw.githubusercontent.com`（`Muzi0336/WG-plugins` 目录与安装包）、`cdn.jsdelivr.net`、`gh-proxy.com`、`ghfast.top` 等镜像、`api.github.com`（仅公开评论数）；收藏服务 `whalegirl-market-favorites.chrisgao0312.workers.dev`（Cloudflare Worker） | 市场目录、插件/主题 ZIP、签名和校验文件；公开 Issue 计数。收藏服务：本机随机生成的 64 位收藏标识（作 Bearer 凭据，存放在插件目录 `data/plugins/` 下的 `market-favorites.key`；目录不可写时按启动器回退位置保存）、当前目录中各插件/主题 ID 的查询，以及点收藏/取消收藏时提交的插件 ID 和布尔状态；用于按该标识保存你的收藏并汇总总数。点击「评论」会在外部浏览器打开 GitHub Issue。不发送聊天、账号或 Key | 打开或刷新插件/主题市场、安装/更新、收藏时；汇总插件只把用户确认的所选日期聊天片段交给已配置的模型 |
 | 外部网关 | 你配置的 `gateway.*.outboundUrl` | 回复文本、会话标识、消息类型等 | 你配置了出站网关并产生回复 |
