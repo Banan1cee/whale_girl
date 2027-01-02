@@ -46,6 +46,7 @@ function loadServer(createRuntime, { failListen = false, events, lockState } = {
     },
     './src/infra/probe': { now: () => 0, ms: () => 0, emit() {} },
     './src/infra/parentGuard': { watchParentPipe() {} },
+    './src/infra/nodeRuntime': { supported: () => true },
     './src/infra/errors': { describeError: error => String(error?.message || error) },
     './src/memory/dataLock': { acquire() {
       events.push('lock-acquired');
@@ -140,7 +141,7 @@ function loadRuntimeWithPostRelayFailure({ relay, failure }) {
     './services/streamingChat': { createStreamingChat: () => async () => ({}) },
     './services/pluginTaskAuthorization': { isPluginTaskAuthorized: () => false },
     './core/wechatSendPolicy': { sendDenial: () => null },
-    '../package.json': { version: 'fixture' },
+    './infra/runtimeVersion': { coreVersion: 'fixture', packageVersion: 'fixture' },
   };
   const box = { exports: {} };
   vm.runInNewContext(source, {

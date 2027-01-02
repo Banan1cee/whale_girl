@@ -1180,9 +1180,11 @@ class _SettingsPageState extends State<SettingsPage> {
           'apiKey',
           FieldRow(
             label: 'API Key',
-            note: _apiKey.text.isEmpty
-                ? '已保存：${_settings['keyMasked'] ?? '未设置'}；留空保留'
-                : '只保存到本机配置',
+            note: _apiKey.text.isNotEmpty
+                ? '只保存到本机配置'
+                : _settings['hasKey'] == true
+                    ? '已设置 ${_settings['keyMasked'] ?? ''}，留空保留'
+                    : '尚未设置 API Key',
             child: LauncherField(
               controller: _apiKey,
               hint: '输入新 Key 后保存',

@@ -38,6 +38,43 @@ class DeploymentVerifyTests(unittest.TestCase):
              patch.object(verifier, 'check_client_version', return_value=SimpleNamespace(version='4.1.13.29')):
             self.assertTrue(verifier.verify()['ok'])
 
+    def test_login_timeout_preserves_runtime_checks_and_fails_without_requesting_a_qr(self):
+        client = Mock()
+        client.request.side_effect = [
+            self.status(), verifier.ControlError('ui_probe_timeout', 'private worker log')
+        ]
+        with patch.object(verifier, '_runtime_client', return_value=client), \
+                patch.object(verifier, 'check_client_version', return_value=SimpleNamespace(version='4.1.13.29')):
+            result = verifier.verify(require_login=True, require_qr=True)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['error'], 'ui_probe_timeout')
+        checks = {c['name']: c for c in result['checks']}
+        self.assertTrue(checks['runtime']['ok'])
+        self.assertTrue(checks['wechat-version']['ok'])
+        self.assertFalse(checks['login-probe']['ok'])
+        self.assertEqual(checks['login-probe']['reason'], 'ui_probe_timeout')
+        self.assertFalse(checks['logged-in']['ok'])
+        self.assertFalse(checks['login-qr']['ok'])
+        self.assertNotIn('private', str(result))
+        self.assertEqual(client.request.call_count, 2)
+
+    def test_missing_qr_preserves_other_checks_and_never_prints_payload(self):
+        client = Mock()
+        login = {'status': 'verification_required', 'reason': 'login_network_unavailable'}
+        for qr, reason in ((verifier.ControlError('qr_not_visible', 'private'), 'qr_not_visible'),
+                           ({'mime': 'image/png', 'data': 'private!'}, 'invalid_qr')):
+            with self.subTest(reason=reason):
+                client.request.side_effect = [self.status(), login, qr]
+                with patch.object(verifier, '_runtime_client', return_value=client) as factory, \
+                        patch.object(verifier, 'check_client_version', return_value=SimpleNamespace(version='4.1.13.29')):
+                    result = verifier.verify(require_qr=True)
+                self.assertGreaterEqual(factory.call_args.kwargs['timeout'], 20)
+                self.assertFalse(result['ok'])
+                self.assertTrue(result['checks'][0]['ok'])
+                self.assertEqual(result['checks'][-2]['reason'], login['reason'])
+                self.assertEqual(result['checks'][-1], {'name': 'login-qr', 'ok': False, 'reason': reason})
+                self.assertNotIn('private', str(result))
+
     def test_degraded_runtime_and_wrong_profile_fail_acceptance(self):
         status = self.status()
         status["overall"] = "degraded"

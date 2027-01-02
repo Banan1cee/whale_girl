@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import signal
 import sys
@@ -17,7 +18,7 @@ from .atspi import AtspiBridgeError, AtspiWechat, is_filehelper_title
 from .capabilities import image_ffmpeg
 from .moments import poll as poll_moments
 from .catalog import CatalogError, ChatCatalog, contacts_from_workdir
-from .contracts import control_paths
+from .contracts import control_paths, validate_linux_config
 from .kernel_http import LocalKernel
 from .kernel_ipc import KernelEndpoint
 from .db import (
@@ -50,9 +51,12 @@ from .readback import (
     confirm_send,
 )
 from .runtime_control import ControlLease
-from .settings import inbound_token, load_config, sending_enabled
+from .settings import (
+    clean_bubbles, inbound_token, load_config, readback_seconds,
+    sending_enabled, text_method, unbound_account_allowed,
+)
 from .ui_jobs import UiJobError, UiJobStore, _job_id, text_job_rows
-from .version_gate import check_client_version
+from .version_gate import ClientInfo, ClientMissingError, check_client_version
 
 STOP = False
 STATE_VERSION = 2
@@ -672,6 +676,14 @@ def reconcile_db_outbox(record: dict, *, msg_id: str, target_id: str,
             or not isinstance(keys, list) or any(not isinstance(key, str) for key in keys)
             or not bubbles):
         return None
+    if record.get("voice") is True:
+        started = record.get("voiceAt")
+        if not isinstance(started, (float, int)) or not 0 <= time.time() - started <= 120:
+            return None
+        evidence = confirm_media_send(SendBaseline(tuple(cursor), frozenset(keys)), rows,
+                                      own_username=own_username, kinds=("语音", "voice"),
+                                      submitted=True, target_username=username)
+        return "confirmed" if evidence.get("status") == "confirmed" else None
     job_id = _job_id(target_id, msg_id)
     snapshot = jobs.snapshot()
     job = next((j for j in snapshot["jobs"] if j.get("id") == job_id), None)
@@ -721,8 +733,84 @@ def _inbound_payload(title: str, text: str, msg_id: str) -> dict:
     }
 
 
+def _delivery_ack(record, msg_id, token):
+    delivery = record.get("deliveryId")
+    if not isinstance(delivery, str) or not re.fullmatch(r"[0-9a-f]{32}", delivery):
+        return
+    status = record.get("status")
+    if status not in {"confirmed", "sticker_finished", "uncertain"}:
+        return
+    try:
+        _post("/api/bridge/delivery-ack", {
+            "deliveryId": delivery, "msgId": msg_id,
+            "status": "uncertain" if status == "uncertain" else "done",
+            "note": ("voice_" if record.get("voice") else "reply_") + status,
+        }, token=token, timeout=3)
+    except Exception as exc:
+        print(f"[bridge] delivery ack failed type={type(exc).__name__}", flush=True)
+
+
+def _voice_reply(voice, target, plan, outbox, key, path, token, config):
+    record = outbox["items"][key]
+    if record.get("targetId") != target.stable_id or record.get("status") != "pending":
+        return "blocked"
+
+    def reserve(before):
+        # 录音开始前落盘，进程退出或未能回读均不能造成语音和文字双发。
+        record.update(voice=True, status="sending", voiceAt=time.time(),
+                      baseline={"cursor": list(before.cursor), "messageKeys": sorted(before.message_keys)})
+        write_outbox(outbox, path)
+
+    text = "\n".join(b.strip() for b in record["reply"]["bubbles"] if b.strip())
+    if not text:
+        return "send"
+    outcome = voice.deliver(target, text, plan, reserve=reserve,
+                            verify_seconds=min(6, readback_seconds(config)))
+    if not record.get("voice"):
+        return "send" if outcome == "failed" else "defer"
+    record["status"] = "confirmed" if outcome == "confirmed" else "uncertain"
+    write_outbox(outbox, path)
+    sticker = record["reply"].get("sticker")
+    if sticker and sticker["chatUsername"] == target.username:
+        try:
+            _post("/api/stickers/cancel", sticker, token=token, timeout=3)
+        except Exception as exc:
+            print(f"[voice] sticker cancel failed type={type(exc).__name__}", flush=True)
+    return outbox_record_decision(record, True)
+
+
+def _handle_pat(result, target, client, navigator, allowed, can_submit, outbox, path, msg_id, token):
+    pat_id = result.get('patId')
+    if result.get('pat') is not True or not isinstance(pat_id, str) or not 0 < len(pat_id) <= 128:
+        return
+    identifier = outbox_key('pat', msg_id)
+    items = outbox['items']
+    if identifier in items:
+        return
+    ok = False
+    reason = 'pat_disabled'
+    if allowed and target.chat_type == 'private' and navigator is not None and can_submit():
+        # 回执超时不能导致重拍。先记录独立操作标记，文字和图片仍执行各自的送达核对。
+        items[identifier] = {'source': 'pat', 'status': 'confirmed'}
+        for key in [key for key, item in items.items()
+                    if isinstance(item, dict) and item.get('source') == 'pat'][:-256]:
+            del items[key]
+        write_outbox(outbox, path)
+        try:
+            navigator.select(target.stable_id)
+            ok = client.pat_contact(target.title, can_submit=can_submit) is True
+            reason = '' if ok else 'pat_action_rejected'
+        except Exception as exc:
+            reason = str(getattr(exc, 'code', 'pat_unavailable'))
+            print(f'[bridge] pat skipped type={type(exc).__name__}', flush=True)
+    try:
+        _post('/api/pat/ack', {'patId': pat_id, 'ok': ok, 'reason': reason}, token=token, timeout=4)
+    except Exception as exc:
+        print(f'[bridge] pat ack failed type={type(exc).__name__}', flush=True)
+
+
 def _send_reply(sender: AtspiWechat, title: str, result: dict, *,
-                can_submit=None, on_submitted=None) -> str:
+                can_submit=None, on_submitted=None, config=None) -> str:
     bubbles = result.get("bubbles")
     if not isinstance(bubbles, list):
         bubbles = [result.get("reply")] if result.get("reply") else []
@@ -735,7 +823,7 @@ def _send_reply(sender: AtspiWechat, title: str, result: dict, *,
         outcome = sender.send_text(
             bubble,
             title,
-            submit_method="auto",
+            submit_method=text_method(config or {}),
             verify_timeout=3.0,
         )
         if outcome.status in {"sent", "uncertain"} and on_submitted is not None:
@@ -933,6 +1021,7 @@ def process_due_reminders(
                 atspi,
                 target.title,
                 {"reply": content, "bubbles": bubbles},
+                config=load_config(),
             )
             submitted = submitted_result in {"sent", "uncertain"}
             evidence = {}
@@ -1321,7 +1410,35 @@ def process_sticker_queue(
     return changed
 
 
-def wait_for_account(config: dict) -> tuple[int, Account]:
+def _waiting_marker(state: str, reason: str) -> None:
+    _write_private_json(bridge_ready_file(), {
+        "ready": True,
+        "state": state,
+        "bridgeReady": False,
+        "pid": os.getpid(),
+        "at": time.time(),
+        "reason": reason,
+        "bodyLogged": False,
+    })
+
+
+def wait_for_client(config: dict) -> ClientInfo | None:
+    # 附着模式允许先配置鲸鲸再安装微信。版本不符、无法校验和托管启动仍须报错退出。
+    while not STOP:
+        try:
+            return check_client_version()
+        except ClientMissingError:
+            if '--supervised' not in sys.argv:
+                raise
+            linux = validate_linux_config(config.get('linux'))
+            if linux['profile'] != 'desktop' or linux['wechat']['mode'] != 'attached':
+                raise
+            _waiting_marker('waiting-client', 'wechat_client_missing')
+            time.sleep(2)
+    return None
+
+
+def wait_for_account(config: dict) -> tuple[int, Account] | None:
     """Keep the bridge alive while the managed client waits for login."""
     last_reason = "wechat_not_running"
     while not STOP:
@@ -1341,17 +1458,9 @@ def wait_for_account(config: dict) -> tuple[int, Account]:
             last_reason = "multiple_wechat_processes"
         else:
             last_reason = "wechat_not_running"
-        _write_private_json(bridge_ready_file(), {
-            "ready": True,
-            "state": "waiting-login",
-            "bridgeReady": False,
-            "pid": os.getpid(),
-            "at": time.time(),
-            "reason": last_reason,
-            "bodyLogged": False,
-        })
+        _waiting_marker('waiting-login', last_reason)
         time.sleep(2)
-    raise RuntimeError("bridge stopped while waiting for login")
+    return None
 
 
 def supervised_login_pending() -> bool:
@@ -1373,9 +1482,14 @@ def run() -> int:
         raise RuntimeError("内核正处于本地 IPC 模式，但未收到本地会话")
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
-    client = check_client_version()
+    client = wait_for_client(load_config())
+    if client is None:
+        return 0
     config = load_config()
-    pid, account = wait_for_account(config)
+    selected = wait_for_account(config)
+    if selected is None:
+        return 0
+    pid, account = selected
     _write_private_json(bridge_ready_file(), {
         'ready': True, 'state': 'initializing', 'bridgeReady': False,
         'pid': os.getpid(), 'at': time.time(), 'reason': 'database_initializing',
@@ -1440,6 +1554,8 @@ def run() -> int:
             return False
         accounts = find_accounts(configured_db_root(config))
         wanted = str((config.get("wechat") or {}).get("account") or "").strip()
+        if not wanted and not unbound_account_allowed(config, len(accounts)):
+            return False
         return ((not wanted or _select_account(accounts, config) == account)
                 and _active_accounts(pid, accounts) == [account])
 
@@ -1450,10 +1566,22 @@ def run() -> int:
         except (OSError, ValueError, TypeError, RuntimeError):
             return False
 
+    def voice_rows(username):
+        refresh_account(account, keys, workdir)
+        return read_messages(workdir, username, limit=100, strict=True)
+
+    # 服务器归档不携带桌面语音宿主，也不能消费同一用户的桌面试发请求。
+    voice = None
+    if (Path(__file__).with_name("voice_delivery.py").is_file()
+            and validate_linux_config(config.get("linux"))["profile"] == "desktop"):
+        from .voice_delivery import VoiceDelivery
+        voice = VoiceDelivery(atspi, navigator, can_submit, voice_rows, account.account.rsplit("_", 1)[0])
+
     while not STOP:
         if not _pid_is_wechat(pid):
             raise RuntimeError("微信进程已退出或 PID 已变化；桥接停止，不会重启微信")
         persona_names: tuple[str, ...] = ()
+        current_config = {}
         try:
             current_config = load_config()
             sender_enabled = sending_enabled(current_config)
@@ -1554,6 +1682,8 @@ def run() -> int:
             try:
                 if refresh_account(account, keys, workdir):
                     pass
+                if voice and sender_enabled and atspi_ready and navigator and control.auto_allowed():
+                    voice.poll_tests(catalog)
                 sessions = read_sessions(workdir, strict=True)
                 for session in sessions:
                     username = str(session.get("username") or "")
@@ -1609,11 +1739,13 @@ def run() -> int:
                             if record_decision == "blocked":
                                 break
                         if record_decision == "confirmed":
+                            _delivery_ack(record, msg_id, token)
                             _commit_db_entry(state, username, message)
                             entry = _db_entry(state, username)
                             outbox_cleanup.append(key)
                             changed = True
                             continue
+                        voice_plan = None
                         if record_decision == "new":
                             title = target.title
                             payload = database_inbound_payload(
@@ -1627,6 +1759,10 @@ def run() -> int:
                             result = _post("/webhook/wechat", payload, token=token)
                             if result.get("ok") is not True:
                                 raise RuntimeError("webhook business failure")
+                            if result.get('pat') is True:
+                                pat = (current_config.get('features') or {}).get('pat') is not False
+                                _handle_pat(result, target, atspi, navigator, sender_enabled and pat,
+                                            can_submit, outbox, outbox_path, msg_id, token)
                             if result.get("action") == "reply" and (result.get("reply") or result.get("stickerOnly")):
                                 key = put_outbox(
                                     outbox,
@@ -1638,14 +1774,27 @@ def run() -> int:
                                     target_id=target.stable_id,
                                     target_title=title,
                                 )
-                                write_outbox(outbox, outbox_path)
                                 record = outbox["items"][key]
+                                reply = record["reply"]
+                                reply["bubbles"] = clean_bubbles(reply["bubbles"], current_config)
+                                if reply["reply"]:
+                                    reply["reply"] = clean_bubbles([reply["reply"]], current_config)[0]
+                                if isinstance(result.get("deliveryId"), str):
+                                    record["deliveryId"] = result["deliveryId"]
+                                write_outbox(outbox, outbox_path)
+                                if voice and sender_enabled and atspi_ready and can_submit():
+                                    voice_plan = voice.choose(payload["text"], target.chat_type == "group", result)
                             if not isinstance(record, dict):
                                 _commit_db_entry(state, username, message)
                                 entry = _db_entry(state, username)
                                 changed = True
                                 continue
                             record_decision = outbox_record_decision(record, sender_enabled)
+                        if record_decision == "send" and voice_plan:
+                            record_decision = _voice_reply(voice, target, voice_plan, outbox, key,
+                                                           outbox_path, token, current_config)
+                            if record_decision == "blocked":
+                                _delivery_ack(record, msg_id, token)
                         if record_decision == "defer":
                             break
                         if record_decision == "blocked":
@@ -1664,7 +1813,8 @@ def run() -> int:
                                 break
                             record["targetId"] = target_id
                             record["targetTitle"] = target_title
-                            bubbles = outbox_reply(record["reply"])["bubbles"]
+                            bubbles = clean_bubbles(outbox_reply(record["reply"])["bubbles"], current_config)
+                            record["reply"]["bubbles"] = bubbles
                             owner = f"bridge:{os.getpid()}"
                             ui_job = jobs.create(
                                 target_id=target_id,
@@ -1720,7 +1870,7 @@ def run() -> int:
                             write_outbox(outbox, outbox_path)
                             job_id = str(ui_job["id"])
                             status = _send_reply(
-                                atspi, target_title, record["reply"], can_submit=can_submit,
+                                atspi, target_title, record["reply"], can_submit=can_submit, config=current_config,
                                 on_submitted=lambda: jobs.note_submitted_bubble(job_id, owner),
                             )
                             submitted = status in {"sent", "uncertain"}
@@ -1734,7 +1884,7 @@ def run() -> int:
                                 set_outbox_status(outbox, key, "pending")
                                 write_outbox(outbox, outbox_path)
                                 break
-                            deadline = time.monotonic() + 20.0
+                            deadline = time.monotonic() + readback_seconds(current_config)
                             evidence = {}
                             attempts = 0
                             ui_job = jobs.get(job_id)
@@ -1788,6 +1938,7 @@ def run() -> int:
                                 )
                                 set_outbox_status(outbox, key, "uncertain")
                                 write_outbox(outbox, outbox_path)
+                                _delivery_ack(record, msg_id, token)
                                 print(
                                     f"[bridge] send uncertain reason={evidence.get('reason', 'readback')}",
                                     flush=True,
@@ -1821,6 +1972,7 @@ def run() -> int:
                                 break
                             set_outbox_status(outbox, key, "sticker_finished")
                             write_outbox(outbox, outbox_path)
+                        _delivery_ack(record, msg_id, token)
                         _commit_db_entry(state, username, message)
                         entry = _db_entry(state, username)
                         outbox_cleanup.append(key)

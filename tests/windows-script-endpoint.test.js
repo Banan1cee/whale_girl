@@ -724,11 +724,11 @@ test('smoke.ps1 只向身份一致的本目录内核发送请求，显式 BaseUr
 });
 
 test('mock-gateway.js 自动发现先核对本目录锁 PID 和服务，显式参数优先', { timeout: 30000 }, async (t) => {
-  if (!isWindows) return t.skip('Windows PowerShell');
   const fixture = makeFixture(t);
   copyScript('mock-gateway.js', fixture);
-  writeFile(path.join(fixture, 'src', 'infra', 'configPath.js'), fs.readFileSync(path.join(root, 'src', 'infra', 'configPath.js'), 'utf8'));
-  writeFile(path.join(fixture, 'src', 'infra', 'platform.js'), fs.readFileSync(path.join(root, 'src', 'infra', 'platform.js'), 'utf8'));
+  for (const name of ['configPath.js', 'platform.js', 'atomicFile.js']) {
+    writeFile(path.join(fixture, 'src', 'infra', name), fs.readFileSync(path.join(root, 'src', 'infra', name), 'utf8'));
+  }
 
   async function endpoint() {
     const state = { healthHits: 0, postHits: 0, tokens: [] };

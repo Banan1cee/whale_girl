@@ -176,9 +176,19 @@ class X11WindowController:
         return matches[0]
 
     def activate(self, info: WindowInfo, timeout: float = 2.0) -> WindowInfo:
+        from .settings import allow_restore, load_config
+
         window = _gdk_window(info.xid)
+        restore = allow_restore(load_config())
+        if not restore:
+            if not window.is_visible():
+                raise X11WindowError("window_restore_disabled", "已禁止恢复隐藏的微信窗口")
+            from gi.repository import Gdk
+            if window.get_state() & (Gdk.WindowState.ICONIFIED | Gdk.WindowState.WITHDRAWN):
+                raise X11WindowError("window_restore_disabled", "已禁止恢复最小化的微信窗口")
         try:
-            window.show()
+            if restore:
+                window.show()
             window.raise_()
             window.focus(0)
             display = window.get_display()

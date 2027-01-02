@@ -66,15 +66,19 @@
 - 允许只读 `/proc/<pid>/mem`，仅用于扫描候选 SQLCipher 密钥并通过页 1 HMAC 验证；原始内存不落盘。
 - 默认验证客户端 SHA-256 匹配的 CipherConfig 对象、十六进制和盐邻域候选，并保留 `com.Tencent.WCDB.Config.Cipher` 附近二进制扫描；诊断时可显式设置 `WHALE_MEMORY_SCAN_FULL=1` 扩大二进制扫描。
 - 解密快照写入 `WHALE_DATA_HOME` / XDG runtime 下 `0700` 目录，不使用 `/tmp`。
-- daemon 默认 `WHALE_LINUX_BRIDGE_SEND=0`，不会自动点击发送。只有显式设为 `1`
-  且 AT-SPI 结构、标题、草稿、前台窗口和缩放坐标全部通过时才进入发送。
+- 自动发送默认关闭。Linux 桌面在「微信桥接」确认后写入 `wechat.linuxSendEnabled`。
+  若设置了 `WHALE_LINUX_BRIDGE_SEND`，以环境变量为准，只有 `1` 允许发送。
+  发送前仍须通过微信进程、账号、AT-SPI 结构、标题、草稿、前台窗口和缩放坐标检查。
+  后台启动、重启或手动接管结束后，可在「微信桥接」选择「检查并恢复自动发送」，
+  确认后在五秒内切回微信。后台将核对当前会话、前台窗口、草稿和待核对的任务。
+- 语音使用独立的 PulseAudio 或 PipeWire 录音通道。已有录音时不改变设备，
+  录音途中失去会话或音频来源的确认时停止提交。未能确认录音结果时不补发文字。
 - AT-SPI 消息项没有可靠的发送者/方向元数据时只做诊断 baseline，不自动回帖。
 - 未生成 `linux/bridge-certification.json` 时，内核状态接口显示“未认证”；
   Flutter Linux 只能通过 Runtime Client 连接 Supervisor，尚不能宣称正式可用。
 
-注意：Flutter Linux 客户端已改为通过 Supervisor 的 Unix socket 控制 runtime，
-但仍需在 Ubuntu 上构建和实测，不能把 Windows 的 `flutter analyze` 当作 Linux
-客户端验收。
+Flutter Linux 客户端通过 Supervisor 的 Unix socket 控制后台。
+桌面构建和模拟会话测试不能代替真实微信客户端的收发认证。
 
 ## 部署入口
 

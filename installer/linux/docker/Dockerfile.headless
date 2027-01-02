@@ -1,3 +1,5 @@
+# BuildKit 可用同名只读上下文提供锁定文件，默认仍在线下载。
+FROM scratch AS whale_inputs
 FROM node:24.24.0-bookworm-slim AS whale_node
 # Build the minimal FFmpeg runtime in an isolated builder stage.
 FROM whale_node AS whale_ffmpeg
@@ -7,7 +9,13 @@ WORKDIR /build
 COPY scripts/ffmpeg/ ./scripts/ffmpeg/
 COPY vendor/wechatauto/media.py ./vendor/wechatauto/media.py
 COPY tests/fixtures/ffmpeg/ ./tests/fixtures/ffmpeg/
-RUN bash scripts/ffmpeg/build_native.sh --fetch /out
+RUN --mount=type=bind,from=whale_inputs,target=/run/whale-inputs,readonly \
+    src=/run/whale-inputs/ffmpeg-9.1.tar.xz; \
+    test ! -L "$src" && if test -e "$src"; then \
+      test -f "$src" && bash scripts/ffmpeg/build_native.sh "$src" /out; \
+    else \
+      bash scripts/ffmpeg/build_native.sh --fetch /out; \
+    fi
 
 FROM whale_node AS whale_payload
 WORKDIR /source
@@ -38,7 +46,13 @@ ARG WECHAT_DEB_URL
 ARG WECHAT_DEB_SHA256
 RUN test -n "$WECHAT_DEB_URL" && test -n "$WECHAT_DEB_SHA256" || \
     (echo "WECHAT_DEB_URL and WECHAT_DEB_SHA256 are required" >&2; exit 1)
-RUN curl -fsSL --retry 3 --connect-timeout 30 -o /tmp/wechat.deb "$WECHAT_DEB_URL" \
+RUN --mount=type=bind,from=whale_inputs,target=/run/whale-inputs,readonly \
+    deb=/run/whale-inputs/wechat.deb; \
+    test ! -L "$deb" && if test -e "$deb"; then \
+      test -f "$deb" && cp "$deb" /tmp/wechat.deb; \
+    else \
+      curl -fsSL --retry 3 --connect-timeout 30 -o /tmp/wechat.deb "$WECHAT_DEB_URL"; \
+    fi \
     && (echo "$WECHAT_DEB_SHA256  /tmp/wechat.deb" | sha256sum -c - || \
         (echo 'WeChat package checksum mismatch. See docs/linux-deployment.md before retrying.' >&2; exit 1)) \
     && (dpkg -i /tmp/wechat.deb || (apt-get update && apt-get -f install -y)) \

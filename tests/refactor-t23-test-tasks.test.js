@@ -112,7 +112,7 @@ test('shared runner validates cwd, resolves Flutter from the option or environme
     return { status: 0 };
   };
   const expectedCwd = path.join(ROOT, 'launcher_flutter');
-  const fromOption = runTasks(plan, { root: ROOT, flutter: 'C:\\sdk\\flutter\\bin\\flutter.bat',
+  const fromOption = runTasks(plan, { platform: 'win32', root: ROOT, flutter: 'C:\\sdk\\flutter\\bin\\flutter.bat',
     env: { FLUTTER_BIN: 'C:\\ignored\\flutter.bat' }, spawn });
   assert.equal(fromOption.exitCode, 0);
   assert.deepEqual(Array.from(calls[0].args), [
@@ -125,7 +125,7 @@ test('shared runner validates cwd, resolves Flutter from the option or environme
   assert.equal(calls[0].options.env.FLUTTER_BIN, 'C:\\sdk\\flutter\\bin\\flutter.bat');
 
   calls.length = 0;
-  const fromEnvironment = runTasks(plan, { root: ROOT,
+  const fromEnvironment = runTasks(plan, { platform: 'win32', root: ROOT,
     env: { FLUTTER_BIN: 'C:\\env\\flutter\\bin\\flutter.bat' }, spawn });
   assert.equal(fromEnvironment.exitCode, 0);
   assert.equal(calls[0].file, process.env.ComSpec || 'cmd.exe');
@@ -244,7 +244,7 @@ test('the delegated Node task honors CI concurrency and preserves failure status
   const calls = [];
   for (const [env, concurrency] of [[{}, '4'], [{ WHALE_NODE_TEST_CONCURRENCY: '1' }, '1']]) {
     calls.length = 0;
-    const result = api.runTasks(plan, { ids: ['node-tests'], root: ROOT, env,
+    const result = api.runTasks(plan, { ids: ['node-tests'], platform: 'win32', root: ROOT, env,
       spawn(file, args) { calls.push({ file, args }); return { status: 23 }; } });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].file, process.execPath);

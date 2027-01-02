@@ -143,7 +143,8 @@ class LauncherAppController extends ChangeNotifier {
   final PluginMarketService pluginMarket;
   late final StreamSubscription<PluginInstallationChange> _installationChanges;
   LauncherUiConfig _config;
-  final bundledThemes = BundledThemes();
+  late final bundledThemes =
+      BundledThemes(linux: platform.isLinux && !platform.isWindows);
   bool themeRecovery = false;
   LauncherThemePackage? _activeTheme;
   LauncherThemePackage? get activeTheme => _activeTheme;
@@ -303,7 +304,19 @@ class LauncherAppController extends ChangeNotifier {
   bool starting = false;
   bool logPaused = false;
   String statusText = '启动器就绪';
+  String? linuxBridgeHint;
+  LinuxRecoveryTarget? linuxRecoveryTarget;
   String version;
+
+  String get pluginHostVersion {
+    if (platform.isLinux &&
+        !platform.isWindows &&
+        pluginMarket.hostVersion.isNotEmpty) {
+      return pluginMarket.hostVersion;
+    }
+    return version;
+  }
+
   Future<LauncherUpdateDecision>? _checkingUpdate;
 
   Future<LauncherUpdateDecision> checkForUpdates(
@@ -730,22 +743,52 @@ class LauncherAppController extends ChangeNotifier {
   Future<void> refreshStatus() => _refreshStatus();
 
   // 普通轮询可以合并。跨过启停边界后必须重新发请求，旧响应也不能回写状态。
-  Future<void> _refreshStatus({bool fresh = false}) {
+  Future<void> _refreshStatus({bool fresh = false, _LinuxComponents? runtime}) {
     final active = _refreshing;
     if (!fresh && active != null) return active;
-    final future = _refreshStatusNow(++_statusGeneration);
+    final future = _refreshStatusNow(++_statusGeneration, runtime);
     _refreshing = future;
     return future.whenComplete(() {
       if (identical(_refreshing, future)) _refreshing = null;
     });
   }
 
-  Future<void> _refreshStatusNow(int generation) async {
+  Future<_LinuxComponents?> _linuxStatus(
+      LauncherRuntimeSnapshot state, _LinuxComponents? confirmed) async {
+    if (!platform.usesManagedRuntime ||
+        !state.nodeReady ||
+        state.kernelPid <= 0) {
+      return null;
+    }
+    // 启停回包已含桥接状态。仅在内核 PID 一致时复用，避免繁忙时重复请求超时。
+    if (confirmed != null && confirmed.matchesKernel(state)) {
+      return confirmed;
+    }
+    try {
+      final runtime = _LinuxComponents(await platform
+          .linuxRuntimeStatus()
+          .timeout(const Duration(seconds: 2)));
+      return runtime.matchesKernel(state) ? runtime : null;
+    } catch (_) {
+      // 诊断提示不可用时仍应展示内核返回的真实状态。
+      return null;
+    }
+  }
+
+  Future<void> _refreshStatusNow(
+      int generation, _LinuxComponents? runtime) async {
     loadingStatus = true;
     if (!_disposed) notifyListeners();
     try {
       final next = await api.status();
       if (_disposed || _exiting || generation != _statusGeneration) return;
+      final linux = await _linuxStatus(next, runtime);
+      if (_disposed || _exiting || generation != _statusGeneration) return;
+      final hint = next.bridgeOnline ? linux?.controlHint : linux?.bridgeHint;
+      linuxRecoveryTarget = next.bridgeOnline ? linux?.recoveryTarget : null;
+      final previous = snapshot;
+      final previousHint = linuxBridgeHint;
+      linuxBridgeHint = hint;
       final ownedNode = _statusMatchesOwnedKernel(next);
       // 除归属和已退出桥接的残留心跳外，其余字段从接口快照原样继承。
       snapshot = next.copyWith(
@@ -760,6 +803,20 @@ class LauncherAppController extends ChangeNotifier {
           snapshot = _withoutHeartbeat(snapshot);
         } else {
           _retiredHeartbeat = null;
+        }
+      }
+      // Linux 后台由 Supervisor 持有，不转抄可能含用户信息的子进程原始输出。
+      if (platform.usesManagedRuntime && !logPaused) {
+        if (snapshot.nodeReady &&
+            (!previous.nodeReady || previous.kernelPid != snapshot.kernelPid)) {
+          _appendLog('I', 'Linux 内核已就绪 · PID ${snapshot.kernelPid}');
+        } else if (previous.nodeReady && !snapshot.nodeReady) {
+          _appendLog('I', 'Linux 内核连接已断开');
+        }
+        if (hint != null && hint != previousHint) {
+          _appendLog('B', 'Linux 桥接 · $hint');
+        } else if (snapshot.bridgeOnline && !previous.bridgeOnline) {
+          _appendLog('B', 'Linux 桥接已连接');
         }
       }
       if (!platform.usesManagedRuntime && !isBusy) {
@@ -1211,13 +1268,16 @@ class LauncherAppController extends ChangeNotifier {
       if (platform.usesManagedRuntime) {
         statusText = '正在启动 Linux runtime…';
         notifyListeners();
-        _runtime = await platform.startLinuxRuntime();
+        final started = _LinuxComponents(await platform.startLinuxRuntime());
+        _runtime = LauncherProcessInfo.remote(label: 'Linux runtime');
         if (_startCancelled(generation)) return;
-        await _refreshStatus(fresh: true);
+        await _refreshStatus(fresh: true, runtime: started);
         if (_startCancelled(generation)) return;
-        statusText = snapshot.nodeReady
-            ? 'Linux runtime 已就绪'
-            : 'Linux runtime 已启动，等待内核或微信就绪';
+        statusText = !snapshot.nodeReady
+            ? '未能确认 Linux 内核启动，请检查诊断'
+            : snapshot.bridgeOnline
+                ? 'Linux 内核与桥接已就绪'
+                : 'Linux 内核已启动，${linuxBridgeHint ?? '等待桥接连接'}';
         return;
       }
 
@@ -1395,15 +1455,18 @@ class LauncherAppController extends ChangeNotifier {
     bool restartBridge = false,
   }) async {
     final previous = _currentSession;
+    _LinuxComponents? result;
     try {
-      final result = await command();
+      result = _LinuxComponents(await command());
       if (restartBridge && previous != null) {
         _retiredHeartbeat = _RetiredHeartbeat(previous);
       }
-      return _LinuxComponents(result);
+      return result;
     } finally {
       // 即便控制通道报错，命令也可能已执行，界面要反映实际状态。
-      if (!_disposed && !_exiting) await _refreshStatus(fresh: true);
+      if (!_disposed && !_exiting) {
+        await _refreshStatus(fresh: true, runtime: result);
+      }
     }
   }
 
@@ -1723,11 +1786,26 @@ class LauncherAppController extends ChangeNotifier {
             package.negotiatedSdk == '1.0.0')) {
       throw const LauncherThemeException('功能区需要完整 HTML 布局和主题 SDK 1.1。');
     }
-    if (package.embedsFeatures && !platform.isWindows) {
+    if (package.embedsFeatures && !platform.isWindows && !platform.isLinux) {
       throw const LauncherThemeException('当前平台暂不支持嵌入主题功能区。');
     }
     if (package.requiresWebView2 && !platform.isWindows) {
       throw const LauncherThemeException('此主题指定了 WebView2，请在 Windows 上应用。');
+    }
+    if (platform.isLinux && package.usesWebView) {
+      switch (platform.environment['WHALE_LINUX_WEBVIEW']) {
+        case '0':
+          throw const LauncherThemeException(
+              '此 Linux 构建未包含 WebKit，无法使用网页主题。可使用原生外观或非网页主题。');
+        case 'missing-runtime':
+          throw const LauncherThemeException(
+              '无法加载网页主题，请安装 libwebkit2gtk-4.1-0 后重启启动器。');
+        case 'blocked-sandbox':
+          throw const LauncherThemeException('当前系统不允许启动 WebKit 沙箱，已保留原生外观。');
+        case 'missing-sandbox':
+          throw const LauncherThemeException(
+              '缺少 WebKit 沙箱组件，请安装 bubblewrap 和 xdg-dbus-proxy 后重启启动器。');
+      }
     }
     if (!package.supportsHost(
         platform: name, sdkVersion: package.negotiatedSdk)) {
@@ -1757,7 +1835,8 @@ class LauncherAppController extends ChangeNotifier {
       // 内置主题只从本版资源清单恢复，不执行用户配置或同名插件里的内容。
       LauncherExecutableTheme? executable;
       if (bundled) {
-        executable = await bundledThemes.load(theme.pluginId, version);
+        executable =
+            await bundledThemes.load(theme.pluginId, pluginHostVersion);
         if (!current()) return;
       }
       final package = executable?.package ?? theme.package;
@@ -1804,7 +1883,9 @@ class LauncherAppController extends ChangeNotifier {
       if (item == null || item.bundle.theme == null) {
         throw const LauncherThemeException('主题未安装或资源校验失败。');
       }
-      final host = version.isEmpty ? pluginMarket.hostVersion : version;
+      final host = pluginHostVersion.isEmpty
+          ? pluginMarket.hostVersion
+          : pluginHostVersion;
       if (host.isNotEmpty) {
         item.manifest
             .ensureHostCompatible(host, appEpoch: pluginMarket.hostEpoch);
@@ -1894,7 +1975,7 @@ class LauncherAppController extends ChangeNotifier {
   Future<void> applyBundledTheme(String id) async {
     final request = _beginThemeRequest();
     bool current() => !_disposed && request == _themeRequest;
-    final executable = await bundledThemes.load(id, version);
+    final executable = await bundledThemes.load(id, pluginHostVersion);
     _checkThemeRequest(current);
     validateThemeCompatibility(executable.package);
     validateThemeAgainstPalette(executable.package);

@@ -11,7 +11,8 @@
  * 用法：node server.js            启动
  *       node server.js --doctor   环境自检
  */
-if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('鲸鲸需要 Node.js >=22，当前为 ' + process.version);
+const nodeRuntime = require('./src/infra/nodeRuntime');
+if (!nodeRuntime.supported()) throw new Error('鲸鲸需要 Node.js ' + nodeRuntime.required + '，当前为 ' + process.version);
 const http = require('node:http');
 const { once } = require('node:events');
 const fs = require('node:fs');
@@ -373,7 +374,7 @@ function runDoctor() {
   const checks = [];
   const push = (name, ok, detail) => checks.push({ name, ok, detail });
 
-  push('Node 版本', parseInt(process.version.slice(1), 10) >= 22, process.version);
+  push('Node 版本', nodeRuntime.supported(), process.version);
   // 「文件在」不够 —— 坏掉的 config.json 也存在，但所有配置都会退回默认值，
   // 启动器保存也会被拒。自检必须把它当失败报出来。
   push(

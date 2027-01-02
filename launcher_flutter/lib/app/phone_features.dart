@@ -178,8 +178,8 @@ class _PhoneFeatures {
 
   bool _installable(PluginCatalogEntry? listing, InstalledPlugin? old) =>
       listing != null &&
-      listing.manifest
-          .isHostCompatible(c.version, appEpoch: pluginHostAppEpoch) &&
+      listing.manifest.isHostCompatible(c.pluginHostVersion,
+          appEpoch: pluginHostAppEpoch) &&
       (old == null ||
           (listing.author.trim().toLowerCase() ==
                   old.manifest.author.trim().toLowerCase() &&
@@ -259,8 +259,9 @@ class _PhoneFeatures {
     if (action == 'market-install') {
       final listing = catalog[id];
       if (listing != null) {
-        final incompatibility = listing.manifest
-            .hostCompatibilityError(c.version, appEpoch: pluginHostAppEpoch);
+        final incompatibility = listing.manifest.hostCompatibilityError(
+            c.pluginHostVersion,
+            appEpoch: pluginHostAppEpoch);
         if (incompatibility != null) throw FormatException(incompatibility);
       }
       if (listing == null || !_installable(listing, item)) {
@@ -270,9 +271,10 @@ class _PhoneFeatures {
         throw const FormatException('请先停用此插件再更新');
       }
       await service.install(
-        await service.downloadPackage(listing, hostVersion: c.version),
+        await service.downloadPackage(listing,
+            hostVersion: c.pluginHostVersion),
         replaceExisting: item != null,
-        hostVersion: c.version,
+        hostVersion: c.pluginHostVersion,
       );
       return {
         'ok': true,
@@ -292,10 +294,11 @@ class _PhoneFeatures {
       if (_needsDesktop(item.manifest)) {
         throw const FormatException('请在电脑插件市场确认权限并启用');
       }
-      final incompatibility = item.manifest
-          .hostCompatibilityError(c.version, appEpoch: pluginHostAppEpoch);
+      final incompatibility = item.manifest.hostCompatibilityError(
+          c.pluginHostVersion,
+          appEpoch: pluginHostAppEpoch);
       if (incompatibility != null) throw FormatException(incompatibility);
-      await service.enableForHost(id, c.version,
+      await service.enableForHost(id, c.pluginHostVersion,
           const PluginInstallPermissions(), item.bundle.packageSha256);
     } else {
       throw const FormatException('插件开关状态无效');

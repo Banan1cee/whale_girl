@@ -27,6 +27,7 @@ CONTROL_ACTIONS = frozenset({
     "start",
     "stop",
     "stop-kernel",
+    "retire-desktop",
     "restart-kernel",
     "restart-bridge",
     "restart-wechat",

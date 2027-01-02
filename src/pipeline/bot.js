@@ -115,7 +115,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 程序版本：环境块里要报给模型（问「你是什么版本」时不能瞎说）。
 // app.js 构造 Bot 时会显式传进来；测试里直接 new Bot 时用这个默认值。
-const VERSION = require('../../package.json').version;
+const VERSION = require('../infra/runtimeVersion').coreVersion;
 
 class Bot {
   constructor({ config, store, llm, logger, trace = null, now = () => new Date(), rng = Math.random, mockChunkDelayMs = 12, linkReader = null, calibration = null, moments = null, locationProbe = null, version = VERSION }) {

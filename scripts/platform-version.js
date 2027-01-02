@@ -36,6 +36,8 @@ function main(argv) {
   const [platform, ...args] = argv;
   if (args[0] === '--stage' && args.length === 2) {
     const pkg = JSON.parse(fs.readFileSync(args[1], 'utf8'));
+    // Linux 更新按独立版本判断，插件与网页主题则按同包内核的能力判断。
+    if (platform === 'linux') pkg.coreVersion = resolvePlatform('windows').version;
     pkg.platform = platform;
     pkg.version = resolvePlatform(platform).version;
     pkg.updateEpoch = 0;

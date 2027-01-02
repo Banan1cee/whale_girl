@@ -9,7 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
-  "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
+  "${PLUGIN_REGISTRANT}"
 )
 
 # Apply the standard set of build settings. This can be removed for applications
@@ -20,7 +20,17 @@ apply_standard_settings(${BINARY_NAME})
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 
 # Add dependency libraries. Add any application-specific dependencies here.
+if(WHALE_GTK_WEBKIT_FOUND)
+  # 可选动态模块。精简桌面没有安装 WebKit 时仍可启动原生界面。
+  add_library(whale_theme_webkit MODULE
+    theme_webkit.cc theme_texture.cc theme_input.cc)
+  apply_standard_settings(whale_theme_webkit)
+  target_link_libraries(whale_theme_webkit PRIVATE flutter PkgConfig::WHALE_GTK_WEBKIT)
+  add_dependencies(whale_theme_webkit flutter_assemble)
+  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GMODULE)
+endif()
+
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 
-target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
+target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}" "${FLUTTER_MANAGED_DIR}")

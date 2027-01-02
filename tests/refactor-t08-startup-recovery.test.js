@@ -151,6 +151,8 @@ test('T08 startup: ordinary Store constructor failures retain their original ide
 test('T08 startup: empty isolated data root is only created by Store after recovery', t => {
   const f = fixture(t);
   f.root = path.join(f.parent, 'fresh');
+  // Linux 对不可写的应用目录启用 XDG。这里验证可写源码目录下首次创建 data 的次序。
+  fs.mkdirSync(f.root);
   f.data = path.join(f.root, 'data');
   const app = startup(f, options => {
     assert.equal(fs.existsSync(f.data), false);

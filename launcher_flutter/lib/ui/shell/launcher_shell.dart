@@ -920,9 +920,7 @@ class _ThemeHtmlWallpaperState extends State<_ThemeHtmlWallpaper> {
     transparent: true,
     onCreated: (_) => mounted && !_failed,
     onLoadFailure: _fallback,
-    onReceivedError: (_, request, error) {
-      if (request.isForMainFrame ?? false) _fallback();
-    },
+    onReceivedError: (_) => _fallback(),
     onLoadStop: (controller, url) async {
       final script = _script;
       if (script != null && script.trim().isNotEmpty) {

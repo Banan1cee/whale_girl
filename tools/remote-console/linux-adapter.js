@@ -2,7 +2,7 @@
 
 const { createConnection } = require('node:net');
 const { mkdirSync, readFileSync, renameSync, writeFileSync } = require('node:fs');
-const { spawnSync } = require('node:child_process');
+const { execFile, spawnSync } = require('node:child_process');
 const path = require('node:path');
 
 const cleanText = (value, limit = 128) =>
@@ -215,7 +215,24 @@ function requestRuntime(action, payload = {}, options = {}) {
   });
 }
 
-function hostProjection(status) {
+function serviceAutoStart(profile, env = process.env, run = execFile) {
+  // 容器由 Compose 决定重启策略，缺少 unit 或无权查询时不能误报为关闭。
+  if (env.WHALE_PLATFORM === 'docker' || !['desktop', 'server-headless', 'server-browser'].includes(profile)) {
+    return Promise.resolve(null);
+  }
+  const scope = profile === 'desktop' ? '--user' : '--system';
+  return new Promise(resolve => {
+    run('systemctl', [scope, 'is-enabled', 'whale-girl.service'], { env, timeout: 2000, maxBuffer: 4096 },
+      (error, stdout) => {
+        const state = stdout.trim();
+        if (!error && state === 'enabled') resolve(true);
+        else if (error?.code === 1 && state === 'disabled') resolve(false);
+        else resolve(null);
+      });
+  });
+}
+
+function hostProjection(status, env = process.env) {
   const components = status.components || {};
   const session = status.session || {};
   return {
@@ -227,7 +244,7 @@ function hostProjection(status) {
     sessionId: Number.isInteger(status.pid) ? status.pid : null,
     keepAwake: 'off',
     remoteProcessLaunch: true,
-    autoStart: status.serviceEnabled === true,
+    autoStart: typeof status.serviceEnabled === 'boolean' ? status.serviceEnabled : null,
     processLaunchAllowed: true,
     hostname: status.hostname || 'linux',
     uptimeSeconds: Number(status.uptimeSeconds || 0),
@@ -236,6 +253,8 @@ function hostProjection(status) {
     displayOffBlockedReason: 'Linux Web control does not change host display or power state.',
     displayControl: false,
     runtime: {
+      serviceManager: env.WHALE_PLATFORM === 'docker' ? 'docker' : 'systemd',
+      bridgeWaitingLogin: components.bridge?.running === true && components.bridge.state === 'waiting-login',
       overall: status.overall,
       profile: status.profile,
       sessionMode: status.sessionMode,
@@ -254,6 +273,46 @@ function hostProjection(status) {
       components,
       control: status.control,
     },
+  };
+}
+
+function diagnosticLogs(logs) {
+  // 远程只展示内核日志器的脱敏行和主管进程写入的启动事件，跳过原始输出和环境信息。
+  const { scrubSensitive } = require('../../src/infra/privacy');
+  const { redactSecrets } = require('../../src/infra/redact');
+  const result = [];
+  for (const source of ['kernel', 'bridge']) {
+    if (!Array.isArray(logs?.[source])) continue;
+    for (const line of logs[source].slice(-60)) {
+      if (typeof line !== 'string') continue;
+      const match = /^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]\s+(DEBUG|INFO|WARN|ERROR)\s+(.+)$/.exec(line);
+      if (source === 'kernel' && match) {
+        result.push({ time: match[1], source, level: match[2][0].toLowerCase(),
+          text: scrubSensitive(redactSecrets(match[3])).slice(0, 1000) });
+      } else if (line.startsWith('{')) {
+        let event;
+        try { event = JSON.parse(line); } catch { continue; }
+        if (event.event !== 'start' || event.component !== source || !Number.isFinite(event.at)) continue;
+        const time = new Date(event.at * 1000).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' });
+        result.push({ time, source, level: 'i', text: '进程启动' });
+      }
+    }
+  }
+  return result.sort((a, b) => a.time.localeCompare(b.time));
+}
+
+function linuxDiagnostics(runtime, status) {
+  const { kernel, bridge } = runtime.components;
+  const kernelRunning = kernel?.running === true;
+  const kernelReady = kernelRunning && kernel.state === 'running' && status?.ok === true;
+  const bridgeRunning = bridge?.running === true;
+  const gateway = Array.isArray(status?.gateways) && status.gateways.find(item => item?.platform === 'wechat');
+  // 进程允许先于微信登录启动，在线状态还要核对内核当前的网关连接。
+  return {
+    ok: true, kernelRunning, kernelReady, bridgeRunning,
+    bridgeWaitingLogin: bridgeRunning && bridge.state === 'waiting-login',
+    bridgeOnline: kernelReady && bridgeRunning && bridge.state === 'running' && gateway?.bridge?.online === true,
+    logs: diagnosticLogs(runtime.logs),
   };
 }
 
@@ -276,10 +335,11 @@ async function linuxControl(action, payload = {}, options = {}) {
   if (mapped.error) return { ok: false, error: mapped.error };
   try {
     const data = await requestRuntime(mapped.action, mapped.payload, options);
-    return {
-      ok: true,
-      data: action === 'host-state' ? hostProjection(data) : data,
-    };
+    if (action === 'host-state') {
+      data.serviceEnabled = await serviceAutoStart(data.profile, options.env);
+      return { ok: true, data: hostProjection(data, options.env) };
+    }
+    return { ok: true, data };
   } catch (error) {
     return { ok: false, error: error.message };
   }
@@ -289,9 +349,11 @@ module.exports = {
   hostProjection,
   appearanceAction,
   linuxControl,
+  linuxDiagnostics,
   mapLinuxAction,
   pluginAction,
   pluginMarket,
   requestRuntime,
   runtimePaths,
+  serviceAutoStart,
 };
