@@ -89,6 +89,19 @@ function popupSummary(changelog, version) {
   return lines.join('\n');
 }
 
+const MODULE_LABEL = /^- 【([^】\r\n]+)】(?=\S)/;
+
+function groupedFixes(bullets) {
+  const modules = new Map();
+  for (const bullet of bullets) {
+    const label = bullet.match(MODULE_LABEL);
+    const name = label?.[1] || '其他';
+    if (!modules.has(name)) modules.set(name, []);
+    modules.get(name).push(label ? '- ' + bullet.slice(label[0].length) : bullet);
+  }
+  return [...modules].map(([name, items]) => '#### ' + name + '\n\n' + items.join('\n')).join('\n\n');
+}
+
 function releaseNotes(changelog, version, { buildSlim = true } = {}) {
   const list = entries(changelog);
   const start = find(list, version);
@@ -115,7 +128,12 @@ function releaseNotes(changelog, version, { buildSlim = true } = {}) {
   }
   const output = [];
   for (const [name, bullets] of groups) {
-    if (bullets.size) output.push('### ' + name + '\n\n' + [...bullets].join('\n'));
+    if (!bullets.size) continue;
+    const items = [...bullets];
+    const grouped = name === '修复' && items.every(line => line.startsWith('- ')) && items.some(line => MODULE_LABEL.test(line));
+    // 引用块与列表之间需要空行，防止升级提醒吞掉后面的功能条目。
+    if (/^>/m.test(items[0]) && items.length > 1 && !items[0].startsWith('- ')) items[0] += '\n';
+    output.push('### ' + name + '\n\n' + (grouped ? groupedFixes(items) : items.join('\n')));
   }
   return [...output, ...other, buildSlim ? INSTALL_GUIDANCE : FULL_GUIDANCE].join('\n\n');
 }

@@ -20,6 +20,9 @@ test('4.10 元旦留言只进弹窗，横幅与官网只进对应的 GitHub 发�
   const greeting = '哎嘿，元旦大礼包到了，喜欢鲸鲸给你带来的全新功能么？快来体验吧！';
   assert.equal(preview('4.10.0', '--summary'), greeting);
   const details = preview('4.10.0');
+  assert.match(details, /新年快乐！[\s\S]*知识库[\s\S]*朋友圈[\s\S]*> 升级前[\s\S]*仅前台」。\n\n- 换上新主题/);
+  assert.match(details, /#### 微信连接与发送[\s\S]*#### 启动器与更新[\s\S]*#### 聊天与记忆[\s\S]*#### 插件与授权/);
+  assert.doesNotMatch(details, /接口与发布细节|host_call_failed|^- 【/m);
   assert.ok(!details.includes(greeting));
   assert.doesNotMatch(details, /release-4\.10\.webp|鲸鲸官网/);
   const site = 'https://' + require('node:fs').readFileSync(path.join(__dirname, '../website/CNAME'), 'utf8').trim() + '/';
@@ -27,6 +30,17 @@ test('4.10 元旦留言只进弹窗，横幅与官网只进对应的 GitHub 发�
   assert.equal(preview('v4.10.0', '--github'),
     '[![鲸鲸新版本 4.10](' + image + ')](' + site + ')\n\n[鲸鲸官网](' + site + ')\n\n' + details);
   assert.equal(preview('4.9.3', '--github'), preview('4.9.3'));
+});
+
+test('按模块合并跨版本修复，保留未分组条目、嵌套列表和原始顺序', () => {
+  const changes = [
+    '## 4.10.0', '### 修复', '- 【微信】账号核对', '  - 双开', '- 【主题】侧栏', '- 其他修复',
+    '## 4.9.0', '> 未发布', '### 修复', '- 【微信】停止误发', '- 【主题】侧栏',
+  ].join('\n');
+  assert.equal(releaseNotes(changes, '4.10.0'), [
+    '### 修复', '', '#### 微信', '', '- 账号核对', '  - 双开', '- 停止误发', '',
+    '#### 主题', '', '- 侧栏', '', '#### 其他', '', '- 其他修复',
+  ].join('\n') + installGuidance);
 });
 
 test('更新说明只来自指定版本，不混入未发布或其他版本', () => {
