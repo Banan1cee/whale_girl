@@ -33,3 +33,55 @@ test('新配置损坏不得静默回退旧配置，避免恢复过期账号和�
   assert.ok(config.configError);
   assert.equal(config.paths.configFile, path.join(root, 'data/config.json'));
 });
+
+test('Linux 首启和后续保存均使用私有配置，旧文件不被出厂设置覆盖', { skip: process.platform !== 'linux' }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-private-init-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const example = path.join(root, 'config', 'config.example.json');
+  const env = { WHALE_CONFIG_HOME: path.join(root, '用户配置'), WHALE_DATA_HOME: path.join(root, '用户数据') };
+  fs.mkdirSync(path.dirname(example));
+  fs.writeFileSync(example, '{ "wechat": { "accountGuard": true } }\n');
+  fs.chmodSync(example, 0o644);
+  const old = process.umask(0o022);
+  try {
+    const file = ensureConfigFile(root, env);
+    const mode = p => fs.statSync(p).mode & 0o777;
+    assert.equal(mode(file), 0o600);
+    assert.equal(mode(env.WHALE_CONFIG_HOME), 0o700);
+    assert.deepEqual(fs.readFileSync(file), fs.readFileSync(example));
+    const config = loadConfig({ root, env, readOnly: true });
+    require('../src/infra/configWriter').saveConfigPatch(config, { 'reminder.maxPerDay': 7 });
+    assert.equal(mode(file), 0o600);
+    assert.equal(JSON.parse(fs.readFileSync(ensureConfigFile(root, env))).reminder.maxPerDay, 7);
+    require('../src/infra/config').saveSettings(config, { model: 'test-model' });
+    assert.equal(mode(env.WHALE_DATA_HOME), 0o700);
+    assert.equal(mode(config.paths.settingsFile), 0o600);
+    assert.equal(mode(example), 0o644);
+  } finally {
+    process.umask(old);
+  }
+});
+
+test('Linux 首启不能覆盖并发写入的配置，不支持硬链接时仍保留私有权限', { skip: process.platform !== 'linux' }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-init-race-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = { WHALE_CONFIG_HOME: path.join(root, 'conf') };
+  fs.mkdirSync(path.join(root, 'config'));
+  fs.writeFileSync(path.join(root, 'config/config.example.json'), '{}');
+  const file = path.join(env.WHALE_CONFIG_HOME, 'config.json');
+  const link = fs.linkSync;
+  t.mock.method(fs, 'linkSync', (source, target) => {
+    assert.equal(target, file);
+    fs.writeFileSync(target, '{"custom":true}', { flag: 'wx', mode: 0o600 });
+    link(source, target);
+  });
+  assert.equal(ensureConfigFile(root, env), file);
+  assert.equal(JSON.parse(fs.readFileSync(file)).custom, true);
+  assert.deepEqual(fs.readdirSync(env.WHALE_CONFIG_HOME), ['config.json']);
+  fs.unlinkSync(file);
+  fs.linkSync.mock.mockImplementation(() => { throw Object.assign(new Error(), { code: 'EOPNOTSUPP' }); });
+  assert.equal(ensureConfigFile(root, env), file);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{}');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readdirSync(env.WHALE_CONFIG_HOME), ['config.json']);
+});

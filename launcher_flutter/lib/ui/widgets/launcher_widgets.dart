@@ -713,6 +713,7 @@ class LauncherInputHeight extends StatelessWidget {
 class LauncherField extends StatelessWidget {
   const LauncherField({
     super.key,
+    this.enabled = true,
     this.autoSave = true,
     this.rule,
     this.controller,
@@ -727,6 +728,7 @@ class LauncherField extends StatelessWidget {
   });
 
   final TextEditingController? controller;
+  final bool enabled;
   final InputRule? rule;
   final bool autoSave;
   final String? hint;
@@ -744,6 +746,7 @@ class LauncherField extends StatelessWidget {
     final validate = rule ?? AutoSaveForm.of(context)?.widget.rules[controller];
     final field = TextField(
       controller: controller,
+      enabled: enabled,
       obscureText: obscure,
       maxLines: obscure ? 1 : maxLines,
       minLines: obscure ? 1 : minLines,
@@ -1500,7 +1503,7 @@ Future<bool> showAppDialog(
   required String title,
   required String body,
   String confirm = '确定',
-  String cancel = '取消',
+  String? cancel = '取消',
   bool danger = false,
   bool retainBody = true,
   String? variant,
@@ -1521,9 +1524,10 @@ Future<bool> showAppDialog(
               danger: danger,
               title: H2(title, role: 'dialog'),
               actions: [
-                LauncherButton(cancel,
-                    dialogRole: 'cancel',
-                    onPressed: () => Navigator.pop(dialogContext, false)),
+                if (cancel != null)
+                  LauncherButton(cancel,
+                      dialogRole: 'cancel',
+                      onPressed: () => Navigator.pop(dialogContext, false)),
                 LauncherButton(confirm,
                     kind: LauncherButtonKind.primary,
                     danger: danger,

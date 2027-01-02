@@ -20,6 +20,7 @@ class _Settings {
   final writes = <Map<String, dynamic>>[];
   final memoryCalls = <String>[];
   String provider = 'visual';
+  String keyMasked = '';
   bool failMemory = true, rejectSave = false;
   Completer<void>? save, reload;
   late final LauncherAppController controller;
@@ -96,6 +97,8 @@ class _Settings {
           result = {
             'ok': true,
             'provider': provider,
+            'hasKey': keyMasked.isNotEmpty,
+            'keyMasked': keyMasked,
             'baseUrl': 'https://visual.test/v1',
             'model': 'see',
             'vision': {
@@ -217,6 +220,19 @@ class _Settings {
 }
 
 void main() {
+  testWidgets('首次配置没有密钥时不显示已保存', (tester) async {
+    await _Settings().show(tester);
+    expect(find.text('尚未设置 API Key'), findsOneWidget);
+    expect(find.textContaining('留空保留'), findsNothing);
+  });
+
+  testWidgets('已配置时提示保留原密钥，输入框不回填掩码', (tester) async {
+    final page = _Settings()..keyMasked = 'de********mo';
+    await page.show(tester);
+    expect(find.text('已设置 de********mo，留空保留'), findsOneWidget);
+    expect(tester.widget<TextField>(page.key).controller!.text, isEmpty);
+  });
+
   testWidgets('温度越界时在输入框旁提示范围，自动保存不写入', (tester) async {
     final page = _Settings();
     await page.show(tester);

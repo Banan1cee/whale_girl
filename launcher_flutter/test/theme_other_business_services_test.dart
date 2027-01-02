@@ -12,6 +12,7 @@ void main() {
     final writes = <Object?>[];
     var source = 'one';
     final api = LauncherApi(
+        localIpcResolver: () async => null,
         localRead: (_) async => {
               'ok': true,
               'persona': {
@@ -66,6 +67,7 @@ void main() {
     var writes = 0;
     final gate = Completer<void>();
     final api = LauncherApi(
+        localIpcResolver: () async => null,
         localRead: (_) async => {
               'ok': true,
               'persona': {'sourcePreset': 'one'}
@@ -131,6 +133,7 @@ void main() {
   test('reminder rule projection and whitelist-only patch', () async {
     final writes = <Object?>[];
     final api = LauncherApi(
+        localIpcResolver: () async => null,
         localRead: (_) async => {
               'ok': true,
               'config': {
@@ -171,7 +174,9 @@ void main() {
   });
   test('rules deny undeclared access before any request', () async {
     var reads = 0;
-    final api = LauncherApi(localRead: (_) async {
+    final api = LauncherApi(
+        localIpcResolver: () async => null,
+        localRead: (_) async {
       reads++;
       return {'ok': true};
     });

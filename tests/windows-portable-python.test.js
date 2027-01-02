@@ -61,7 +61,7 @@ test('源码回退到系统 Python 时不改变用户的依赖来源', async t =
 test('Windows 语音宿主与桥接隔离策略一致，仍按 UTF-8 交换任务', () => {
   const platform = path.join(__dirname, '..', 'launcher_flutter', 'lib', 'platform');
   const voice = fs.readFileSync(path.join(platform, 'voice_host.dart'), 'utf8');
-  assert.match(voice, /Process\.start\(\s*executable,\s*(?:<String>)?\['-s', '-u', script, root\]/);
+  assert.match(voice, /Process\.start\(\s*executable,\s*_linux\s*\?\s*\['-s', '-B', '-u', '-m', 'bridge_linux\.voice_host'\]\s*:\s*\['-s', '-u', script, root\]/);
   assert.match(voice, /'PYTHONNOUSERSITE': '1'/);
   assert.match(voice, /'PYTHONUTF8': '1'/);
   assert.match(voice, /'PYTHONIOENCODING': 'utf-8'/);

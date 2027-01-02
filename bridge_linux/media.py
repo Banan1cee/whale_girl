@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import json
 import shutil
+import secrets
 import subprocess
 import time
 from dataclasses import dataclass
@@ -246,30 +247,40 @@ class VoicePressSender:
             raise MediaError('voice_recorder_unverified', 'voice recorder frame is not unique')
         return app, _bounds(frames[0].node), buttons
 
-    def _capture_ready(self, pactl: str, source_name: str) -> bool:
-        def query(kind):
-            result = subprocess.run([pactl, '--format=json', 'list', kind],
-                                    capture_output=True, text=True, timeout=5)
-            if result.returncode:
-                raise MediaError('audio_capture_unavailable', 'audio capture could not be inspected')
-            return json.loads(result.stdout)
-        sources = [source for source in query('sources') if source.get('name') == source_name]
-        streams = [stream for stream in query('source-outputs')
-                   if stream.get('properties', {}).get('application.process.binary') == 'wechat']
+    @staticmethod
+    def _audio_list(pactl: str, kind: str) -> list[dict]:
+        result = subprocess.run([pactl, '--format=json', 'list', kind],
+                                capture_output=True, text=True, timeout=5)
+        if not result.returncode:
+            items = json.loads(result.stdout)
+            if isinstance(items, list) and all(isinstance(item, dict) for item in items):
+                return items
+        raise MediaError('audio_capture_unavailable', 'audio capture could not be inspected')
+
+    def _capture_ready(self, pactl: str, source_name: str, pid: int) -> bool:
+        sources = [s for s in self._audio_list(pactl, 'sources') if s.get('name') == source_name]
+        streams = self._audio_list(pactl, 'source-outputs')
         if len(sources) != 1 or len(streams) > 1:
             raise MediaError('audio_capture_ambiguous', 'voice capture source or stream is not unique')
         if not streams:
             return False
-        if int(streams[0]['source']) != int(sources[0]['index']):
-            moved = subprocess.run([pactl, 'move-source-output', str(streams[0]['index']), source_name],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-            if moved.returncode:
-                raise MediaError('audio_capture_move_failed', 'voice capture routing failed')
-            return False
+        stream = streams[0]
+        props = stream.get("properties") or {}
+        if props.get("application.process.binary") != "wechat" or str(props.get("application.process.id")) != str(pid):
+            raise MediaError('audio_wrong_pid', 'recording belongs to a different process')
+        # Never move a live microphone recording into a voice message.
+        if int(stream["source"]) != int(sources[0]["index"]):
+            raise MediaError('audio_wrong_source', 'recorder did not start on the private monitor')
         return True
 
     @automatic_ui_write
-    def send(self, path: Path | str, target: str) -> dict[str, Any]:
+    def send(self, path: Path | str, target: str, *, can_submit=None,
+             before_record=None, cancelled=None) -> dict[str, Any]:
+        def check_allowed():
+            if (cancelled and cancelled()) or (can_submit and not can_submit()):
+                raise MediaError('voice_cancelled', 'voice permission or account changed')
+
+        check_allowed()
         media = validate_media_file(path, kind="voice")
         pactl = self._require("pactl")
         paplay = self._require("paplay")
@@ -289,16 +300,21 @@ class VoicePressSender:
                 str(exc),
             ) from exc
 
+        # 切换默认输入可能影响正在录音的其它应用。存在录音流时不改变设备。
+        if self._audio_list(pactl, 'source-outputs'):
+            raise MediaError('audio_capture_busy', 'another recording is already active')
         previous = subprocess.run([pactl, 'get-default-source'], check=False,
                                   capture_output=True, text=True, timeout=5)
         if previous.returncode or not previous.stdout.strip():
             raise MediaError('audio_source_unavailable', 'the current audio source could not be verified')
+        sink = "whale_voice_" + secrets.token_hex(8)
+        monitor = sink + ".monitor"
         loaded = subprocess.run(
             [
                 pactl,
                 "load-module",
                 "module-null-sink",
-                "sink_name=whale_voice_audio",
+                "sink_name=" + sink,
                 "rate=48000",
                 "channels=1",
             ],
@@ -315,7 +331,7 @@ class VoicePressSender:
         submitted = False
         try:
             selected = subprocess.run(
-                [pactl, "set-default-source", "whale_voice_audio.monitor"],
+                [pactl, "set-default-source", monitor],
                 check=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -334,6 +350,9 @@ class VoicePressSender:
                 _bounds(button.node),
                 window.bounds,
             )
+            if before_record:
+                before_record()
+            check_allowed()
             controller.assert_foreground(window)
             if not _mouse_click(physical):
                 raise MediaError('voice_open_failed', 'native recorder activation was rejected')
@@ -342,7 +361,8 @@ class VoicePressSender:
             while True:
                 try:
                     self._recorder(target)
-                    if self._capture_ready(pactl, 'whale_voice_audio.monitor'):
+                    check_allowed()
+                    if self._capture_ready(pactl, monitor, pid):
                         break
                 except MediaError as exc:
                     if exc.code != 'voice_recorder_unverified':
@@ -350,18 +370,39 @@ class VoicePressSender:
                 if time.monotonic() >= deadline:
                     raise MediaError('voice_capture_timeout', 'native recorder and microphone stream did not become ready')
                 time.sleep(.1)
+            # Match the Windows lead-in/tail so recorder buffering cannot clip a short utterance.
+            def check_recording():
+                check_allowed()
+                controller.assert_foreground(window)
+                if not self._capture_ready(pactl, monitor, pid):
+                    raise MediaError('audio_capture_lost', 'recording stream disappeared during playback')
+
+            time.sleep(.5)
+            check_recording()
             player = subprocess.Popen(
-                [paplay, '--device=whale_voice_audio', str(media.path)],
+                [paplay, '--device=' + sink, str(media.path)],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
-            player.wait(timeout=duration + 5)
+            deadline = time.monotonic() + duration + 5
+            while True:
+                try:
+                    player.wait(timeout=.25)
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= deadline:
+                        raise MediaError('audio_timeout', 'private playback timed out')
+                    check_recording()
             if player.returncode:
                 raise MediaError('audio_playback_failed', 'private voice playback failed')
+            time.sleep(.35)
+            check_recording()
             app, frame, buttons = self._recorder(target)
             controller.assert_foreground(window)
             if app.get_process_id() != pid:
                 raise MediaError('window_pid_changed', 'WeChat changed during voice recording')
             send_bounds = map_atspi_bounds(frame, _bounds(buttons['send'].node), window.bounds)
+            check_allowed()
+            controller.assert_foreground(window)
             if not _mouse_click(send_bounds):
                 raise MediaError('voice_submit_rejected', 'voice submit click was rejected')
             submitted = True
@@ -377,18 +418,31 @@ class VoicePressSender:
                 try:
                     app, frame, buttons = self._recorder(target)
                     controller.assert_foreground(window)
-                    _mouse_click(map_atspi_bounds(frame, _bounds(buttons['cancel'].node), window.bounds))
-                except (MediaError, X11WindowError):
+                    if int(app.get_process_id()) == pid:
+                        _mouse_click(map_atspi_bounds(frame, _bounds(buttons['cancel'].node), window.bounds))
+                except Exception:
                     pass
             if player is not None and player.poll() is None:
-                player.terminate()
-                player.wait(timeout=5)
-            subprocess.run([pactl, 'set-default-source', previous.stdout.strip()], check=False,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-            subprocess.run(
-                [pactl, "unload-module", module],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-            )
+                try:
+                    player.terminate()
+                    player.wait(timeout=3)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            # 录音期间用户主动切换了输入设备时，保留其选择。
+            restore = True
+            try:
+                current = subprocess.run([pactl, 'get-default-source'], check=False,
+                                         capture_output=True, text=True, timeout=5)
+                if current.returncode == 0 and current.stdout.strip():
+                    restore = current.stdout.strip() == monitor
+            except (OSError, subprocess.SubprocessError):
+                pass
+            cleanup = [["unload-module", module]]
+            if restore:
+                cleanup.insert(0, ["set-default-source", previous.stdout.strip()])
+            for args in cleanup:
+                try:
+                    subprocess.run([pactl, *args], check=False, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=5)
+                except (OSError, subprocess.SubprocessError):
+                    continue

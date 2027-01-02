@@ -174,7 +174,7 @@ function wire(value, code, limit = MAX_IO) {
 
 class UnifiedPluginRuntime {
   constructor({ dataDir, logger, enabled = () => true, hostCall, maxConcurrent = 2,
-    appVersion = require('../../package.json').version, appEpoch = 1 }) {
+    appVersion = require('../infra/runtimeVersion').coreVersion, appEpoch = 1 }) {
     this.root = path.join(dataDir, 'plugins');
     this.logger = logger;
     this.enabled = enabled;

@@ -38,7 +38,8 @@ async function desktopSession(action) {
   const response = await fetch('/console/desktop/session', {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify({ action }), credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-    signal: AbortSignal.timeout(12000),
+    // 接管和释放会等待正在进行的微信检查，留出后台 40 秒控制请求和响应传输的时间。
+    signal: AbortSignal.timeout(44000),
   });
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(result.error || '微信画面连接失败。'), { status: response.status });
@@ -109,7 +110,8 @@ function notice(text = '', error = false) {
   field.classList.toggle('error', error);
 }
 
-function bridgeStatus(bridge) {
+function bridgeStatus(bridge, waitingLogin = false) {
+  if (waitingLogin) return ['等待微信登录', '请在「微信与登录」查看状态'];
   if (!bridge) return ['—', ''];
   if (!bridge.online) return ['离线', '电脑端可启动桥接'];
   if (bridge.accountOk === false) return ['账号待核验', '请在电脑端检查账号'];
@@ -158,20 +160,25 @@ function renderHost() {
   }
   byId('host-state').textContent = hostStateLabel(host);
   byId('host-desktop').textContent = host.inputDesktop || '—';
-  byId('host-idle').textContent = elapsed(host.idleSeconds);
+  const linux = Boolean(host.runtime);
+  byId('host-idle').textContent = linux ? '—' : elapsed(host.idleSeconds);
   byId('host-kernel').textContent = host.kernelRunning
-    ? (host.bridgeOnline ? '内核运行中 · 桥接在线' : '内核运行中 · 桥接离线') : '内核已停止';
+    ? (host.runtime?.bridgeWaitingLogin ? '内核运行中 · 等待微信登录'
+      : host.bridgeOnline ? '内核运行中 · 桥接在线' : '内核运行中 · 桥接离线') : '内核已停止';
   // 锁屏提示只在真的锁屏时出现；玩家可以忽略，但截图类功能确实会失效。
   byId('host-locked').hidden = !host.locked;
   const keepAwakeLabel = { off: '关（允许睡眠）', system: '防睡眠', display: '防关屏' };
-  byId('host-keep-awake-state').textContent = keepAwakeLabel[host.keepAwake] || keepAwakeLabel.off;
-  byId('host-auto-start-state').textContent = host.autoStart ? '开' : '关';
+  byId('host-keep-awake-state').textContent = linux ? '由主机管理' : keepAwakeLabel[host.keepAwake] || keepAwakeLabel.off;
+  byId('host-auto-start-state').textContent = host.runtime?.serviceManager === 'docker' ? '由 Docker 管理'
+    : linux && host.autoStart == null ? '未知' : host.autoStart ? '开' : '关';
+  byId('host-keep-awake').parentElement.hidden = linux;
+  byId('host-auto-start').parentElement.hidden = linux && host.autoStart == null;
   byId('host-remote-launch-state').textContent = host.remoteProcessLaunch ? '开' : '关';
   byId('host-keep-awake').value = ['off', 'system', 'display'].includes(host.keepAwake) ? host.keepAwake : 'off';
   byId('host-auto-start').checked = host.autoStart === true;
   byId('host-hint').hidden = host.processLaunchAllowed !== false;
   // 远程开关屏幕：笔记本没有这个能力（开关也不显示）；台式机打开开关后，桌面和手机才出现亮屏/关屏按钮。
-  const desktop = host.isLaptop !== true;
+  const desktop = !linux && host.isLaptop !== true;
   const displayControl = host.displayControl === true;
   const showDisplay = desktop && displayControl;
   byId('host-display-control').checked = displayControl;
@@ -180,7 +187,7 @@ function renderHost() {
   byId('host-display-off').hidden = !showDisplay;
   byId('host-display-off').title = host.displayOffBlocked
     ? (host.displayOffBlockedReason || '这台电脑不支持远程关屏。') : '关闭显示器（不锁屏）';
-  const displayNote = !desktop
+  const displayNote = linux ? '' : !desktop
     ? '笔记本上不提供远程开关屏幕：关屏通常等同进入待机，唤醒要重新登录。'
     : !displayControl ? '勾选「允许远程开关屏幕」后，电脑和手机才会出现亮屏/关屏按钮。'
       : host.displayOffBlocked ? (host.displayOffBlockedReason || '') : '';
@@ -242,7 +249,9 @@ function render() {
   byId('host-display-off').disabled = busy || !hostDisplay || host.displayOffBlocked === true;
   byId('host-display-control').disabled = busy || !host || host.isLaptop === true;
   for (const button of nav.querySelectorAll('button')) button.disabled = busy;
-  for (const control of editor.querySelectorAll('input, select, textarea, button')) control.disabled = busy || !editable;
+  for (const control of editor.querySelectorAll('input, select, textarea, button')) {
+    control.disabled = busy || !editable || control.dataset.unavailable === 'true';
+  }
   if (!paired) return;
 
   const kernel = snapshot?.kernel;
@@ -255,7 +264,7 @@ function render() {
   byId('model').textContent = kernel?.mock ? '模拟模式' : provider || '—';
   byId('uptime').textContent = elapsed(kernel?.uptime);
   byId('version').textContent = kernel?.version ? '版本 ' + kernel.version : '';
-  const [bridge, detail] = bridgeStatus(snapshot?.bridge);
+  const [bridge, detail] = bridgeStatus(snapshot?.bridge, host?.runtime?.bridgeWaitingLogin);
   byId('bridge').textContent = bridge;
   byId('bridge-detail').textContent = detail;
 
@@ -321,7 +330,13 @@ async function request(key, url, body) {
   const headers = { Authorization: 'Bearer ' + key };
   if (body) headers['Content-Type'] = 'application/json';
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), url === '/console/control' ? 44000 : body ? 36000 : 10000);
+  // Linux 控制连接可等待 40 秒，给诊断、微信窗口检查和控制权切换预留响应时间。
+  const waitForControl = url === '/console/control' || url === '/console/diagnostics'
+    || (url === '/console/page' && body?.page === 'account')
+    || (url === '/console/page-command' && [
+      'login-refresh', 'login-qr', 'login-action', 'control-claim', 'control-release', 'control-recover',
+    ].includes(body?.action));
+  const timeout = setTimeout(() => controller.abort(), waitForControl ? 44000 : body ? 36000 : 10000);
   let response;
   try {
     response = await fetch(url, {
@@ -406,7 +421,7 @@ function createSettingRow(field) {
   const button = document.createElement('button');
   const toggle = field.type === 'bool';
   row.className = 'setting-row';
-  label.textContent = field.name;
+  label.textContent = field.name + (field.managed ? '（由部署配置指定）' : '');
   if (toggle) {
     input.type = 'checkbox';
     input.checked = field.value;
@@ -433,6 +448,12 @@ function createSettingRow(field) {
   button.textContent = '保存';
   label.append(input);
   row.append(label);
+  if (field.managed) {
+    input.disabled = true;
+    input.dataset.unavailable = 'true';
+    row.addEventListener('submit', event => event.preventDefault());
+    return row;
+  }
   if (!toggle) row.append(button);
   let saved = field.value;
   function save() {
@@ -481,7 +502,8 @@ async function loadDiagnostics() {
   const result = await request(token, '/console/diagnostics');
   const lines = [
     result.kernelReady ? '内核已就绪' : result.kernelRunning ? '内核尚未就绪' : '内核已停止',
-    result.bridgeOnline ? '微信桥接在线' : result.bridgeRunning ? '正在连接微信' : '桥接已停止',
+    result.bridgeOnline ? '微信桥接在线' : result.bridgeWaitingLogin ? '等待微信登录'
+      : result.bridgeRunning ? '正在连接微信' : '桥接已停止',
     result.wechatAccountVerified ? '微信账号已核验' : '',
     result.updateBlocked ? '启动器正在检查或等待更新' : '',
     result.processLaunchAllowed === false ? '请在电脑端的「主机」里打开「允许手机启动内核」' : '',
@@ -1505,7 +1527,9 @@ function systemPanel(system) {
       notice('服务自启动设置已更新。');
     });
   });
-  actions.append(auto);
+  if (system.autoStart != null) actions.append(auto);
+  else state.textContent += system.serviceManager === 'docker'
+    ? ' · 请在 Docker Compose 中管理容器重启策略' : ' · 无法读取 systemd 自启动状态';
   if (system.restartRequired || system.restartPending) {
     actions.append(featureButton(
       system.restartPending ? '正在应用 runtime 配置' : '应用 runtime 配置',

@@ -22,7 +22,8 @@ def verify(expect_profile=None, require_qr=False, require_login=False):
     def record(name, ok, **details):
         checks.append({"name": name, "ok": bool(ok), **details})
 
-    client = _runtime_client(timeout=15)
+    # 微信界面检查单次可达 20 秒，还可能等待登录维护，和控制台使用相同的总等待时间。
+    client = _runtime_client(timeout=40)
     status = client.request("diagnostics")
     record("runtime", status.get("overall") == "running", profile=status.get("profile"))
     if expect_profile:
@@ -48,17 +49,35 @@ def verify(expect_profile=None, require_qr=False, require_login=False):
             record("desktop-auth", exc.code == 401)
         stream = status.get("components", {}).get("stream", {})
         record("desktop-process", stream.get("running"))
-    login = client.request("login-status")
+    error = None
+    try:
+        login = client.request("login-status")
+    except ControlError as exc:
+        error = exc.code
+        login = {"reason": error}
     record("login-probe", login.get("status") in {
         "awaiting_login", "awaiting_scan", "awaiting_phone", "logged_in", "verification_required",
     }, status=login.get("status"), reason=login.get("reason"))
     if require_login:
         record("logged-in", login.get("status") == "logged_in")
-    if require_qr:
-        qr = client.request("login-qr")
-        png = base64.b64decode(qr.get("data", ""), validate=True)
-        record("login-qr", qr.get("mime") == "image/png" and png.startswith(b"\x89PNG\r\n\x1a\n"))
-    return {"ok": all(item["ok"] for item in checks), "checks": checks, "bodyLogged": False}
+    if require_qr and error:
+        record("login-qr", False, reason="login_probe_failed")
+    elif require_qr:
+        try:
+            qr = client.request("login-qr")
+            png = base64.b64decode(qr.get("data", ""), validate=True)
+            if qr.get("mime") != "image/png" or not png.startswith(b"\x89PNG\r\n\x1a\n"):
+                error = "invalid_qr"
+        except ControlError as exc:
+            error = exc.code
+        except (ValueError, TypeError):
+            error = "invalid_qr"
+        # 断网时也要保留已完成的检查和登录诊断，不输出二维码或异常正文。
+        record("login-qr", error is None, **({"reason": error} if error else {}))
+    result = {"ok": all(item["ok"] for item in checks), "checks": checks, "bodyLogged": False}
+    if error:
+        result["error"] = error
+    return result
 
 
 def main():

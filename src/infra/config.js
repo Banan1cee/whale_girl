@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { resolveRuntimePaths } = require('./platform');
 const { readJson } = require('./jsonFile');
-const { replaceFileAtomicSync } = require('./atomicFile');
+const { writeConfigFile } = require('./configPath');
 const { parseBoolean } = require('./configValues');
 
 /**
@@ -352,6 +352,7 @@ const DEFAULT_CONFIG = {
     dbDir: '',
     account: '',
     accountGuard: true,
+    linuxSendEnabled: false,
     windowHwnd: 0,
     imageFetchMode: 'clear',
     // 零焦点发送通道（bridge/bg_sender.py）。桥接自己也会解析这一块，
@@ -549,9 +550,7 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false,
         if (Math.abs(Number(raw.deepseek.maxTokens) - LEGACY_SAMPLING.maxTokens) < 1e-9) {
           raw.deepseek.maxTokens = cfg.deepseek.maxTokens;
         }
-        const tmp = configPath + '.tmp';
-        fs.writeFileSync(tmp, JSON.stringify(raw, null, 2) + '\n', 'utf8');
-        fs.renameSync(tmp, configPath);
+        writeConfigFile(configPath, JSON.stringify(raw, null, 2) + '\n');
       }
     } catch { /* 写不了就算了，内存里已经生效 */ }
   }
@@ -589,8 +588,16 @@ function ensureConfigFile(root = projectRoot(), env = process.env) {
   if (fs.existsSync(target)) return target;
   const example = path.join(root, 'config', 'config.example.json');
   if (fs.existsSync(example)) {
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(example, target);
+    if (process.platform === 'linux') {
+      try {
+        writeConfigFile(target, fs.readFileSync(example), true);
+      } catch (error) {
+        if (error.code !== 'EEXIST' || !fs.existsSync(target)) throw error;
+      }
+    } else {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(example, target);
+    }
   }
   return target;
 }
@@ -627,11 +634,10 @@ function saveSettings(cfg, patch) {
   }
   next.keys = keys;
   require('./redact').registerSecrets(next);
-  fs.mkdirSync(cfg.paths.dataDir, { recursive: true });
   // settings.json 存所有服务商 Key；直接 writeFileSync 中途崩溃会留下半截
   // JSON，loadSettings 静默回落 {}，表现为所有 Key 突然消失。
   const file = cfg.paths.settingsFile;
-  replaceFileAtomicSync(file, JSON.stringify(next, null, 2), 'utf8');
+  writeConfigFile(file, JSON.stringify(next, null, 2));
   return next;
 }
 

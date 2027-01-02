@@ -3,6 +3,9 @@
 // 离线配置复用内核的验证和保存规则，不启动聊天服务。
 const { join } = require('node:path');
 const { loadConfig } = require('../infra/config');
+const { readRawConfig } = require('../infra/configWriter');
+const { configPath } = require('../infra/configPath');
+const fs = require('node:fs');
 const { publicConfig, applyConfigPatch, resetConfig, clearSecrets } = require('../infra/configPatch');
 const { DeepSeekClient } = require('../llm/client');
 const { getSettings, applySettings } = require('./settings');
@@ -17,9 +20,22 @@ const {
 } = require('./persona');
 const { DiaryService } = require('./diary');
 const { MomentsPublisher } = require('./momentsPublisher');
+const { MomentAutoComment } = require('./momentAutoComment');
 const {
   applyFeatureToggle, momentsSettings, prepareMomentsSettingsPatch, applyMomentsSettings, prepareMomentsPublishPatch,
 } = require('./configCommands');
+
+// 首次离线打开不落盘，但读取和首次写入需要与内核 ensureConfigFile 复制的模板一致。
+// 已有配置（包括旧路径和损坏文件）仍由 loadConfig 按原规则处理。
+function launcherConfig(root, env) {
+  const options = { root, env, readOnly: true };
+  if (fs.existsSync(configPath(root, env))) return loadConfig(options);
+  const initial = readRawConfig(join(root, 'config', 'config.example.json'));
+  const config = loadConfig({ ...options, fileSnapshot: initial });
+  if (config.configExists) return loadConfig(options);
+  Object.defineProperty(config, 'initialConfig', { value: initial });
+  return config;
+}
 
 async function saveOffline(root, request, env = process.env) {
   // 启动器确认离线到子进程写盘之间，内核可能已抢先启动。
@@ -39,7 +55,7 @@ function configSource(config) {
 }
 
 async function saveLocalConfiguration(root, { path, body, expectedConfigSource }, env = process.env) {
-  const config = loadConfig({ root, env, readOnly: true });
+  const config = launcherConfig(root, env);
   if (expectedConfigSource != null && configSource(config) !== expectedConfigSource) {
     return { ok: false, error: '原配置文件暂时不可用，未保存。请等文件恢复后重试，若已迁移配置请重新打开鲸鲸。' };
   }
@@ -131,7 +147,7 @@ async function applyLocalRequest(config, path, body) {
 }
 
 function readSnapshot(root, env = process.env, trackConfig = false) {
-  const config = loadConfig({ root, env, readOnly: true });
+  const config = launcherConfig(root, env);
   Object.defineProperty(config, 'readOnly', { value: true });
   persona.apply(config, persona.load(config));
   const runtime = { config, llm: new DeepSeekClient({ config }) };
@@ -143,6 +159,7 @@ function readSnapshot(root, env = process.env, trackConfig = false) {
     ...(trackConfig ? { configSource: configSource(config) } : {}),
     '/api/diary': { ok: true, ...new DiaryService(config, {}).status(), message: '启动内核后可生成日记' },
     '/api/moments/settings': momentsSettings(config),
+    '/api/moments/auto-comment': { ok: true, settings: new MomentAutoComment({ config }).settings() },
     '/api/moments/publish-settings': { ok: true, ...publisher.settings(), ...publisher.status() },
     '/api/config': { ok: true, config: pub.config, secrets: pub.secrets, secretMasks: pub.secretMasks },
     '/api/settings': getSettings(runtime),
@@ -163,11 +180,11 @@ if (require.main === module) {
   (async () => {
     // 账号列表单独读取，避免每次打开普通设置时遍历微信目录。
     if (process.argv[2] === '--accounts') {
-      const config = loadConfig({ root: process.cwd(), readOnly: true });
-      return { ...require('./wechat').wechatAccountsPayload({ config }), offline: true };
+      const config = launcherConfig(process.cwd(), process.env);
+      return { ...require('./wechat').wechatAccountsPayload({ config }, { allowAutoDiscovery: process.platform === 'linux' }), offline: true };
     }
     if (process.argv[2] === '--preview-preset') {
-      const config = loadConfig({ root: process.cwd(), readOnly: true });
+      const config = launcherConfig(process.cwd(), process.env);
       const patch = presets.toPatch(presets.load(config, process.argv[3]));
       return patch ? { ok: true, patch } : { ok: false, error: '没有可预览的人设预设' };
     }

@@ -1,12 +1,21 @@
 #!/bin/sh
 set -eu
 
+# 首次启动和离线保存都可能由子进程新建含凭据的配置，不能沿用桌面默认的 022。
+case "${1:-}" in
+  start|desktop-save|desktop-reset) umask 077 ;;
+esac
+
 SCRIPT_PATH=$(readlink -f -- "$0")
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
 DEFAULT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 ROOT=${WHALE_ROOT:-$DEFAULT_ROOT}
 export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 cd "$ROOT"
+if [ "${1:-}" = "verify-runtime" ]; then
+  shift
+  exec /usr/bin/python3 -B "$ROOT/installer/linux/verify-runtime.py" "$@"
+fi
 if [ "${1:-}" = "check-update" ]; then
   if [ -x "$ROOT/runtime/node" ]; then exec "$ROOT/runtime/node" scripts/check-platform-update.js; fi
   exec node scripts/check-platform-update.js
