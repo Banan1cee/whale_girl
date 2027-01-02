@@ -144,7 +144,12 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 
 安装或启用前请确认来源、权限和插件说明；第三方插件的风险与责任边界见[插件免责声明](docs/插件免责声明.md)。
 
-使用编码 AI 制作插件、主题或表情资源包时，可以安装官方 [whale-plugin-author skill](https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author)。具体安装命令和提示词见 [插件作者入门](docs/插件作者入门.md)。
+使用编码 AI 制作插件、主题或表情资源包时，可以安装官方 [whale-plugin-author skill](https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author)。开发者常用文档：
+
+- [插件作者入门](docs/插件作者入门.md)：制作流程、安装命令与提示词
+- [插件市场规范](docs/插件市场规范.md)：目录结构、权限等级与兼容范围
+- [能力契约规范](docs/能力契约规范.md)：插件与宿主间的能力声明和调用约定
+- 启动器内可直接点击「插件市场」右上角的「开发文档」按钮查看。
 
 ## Docker 快速启动（试用）
 

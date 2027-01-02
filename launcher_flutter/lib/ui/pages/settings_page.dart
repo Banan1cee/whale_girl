@@ -1278,6 +1278,10 @@ class _SettingsPageState extends State<SettingsPage> {
           const Small(
             '主人在微信私聊发送魔咒后，可在同一私聊发送管理命令。口令只显示是否已设置。',
           ),
+          const SizedBox(height: 6),
+          const Small(
+            '示例：保存后，用主人账号在微信私聊鲸鲸发送「<你的魔咒>」，收到验证成功回复后即可发送「状态」「帮助」「禁言 群名」等管理命令。',
+          ),
           const SizedBox(height: 10),
           Row(
             children: <Widget>[
@@ -1504,7 +1508,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _fieldValues['group.freeChat'] == true;
     return FieldRow(
         label: '群聊回复方式',
-        note: '主人和发言范围仍按各自的设置判断。',
+        note: '「被点名时回复」仅响应 @/叫名字与主人消息；「允许偶尔插话」会按概率接话。测试时请确认桥接已连接且该群在允许范围内，再用另一账号 @ 鲸鲸；若无回复可到「诊断」查看是否收到消息或被拦截（如 not_addressed）。',
         child: LauncherCombo(
             value: occasional ? '允许偶尔插话' : '被点名时回复',
             items: const ['被点名时回复', '允许偶尔插话'],

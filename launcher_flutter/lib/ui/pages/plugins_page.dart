@@ -2105,7 +2105,15 @@ class _PluginsPageState extends State<PluginsPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (section == null)
-                      PageHeader(title: '插件市场', actions: [_marketMenu()])
+                      PageHeader(title: '插件市场', actions: [
+                        LauncherButton(
+                          '开发文档',
+                          icon: Icons.menu_book_outlined,
+                          onPressed: () => _showDocument('插件作者入门'),
+                        ),
+                        const SizedBox(width: 8),
+                        _marketMenu(),
+                      ])
                     else
                       Row(children: [
                         Expanded(
