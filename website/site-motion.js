@@ -231,7 +231,7 @@
 
   window.WhaleSiteMotion = { get paused() { return paused; }, get themeReady() { return themeReady; }, transitionList, animate, disclose, menu, dialog, theme };
   update();
-  const items = [...document.querySelectorAll('.page-brand-line, .page-intro, .highlight-panel, .install-brief, .archive-row, .plugin-card, .person-card, .credit-card, .support-story, .support-channel, .contribution-card, .stats-grid>div, .table-scroll, .metadata-panel, .release-downloads, .faq-layout')];
+  const items = [...document.querySelectorAll('.page-brand-line, .highlight-panel, .install-brief, .archive-row, .plugin-card, .person-card, .credit-card, .support-story, .support-channel, .contribution-card, .stats-grid>div, .table-scroll, .metadata-panel, .release-downloads, .faq-layout')];
   if ('IntersectionObserver' in window) {
     root.classList.add('site-motion-ready');
     const observer = new IntersectionObserver(entries => {

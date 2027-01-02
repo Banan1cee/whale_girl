@@ -107,12 +107,8 @@ function ambient() {
   return '<div class="site-ambient" aria-hidden="true"><div class="ambient-glow"></div><svg viewBox="0 0 1400 700" preserveAspectRatio="none"><path class="current current-one" d="M-100 430C200 80 650 850 1500 150"/><path class="current current-two" d="M-100 500C350 150 800 780 1500 240"/><path class="current current-three" d="M-100 550C500 250 900 730 1500 340"/></svg><i class="ambient-dot dot-a"></i><i class="ambient-dot dot-b"></i><i class="ambient-dot dot-c"></i></div>';
 }
 
-function intro(kicker, title, description) {
-  return `<div class="page-intro"><div><p class="eyebrow">${e(kicker)}</p><h1>${title}</h1></div><p class="page-lead">${description}</p></div>`;
-}
-
 function guidePage() {
-  return intro('使用教程', '让鲸鲸回你第一条微信', '从下载、配置模型到微信里收到回复。已装好的用户也可以直接跳到对应功能。') + `
+  return '<h1 class="page-title">使用教程</h1>' + `
   <article class="guide-content prose">
     <nav class="info-panel" aria-label="本页教程目录">
       <h2>本页目录</h2>
@@ -300,7 +296,7 @@ function androidDownload() {
 
 function downloads(releases, latest) {
   const years = [...new Set(releases.map(item => date(item.published_at).slice(0, 4)))].sort().reverse();
-  return intro('DOWNLOAD / RELEASE ARCHIVE', '把鲸鲸带回你的日常。', '下载 Windows 正式版、安卓测试版，或查看历史版本。')
+  return '<h1 class="page-title">下载中心</h1>'
     + `<div class="download-overview"><section class="highlight-panel"><div><span class="tag"><span class="live-dot"></span>最新正式发行</span><h2>${e(releaseTitle(latest))}</h2><p>发布于 ${date(latest.published_at)} · Windows · ${latest.assets?.length || 0} 个发行文件</p><a class="button" href="./${releaseSlug(latest.tag_name)}/">查看下载与更新说明 <span aria-hidden="true">↗</span></a></div><span class="release-mark" aria-hidden="true">${e(releaseVersion(latest.tag_name))}</span></section><aside class="install-brief info-panel"><p class="eyebrow">FIRST HELLO</p><h2>三步，开始相处。</h2><ol><li>下载对应版本的安装文件</li><li>准备微信账号与模型 API Key</li><li>在桌面启动器中配置并启动</li></ol><a class="text-link" href="../guide/#install">阅读安装教程 <span aria-hidden="true">↗</span></a></aside></div>`
     + androidDownload()
     + `<section class="page-section" aria-labelledby="history-heading"><div class="section-heading"><div><p class="eyebrow">RELEASE ARCHIVE</p><h2 id="history-heading">下载历史</h2></div>${link(`${APP}/releases`, 'GitHub 发行记录')}</div>`
@@ -330,7 +326,7 @@ function releasePage(item, latest) {
     } catch { return false; }
   });
   return `<a class="back-link" href="../">← 全部发行版本</a>`
-    + intro(item.prerelease ? 'PREVIEW RELEASE' : 'WHALE GIRL / RELEASE', e(releaseTitle(item)), `<time datetime="${date(item.published_at)}">${date(item.published_at)}</time> · ${item.prerelease ? '预览版' : '正式版'}`)
+    + `<h1 class="page-title">${e(releaseTitle(item))}</h1><p class="detail-description"><time datetime="${date(item.published_at)}">${date(item.published_at)}</time> · ${item.prerelease ? '预览版' : '正式版'}</p>`
     + (item.prerelease ? '<div class="notice">这是预览版本，可能存在不稳定行为。安装前请备份配置与数据。</div>' : item.tag_name !== latest.tag_name ? '<div class="notice">这是历史版本，可能缺少后续修复。恢复旧版前请阅读<a href="../../guide/#recovery">升级与恢复步骤</a>，并使用配套的升级前完整备份。</div>' : '')
     + `<div class="release-layout"><section class="release-notes"><p class="eyebrow">WHAT CHANGED</p><h2>完整更新说明</h2>${renderedNotes.html}</section>
       <aside class="release-downloads info-panel"><p class="eyebrow">OFFICIAL RELEASE FILES</p><h2>下载 ${e(slug)}</h2><p>选择这个版本的官方发行文件。Windows 安装包通常以 <code>-setup.exe</code> 结尾。</p>
@@ -413,7 +409,7 @@ function pluginAuthorEntry() {
 
 function pluginsPage(plugins, data) {
   const categories = [['', '全部插件'], ...Object.entries(kinds)];
-  return intro('DISCOVER / COMMUNITY PLUGINS', '给鲸鲸，更多可能。', '人设、工具与消息扩展。找到适合自己的那一款，在桌面客户端中安装与管理。')
+  return '<h1 class="page-title">插件市场</h1>'
     + pluginAuthorEntry()
     + `<div class="catalog-layout"><aside class="catalog-sidebar"><p class="eyebrow">EXPLORE</p><h2>插件市场 <span>${plugins.length}</span></h2><div class="category-choices">${categories.map(([key, label]) => `<button type="button" data-kind-choice="${key}" aria-pressed="${key === ''}"><span>${label}</span><span>${key ? plugins.filter(item => pluginKind(item) === key).length : plugins.length}</span></button>`).join('')}</div><div class="sidebar-note"><span class="live-dot"></span> 同一来源快照<p>版本、作者与下载包均可追溯；收录不等于安全保证。</p></div>${link(`${MARKET}/blob/main/README.md`, '提交你的插件')}</aside><section class="catalog-content" aria-label="插件目录">`
     + searchFilters('搜索插件', '名称、用途、作者或插件 ID', selectFilter('插件类型', 'kind', Object.entries(kinds)) + '<label>排序<select data-sort><option value="catalog">目录顺序</option><option value="name">名称 A–Z</option><option value="author">作者 A–Z</option></select></label>')
@@ -434,7 +430,7 @@ function pluginDetail(item, data) {
     ['许可证', item.License || '目录未声明'],
   ];
   return '<a class="back-link" href="../">← 浏览全部插件</a>'
-    + intro(kinds[kind], e(item.Name), e(item.Description))
+    + `<h1 class="page-title">${e(item.Name)}</h1><p class="detail-description">${e(item.Description)}</p>`
     + (kind === 'plugin' && item.Level === 4 ? `<div class="notice"><strong>4 级插件拥有完整系统权限。</strong>只启用信任的作者；停用或卸载不能撤销已经完成的操作。${atLeastVersion(data.latest.tag_name, item.MinAppVersion) ? '' : '所需客户端功能尚未正式发布，当前仅供开发测试；以 GitHub Releases 实际版本为准。'}</div>` : '')
     + `<div class="detail-grid"><div>
       <section class="info-panel"><h2>安装与使用</h2><ol class="steps">
@@ -485,7 +481,7 @@ function validateTips(tips) {
 function supportPage(support) {
   const channels = support.channels.filter(channel => channel.enabled);
   const channelCards = channels.map((channel, index) => `<article class="support-channel" data-channel="${e(channel.id)}"><div class="channel-heading"><span class="channel-mark" aria-hidden="true">${String(index + 1).padStart(2, '0')}</span><span class="tag">${channel.type === 'qrcode' ? '扫码支持' : '平台支持'}</span></div><h2>${e(channel.name)}</h2><p>${e(channel.description)}</p>${channel.type === 'link' ? link(channel.url, channel.button, 'button') : `<details class="qr-details"><summary class="button secondary">${e(channel.button)} <span aria-hidden="true">＋</span></summary><div class="qr-content"><img src="../${e(channel.image)}" alt="${e(channel.name)}收款二维码" width="240" height="240" loading="lazy">${channel.url ? link(channel.url, '打开支持页面') : ''}</div></details>`}${channel.instructions ? `<p class="channel-instructions">${e(channel.instructions)}</p>` : ''}</article>`).join('');
-  return intro('SUPPORT / THE PEOPLE BEHIND IT', e(support.title), e(support.lead))
+  return '<h1 class="page-title">支持我们</h1>'
     + `<div class="support-layout"><section class="support-story"><p class="eyebrow">A LITTLE SUPPORT. A LONGER STORY.</p><h2>谢谢你，<br>让创作继续。</h2><p>${e(support.message)}</p><div class="support-whale" aria-hidden="true"><span class="support-orbit"></span><img src="../whale.svg" alt="" width="640" height="420"><i></i><i></i></div><div class="support-story-bottom"><span class="tag">团队创作打赏</span><a class="text-link" href="./transparency/">查看打赏公示 <span aria-hidden="true">↗</span></a></div></section><section class="support-methods" aria-labelledby="support-methods-heading"><div class="section-heading"><div><p class="eyebrow">CHOOSE YOUR WAY</p><h2 id="support-methods-heading">用你喜欢的方式。</h2></div><span class="section-count">${channels.length} 个已开放渠道</span></div><div class="support-channels">${channelCards || '<p class="empty-state">暂未开放打赏渠道。反馈、测试和创作，也是一种支持。</p>'}</div><div class="support-assurance"><span class="live-dot"></span><p>官网不保存支付凭据，不会自动确认到账。请核对对应渠道的收款信息。</p></div></section></div>`
     + `<section class="page-section"><div class="section-heading"><div><p class="eyebrow">GIVE TIME. SHARE IDEAS.</p><h2>支持，不止一种方式。</h2></div><p>你的时间、经验与创意，同样珍贵。</p></div><div class="contribution-grid">${support.contributions.map((item, index) => `<article class="contribution-card"><span class="contribution-number">0${index + 1}</span><h3>${e(item.title)}</h3><p>${e(item.description)}</p>${item.url.startsWith('https:') ? link(item.url, item.button) : `<a class="text-link" href="../${e(item.url)}">${e(item.button)} <span aria-hidden="true">↗</span></a>`}</article>`).join('')}</div></section>`
     + `<section class="page-section faq-layout"><div><p class="eyebrow">BEFORE YOU SUPPORT</p><h2>关于这份支持</h2><p>量力而行，心意就很好。</p></div><div class="prose">${support.faq.map(item => `<details><summary>${e(item.question)}<span aria-hidden="true">＋</span></summary><p>${e(item.answer)}</p></details>`).join('')}</div></section>`;
@@ -496,7 +492,7 @@ function tipsPage(tips, support, supporters) {
     ? `<p>${supporters.names.length} 位公开支持者</p>`
     : '';
   const header = '<a class="back-link" href="../">← 支持我们</a>'
-    + intro('TRANSPARENCY / EVERY KINDNESS', '打赏公示', '感谢每一位支持鲸鲸的朋友。')
+    + '<h1 class="page-title">打赏公示</h1>'
     + '<section class="supporters" id="public-supporters" aria-labelledby="public-supporters-title">'
     + '<div class="supporters-heading"><div><h2 id="public-supporters-title">爱发电公开支持者</h2>'
     + publicCount + '</div>'
@@ -522,8 +518,7 @@ function tipsPage(tips, support, supporters) {
 }
 
 function teamPage(team) {
-  return intro('TEAM / BUILT WITH CARE', '一起，让鲸鲸慢慢长大。', '不同的分工，同一个心愿：让陪伴更自然，让使用更自在。')
-    + `<section aria-labelledby="team-heading"><h2 class="section-title" id="team-heading">团队成员</h2>${teamCards(team, '../')}</section>`
+  return `<section aria-labelledby="team-heading"><h1 class="page-title" id="team-heading">团队成员</h1>${teamCards(team, '../')}</section>`
     + `<section class="page-section" aria-labelledby="thanks-heading"><p class="eyebrow">WITH THANKS</p><h2 id="thanks-heading">致谢与贡献者</h2><div class="credits-grid">${team.contributors.map(member => `<article class="credit-card"><img class="person-avatar" src="../images/team/${e(member.login)}.png" alt="" width="64" height="64" loading="lazy"><h3>${e(member.login)}</h3><p>${e(member.contribution)}</p>${link(`https://github.com/${member.login}`, 'GitHub')}</article>`).join('')}<article class="credit-card"><h3>上善无形</h3><p>图标原创角色作者，本项目图标为二创作品。</p>${link(`${APP}/blob/main/docs/NOTICE.md`, '素材署名与使用说明')}</article><article class="credit-card"><h3>上游开源项目</h3><p>感谢 wechatauto-replica、wxauto 及项目使用的开源工具。</p>${link(`${APP}#acknowledgements`, '查看完整致谢')}</article></div><p class="thanks-line">${e(team.thanks)}</p></section>`;
 }
 

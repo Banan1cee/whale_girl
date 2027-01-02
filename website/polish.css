@@ -48,7 +48,7 @@
 [data-theme="dark"] input::placeholder{color:var(--muted);opacity:1}
 [data-theme="dark"] .release-info small,[data-theme="dark"] .person-card blockquote,[data-theme="dark"] .plugin-description{color:var(--muted)}
 [data-theme="dark"] .sample-chat small,[data-theme="dark"] .art-caption,[data-theme="dark"] .card-footnote,[data-theme="dark"] .report-kicker,[data-theme="dark"] .overline,[data-theme="dark"] .hero-bottom,[data-theme="dark"] .brand-en{color:var(--muted)}
-.page-lead,.channel-instructions,.support-assurance p,.plugin-meta,.person-role,.credit-card p,.ledger-footer p{opacity:1}
+.channel-instructions,.support-assurance p,.plugin-meta,.person-role,.credit-card p,.ledger-footer p{opacity:1}
 .nav-links,.filter-bar label,.filter-status,.plugin-meta,.person-role,.plugin-id,.plugin-api,.archive-row time,.archive-description>span,.channel-instructions,.support-assurance p,.release-row time{font-size:13px}
 .tag{font-size:12px}.plugin-card .tag{font-size:11px}.note-toc a{font-size:13px}.release-head>span,.download-meta,.download-notes,.card-footnote{font-size:12px}
 .release-mark{color:var(--accent)}
@@ -160,58 +160,6 @@ html[data-motion="paused"] .motion-item{opacity:1!important;translate:none!impor
 .page-main input::placeholder { color: var(--muted); opacity: 1; }
 .support-whale img { filter: hue-rotate(32deg) saturate(1.3) drop-shadow(0 12px 20px var(--glow)); }
 
-/* 复用首屏插画。长标题或插件说明可以自然撑高，文字与右侧插图各占一列。 */
-.page-main .page-intro {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) min(36%, 415px);
-  align-content: center;
-  gap: 10px 16px;
-  min-height: 182px;
-  margin-bottom: 28px;
-  padding: 28px 0 28px clamp(22px, 2.6vw, 38px);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 24px;
-  overflow: hidden;
-}
-.page-intro::after {
-  content: "";
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: min(41%, 485px);
-  background: url("./images/whale-summer.webp") 86% 46% / cover no-repeat;
-  mask-image: linear-gradient(to right, transparent, black 44%);
-  pointer-events: none;
-}
-[data-theme="dark"] .page-intro::after { filter: brightness(.82); }
-.page-main .page-intro .eyebrow { margin: 0 0 9px; color: var(--accent); }
-.page-main .page-intro h1 { font-size: clamp(28px, 2.8vw, 40px); }
-.page-main .page-lead { grid-column: 1; max-width: none; padding: 0; overflow-wrap: anywhere; }
-@media (max-width: 900px) {
-  .page-main .page-intro { grid-template-columns: minmax(0, 1fr) 32%; min-height: 148px; }
-  .page-intro::after { width: 36%; }
-}
-@media (max-width: 640px) {
-  .page-main .page-intro {
-    grid-template-columns: minmax(0, 1fr);
-    margin-bottom: 20px;
-    padding: 20px;
-    gap: 14px;
-    border-radius: 18px;
-  }
-  .page-intro::after {
-    width: 36%;
-    height: 112px;
-    background-position: 83% center;
-    mask-image: linear-gradient(to right, transparent, black 36%), linear-gradient(to top, transparent, black 28%);
-    mask-composite: intersect;
-  }
-  .page-intro > div { padding-right: 34%; min-height: 78px; align-content: center; }
-  .page-main .page-intro h1 { font-size: clamp(22px, 6vw, 28px); }
-  .page-main .page-intro .eyebrow { font-size: 10px; letter-spacing: .08em; }
-  .page-main .page-lead { font-size: 14px; line-height: 1.75; }
-}
 .release-notes { overflow-wrap: anywhere; }
 
 .person-heading picture { display: flex; flex: none; }

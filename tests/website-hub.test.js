@@ -148,7 +148,10 @@ async function main() {
         const file = path.join(dir, entry.name);
         if (entry.isDirectory()) checkLinks(file);
         else if (file.endsWith('.html')) {
-          for (const match of fs.readFileSync(file, 'utf8').matchAll(/(?:href|src)="([^"#]+)"/g)) {
+          const html = fs.readFileSync(file, 'utf8');
+          assert.ok(!/page-intro|给鲸鲸，更多可能/.test(html), file);
+          assert.match(html, /<h1[ >]/);
+          for (const match of html.matchAll(/(?:href|src)="([^"#]+)"/g)) {
             const url = match[1].split('#')[0];
             if (/^(?:https?:|mailto:)/.test(url)) continue;
             const target = path.resolve(path.dirname(file), url);
