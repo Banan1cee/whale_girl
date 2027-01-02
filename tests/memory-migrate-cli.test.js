@@ -339,7 +339,7 @@ test('迁移失败后释放锁，修好输入可重跑', async (t) => {
 
 test('parseArgs：不认识的参数直接报错，不静默忽略', () => {
   assert.throws(() => migrate.parseArgs(['--nope']), /不认识的参数/);
-  const args = migrate.parseArgs(['--apply', '--data', 'D:\\tmp']);
+  const args = migrate.parseArgs(['--apply', '--data', path.join(os.tmpdir(), 'tmp')]);
   assert.equal(args.apply, true);
   assert.equal(path.basename(args.dataDir), 'tmp');
 });
@@ -414,7 +414,10 @@ test('--auto-upgrade：v2 旧库（7 chats / 469 messages）压缩归档→转�
   const zip = path.join(dataDir, 'backups', zipName);
   const outDir = path.join(dataDir, 'restore-check');
   fs.mkdirSync(outDir, { recursive: true });
-  const unzip = spawnSync('tar', ['-xf', zip, '-C', outDir], { stdio: 'ignore' });
+  const unzip = process.platform === 'win32'
+    ? spawnSync('tar', ['-xf', zip, '-C', outDir], { stdio: 'ignore' })
+    : spawnSync('unzip', ['-q', zip, '-d', outDir], { stdio: 'ignore' });
+  assert.ifError(unzip.error);
   assert.equal(unzip.status, 0, '标准 ZIP 消费者必须能解压');
   const manifest = JSON.parse(fs.readFileSync(path.join(outDir, '_backup-manifest.json'), 'utf8'));
   assert.equal(manifest.format, 'whale-memory-backup/1');

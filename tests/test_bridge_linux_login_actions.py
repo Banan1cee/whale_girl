@@ -36,6 +36,34 @@ class LoginActionsTests(unittest.TestCase):
         self.assertEqual(result['status'], 'awaiting_login')
         self.assertEqual(result['availableActions'], ['continue', 'show-qr'])
 
+    def test_status_only_queries_visibility_for_login_candidates(self):
+        self.items[:0] = [node('', 'panel'), node('帮助', 'label'), node('其他操作')]
+        with mock.patch('bridge_linux.login._visible', return_value=True) as visible:
+            result = login_status(self.session, self.client)
+        self.assertEqual(result.status, 'awaiting_login')
+        self.assertFalse(result.automaticSend)
+        self.assertEqual(visible.call_args_list, [mock.call(item.node) for item in self.items[-2:]])
+
+    def test_status_rechecks_candidates_and_honours_visible_shell_first(self):
+        navigation = node(' Navigation ', 'tool bar')
+        conversations = node('CHATS', 'list')
+        network = node(' Network Disconnected ', 'label')
+        self.items[:] = [navigation, conversations, network, node('Confirm on your phone', 'label')]
+        self.assertEqual(login_status(self.session, self.client).reason, 'conversation_list_ready')
+        conversations.node.visible = False
+        self.assertEqual(login_status(self.session, self.client).reason, 'login_network_unavailable')
+        network.node.visible = False
+        self.assertEqual(login_status(self.session, self.client).status, 'awaiting_phone')
+
+    def test_status_filter_does_not_drop_window_geometry_for_operations(self):
+        from bridge_linux.login import _login_nodes
+        frame = node('', 'frame', (0,))
+        self.items.insert(0, frame)
+        self.assertEqual(login_status(self.session, self.client).status, 'awaiting_login')
+        self.assertIn(frame, _login_nodes(self.client, 123))
+        frame.node.visible = False
+        self.assertNotIn(frame, _login_nodes(self.client, 123))
+
     def test_hidden_phone_and_network_pages_do_not_override_visible_login(self):
         for label in ['需在手机上完成登录', '网络连接已断开']:
             hidden = node(label, 'label')

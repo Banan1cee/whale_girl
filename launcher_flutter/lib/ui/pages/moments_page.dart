@@ -38,7 +38,7 @@ class _MomentsPageState extends State<MomentsPage> {
   String _autoStatus = '正在读取自动策略…';
   String _action = 'like';
   Map<String, dynamic> _commentSnapshot = const <String, dynamic>{};
-  Map<String, dynamic> _commentSettings = <String, dynamic>{
+  static const _commentDefaults = <String, dynamic>{
     'enabled': false,
     'auto': false,
     'interval': 15,
@@ -49,14 +49,15 @@ class _MomentsPageState extends State<MomentsPage> {
     'whitelist': <Map<String, dynamic>>[],
     'prompt': '',
   };
+  Map<String, dynamic> _commentSettings = Map.of(_commentDefaults);
   final _whitelistId = TextEditingController();
   final _whitelistName = TextEditingController();
   final _commentPrompt = TextEditingController();
-  final _commentInterval = TextEditingController(text: '15');
-  final _commentLimit = TextEditingController(text: '10');
-  final _commentDaily = TextEditingController(text: '20');
-  final _commentStart = TextEditingController(text: '08:00');
-  final _commentEnd = TextEditingController(text: '23:00');
+  final _commentInterval = TextEditingController();
+  final _commentLimit = TextEditingController();
+  final _commentDaily = TextEditingController();
+  final _commentStart = TextEditingController();
+  final _commentEnd = TextEditingController();
   bool _commentBusy = false;
   bool _commentSaving = false;
   String? _commentError;
@@ -149,10 +150,15 @@ class _MomentsPageState extends State<MomentsPage> {
         'manualPublisher': _manualPublisher,
         'comment': _comment,
         'replyTo': _replyTo,
+        if (!_linuxDesktop) ..._contactEditors,
+      };
+  Map<String, TextEditingController> get _contactEditors => {
         'whitelistId': _whitelistId,
         'whitelistName': _whitelistName,
       };
   Map<String, TextEditingController> get _assistantEditors => {
+        // Linux 可能先进入离线页，再确认账号。联系人草稿只能进入该账号的草稿区。
+        if (_linuxDesktop) ..._contactEditors,
         'prompt': _commentPrompt,
         'interval': _commentInterval,
         'limit': _commentLimit,
@@ -160,6 +166,16 @@ class _MomentsPageState extends State<MomentsPage> {
         'start': _commentStart,
         'end': _commentEnd,
       };
+  void _resetAssistantEditors(Map<String, dynamic> settings) {
+    for (final e in _assistantEditors.entries) {
+      // 未确认账号时只显示通用默认值，不展示上次登录的提示词或联系人。
+      final value = _commentDefaults.containsKey(e.key)
+          ? settings[e.key] ?? _commentDefaults[e.key]
+          : '';
+      e.value.text = value.toString();
+    }
+  }
+
   Map<String, Object?> _assistantSnapshot() => {
         for (final e in _assistantEditors.entries) e.key: e.value.text,
         'settings': {
@@ -204,6 +220,7 @@ class _MomentsPageState extends State<MomentsPage> {
   }
 
   LauncherAppController get c => widget.controller;
+  bool get _linuxDesktop => c.platform.isLinux && !c.platform.isWindows;
   LauncherMomentsOperations get momentsOperations =>
       LauncherMomentsOperations(c.api);
 
@@ -211,6 +228,7 @@ class _MomentsPageState extends State<MomentsPage> {
   void initState() {
     super.initState();
     _restoringExtra = true;
+    _resetAssistantEditors(_commentDefaults);
     c.themeSettingsDrafts.open(_inputScope, _inputSnapshot());
     final inputs = c.themeSettingsDrafts.read(_inputScope);
     for (final e in _inputEditors.entries) {
@@ -270,25 +288,54 @@ class _MomentsPageState extends State<MomentsPage> {
 
   String get _commentAccount => '${_commentSnapshot['account'] ?? ''}';
 
+  int _commentRequest = 0;
+  int _commentSession = 0;
+  bool get _waitingForAccount =>
+      _linuxDesktop && _commentAccount.trim().isEmpty;
+  bool get _commentLocked => _waitingForAccount || _commentBusy;
+
+  void _clearCommentSession({String? error}) {
+    _commentPoll?.cancel();
+    _commentPoll = null;
+    setState(() {
+      if (_commentDraftScope != null) _commentSession++;
+      _commentDraftScope = null;
+      _commentSnapshot = const {};
+      _commentSettings = Map.of(_commentDefaults);
+      _resetAssistantEditors(_commentDefaults);
+      _commentError = error;
+      _commentBusy = false;
+    });
+  }
+
   Future<void> _loadCommentSnapshot({bool pollUntilIdle = false}) async {
+    // 手动刷新与后台轮询可能交错。忽略已过期的结果，避免切换账号后显示上一人的内容。
+    final request = ++_commentRequest;
     try {
       final snapshot = await momentsOperations.loadCommentSnapshot();
-      if (!mounted) return;
+      if (!mounted || request != _commentRequest) return;
+      final account = snapshot['account'];
+      if (_linuxDesktop && (account is! String || account.trim().isEmpty)) {
+        final error = snapshot['error']?.toString();
+        _clearCommentSession(
+            error: error == '请先启动桥接并确认微信账号' || error == '' ? null : error);
+        return;
+      }
       final settings = snapshot['settings'];
       setState(() {
         _restoringExtra = true;
-        _commentSnapshot = Map<String, dynamic>.from(snapshot);
-        if (settings is Map<String, dynamic>) {
-          _commentSettings = Map<String, dynamic>.from(settings);
-          _commentPrompt.text = '${settings['prompt'] ?? ''}';
-          _commentInterval.text = '${settings['interval'] ?? 15}';
-          _commentLimit.text = '${settings['limit'] ?? 10}';
-          _commentDaily.text = '${settings['daily'] ?? 20}';
-          _commentStart.text = '${settings['start'] ?? '08:00'}';
-          _commentEnd.text = '${settings['end'] ?? '23:00'}';
+        try {
+          if (_linuxDesktop && account != _commentAccount) _commentSession++;
+          _commentSnapshot = Map<String, dynamic>.from(snapshot);
+          if (settings is Map<String, dynamic> || _linuxDesktop) {
+            _commentSettings = Map.of(
+                settings is Map<String, dynamic> ? settings : _commentDefaults);
+            _resetAssistantEditors(_commentSettings);
+          }
+          _openAssistant();
+        } finally {
+          _restoringExtra = false;
         }
-        _openAssistant();
-        _restoringExtra = false;
         _commentBusy = snapshot['busy'] == true;
         _commentError = snapshot['error'] is String &&
                 (snapshot['error'] as String).isNotEmpty
@@ -302,8 +349,16 @@ class _MomentsPageState extends State<MomentsPage> {
         _commentPoll = null;
       }
     } catch (error) {
-      if (mounted) setState(() => _commentError = '$error');
-      if (pollUntilIdle && mounted) {
+      if (!mounted || request != _commentRequest) return;
+      if (_linuxDesktop) {
+        _clearCommentSession(
+            error: error is LauncherApiException
+                ? (error.code == 'refused' ? null : error.message)
+                : '请重新检查内核和微信桥接状态');
+        return;
+      }
+      setState(() => _commentError = '$error');
+      if (pollUntilIdle) {
         _scheduleCommentPoll();
       }
     }
@@ -319,7 +374,8 @@ class _MomentsPageState extends State<MomentsPage> {
 
   Future<void> _commentAction(String action,
       {String? id, String? content}) async {
-    if (_commentBusy) return;
+    if (_commentLocked) return;
+    final session = _commentSession;
     setState(() {
       _commentBusy = true;
       _commentError = null;
@@ -328,9 +384,11 @@ class _MomentsPageState extends State<MomentsPage> {
       final account = _commentAccount;
       await momentsOperations.commentAction(action,
           account: account, id: id, content: content);
-      await _loadCommentSnapshot(pollUntilIdle: true);
+      if (mounted && session == _commentSession) {
+        await _loadCommentSnapshot(pollUntilIdle: true);
+      }
     } catch (error) {
-      if (mounted) {
+      if (mounted && session == _commentSession) {
         setState(() {
           _commentBusy = false;
           _commentError = '$error';
@@ -340,10 +398,16 @@ class _MomentsPageState extends State<MomentsPage> {
   }
 
   Future<void> _saveCommentSettings(Map<String, dynamic> updated) async {
-    if (_commentSaving) return;
+    if (_waitingForAccount || _commentSaving) return;
     setState(() => _commentSaving = true);
     final scope = _commentDraftScope;
+    final session = _commentSession;
     final saved = _assistantSnapshot()
+      // 只保存了参数，白名单输入框中尚未添加的联系人仍是草稿。
+      ..addAll({
+        if (_linuxDesktop)
+          for (final key in _contactEditors.keys) key: ''
+      })
       ..['settings'] = {
         for (final k in ['enabled', 'auto', 'whitelist']) k: updated[k]
       };
@@ -354,31 +418,36 @@ class _MomentsPageState extends State<MomentsPage> {
           revision: revision is int ? revision : 0,
           settings: updated);
       if (scope != null) _commitDraft(scope, saved);
-      if (mounted && scope == _commentDraftScope) {
+      if (mounted &&
+          scope == _commentDraftScope &&
+          session == _commentSession) {
         setState(() {
           _commentSettings = Map<String, dynamic>.from(updated);
           _commentError = null;
         });
       }
-      await _loadCommentSnapshot();
+      if (mounted && session == _commentSession) await _loadCommentSnapshot();
     } catch (error) {
-      if (mounted) setState(() => _commentError = '$error');
+      if (mounted && session == _commentSession) {
+        setState(() => _commentError = '$error');
+      }
     } finally {
       if (mounted) setState(() => _commentSaving = false);
     }
   }
 
   Future<void> _pickWhitelistContacts() async {
+    final session = _commentSession;
     try {
       final contacts = await momentsOperations.contacts();
-      if (!mounted) return;
+      if (!mounted || session != _commentSession) return;
       final selected = await showLauncherDialog<List<Map<String, dynamic>>>(
         variant: 'moments',
         title: '选择白名单联系人',
         context: context,
         builder: (context) => _CommentContactsDialog(contacts: contacts),
       );
-      if (selected == null || !mounted) return;
+      if (selected == null || !mounted || session != _commentSession) return;
       final current = (_commentSettings['whitelist'] as List?)
               ?.whereType<Map<String, dynamic>>()
               .toList() ??
@@ -390,11 +459,14 @@ class _MomentsPageState extends State<MomentsPage> {
       await _saveCommentSettings(
           _updatedCommentSettings('whitelist', merged.values.toList()));
     } catch (error) {
-      if (mounted) setState(() => _commentError = '读取联系人失败：$error');
+      if (mounted && session == _commentSession) {
+        setState(() => _commentError = '读取联系人失败：$error');
+      }
     }
   }
 
   Future<void> _editCommentDraft(Map<String, dynamic> item) async {
+    final session = _commentSession;
     final id = '${item['id'] ?? ''}';
     if (id.isEmpty || item['status'] == 'uncertain') return;
     final draft = await showAppPrompt(context,
@@ -402,7 +474,12 @@ class _MomentsPageState extends State<MomentsPage> {
         label: '回复内容',
         initial: '${item['draft'] ?? ''}',
         maxLength: 500);
-    if (draft == null || draft.isEmpty || !mounted) return;
+    if (draft == null ||
+        draft.isEmpty ||
+        !mounted ||
+        session != _commentSession) {
+      return;
+    }
     await _commentAction('reply', id: id, content: draft);
   }
 
@@ -446,9 +523,12 @@ class _MomentsPageState extends State<MomentsPage> {
           ),
         ]),
         const SizedBox(height: 6),
-        Small('今日已评论 $count / $maxPerDay'
-            ' · ${inWindow ? '在当前时段内' : '不在生效时段'}'
-            '${accountReady ? '' : ' · 桥接未确认账号'}'),
+        if (_autoCommentStatus.isEmpty)
+          const Small('启动内核后可查看今日评论次数和生效时段。')
+        else
+          Small('今日已评论 $count / $maxPerDay'
+              ' · ${inWindow ? '在当前时段内' : '不在生效时段'}'
+              '${accountReady ? '' : ' · 桥接未确认账号'}'),
         if (_autoCommentMessage.isNotEmpty) ...[
           const SizedBox(height: 4),
           Small(_autoCommentMessage),
@@ -661,63 +741,76 @@ class _MomentsPageState extends State<MomentsPage> {
     final account = _commentSnapshot['account'] is String
         ? (_commentSnapshot['account'] as String)
         : '';
+    final header = Row(children: [
+      const Expanded(child: H2('朋友圈评论助手')),
+      if (_commentBusy) const Small('处理中…'),
+      IconButton(
+        tooltip: '刷新评论助手',
+        onPressed: () => _loadCommentSnapshot(pollUntilIdle: true),
+        icon: const Icon(Icons.refresh),
+      ),
+    ]);
+    final waiting = _waitingForAccount;
     return LauncherCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          const Expanded(child: H2('朋友圈评论助手')),
-          if (_commentBusy) const Small('处理中…'),
-          IconButton(
-            tooltip: '刷新评论助手',
-            onPressed: () => _loadCommentSnapshot(pollUntilIdle: true),
-            icon: const Icon(Icons.refresh),
-          ),
-        ]),
+        header,
         const SizedBox(height: 4),
-        Small(account.isEmpty ? '微信账号未连接' : '当前账号：$account'),
-        const SizedBox(height: 12),
-        Wrap(spacing: 18, runSpacing: 8, children: [
-          Text('待处理 ${pending.length}'),
-          Text('今日已回复 ${_commentSnapshot['today'] ?? 0}'),
-          Text('已忽略 ${_commentSnapshot['ignored'] ?? 0}'),
-          Text('运行状态：${_commentBusy ? '处理中' : '空闲'}'),
-        ]),
-        if (_commentSnapshot['lastCheck'] is num) ...[
-          const SizedBox(height: 4),
-          Small(
-              '上次检查：${DateTime.fromMillisecondsSinceEpoch((_commentSnapshot['lastCheck'] as num).toInt()).toLocal()}'),
-        ],
-        if (_commentError != null) ...[
-          const SizedBox(height: 8),
-          Row(children: [
-            Icon(Icons.error_outline, color: colors.bad, size: 18),
-            const SizedBox(width: 6),
-            Expanded(child: Small('最近后台错误：$_commentError', color: colors.bad)),
+        if (waiting) ...[
+          if (_commentError == null)
+            const Small('请先启动内核并登录微信。当前显示默认参数，确认账号后刷新即可编辑。')
+          else
+            Small('读取评论助手失败：$_commentError', color: colors.bad),
+        ] else ...[
+          Small(account.isEmpty ? '微信账号未连接' : '当前账号：$account'),
+          const SizedBox(height: 12),
+          Wrap(spacing: 18, runSpacing: 8, children: [
+            Text('待处理 ${pending.length}'),
+            Text('今日已回复 ${_commentSnapshot['today'] ?? 0}'),
+            Text('已忽略 ${_commentSnapshot['ignored'] ?? 0}'),
+            Text('运行状态：${_commentBusy ? '处理中' : '空闲'}'),
           ]),
+          if (_commentSnapshot['lastCheck'] is num) ...[
+            const SizedBox(height: 4),
+            Small(
+                '上次检查：${DateTime.fromMillisecondsSinceEpoch((_commentSnapshot['lastCheck'] as num).toInt()).toLocal()}'),
+          ],
+          if (_commentError != null) ...[
+            const SizedBox(height: 8),
+            Row(children: [
+              Icon(Icons.error_outline, color: colors.bad, size: 18),
+              const SizedBox(width: 6),
+              Expanded(
+                  child: Small('最近后台错误：$_commentError', color: colors.bad)),
+            ]),
+          ],
         ],
         const SizedBox(height: 12),
         Wrap(spacing: 12, runSpacing: 8, children: [
           LauncherCheckbox(
+            enabled: !waiting,
             value: _commentSettings['enabled'] == true,
             label: '启用评论助手',
-            onChanged: _commentBusy
+            onChanged: _commentLocked
                 ? null
                 : (value) => _saveCommentSettings(
                     _updatedCommentSettings('enabled', value)),
           ),
           LauncherCheckbox(
+            enabled: !waiting,
             value: _commentSettings['auto'] == true,
             label: '白名单自动回复',
-            onChanged: _commentBusy && _commentSettings['auto'] != true
+            onChanged: _commentLocked && _commentSettings['auto'] != true
                 ? null
                 : (value) => _saveCommentSettings(
                     _updatedCommentSettings('auto', value)),
           ),
           LauncherButton('立即检查新评论',
               kind: LauncherButtonKind.primary,
-              onPressed: _commentBusy ? null : () => _commentAction('check')),
+              onPressed: _commentLocked ? null : () => _commentAction('check')),
         ]),
         const SizedBox(height: 12),
         LauncherExpander(
+          key: _linuxDesktop ? ValueKey(account) : null,
           title: '自动回复设置与白名单',
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -732,6 +825,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       child: LauncherField(
                         key: const ValueKey('comment-interval'),
                         rule: _commentRules[_commentInterval],
+                        enabled: !waiting,
                         controller: _commentInterval,
                         keyboardType: TextInputType.number,
                       )),
@@ -741,6 +835,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       child: LauncherField(
                         key: const ValueKey('comment-limit'),
                         rule: _commentRules[_commentLimit],
+                        enabled: !waiting,
                         controller: _commentLimit,
                         keyboardType: TextInputType.number,
                       )),
@@ -750,6 +845,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       child: LauncherField(
                         key: const ValueKey('comment-daily'),
                         rule: _commentRules[_commentDaily],
+                        enabled: !waiting,
                         controller: _commentDaily,
                         keyboardType: TextInputType.number,
                       )),
@@ -762,6 +858,7 @@ class _MomentsPageState extends State<MomentsPage> {
                   width: 95,
                   child: LauncherField(
                     rule: _commentRules[_commentStart],
+                    enabled: !waiting,
                     controller: _commentStart,
                   )),
               const Padding(
@@ -771,25 +868,28 @@ class _MomentsPageState extends State<MomentsPage> {
                   width: 95,
                   child: LauncherField(
                     rule: _commentRules[_commentEnd],
+                    enabled: !waiting,
                     controller: _commentEnd,
                   )),
               const Spacer(),
               LauncherButton('保存参数',
-                  onPressed:
-                      _commentBusy || _commentSaving ? null : _saveParameters),
+                  onPressed: _commentLocked || _commentSaving
+                      ? null
+                      : _saveParameters),
             ]),
             const SizedBox(height: 8),
             LauncherField(
                 label: '自定义回复提示词（可留空）',
                 rule: _commentRules[_commentPrompt],
-                controller: _commentPrompt,
+                enabled: !waiting,
+                controller: waiting ? null : _commentPrompt,
                 minLines: 2,
                 maxLines: 4),
             Align(
                 alignment: Alignment.centerRight,
                 child: LauncherButton('保存提示词',
                     onPressed:
-                        _commentBusy || _commentSaving ? null : _savePrompt)),
+                        _commentLocked || _commentSaving ? null : _savePrompt)),
             const Divider(),
             const Small('自动回复仅对下列微信 ID 生效。白名单为空时不会自动回复。'),
             Row(children: [
@@ -797,22 +897,24 @@ class _MomentsPageState extends State<MomentsPage> {
                   child: LauncherField(
                       label: '微信 ID',
                       rule: _commentRules[_whitelistId],
-                      controller: _whitelistId)),
+                      enabled: !waiting,
+                      controller: waiting ? null : _whitelistId)),
               const SizedBox(width: 8),
               Expanded(
                   child: LauncherField(
                       label: '显示名称',
                       rule: _commentRules[_whitelistName],
-                      controller: _whitelistName)),
+                      enabled: !waiting,
+                      controller: waiting ? null : _whitelistName)),
               const SizedBox(width: 8),
               LauncherButton('添加',
                   onPressed:
-                      _commentBusy || _commentSaving ? null : _addContact),
+                      _commentLocked || _commentSaving ? null : _addContact),
             ]),
             Align(
               alignment: Alignment.centerLeft,
               child: LauncherButton('搜索并选择联系人',
-                  onPressed: _commentBusy ? null : _pickWhitelistContacts),
+                  onPressed: _commentLocked ? null : _pickWhitelistContacts),
             ),
             for (final person in whitelist)
               ListTile(
@@ -822,13 +924,14 @@ class _MomentsPageState extends State<MomentsPage> {
                 trailing: IconButton(
                   tooltip: '移除白名单',
                   icon: const Icon(Icons.close),
-                  onPressed: _commentBusy || _commentSaving
+                  onPressed: _commentLocked || _commentSaving
                       ? null
                       : () => _removeContact(person),
                 ),
               ),
           ]),
         ),
+        if (!waiting) ...[
         const SizedBox(height: 10),
         LauncherExpander(
           title: '待处理评论（${pending.length}）',
@@ -852,6 +955,7 @@ class _MomentsPageState extends State<MomentsPage> {
                           _buildCommentItem(item, colors, history: true))
                       .toList()),
         ),
+        ],
       ]),
     );
   }
@@ -1001,9 +1105,9 @@ class _MomentsPageState extends State<MomentsPage> {
           _openDraft(_autoScope);
           _restoringDraft = false;
         }
-        if (status is Map<String, dynamic>) {
-          _autoCommentStatus = Map<String, dynamic>.from(status);
-        }
+        _autoCommentStatus = status is Map<String, dynamic>
+            ? Map<String, dynamic>.from(status)
+            : const {};
       });
     } catch (error) {
       if (mounted) {
@@ -1301,16 +1405,16 @@ class _MomentsPageState extends State<MomentsPage> {
     final section = scope?.section;
     scope?.bind({
       'check': ThemeFeatureAction(
-          '检查待回复评论', _commentBusy ? null : () => _commentAction('check')),
-      'saveParameters': ThemeFeatureAction(
-          '保存评论助手参数', _commentBusy || _commentSaving ? null : _saveParameters),
+          '检查待回复评论', _commentLocked ? null : () => _commentAction('check')),
+      'saveParameters': ThemeFeatureAction('保存评论助手参数',
+          _commentLocked || _commentSaving ? null : _saveParameters),
       'savePrompt': ThemeFeatureAction(
-          '保存回复提示词', _commentBusy || _commentSaving ? null : _savePrompt),
+          '保存回复提示词', _commentLocked || _commentSaving ? null : _savePrompt),
       'addContact': ThemeFeatureAction(
-          '添加输入的白名单联系人', _commentBusy || _commentSaving ? null : _addContact),
+          '添加输入的白名单联系人', _commentLocked || _commentSaving ? null : _addContact),
       'removeContact': ThemeFeatureAction.choose(
           '移除白名单联系人',
-          _commentBusy || _commentSaving
+          _commentLocked || _commentSaving
               ? null
               : () sync* {
                   for (final person in _whitelist) {
@@ -1326,7 +1430,7 @@ class _MomentsPageState extends State<MomentsPage> {
         'ignoreComment': '忽略评论'
       }.entries)
         action.key: ThemeFeatureAction.choose(action.value,
-            _commentBusy ? null : () => _commentChoices(action.key)),
+            _commentLocked ? null : () => _commentChoices(action.key)),
       'saveSchedule': ThemeFeatureAction(
           '保存主动评论频率与时段',
           _autoCommentSaving || !_draftReady.contains(_autoScope)
@@ -1345,7 +1449,7 @@ class _MomentsPageState extends State<MomentsPage> {
                   }
                 }),
       'pickContacts': ThemeFeatureAction(
-          '选择回复白名单联系人', _commentBusy ? null : _pickWhitelistContacts),
+          '选择回复白名单联系人', _commentLocked ? null : _pickWhitelistContacts),
       'loadComments': ThemeFeatureAction(
           '刷新评论助手', _commentBusy ? null : _loadCommentSnapshot),
       'targets': ThemeFeatureAction(

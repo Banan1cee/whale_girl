@@ -185,12 +185,13 @@ class _InstallationWatcher {
       if (stale()) return;
       final item = list.firstOrNull;
       if (item == null) {
-        if (!_known.containsKey(id)) return;
+        // 首次安装也先写 ZIP，目录内文件可能在第一次读取后才写完。
         if (!retry &&
             roots.any((root) => File(p.join(root, '$id.zip')).existsSync())) {
           _schedule(id, retry: true);
           return;
         }
+        if (!_known.containsKey(id)) return;
         final residual = roots.any((root) =>
             _diskType(p.join(root, id, 'data')) ==
             FileSystemEntityType.directory);

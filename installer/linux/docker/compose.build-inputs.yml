@@ -1,0 +1,5 @@
+services:
+  whale-girl:
+    build:
+      additional_contexts:
+        whale_inputs: ${WHALE_BUILD_INPUTS:?Set WHALE_BUILD_INPUTS to a dedicated build input directory}

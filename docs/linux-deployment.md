@@ -91,6 +91,15 @@ whale-linux init --profile server-headless --force
 whale-linux init --profile server-browser --force
 ```
 
+首次运行 `init` 时，如果还没有 `config.json`，会先加载与桌面启动器相同的
+`config/config.example.json`，再按所选模式生成 `linux` 运行配置。已有配置只更新
+`linux` 部分，不会重置聊天、群聊等设置。升级保留旧配置，缺少的项目不会自动补写。
+
+Docker Compose 或 systemd 可以通过环境变量指定运行模式、会话、微信管理方式、
+串流、网页开关和端口。网页「设置 → Linux 运行」将这些受控选项标记为「由部署配置指定」，
+按实际生效值只读显示。要调整它们，请修改对应的部署配置，再重建容器或重启服务。
+复用原数据卷切换版型时，网页不会把环境变量覆盖的值回写到原配置。
+
 `start` 默认启动一个脱离终端的 Supervisor。排障时可前台运行：
 
 ```bash
@@ -119,27 +128,74 @@ whale-linux reload
   再写入认证记录。
 - `DISPLAY` 和 `DBUS_SESSION_BUS_ADDRESS` 指向当前图形会话。
 - AT-SPI、`xprop`、`xwininfo` 和 Qt accessibility 可用。
-- 系统 Python 3 及桌面运行库（GTK 3、AT-SPI、x11-utils 等）。
+- 系统 Python 3 及桌面运行库（GTK 3、Ayatana AppIndicator、AT-SPI、x11-utils 等）。打开日志和数据目录需要 `xdg-utils` 及关联的桌面应用。
+- 「诊断」中的「Linux 环境自检」可以离线检查当前桌面、微信窗口、无障碍权限和音频工具。恢复出厂设置需要两次确认。启动器停止当前实例，将受管配置和数据移入各自目录的私有 `.whale-reset-*` 备份，再写入示例配置。备份可能包含聊天数据和密钥，请妥善保管。
+- 首次配置沿用 `config/config.example.json`。Linux 自动发送默认关闭。绑定已登录的微信账号，确认「微信桥接」中的「允许 Linux 自动发送」后才会尝试提交。环境变量 `WHALE_LINUX_BRIDGE_SEND` 可覆盖该开关，设为 `1` 允许，其他值禁止。发送前仍校验微信进程、账号、会话和控制权。
+- 初次启动、重新连接或退出人工接管后，如果提示自动操作暂停，请在「微信桥接」点「检查并恢复自动发送」，确认后在 5 秒内切回已登录的微信。保持目标会话位于前台并清空草稿，若有未确认的发送任务请先核对。倒计时可取消，切换账号或重启后须重新确认。只有私聊存在唯一可识别的拍一拍动作时才会执行。
+- 「语音发送」可选云端服务商或本机 OpenAI 兼容接口，模型、音色、概率、私聊和群聊规则与 Windows 共用。云端合成会把回复文本发送给所选服务商，可能计费。选择本机服务后先保存，再手动开启。本机只请求 `http://127.0.0.1:8880/v1/audio/speech`，不使用云端密钥。
+- 试听只在本机播放。本机语音使用试听，云端测试需再次确认，目标固定为文件传输助手。录音需要 `pulseaudio-utils`、`ffmpeg`、可用的 PulseAudio 或 PipeWire 兼容服务和微信的录音控件。将微信麦克风设为系统默认，录音期间默认输入临时切到独立通道，结束后恢复，期间用户主动修改的输入设备会保留。已存在录音流时不会切换设备。请勿同时录音或切换会话。未能确认录音源或接收会话时停止提交，开始录音后不会补发文字。
+- 桌面语音适配器不启用手机远程语音管理。正式支持真实微信发送仍以文末验收结果为准。
+
+### 从源码构建桌面启动器
+
+在仓库根目录使用 Flutter stable、Node.js 24.24.0 及以上和系统 Python 3。Ubuntu 24.04 上可执行以下命令。
+
+```bash
+sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+  libepoxy-dev libsecret-1-dev libwayland-dev libayatana-appindicator3-dev libgles2 \
+  libwebkit2gtk-4.1-dev bubblewrap xdg-dbus-proxy python3-requests python3-cryptography
+version=$(node -p "require('./scripts/platform-version').resolvePlatform('linux').version")
+(cd launcher_flutter && flutter pub get && flutter build linux --release --build-name="$version" --no-tree-shake-icons)
+./installer/linux/launch-desktop.sh
+```
+
+动态主题需要完整图标字体。WebKitGTK 4.1（2.40 及以上）提供 HTML 入口、壁纸、脚本和主题功能区。网页输入沿用当前 GTK 输入法，切换到其他页面或弹出对话框后停止接收按键。安装运行库 `libwebkit2gtk-4.1-0`、`bubblewrap` 和 `xdg-dbus-proxy` 后重启启动器。系统禁止 WebKit 沙箱或未安装可选模块时仍可使用原生外观，无需关闭沙箱。
+构建机没有 WebKitGTK 时可选用 WPE WebKit 2.48 及以上版本、libwpe、WPEBackend-fdo 或 WPE Platform Headless。两种开发库都缺少时只构建原生主题。明确指定 WebView2 或限定 Windows 的第三方主题不能在 Linux 启用。
+Linux 更新使用独立发行版本，主题和插件的兼容检查使用随包内核版本。请保留完整项目结构。
+
+要在独立虚拟显示器上检查构建结果，安装 `dbus-x11 xvfb xauth xdotool openbox libgl1-mesa-dri fonts-noto-cjk`，
+在仓库根目录执行 `dbus-run-session -- xvfb-run -a bash installer/linux/smoke-launcher.sh`。
 
 ### 预构建归档（tar.gz）
 
 Linux 发布产物是 gzip 压缩的 tar 包，不是 ZIP。`whale-linux-desktop-V.tar.gz` 用于桌面，
 `whale-linux-server-V.tar.gz` 用于原生服务器；基础名带 `-slim` 的是精简包（如
-`whale-linux-server-V-slim.tar.gz`），使用系统 Node.js（要求 ≥22）而不携带包内 Node.js。
+`whale-linux-server-V-slim.tar.gz`），使用系统 Node.js（要求 ≥24.24.0）而不携带包内 Node.js。
 完整包内置 Node.js 24.24.0，所有 Linux 归档都
 携带 `runtime/ffmpeg/bin/ffmpeg`（FFmpeg 9.1）。下载后先用 `SHA256SUMS.txt` 或同名的
 `.sha256` 文件核对完整性，再解压到保持可写的目录。
 
-桌面归档保留完整目录结构，入口是
-`launcher_flutter/build/linux/x64/release/bundle/whale_launcher`。启动器通过包内
-`linux/bin/whale-linux` 启动并连接 Supervisor，因此仍需满足上面的图形会话、微信与系统
-Python 依赖。首次运行先在同一目录执行 `./linux/bin/whale-linux doctor`，按输出修复缺项；
-随后从启动器或 `./linux/bin/whale-linux start` 启动。
+Ubuntu 24.04 桌面环境可用以下命令安装运行依赖。Flutter 引擎会在启动时动态加载
+`libGLESv2.so.2`，只查看 `ldd` 输出可能漏掉 `libgles2`。
+
+```bash
+sudo apt install libgtk-3-0t64 libayatana-appindicator3-1 libegl1 libgles2 libgl1 libgl1-mesa-dri \
+  python3 python3-gi python3-requests python3-cryptography python3-zstandard gir1.2-atspi-2.0 at-spi2-core dbus-x11 x11-utils xdg-utils fonts-noto-cjk \
+  libwebkit2gtk-4.1-0 bubblewrap xdg-dbus-proxy pulseaudio-utils ffmpeg
+```
+
+保持完整目录结构，在解压目录用普通用户执行 `./start.sh`。脚本会检查基础运行库和 Node.js，
+再运行 `launcher_flutter/build/linux/x64/release/bundle/whale_launcher`。
+仅检查依赖可用 `./start.sh --check`，该命令不验证图形会话、登录或收发。
+启动器通过包内 `linux/bin/whale-linux` 启动并连接 Supervisor，也可以运行
+`./linux/bin/whale-linux doctor` 查看环境或用 `./linux/bin/whale-linux start` 启动后台。
+
+从不同目录切换完整包和精简包时，先在旧启动器停止内核并退出窗口，再从新目录执行 `./start.sh`。
+若旧版后台不支持自动退出，确认无活动会话后，在旧目录执行 `./linux/bin/whale-linux stop`。
+仍有内核运行、人工接管或常驻用户服务时，请先处理原会话。启动器不会代停这些进程。
+异常退出后，启动脚本仅在拿到运行锁并确认默认控制套接字已失效时才会清理它。
+若控制连接超时或令牌验证失败，请检查原进程和目录权限，避免手动删除控制文件。
 
 服务器归档的使用方法见第 4 节；命名、校验和与发布门禁见仓库 `docs/打包与签名.md`。
 
 `host-x11 + attached` 只附着用户已启动的微信：
 
+- 首次启动后台前以及停止后，可浏览本地表情包，读取和保存设置、人设与朋友圈配置，查看提醒规则。
+  控制令牌无效、后台仍持锁或配置文件来源冲突时会阻止离线写入。
+- 主动评论设置可离线修改，评论队列需启动桥接并确认微信账号后刷新。微信桥接页只提供 Linux 可用的账号与控制入口。
+- 诊断页列出数据目录下的 `logs/linux-kernel.log` 和 `logs/wechat-linux-bridge.log`，桥接控制台记录连接状态变化。
+- 如果尚未安装微信，可以先启动内核。桥接会等待安装并提示登录，不会显示在线。
+  不受支持或无法核实的版本仍会被拒绝。独立虚拟会话与服务器仍须安装受支持的微信。
 - Supervisor 不重启、不终止用户微信。
 - 桥接退出只停止鲸鲸自身。
 - 人工接管、草稿、焦点或标题不一致时暂停自动写入。
@@ -169,7 +225,15 @@ Linux Flutter 的数据目录依次由 `WHALE_DATA_HOME`、`XDG_DATA_HOME` 或
 
 ## 4. 原生服务器
 
-从服务器版归档解压后的根目录，或仓库源码根目录执行安装：
+原生服务需要在宿主机安装受支持的官方 Linux 微信。安装器负责服务器运行依赖，微信需单独安装。
+Ubuntu 24.04 x86_64 可在安装包所在目录核对以下版本。若校验不通过，先确认下载版本，不要继续安装。
+
+```bash
+echo 'd5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b  WeChatLinux_x86_64.deb' | sha256sum -c - &&
+  sudo apt install ./WeChatLinux_x86_64.deb
+```
+
+再从服务器版归档解压后的根目录或仓库源码根目录执行安装。
 
 ```bash
 sudo WHALE_SERVICE_USER=whale-girl \
@@ -180,7 +244,10 @@ sudo WHALE_SERVICE_USER=whale-girl \
 `/var/lib/whale-girl` 和 systemd unit，并通过 `apt` 安装 Python、AT-SPI、Xvfb、Openbox、
 PulseAudio、ffmpeg 等运行依赖（需要能访问 Ubuntu 软件源）。它只设置新建的配置/数据目录
 属主，不会递归重写授权的微信账号数据。完整归档自带 Node.js 24.24.0，精简归档要求系统已装
-Node.js ≥22。
+Node.js ≥24.24.0。
+
+更换版型前先停止服务并备份。将旧程序目录另存，在干净的安装目录中安装新包，
+保留原配置和数据目录。直接把精简包覆盖到完整包上会继续优先使用旧目录的 `runtime/node`。
 
 安装后的管理命令使用 `sudo whale-linux ...`，由包装脚本切换为服务用户，
 继承与 systemd 相同的配置、数据和 socket 路径。网页停止业务保留管理通道，
@@ -217,6 +284,23 @@ Supervisor 管理，避免双重重启。
 
 ```bash
 docker compose up -d --build --wait --wait-timeout 240
+docker compose exec whale-girl whale-linux pairing
+```
+
+### 使用本地构建文件（可选）
+
+如果构建机访问 FFmpeg 或微信的下载站失败，可用 BuildKit 和 Docker Compose 2.17 及以上版本加载本地文件。
+在项目目录外新建一个只放构建材料的目录。将锁定的 FFmpeg 9.1 源码归档命名为 `ffmpeg-9.1.tar.xz`，
+将对应版本的官方微信安装包命名为 `wechat.deb`。可只放其中一个文件，另一份由构建过程下载。
+两者仍按 `scripts/ffmpeg/source.lock.json` 和 `WECHAT_DEB_SHA256` 核对。校验失败会终止构建。
+
+在项目根目录运行以下命令，将示例路径替换为实际绝对路径。版型仍由同一份 `.env` 控制。
+构建时仍需访问基础镜像和系统软件源。启动时不挂载这个目录。
+
+```bash
+export WHALE_BUILD_INPUTS=/path/to/whale-build-inputs
+docker compose -f compose.yaml -f installer/linux/docker/compose.build-inputs.yml build whale-girl
+docker compose up -d --no-build --wait --wait-timeout 240
 docker compose exec whale-girl whale-linux pairing
 ```
 
@@ -262,7 +346,7 @@ ssh -L 8788:127.0.0.1:8788 user@server
 约束：
 
 - 目前只承诺 `linux/amd64`。
-- Compose 已内置微信 deb 的 SHA-256。browser 默认固定 Selkies Ubuntu 26.04 基础镜像
+- Compose 已内置微信 deb 的 SHA-256。browser 默认固定 Selkies 2.3.2 Ubuntu 26.04 基础镜像
   digest，自定义时也应指定已核对的 digest。headless 基于 Ubuntu 24.04。
 - Docker 默认只公布绑定 `127.0.0.1` 的管理端口；串流端口不映射到宿主。
 - 不挂载宿主 X11 socket、Docker 控制 socket 或个人桌面。
@@ -278,16 +362,20 @@ ssh -L 8788:127.0.0.1:8788 user@server
 drop-in；重启主服务后从已配对的管理页面打开微信画面。
 不再额外启动一个脱离主服务私有显示会话的串流服务。
 
-两种 Docker 和原生 Linux 共用同一验收脚本，不触发消息发送：
+原生服务端和 Docker 共用只读验收命令。服务端通过安装好的 CLI 使用服务账号和对应的运行目录，Docker 在运行容器内检查。先启动服务，再选择对应的命令。
 
 ```bash
-python3 -B installer/linux/verify-runtime.py --expect-profile server-headless --require-qr
+# 原生服务端
+sudo whale-linux verify-runtime --expect-profile server-headless
+
+# Docker 轻量版
+WHALE_EDITION=headless docker compose exec whale-girl whale-linux verify-runtime --expect-profile server-headless
+
+# Docker 可视化版
+WHALE_EDITION=browser docker compose exec whale-girl whale-linux verify-runtime --expect-profile server-browser
 ```
 
-Docker 内通过 `docker compose exec whale-girl`
-执行同一命令；browser 的预期 profile 换为 `server-browser`。二维码已被扫码或
-已经登录时不要加 `--require-qr`，登录后可使用 `--require-login`。通过这些检查
-仅证明部署和登录界面链路，真实收发、数据库回读和七天稳定性仍需单独验收。
+原生服务端开启可视化后也用 `server-browser`。基础验收检查运行进程、音频、显示会话、管理页面和登录状态识别，不触发消息发送。微信断网时也可能通过基础验收，请核对 `login-probe` 的 `status` 和 `reason`。需要二维码时追加 `--require-qr`，已登录时用 `--require-login`。真实收发、数据库回读和七天稳定性仍需单独验收。
 
 ## 6. 控制权与发送
 

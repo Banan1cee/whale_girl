@@ -50,6 +50,27 @@ class _VoicePageState extends State<VoicePage> {
   }
 
   late final host = widget.voiceHost ?? widget.controller.platform.voiceHost;
+  bool get _linux =>
+      !widget.controller.platform.isWindows &&
+      widget.controller.platform.isLinux;
+  bool get _linuxAudio => _linux && !host.supported;
+  Map<String, bool>? _audioChecks;
+
+  Future<void> _checkLinuxAudio() async {
+    setState(() => _loading = true);
+    Map<String, bool>? result;
+    try {
+      result = await widget.controller.platform.linuxDesktopChecks();
+    } catch (_) {
+      // 自检脚本缺失或结果不完整时提供可操作提示，不显示原始异常。
+    }
+    if (!mounted) return;
+    setState(() {
+      _audioChecks = result;
+      _loading = false;
+    });
+  }
+
   final _key = TextEditingController();
   final _model = TextEditingController();
   final _voice = TextEditingController();
@@ -78,6 +99,10 @@ class _VoicePageState extends State<VoicePage> {
   @override
   void initState() {
     super.initState();
+    if (_linuxAudio) {
+      _checkLinuxAudio();
+      return;
+    }
     for (final field in _draftFields.values) {
       field.addListener(_stageDraft);
     }
@@ -533,9 +558,77 @@ class _VoicePageState extends State<VoicePage> {
     }
   }
 
+  Widget _linuxVoicePage(ThemeFeatureScope? scope) {
+    final refresh = _loading ? null : _checkLinuxAudio;
+    scope?.bind({'refresh': ThemeFeatureAction('重新检测', refresh)});
+    final checks = _audioChecks;
+    if (scope != null && scope.document) {
+      scope.project(loading: _loading, summary: {
+        'hasDeviceError': checks == null ||
+            checks['pactl'] != true ||
+            checks['paplay'] != true ||
+            checks['ffprobe'] != true,
+        'testing': false,
+      });
+      return const SizedBox.shrink();
+    }
+    const tools = {
+      'pactl': '音频路由',
+      'paplay': '音频播放',
+      'ffprobe': '语音时长检测',
+    };
+    return PageScroll(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader(title: '语音发送', actions: [
+          LauncherButton('重新检测', icon: Icons.refresh, onPressed: refresh),
+        ]),
+        const SizedBox(height: 12),
+        LauncherCard(
+            child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const H2('Linux 语音环境'),
+            const SizedBox(height: 8),
+            const Small('桌面语音适配器缺失，请检查桌面包是否完整。下方检测不会录音或发送消息。'),
+            const SizedBox(height: 16),
+            if (_loading)
+              const LinearProgressIndicator()
+            else if (checks == null)
+              const Small('无法读取检测结果，请在诊断页运行 Linux 环境自检。')
+            else ...[
+              for (final tool in tools.entries)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(children: [
+                    Icon(
+                        checks[tool.key] == true
+                            ? Icons.check_circle_outline
+                            : Icons.info_outline,
+                        size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(child: Label('${tool.value} · ${tool.key}')),
+                    Small(checks[tool.key] == true ? '已安装' : '未找到'),
+                  ]),
+                ),
+              const SizedBox(height: 12),
+              if (checks['pactl'] != true || checks['paplay'] != true)
+                const Small(
+                    'Ubuntu 请安装 pulseaudio-utils，并确认当前用户可使用 PulseAudio 或 PipeWire 的兼容服务。'),
+              if (checks['ffprobe'] != true)
+                const Small('Ubuntu 请安装 ffmpeg，其中包含 ffprobe。'),
+              if (checks['wechat'] != true || checks['compatible'] != true)
+                const Small('请安装受支持的 Linux 微信版本，并在诊断页检查桌面环境。'),
+            ],
+          ],
+        )),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scope = ThemeFeatureScope.of(context);
+    if (_linuxAudio) return _linuxVoicePage(scope);
     final section = scope?.section;
     scope?.bind({
       'keyPage': ThemeFeatureAction(
@@ -560,8 +653,9 @@ class _VoicePageState extends State<VoicePage> {
               : () => _action('test')),
       'cancelTest': ThemeFeatureAction(
           '取消语音测试', _testId == null || _cancelling ? null : _cancelTest),
-      'driver': ThemeFeatureAction(
-          '打开官方驱动安装程序', _busy || _loading ? null : _installDriver),
+      if (!_linux)
+        'driver': ThemeFeatureAction(
+            '打开官方驱动安装程序', _busy || _loading ? null : _installDriver),
       'refresh': ThemeFeatureAction('刷新语音配置', _busy ? null : _refresh),
       'models': ThemeFeatureAction(
           '获取模型', _local || _busy ? null : () => _action('models')),
@@ -613,7 +707,9 @@ class _VoicePageState extends State<VoicePage> {
                               form?.changed();
                               form?.flush();
                             }),
-                        const Small('录音需要微信前台和虚拟声卡。失败转文字；已发送的消息不会撤回。'),
+                        Small(_linux
+                            ? '需要微信前台和独立录音通道。合成失败可转文字，开始录音后不会补发。'
+                            : '录音需要微信前台和虚拟声卡。失败转文字；已发送的消息不会撤回。'),
                         const SizedBox(height: 10),
                         LauncherField(
                             label: '自动发送概率（%）',
@@ -631,7 +727,11 @@ class _VoicePageState extends State<VoicePage> {
                               onChanged: (v) =>
                                   _change(() => _settings['Private'] = v)),
                         ]),
-                        LauncherField(
+                        if (_linux)
+                          const Small(
+                              '请在微信桥接中允许 Linux 自动发送，并将微信麦克风设为系统默认。录音时请勿切换会话。')
+                        else
+                          LauncherField(
                             label: '微信录音快捷键',
                             rule: _rules[_hotkey],
                             controller: _hotkey),
@@ -795,11 +895,14 @@ class _VoicePageState extends State<VoicePage> {
                         const H2('声卡与测试'),
                         if (!_loading && _devices.isEmpty)
                           Small(_deviceError.isEmpty
-                              ? '未读到播放设备。请检查 VB-CABLE 驱动并点「刷新声卡」。'
+                              ? (_linux
+                                  ? '请检查 PulseAudio 或 PipeWire 并点「刷新声卡」。'
+                                  : '未读到播放设备。请检查 VB-CABLE 驱动并点「刷新声卡」。')
                               : '读取播放设备失败：$_deviceError'),
                         const SizedBox(height: 8),
-                        const Small(
-                            '微信麦克风选 CABLE Output，播放端选 CABLE Input。录音时切换会话会中止。'),
+                        Small(_linux
+                            ? '发送时临时切换默认录音源，结束后恢复。请先停止其他录音。试听只在本机播放。'
+                            : '微信麦克风选 CABLE Output，播放端选 CABLE Input。录音时切换会话会中止。'),
                         const SizedBox(height: 10),
                         LauncherCombo(
                             value: _devices
@@ -818,8 +921,9 @@ class _VoicePageState extends State<VoicePage> {
                         const SizedBox(height: 10),
                         Wrap(spacing: 8, runSpacing: 8, children: [
                           LauncherButton('刷新声卡', onPressed: _refresh),
-                          LauncherButton('安装 VB-CABLE 官方驱动',
-                              onPressed: _installDriver),
+                          if (!_linux)
+                            LauncherButton('安装 VB-CABLE 官方驱动',
+                                onPressed: _installDriver),
                           LauncherButton('保存语音配置',
                               kind: LauncherButtonKind.primary,
                               onPressed: _busy

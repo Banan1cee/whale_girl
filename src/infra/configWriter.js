@@ -14,14 +14,13 @@
  */
 
 const fs = require('node:fs');
-const path = require('node:path');
 const { DEFAULT_CONFIG } = require('./config');
 const configSchema = require('./configSchema');
 const features = require('./features');
 const { parseBoolean, parseNumber } = require('./configValues');
 const { getByPath } = require('./objpath');
 const time = require('./time');
-const { replaceFileAtomicSync } = require('./atomicFile');
+const { writeConfigFile } = require('./configPath');
 
 // 密钥类：接口只报「已设置 / 没配」，留空提交表示「不改」
 const SECRET_PATHS = new Set([
@@ -175,15 +174,15 @@ function flattenPatch(patch, prefix = '', out = {}) {
   return out;
 }
 
-function readRawConfig(file, allowMissing = true) {
+function readRawConfig(file, allowMissing = true, initial = {}) {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
     if (!isPlainObject(raw)) throw new Error('顶层不是 JSON 对象');
     return raw;
   } catch (err) {
-    // 只有「文件不存在」（首次运行）才从 {} 起步；JSON 坏了 / 没权限一律拒绝写入，
+    // 只有「文件不存在」（首次运行）才允许使用出厂模板；JSON 坏了 / 没权限一律拒绝写入，
     // 否则启动器每点一次保存就把整份 config.json 覆盖成「只有本次改的字段」。
-    if (allowMissing && err && err.code === 'ENOENT') return {};
+    if (allowMissing && err && err.code === 'ENOENT') return initial;
     throw Object.assign(
       new Error(`config.json 读不出来（${(err && err.message) || err}），已拒绝保存，免得把整份配置覆盖掉。先手工修好 config.json 再改设置。`),
       { statusCode: 500 }
@@ -241,8 +240,7 @@ function writeConfigPatch(file, raw, pending) {
     }
     setByPath(raw, p, next);
   }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  replaceFileAtomicSync(file, JSON.stringify(raw, null, 2) + '\n', 'utf8');
+  writeConfigFile(file, JSON.stringify(raw, null, 2) + '\n');
 }
 
 /**
@@ -256,7 +254,7 @@ function saveConfigPatch(config, patch) {
   if (!file) throw new Error('找不到 config.json 路径');
   const pending = prepareConfigPatch(config, patch || {});
   if (!pending.length) return [];
-  const raw = readRawConfig(file, !config.configExists);
+  const raw = readRawConfig(file, !config.configExists, config.initialConfig);
   // 先落盘成功，再改进程内存；磁盘失败时不能留下“内存新值、磁盘旧值”。
   writeConfigPatch(file, raw, pending);
   config.configExists = true;

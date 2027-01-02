@@ -12,6 +12,7 @@ import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart' show LauncherRuntimeSnapshot;
 import '../../data/launcher_log.dart';
+import '../../platform/launcher_window.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 import '../bridge_status.dart';
@@ -45,6 +46,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   Map<String, String> _integrity = const {};
   int _inspectedPid = -1;
   int _integrityCheck = 0;
+  bool? _systemNodeAvailable;
 
   LauncherAppController get c => widget.controller;
 
@@ -139,6 +141,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         final process = await Process.start(
           c.platform.nodeRuntime,
           ['server.js', '--doctor'],
+          environment: c.platform.toolEnvironment,
           workingDirectory: c.platform.rootDirectory,
           runInShell: false,
         );
@@ -159,6 +162,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       }
       final process = await Process.start(c.platform.nodeRuntime,
           ['launcher_flutter/scripts/diagnostic-report.cjs'],
+          environment: c.platform.toolEnvironment,
           workingDirectory: c.platform.rootDirectory);
       final output = process.stdout.transform(utf8.decoder).join();
       final errors = process.stderr.transform(utf8.decoder).join();
@@ -206,6 +210,58 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _showLinuxCheck() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    String message;
+    try {
+      final target = uiaCheckTarget(c.snapshot);
+      final report = await c.platform.inspectLinuxDesktop(target?.pid ?? -1);
+      final checks = Map<String, bool>.from(report['desktopChecks'] as Map);
+      final sameTarget = uiaCheckTarget(c.snapshot) == target;
+      final node = report['nodeVersion'];
+      final window =
+          switch (sameTarget ? report['accessibility'] : 'pid_changed') {
+        'ready' => '已核对微信主窗口、消息列表、输入框和发送按钮',
+        'application_ambiguous' => '多个微信窗口，无法确认目标',
+        'application_missing' => '未找到微信主窗口',
+        'unconfirmed' => '账号尚未确认，跳过控件检查',
+        'pid_changed' => '微信进程已变化，请重新自检',
+        'controls_missing' => '请打开微信聊天页后重新自检',
+        _ => '暂时无法读取控件，请检查桌面会话和辅助功能',
+      };
+      _systemNodeAvailable = checks['node'];
+      message = [
+        checks['display'] == true ? '已设置 X11 显示' : '缺少 X11 显示，请检查 DISPLAY',
+        checks['dbus'] == true ? '已设置 D-Bus 会话' : '缺少 D-Bus 桌面会话',
+        checks['atspi'] == true
+            ? '已安装 AT-SPI 绑定'
+            : '请安装 python3-gi 和 gir1.2-atspi-2.0',
+        'AT-SPI 自检 · $window',
+        checks['node'] == true
+            ? 'Node.js $node 版本检查通过'
+            : '请安装 Node.js 24.24.0 或更高版本',
+        if (checks['pactl'] != true ||
+            checks['paplay'] != true ||
+            checks['ffprobe'] != true)
+          '语音工具不全，请安装 pulseaudio-utils 和 ffmpeg',
+        if (checks['wechat'] != true)
+          '未检测到 Linux 微信，可先编辑本地配置'
+        else if (checks['compatible'] != true)
+          '未通过微信版本检查，请核对受支持的官方 deb 版本'
+        else
+          '微信客户端版本受支持',
+        checks['runtime'] == true ? '可连接后台控制接口' : '后台尚未启动或控制接口不可达',
+      ].join('\n');
+    } catch (_) {
+      message = '自检失败，请检查安装目录中的 linux/bin/whale-linux、系统 Python 3 和配置文件。';
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    await showAppDialog(context,
+        title: 'Linux 环境自检', body: message, confirm: '知道了', cancel: null);
   }
 
   Future<void> _showUiaCheck() async {
@@ -282,6 +338,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         stdoutEncoding: utf8,
         stderrEncoding: utf8,
         environment: <String, String>{
+          ...c.platform.toolEnvironment,
           'PYTHONIOENCODING': 'utf-8',
           'PYTHONUTF8': '1',
           'PYTHONUNBUFFERED': '1',
@@ -382,6 +439,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     List<Map<String, dynamic>> snapshots = [];
     try {
       final result = await Process.run(node, [script, 'list', '--json'],
+          environment: c.platform.toolEnvironment,
           workingDirectory: c.platform.rootDirectory, runInShell: false);
       if (result.exitCode == 0) {
         final decoded = jsonDecode('${result.stdout}');
@@ -471,12 +529,41 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     if (restart) await c.startAll();
   }
 
+  Future<void> _resetLinux() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final backups = await c.platform.resetLinuxDesktop();
+      if (!mounted) return;
+      await showAppDialog(context,
+          title: '重置完成',
+          body: [
+            '关闭后请重新打开鲸鲸。',
+            if (backups.isNotEmpty) '原配置和数据已移至以下私有备份目录，其中可能含密钥，请妥善保管。',
+            ...backups
+          ].join('\n'),
+          confirm: '关闭鲸鲸',
+          cancel: null);
+      await closeLauncherWindow(c.platform);
+    } catch (error) {
+      if (mounted) {
+        await showAppDialog(context,
+            title: '未完成重置', body: '$error', confirm: '知道了', danger: true);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _factoryReset() async {
+    final linux = c.platform.isLinux && !c.platform.isWindows;
     final first = await showAppDialog(
       context,
       title: '重置全部',
-      body: '会清空聊天记忆、API Key、人设调教、主人名单、网关令牌和设置。\n\n'
-          '重置前会尽量创建备份，但仍不可当作可靠归档。',
+      body: linux
+          ? '将退出当前桌面后台，把鲸鲸的记忆、配置、密钥、插件和日志移入私有备份目录，恢复默认设置并关闭启动器。不会清理微信本身或已有备份。'
+          : '会清空聊天记忆、API Key、人设调教、主人名单、网关令牌和设置。\n\n'
+              '重置前会尽量创建备份，但仍不可当作可靠归档。',
       confirm: '继续',
       cancel: '取消',
       danger: true,
@@ -485,18 +572,18 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     final second = await showAppDialog(
       context,
       title: '最后确认',
-      body: '确定恢复出厂设置吗？这个操作不可撤销。',
+      body: linux ? '确认备份并重置当前鲸鲸实例吗？重置后需要重新配置服务。' : '确定恢复出厂设置吗？这个操作不可撤销。',
       confirm: '确定重置',
       cancel: '取消',
       danger: true,
     );
-    if (!second) return;
-    if (!mounted) return;
+    if (!second || !mounted) return;
+    if (linux) return _resetLinux();
     if (!c.platform.isWindows) {
       await showAppDialog(
         context,
         title: '当前平台不支持',
-        body: '现有 factory-reset.ps1 只适用于 Windows。Linux/macOS 重置流程尚未提供安全的等价脚本。',
+        body: '现有 factory-reset.ps1 只适用于 Windows。macOS 暂不支持重置。',
         confirm: '知道了',
         danger: true,
       );
@@ -549,16 +636,20 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   Widget build(BuildContext context) {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
+    final linux = !c.platform.isWindows && c.platform.isLinux;
+    final checkLabel = linux ? 'Linux 环境自检' : 'UIA 自检';
+    final check = linux ? _showLinuxCheck : _showUiaCheck;
     scope?.bind({
       'clear': ThemeFeatureAction('清空日志视图', _clearLogView),
       'copy': ThemeFeatureAction('复制可见日志', _copyLogView),
       'backup': ThemeFeatureAction('备份记忆', _busy ? null : _backupMemory),
       'restore': ThemeFeatureAction('恢复记忆', _busy ? null : _restoreMemory),
-      'reset': ThemeFeatureAction('重置全部数据', _busy ? null : _factoryReset),
+      'reset': ThemeFeatureAction('重置全部数据',
+          _busy || (!linux && !c.platform.isWindows) ? null : _factoryReset),
       'loopback': ThemeFeatureAction(
           '本次改用本机端口重试', _busy || !c.canRetryLoopback ? null : _retryLoopback),
       'refresh': ThemeFeatureAction('检查运行环境', _busy ? null : _recheck),
-      'uia': ThemeFeatureAction('UIA 自检', _busy ? null : _showUiaCheck),
+      'uia': ThemeFeatureAction(checkLabel, _busy ? null : check),
       'export': ThemeFeatureAction('导出日志', _busy ? null : _exportLogs),
       'data': ThemeFeatureAction('打开数据目录', c.openDataDirectory),
     });
@@ -583,10 +674,10 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 LauncherButton('本机端口重试',
                     onPressed: _busy ? null : _retryLoopback),
               LauncherButton(
-                'UIA 自检',
+                checkLabel,
                 themeAction: 'uia',
                 icon: Icons.accessibility_new,
-                onPressed: _busy ? null : _showUiaCheck,
+                onPressed: _busy ? null : check,
               ),
               LauncherButton(
                 '数据目录',
@@ -684,7 +775,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
 
   Widget _checks(LauncherColors colors) {
     final snap = c.snapshot;
-    final nodeRuntime = File(c.platform.nodeRuntime).existsSync();
+    final systemNode = c.platform.isLinux && c.platform.nodeRuntime == 'node';
     return LauncherCard(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(
@@ -703,13 +794,15 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 : snap.bridgeOnline,
             title: '桥接在线',
             detail: c.platform.bridgeSupported
-                ? snap.heartbeatDetail
+                ? c.linuxBridgeHint ?? snap.heartbeatDetail
                 : '当前平台暂不支持成熟桥接',
           ),
           _CheckRow(
-            ok: nodeRuntime,
+            ok: systemNode
+                ? (snap.nodeReady ? true : _systemNodeAvailable)
+                : File(c.platform.nodeRuntime).existsSync(),
             title: 'Node 运行时',
-            detail: c.platform.nodeRuntime,
+            detail: systemNode ? '使用系统 PATH 中的 node' : c.platform.nodeRuntime,
           ),
           _CheckRow(
             ok: c.platform.kernelAvailable,
@@ -902,7 +995,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           const Label('路径与占用'),
           const SizedBox(height: 8),
           _PathRow(label: '数据目录', value: c.platform.dataDirectory),
-          _PathRow(label: '启动器日志', value: c.platform.logPath),
+          if (c.platform.isLinux && !c.platform.isWindows) ...[
+            _PathRow(label: '内核日志', value: c.platform.kernelLogPath),
+            _PathRow(label: '桥接日志', value: c.platform.bridgeLogPath),
+          ] else
+            _PathRow(label: '启动器日志', value: c.platform.logPath),
         ],
       ),
     );
@@ -952,11 +1049,13 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 '恢复记忆',
                 onPressed: _busy ? null : _restoreMemory,
               ),
-              LauncherButton(
-                '重置全部',
-                danger: true,
-                onPressed: _busy ? null : _factoryReset,
-              ),
+              if (c.platform.isWindows ||
+                  (c.platform.isLinux && c.platform.usesManagedRuntime))
+                LauncherButton(
+                  '重置全部',
+                  danger: true,
+                  onPressed: _busy ? null : _factoryReset,
+                ),
             ],
           );
           final hint = Column(

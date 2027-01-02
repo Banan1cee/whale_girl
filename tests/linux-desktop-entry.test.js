@@ -6,7 +6,9 @@ const http = require('node:http');
 const net = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { createConsole } = require('../tools/remote-console/server');
+const { createDesktopProxy } = require('../tools/remote-console/desktop-proxy');
 
 async function fixture(t, { visual = true, pairingExpiresAt = 0 } = {}) {
   const requests = [];
@@ -14,6 +16,11 @@ async function fixture(t, { visual = true, pairingExpiresAt = 0 } = {}) {
   const sockets = new Set();
   const stream = http.createServer((req, res) => {
     requests.push({ url: req.url, headers: req.headers });
+    if (req.url === '/api/status') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, gateways: [] }));
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': "frame-ancestors 'self'", 'Set-Cookie': 'upstream=secret' });
     res.end('<html>wechat fixture</html>');
   });
@@ -28,7 +35,9 @@ async function fixture(t, { visual = true, pairingExpiresAt = 0 } = {}) {
   await new Promise(resolve => stream.listen(0, '127.0.0.1', resolve));
   let owner = '';
   const calls = [];
+  // The host report also reads /api/status. Keep it on the fixture's ephemeral port.
   const server = createConsole({ token: 'a'.repeat(48), linuxRuntime: true, pairingExpiresAt,
+    whalePort: stream.address().port,
     desktopPassword: () => 'internal-fixture', controlLauncher: async (action, payload) => {
       calls.push({ action, payload });
       if (action === 'host-state') return { ok: true, data: { runtime: { browserDesktop: visual, ports: { stream: stream.address().port } } } };
@@ -151,8 +160,47 @@ test('host report retains the edition without disclosing internal stream ports',
   const f = await fixture(t);
   const response = await fetch(f.base + '/console/host', { headers: { Authorization: 'Bearer ' + 'a'.repeat(48) } });
   const result = await response.json();
+  assert.deepEqual(f.requests.map(request => request.url), ['/api/status']);
+  assert.equal(result.data.kernelReady, true);
   assert.equal(result.data.runtime.browserDesktop, true);
   assert.equal(result.data.runtime.ports, undefined);
+});
+
+test('a disconnected browser cannot leave a pending desktop claim behind', async t => {
+  const calls = [];
+  const req = { headers: {}, socket: {} };
+  const res = { destroyed: false, setHeader() {} };
+  const proxy = createDesktopProxy({
+    enabled: true, password: () => 'internal-fixture',
+    control: async (action, payload) => {
+      if (action === 'host-state') return { ok: true, data: { runtime: { browserDesktop: true, ports: { stream: 3001 } } } };
+      calls.push({ action, owner: payload.owner });
+      if (action === 'control-claim' && calls.length === 1) res.destroyed = true;
+      return { ok: true, data: {} };
+    },
+  });
+  t.after(() => proxy.dispose());
+  await assert.rejects(proxy.command(req, res, 'open'), { status: 409 });
+  assert.deepEqual(calls.map(row => row.action), ['control-claim', 'control-release']);
+  assert.equal(calls[0].owner, calls[1].owner);
+  assert.equal((await proxy.command(req, { setHeader() {} }, 'open')).url, '/console/desktop/');
+});
+
+test('the browser waits for desktop lease commands without replaying them', async () => {
+  const app = fs.readFileSync(path.join(__dirname, '../tools/remote-console/public/app.js'), 'utf8');
+  const command = app.slice(app.indexOf('async function desktopSession('), app.indexOf('async function closeDesktop('));
+  const calls = [];
+  const context = vm.createContext({
+    token: 'fixture', location: { hostname: 'localhost', protocol: 'http:' },
+    AbortSignal: { timeout: ms => ms },
+    fetch: async (_, options) => {
+      calls.push([JSON.parse(options.body).action, options.signal]);
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+  vm.runInContext(command, context);
+  for (const action of ['open', 'renew', 'close']) await context.desktopSession(action);
+  assert.deepEqual(calls, [['open', 44000], ['renew', 44000], ['close', 44000]]);
 });
 
 test('visual Docker publishes only the console and UI has an embedded release control', () => {

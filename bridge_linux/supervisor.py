@@ -23,6 +23,7 @@ from .backup import BackupManager
 from .capabilities import capability_report
 from .ui_probe import capture_login_qr, login_action, login_status, probe as probe_ui
 from .startup_ui import RememberedLogin
+from .settings import sending_enabled
 from .migration import MigrationManager
 from .paths import (
     bridge_log_file,
@@ -51,6 +52,7 @@ from .session import (
 from .state_store import read_json, secure_dir, write_json
 
 STATE_VERSION = 1
+BRIDGE_START_STATES = frozenset({"waiting-client", "waiting-login", "initializing", "running"})
 CONFIG_READ_PATHS = frozenset({
     "/api/config",
     "/api/settings",
@@ -77,6 +79,10 @@ CONFIG_WRITE_PATHS = frozenset({
     "/api/moments/settings",
     "/api/moments/publish-settings",
 })
+
+
+# 人设包和离线账号选择只由本地桌面提供，不扩大服务器配置接口的范围。
+DESKTOP_WRITE_PATHS = frozenset({"/api/persona/export", "/api/persona/preset/reset-market", "/api/wechat/account"})
 
 
 class SupervisorError(RuntimeError):
@@ -240,6 +246,8 @@ class Supervisor:
         self.sleep = sleep
         self.stop_event = threading.Event()
         self._component_lock = threading.RLock()
+        self._status_lock = threading.RLock()
+        self._maintenance_control: dict[str, Any] | None = None
         self._components: dict[str, ComponentRuntime] = {}
         self._session: BaseSession | None = None
         self._control: ControlServer | None = None
@@ -317,7 +325,40 @@ class Supervisor:
         )
         return env
 
+    def _component_names(self) -> list[str]:
+        # 启动顺序与健康检查使用同一组组件，避免仅有内核进程时就报告服务可用。
+        names = ["kernel", "bridge"]
+        if self.config["web"]["enabled"]:
+            names.append("web")
+        if self.config["browserDesktop"] and self.config["stream"]["manager"] == "supervisor":
+            names.append("stream")
+        return names
+
+    def _managed_web_settings(self) -> dict[str, Any]:
+        # Compose / systemd 切换版型时可以复用原配置。仅标记部署明确覆盖的字段，
+        # 不能把 _base_env 为子进程补上的端口也误判为只读。
+        fields = {
+            "WHALE_LINUX_PROFILE": "profile",
+            "WHALE_LINUX_SESSION": "session",
+            "WHALE_WECHAT_MODE": "wechat.mode",
+            "WHALE_LINUX_BROWSER_DESKTOP": "browserDesktop",
+            "WHALE_LINUX_WEB": "web.enabled",
+            "WHALE_KERNEL_PORT": "ports.kernel",
+            "WHALE_CONSOLE_PORT": "ports.web",
+            "WHALE_STREAM_PORT": "ports.stream",
+        }
+        managed = {}
+        for variable, path in fields.items():
+            if not self.environ.get(variable):
+                continue
+            value = self.config
+            for part in path.split("."):
+                value = value[part]
+            managed["linux." + path] = value
+        return managed
+
     def _specs(self) -> list[ComponentSpec]:
+        names = self._component_names()
         specs = []
         base = self._base_env()
         kernel_env = {**base, "PORT": str(self.config["ports"]["kernel"])}
@@ -344,7 +385,7 @@ class Supervisor:
             self.root,
             self._component_log_path("bridge"),
         ))
-        if self.config["web"]["enabled"]:
+        if "web" in names:
             console_env = {**base}
             if self._pairing.get("token"):
                 console_env["WHALE_CONSOLE_PAIRING_KEY"] = str(self._pairing["token"])
@@ -352,6 +393,7 @@ class Supervisor:
                     int(float(self._pairing.get("expiresAt") or 0) * 1000)
                 )
             console_env["WHALE_LINUX_RUNTIME"] = "1"
+            console_env["WHALE_LINUX_MANAGED_SETTINGS"] = json.dumps(self._managed_web_settings())
             console_env["WHALE_MOMENTS_TEXT"] = "1"
             specs.append(ComponentSpec(
                 "web",
@@ -360,7 +402,7 @@ class Supervisor:
                 self.root,
                 self._component_log_path("web"),
             ))
-        if self.config["browserDesktop"] and self.config["stream"]["manager"] == "supervisor":
+        if "stream" in names:
             stream_env = {**base}
             if self._session is not None:
                 stream_env.update(self._session.environment)
@@ -598,7 +640,7 @@ class Supervisor:
                 and target.pid == kernel.pid and target.port == self.config["ports"]["kernel"])
 
     def _start_component(self, name: str) -> ComponentRuntime:
-        with self._component_lock:
+        with self._component_lock, self._status_lock:
             existing = self._components.get(name)
             if existing and existing.process is not None and existing.process.poll() is None:
                 return existing
@@ -633,7 +675,7 @@ class Supervisor:
             return runtime
 
     def _stop_component(self, name: str, *, reason: str = "requested") -> None:
-        with self._component_lock:
+        with self._component_lock, self._status_lock:
             runtime = self._components.get(name)
             if runtime is None:
                 return
@@ -653,6 +695,15 @@ class Supervisor:
                 runtime.exit_code = process.poll()
             if name == "kernel":
                 self._clear_endpoint()
+            if name == "bridge":
+                # 否则语音宿主在旧心跳过期之前仍会接受试发并等待已经退出的进程。
+                try:
+                    path = bridge_ready_file(self.environ)
+                    marker = read_json(path, {})
+                    if isinstance(marker, dict) and marker.get("pid") == runtime.pid:
+                        path.unlink(missing_ok=True)
+                except OSError:
+                    pass
             self._close_handles(runtime)
 
     def _http_json(
@@ -720,7 +771,11 @@ class Supervisor:
             raise ControlError("kernel_response_invalid", "kernel returned an invalid object", 502)
         return result
 
-    def _wait_kernel(self, timeout: float = 20) -> bool:
+    def _wait_kernel(self, timeout: float | None = None) -> bool:
+        if timeout is None:
+            # 首次托管启动时微信与 Node 争用 CPU。桌面与已启动服务的重启仍沿用短超时。
+            cold_server = self.config["profile"] != "desktop" and "bridge" not in self._components
+            timeout = 60 if cold_server else 20
         deadline = time.monotonic() + max(1.0, float(timeout))
         while time.monotonic() < deadline and not self.stop_event.is_set():
             kernel = self._components.get("kernel")
@@ -737,21 +792,49 @@ class Supervisor:
             self.sleep(0.2)
         return False
 
-    def _local_configuration(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        script = self.root / 'src' / 'services' / 'launcherSnapshot.js'
+    def _prepare_config_save(self, payload: dict[str, Any]) -> tuple[str, dict[str, Any], bool]:
+        path = str(payload.get("path") or "")
+        body = payload.get("body")
+        allowed = path in CONFIG_WRITE_PATHS or (
+            self.config["profile"] == "desktop" and path in DESKTOP_WRITE_PATHS
+        )
+        if not allowed or not isinstance(body, dict):
+            raise ControlError("config_path_invalid", "write path or body is not allowed", 400)
+        runtime_change = path == '/api/config' and affects_runtime_config(body)
+        if runtime_change:
+            body = self._prepare_runtime_save(body)
+        return path, body, runtime_change
+
+    def save_offline(self, payload: dict[str, Any]) -> dict[str, Any]:
+        path, body, _ = self._prepare_config_save(payload)
+        return self._local_configuration(path, body, track_source=True,
+                                         expected_source=payload.get('expectedConfigSource'))
+
+    def _local_configuration(self, path: str, body: dict[str, Any] | None = None,
+                             *, track_source: bool = False, expected_source: str | None = None) -> dict[str, Any]:
+        stickers = path == '/api/stickers/status' and body is None
+        script = (self.root / 'launcher_flutter' / 'scripts' / 'local-stickers.cjs' if stickers
+                  else self.root / 'src' / 'services' / 'launcherSnapshot.js')
         argv = [self._node_runtime(), str(script)]
+        request = None
+        accounts = path == '/api/wechat/accounts' and body is None
+        if accounts:
+            argv.append('--accounts')
         if body is not None:
             argv.append('--save')
+            fields = {'path': path, 'body': body}
+            if track_source:
+                fields['expectedConfigSource'] = expected_source
+            request = json.dumps(fields)
         result = subprocess.run(
             argv, cwd=str(self.root), env=self._base_env(), text=True, encoding='utf-8',
-            input=json.dumps({'path': path, 'body': body}) if body is not None else None,
-            capture_output=True, timeout=20,
+            input=request, capture_output=True, timeout=20,
         )
         try:
             payload = json.loads(result.stdout)
         except (ValueError, TypeError) as exc:
             raise ControlError('config_local_failed', 'local settings returned invalid data', 503) from exc
-        value = payload if body is not None else payload.get(path)
+        value = payload if body is not None or stickers or accounts else payload.get(path)
         if result.returncode or not isinstance(value, dict) or value.get('ok') is not True:
             raise ControlError('config_local_failed', 'local settings operation failed', 409)
         return value
@@ -817,10 +900,7 @@ class Supervisor:
             except (SessionError, OSError) as exc:
                 self._fatal = getattr(exc, "code", type(exc).__name__)
                 raise SupervisorError("session_start_failed", str(exc)) from exc
-        ordered = ["kernel", "bridge", "web", "stream"]
-        for name in ordered:
-            if name in {"web", "stream"} and name not in {item.name for item in self._specs()}:
-                continue
+        for name in self._component_names():
             self._start_component(name)
             ready = True
             if name == "kernel":
@@ -868,7 +948,7 @@ class Supervisor:
         runtime.next_restart_at = self.clock() + delay
 
     def _recover_components(self) -> None:
-        with self._component_lock:
+        with self._component_lock, self._status_lock:
             for name, runtime in list(self._components.items()):
                 process = runtime.process
                 if process is None:
@@ -955,6 +1035,19 @@ class Supervisor:
             )
         return {"enabled": action == "enable", "action": action}
 
+    def _check_desktop_confirmation(self, expected: dict, epoch: int) -> None:
+        # 倒计时期间可能切换账号、重启进程或交给人工控制，旧确认不得应用于新会话。
+        current = {'epoch': epoch}
+        for name in ('kernel', 'bridge'):
+            runtime = self._components.get(name)
+            current[name + 'Pid'] = runtime.pid if runtime and runtime.process and runtime.process.poll() is None else 0
+        if (self.config['profile'] != 'desktop' or not isinstance(expected, dict)
+                or expected != current or any(type(v) is not int for v in expected.values())
+                or not current['kernelPid'] or not current['bridgePid']):
+            raise ControlError('control_changed', 'desktop session changed')
+        if not sending_enabled(load_project_config(self.config_path), self.environ):
+            raise ControlError('send_disabled', 'automatic sending is disabled')
+
     def _recovery_checks(self) -> dict[str, bool]:
         checks = dict.fromkeys(('account', 'target', 'focus', 'draft', 'queue', 'control'), False)
         checks['control'] = not bool(self.lease.snapshot()['owner'])
@@ -984,11 +1077,41 @@ class Supervisor:
         return checks
 
     def dispatch(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        # 慢速 AT-SPI 探测仍与换号、启停和输入操作互斥，但不能拖住健康检查。
+        # 修改组件时先拿组件锁再拿状态锁。排队的写操作不会占用状态锁。
+        if action == "status":
+            return self.status()
+        if action == "control-status":
+            with self._status_lock:
+                maintenance = self._maintenance_control
+                if maintenance is None:
+                    return self.lease.snapshot()
+                # 微信画面用此结果核对控制权。维护期间可以直接拒绝，不能用旧持有人放行。
+                current = self.lease.snapshot() if maintenance["owner"] else maintenance
+                return {**current, "autoAllowed": False}
+        if action == "diagnostics":
+            return self.diagnostics()
+        if action == "logs":
+            name = str(payload.get("component") or "supervisor")
+            lines = int(payload.get("lines") or 200)
+            allowed = {"supervisor", "kernel", "bridge", "web", "stream"}
+            if name not in allowed:
+                raise ControlError("log_component_invalid", "unknown log component", 400)
+            return {
+                "component": name,
+                "lines": _tail(self._component_log_path(name), lines),
+                "bodyLogged": False,
+            }
         with self._component_lock:
-            return self._dispatch(action, payload)
+            if action in {"login-status", "login-qr", "update-notice"}:
+                return self._dispatch(action, payload)
+            with self._status_lock:
+                return self._dispatch(action, payload)
 
     def _dispatch(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         if action not in READ_ONLY_ACTIONS:
+            if self.stop_event.is_set() and action != "stop":
+                raise ControlError("runtime_stopping", "supervisor is shutting down")
             self.lease.expire()
         if action == "kernel-endpoint":
             # 仅供经认证的本地控制连接使用。普通 status 会落盘，不能携带会话信息。
@@ -998,12 +1121,29 @@ class Supervisor:
             if endpoint:
                 return {"path": endpoint.path, "key": endpoint.key, "pid": endpoint.pid}
             return {}
-        if action == "status":
-            return self.status()
         if action == "start":
             return self.start_components()
         if action == "stop":
             threading.Thread(target=self.request_stop, daemon=True).start()
+            return {"stopping": True}
+        if action == "retire-desktop":
+            # 重新核对实例和所有子进程，避免启动器检查后又有人启动内核或接管窗口。
+            idle = (
+                self.config["profile"] == "desktop"
+                and self.config["wechat"]["mode"] == "attached"
+                and self.environ.get("WHALE_LINUX_DETACHED") == "1"
+                and payload.get("pid") == os.getpid()
+                and not self._reload_pending
+                and not self.config["web"]["enabled"]
+                and "kernel" in self._components
+                and all(c.state == "stopped" and c.reason == "kernel_stopped"
+                        and (c.process is None or c.process.poll() is not None)
+                        for c in self._components.values())
+                and not self.lease.snapshot()["owner"]
+            )
+            if not idle:
+                raise ControlError("runtime_busy", "the previous desktop runtime is not idle")
+            self.request_stop()
             return {"stopping": True}
         if action == 'stop-kernel':
             with self._component_lock:
@@ -1023,10 +1163,13 @@ class Supervisor:
             if not self._bridge_kernel_available():
                 raise ControlError("kernel_unavailable", "start the kernel before restarting the bridge", 409)
             self._stop_component("bridge", reason="bridge_restart")
-            self._start_component("bridge")
-            if not self._wait_bridge():
+            bridge = self._start_component("bridge")
+            state = self._wait_bridge()
+            if not state:
                 self._stop_component("bridge", reason="restart_not_ready")
                 raise ControlError("bridge_not_ready", "bridge did not become ready", 503)
+            bridge.state = state
+            bridge.stable_since = self.clock()
             return self.status()
         if action == "restart-wechat":
             if self._session is None:
@@ -1068,32 +1211,18 @@ class Supervisor:
             )
             worker.start()
             return {"scheduled": True, "oldProfile": self.config["profile"]}
-        if action == "diagnostics":
-            return self.diagnostics()
-        if action == "logs":
-            name = str(payload.get("component") or "supervisor")
-            lines = int(payload.get("lines") or 200)
-            allowed = {"supervisor", "kernel", "bridge", "web", "stream"}
-            if name not in allowed:
-                raise ControlError("log_component_invalid", "unknown log component", 400)
-            return {
-                "component": name,
-                "lines": _tail(self._component_log_path(name), lines),
-                "bodyLogged": False,
-            }
         if action == "config-read":
             path = str(payload.get("path") or "")
-            if path not in CONFIG_READ_PATHS:
+            desktop = self.config["profile"] == "desktop"
+            if path not in CONFIG_READ_PATHS and not (desktop and path in {"/api/moments/auto-comment", "/api/wechat/accounts"}):
                 raise ControlError("config_path_invalid", "read path is not allowed", 400)
+            if desktop and path == "/api/stickers/status":
+                # 桌面页在线访问已关闭的表情包功能会收到 404。显式的本地读取只浏览图库，
+                # 不向同一个在线端点重试，也不开放管理或发送操作。
+                return self._local_configuration(path)
             return self._configuration('GET', path)
         if action == "config-save":
-            path = str(payload.get("path") or "")
-            body = payload.get("body")
-            if path not in CONFIG_WRITE_PATHS or not isinstance(body, dict):
-                raise ControlError("config_path_invalid", "write path or body is not allowed", 400)
-            runtime_change = path == '/api/config' and affects_runtime_config(body)
-            if runtime_change:
-                body = self._prepare_runtime_save(body)
+            path, body, runtime_change = self._prepare_config_save(payload)
             result = self._configuration('POST', path, body)
             if result.get('ok') is not True:
                 raise ControlError('config_save_failed', 'kernel rejected configuration', 409)
@@ -1246,8 +1375,6 @@ class Supervisor:
                 source=str(payload.get("source") or ""),
                 target=str(payload.get("target") or ""),
             )
-        if action == "control-status":
-            return self.lease.snapshot()
         if action == "control-claim":
             return self.lease.claim(
                 str(payload.get("owner") or ""),
@@ -1257,6 +1384,8 @@ class Supervisor:
             return self.lease.release(str(payload.get("owner") or ""))
         if action == "control-recover":
             epoch = self.lease.snapshot()['epoch']
+            if 'expected' in payload:
+                self._check_desktop_confirmation(payload['expected'], epoch)
             checks = self._recovery_checks()
             if not all(checks.values()):
                 missing = [key for key, passed in checks.items() if not passed]
@@ -1267,10 +1396,17 @@ class Supervisor:
                 if not runtime or not runtime.process or runtime.process.poll() is not None:
                     self.lease.mark_recovery(reason=f"{name}_unavailable")
                     raise ControlError('control_changed', 'kernel or bridge unavailable during recovery')
-            return self.lease.recover(checks, expected_epoch=epoch)
+            with self._component_lock:
+                if 'expected' in payload:
+                    self._check_desktop_confirmation(payload['expected'], epoch)
+                return self.lease.recover(checks, expected_epoch=epoch)
         raise ControlError("control_action_invalid", "unknown control action", 400)
 
     def status(self) -> dict[str, Any]:
+        with self._status_lock:
+            return self._read_status()
+
+    def _read_status(self) -> dict[str, Any]:
         components = {}
         now = self.clock()
         for name, runtime in self._components.items():
@@ -1291,15 +1427,25 @@ class Supervisor:
             "backend": self.config["session"],
             "state": "stopped",
         }
+        control = (dict(self._maintenance_control) if self._maintenance_control is not None
+                   else self.lease.snapshot())
+        if self.config["profile"] == "desktop":
+            try:
+                control["sendEnabled"] = sending_enabled(load_project_config(self.config_path), self.environ)
+            except (OSError, ProfileError, ValueError, TypeError):
+                control["sendEnabled"] = False
         overall = "stopped"
         if self._fatal:
             overall = "failed"
-        elif components and all(item["running"] for item in components.values()):
-            overall = "running"
-            if session.get("state") != "running" or session.get("wechat") in {"exited", "missing", "ambiguous"}:
-                overall = "degraded"
         elif components:
             overall = "degraded"
+            ready = all(
+                name in components and components[name]["running"]
+                and components[name]["state"] in (BRIDGE_START_STATES if name == "bridge" else {"running"})
+                for name in self._component_names()
+            )
+            if ready and session.get("state") == "running" and session.get("wechat") not in {"exited", "missing", "ambiguous"}:
+                overall = "running"
         return {
             "version": STATE_VERSION,
             "ok": overall == "running",
@@ -1314,7 +1460,7 @@ class Supervisor:
             "ports": dict(self.config["ports"]),
             "session": session,
             "components": components,
-            "control": self.lease.snapshot(),
+            "control": control,
             "capabilities": capability_report(),
             "uiJobs": _job_counts(read_json(ui_jobs_file(self.environ), {})),
             "fatal": self._fatal,
@@ -1327,7 +1473,7 @@ class Supervisor:
         }
 
     def _reload_runtime_from_disk(self) -> None:
-        with self._component_lock:
+        with self._component_lock, self._status_lock:
             previous_full = copy.deepcopy(self.full_config)
             previous_linux = copy.deepcopy(self.config)
             stopped = False
@@ -1387,8 +1533,12 @@ class Supervisor:
                 self._save_state()
 
     def diagnostics(self) -> dict[str, Any]:
-        probe = probe_environment(self.config, environ=self._base_env())
-        result = self.status()
+        # 自检不操作微信。只在取快照时持锁，避免排在登录探测后，或让日志读取挡住健康检查。
+        with self._status_lock:
+            config = self.config
+            env = self._base_env()
+            result = self._read_status()
+        probe = probe_environment(config, environ=env)
         result.update({
             "environment": probe.as_dict(),
             "logs": {
@@ -1398,6 +1548,20 @@ class Supervisor:
             "bodyLogged": False,
         })
         return result
+
+    def _check_login_window(self) -> None:
+        with self._component_lock:
+            # 自动登录和弹窗处理会持有跨进程写锁。仅状态展示复用接管信息，
+            # 不缓存组件存活状态，也不把正在占用的窗口报告为可自动发送。
+            with self._status_lock:
+                self._maintenance_control = {**self.lease.snapshot(), "autoAllowed": False}
+            try:
+                self._remembered_login.tick(self._session, self._base_env(), self.lease)
+                with self.lease.login_maintenance():
+                    self._notice_status = probe_ui('dismiss-notice', self._session, self._base_env())
+            finally:
+                with self._status_lock:
+                    self._maintenance_control = None
 
     def request_stop(self) -> None:
         self.stop_event.set()
@@ -1420,11 +1584,8 @@ class Supervisor:
                 self._recover_components()
                 if self.clock() - self._last_notice_check >= 15:
                     try:
-                        with self._component_lock:
-                            self._remembered_login.tick(self._session, self._base_env(), self.lease)
-                            with self.lease.login_maintenance():
-                                self._notice_status = probe_ui('dismiss-notice', self._session, self._base_env())
-                            self._last_notice_check = self.clock()
+                        self._check_login_window()
+                        self._last_notice_check = self.clock()
                     except ControlError as exc:
                         self._notice_status = {"status": "paused" if exc.code == 'manual_control_active' else "probe_failed",
                                                "reason": exc.code, "dismissed": False}

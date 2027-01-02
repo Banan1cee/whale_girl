@@ -19,6 +19,18 @@ LOGIN_BUTTONS = {
 }
 LOGIN_QR_NAMES = frozenset({'二维码', 'qr code'})
 LOGIN_QR_HINTS = frozenset({'扫码登录', 'scan to log in'})
+LOGIN_NETWORK_HINTS = frozenset({'网络连接已断开', '无法加载', 'network disconnected'})
+LOGIN_PHONE_HINTS = frozenset({
+    '请在手机上确认登录', '请在手机上确认', '需在手机上完成登录',
+    '上次在锁定状态下退出微信，本次登录需要通过手机确认。',
+    'confirm on your phone', 'confirm login on phone',
+})
+NAVIGATION_NAMES = frozenset({'导航', 'navigation'})
+CONVERSATION_LIST_NAMES = frozenset({'会话', 'chats', 'conversations'})
+LOGIN_STATUS_NAMES = frozenset().union(
+    LOGIN_QR_NAMES, LOGIN_QR_HINTS, LOGIN_NETWORK_HINTS, LOGIN_PHONE_HINTS,
+    NAVIGATION_NAMES, CONVERSATION_LIST_NAMES, *LOGIN_BUTTONS.values(),
+)
 QR_CAPTURE_ATTEMPTS = 3
 QR_CAPTURE_RETRY_SECONDS = 0.12
 QR_PAD_MIN = 8
@@ -40,11 +52,16 @@ def _visible(node: Any) -> bool:
         return False
 
 
-def _login_nodes(probe: AtspiWechat, pid: int) -> list:
+def _login_nodes(probe: AtspiWechat, pid: int, *, status_only: bool = False) -> list:
     application = probe.find_application()
     if int(application.get_process_id()) != pid:
         raise AtspiBridgeError('window_pid_changed', 'login UI does not belong to the WeChat process')
-    return [item for item in _walk(application) if _visible(item.node)]
+    # 读取可见状态和坐标都要跨进程。状态探测只核对可能参与判断的控件，
+    # 点击和截图仍会重新遍历完整窗口，不能复用上次的几何信息。
+    items = _walk(application)
+    if status_only:
+        items = (item for item in items if item.name.strip().casefold() in LOGIN_STATUS_NAMES)
+    return [item for item in items if _visible(item.node)]
 
 
 def _buttons(items: list, operation: str) -> list:
@@ -71,9 +88,9 @@ def _qr_control(items: list):
 
 
 def _logged_in_shell(items: list) -> bool:
-    navigation = any(item.role == 'tool bar' and item.name.strip().casefold() in {'导航', 'navigation'}
+    navigation = any(item.role == 'tool bar' and item.name.strip().casefold() in NAVIGATION_NAMES
                      for item in items)
-    conversations = any(item.role == 'list' and item.name.strip().casefold() in {'会话', 'chats', 'conversations'}
+    conversations = any(item.role == 'list' and item.name.strip().casefold() in CONVERSATION_LIST_NAMES
                         for item in items)
     return navigation and conversations
 
@@ -121,20 +138,18 @@ def login_status(
         )
     reason = str(state.get("reason") or "accessibility_unavailable")
     try:
-        items = _login_nodes(probe, pids[0])
+        items = _login_nodes(probe, pids[0], status_only=True)
         if _logged_in_shell(items):
             return LoginSnapshot('logged_in', 'conversation_list_ready')
         labels = {item.name.strip().casefold() for item in items}
         actions = tuple(key for key in LOGIN_BUTTONS if len(_buttons(items, key)) == 1)
-        if labels & {'网络连接已断开', '无法加载', 'network disconnected'}:
+        if labels & LOGIN_NETWORK_HINTS:
             return LoginSnapshot('verification_required', 'login_network_unavailable', availableActions=actions)
-        if labels & {'请在手机上确认登录', '请在手机上确认', '需在手机上完成登录',
-                     '上次在锁定状态下退出微信，本次登录需要通过手机确认。',
-                     'confirm on your phone', 'confirm login on phone'}:
+        if labels & LOGIN_PHONE_HINTS:
             return LoginSnapshot('awaiting_phone', 'phone_confirmation_required', availableActions=actions)
         if 'continue' in actions:
             return LoginSnapshot('awaiting_login', 'remembered_account_login_required', availableActions=actions)
-        if labels & {'二维码', '扫码登录', 'qr code', 'scan to log in'}:
+        if labels & (LOGIN_QR_NAMES | LOGIN_QR_HINTS):
             return LoginSnapshot('awaiting_scan', 'qr_view_visible', availableActions=actions)
         return LoginSnapshot('verification_required', reason, availableActions=actions)
     except AtspiBridgeError as exc:
