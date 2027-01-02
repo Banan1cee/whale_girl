@@ -421,6 +421,9 @@ begin
     Result := FileExists(Dir + 'python\Lib\site-packages\wechatauto\__init__.py') and
       FileExists(Dir + 'manifest.json') and
       FileExists(Dir + 'ffmpeg\bin\ffmpeg.exe') and
+      FileExists(Dir + 'opus\whale_opus.dll') and
+      FileExists(Dir + 'opus\COPYING') and
+      (CompareText(GetSHA256OfFile(Dir + 'opus\whale_opus.dll'), '{#GetSHA256OfFile("..\runtime\opus\whale_opus.dll")}') = 0) and
       (CompareText(GetSHA256OfFile(Dir + 'runtime-id.txt'), '{#GetSHA256OfFile("..\runtime\runtime-id.txt")}') = 0) and
       (CompareText(GetSHA256OfFile(Dir + 'node.exe'), '{#GetSHA256OfFile("..\runtime\node.exe")}') = 0) and
       (CompareText(GetSHA256OfFile(Dir + 'python\python.exe'), '{#GetSHA256OfFile("..\runtime\python\python.exe")}') = 0) and

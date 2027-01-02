@@ -51,15 +51,6 @@ def capture(hwnd):
         win.DeleteObject(bitmap.GetHandle())
 
 
-def reply_point(lines, name, text):
-    def compact(s):
-        return ''.join(s.split()).replace('：', ':')
-    prefix = compact(name) + ':'
-    return one((x + w // 2, y + h // 2) for line, x, y, w, h in lines
-               if compact(line).startswith(prefix) and len(compact(line)) > len(prefix)
-               and (not text or compact(line) == prefix + compact(text)))
-
-
 def set_draft(edit, content, session=None):
     value = edit.GetValuePattern()
     if not content.strip() or value.Value != '' or value.IsReadOnly:
@@ -257,7 +248,7 @@ class Background:
             last = signature
             matches = []
             for n, cell in enumerate(cells):
-                if cell.ClassName != 'mmui::TimelineContentCell':
+                if cell.ClassName not in ('mmui::TimelineContentCell', 'mmui::TimelineGridImageCell'):
                     continue
                 item = MomentItem(cell, moment)
                 item._ensure_parsed()
@@ -346,13 +337,30 @@ class Background:
         if prior:
             raise Unavailable()
         if action == 'reply':
-            from moments_ocr import MomentsOCR
+            from moments_reply import ChangedTarget, EmptyText, locate_point
+            from moments_ocr import MomentsOCRError
             x, y, r, b = box(area)
             ox, oy = self.rect[:2]
-            crop = capture(self.hwnd).crop((x-ox,y-oy,r-ox,b-oy))
-            dx, dy = reply_point(MomentsOCR.recognize(crop), reply_to, text)
-            self.verify_target()
-            self.click((x+dx,y+dy))
+
+            def verify():
+                self.verify_target()
+                if self.owned():
+                    raise ChangedTarget()
+
+            def grab():
+                return capture(self.hwnd).crop((x-ox, y-oy, r-ox, b-oy))
+
+            try:
+                point = locate_point(area, self.pid, reply_to, text, grab, verify)
+            except EmptyText:
+                return 'ocr_empty'
+            except MomentsOCRError:
+                return 'ocr_failed'
+            except ChangedTarget:
+                return 'target_mismatch'
+            except Unavailable:
+                return 'comment_not_matched'
+            self.click(point)
         else:
             buttons = self.more(moment, area)
             name = {'like': '赞', 'unlike': '取消', 'comment': '评论'}[action]

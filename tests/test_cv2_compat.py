@@ -15,6 +15,13 @@ _SPEC.loader.exec_module(cv2)
 
 
 class ConstantsTest(unittest.TestCase):
+    def test_pyscreeze_uses_pillow_for_the_subset(self):
+        # PyScreeze 1.0.1 在导入阶段比较版本字符串。不能声称支持完整的 OpenCV 定位接口。
+        self.assertLess(cv2.__version__, '3')
+        runtime = ROOT / 'runtime/python/Lib/site-packages/cv2/__init__.py'
+        if runtime.exists():
+            self.assertEqual(runtime.read_bytes(), Path(_SPEC.origin).read_bytes())
+
     def test_constants_match_opencv_values(self):
         self.assertEqual(cv2.INTER_AREA, 3)
         self.assertEqual(cv2.COLOR_RGB2GRAY, 7)

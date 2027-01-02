@@ -35,7 +35,7 @@ class MomentCompatTest(unittest.TestCase):
         with patch.object(Moment, '_type_comment', None):
             self.assertFalse(moment_compat.install())
             self.assertFalse(moment_compat.install('comment'))
-            self.assertFalse(moment_compat.install('comments_reply'))
+            self.assertTrue(moment_compat.install('comments_reply'))
             self.assertTrue(moment_compat.install('like'))
             self.assertTrue(moment_compat.install('comment', background=True))
             Moment._type_comment = restored
@@ -184,6 +184,17 @@ class MomentCompatTest(unittest.TestCase):
         before = Moment._target_idx
         moment_compat.install()
         self.assertIs(Moment._target_idx, before)
+
+    def test_reply_handler_only_binds_current_authorized_instance(self):
+        a, b = object.__new__(Moment), object.__new__(Moment)
+        with patch('moments_reply.send_reply', return_value='reply_not_sent:cell_not_found') as send:
+            self.assertTrue(moment_compat.bind_permission(a, 'comments_reply', lambda: True))
+            self.assertFalse(moment_compat.bind_permission(b, 'comments_reply', lambda: False))
+            self.assertNotIn('ReplyComment', b.__dict__)
+            result = a.ReplyComment('item', reply_to='peer', content='draft', target_text='test')
+            self.assertFalse(result)
+            self.assertEqual(result['message'], 'reply_not_sent:cell_not_found')
+            send.assert_called_once_with(a, 'item', 'peer', 'draft', 'test')
 
     def test_comment_assistant_patches_are_installed(self):
         self.assertTrue(getattr(Moment._click_comment_send, '_whale_green_send', False))

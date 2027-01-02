@@ -1,6 +1,7 @@
 'use strict';
 
 const care = require('./care');
+const { hasToolMarkup } = require('../llm/client');
 const { isVerifiedOwner, sameWxid, looksLikeWxid } = require('../core/master');
 const time = require('../infra/time');
 const { describeError } = require('../infra/errors');
@@ -46,7 +47,8 @@ async function careForChat(runtime, chatId, { groupIdle = false } = {}) {
     const { system, user } = care.buildCarePrompt({
       persona: personaCfg, chat: runtime.config.chat, recent, recentCare, name, hour, isMaster, isGroup, groupIdle,
     });
-    const raw = await runtime.llm.complete({ system, turns: [{ role: 'user', content: user }] });
+    const raw = await runtime.llm.complete({ system, purpose: 'chat', turns: [{ role: 'user', content: user }] });
+    if (hasToolMarkup(raw)) return { ok: true, text: fallback(), mock: true, fallback: true, hour };
     let text = care.cleanCareText(raw) || fallback();
     if (isGroup) {
       const addresses = new Set(['主人', String(personaCfg.ownerName || '').trim()]);

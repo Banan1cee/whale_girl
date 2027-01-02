@@ -1,6 +1,9 @@
-"""In-memory Windows OCR for the Moments publishing adapter."""
-import asyncio
+"""隔离 WinRT OCR，避免 UIA 线程中的原生阻塞绕过 asyncio 的超时。"""
 import io
+import json
+import subprocess
+import sys
+from pathlib import Path
 
 
 class MomentsOCRError(RuntimeError):
@@ -9,57 +12,40 @@ class MomentsOCRError(RuntimeError):
 
 class MomentsOCR:
     @staticmethod
-    def recognize(image):
+    def recognize(image, *, timeout=30, last_word=False):
         from wechatauto.param import WxParam
         if not getattr(WxParam, 'ENABLE_OCR', True):
             return []
 
-        from winrt.windows.media.ocr import OcrEngine
-        from winrt.windows.graphics.imaging import BitmapDecoder
-        from winrt.windows.storage.streams import DataWriter, InMemoryRandomAccessStream
-
-        async def run():
-            # StorageFile 无权读临时截图时会上报空结果。内存流不经过文件权限，
-            # 每次单独创建，也不会把朋友圈截图留在临时目录。
+        try:
             png = io.BytesIO()
             image.save(png, format='PNG')
-            stream = InMemoryRandomAccessStream()
-            try:
-                writer = DataWriter(stream)
-                try:
-                    writer.write_bytes(png.getvalue())
-                    await writer.store_async()
-                    writer.detach_stream()
-                finally:
-                    writer.close()
-                stream.seek(0)
-                decoder = await BitmapDecoder.create_async(stream)
-                bitmap = await decoder.get_software_bitmap_async()
-                try:
-                    engine = OcrEngine.try_create_from_user_profile_languages()
-                    if engine is None:
-                        raise RuntimeError('Windows OCR language unavailable')
-                    result = await engine.recognize_async(bitmap)
-                    lines = []
-                    for line in result.lines:
-                        text = ''.join(line.text.split())
-                        if not text or not line.words:
-                            continue
-                        # 用整行边界，避免中文被分成单字后只取到第一个字。
-                        boxes = [word.bounding_rect for word in line.words]
-                        x, y = min(r.x for r in boxes), min(r.y for r in boxes)
-                        right = max(r.x + r.width for r in boxes)
-                        bottom = max(r.y + r.height for r in boxes)
-                        lines.append((text, int(x), int(y), int(right - x), int(bottom - y)))
-                    return lines
-                finally:
-                    bitmap.close()
-            finally:
-                stream.close()
-
-        # 失败交给发表流程显示具体错误，不能伪装成菜单没有文字。
-        try:
-            # 冷启动首次调 OCR 引擎可能要十几秒；8 秒会把正常结果也判成失败。
-            return asyncio.run(asyncio.wait_for(run(), timeout=20))
-        except Exception as exc:
-            raise MomentsOCRError('Moments OCR failed') from exc
+            helper = Path(__file__).resolve().with_name('moments_ocr_cli.py')
+            # run 超时会终止并等待子进程。管道中可能有朋友圈正文，不能写日志或落盘。
+            result = subprocess.run(
+                [sys.executable, '-B', *(['-s'] if sys.platform == 'win32' and sys.flags.isolated else []),
+                 str(helper), '--png'],
+                input=png.getvalue(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                timeout=min(30, timeout), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            if result.returncode:
+                raise MomentsOCRError('OCR worker failed')
+            rows = json.loads(result.stdout)
+            if not isinstance(rows, list):
+                raise ValueError
+            lines = []
+            for row in rows:
+                x, y, w, h = (int(row[k]) for k in ('x', 'y', 'w', 'h'))
+                if not (isinstance(row['text'], str) and 0 <= x < x+w <= image.width
+                        and 0 <= y < y+h <= image.height):
+                    raise ValueError
+                line = (row['text'], x, y, w, h)
+                if last_word and 'last' in row:
+                    n, left, top, width, height = map(int, row['last'])
+                    if not (0 < n <= len(row['text']) and x <= left < left+width <= x+w
+                            and y <= top < top+height <= y+h):
+                        raise ValueError
+                    line += ((n, left, top, width, height),)
+                lines.append(line)
+            return lines
+        except Exception:
+            raise MomentsOCRError('Moments OCR failed') from None

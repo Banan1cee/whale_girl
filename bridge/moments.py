@@ -196,12 +196,18 @@ def collect_own_comments(db, query, factory=None):
     return result
 
 
+REPLY_FAILURES = frozenset({
+    'cell_not_found', 'comment_not_matched', 'ocr_failed', 'ocr_empty',
+    'window_unavailable', 'permission_denied', 'type_failed', 'click_failed', 'target_mismatch',
+})
+
+
 def reply_to_comment(moment, query, log=None, *, background=None):
     """回复唯一确定的评论，并用本地 DB 复读确认；UI 操作成功本身视为待核实。"""
-    from moments_actions import _bring_foreground, _open_moments
+    from moments_actions import _bring_foreground, _open_moments, _leave_moments
     def fail(code):
         if log:
-            log('评论助手回复未确认 reason=%s' % code)
+            log('评论助手回复未发送 reason=%s' % code)
         return {'status': 'failed', 'error': code}
 
     wx = getattr(moment, '_wx', None)
@@ -233,21 +239,38 @@ def reply_to_comment(moment, query, log=None, *, background=None):
     wxid = str(getattr(db, 'wxid', '') or '')
     comments = [c for c in post.get('comments') or [] if not c.get('b_deleted')]
     same_author = [c for c in comments if str(c.get('username') or '') == str(target.get('username') or '')]
-    # 底层 OCR 会忽略空格，按正文子串定位。按同一规则排除所有歧义。
+    # OCR 会折叠空白，也可能漏掉行尾。连同昵称相同且正文包含目标的长评论一起排除。
     def compact(value):
-        return str(value or '').replace(' ', '')
-    same_name_text = [c for c in comments if compact(c.get('nickname')) == compact(target.get('nickname'))
-                      and compact(target.get('content')) in compact(c.get('content'))]
-    if str(target.get('username') or '') == wxid:
+        return ''.join(str(value or '').split()).replace('：', ':')
+    # 微信会把子回复画成「甲回复乙：内容」。只认同一动态下可验证的上级，不猜被回复人。
+    by_id = {}
+    for comment in comments:
+        by_id.setdefault(str(comment.get('comment_id') or ''), []).append(comment)
+
+    def label(comment):
+        name = compact(comment.get('nickname'))
+        ref = str(comment.get('ref_comment_id') or '')
+        if ref in ('', '0'):
+            return name
+        parents = by_id.get(ref, [])
+        if len(parents) != 1 or parents[0] is comment or not parents[0].get('nickname'):
+            return ''
+        return name + '回复' + compact(parents[0]['nickname'])
+
+    author, original = label(target), compact(target.get('content'))
+    if not author or not original or str(target.get('username') or '') == wxid:
         return fail('target_mismatch')
-    # UIA 回复 API 以昵称和原文定位评论。相同昵称+原文无法唯一落到 comment_id。
-    if len(same_name_text) != 1:
-        return fail('target_ambiguous')
+    # OCR 可能吞掉冒号。即使作者和正文的分界不同，只要连写后可解释成另一条就拒绝。
+    for other in comments:
+        if other is target:
+            continue
+        body = compact(other.get('content'))
+        if ((compact(other.get('nickname')) == compact(target['nickname']) and original in body)
+                or label(other) + body == author + original):
+            return fail('target_ambiguous')
     # 自动模式不在同一动态下替同一作者的多条评论自行选择回复对象。
     if query.get('auto') is True and len(same_author) != 1:
         return fail('target_ambiguous')
-    if background is None and (not _open_moments(moment, log) or not _bring_foreground(moment)):
-        return fail('window_unavailable')
     # find_moment 的真实接口只接受 publisher/keyword/db/max_screens，不能按 tid 定位。
     # 建立全量 DB 候选集，只有昵称+关键词唯一且 tid 正好相同时才允许 UI 点击。
     candidates = store.get_moments(limit=0, username=wxid)
@@ -259,30 +282,44 @@ def reply_to_comment(moment, query, log=None, *, background=None):
                       and keyword in str(p.get('text') or '')]
     if len(matching_posts) != 1 or str(matching_posts[0].get('tid')) != str(tid):
         return fail('target_ambiguous')
-    if background is None:
-        item = moment.find_moment(publisher=post.get('nickname'), keyword=keyword,
-                                  db=db, max_screens=20)
-        if item is None:
-            return fail('target_not_found')
-        item._ensure_parsed()
-        if item.nickname.strip() != str(post.get('nickname') or '').strip() or \
-                (post.get('text') or '')[:80] not in (item.content or ''):
-            return fail('target_mismatch')
-    before_ids = {str(c.get('comment_id') or '') for c in comments}
+    if background is None and not _open_moments(moment, log):
+        return fail('window_unavailable')
     try:
-        permission = query.get('_permission_allowed')
-        if not callable(permission) or permission() is not True:
-            return fail('permission_denied')
-        if background is not None:
-            outcome = background.interact(moment, 'reply', post['nickname'], keyword, content,
-                                          target['nickname'], target.get('content') or '')
-            if outcome is not True:
-                return fail(outcome)
-        else:
-            moment.ReplyComment(item, reply_to=target['nickname'], content=content,
-                                target_text=target.get('content') or '')
-    except Exception:
-        return {'status': 'uncertain', 'error': 'send_result_unknown'}
+        if background is None:
+            if not _bring_foreground(moment):
+                return fail('window_unavailable')
+            item = moment.find_moment(publisher=post.get('nickname'), keyword=keyword,
+                                      db=db, max_screens=20)
+            if item is None:
+                return fail('target_not_found')
+            item._ensure_parsed()
+            if item.nickname.strip() != str(post.get('nickname') or '').strip() or \
+                    (post.get('text') or '')[:80] not in (item.content or ''):
+                return fail('target_mismatch')
+        before_ids = {str(c.get('comment_id') or '') for c in comments}
+        try:
+            permission = query.get('_permission_allowed')
+            if not callable(permission) or permission() is not True:
+                return fail('permission_denied')
+            if background is not None:
+                outcome = background.interact(moment, 'reply', post['nickname'], keyword, content,
+                                              author, target.get('content') or '')
+                # 后台按钮已点击但窗口未关闭时也可能已发出，仍应查库，不能自动重发。
+                if outcome is not True and outcome != 'interaction_failed':
+                    return fail(outcome)
+            else:
+                response = moment.ReplyComment(item, reply_to=author, content=content,
+                                               target_text=target.get('content') or '')
+                # 只认桥接在点击发送前返回的固定原因。其他失败也可能已发送，继续查库确认。
+                reason = response.get('message', '') if isinstance(response, dict) else ''
+                if isinstance(reason, str) and reason.startswith('reply_not_sent:'):
+                    code = reason.partition(':')[2]
+                    return fail(code if code in REPLY_FAILURES else 'interaction_failed')
+        except Exception:
+            return {'status': 'uncertain', 'error': 'send_result_unknown'}
+    finally:
+        if background is None:
+            _leave_moments(moment, log)
     # 微信本地库同步可能延迟。只在发现由当前账号新发且回复关系明确的记录时确认成功。
     try:
         refreshed = store.get_moment(tid) or {}

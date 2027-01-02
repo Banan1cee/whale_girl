@@ -17,6 +17,11 @@
     "sha256": "78e3d828674012c84478cf8955183c1821a2b9fcbb3326c097488cc13e56ff24",
     "path": "runtime/ffmpeg/bin/ffmpeg.exe"
   },
+  "opus": {
+    "version": "1.6.1",
+    "sha256": "85235831d858634cbfdc5e243e72b4ad6be8af11e520cd88747a5124c731d5e7",
+    "path": "runtime/opus/whale_opus.dll"
+  },
   "packages": {
     "certifi": "2026.11.20",
     "cffi": "2.1.1",
@@ -57,7 +62,7 @@
     "zstandard": "0.25.0"
   },
   "compat": {
-    "cv2": "979c78157d9b0dae5a27db102cc086be76426309d53e12f7b0927ddc58be2a42"
+    "cv2": "31a35099b9c6234d73e1c5cc7e2f8c45125ea707423133150421ff92eb86d537"
   },
   "sizes": {
     "pythonMB": 103.9,

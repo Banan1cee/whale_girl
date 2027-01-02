@@ -8,6 +8,7 @@
 import json
 import os
 import re
+import time
 
 import proc_files
 
@@ -126,56 +127,52 @@ def iter_drive_roots():
     return roots
 
 
-def _db_root_in(base):
-    """base 下面有没有 <DB_ROOT_NAMES>/<账号>/db_storage；有就返回归一后的数据根。"""
-    if not base or not os.path.isdir(base):
-        return ""
-    for name in DB_ROOT_NAMES:
-        cand = os.path.join(base, name)
-        if looks_like_db_root(cand):
-            return normalize_db_root(cand)
-    return ""
+DEEP_SCAN_LIMIT = 1024
 
 
-def _first_level_dirs(base):
-    """列出 base 下的一级子目录（不含文件）。
-
-    只扫一层：用户把「微信文件保存位置」改成自定义文件夹（D:\\微信聊天）时，
-    数据根在盘根下面一层，只看盘根永远找不到。
-    """
-    out = []
+def _child_dirs(base):
     try:
-        with os.scandir(base) as it:
-            for entry in it:
+        with os.scandir(base) as entries:
+            for entry in entries:
                 try:
-                    if entry.is_dir(follow_symlinks=False):
-                        out.append(entry.path)
+                    if entry.is_dir(follow_symlinks=False) and not getattr(entry, 'is_junction', lambda: False)():
+                        yield entry.path
                 except OSError:
                     continue
     except OSError:
         pass
-    return out
 
 
-def resolve_db_dir(config_path=None, drives="CDEFGHIJK", default_config_path="", roots=None):
-    """找微信 4.x 的数据库目录，比 wechatauto 自带的 auto_detect 更狠。
+def _roots_in(base):
+    for name in DB_ROOT_NAMES:
+        candidate = os.path.join(base, name)
+        if looks_like_db_root(candidate):
+            yield normalize_db_root(candidate)
 
-    顺序：config.json 的 wechat.dbDir → 正在运行的微信进程打开的文件 →
-    各盘根目录及其一级子目录。
-    `default_config_path` 由 engine.py 传入（ROOT/config.json），模块本身不猜路径。
-    `roots` 只给测试用：传了就按它扫，不再枚举本机磁盘。
-    """
-    # 1) 配置里手填的
-    manual = ""
-    try:
-        with open(config_path or default_config_path, "r", encoding="utf-8-sig") as f:
-            manual = str(((json.load(f).get("wechat") or {}).get("dbDir") or "")).strip()
-    except Exception:
-        manual = ""
-    if manual and looks_like_db_root(manual):
-        return normalize_db_root(manual)
 
-    # 2) 正在运行的微信进程打开着数据库文件 —— 直接反射出来，最准
+def _disk_roots(drives):
+    # 先扫完所有盘的常见位置。二级目录按盘限量、限时，避免旧安装目录拖慢启动。
+    parents = []
+    for drive in drives:
+        yield from _roots_in(drive)
+        first = list(_child_dirs(drive))
+        for folder in first:
+            yield from _roots_in(folder)
+        parents.append(first)
+    for first in parents:
+        deadline = time.monotonic() + 1.0
+        remaining = DEEP_SCAN_LIMIT
+        for parent in first:
+            if remaining <= 0 or time.monotonic() >= deadline:
+                break
+            for child in _child_dirs(parent):
+                if remaining <= 0 or time.monotonic() >= deadline:
+                    break
+                remaining -= 1
+                yield from _roots_in(child)
+
+
+def _process_roots():
     try:
         import psutil
         budget = proc_files.ProbeBudget()
@@ -195,23 +192,42 @@ def resolve_db_dir(config_path=None, drives="CDEFGHIJK", default_config_path="",
                 # 取「名字之前的那一段」作为盘符/目录，再拼回 xwechat_files
                 root = (path or "")[: m.start() + 1] + m.group(2)
                 if looks_like_db_root(root):
-                    return normalize_db_root(root)
+                    yield normalize_db_root(root)
     except Exception:
         pass
 
-    # 3) 所有真实磁盘根（以前写死 C..K，L: 盘和网络盘永远找不到）；
-    #    盘根没命中再看一级子目录，覆盖「保存位置改成 D:\微信聊天」这类自定义目录。
-    #    drives 为空串 = 调用方明确不要扫盘（测试用），避免读到开发机真实账号。
-    scan_roots = roots if roots is not None else (iter_drive_roots() if drives else [])
-    for root in scan_roots:
-        hit = _db_root_in(root)
-        if hit:
-            return hit
-        for sub in _first_level_dirs(root):
-            hit = _db_root_in(sub)
-            if hit:
-                return hit
-    return ""
+
+def resolve_db_dir(config_path=None, drives="CDEFGHIJK", default_config_path="", roots=None):
+    """有效的手填目录优先。自动探测时优先找到指定账号所在目录，不为探测打开数据库。"""
+    wanted = ""
+    try:
+        with open(config_path or default_config_path, "r", encoding="utf-8-sig") as f:
+            wechat = json.load(f).get("wechat") or {}
+            wanted = str(wechat.get("account") or "").strip()
+            manual = str(wechat.get("dbDir") or "").strip()
+        if manual and looks_like_db_root(manual):
+            return normalize_db_root(manual)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+    def candidates():
+        yield from _process_roots()
+        yield from _disk_roots(roots if roots is not None else (iter_drive_roots() if drives else []))
+
+    first = ""
+    seen = set()
+    for root in candidates():
+        if not wanted:
+            return root
+        if root in seen:
+            continue
+        seen.add(root)
+        if not first:
+            first = root
+        if any(wanted in (name, account_wxid(name)) for name in find_account_dirs(root)):
+            return root
+    # 兼容昵称、短前缀和账号列表刷新。最终归属仍交给启动阶段的账号守卫校验。
+    return first
 
 
 def find_account_dirs(db_dir):

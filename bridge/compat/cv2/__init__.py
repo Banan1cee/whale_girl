@@ -4,6 +4,8 @@ import numpy as np
 from PIL import Image
 
 
+# 兼容层自己的版本。PyScreeze 据此回退到 Pillow，避免调用完整 OpenCV 才有的接口。
+__version__ = '0.1.0'
 INTER_AREA = 3
 COLOR_RGB2GRAY = 7
 TM_CCOEFF_NORMED = 5

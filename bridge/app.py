@@ -97,7 +97,12 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
             install_safe_activation()
             from wechatauto.db import Listener
             self.MediaDownloader = MediaDownloader
-            self.WeChatDB = WeChatDB
+            from snapshot_size import SnapshotSizeMixin
+
+            class BridgeDB(SnapshotSizeMixin, WeChatDB):
+                pass
+
+            self.WeChatDB = BridgeDB
             self.WeChatGUI = WeChatGUI
             try:
                 from bridge_log import protect_wechatauto_logs
@@ -171,6 +176,7 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
                 G.agent_diagnostics.Flow(G.log).record('wechat', 'startup', 'failed', 'WECHAT_SELECTED_ACCOUNT_NOT_FOUND')
                 G.log('✗ 找不到微信账号 %s。' % G.safe_id(self.acct))
                 G.log('  这台机器上现有账号：%s' % ('、'.join(G.safe_id(x) for x in self.acct_dirs) or '（一个都没有）'))
+                G.log('  如有旧目录或自定义保存位置，请将 wechat.dbDir 指向正在使用的 xwechat_files 目录。')
                 G.log('  去启动器「微信桥接」页点一下账号卡，或把 config.json 的')
                 G.log('  wechat.account 改成上面某个名字（目录名 / wxid / 昵称都行，留空=自动选）。')
                 G.log('  这里直接停下，不会偷偷换成别的号。')
@@ -331,26 +337,59 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
                 from moments_actions import perform
                 from moments import reply_to_comment
                 from wechatauto import WeChat
+
+                def stopped(reason):
+                    G.log('朋友圈互动未执行 reason=' + reason)
+                    return reason
+
                 with self.send_lock:
-                    # game_running 已随「打游戏就休息」一起删除（见 tests/scripts.test.js），
-                    # 这里再调它就是 NameError；全屏 / 账号闸仍然照拦。
-                    if self.foreground_is_fullscreen() or (not self.account_send_allowed('朋友圈')):
-                        return False
+                    if self.foreground_is_fullscreen():
+                        return stopped('fullscreen_blocked')
+                    if not self.account_send_allowed('朋友圈'):
+                        return stopped('account_not_verified')
                     with self.gui_lock:
-                        if self.gui is None:
-                            return False
                         background = G.BACKGROUND_SEND
+                        permission = query.get('_permission_allowed')
+                        if not callable(permission) or permission() is not True:
+                            return stopped('permission_denied')
                         if not moment_compat.install(action, background=background):
                             G.log_warn('朋友圈互动停止：所需兼容补丁未就绪')
-                            return 'unsupported'
+                            return stopped('unsupported')
                         if background:
                             from moments_background import run_interaction
-                            return run_interaction(self, WeChat(gui=self.gui, db=self.db).Moment,
-                                                   action, query, G.log)
-                        self.bind_gui_window(self.gui)
-                        moment = WeChat(gui=self.gui, db=self.db).Moment
-                        if not moment_compat.bind_permission(moment, action, query.get('_permission_allowed')):
-                            return 'permission_denied'
+                            # 后台独立绑定已核实的窗口，不能让 WeChatGUI 初始化自动校准并抢前台。
+                            from types import SimpleNamespace
+                            from wechatauto.moment import Moment
+                            moment = Moment(SimpleNamespace(_db=self.db, _gui=self.gui))
+                            return run_interaction(self, moment, action, query, G.log)
+                        hwnd = self.ACCOUNT.get('hwnd')
+                        if not hwnd or not self.ACCOUNT.get('verified'):
+                            return stopped('window_unavailable')
+                        if self.gui is None:
+                            try:
+                                self.gui = self.new_window_driver()
+                            except Exception as exc:
+                                G.log_warn('朋友圈窗口初始化失败 type=%s' % type(exc).__name__)
+                                return stopped('window_unavailable')
+                        if self.foreground_is_fullscreen() or not self.account_send_allowed('朋友圈'):
+                            return stopped('window_unavailable')
+                        gui = self.gui
+                        self.bind_gui_window(gui)
+                        pid = self.ACCOUNT.get('pid') or getattr(gui, 'pid', None)
+
+                        def same_window():
+                            return bool(pid and self.ACCOUNT.get('verified') and self.ACCOUNT.get('hwnd') == hwnd
+                                        and (self.ACCOUNT.get('pid') or pid) == pid and self.gui is gui
+                                        and gui.main_hwnd == hwnd and gui.pid == pid)
+
+                        def allowed():
+                            return permission() is True and same_window() and not self.foreground_is_fullscreen()
+
+                        if gui is None or not same_window():
+                            return stopped('window_unavailable')
+                        moment = WeChat(gui=gui, db=self.db).Moment
+                        if not moment_compat.bind_permission(moment, action, allowed):
+                            return stopped('permission_denied')
                         if action == 'comments_reply':
                             outcome = reply_to_comment(moment, query, log=G.log)
                             return outcome

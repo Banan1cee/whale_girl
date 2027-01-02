@@ -26,6 +26,7 @@ test('主动搭话保留当前人设与长度，只有主人的私聊带专属�
   for (const id of ['wxid_test_owner', 'other', 'test@chatroom']) {
     assert.equal((await careForChat(runtime, id)).mock, false);
   }
+  assert.deepEqual(calls.map(c => c.purpose), ['chat', 'chat', 'chat']);
   const [owner, other, group] = calls.map(c => c.system);
   for (const text of [owner, other, group]) {
     assert.ok(text.includes(config.persona.customPrompt));
@@ -134,4 +135,14 @@ test('搭话生成从本会话历史补取旧开场，且不同会话互相隔�
   assert.doesNotMatch(prompts[0], /午饭吃了吗/);
   assert.match(prompts[1], /午饭吃了吗/);
   assert.doesNotMatch(prompts[1], /忙完了吗/);
+});
+
+test('主动搭话遇到模型工具残片时使用内置台词', async () => {
+  const result = await careForChat({
+    config: structuredClone(DEFAULT_CONFIG),
+    store: { messages: () => [] },
+    llm: { complete: async () => '你好 < | DSML | invoke name="private-argument">' },
+  }, 'sample');
+  assert.equal(result.fallback, true);
+  assert.doesNotMatch(result.text, /DSML|private-argument/);
 });

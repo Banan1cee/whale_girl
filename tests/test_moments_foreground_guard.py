@@ -1,4 +1,7 @@
 import ast
+import sys
+from contextlib import nullcontext
+from unittest.mock import Mock, patch
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -33,6 +36,40 @@ class MomentsForegroundGuardTest(unittest.TestCase):
             bot = SimpleNamespace(ACCOUNT=state, foreground_is_moments=lambda: True)
             self.assertEqual(pick(bot, force=True), verified)
             self.assertEqual(state, {'verified': verified, 'hwnd': 123})
+
+    def test_reply_driver_initializes_only_in_foreground_and_stays_on_same_account(self):
+        interact = method('app.py', 'moments_interact')
+        gui = SimpleNamespace(main_hwnd=42, pid=7)
+        runtime = SimpleNamespace(send_lock=nullcontext(), gui_lock=nullcontext(), gui=None, db=object(),
+                                  ACCOUNT={'verified': True, 'hwnd': 42, 'pid': 7},
+                                  new_window_driver=Mock(return_value=gui), bind_gui_window=Mock(),
+                                  foreground_is_fullscreen=lambda: False, account_send_allowed=lambda _: True)
+        config = SimpleNamespace(BACKGROUND_SEND=True, log=Mock(), log_warn=Mock())
+        interact.__globals__.update(self=runtime, G=config)
+        compat, foreground, background = Mock(), Mock(), Mock()
+        compat.install.return_value = compat.bind_permission.return_value = True
+        query = {'_permission_allowed': lambda: True}
+        with patch.dict(sys.modules, moment_compat=compat, moments=SimpleNamespace(reply_to_comment=foreground),
+                        wechatauto=Mock(), moments_actions=Mock(), moments_background=background,
+                        **{'wechatauto.moment': SimpleNamespace(Moment=lambda wx: wx)}):
+            self.assertIs(interact('comments_reply', query), background.run_interaction.return_value)
+            runtime.new_window_driver.assert_not_called()
+            config.BACKGROUND_SEND = False
+            self.assertEqual(interact('comments_reply', {'_permission_allowed': lambda: False}), 'permission_denied')
+            config.log.assert_called_with('朋友圈互动未执行 reason=permission_denied')
+            runtime.foreground_is_fullscreen = lambda: True
+            self.assertEqual(interact('comments_reply', query), 'fullscreen_blocked')
+            config.log.assert_called_with('朋友圈互动未执行 reason=fullscreen_blocked')
+            runtime.foreground_is_fullscreen = lambda: False
+            runtime.new_window_driver.assert_not_called()
+            self.assertIs(interact('comments_reply', query), foreground.return_value)
+            runtime.new_window_driver.assert_called_once()
+            allowed = compat.bind_permission.call_args.args[2]
+            self.assertTrue(allowed())
+            runtime.ACCOUNT['hwnd'] = 45
+            self.assertFalse(allowed())
+            self.assertEqual(interact('comments_reply', query), 'window_unavailable')
+            foreground.assert_called_once()
 
     def test_warmup_does_not_touch_tree_during_moments(self):
         warmup = method('loop_mixin.py', 'ensure_uia_ready')

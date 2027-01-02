@@ -94,3 +94,19 @@ test('本地准备运行库命中旧缓存时，跳过构建前仍须验证标�
   assert.match(cached, /runtime-integrity\.js'\)\s+if \(\$LASTEXITCODE -eq 0\) \{[\s\S]*?exit 0/);
   assert.doesNotMatch(cached, /--write/);
 });
+
+test('带 Opus 的运行库不可漏掉解码库或许可', t => {
+  const root = fixture(t);
+  const file = path.join(root, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.mkdirSync(path.join(root, 'opus'));
+  fs.writeFileSync(path.join(root, 'opus/whale_opus.dll'), 'test');
+  manifest.opus = { sha256: inventory(root)['opus/whale_opus.dll'] };
+  fs.writeFileSync(file, JSON.stringify(manifest));
+  assert.throws(() => writeInventory(root), /Opus/);
+  fs.writeFileSync(path.join(root, 'opus/COPYING'), 'license');
+  writeInventory(root);
+  assert.equal(verify(root), 8);
+  fs.writeFileSync(path.join(root, 'opus/whale_opus.dll'), 'different');
+  assert.throws(() => writeInventory(root), /Opus/);
+});
