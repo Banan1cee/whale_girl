@@ -567,7 +567,7 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
     hand before any future send.
     """
     if sender is not None:
-        return result('failed', '为防止微信抢占焦点，后台仅发送文字。图片和表情包请切换到「仅前台」发送。')
+        return result('failed', '为防止微信抢占焦点，后台仅发送文字。图片和表情包请切换到「自动」或「仅前台」发送。')
     touched = False
     attempted_enter = False
     draft_observed = False

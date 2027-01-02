@@ -1,7 +1,7 @@
 """Exercise sender dispatch and the shipped mention workflow with inert UI controls."""
 import sys
 from types import SimpleNamespace as NS
-from typing import Optional
+from typing import List, Optional, Union
 from unittest.mock import Mock, patch
 
 from keyboard_fixture import KeyboardFixture
@@ -12,15 +12,31 @@ from send_attempt import last_result
 class SubmissionTests(SafeFixture):
     def setup_chat(self):
         r, g, u, methods = self.runtime(native_composer=True)
+        class UIA(NS):
+            click_mention = Mock(return_value=True)
+            _compare_norm = staticmethod(lambda value: ''.join(value.split()))
+
+        u = UIA(**vars(u), _send_attempted=True, window_kind=lambda: 'main',
+                _read_edit_value=lambda edit: edit.value)
+        r.UIA_CACHE['u'] = u
         d = KeyboardFixture(self, r, u)
         rhythm = NS(gate=Mock(), nap=Mock(), point=lambda box: box[:2])
-        self.enterContext(patch.dict(sys.modules, {'wechatauto': NS(rhythm=rhythm)}))
+        # 模拟可用的新版面板。若它接到发送请求，已绕开本次会话和撤权复核。
+        self.panel_send = Mock(return_value=True)
+        self.enterContext(patch.dict(sys.modules, {
+            'wechatauto': NS(rhythm=rhythm),
+            'wechatauto.uia_driver': NS(WeChatUIA=UIA),
+            'wechatauto._uia_send': NS(send=self.panel_send),
+        }))
         response = NS(success=lambda *a, **kw: True, failure=lambda *a, **kw: False)
-        routine = load('vendor/wechatauto/guia.py', 'at_member',
-                       dict(Optional=Optional, WxResponse=response, time=g.time, rhythm=rhythm))
+        scope = dict(__package__='wechatauto', Optional=Optional, Union=Union, List=List,
+                     WxParam=NS(BACKGROUND_SEND=False), WxResponse=response, time=g.time,
+                     rhythm=rhythm, wxlog=Mock())
 
         class GUI:
-            at_member = routine
+            at_member = load('vendor/wechatauto/guia.py', 'at_member', scope)
+            _send_by_panel = load('vendor/wechatauto/guia.py', '_send_by_panel', scope)
+            _read_input_value = load('vendor/wechatauto/guia.py', '_read_input_value', scope)
 
         r.gui = GUI()
         r.gui.main_hwnd, r.gui._uia = 123, u
@@ -261,9 +277,46 @@ class SubmissionTests(SafeFixture):
         self.setup_chat()
         self.pasted = '@member\u2005' + self.text
         self.assertEqual(self.send('member'), 'submitted')
+        self.panel_send.assert_not_called()
+        self.u.click_mention.assert_not_called()
+        self.r.gui.wx_click.assert_called_once()
         self.r.gui.open_chat.assert_not_called()
         self.r.gui.input_text.assert_not_called()
+        self.r.gui.click_send.assert_not_called()
+        self.assertIs(self.r.gui._get_uia(), self.u)
         self.assertEqual(self.d.keys, [86, 13])
+
+    def test_mention_rechecks_focus_and_permission_after_upstream_waits(self):
+        from send_attempt import logical_operation
+        for point in ('draft_focus', 'draft_permission', 'popup_permission'):
+            with self.subTest(point=point):
+                self.setup_chat()
+                typed = self.r.gui._input.type_unicode = Mock(wraps=self.r.gui._input.type_unicode)
+                def read(edit):
+                    if point == 'draft_focus':
+                        self.d.focus = self.d.search
+                    return edit.value
+                with patch('uia_submit.control_value', side_effect=read) as value, logical_operation() as operation:
+                    operation.cancelled = lambda: ((point == 'draft_permission' and value.called)
+                                                   or (point == 'popup_permission' and self.r.gui.ocr.called))
+                    self.assertEqual(self.send('member'), 'uncertain')
+                self.assertTrue(value.called)
+                self.assertEqual(typed.call_count, int(point == 'popup_permission'))
+                self.r.gui.wx_click.assert_not_called()
+                self.panel_send.assert_not_called()
+                self.assertEqual(self.d.keys, [])
+
+    def test_mention_cancelled_after_member_selection_never_pastes_or_retries(self):
+        from send_attempt import logical_operation
+        self.setup_chat()
+        with logical_operation() as operation:
+            operation.cancelled = lambda: self.r.gui.wx_click.called
+            self.assertEqual(self.send('member'), 'uncertain')
+        self.r.gui.wx_click.assert_called_once()
+        self.panel_send.assert_not_called()
+        self.assertEqual(self.d.keys, [])
+        self.assertEqual(self.d.clip, 'fixture-old-clipboard')
+        self.r.recover_uia.assert_not_called()
 
     def test_mention_preserves_only_the_real_prefix_not_editor_terminator(self):
         self.setup_chat()

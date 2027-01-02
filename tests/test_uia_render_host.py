@@ -48,6 +48,24 @@ class RenderHostTests(TestCase):
         self.assertIn(15, [c.args[0] for c in self.source.call_args_list])
         self.child.assert_called_with(12, 15)
 
+    def test_render_editor_requires_a_unique_visible_input_in_our_child(self):
+        self.assertIs(uia_tree.render_chat_input(self.root), self.editor)
+        other = control('mmui::ChatInputField', role='EditControl', aid='other.chat_input_field')
+        self.host.GetChildren = lambda: [other, self.editor]
+        self.assertIsNone(uia_tree.render_chat_input(self.root))
+        other.IsOffscreen = True
+        self.assertIs(uia_tree.render_chat_input(self.root), self.editor)
+        self.pids[15] = 99
+        self.assertIsNone(uia_tree.render_chat_input(self.root))
+
+    def test_render_editor_cannot_replace_a_populated_or_incomplete_main_tree(self):
+        other = control('mmui::ChatInputField', role='EditControl', aid='other.chat_input_field')
+        for read in (lambda: [other], Mock(side_effect=TimeoutError)):
+            with self.subTest(read=read):
+                self.frame.GetChildren = read
+                self.assertIsNone(uia_tree.render_chat_input(self.root))
+                self.source.assert_not_called()
+
     def test_editor_only_is_not_a_session_list(self):
         self.host.GetChildren = lambda: [self.editor]
         self.assertNotEqual(self.state(), 'ok')

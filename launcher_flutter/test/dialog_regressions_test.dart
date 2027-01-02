@@ -16,6 +16,7 @@ import 'package:whale_launcher/data/config/launcher_ui_config.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
+import 'package:whale_launcher/ui/pages/plugin_permissions_dialog.dart';
 import 'package:whale_launcher/ui/pages/plugins_page.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
@@ -115,6 +116,37 @@ Future<void> waitForDialogState(
 }
 
 void main() {
+  testWidgets('deprecated submit gives migration advice without a grant',
+      (tester) async {
+    final manifest = PluginManifest.parse({
+      'format': 'whale-plugin/1',
+      'id': 'test-submit',
+      'name': '旧版插件',
+      'author': 'Test',
+      'version': '1.0.0',
+      'minAppVersion': '4.3.0',
+      'description': '测试授权',
+      'level': 4,
+      'runtime': 'node-full',
+      'entry': 'plugin.js',
+      'provides': {
+        'tool.run@1': {'mode': 'tool', 'scope': 'manual'}
+      },
+      'calls': ['message.submit@1', 'status.read@1'],
+    });
+    await tester.pumpWidget(fixture(const SizedBox()));
+    final result = showPluginPermissionsDialog(
+        tester.element(find.byType(Scaffold)), manifest, enabled: false);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('message.submit@1 已弃用'), findsOneWidget);
+    expect(find.textContaining('message.send@1'), findsOneWidget);
+    await tester.tap(find.text('我确认授予完整系统权限'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存选择并启用'));
+    await tester.pumpAndSettle();
+    expect((await result)!.approvedCalls, ['status.read@1']);
+  });
+
   for (final colors in [LauncherColors.dark(), LauncherColors.light()]) {
     testWidgets(
         'plugin disclaimer uses theme ${colors.bg} and retries failed persistence, document closes, navigation stays available',

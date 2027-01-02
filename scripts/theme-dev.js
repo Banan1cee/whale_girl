@@ -483,6 +483,12 @@ function previewServer(directory) {
   });
 }
 
+// 启动走独立的运行时接口。和分区命令分开列出，避免作者误用 features.run。
+const runtimeSections = new Map([
+  ['status.overview', '工作台首页 启动鲸鲸 重试启动 启动失败 启动按钮 运行控制 #power runtime.start'],
+  ['diagnostics.checks', '运行诊断 启动鲸鲸 重试启动 启动失败 启动按钮 runtime.start']
+]);
+
 function describeFeature(id) {
   const {features, fields, labels={}, models, pageFields} = developerCatalog();
   const entry = features.find(feature => feature.id === id);
@@ -512,11 +518,29 @@ function locateFeature(directory, id) {
   const split = module?.includes('window.WhalePages.' + feature.page);
   const edit = split ? expected : surface.script || surface.entry;
   const shared = [];
-  if (split && (id === 'diagnostics.checks' || id === 'status.overview')) {
+  if (split && runtimeSections.has(id)) {
     for (const file of ['ui/runtime.js', 'ui/runtime.css']) if (files.has(file)) shared.push(file);
   }
   if (!split && files.has('ui/host.js')) shared.push('ui/host.js');
-  return {edit, shared, entryHtml: surface.entry, ...feature};
+  const result = {edit, shared, entryHtml: surface.entry, ...feature};
+  if (runtimeSections.has(id)) {
+    result.start = {
+      method:'runtime.start', permission:'runtime.control',
+      declared:(theme.permissions || []).includes('runtime.control'),
+      requiresUserAction:true
+    };
+  }
+  // 首页电源按钮在分区之外。仅当页面、控件和脚本都匹配参考工程时才补充这些路径。
+  if (split && id === 'status.overview' && surface.script &&
+      /<button\b[^>]*\sid=["']power["']/.test(files.get(surface.entry)?.toString('utf8')) &&
+      files.get(surface.script)?.includes('#power')) {
+    const button = {selector:'#power', edit:surface.entry, handler:surface.script};
+    if (files.get('ui/style.css')?.includes('#power.start-now')) button.style = 'ui/style.css';
+    if (files.get('ui/runtime.js')?.includes('启动鲸鲸')) button.label = 'ui/runtime.js';
+    if (files.get('ui/controls.js')?.includes('runtimeMenu')) button.menu = 'ui/controls.js';
+    result.homeButton = button;
+  }
+  return result;
 }
 
 function run([command, directory, output, ...extra]) {
@@ -531,7 +555,7 @@ function run([command, directory, output, ...extra]) {
   if (command === 'list') {
     const {features,fields,labels={},pageFields={}}=developerCatalog();
     const term=(directory||'').toLowerCase();
-    const rows=features.map(f=>[f.id,f.label,f.keywords,f.actions.join(' ')])
+    const rows=features.map(f=>[f.id,f.label,[f.keywords,runtimeSections.get(f.id)].filter(Boolean).join(' '),f.actions.join(' ')])
       .concat(fields.map(f=>[f.path,f.label,f.feature,f.direct?'read/write':'editor']),
         features.flatMap(f=>f.actions.map(a=>[f.id+'#'+a,labels[f.id]?.[a]||a,'command'])),
         Object.entries(pageFields).flatMap(([id,group])=>group.fields.map(f=>[f.path,f.label,id,group.write])));

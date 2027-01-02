@@ -2,7 +2,6 @@
 import ast
 import importlib.util
 from pathlib import Path
-import sys
 import shutil
 import tempfile
 import unittest
@@ -14,34 +13,16 @@ spec.loader.exec_module(mod)
 
 DRIVER = '''class WeChatUIA:
     @staticmethod
-    @staticmethod
     def _search_button(win):
         return win
 '''
 ACCESS = '''class AccessibilityGate:
     @classmethod
-    def _find_main_weixin_pid(cls, exclude=None):
-        return 123
-    @staticmethod
-    def _process_modules(pid):
-        return []
-    @classmethod
-    def _weixin_dll_module(cls, pid):
-        return 'wrong.dll'
-    @staticmethod
-    def _pe_sections(data):
-        return []
-    @classmethod
-    def _hot_activate_accessibility(cls, hwnd):
-        pid = hwnd
-        mod = cls._weixin_dll_module(pid)
-        if not mod:
-            # 窗口属于辅助进程时，换成真正的主进程再试一次（否则永远热激活不了）
-            alt = cls._find_main_weixin_pid(exclude=pid)
-            if alt:
-                pid = alt
-                mod = cls._weixin_dll_module(pid)
-        return mod
+    def _weixin_dll_module(cls, pid: int):
+        for base, size, name, path in cls._process_modules(pid) or ():
+            if name.lower() == "weixin.dll":
+                return base, size, path
+        return None
 '''
 
 class RuntimeSourceTest(unittest.TestCase):
@@ -52,37 +33,55 @@ class RuntimeSourceTest(unittest.TestCase):
             package = Path(tmp) / 'runtime/python/Lib/site-packages/wechatauto'
             shutil.copytree(source, package)
             changed = mod.prepare(tmp)
-            self.assertEqual({p.name for p in changed}, {'uia_driver.py', 'accessibility.py', 'db.py'})
+            self.assertEqual(changed, [package / 'db.py'])
             for file in package.rglob('*.py'):
                 ast.parse(file.read_text(encoding='utf-8'), filename=str(file))
             prepared = {p.relative_to(package): p.read_bytes() for p in package.rglob('*') if p.is_file()}
-            mod.prepare(tmp)
+            self.assertEqual([str(p) for p in prepared if prepared[p] != upstream[p]], ['db.py'])
+            self.assertEqual(mod.prepare(tmp), [])
             self.assertEqual(prepared, {p.relative_to(package): p.read_bytes() for p in package.rglob('*') if p.is_file()})
         self.assertEqual(upstream, {p.relative_to(source): p.read_bytes() for p in source.rglob('*') if p.is_file()})
 
-    def test_duplicate_staticmethod_removed_and_works_both_call_styles(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            pkg = Path(tmp) / 'runtime/python/Lib/site-packages/wechatauto'
-            pkg.mkdir(parents=True)
-            driver = pkg / 'uia_driver.py'; access = pkg / 'accessibility.py'
-            driver.write_text(DRIVER, encoding='utf-8'); access.write_text(ACCESS, encoding='utf-8')
-            mod.prepare(tmp)
-            scope = {}
-            exec(compile(driver.read_text(encoding='utf-8'), '<mock driver>', 'exec'), scope)
-            cls = scope['WeChatUIA']
-            self.assertEqual(cls._search_button('window'), 'window')
-            self.assertEqual(cls()._search_button('window'), 'window')
-            before = (driver.read_bytes(), access.read_bytes())
-            mod.prepare(tmp)
-            self.assertEqual(before, (driver.read_bytes(), access.read_bytes()))
-            tree = ast.parse(access.read_text(encoding='utf-8'))
-            self.assertNotIn('_find_main_weixin_pid', access.read_text(encoding='utf-8'))
-            scope = {}; exec(compile(tree, '<mock access>', 'exec'), scope)
-            gate = scope['AccessibilityGate']
-            gate._process_modules = staticmethod(lambda pid: [(1, 2, 'WeChatWin.dll', 'wrong.dll')])
-            self.assertIsNone(gate._weixin_dll_module(10))
-            gate._process_modules = staticmethod(lambda pid: [(1, 2, 'Weixin.dll', 'right.dll')])
-            self.assertEqual(gate._weixin_dll_module(10), (1, 2, 'right.dll'))
+    def test_upstream_module_selection_stays_bound_to_the_requested_pid(self):
+        source = script.parents[1] / 'vendor' / 'wechatauto' / 'accessibility.py'
+        tree = ast.parse(source.read_text(encoding='utf-8'))
+        method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                      and n.name == '_weixin_dll_module')
+        scope = {}
+        exec(compile(ast.Module(body=[method], type_ignores=[]), '<vendor>', 'exec'), scope)
+        calls = []
+
+        class Gate:
+            _weixin_dll_module = scope['_weixin_dll_module']
+
+            @staticmethod
+            def _process_modules(pid):
+                calls.append(pid)
+                if pid == 10:
+                    return [(1, 2, 'WeChatWin.dll', 'wrong.dll'), (3, 4, 'Weixin.dll.old', 'old.dll')]
+                return [(5, 6, 'WEIXIN.DLL', 'right.dll')]
+
+        self.assertIsNone(Gate._weixin_dll_module(10))
+        self.assertEqual(calls, [10])
+        self.assertEqual(Gate._weixin_dll_module(11), (5, 6, 'right.dll'))
+
+    def test_rejects_regressions_instead_of_rewriting_upstream(self):
+        for driver, access in (
+            (DRIVER.replace('@staticmethod', '@staticmethod\n    @staticmethod'), ACCESS),
+            (DRIVER.replace('(win)', '(self, win)'), ACCESS),
+            (DRIVER, ACCESS.replace(' == "weixin.dll"', '.startswith("weixin")')),
+            (DRIVER, ACCESS + '    def _find_main_weixin_pid(self): pass\n'),
+        ):
+            with self.subTest(driver=driver, access=access), tempfile.TemporaryDirectory() as tmp:
+                pkg = Path(tmp) / 'runtime/python/Lib/site-packages/wechatauto'
+                pkg.mkdir(parents=True)
+                a, b = pkg / 'uia_driver.py', pkg / 'accessibility.py'
+                a.write_text(driver, encoding='utf-8')
+                b.write_text(access, encoding='utf-8')
+                before = a.read_bytes(), b.read_bytes()
+                with self.assertRaises(RuntimeError):
+                    mod.prepare(tmp)
+                self.assertEqual((a.read_bytes(), b.read_bytes()), before)
 
     def test_unknown_runtime_layout_is_not_silently_patched(self):
         with tempfile.TemporaryDirectory() as tmp:

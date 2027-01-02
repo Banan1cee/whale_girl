@@ -30,7 +30,7 @@ PluginCatalogEntry marketEntry(String id,
       'settingsSchema': {
         'type': 'object',
         'properties': {
-          'enabled': {'type': 'boolean', 'default': false, 'title': '启用查询'}
+          'enabled': {'type': 'boolean', 'title': '启用查询'}
         }
       },
   });

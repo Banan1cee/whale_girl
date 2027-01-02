@@ -107,6 +107,30 @@ async function verify({ directory, browser, screenshots }) {
     const contrastResults = [];
     for (const width of process.env.WEBSITE_POLISH_FAST ? [1440] : [375, 768, 1024, 1440, 1920]) {
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: width < 520 ? 812 : 900, deviceScaleFactor: 1, mobile: false });
+      await visit('/guide/');
+      if (width === 1440) {
+        for (const theme of ['light', 'dark']) {
+          await evaluate(`document.documentElement.dataset.theme = '${theme}'`);
+          await settle();
+          const result = await evaluate(`(${auditContrast.toString()})()`);
+          contrastResults.push({ route: '/guide/', ...result });
+          assert.deepEqual(result.failures, [], `教程 ${theme} 存在低对比度文字`);
+        }
+      }
+      const guide = await evaluate(`(() => {
+        const nav = document.querySelector('.guide-nav');
+        const toggle = nav.querySelector('button');
+        const compact = toggle.offsetWidth > 0;
+        if (compact) toggle.click();
+        const input = nav.querySelector('input');
+        input.value = 'Tailscale';
+        input.dispatchEvent(new Event('input'));
+        const links = [...nav.querySelectorAll('a')].filter(a => a.offsetWidth);
+        links[0]?.click();
+        return { compact, links: links.map(a => a.hash), expanded: toggle.getAttribute('aria-expanded'),
+          overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+      })()`);
+      assert.deepEqual(guide, { compact: width <= 850, links: ['#phone-control'], expanded: 'false', overflow: false });
       for (const route of routes) {
         await visit(route);
         await settle();
@@ -123,7 +147,7 @@ async function verify({ directory, browser, screenshots }) {
             console.log(await evaluate("[...document.querySelectorAll('.plugin-card')].slice(0,3).map(e=>({top:e.getBoundingClientRect().top,bottom:e.getBoundingClientRect().bottom,height:e.getBoundingClientRect().height}))"));
           }
           if (route === '/plugins/') assert.ok(density.cards >= 3, '桌面首屏应完整展示一行真实插件内容');
-          if (route === '/team/') assert.ok(density.cards >= 3, '桌面首屏应同时看到三位成员的完整卡片');
+          if (route === '/team/') assert.ok(density.cards === 4, '桌面首屏应按加入顺序完整展示四位开发者');
           const motion = await evaluate(`(()=>{const a=document.getAnimations().find(a=>a.effect?.getComputedTiming().iterations===Infinity&&a.playState==='running');window.__proofAnimation=a;return {exists:!!a,time:a?.currentTime||0,name:a?.animationName||''}})()`);
           assert.ok(motion.exists, `${route} 有实际运行的持续动效`);
           await frames(8);
@@ -270,6 +294,8 @@ async function verify({ directory, browser, screenshots }) {
     assert.equal(await evaluate('document.documentElement.dataset.motion'), 'paused', '信息页同样遵循系统减少动态效果');
     assert.equal(await evaluate("!!document.querySelector('[data-motion-toggle], #motion-toggle')"), false, '页面不显示暂停按钮');
     await cdp('Emulation.setScriptExecutionDisabled', { value: true });
+    await visit('/guide/', false);
+    assert.ok(await evaluate("document.querySelector('.guide-links a[href=\"#install\"]').offsetWidth > 0"), '无脚本仍能使用教程目录');
     await visit('/plugins/', false);
     assert.ok(await evaluate('document.querySelectorAll(".plugin-card").length > 0'), '无脚本仍有真实插件内容');
     assert.deepEqual(missing, [], '所有已访问页面的站内资源可加载');

@@ -941,7 +941,7 @@ class WeChat42213Tests(unittest.TestCase):
         package.rhythm = Mock()
         self.enterContext(patch.dict(sys.modules, {
             'wechatauto': package, 'wechatauto.logger': Obj(wxlog=logging.getLogger('fixture')),
-            'wechatauto.param': Obj(WxParam=Obj(ENABLE_HOT_ACTIVATE=False)),
+            'wechatauto.param': Obj(WxParam=Obj(ENABLE_HOT_ACTIVATE=False, BACKGROUND_SEND=False)),
             'win32gui': Obj(IsWindow=lambda h: h == 53), 'win32process': Mock(),
             'win32api': Mock(), 'win32con': Mock(), 'uiautomation': self.auto,
             'uiautomation.uiautomation': None, 'numpy': Mock(),
@@ -962,6 +962,35 @@ class WeChat42213Tests(unittest.TestCase):
         self.assertEqual(self.driver._session_rows_of(self.root), list(zip(
             ['样例甲', '文件传输助手', '样例乙'], self.rows)))
         self.assertIs(self.driver._chat_input(), self.edit)
+
+    def test_upstream_collapsed_search_button_is_callable_through_class_and_instance(self):
+        for cls, role in [('mmui::XHBoxView', 'GroupControl'), ('QPushButton', 'ButtonControl')]:
+            with self.subTest(cls=cls):
+                button = Control(cls, '', '搜索', role)
+                root = main_window(layer(button, 20))
+                self.assertIs(type(self.driver)._search_button(root), button)
+                self.assertIs(self.driver._search_button(root), button)
+
+    def test_upstream_timeline_requires_one_visible_list_without_reading_posts(self):
+        from wechatauto.uia_driver import _find_timeline
+        feed = Control('mmui::XTableView', 'MainView.sns_list', '', 'ListControl')
+        feed.GetFirstChildControl = Mock(side_effect=AssertionError('must not read posts'))
+        self.assertIs(_find_timeline(main_window(layer(feed, 20))), feed)
+        other = Control('mmui::TimeLineListView', '', '', 'ListControl')
+        root = main_window(feed, other)
+        self.assertIsNone(_find_timeline(root))
+        other.IsOffscreen = True
+        self.assertIs(_find_timeline(root), feed)
+        feed.GetFirstChildControl.assert_not_called()
+
+    def test_chat_input_respects_upstream_visibility_scope_and_uniqueness(self):
+        stale = Control('QWidget', 'panel.chat_input_field', 'other', 'EditControl')
+        root = main_window(stale, self.edit)
+        self.assertIsNone(self.driver._chat_input(root))
+        stale.IsOffscreen = True
+        self.assertIs(self.driver._chat_input(root), self.edit)
+        self.edit.AutomationId = 'MainView.leave_message_view.chat_input_field'
+        self.assertIsNone(self.driver._chat_input(root))
 
     def test_main_title_with_unread_counter_still_requires_a_whole_match(self):
         for title in ('微信 (2)', '微信（99+）', 'WeChat(12)', 'Weixin'):
@@ -1697,10 +1726,10 @@ class BackgroundStickerTests(unittest.TestCase):
         self.env['force_foreground'].assert_not_called()
         return res
 
-    def test_background_blocks_stickers_before_navigation_or_clipboard(self):
-        for patch_version, fallback in ((13, False), (13, True), (16, False), (16, True)):
+    def test_strict_blocks_stickers_before_navigation_or_clipboard(self):
+        for patch_version in (13, 16):
             self.media.bg._running_wechat_version.return_value = (4, 2, 2, patch_version)
-            self.env['BG_SEND']['fallback'] = fallback
+            self.env['BG_SEND']['fallback'] = False
             outcome = self.send()
             self.assertEqual(outcome['status'], 'failed')
             self.assertIn(f'4.2.2.{patch_version}', outcome['error'])
@@ -1724,9 +1753,11 @@ class BackgroundStickerTests(unittest.TestCase):
 
     def test_text_only_mode_does_not_open_voice_or_cover_recording(self):
         self.media.bg._running_wechat_version.return_value = (4, 2, 2, 16)
-        engine = Obj(BACKGROUND_SEND=True, BG_SEND={'enabled': True, 'fallback': True},
-                     voice_reply=Mock(), log=Mock())
+        engine = Obj(BACKGROUND_SEND=True, BG_SEND={'enabled': True, 'fallback': False},
+                     CURRENT_CONFIG={}, DATA_DIR='fixture-data', voice_reply=Mock(), log=Mock())
         cover = Mock()
+        cover.configured_root.side_effect = ValueError('missing cover directory')
+        cover.plugin_wave.side_effect = ValueError('missing plugin audio')
         with patch.dict(sys.modules, engine=engine, cover_audio=cover):
             spec = importlib.util.spec_from_file_location('uia_voice_fixture', ROOT / 'bridge' / 'voice_mixin.py')
             fixture = importlib.util.module_from_spec(spec)
@@ -1735,14 +1766,29 @@ class BackgroundStickerTests(unittest.TestCase):
         bot.ACCOUNT = {'hwnd': 100}
         bot.group_is_alive = bot.account_send_allowed = bot.send_policy_allows = lambda *args: True
         for method, args in ((bot.send_voice_reply, ('text', 'Peer', 'peer')),
-                             (bot.send_cover_reply, ('cover', 'file', 'digest', 1, 'Peer', 'peer'))):
-            outcome = {}
-            self.assertFalse(method(*args, outcome=outcome))
-            self.assertEqual(outcome['Status'], 'failed')
-            self.assertIn('后台仅发送文字', outcome['Error'])
-            self.assertIn('4.2.2.16', outcome['Error'])
+                             (bot.send_cover_reply, ('cover', 'file', 'digest', 1, 'Peer', 'peer')),
+                             (bot.send_audio_reply, ('a' * 32, 'digest', 1, 'Peer', 'peer'))):
+            with self.subTest(method=method.__name__):
+                outcome = {}
+                self.assertFalse(method(*args, outcome=outcome))
+                self.assertEqual(outcome['Status'], 'failed')
+                self.assertIn('后台仅发送文字', outcome['Error'])
+                self.assertIn('4.2.2.16', outcome['Error'])
+        cover.configured_root.assert_not_called()
+        cover.plugin_wave.assert_not_called()
         engine.voice_reply.deliver.assert_not_called()
         cover.deliver.assert_not_called()
+        self.media.session.assert_not_called()
+
+        engine.BG_SEND['fallback'] = True
+        for number in (13, 16):
+            self.media.bg._running_wechat_version.return_value = (4, 2, 2, number)
+            self.assertFalse(fixture._text_only(100, {}))
+            self.assertEqual(bot._recorded_wave_hwnd('Peer', 'peer', None, {}), 100)
+            for foreground in (100, 200):
+                self.media.bg.user32.GetForegroundWindow.return_value = foreground
+                for strict in (True, False):
+                    self.assertIsNone(fixture._background_target(100, ['Peer'], strict=strict))
         self.media.session.assert_not_called()
 
     def test_background_does_not_click_a_search_popup_that_can_activate_wechat(self):

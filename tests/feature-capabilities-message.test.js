@@ -98,14 +98,17 @@ test('异常长的队列项 id 会被截断到输出 schema 的 80 字符上限'
   assert.equal(out.confirmed, false);
 });
 
-test('message.sendImage@1 只下载受控梗 Wiki 图片并排入表情队列', async t => {
+for (const [url, folder] of [
+  ['https://api.gengwiki.com/v1/stickers/123e4567-e89b-42d3-a456-426614174000/image', '梗Wiki'],
+  ['https://cdn.example.org/art/42.png?expires=123&sig=a%2Fb', '.plugin-outbox'],
+]) test('message.sendImage@1 下载并排队 ' + folder, async t => {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'whale-send-image-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const queued = [];
   const runtime = {
     config: { root, sticker: { dir: 'data/stickers' } },
-    fetchImpl: async url => {
-      assert.equal(url, 'https://api.gengwiki.com/v1/stickers/123e4567-e89b-42d3-a456-426614174000/image');
+    fetchImpl: async requested => {
+      assert.equal(requested, url);
       return new Response(Buffer.from(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=',
         'base64',
@@ -123,18 +126,19 @@ test('message.sendImage@1 只下载受控梗 Wiki 图片并排入表情队列', 
   const out = await dispatcher.invokeHost('message.sendImage@1', {
     chatId: 'wxid_a',
     name: '测试会话',
-    url: 'https://api.gengwiki.com/v1/stickers/123e4567-e89b-42d3-a456-426614174000/image',
+    url,
   }, { plugin: { id: 'img', packageHash: 'h', epoch: 'e', authRevision: 'a', calls: ['message.sendImage@1'] } });
   assert.deepEqual(out, { id: 'sticker-1', status: 'queued', confirmed: false });
   assert.equal(queued.length, 1);
   assert.equal(queued[0].chat, '测试会话');
   assert.equal(queued[0].chatUsername, 'wxid_a', 'canonical chatId 必须单独交给桥接定位');
   assert.equal(queued[0].attribution.pluginCall, 'message.sendImage@1');
-  assert.match(queued[0].file, /data[\\/]stickers[\\/]梗Wiki[\\/][0-9a-f]{64}\.png$/);
+  assert.equal(path.dirname(queued[0].file), path.join(root, 'data', 'stickers', folder));
+  assert.match(path.basename(queued[0].file), /^[0-9a-f]{64}\.png$/);
   assert.equal(fs.existsSync(queued[0].file), true);
 });
 
-test('message.sendImage@1 拒绝非梗 Wiki URL、重定向和非图片', async t => {
+test('message.sendImage@1 拒绝不安全地址、重定向和非图片', async t => {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'whale-send-image-bad-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const runtime = {
@@ -148,6 +152,12 @@ test('message.sendImage@1 拒绝非梗 Wiki URL、重定向和非图片', async 
   await assert.rejects(dispatcher.invokeHost('message.sendImage@1', {
     chatId: 'c', url: 'http://api.gengwiki.com/v1/stickers/123e4567-e89b-42d3-a456-426614174000/image',
   }, { plugin }), { code: 'invalid_image_url' });
+  for (const url of ['https://localhost/a', 'https://127.1/a', 'https://[::1]/a',
+    'https://10.0.0.1/a', 'https://[::ffff:192.168.1.1]/a', 'https://169.254.169.254/a',
+    'https://user:pwd@example.org/a', 'file:///a.png', 'https://[fc00::1]/a']) {
+    await assert.rejects(dispatcher.invokeHost('message.sendImage@1', { chatId: 'c', url },
+      { plugin }), { code: 'invalid_image_url' });
+  }
   runtime.fetchImpl = async () => new Response('', { status: 302, headers: { location: 'https://example.com/' } });
   await assert.rejects(dispatcher.invokeHost('message.sendImage@1', {
     chatId: 'c', url: 'https://api.gengwiki.com/v1/stickers/123e4567-e89b-42d3-a456-426614174000/image',
@@ -162,7 +172,7 @@ test('message.status 回执只属于同一安装和授权代次，排队与未�
  const p={...plugin('owner'),calls:['message.status@1','message.send@1']};
  const d=new UnifiedCapabilityDispatcher({plugins:{isApproved:()=>true}});const item={id:'owned',kind:'plugin',pluginId:p.id,pluginHash:p.packageHash,pluginEpoch:p.epoch,pluginAuthRevision:p.authRevision,status:'pending',finishedAt:0,text:'不公开的正文',error:'private path'};
  const handlers=createFeatureCapabilities({reminders:{items:[item]}});for(const [n,h] of Object.entries(handlers))d.defineHost(n,h);
- for(const [state,status,confirmed] of [['pending','queued',false],['retry','queued',false],['sending','sending',false],['unconfirmed','unconfirmed',false],['failed','failed',false],['canceled','canceled',false],['done','done',true]]){item.status=state;assert.deepEqual(await d.invokeHost('message.status@1',{id:'owned'},{plugin:p}),{id:'owned',status,confirmed});}
+ for(const [state,status,confirmed] of [['pending','queued',false],['retry','queued',false],['sending','sending',false],['unconfirmed','unconfirmed',false],['failed','failed',false],['expired','canceled',false],['canceled','canceled',false],['done','done',true]]){item.status=state;assert.deepEqual(await d.invokeHost('message.status@1',{id:'owned'},{plugin:p}),{id:'owned',status,confirmed});}
  for(const other of [{...p,id:'other'},{...p,packageHash:'new'},{...p,epoch:'new'},{...p,authRevision:'new'}])assert.deepEqual(await d.invokeHost('message.status@1',{id:'owned'},{plugin:other}),{id:'owned',status:'unknown',confirmed:false});
  // finishedAt 只描述终态；排队中即使旧数据里有时间戳也不能返回，完成态才返回真实完成时间。
  item.finishedAt=1760000001000;
@@ -231,15 +241,15 @@ test('message.sendImage@1 文件分支：enqueueFile 的第二参是 canonical c
   for (const [name, handler] of Object.entries(createFeatureCapabilities(runtime))) dispatcher.defineHost(name, handler);
   const p = imagePlugin();
   assert.deepEqual(await dispatcher.invokeHost('message.sendImage@1',
-    { chatId: 'wxid_a', name: '阿海', file: 'C:/tmp/source.png' }, { plugin: p }),
+    { chatId: 'wxid_a', name: '阿海', file: path.resolve('source.png') }, { plugin: p }),
   { id: 'file-1', status: 'queued', confirmed: false });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].source, 'C:/tmp/source.png');
+  assert.equal(calls[0].source, path.resolve('source.png'));
   assert.equal(calls[0].chat, 'wxid_a');
   assert.equal(calls[0].chatName, '阿海');
   assert.equal(calls[0].attribution.pluginCall, 'message.sendImage@1');
 
-  await dispatcher.invokeHost('message.sendImage@1', { chatId: 'wxid_b', file: 'C:/tmp/source.png' }, { plugin: p });
+  await dispatcher.invokeHost('message.sendImage@1', { chatId: 'wxid_b', file: path.resolve('source.png') }, { plugin: p });
   assert.equal(calls[1].chat, 'wxid_b');
   assert.equal(calls[1].chatName, 'wxid_b', '没给 name 时显示名回退为 chatId');
 });
@@ -266,11 +276,12 @@ test('真实 StickerService：sendImage 两分支写对 chat/chatUsername，完�
   const dispatcher = new UnifiedCapabilityDispatcher({ plugins: { isApproved: () => true } });
   for (const [name, handler] of Object.entries(createFeatureCapabilities(runtime))) dispatcher.defineHost(name, handler);
   const p = imagePlugin();
+  p.pluginData = root;
   const source = path.join(root, 'source.png');
   fs.writeFileSync(source, Buffer.from(PNG_BASE64, 'base64'));
 
   const fileOut = await dispatcher.invokeHost('message.sendImage@1',
-    { chatId: 'wxid_a', name: '阿海', file: source }, { plugin: p });
+    { chatId: 'wxid_a', name: '阿海', file: 'source.png' }, { plugin: p });
   assert.equal(fileOut.status, 'queued');
   const fileJob = service.jobs.get(fileOut.id);
   assert.equal(fileJob.chat, '阿海');
@@ -386,4 +397,89 @@ test('message.sendImage@1 落盘后、入队前再次检查取消，不把任务
     remoteImage.saveImage = originalSave;
   }
   assert.deepEqual(queued, []);
+});
+
+test('远程图片下载在实际连接前拒绝解析到内网的域名', async t => {
+  const dns = require('node:dns');
+  const { fetchImage } = require('../src/services/remoteImage');
+  t.mock.method(dns, 'lookup', (host, options, callback) => {
+    assert.equal(host, 'cdn.example.org');
+    process.nextTick(callback, null, [{ address: '10.0.0.2', family: 4 }]);
+  });
+  await assert.rejects(fetchImage('https://cdn.example.org/image'), { code: 'invalid_image_url' });
+  assert.equal(dns.lookup.mock.callCount(), 1);
+});
+
+test('下载使用已检查的公网地址，不再解析，保留签名参数', async t => {
+  const dns = require('node:dns');
+  const https = require('node:https');
+  const { Readable } = require('node:stream');
+  const { EventEmitter } = require('node:events');
+  const { fetchImage } = require('../src/services/remoteImage');
+  const url = 'https://cdn.example.org/image?sig=a%2Fb';
+  const external = { address: '1.1.1.1', family: 4 };
+  t.mock.method(dns, 'lookup', (host, options, callback) => {
+    callback(null, [{ address: '::1', family: 6 }, external]);
+  });
+  t.mock.method(https, 'get', (href, options, respond) => {
+    assert.equal(href, url);
+    assert.equal(options.agent, false);
+    options.lookup('cdn.example.org', { all: true }, (err, addresses) => {
+      assert.ifError(err);
+      assert.deepEqual(addresses, [external]);
+      const stream = Readable.from([Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')]);
+      respond(Object.assign(stream, { statusCode: 200, headers: { 'content-type': 'image/gif' } }));
+    });
+    return new EventEmitter();
+  });
+  assert.equal((await fetchImage(url)).ext, '.gif');
+  assert.equal(dns.lookup.mock.callCount(), 1);
+});
+
+test('同一插件向同一会话连续发两张不同的网络图片，分别排队且只对相同内容去重', async t => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'whale-photo-'));
+  const config = loadConfig({ root, env: {} });
+  config.root = root;
+  config.features.stickers = true;
+  config.sticker.mode = 'category';
+  let now = 1760000000000;
+  const stickerService = new StickerService(config, { now: () => now });
+  stickerService.pluginAllowed = () => true;
+  t.after(async () => {
+    await stickerService.stop();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 80 });
+  });
+  const png = Buffer.from(PNG_BASE64, 'base64');
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  const runtime = { config, stickerService, reminders: { items: [] },
+    fetchImpl: async url => url.endsWith('gif')
+      ? new Response(gif, { headers: { 'content-type': 'image/gif' } })
+      : new Response(png, { headers: { 'content-type': 'image/png' } }) };
+  const dispatcher = new UnifiedCapabilityDispatcher({ plugins: { isApproved: () => true } });
+  for (const [name, handler] of Object.entries(createFeatureCapabilities(runtime))) dispatcher.defineHost(name, handler);
+  const plugin = imagePlugin();
+  const send = args => dispatcher.invokeHost('message.sendImage@1',
+    { chatId: 'peer-a', name: '测试联系人', ...args }, { plugin });
+  const first = await send({ url: 'https://example.org/a.png?token=old' });
+  const second = await send({ url: 'https://example.org/b.gif' });
+  assert.notEqual(first.id, second.id);
+  assert.equal((await send({ url: 'https://example.org/a.png?token=new' })).id, first.id);
+  assert.equal(stickerService.jobs.size, 2);
+  const receipt = id => dispatcher.invokeHost('message.status@1', { id }, { plugin });
+  assert.equal((await receipt(first.id)).finishedAt, undefined);
+  now += 5000;
+  stickerService.claim(second.id);
+  now += 1000;
+  stickerService.ack(second.id, 'confirmed');
+  assert.deepEqual(await receipt(second.id), { id: second.id, status: 'done', confirmed: true, finishedAt: now });
+  const stored = stickerService.jobs.get(first.id).path;
+  fs.writeFileSync(stored, gif);
+  assert.throws(() => stickerService.claim(first.id));
+  assert.equal((await receipt(first.id)).finishedAt, now);
+  const file = path.join(root, 'a.png');
+  fs.writeFileSync(file, png);
+  await assert.rejects(send({ file }), { code: 'image_cache_invalid' });
+  await assert.rejects(send({ file: path.join(root, 'missing.png') }), { code: 'image_file_unavailable' });
+  config.features.stickers = false;
+  await assert.rejects(send({ file }), { code: 'stickers_disabled' });
 });

@@ -119,7 +119,7 @@ def _cover_delivery_args(item):
 
 
 def start_reminder_watch(*, http, base, token, send_text, send_at, log,
-                         send_voice=None, send_cover=None, display_name=None):
+                         send_voice=None, send_cover=None, send_audio=None, display_name=None):
     """连接实际桥接发送通道；所有 HTTP 回应都必须成功才能继续。"""
     api = KernelApi(http, base, token)
 
@@ -131,6 +131,9 @@ def start_reminder_watch(*, http, base, token, send_text, send_at, log,
         plugin_task = bool(item.get('kind') == 'plugin' or item.get('pluginId')
                            or item.get('pluginHash') or item.get('pluginEpoch')
                            or item.get('pluginAuthRevision') or item.get('pluginCall'))
+        if item.get('pluginCall') == 'message.sendAudio@1' or item.get('audioId'):
+            if item.get('delivery') != 'audio' or item.get('kind') != 'plugin':
+                raise RuntimeError('插件原音频任务与发送方式不一致')
         allowed = None
         if plugin_task:
             def allowed():
@@ -148,6 +151,13 @@ def start_reminder_watch(*, http, base, token, send_text, send_at, log,
                 callback_kwargs = _audio_kwargs(send_voice, cancel_check)
                 return _owned_reminder_send(send_voice, (text, name, wxid), wxid, text,
                                             cancelled=cancel_check, callback_kwargs=callback_kwargs)
+            if item.get('delivery') == 'audio':
+                if send_audio is None or item.get('pluginCall') != 'message.sendAudio@1':
+                    raise RuntimeError('插件原音频通道未装配或授权来源错误')
+                args = (item.get('audioId'), item.get('audioSha256'), item.get('audioSize'), name, wxid)
+                callback_kwargs = _audio_kwargs(send_audio, cancel_check)
+                return _owned_reminder_send(send_audio, args, wxid, text,
+                                            cancelled=cancel_check, callback_kwargs=callback_kwargs)
             if item.get('delivery') == 'cover':
                 if send_cover is None:
                     raise RuntimeError('翻唱原音频通道未装配')
@@ -155,8 +165,8 @@ def start_reminder_watch(*, http, base, token, send_text, send_at, log,
                 callback_kwargs = _audio_kwargs(send_cover, cancel_check)
                 return _owned_reminder_send(send_cover, args, wxid, text,
                                             cancelled=cancel_check, callback_kwargs=callback_kwargs)
-        if item.get('delivery') == 'cover':
-            raise RuntimeError('翻唱原音频任务缺少插件授权来源')
+        if item.get('delivery') in ('cover', 'audio'):
+            raise RuntimeError('原音频任务缺少插件授权来源')
         member = str(item.get("atName") or "").strip()
         if item.get("chatType") == "group" and member:
             return _owned_reminder_send(send_at, (member, text, name, wxid), wxid, text,

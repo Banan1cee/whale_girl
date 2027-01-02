@@ -267,7 +267,7 @@ class TransportTest(unittest.TestCase):
 
     def run_reply_sequence(self, *, group=False, sticker_only=False, fail_text=False,
                            lose_focus=False, draft='', receipt=True, wechat_version=(4, 2, 0, 53),
-                           foreground_text=False, delayed_foreground=False, pid_changed=False):
+                           foreground_text=False, delayed_foreground=False, pid_changed=False, auto_media=False):
         """Exercise the reply, text, claim and attachment code on one fake window."""
         from contextlib import nullcontext
         from send_state import ChatIdentityError, DraftDirtyError
@@ -374,11 +374,12 @@ class TransportTest(unittest.TestCase):
         win = SimpleNamespace(IsWindow=lambda h: h in (hwnd, 200), GetForegroundWindow=lambda: window['foreground'],
                               SetForegroundWindow=Mock(side_effect=lambda h: window.update(foreground=h)),
                               IsWindowVisible=lambda _: True, IsIconic=lambda _: False)
-        background_sticker = wechat_version == (4, 2, 2, 13)
-        if background_sticker:
+        background_sticker = wechat_version == (4, 2, 2, 13) and not auto_media
+        if background_sticker or auto_media:
             import bg_media
-            env.update(gui=None)
-            env['BG_SEND']['fallback'] = False
+            if background_sticker:
+                env.update(gui=None)
+            env['BG_SEND']['fallback'] = auto_media
             sender = SimpleNamespace(hwnd=hwnd, pid=42)
             root = SimpleNamespace(NativeWindowHandle=hwnd, ProcessId=42)
             self.control.GetRuntimeId = lambda: (42, 7)
@@ -469,6 +470,12 @@ class TransportTest(unittest.TestCase):
 
     def test_reply_sequence_42213_text_succeeds_and_sticker_failure_is_acknowledged(self):
         self.run_reply_sequence(wechat_version=(4, 2, 2, 13), group=True)
+
+    def test_auto_42213_sends_sticker_once_after_text(self):
+        self.run_reply_sequence(wechat_version=(4, 2, 2, 13), auto_media=True)
+
+    def test_auto_42216_sends_group_sticker_once_after_text(self):
+        self.run_reply_sequence(wechat_version=(4, 2, 2, 16), group=True, auto_media=True)
 
     def test_reply_sequence_wechat_411513_foreground_text_then_sticker(self):
         self.run_reply_sequence(wechat_version=(4, 1, 15, 13), foreground_text=True)

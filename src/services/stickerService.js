@@ -15,7 +15,9 @@ const ACTIVE = new Set(['queued', 'reserved', 'sending']);
 const TERMINAL = new Set(['confirmed', 'unconfirmed', 'failed', 'cancelled']);
 // status 结果缓存：启动器 2s 拉一次，1.5s 内直接复用上一次扫描结果
 const STATUS_CACHE_MS = 1500;
-function fail(message, statusCode = 400) { return Object.assign(new Error(message), { statusCode }); }
+function fail(message, statusCode = 400, code) {
+  return Object.assign(new Error(message), { statusCode }, code ? { code } : {});
+}
 
 /** Ephemeral, one-shot delivery jobs. Never replay a persisted queue after restart. */
 class StickerService {
@@ -276,13 +278,13 @@ class StickerService {
     if (cost > 20) probe.emit(this.logger, cost > 200 ? 'warn' : 'debug', `reconcile 耗时=${probe.ms(cost)}ms 启用=${enabled}`);
     return enabled;
   }
-  requireEnabled() { if (!this.reconcile()) throw fail('表情包功能未开启', 404); }
-  _activeTarget(chat, username, owner = null, file = '') {
+  requireEnabled() { if (!this.reconcile()) throw fail('表情包功能未开启', 404, 'stickers_disabled'); }
+  _activeTarget(chat, username, owner = null, contentHash = '') {
     const account = this.account();
     return [...this.jobs.values()].find(job => {
       if (!ACTIVE.has(job.status) || (job.account || '') !== account) return false;
       if (owner !== null && (job.pluginId || '') !== owner) return false;
-      if (file && job.path !== file) return false;
+      if (contentHash && job.contentHash !== contentHash) return false;
       // 备注会变，同名也未必是同一个人。只有两边都有确定身份时才能跨名称判重。
       if (username && job.chatUsername) return username === job.chatUsername;
       if (username || job.chatUsername) return (username || job.chatUsername) === (username ? job.chat : chat);
@@ -290,7 +292,7 @@ class StickerService {
     });
   }
   add(hit, chat, chatUsername = '', key = '', status = 'queued', attribution = null) {
-    if ([...this.jobs.values()].filter((j) => ACTIVE.has(j.status)).length >= 20) throw fail('表情包任务已满，请先等待现有任务结束', 429);
+    if ([...this.jobs.values()].filter((j) => ACTIVE.has(j.status)).length >= 20) throw fail('表情包任务已满，请先等待现有任务结束', 429, 'host_capability_queue_limit');
     const job = { id: crypto.randomUUID(), ...hit, account: this.account(), chat, chatUsername, key, status, generation: this.generation, at: this.now(), error: '' };
     // 插件排的队要记归属：授权撤回后由 reconcile 直接作废，不能让已撤回的插件借队列继续发。
     if (attribution && attribution.pluginId) {
@@ -417,7 +419,7 @@ class StickerService {
     const file = stickers.choose(stickers.imagesFor(stickers.stickerDir(this.config, this.config.root), emotion), this.rng);
     return this.add({ emotion, path: file }, chat, '', '', 'queued', attribution);
   }
-  enqueueImage(file, chat, attribution = null, chatUsername = '') {
+  enqueueImage(file, chat, attribution = null, chatUsername = '', expectedHash = '') {
     this.requireEnabled();
     chat = String(chat || '').trim();
     if (!chat || chat.length > 160 || /[\r\n\x00-\x1f]/.test(chat)) throw fail('请输入明确的目标会话名称');
@@ -425,37 +427,46 @@ class StickerService {
     // 不传 chatUsername 时保持旧调用方（按唯一显示名定位）的原行为。
     const canonical = String(chatUsername || '').trim();
     const root = stickers.stickerDir(this.config, this.config.root);
-    if (!stickers.regularFile(file, root)) throw fail('图片文件已删除或不安全');
+    if (!stickers.regularFile(file, root)) throw fail('图片文件已删除或不安全', 400, 'image_cache_invalid');
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
-    const existing = this._activeTarget(chat, canonical, owner);
+    // 插件请求的是具体图片。只按收件人判重会让后一张不同内容的图复用前一张回执。
+    const imageHash = owner ? meanings.imageHash(file, root) : '';
+    if (owner && (!imageHash || (expectedHash && expectedHash !== imageHash))) {
+      throw fail('受管图片副本已变化', 400, 'image_cache_invalid');
+    }
+    const existing = this._activeTarget(chat, canonical, owner, imageHash);
     if (existing) return { ...existing, deduplicated: true };
-    return this.add({ emotion: stickers.extraKey('梗Wiki'), path: file }, chat, canonical, '', 'queued', attribution);
+    const category = path.basename(path.dirname(file)) === '.plugin-outbox' ? 'plugin-image' : '梗Wiki';
+    return this.add({ emotion: stickers.extraKey(category), path: file, ...(imageHash && { imageHash }) }, chat, canonical, '', 'queued', attribution);
   }
 
   enqueueFile(source, chat, chatName = '', attribution = null) {
     this.requireEnabled();
     const original = path.resolve(String(source || ''));
     const ext = path.extname(original).toLowerCase();
-    if (!['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext)) throw fail('只支持 PNG/JPG/GIF/WEBP 图片');
+    if (!['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext)) throw fail('只支持 PNG/JPG/GIF/WEBP 图片', 400, 'invalid_image');
     let stat;
-    try { stat = fs.statSync(original); } catch { throw fail('图片文件不存在或无法读取'); }
+    try { stat = fs.statSync(original); } catch { throw fail('图片文件不存在或无法读取', 400, 'image_file_unavailable'); }
     if (!stat.isFile() || stat.size < 1 || stat.size > 4 * 1024 * 1024) {
-      throw fail('图片必须是 1 字节到 4 MB 的普通文件');
+      throw fail('图片必须是 1 字节到 4 MB 的普通文件', 400,
+        stat.size > 4 * 1024 * 1024 ? 'image_too_large' : 'invalid_image');
     }
-    const bytes = fs.readFileSync(original);
+    let bytes;
+    try { bytes = fs.readFileSync(original); } catch { throw fail('图片文件不存在或无法读取', 400, 'image_file_unavailable'); }
+    if (bytes.length !== stat.size) throw fail('读取时图片大小已变化', 400, 'invalid_image');
     const hash = crypto.createHash('sha256').update(bytes).digest('hex');
     const directory = path.join(stickers.stickerDir(this.config, this.config.root), '.plugin-outbox');
     stickers.safeDirectory(directory);
     const target = path.join(directory, hash + ext);
     try { fs.writeFileSync(target, bytes, { flag:'wx', mode:0o600 }); }
-    catch (err) { if (err.code !== 'EEXIST') throw fail('无法保存图片副本'); }
-    if (meanings.imageHash(target, directory) !== hash) throw fail('受管图片副本已变化');
+    catch (err) { if (err.code !== 'EEXIST') throw fail('无法保存图片副本', 400, 'image_cache_invalid'); }
+    if (meanings.imageHash(target, directory) !== hash) throw fail('受管图片副本已变化', 400, 'image_cache_invalid');
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
     // 第二个参数是 canonical 会话 id，第三个才是显示名：add() 的
     // job.chat 给桥接当显示名、job.chatUsername 当定位用户名，不能写反。
     const canonical = String(chat || '').trim();
     const display = String(chatName || '').trim() || canonical;
-    const existing = this._activeTarget(display, canonical, owner, target);
+    const existing = this._activeTarget(display, canonical, owner, hash);
     if (existing) return { ...existing, deduplicated: true };
     return this.add({ emotion: stickers.extraKey('plugin-image'), path: target, imageHash: hash }, display, canonical, '', 'queued', attribution);
   }

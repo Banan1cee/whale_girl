@@ -448,3 +448,61 @@ test('deadline includes queue time and an active timeout retires a busy Worker',
   await active;
   assert.equal(await runtime.invoke(flow, 'tool.run@1', 'ok'), 'ok');
 });
+
+test('插件只收到公开业务错误码，未知异常不透传路径或正文', async t => {
+  const { runtime, install } = setup(t);
+  const { PluginHost } = require('../src/services/pluginHost');
+  const host = new PluginHost({ config: {}, plugins: runtime });
+  runtime.hostCall = (name, ...args) => {
+    if (name === 'status.read@1') throw Object.assign(new Error('private path'), { code: 'private detail' });
+    return host.call(name, ...args);
+  };
+  install('errors', `exports.providers = { 'tool.run@1': async (_, {host}) => {
+    const responses = [];
+    for (const [name, input] of [
+      ['message.sendImage@1', {chatId:'peer', url:'http://localhost/a'}],
+      ['message.sendCover@1', {chatId:'peer', coverId:'clip'}],
+      ['message.send@1', {}],
+      ['wechat.status@1', {}],
+      ['settings.write@1', { provider: 'fixture' }],
+      ['status.read@1', {}],
+    ]) {
+      try { await host.call(name, input); }
+      catch (e) { responses.push([e.code, e.message]); }
+    }
+    return responses;
+  } };`, { calls: ['message.sendImage@1', 'message.sendCover@1', 'message.send@1', 'wechat.status@1', 'settings.write@1', 'status.read@1'] });
+  const [flow] = runtime.installed();
+  const codes = ['invalid_image_url', 'cover_root_invalid', 'invalid_host_capability_input',
+    'wechat_gateway_unavailable', 'plugin_connection_settings_forbidden', 'host_call_failed'];
+  assert.deepEqual(await runtime.invoke(flow, 'tool.run@1', {}), codes.map(code => [code, code]));
+});
+
+test('四级工作进程从自身数据目录发送音频，另一个插件不能读回执，撤权不再领取', async t => {
+  const { PluginHost } = require('../src/services/pluginHost');
+  const { ReminderService } = require('../src/services/reminderService');
+  const { isPluginTaskAuthorized } = require('../src/services/pluginTaskAuthorization');
+  const { runtime, install, root } = setup(t);
+  const config = { paths: { dataDir: path.dirname(root) }, reminder: { enabled: true } };
+  const reminders = new ReminderService(config);
+  reminders.pluginAllowed = (task, call) => isPluginTaskAuthorized(runtime, task, call);
+  const host = new PluginHost({ config, reminders, plugins: runtime });
+  runtime.hostCall = (...args) => host.call(...args);
+  const source = `exports.providers = { 'tool.run@1': async (input, {host}) => {
+    if (input.id) return host.call('message.status@1', input);
+    return host.call('message.sendAudio@1', { chatId:'peer', file:'tone.wav' });
+  } };`;
+  const calls = ['message.sendAudio@1', 'message.status@1'];
+  const dir = install('audio-owner', source, { calls });
+  install('audio-reader', source, { calls });
+  const header = Buffer.from('52494646a43e000057415645666d74201000000001000100401f0000803e00000200100064617461803e0000', 'hex');
+  fs.writeFileSync(path.join(dir, 'data', 'tone.wav'), Buffer.concat([header, Buffer.alloc(16000)]));
+  const [owner, reader] = runtime.installed();
+  const { id, status } = await runtime.invoke(owner, 'tool.run@1', {});
+  assert.equal(status, 'queued');
+  assert.equal((await runtime.invoke(reader, 'tool.run@1', { id })).status, 'unknown');
+  assert.equal((await runtime.invoke(owner, 'tool.run@1', { id })).status, 'queued');
+  fs.unlinkSync(path.join(dir, 'grant.json'));
+  assert.deepEqual(reminders.due(), []);
+  assert.deepEqual(fs.readdirSync(path.join(config.paths.dataDir, 'plugin-audio-outbox')), []);
+});

@@ -8,7 +8,7 @@ function listAgentPluginTools(bot) {
     const config = bot?.config?.agentTools;
     if (bot?.pluginRuntime !== runtime || config?.enabled !== true) return false;
     const flow = runtime.read(id);
-    if (flow?.level === 4) return flow.settings?.[policy.nodeConsentSetting] === true
+    if (flow?.level === 4) return Boolean(flow.provides?.[policy.capability])
       && config.webSearch === true && bot.config.websearch?.enabled !== false;
     return Array.isArray(config?.plugins) && config.plugins.includes(id);
   };

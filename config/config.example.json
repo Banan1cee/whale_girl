@@ -188,7 +188,7 @@
     "backgroundSend": true,
     "imageFetchMode": "clear",
     "bgSend": {
-      "_说明": "后台发送尽量减少焦点切换。charMode 和 charGapMs 用于逐字输入，部分微信版本使用整段写入。verify 控制发送后回读，stripUnencodable 控制无法编码的字符处理，unhideWindow 允许恢复最小化窗口。fallbackToForeground=false 禁止失败后改走前台，仍可能发生窗口激活。微信 4.2.2.13 和 4.2.2.16 的自动及后台严格模式仅发文字，发送媒体请选「仅前台」。详见 docs/微信消息后台发送.md。",
+      "_说明": "后台发送尽量减少焦点切换。charMode 和 charGapMs 用于逐字输入，部分微信版本使用整段写入。verify 控制发送后回读，stripUnencodable 控制无法编码的字符处理，unhideWindow 允许恢复最小化窗口。fallbackToForeground=false 禁止失败后改走前台，仍可能发生窗口激活。微信 4.2.2.13 和 4.2.2.16 的自动模式优先后台发文字，发送媒体会使用前台；只有后台严格模式仅发文字。详见 docs/微信消息后台发送.md。",
       "enabled": true,
       "charGapMs": 40,
       "charMode": "auto",

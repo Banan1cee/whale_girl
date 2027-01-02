@@ -180,6 +180,7 @@ test('Node search then detail use the existing two-call loop and never disclose 
   fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
   const bytes = Buffer.from(JSON.stringify(manifest));
   const source = Buffer.from(`exports.providers = {'agent.tool@1': (input, {settings}) => {
+    if (settings.allowAgentQueries !== true) throw Error('legacy Agent entry rejected the query');
     if (settings.apiKey !== 'synthetic-private-key') throw Error('missing key');
     return {text: JSON.stringify(input.tool === 'search_memes' ? {untrusted:true,items:[{slug:'fixture',name:'合成梗'}]} : {untrusted:true,body:'合成梗解释，不是真实词条'})};
   }};`);
@@ -188,7 +189,7 @@ test('Node search then detail use the existing two-call loop and never disclose 
   fs.writeFileSync(path.join(dir, 'grant.json'), JSON.stringify({ enabled: true, epoch: randomUUID(), level: 4,
     fullAccess: true, nodeFullConfirmed: true, chatConfirmed: false, packageHash: hash(Buffer.concat([bytes, source])),
     manifestHash: hash(bytes), entryHash: hash(source), approvedProviders: ['agent.tool@1'], approvedCalls: [], approvedDataAccess: [],
-    settings: { allowAgentQueries: true, apiKey: 'synthetic-private-key' } }));
+    settings: { allowAgentQueries: false, apiKey: 'synthetic-private-key' } }));
   let step = 0;
   bot.llm.completeAgent = async ({ tools, continuation, toolChoice }) => {
     assert.doesNotMatch(JSON.stringify({ tools, continuation }), /synthetic-private-key|allowAgentQueries/);

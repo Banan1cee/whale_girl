@@ -33,6 +33,10 @@ node .whale-dev/theme-dev.js pack . ../my-desk.zip
 
 在工程目录运行 `node .whale-dev/theme-dev.js locate . diagnostics.checks`。返回的 `edit` 是本工程的修改入口，`shared` 是相关的共用文件。命令还列出分区权限、操作、执行路径和可编辑字段。工具只读取已声明资源，不执行主题脚本。自定义目录无法识别分区时，会给出清单里的页面入口。
 
+修改启动按钮时，先用 `node .whale-dev/theme-dev.js list 启动鲸鲸` 找到工作台和诊断页，再用 `node .whale-dev/theme-dev.js locate . status.overview` 查看工作台。结果中的 `start.declared` 表示该主题是否声明了 `runtime.control`。检查宿主能力后，在可见按钮的点击事件中调用 `whale.runtime.start()`。启动不属于分区命令，不能传给 `features.run`。
+
+玻璃构成的首页和“运行概览”各有一个启动入口。改工作台首页时看 `homeButton`。控件在 `ui/index.html` 的 `#power`，点击和忙碌状态在 `ui/app.js`，样式在 `ui/style.css`，按钮文字在 `ui/runtime.js`，运行中的操作菜单在 `ui/controls.js`。改“运行概览”分区时看 `edit` 和 `shared`。自定义工程没有对应控件时，不会列出这个首页入口。
+
 | 想改的内容 | 玻璃构成中的位置 |
 | --- | --- |
 | 环境检查页面有哪些操作 | `ui/pages/diagnostics.js` |
