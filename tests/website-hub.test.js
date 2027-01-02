@@ -162,6 +162,7 @@ async function main() {
     }
     assert.doesNotMatch(market, /先看清，再安装|你的创意，也可以在这里|模拟测试和数字签名/);
     assert.match(guide, /模拟测试和数字签名/);
+    assert.match(guide, /Get-FileHash -Algorithm SHA256/);
     assert.ok(guide.includes('/tree/' + data.sourceCommit));
     assert.ok(guide.includes('插件市场规范.md') && guide.includes('插件免责声明.md'));
     assert.ok(guide.includes('knowledge-base.md') && guide.includes('主题.md') && guide.includes('PRIVACY.md'));
@@ -260,8 +261,29 @@ async function main() {
     const scriptPlugin = { ...data.plugins[0], Id: 'script-tool', Name: '脚本工具', Api: 5, Level: 4,
       Kind: 'plugin', MinAppVersion: '4.3.1', SourceIndex: 'index-v5.json', Calls: [], DataAccess: [],
       Download: 'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/script-tool-1.0.0.zip' };
-    buildSite({ root, output, data: { ...data, plugins: [...data.plugins, scriptPlugin] } });
+    const persona = { ...data.plugins[0], Id: 'writer', Kind: 'persona', Name: '作者人设', Api: 1,
+      SourceIndex: 'index-personas.json', Level: undefined,
+      Download: 'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/writer-1.0.0.zip' };
+    buildSite({ root, output, data: { ...data, plugins: [...data.plugins, persona, {
+      ...scriptPlugin, Calls: ['message.send@1', '<调用>'], DataAccess: ['model.prompt'], License: 'MIT',
+    }] } });
     const scriptPage = read('plugins/script-tool/index.html');
+    const preset = read('plugins/writer/index.html');
+    for (const page of [preset, scriptPage, read('plugins/text-counter/index.html')]) {
+      assert.doesNotMatch(page, /metadata-panel|detail-grid|<aside/);
+      assert.ok(page.includes('<dl class="plugin-facts">') && page.includes('../../guide/#plugins'));
+      assert.ok(page.includes('/' + data.sourceCommit + '/packages/'), '下载锁定到目录快照');
+      assert.ok(page.includes('/tree/' + data.sourceCommit + '/plugins/') && page.includes('检测记录') && page.includes('反馈问题'));
+      assert.ok(page.includes('SHA-256') && page.includes('b'.repeat(64)) && page.includes('../../guide/#plugin-verification'));
+    }
+    assert.ok(scriptPage.includes('>MIT<') && scriptPage.includes('model.prompt') && scriptPage.includes('message.send@1'));
+    assert.ok(scriptPage.includes('发送消息') && scriptPage.includes('模型提示词'));
+    assert.ok(scriptPage.indexOf('发送消息') < scriptPage.indexOf('<summary>查看清单标识</summary>'));
+    assert.ok(scriptPage.includes('&lt;调用&gt;') && !scriptPage.includes('<调用>'));
+    assert.ok(scriptPage.includes('下载插件 ZIP') && scriptPage.indexOf('4 级插件拥有完整系统权限') < scriptPage.indexOf('下载插件 ZIP'));
+    assert.ok(scriptPage.includes('../../guide/#plugin-permissions') && scriptPage.includes('/index-v5.json'));
+    assert.ok(preset.includes('下载人设 ZIP') && preset.includes('预览') && preset.includes('/index-personas.json'));
+    assert.doesNotMatch(preset, /- 级|授权等级|权限与数据|宿主调用|完整系统权限/);
     assert.match(scriptPage, /4 级插件拥有完整系统权限/);
     assert.match(scriptPage, /等级/);
     assert.match(scriptPage, /功能尚未正式发布/);

@@ -236,7 +236,7 @@
         if (entry.isIntersecting && entry.target.dataset.motionState === 'pending') enter(entry.target);
       }
     }, { rootMargin: '0px 0px 56px' });
-    const items = document.querySelectorAll('.reveal, .highlight-panel, .install-brief, .archive-row, .plugin-card, .person-card, .credit-card, .support-hero, .contribution-card, .stats-grid>div, .table-scroll, .metadata-panel, .release-downloads, .faq-layout');
+    const items = document.querySelectorAll('.reveal, .highlight-panel, .install-brief, .archive-row, .plugin-card, .person-card, .credit-card, .support-hero, .contribution-card, .stats-grid>div, .table-scroll, .plugin-section, .release-downloads, .faq-layout');
     for (const item of items) {
       if (paused || item.getBoundingClientRect().top < innerHeight) {
         item.dataset.motionState = 'settled';

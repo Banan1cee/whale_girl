@@ -11,7 +11,7 @@
 }
 .guide-nav button { display:none; }
 .guide-nav input {
-  position:sticky; top:0; z-index:1;  width:100%; color:var(--text); font:inherit; padding:10px 12px;
+  position:sticky; top:0; z-index:1; width:100%; box-shadow:0 0 0 6px var(--bg); color:var(--text); font:inherit; padding:10px 12px;
   background:var(--surface); border:1px solid var(--line); border-radius:9px;
 }
 .guide-nav :focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -51,6 +51,16 @@
 .guide-jumps a::after { content:"↓"; }
 .guide-content .page-section h3 { margin:30px 0 12px; line-height:1.5; }
 .guide-content :is(h2,h3):target { color:var(--accent); }
+.guide-content :is(h2,h3)[tabindex]:focus-visible {
+  outline:2px solid transparent; text-decoration:underline; text-underline-offset:.25em;
+}
+[aria-labelledby="documents"] .guide-resources {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:2px 14px;
+}
+[aria-labelledby="documents"] .text-link { justify-self:start; }
+@media (max-width:480px) {
+  [aria-labelledby="documents"] .guide-resources { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
 .guide-content .page-section ul { padding-left:1.5em; }
 .author-skill-start pre {
   margin:14px 0 12px; padding:16px; white-space:pre-wrap; overflow-wrap:anywhere;

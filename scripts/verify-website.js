@@ -172,6 +172,19 @@ async function verify({ directory, browser, screenshots }) {
           assert.ok(advanced > motion.time, `${route} 动效时间轴在推进`);
           evidence.push({ route, width, fullyVisibleCards: density.cards, columns: density.columns, animation: motion.name, progressed: true, pauseVerified: false });
         }
+        if (route === '/plugins/followup-window/') {
+          const detail = await evaluate(`(() => {
+            const panel = document.querySelector('.plugin-facts');
+            const facts = panel.getBoundingClientRect();
+            const cta = document.querySelector('.plugin-actions .button').getBoundingClientRect();
+            const normalFlow = [...document.querySelectorAll('.plugin-detail, .plugin-detail *')]
+              .every(el => !['fixed', 'sticky'].includes(getComputedStyle(el).position));
+            return { normalFlow, aboveAction: facts.bottom <= cta.top,
+              columns: getComputedStyle(panel).gridTemplateColumns.split(' ').length };
+          })()`);
+          assert.deepEqual(detail, { normalFlow: true, aboveAction: true, columns: width > 850 ? 4 : 2 },
+            '插件资料在下载入口上方分列，随正文自然滚动');
+        }
         if (route === '/plugins/') {
           const filtered = await evaluate(`(()=>{const input=document.querySelector('input');input.value='接话窗口';input.dispatchEvent(new Event('input',{bubbles:true}));return [...document.querySelectorAll('[data-filter-item]')].filter(i=>!i.hidden).length})()`);
           assert.equal(filtered, 1, '插件关键词搜索生效');
@@ -300,6 +313,13 @@ async function verify({ directory, browser, screenshots }) {
               current: document.querySelector('.guide-nav a[aria-current]')?.hash };
           })()`);
           assert.deepEqual(target, { id: 'author-skill', visible: true, current: '#author-skill' }, '从市场直达教程小节，首屏定位且目录同步');
+        }
+        if (route === '/plugins/' && width === 1440) {
+          await evaluate("document.querySelector('.guide-links a[href=\"#developer-docs\"]').click()");
+          await evaluate("scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})");
+          await frames(3);
+          assert.equal(await evaluate("document.querySelector('.guide-links a[aria-current]').hash"), '#developer-docs',
+            '页尾目录应高亮选中的可见小节');
         }
         console.log(`PASS ${width}px ${route}`);
       }

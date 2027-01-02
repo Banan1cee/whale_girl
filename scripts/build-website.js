@@ -147,6 +147,7 @@ function pluginGuide(data) {
 
     <h3 id="plugin-verification">来源、校验与检测记录</h3>
     <p>启动器会核对市场目录、下载地址、安装包摘要和包内清单。官方徽标还会匹配随启动器发布的审核摘要。某个版本是否启用了数字签名，以启动器实际提示为准。</p>
+    <p>手动核对 ZIP 时，在下载目录打开 PowerShell，把命令里的文件名换成实际文件名后运行 <code>Get-FileHash -Algorithm SHA256 -LiteralPath '插件文件名.zip'</code>。将输出的 Hash 与详情页的 SHA-256 逐位对照，忽略字母大小写。若不一致，请停止安装。</p>
     <p>请查看对应版本的源码和检测报告。摘要校验、模拟测试和数字签名能帮助核对文件或检查流程，不能保证插件无害，也不能证明作者的真实身份。</p>
     <div class="guide-resources">${link(`${MARKET}/tree/${data.sourceCommit}`, '本次目录快照')}${link(`${MARKET}/actions`, '检测记录')}${link(`${APP}/blob/main/docs/插件免责声明.md`, '第三方插件风险说明')}</div>
     <p>目录同步时间：${date(data.fetchedAt)}（北京时间）</p>
@@ -170,7 +171,7 @@ function pluginGuide(data) {
 function documentIndex() {
   // 只列维护者确认过的资料，避免把开发计划当成已发布功能的操作说明。
   const sections = [
-    ['setup-docs', '安装与部署', ['DOWNLOAD|下载与校验', '设置说明', '接入微信', 'linux-deployment|Linux 部署', 'docker/windows-online|Windows 上部署 Docker']],
+    ['setup-docs', '安装与部署', ['DOWNLOAD|下载与校验', '设置说明', '接入微信', 'linux-deployment|Linux 部署', 'docker/windows-online|Docker（Windows）']],
     ['daily-docs', '聊天与日常使用', ['微信消息后台发送', '群聊主动搭话', '朋友圈实现|朋友圈', '日记功能', '记忆系统', 'knowledge-base|知识库', '搜索模块', 'Agent工具链', '公告与通知', '功能日志']],
     ['extension-docs', '插件与个性化', ['插件下载指南', '插件作者入门', '插件市场规范', '插件安全检测', '插件免责声明', '只读Agent插件工具', '人设打包与分享', '表情包制作与分享', '主题', '主题功能区']],
     ['release-docs', '版本与隐私', ['CHANGELOG|Windows 更新记录', 'linux/CHANGELOG|Linux 更新记录', 'docker/CHANGELOG|Docker 更新记录', 'PRIVACY|隐私政策', 'NOTICE|素材署名与许可', 'BUGS|问题修复记录']],
@@ -557,40 +558,82 @@ function pluginsPage(plugins, data) {
     + '<p class="empty-state" id="filter-empty" hidden>没有找到符合条件的插件，试试其他关键词或类型。</p></section></div>';
 }
 
+// 按清单的完整标识解释申请项。将来的新接口保留原名，避免用相近名称推断权限。
+const permissionLabels = {
+  'model.prompt': '模型提示词', 'chat.history': '聊天记录',
+  'message.send@1': '发送消息', 'message.status@1': '查询发送状态',
+  'message.sendImage@1': '发送图片', 'message.sendAudio@1': '发送音频', 'message.sendCover@1': '发送翻唱音频',
+  'contacts.list@1': '读取联系人列表', 'memory.recent@1': '读取近期记忆', 'diary.read@1': '读取日记',
+  'care.context@1': '读取搭话上下文', 'care.decide@1': '判断是否搭话',
+  'persona.read@1': '读取人设', 'persona.write@1': '修改人设',
+  'model.complete@1': '调用模型（可能计费）', 'search.query@1': '联网搜索',
+  'wechat.status@1': '查看微信状态', 'voice.settings@1': '读取语音设置',
+  'plugins.status@1': '查看插件状态', 'features.control@1': '控制功能开关',
+  'process.start@1': '启动进程', 'process.status@1': '查看进程状态', 'process.cancel@1': '终止进程',
+  'relay.start@1': '启动中继服务', 'relay.status@1': '查看中继状态', 'relay.stop@1': '停止中继服务',
+};
+
+function pluginPermissions(item) {
+  const rows = [['数据访问', item.DataAccess], ['宿主调用', item.Calls]].filter(([, entries]) => entries?.length);
+  if (!rows.length) return '<p>清单未列出额外的数据访问或宿主调用。</p>';
+  const render = describe => `<dl class="plugin-access">${rows.map(([label, entries]) =>
+    `<div><dt>${label}</dt><dd>${entries.map(describe).join('')}</dd></div>`).join('')}</dl>`;
+  const code = name => `<code>${e(name)}</code>`;
+  const summary = render(name => Object.hasOwn(permissionLabels, name) ? `<span>${permissionLabels[name]}</span>` : code(name));
+  if (!rows.some(([, entries]) => entries.some(name => Object.hasOwn(permissionLabels, name)))) return summary;
+  return summary + `<details class="plugin-identifiers"><summary>查看清单标识</summary>${render(code)}</details>`;
+}
+
 function pluginDetail(item, data) {
-  const kind = pluginKind(item);
-  const activation = kind === 'persona' ? '启用后，在插件卡片「设置」预览人设，并确认应用。'
-    : '启用时按等级确认授权；停用即撤销授权，更新后需重新启用。';
-  const fields = [
-    ['ID', item.Id], ['作者', item.Author], ['版本', item.Version], ['类型', kinds[kind]],
-    ['等级', `${item.Level ?? '-'} 级`],
-    ['兼容客户端', item.MaxAppVersion ? `${item.MinAppVersion} – ${item.MaxAppVersion}` : `${item.MinAppVersion} 及以上`],
+  const persona = pluginKind(item) === 'persona';
+  const formatRange = (min, max) => max ? `${min} – ${max}` : `${min} 及以上`;
+  const facts = [
+    ['作者', item.Author],
+    ['兼容客户端', formatRange(item.MinAppVersion, item.MaxAppVersion)],
+    ...(persona ? [] : [['权限等级', `${item.Level} 级 · ${item.Level === 4 ? 'Node.js' : '受限 Wasm'}`]]),
     ['许可证', item.License || '目录未声明'],
   ];
-  return '<a class="back-link" href="../">← 浏览全部插件</a>'
-    + intro(kinds[kind], e(item.Name), e(item.Description))
-    + (kind === 'plugin' && item.Level === 4 ? `<div class="notice"><strong>4 级插件拥有完整系统权限。</strong>只启用信任的作者；停用或卸载不能撤销已经完成的操作。${atLeastVersion(data.latest.tag_name, item.MinAppVersion) ? '' : '所需客户端功能尚未正式发布，当前仅供开发测试；以 GitHub Releases 实际版本为准。'}</div>` : '')
-    + `<div class="detail-grid"><div>
-      <section class="info-panel"><h2>安装与使用</h2><ol class="steps">
-        <li>核对客户端构建支持此插件所需的 API 与权限；最低声明版本是 ${e(item.MinAppVersion)}${item.MaxAppVersion ? `，最高声明版本是 ${e(item.MaxAppVersion)}` : ''}。</li>
-        <li>下载 ZIP，在鲸鲸「插件市场 → 从本地安装」选择文件，不需要解压。</li>
-        <li>${activation}</li></ol>${link(item.Download, '下载插件 ZIP', 'button')}
-        <p class="notice">网页仅提供浏览和下载，不会连接你的本机程序。功能插件须核对具体客户端构建；开发版能力不等于旧客户端已支持。</p>
-      </section>
-      <section class="page-section"><h2>权限与数据</h2>
-        ${kind === 'plugin' ? `<p>${e(item.Level ?? '-')} 级插件：${{ 1: '受限 Wasm 整数工具', 2: '受限 Wasm 文本工具（可用于只读 Agent 工具）', 3: '受限 Wasm 回复草稿（可申请聊天数据访问）', 4: 'Node.js 完整系统权限（不是沙箱）' }[item.Level] || '按清单声明'}</p>` : ''}
-        ${item.DataAccess?.length ? `<h3>数据访问</h3><ul>${item.DataAccess.map(name => `<li><code>${e(name)}</code></li>`).join('')}</ul>` : ''}
-        ${item.Calls?.length ? `<h3>宿主调用</h3><ul>${item.Calls.map(name => `<li><code>${e(name)}</code></li>`).join('')}</ul>` : ''}
-      </section>
-      <section class="page-section"><h2>版本记录</h2><p>${e(item.Version)} · 当前目录收录版本</p>
-        <p>当前展示市场收录的版本，更多源码与变更请查看市场仓库。</p>${link(`${MARKET}/commits/main/plugins/${item.Id}`, '源码与变更历史')}
-      </section>
-    </div><aside class="info-panel metadata-panel"><h2>插件信息</h2>
-      <dl class="plugin-meta">${fields.map(([label, value]) => `<div><dt>${e(label)}</dt><dd>${e(value)}</dd></div>`).join('')}</dl>
-      <h3>包校验值</h3><p class="hash"><code>${e(item.Sha256)}</code></p>
-      <div class="stack-links">${link(`${MARKET}/tree/${data.sourceCommit}/plugins/${item.Id}`, '查看源码')}${link(`${MARKET}/blob/${data.sourceCommit}/${item.SourceIndex}`, '目录原文')}${link(`${MARKET}/actions`, '检测记录')}${link(`${MARKET}/issues`, '反馈问题')}</div>
-      <p>SHA-256 用于核对文件，不代表安全保证。检测结果请以对应版本的市场 Actions 报告为准。</p>
-    </aside></div>`;
+  const notice = persona ? '在启动器中预览人设，确认内容后再应用。'
+    : {
+      1: '此插件在受限的 Wasm 环境运行，提供整数工具。',
+      2: '此插件在受限的 Wasm 环境运行，可用作只读 Agent 工具。',
+      3: '此插件在受限的 Wasm 环境生成回复草稿。涉及聊天数据时，需要单独确认访问权限。',
+      4: '<strong>4 级插件拥有完整系统权限。</strong>它能读写文件、访问网络和启动进程。只启用你信任的插件，停用或卸载无法撤销已完成的操作。',
+    }[item.Level];
+  const development = !persona && !atLeastVersion(data.latest.tag_name, item.MinAppVersion);
+  const icon = persona ? '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'
+    : '<path d="M4 4h5a3 3 0 0 1 6 0h5v5a3 3 0 0 0 0 6v5h-5a3 3 0 0 0-6 0H4v-5a3 3 0 0 1 0-6Z"/>';
+  return `<article class="plugin-detail">
+    <a class="back-link" href="../">← 返回插件市场</a>
+    <header class="plugin-heading">
+      <span class="plugin-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round">${icon}</svg></span>
+      <div><h1>${e(item.Name)} <span>v${e(item.Version)}</span></h1>
+        <p>${persona ? '人设预设' : '功能插件'} · <code>${e(item.Id)}</code></p></div>
+    </header>
+    <p class="plugin-summary">${e(item.Description)}</p>
+    <dl class="plugin-facts">${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${e(value)}</dd></div>`).join('')}</dl>
+    ${item.MaxAppVersion ? `<p class="compat-note">此版本的最高声明版本是 ${e(item.MaxAppVersion)}。请核对客户端的版本和契约代次。</p>` : ''}
+    ${item.AppCompatibility ? `<ul class="compat-ranges">${item.AppCompatibility.map(range =>
+      `<li>契约代次 ${range.appEpoch} · ${e(formatRange(range.minAppVersion, range.maxAppVersion))}</li>`).join('')}</ul>` : ''}
+    ${development ? '<p class="compat-note"><strong>所需客户端功能尚未正式发布。</strong>当前仅供开发测试，请以 GitHub Releases 的实际版本为准。</p>' : ''}
+    <p class="plugin-advice">${notice}</p>
+    <div class="plugin-actions">${link(item.Download, persona ? '下载人设 ZIP' : '下载插件 ZIP', 'button')}
+      <a class="text-link" href="../../guide/#plugins">安装教程 <span aria-hidden="true">→</span></a>
+      ${link(`${MARKET}/tree/${data.sourceCommit}/plugins/${item.Id}`, '查看源码')}
+    </div>
+    ${persona ? '' : `<section class="plugin-section">
+      <h2>权限与数据</h2>
+      ${pluginPermissions(item)}
+      <p>${item.Level === 4 ? '清单只约束通过宿主 SDK 发起的调用和数据访问，无法限制插件直接执行的系统操作。' : '启用前请核对授权，更新后需重新确认。'} <a href="../../guide/#plugin-permissions">查看权限说明 →</a></p>
+    </section>`}
+    <section class="plugin-section">
+      <h2>来源与校验</h2>
+      <div class="plugin-digest"><span>SHA-256</span><code>${e(item.Sha256)}</code></div>
+      <p>校验值只能确认文件是否一致。请对照对应版本的检测记录，确认来源后再启用。 <a href="../../guide/#plugin-verification">了解校验方式 →</a></p>
+      <div class="plugin-sources">${link(`${MARKET}/blob/${data.sourceCommit}/${item.SourceIndex}`, '目录原文')}
+        ${link(`${MARKET}/commits/main/plugins/${item.Id}`, '版本记录')}${link(`${MARKET}/actions`, '检测记录')}${link(`${MARKET}/issues`, '反馈问题')}</div>
+    </section>
+  </article>`;
 }
 
 function validDay(value) {

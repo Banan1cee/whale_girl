@@ -66,7 +66,10 @@
   function locate() {
     const threshold = mobile.matches ? 164 : 110;
     const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
-    const active = atEnd ? topics.at(-1) : topics.findLast(item => item.heading.getBoundingClientRect().top <= threshold) || topics[0];
+    // 靠近页尾时多个标题共用同一个滚动终点，优先指示用户实际选择的可见章节。
+    const target = atEnd && topics.find(item => item.link.hash === location.hash && item.heading.getBoundingClientRect().top >= threshold - 20);
+    const active = atEnd ? target || topics.at(-1)
+      : topics.findLast(item => item.heading.getBoundingClientRect().top <= threshold) || topics[0];
     if (active === current) return;
     current?.link.removeAttribute('aria-current');
     current = active;
@@ -82,6 +85,7 @@
   }
   addEventListener('scroll', locate, { passive: true });
   addEventListener('resize', locate);
+  addEventListener('hashchange', locate);
   addEventListener('load', locate);
   locate();
 })();
