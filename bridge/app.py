@@ -97,7 +97,12 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
             install_safe_activation()
             from wechatauto.db import Listener
             self.MediaDownloader = MediaDownloader
-            self.WeChatDB = WeChatDB
+            from snapshot_size import SnapshotSizeMixin
+
+            class BridgeDB(SnapshotSizeMixin, WeChatDB):
+                pass
+
+            self.WeChatDB = BridgeDB
             self.WeChatGUI = WeChatGUI
             try:
                 from bridge_log import protect_wechatauto_logs
