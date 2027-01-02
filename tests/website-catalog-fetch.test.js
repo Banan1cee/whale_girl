@@ -30,6 +30,33 @@ function mockFetch(t, { v5Status = 200, v5 } = {}) {
   };
 }
 
+test('Windows 只发完整包时官网仍同步校验过的运行库标识', async t => {
+  mockFetch(t, { v5: [] });
+  const original = global.fetch;
+  const runtimeId = 'b'.repeat(64);
+  const bytes = Buffer.from(JSON.stringify({ runtime_id: runtimeId }));
+  const digest = 'sha256:' + require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  global.fetch = async url => {
+    if (String(url).endsWith('/release-manifest.json')) return new Response(bytes);
+    const response = await original(url);
+    if (String(url).includes('/releases?')) {
+      const [release] = await response.json();
+      for (const asset of release.assets) asset.digest = digest;
+    }
+    return response;
+  };
+  const data = await fetchData();
+  const output = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-full-'));
+  t.after(() => fs.rmSync(output, { recursive: true, force: true }));
+  buildSite({ root: path.resolve(__dirname, '..'), output, data });
+  const windows = JSON.parse(fs.readFileSync(path.join(output, 'updates/windows.json'), 'utf8'));
+  assert.equal(windows.runtime_id, runtimeId);
+  assert.deepEqual(Object.keys(windows.packages), ['full']);
+  const page = fs.readFileSync(path.join(output, 'downloads/windows-v4.2.2/index.html'), 'utf8');
+  assert.match(page, /完整包 · 首次安装、覆盖升级或修复运行环境/);
+  assert.doesNotMatch(page, /-slim\.exe/);
+});
+
 const entry = () => ({
   manifest: {
     format: 'whale-plugin/1', id: 'example-tool', name: '示例工具', author: 'example',

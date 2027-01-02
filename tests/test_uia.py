@@ -941,7 +941,7 @@ class WeChat42213Tests(unittest.TestCase):
         package.rhythm = Mock()
         self.enterContext(patch.dict(sys.modules, {
             'wechatauto': package, 'wechatauto.logger': Obj(wxlog=logging.getLogger('fixture')),
-            'wechatauto.param': Obj(WxParam=Obj(ENABLE_HOT_ACTIVATE=False)),
+            'wechatauto.param': Obj(WxParam=Obj(ENABLE_HOT_ACTIVATE=False, BACKGROUND_SEND=False)),
             'win32gui': Obj(IsWindow=lambda h: h == 53), 'win32process': Mock(),
             'win32api': Mock(), 'win32con': Mock(), 'uiautomation': self.auto,
             'uiautomation.uiautomation': None, 'numpy': Mock(),
@@ -962,6 +962,35 @@ class WeChat42213Tests(unittest.TestCase):
         self.assertEqual(self.driver._session_rows_of(self.root), list(zip(
             ['样例甲', '文件传输助手', '样例乙'], self.rows)))
         self.assertIs(self.driver._chat_input(), self.edit)
+
+    def test_upstream_collapsed_search_button_is_callable_through_class_and_instance(self):
+        for cls, role in [('mmui::XHBoxView', 'GroupControl'), ('QPushButton', 'ButtonControl')]:
+            with self.subTest(cls=cls):
+                button = Control(cls, '', '搜索', role)
+                root = main_window(layer(button, 20))
+                self.assertIs(type(self.driver)._search_button(root), button)
+                self.assertIs(self.driver._search_button(root), button)
+
+    def test_upstream_timeline_requires_one_visible_list_without_reading_posts(self):
+        from wechatauto.uia_driver import _find_timeline
+        feed = Control('mmui::XTableView', 'MainView.sns_list', '', 'ListControl')
+        feed.GetFirstChildControl = Mock(side_effect=AssertionError('must not read posts'))
+        self.assertIs(_find_timeline(main_window(layer(feed, 20))), feed)
+        other = Control('mmui::TimeLineListView', '', '', 'ListControl')
+        root = main_window(feed, other)
+        self.assertIsNone(_find_timeline(root))
+        other.IsOffscreen = True
+        self.assertIs(_find_timeline(root), feed)
+        feed.GetFirstChildControl.assert_not_called()
+
+    def test_chat_input_respects_upstream_visibility_scope_and_uniqueness(self):
+        stale = Control('QWidget', 'panel.chat_input_field', 'other', 'EditControl')
+        root = main_window(stale, self.edit)
+        self.assertIsNone(self.driver._chat_input(root))
+        stale.IsOffscreen = True
+        self.assertIs(self.driver._chat_input(root), self.edit)
+        self.edit.AutomationId = 'MainView.leave_message_view.chat_input_field'
+        self.assertIsNone(self.driver._chat_input(root))
 
     def test_main_title_with_unread_counter_still_requires_a_whole_match(self):
         for title in ('微信 (2)', '微信（99+）', 'WeChat(12)', 'Weixin'):

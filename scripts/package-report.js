@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const { packageNames } = require('./platform-releases');
 const { resolvePlatform } = require('./platform-version');
 const { compareVersions } = require('./version-policy');
+const { readWindowsPackagePlan } = require('./windows-packages');
 
 function size(bytes) {
   return Math.abs(bytes) < 1048576 ? (bytes / 1024).toFixed(2) + ' KiB' : (bytes / 1048576).toFixed(2) + ' MiB';
@@ -25,16 +26,24 @@ function describe(dir, name) {
   return { name, bytes, sha256: hash.digest('hex') };
 }
 
-function report(platform, dir, previous = []) {
+function report(platform, dir, previous = [], plan) {
   const { version } = resolvePlatform(platform);
+  const buildSlim = platform !== 'windows' || (plan ?? readWindowsPackagePlan()).buildSlim;
   const results = {};
   const sums = [];
   const lines = ['| 文件 | 体积 | 较上一版 | 节省 |', '|---|---:|---:|---:|'];
   for (const desktop of platform === 'linux' ? [false, true] : [false]) {
     const names = packageNames(platform, version, desktop);
-    const full = describe(dir, names.full), slim = describe(dir, names.slim);
-    results[desktop ? 'linux-desktop' : platform] = { full, slim };
-    for (const [kind, pkg] of Object.entries({ full, slim })) {
+    const packages = { full: describe(dir, names.full) };
+    if (buildSlim) packages.slim = describe(dir, names.slim);
+    if (platform === 'windows') {
+      // 上传步骤收集目录内的 exe，不能把上次编译留下的精简包一同发布。
+      const expected = new Set(Object.values(packages).map(pkg => pkg.name));
+      const extra = fs.readdirSync(dir).find(name => /\.exe$/i.test(name) && !expected.has(name));
+      if (extra) throw new Error('存在计划外的 Windows 安装包 ' + extra);
+    }
+    results[desktop ? 'linux-desktop' : platform] = packages;
+    for (const [kind, pkg] of Object.entries(packages)) {
       sums.push(pkg.sha256 + '  ' + pkg.name);
       const old = previous.filter(r => !r.draft && !r.prerelease && r.tag_name?.startsWith(platform + '-v'))
         .map(r => ({ v: r.tag_name.slice(platform.length + 2), assets: r.assets }))
@@ -43,7 +52,7 @@ function report(platform, dir, previous = []) {
         .map(r => r.assets?.find(a => a.name === packageNames(platform, r.v, desktop)[kind])).find(Boolean);
       const delta = old ? size(pkg.bytes - old.size) : '无历史附件';
       lines.push('| ' + pkg.name + ' | ' + size(pkg.bytes) + ' | ' + delta + ' | ' +
-        (kind === 'slim' ? (100 - 100 * slim.bytes / full.bytes).toFixed(1) + '%' : '—') + ' |');
+        (kind === 'slim' ? (100 - 100 * pkg.bytes / packages.full.bytes).toFixed(1) + '%' : '—') + ' |');
     }
   }
   fs.writeFileSync(path.join(dir, 'SHA256SUMS.txt'), sums.join('\n') + '\n');

@@ -164,6 +164,8 @@ def apply(verbose: bool = True) -> bool:
         return True
 
     main_classes = tuple(getattr(ud, "MAIN_CLASSES", ("mmui::MainWindow",)))
+    separate_classes = tuple(getattr(ud, "CHAT_WINDOW_CLASSES", ())) + tuple(
+        getattr(ud, "HISTORY_WINDOW_CLASSES", ()))
     if __package__ == 'bridge.compat':
         from ..uia_boot import is_wechat_main_title as title_is_main
         from .. import uia_tree
@@ -203,8 +205,7 @@ def apply(verbose: bool = True) -> bool:
             return False
         # 独立聊天窗 / 聊天记录窗只能由调用方显式绑定，不能当主窗自动发现；
         # 否则主窗缩在托盘时会把某个聊天窗认成主窗。
-        if cls in tuple(getattr(ud, "CHAT_WINDOW_CLASSES", ())) + \
-                tuple(getattr(ud, "HISTORY_WINDOW_CLASSES", ())):
+        if cls in separate_classes:
             return False
         if c.startswith(_WECHAT_CLS_HINTS) or "weixin" in c or "wechat" in c:
             return True
@@ -312,6 +313,8 @@ def apply(verbose: bool = True) -> bool:
                 continue
         return False
 
+    orig_find_main = getattr(cls, '_find_main', None)
+
     def _find_main(self):
         # ⓪ 钉住窗口优先：多账号时这一条是「发出去的到底是谁」的唯一保证。
         #    1.2.10 起 WeChatUIA(hwnd=...) 会显式绑定窗口（self.hwnd）；显式绑定
@@ -327,20 +330,23 @@ def apply(verbose: bool = True) -> bool:
                 return bool(win32gui.IsWindow(pin))
 
             try:
+                if bound is not None:
+                    # 标准主窗、独立聊天和只读记录窗交给上游核对 HWND 与 UIA 进程。
+                    c = orig_find_main(self)
+                    if c is not None:
+                        return c if still_bound() else None
                 if not still_bound():
                     return None
                 c = self._anchor(pin)
                 if c is None or int(c.NativeWindowHandle) != pin:
                     return None
                 cls = c.ClassName or ""
-                if "login" in cls.lower() or _is_aux_window(cls):
+                if "login" in cls.lower() or _is_aux_window(cls) or cls in separate_classes:
                     return None
-                separate = tuple(getattr(ud, "CHAT_WINDOW_CLASSES", ())) + tuple(
-                    getattr(ud, "HISTORY_WINDOW_CLASSES", ()))
-                if cls in separate:
-                    if bound is None:
-                        return None
-                elif cls not in main_classes and not self._has_chat_ui(c):
+                # 上游拒绝的标准窗口不能被兜底重新放行。Qt 外壳还要有聊天子树。
+                if bound is not None and (cls in main_classes or c.ProcessId != self._bound_pid):
+                    return None
+                if cls not in main_classes and not self._has_chat_ui(c):
                     return None
                 # 读取 Qt 子树可能跨过一次窗口重建。临操作前再次核对根和进程。
                 return c if int(c.NativeWindowHandle) == pin and still_bound() else None
@@ -361,9 +367,7 @@ def apply(verbose: bool = True) -> bool:
                 cls = c.ClassName or ""
                 if cls in main_classes:
                     return c
-                if ("login" in cls.lower() or _is_aux_window(cls)
-                        or cls in getattr(ud, "CHAT_WINDOW_CLASSES", ())
-                        or cls in getattr(ud, "HISTORY_WINDOW_CLASSES", ())):
+                if "login" in cls.lower() or _is_aux_window(cls) or cls in separate_classes:
                     continue
                 cands.append((h, c))
             except Exception:
@@ -403,19 +407,15 @@ def apply(verbose: bool = True) -> bool:
             return []
         return uia_tree.session_rows(lst, _norm_name, max_rows=max_rows)
 
+    orig_chat_input = getattr(cls, '_chat_input', None)
+
     def _chat_input(self, win=None):
-        """上游结构兜底会接受任意非搜索 Edit，切页期间可能命中其他输入框。"""
-        win = win if win is not None else getattr(self, "_win", None)
-        if win is None or win.ClassName in getattr(ud, 'HISTORY_WINDOW_CLASSES', ()):
-            return None
-        try:
-            edit = win.EditControl(AutomationId='chat_input_field')
-            if edit.Exists(0.15, 0.05) and uia_tree.is_chat_input(edit):
-                return edit
-        except Exception:
-            pass
-        return next((c for _, c in uia_tree.descendants(win, deadline=time.monotonic() + 1.0)
-                     if uia_tree.is_chat_input(c)), None)
+        win = win if win is not None else getattr(self, '_win', None)
+        edit = orig_chat_input(self, win)
+        if edit is not None or win is None or not (win.ClassName or '').startswith('Qt'):
+            return edit
+        # 只有双面板 Qt 外壳需要从已核验的渲染子窗换根读取。
+        return uia_tree.render_chat_input(win)
 
     def _fallback_open(self, keyword, index, section, retries, timeout=15.0):
         from uia_navigation import search, SEARCH_TIMEOUT
@@ -430,14 +430,11 @@ def apply(verbose: bool = True) -> bool:
             if bound_pid is not None and getattr(driver, '_bound_pid', None) != bound_pid:
                 raise NavigationStopped('uia_search_window_process_changed')
             driver.quiet_mode = quiet
-            # 搜索值不允许因 ValuePattern 不可用落到全局剪贴板/键盘，避免污染聊天草稿。
-            def set_search_value(control, text, clear=True):
-                from uia_navigation import NavigationStopped
-                if not driver._set_text(control, text):
-                    raise NavigationStopped('uia_search_value_unavailable')
-            driver._paste_into = set_search_value
+            # 上游搜索已直接走 ValuePattern。若以后改回键盘粘贴，拒绝向未知焦点输入。
+            def no_paste(*args, **kwargs):
+                raise NavigationStopped('uia_search_value_unavailable')
+            driver._paste_into = no_paste
             def no_raw_click(*args, **kwargs):
-                from uia_navigation import NavigationStopped
                 raise NavigationStopped('uia_search_raw_click_unavailable')
             driver._raw_click_ctrl = no_raw_click
             return driver
@@ -500,8 +497,7 @@ def apply(verbose: bool = True) -> bool:
             return False
         try:
             cls = str(getattr(self._win, "ClassName", "") or "")
-            if cls in tuple(getattr(ud, "CHAT_WINDOW_CLASSES", ())) + \
-                    tuple(getattr(ud, "HISTORY_WINDOW_CLASSES", ())):
+            if cls in separate_classes:
                 return True
         except Exception:                        # noqa: BLE001
             pass
@@ -554,6 +550,9 @@ def apply(verbose: bool = True) -> bool:
         else:
             aliases = [str(keyword or "").strip()]
         aliases = [a for a in aliases if a]
+        if self._win is not None and getattr(self._win, 'ClassName', '') in separate_classes:
+            # 独立聊天窗只核对根节点的会话名或原生 ID，记录窗只读，均不走主窗搜索。
+            return any(orig_open_chat(self, name, index, section, retries) for name in aliases)
         searchable = [a for a in aliases if _searchable_name(a)]
         if not searchable:
             # 只剩内部 id：微信的会话列表和搜索框都搜不到，别再空转十几秒。
