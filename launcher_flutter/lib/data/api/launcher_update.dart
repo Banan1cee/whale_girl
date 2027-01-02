@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'launcher_update_policy.dart';
 import 'remote_feed.dart';
+import 'windows_runtime.dart';
 
 class ReleasePackage {
   const ReleasePackage(this.name, this.bytes, this.sha256);
@@ -67,7 +68,16 @@ class LauncherUpdate {
       this.packages = const {},
       this.policySpec = const UpdatePolicySpec()]);
   final Map<String, ReleasePackage> packages;
+
+  Future<String?> windowsFullReason(String root) async {
+    if (packages.isNotEmpty && !packages.containsKey('slim')) {
+      return '此版本未提供可用的精简包';
+    }
+    return windowsRuntimeMismatch(root, runtimeId);
+  }
+
   Future<bool> preferSlim(String root) async {
+    if (platform == 'windows') return await windowsFullReason(root) == null;
     if (!packages.containsKey('slim')) return false;
     if (platform == 'docker') return true;
     if (platform != 'linux') return false;
@@ -277,7 +287,9 @@ class LauncherUpdate {
         data['release_notes']?.toString() ?? '',
         data['release_details']?.toString() ?? '',
         0,
-        '',
+        platform == 'windows' && data['runtime_id'] is String
+            ? data['runtime_id'] as String
+            : '',
         platform,
         asset,
         ReleasePackage.read(data['packages'], asset),

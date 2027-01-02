@@ -358,13 +358,14 @@ class WeChatPostScreen:
                     or root.NativeWindowHandle != frame.hwnd):
                 return None
             header = self.timeline
-            if header.ClassName == 'mmui::TimeLineListView':
-                # The list starts below the camera. Find the enclosing header.
-                while header is not None and header.ClassName not in (
-                    'mmui::SNSContentView', 'mmui::SNSWindow',
-                ):
-                    header = header.GetParentControl()
-            if header is None or header.ClassName not in ('mmui::SNSContentView', 'mmui::SNSWindow'):
+            # 新版也可按 sns_list 定位不同类名的列表，相机仍在外层标题区。
+            for _ in range(40):
+                if header is None or header.ProcessId != self.pid:
+                    return None
+                if header.ClassName in ('mmui::SNSContentView', 'mmui::SNSWindow'):
+                    break
+                header = header.GetParentControl()
+            else:
                 return None
             r = header.BoundingRectangle
             left, top, right, bottom = frame.rect
@@ -932,20 +933,12 @@ def publish(runtime, moment, query, allowed, *, report=lambda stage: None, probe
     started = time.time()
     report('timeline')
     moment._wx.SwitchToMoments()
-    # Older WeChat can open a separate SNS window, which the merged-layout
-    # locator does not scan. Only accept the foreground window of this PID.
-    foreground = win32gui.GetForegroundWindow()
-    if (foreground and foreground != hwnd
-            and win32process.GetWindowThreadProcessId(foreground)[1] == pid
-            and win32gui.GetClassName(foreground) == 'mmui::SNSWindow'):
-        import uiautomation
-        timeline = uiautomation.ControlFromHandle(foreground)
-    else:
-        # 导航返回值不是页面状态；微信异步切页后要重新定位当前时间线。
-        timeline = getattr(moment, '_find_sns_window', lambda: None)()
-    if timeline is None:
-        return 'failed', 'timeline_not_recognized'
+    # 上游统一查找合并和独立时间线。切页及查找都可能阻塞，完成后再核对实际前台。
     try:
+        timeline = moment._find_sns_window()
+        if timeline is None:
+            return 'failed', 'timeline_not_recognized'
+        foreground = win32gui.GetForegroundWindow()
         timeline_hwnd = timeline.GetTopLevelControl().NativeWindowHandle
         if (timeline.ProcessId != pid or timeline_hwnd not in (hwnd, foreground)
                 or win32process.GetWindowThreadProcessId(timeline_hwnd)[1] != pid):

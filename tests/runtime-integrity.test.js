@@ -5,12 +5,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { inventory, verify } = require('../scripts/runtime-integrity');
+const { inventory, verify, writeInventory } = require('../scripts/runtime-integrity');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-runtime-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const rel of ['node.exe', 'python/python.exe', 'python/python312.zip', 'ffmpeg/bin/ffmpeg.exe', 'runtime-id.txt']) {
+  for (const rel of ['node.exe', 'python/python.exe', 'python/python312.zip', 'ffmpeg/bin/ffmpeg.exe']) {
     fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     fs.writeFileSync(path.join(root, rel), rel);
   }
@@ -20,7 +20,7 @@ function fixture(t) {
     python: { sha256: hashes['python/python.exe'] },
     ffmpeg: { sha256: hashes['ffmpeg/bin/ffmpeg.exe'] },
   }));
-  fs.writeFileSync(path.join(root, 'files.sha256.json'), JSON.stringify(inventory(root)));
+  writeInventory(root);
   return root;
 }
 
@@ -51,4 +51,46 @@ test('清单与主程序哈希不一致时阻止打包', (t) => {
   fs.writeFileSync(path.join(root, 'manifest.json'), '{}');
   fs.writeFileSync(path.join(root, 'files.sha256.json'), JSON.stringify(inventory(root)));
   assert.throws(() => verify(root), /版本清单不匹配：node/);
+});
+
+test('只更新逐文件清单也不能沿用旧环境标识，重写后依赖变动可被识别', (t) => {
+  const root = fixture(t);
+  const readId = () => fs.readFileSync(path.join(root, 'runtime-id.txt'), 'utf8');
+  writeInventory(root);
+  const original = readId();
+  assert.match(original, /^[a-f0-9]{64}$/);
+  const dependency = path.join(root, 'python', 'bridge.py');
+  fs.writeFileSync(dependency, 'version = 1');
+  fs.writeFileSync(path.join(root, 'files.sha256.json'), JSON.stringify(inventory(root)));
+  assert.throws(() => verify(root), /运行库标识/);
+  writeInventory(root);
+  const added = readId();
+  assert.notEqual(added, original);
+  fs.writeFileSync(dependency, 'version = 2');
+  writeInventory(root);
+  assert.notEqual(readId(), added);
+  fs.unlinkSync(dependency);
+  writeInventory(root);
+  assert.equal(readId(), original);
+  assert.equal(verify(root), 6);
+});
+
+test('运行库重建时间、体积统计和说明文档不影响精简包兼容性', (t) => {
+  const root = fixture(t);
+  writeInventory(root);
+  const before = fs.readFileSync(path.join(root, 'runtime-id.txt'), 'utf8');
+  const file = path.join(root, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...manifest, builtAt: 'another time', sizes: { pythonMB: 1 } }));
+  fs.writeFileSync(path.join(root, 'README.md'), '说明');
+  writeInventory(root);
+  assert.equal(fs.readFileSync(path.join(root, 'runtime-id.txt'), 'utf8'), before);
+  assert.equal(verify(root), 7);
+});
+
+test('本地准备运行库命中旧缓存时，跳过构建前仍须验证标识和文件清单', () => {
+  const script = fs.readFileSync(path.join(__dirname, '../scripts/build-runtime.ps1'), 'utf8');
+  const cached = script.slice(script.indexOf('if (-not $Force -and'), script.indexOf('0/6 准备目录'));
+  assert.match(cached, /runtime-integrity\.js'\)\s+if \(\$LASTEXITCODE -eq 0\) \{[\s\S]*?exit 0/);
+  assert.doesNotMatch(cached, /--write/);
 });
