@@ -89,16 +89,87 @@ def _uia_root(hwnd: int):
     return auto, auto.ControlFromHandle(hwnd)
 
 
-def _chat_name(hwnd: int) -> str:
-    auto, root = _uia_root(hwnd)
+_last_target_check_at = 0.0
+_RECORDING_SENTINEL = "__WHALE_VOICE_RECORDING__"
+
+
+def _chat_matches(observed: str, expected: str) -> bool:
+    if observed == expected:
+        return True
+    stripped = re.sub(r"\s*[(（]\d+[)）]$", "", str(observed or "")).strip()
+    return bool(stripped) and stripped == expected
+
+
+def _try_chat_name(hwnd: int) -> tuple[str, int]:
+    _auto, root = _uia_root(hwnd)
+    node_count = 0
+    scanned = False
+    title_name = ""
+    has_record_view = False
+    try:
+        import uia_tree
+        for _lvl, node in uia_tree.descendants(
+            root, deadline=time.monotonic() + 2.5, max_nodes=1200, max_depth=30
+        ):
+            node_count += 1
+            if uia_tree.is_chat_input(node) and str(node.Name or "").strip():
+                return _clean_chat_name(node.Name), node_count
+            if not title_name and uia_tree.control_id_matches(node, "current_chat_name_label"):
+                try:
+                    if not node.IsOffscreen and str(node.Name or "").strip():
+                        title_name = str(node.Name).strip()
+                except Exception:
+                    pass
+            if getattr(node, "ClassName", "") == "mmui::ChatVoiceRecordView":
+                has_record_view = True
+        scanned = True
+    except Exception:
+        pass
+    if title_name:
+        return title_name, node_count
+    if has_record_view:
+        return _RECORDING_SENTINEL, node_count
+    if scanned and node_count <= 2:
+        return "", 0
     field = root.Control(searchDepth=30, AutomationId="chat_input_field")
-    if not field.Exists(1) or not str(field.Name or "").strip():
+    if field.Exists(0.3) and str(field.Name or "").strip():
+        return _clean_chat_name(field.Name), max(node_count, 1)
+    return "", node_count
+
+
+def _chat_name(hwnd: int) -> str:
+    name, _node_count = _try_chat_name(hwnd)
+    if not name:
         raise RuntimeError("无法确认当前微信会话")
-    return _clean_chat_name(field.Name)
+    return name
+
+
+def _is_whole_text_version(hwnd: int) -> bool:
+    try:
+        import bg_sender
+        import uia_tree
+        return bg_sender._running_wechat_version(hwnd) in uia_tree.WHOLE_TEXT_VERSIONS
+    except Exception:
+        return False
 
 
 def _has_recording_button(hwnd: int, shortcut: str) -> bool:
-    auto, root = _uia_root(hwnd)
+    _auto, root = _uia_root(hwnd)
+    try:
+        import uia_tree
+        seen = 0
+        for _lvl, control in uia_tree.descendants(
+            root, deadline=time.monotonic() + 3.0, max_nodes=1600, max_depth=35
+        ):
+            seen += 1
+            if control.ControlTypeName == "ButtonControl" and voice_media.shortcut_matches_button(
+                control.Name, shortcut
+            ):
+                return True
+        if seen > 0:
+            return False
+    except Exception:
+        pass
     pending = [(root, 0)]
     while pending:
         control, depth = pending.pop()
@@ -111,11 +182,50 @@ def _has_recording_button(hwnd: int, shortcut: str) -> bool:
     return False
 
 
+def _bring_to_foreground(hwnd: int) -> None:
+    if int(user32.GetForegroundWindow()) == hwnd:
+        return
+    for attempt in range(3):
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        elif not user32.IsWindowVisible(hwnd):
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+        if attempt > 0:
+            try:
+                _key(0x12, False)  # VK_MENU 解锁 Windows 前台锁
+                _key(0x12, True)
+            except Exception:
+                pass
+            time.sleep(0.04)
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(0.08 if attempt == 0 else 0.1)
+        if int(user32.GetForegroundWindow()) == hwnd:
+            time.sleep(0.15)
+            return
+        try:
+            user32.SwitchToThisWindow(hwnd, True)
+        except Exception:
+            pass
+        time.sleep(0.1)
+        if int(user32.GetForegroundWindow()) == hwnd:
+            time.sleep(0.15)
+            return
+
+
 def _capture(hwnd: int, shortcut: str) -> str:
     foreground = int(user32.GetForegroundWindow())
     if foreground != hwnd:
         raise RuntimeError("请保持微信目标聊天在前台")
-    chat = _chat_name(hwnd)
+    chat, node_count = _try_chat_name(hwnd)
+    if not chat and node_count == 0 and int(user32.GetForegroundWindow()) == hwnd:
+        try:
+            import uia_boot
+            uia_boot.ensure(prefer_hwnd=hwnd, strict=True, wake=False)
+        except Exception:
+            pass
+        chat, _node_count = _try_chat_name(hwnd)
+    if not chat or chat == _RECORDING_SENTINEL:
+        raise RuntimeError("无法确认当前微信会话")
     if not _has_recording_button(hwnd, shortcut):
         raise RuntimeError(
             "微信的发语音快捷键与配置不一致，请在两边设置为 "
@@ -124,9 +234,26 @@ def _capture(hwnd: int, shortcut: str) -> str:
     return chat
 
 
-def _check_target(hwnd: int, chat: str) -> None:
-    if int(user32.GetForegroundWindow()) != hwnd or _chat_name(hwnd) != chat:
-        raise RuntimeError("窗口或会话已变化，取消本次录音")
+def _check_target(hwnd: int, chat: str, *, force: bool = False) -> None:
+    global _last_target_check_at
+    if int(user32.GetForegroundWindow()) != hwnd:
+        raise RuntimeError("前台窗口已变化，取消本次录音")
+    now = time.monotonic()
+    if not force and (now - _last_target_check_at) < 0.5:
+        return
+    _last_target_check_at = now
+    current, node_count = _try_chat_name(hwnd)
+    if int(user32.GetForegroundWindow()) != hwnd:
+        raise RuntimeError("前台窗口已变化，取消本次录音")
+    if current == _RECORDING_SENTINEL:
+        return
+    if current:
+        if _chat_matches(current, chat):
+            return
+        raise RuntimeError("当前会话已变化，取消本次录音")
+    if _is_whole_text_version(hwnd):
+        return
+    raise RuntimeError("窗口或会话已变化，取消本次录音")
 
 
 def _write_result(path: Path, value: dict) -> None:
@@ -212,9 +339,7 @@ def run(root: str, path_text: str) -> int:
         if cancelled():
             raise RuntimeError("语音发送已取消或实验开关已关闭")
         hwnd = int(job.get("Hwnd") or 0)
-        user32.ShowWindow(hwnd, 9)
-        user32.SetForegroundWindow(hwnd)
-        time.sleep(0.2)
+        _bring_to_foreground(hwnd)
         stage = "微信录音按钮与快捷键"
         chat = _capture(hwnd, settings["RecordingHotkey"])
         if chat != str(target.get("Chat") or ""):
@@ -226,7 +351,7 @@ def run(root: str, path_text: str) -> int:
             if time.monotonic() > deadline:
                 raise RuntimeError("请松开录音快捷键")
             time.sleep(0.03)
-        _check_target(hwnd, chat)
+        _check_target(hwnd, chat, force=True)
         if cancelled():
             raise RuntimeError("语音发送已取消")
         for key in keys:
@@ -242,7 +367,7 @@ def run(root: str, path_text: str) -> int:
             cancelled,
         )
         time.sleep(0.35)
-        _check_target(hwnd, chat)
+        _check_target(hwnd, chat, force=True)
         if cancelled():
             raise RuntimeError("录音已取消")
         # 微信松键才会提交。松键失败时维持结果未知，只清理还按着的键。
