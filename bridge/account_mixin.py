@@ -398,6 +398,11 @@ class AccountMixin:
         return kept
 
     def _group_title_maps_uniquely(self, username, title):
+        try:
+            from send_state import _CHAT_NAME_SPLIT_RE, _chat_identity_level
+        except ImportError:
+            from .send_state import _CHAT_NAME_SPLIT_RE, _chat_identity_level
+
         title = str(title or '').strip()
         username = str(username or '').strip()
         if not title or not username:
@@ -408,20 +413,37 @@ class AccountMixin:
             nick = str(nick or '').strip()
             return remark or nick
 
+        def matches_title(candidates):
+            values = [str(v).strip() for v in candidates if str(v or '').strip()]
+            return bool(values) and _chat_identity_level(title, values) is not None
+
+        tokens = [p.strip() for p in _CHAT_NAME_SPLIT_RE.split(title) if p.strip()]
+        anchor = max(tokens, key=len) if len(tokens) >= 2 else ''
+
         owners = set()
-        rows = None
-        conn = None
-        try:
-            conn = self.db._contact_conn()
-        except Exception:
-            conn = None
-        if conn is not None:
+        rows = []
+        if hasattr(self.db, '_contact_conn'):
             try:
-                rows = conn.execute(
-                    "SELECT username, nick_name, remark FROM contact "
-                    "WHERE trim(remark)=? OR trim(nick_name)=?",
-                    (title, title),
-                ).fetchall()
+                conn = self.db._contact_conn()
+            except Exception:
+                return False
+            if conn is None:
+                return False
+            try:
+                if anchor:
+                    # 窗口核对会按分隔符拆分后忽略顺序匹配；查重必须覆盖所有同集合标题。
+                    rows = conn.execute(
+                        "SELECT username, nick_name, remark FROM contact "
+                        "WHERE trim(remark)=? OR trim(nick_name)=? "
+                        "OR instr(remark, ?) > 0 OR instr(nick_name, ?) > 0",
+                        (title, title, anchor, anchor),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT username, nick_name, remark FROM contact "
+                        "WHERE trim(remark)=? OR trim(nick_name)=?",
+                        (title, title),
+                    ).fetchall()
             except Exception:
                 return False
             finally:
@@ -430,14 +452,18 @@ class AccountMixin:
                 except Exception:
                     pass
         else:
-            try:
-                rows = self.db.search_contact(title)
-            except Exception:
-                return False
-            if not isinstance(rows, list) or len(rows) >= 50:
-                return False
-        if rows is None:
-            return False
+            queries = [title]
+            if anchor and anchor != title:
+                queries.append(anchor)
+            for query in queries:
+                try:
+                    found = self.db.search_contact(query)
+                except Exception:
+                    return False
+                if not isinstance(found, list) or len(found) >= 50:
+                    return False
+                rows.extend(found)
+
         for row in rows:
             def field(name, index, row=row):
                 if isinstance(row, dict):
@@ -454,14 +480,13 @@ class AccountMixin:
             remark = str(field('remark', 2) or '').strip()
             if not uid:
                 continue
-            if title in (displayed(remark, nick), remark, nick):
+            if matches_title((displayed(remark, nick), remark, nick)):
                 owners.add(uid)
+
         try:
             groups = self.db.get_groups()
         except Exception:
             return False
-        if groups is None:
-            groups = []
         if not isinstance(groups, list):
             return False
         for room in groups:
@@ -471,16 +496,33 @@ class AccountMixin:
             if not uid:
                 continue
             name = str(room.get('name') or '').strip()
+            if name == uid or is_raw_chat_id(name):
+                name = ''
             remark = ''
             try:
                 remark = str(self.db.get_nickname(uid) or '').strip()
             except Exception:
                 return False
-            if remark and is_raw_chat_id(remark):
+            if remark == uid or is_raw_chat_id(remark):
                 remark = ''
-            if title in (displayed(remark, name if name != uid else ''), remark, name):
+            room_titles = [t for t in (displayed(remark, name), remark, name) if t]
+            if not room_titles:
+                # 未命名群在会话列表里显示成员名拼接；正式群名与它冲突时同样不能发。
+                nicks = []
+                for member in room.get('members') or []:
+                    if member.get('username') == self.me:
+                        continue
+                    member_name = (str(member.get('remark') or '').strip()
+                                   or str(member.get('nick_name') or '').strip())
+                    if member_name:
+                        nicks.append(member_name)
+                if nicks:
+                    room_titles.append('、'.join(nicks))
+            if matches_title(room_titles):
                 owners.add(uid)
-        return not (owners - {username})
+
+        # 联系人库缺失或未查到目标群归属时，owners 为空，必须拒绝发送。
+        return owners == {username}
 
     @staticmethod
     def _account_locked(fn):
