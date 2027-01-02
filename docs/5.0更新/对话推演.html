@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>鲸鲸原版 · 陪伴对话推演</title>
+<style>
+:root{--paper:#f8f7f2;--ink:#172f37;--muted:#54696d;--line:#d8e1de;--sea:#16665f;--water:#e5f2ed;--cream:#fff;--gold:#965929}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.68 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+button,select{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+button{background:none;border:none;text-align:left}
+button:hover{background:#edf3ee}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #c5783b;outline-offset:3px}
+a{color:var(--sea);text-decoration:none;border-bottom:1px solid #9dbfb5}
+a:hover{border-color:var(--sea)}
+.wrap{width:min(1220px,92vw);margin:0 auto}
+header{padding:22px 0 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.brand{font-size:17px;font-weight:700;display:flex;gap:12px;align-items:center}
+.waves{display:inline-flex;align-items:center;gap:3px;height:28px;width:30px}
+.waves b{width:4px;border-radius:5px;background:var(--sea);height:10px;transform:rotate(18deg)}
+.waves b:nth-child(2){height:21px}
+.waves b:nth-child(3){height:26px}
+.waves b:nth-child(4){height:15px}
+.meta{font-size:14px;color:var(--muted)}
+.hero{padding:26px 0 25px;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:7px 20px}
+h1,h2,h3,p{margin:0}
+h1,h2,h3{line-height:1.4}
+h1{font:600 clamp(28px,3.2vw,43px)/1.38 "Songti SC","STSong","SimSun",serif;letter-spacing:.02em}
+.hero p{color:var(--muted);font-size:15px}
+.layout{display:grid;grid-template-columns:210px 1fr;gap:25px}
+aside{padding:15px 0}
+.eyebrow{font-size:13px;letter-spacing:.09em;font-weight:600;color:var(--muted)}
+#menu{display:flex;flex-direction:column;gap:6px;margin-top:17px}
+#menu button{display:flex;align-items:center;gap:12px;font-weight:500;padding:11px 14px 11px 10px;border-radius:9px;font-size:15px;width:100%;line-height:1.5}
+#menu button[aria-pressed=true]{background:var(--ink);color:white}
+.n{font-size:12px;color:var(--muted);font-weight:500}
+button[aria-pressed=true] .n{color:#afd9cd}
+#pick{display:none}
+main{background:var(--cream);border:1px solid #dbe3df;border-radius:20px;overflow:hidden;box-shadow:0 7px 24px #28402d05}
+.top{padding:23px 30px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}
+h2{font-size:22px}
+#time{color:var(--sea);font-size:14px;font-weight:600}
+.panes{display:grid;grid-template-columns:1fr 1.02fr}
+.story,.branch{padding:25px clamp(18px,2.2vw,32px) 30px;min-width:0}
+.story{background:#f1f6f3;border-right:1px solid var(--line)}
+#intro{color:#435e5b;font-size:15px;margin-bottom:22px}
+.msg{display:flex;flex-direction:column;align-items:flex-start;margin:14px 0}
+.msg.you{align-items:flex-end}
+.name{font-size:13px;color:var(--muted);margin-bottom:4px}
+.bubble{background:#fff;max-width:92%;padding:10px 15px;border:1px solid #dee7e3;border-radius:4px 16px 16px 16px;line-height:1.65}
+.you .bubble{border-radius:16px 4px 16px 16px;background:#daece5;border-color:#d1e7dc}
+h3{font-size:16px}
+#opts{display:grid;gap:8px;padding:13px 0 22px}
+#opts button{border:1px solid var(--line);border-radius:9px;padding:9px 13px;display:flex;align-items:center;gap:10px;line-height:1.6;font-size:15px;min-height:44px}
+#opts button[aria-pressed=true]{background:var(--water);border-color:var(--sea);color:#0d524d;font-weight:600}
+.dot{width:14px;height:14px;border-radius:100%;border:1px solid #99afaa;flex-shrink:0}
+[aria-pressed=true] .dot{border:4px solid var(--sea);background:white}
+.result{border-top:1px solid var(--line);padding-top:17px}
+.label{color:var(--sea);font-weight:650;font-size:13px;margin-bottom:4px}
+#reply{font-weight:600;font-size:17px;line-height:1.6}
+#result-title{margin:15px 0 5px;color:var(--gold);font-size:15px}
+#later{font-size:15px}
+#why{margin-top:12px;font-size:14px;color:var(--muted);border-left:2px solid #9dc3b8;padding-left:10px}
+.pager,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pager{border-top:1px solid var(--line);padding:11px 18px}
+.pager button{color:var(--sea);font-weight:600;border-radius:8px;min-height:42px;padding:6px 12px;font-size:15px}
+#count{font-size:14px;color:var(--muted)}
+footer{margin:19px 0 25px;font-size:13px;color:var(--muted)}
+footer a{white-space:nowrap}
+@media(max-width:1020px){
+.layout{display:block}
+aside{display:flex;justify-content:space-between;align-items:center;padding:0 0 14px}
+#menu{display:none}
+#pick{display:block;padding:8px 12px;background:white;border:1px solid var(--line);border-radius:8px;font-size:15px;min-height:44px}
+.hero{padding:19px 0}
+}
+@media(max-width:720px){
+.wrap{width:92vw}
+header{padding:16px 0 12px}
+.brand{font-size:15px;gap:7px}
+.meta,footer{font-size:12px}
+.hero{padding:18px 0 14px}
+.hero p{font-size:14px}
+.panes{display:block}
+.story{border:0;border-bottom:1px solid var(--line)}
+.story,.branch{padding:18px}
+.top{padding:14px 18px}
+h2{font-size:18px}
+#time{font-size:13px}
+#intro{margin-bottom:12px;font-size:14px}
+.msg{margin:9px 0}
+.msg:last-child{margin-bottom:0}
+.bubble{font-size:15px;padding:8px 12px}
+#pick{max-width:68vw}
+.pager{padding:10px 8px}
+.pager button{font-size:14px}
+footer{align-items:flex-start}
+}
+@media(max-width:390px){
+.top{align-items:flex-start;flex-direction:column;gap:2px}
+.meta{display:none}
+.eyebrow{letter-spacing:0}
+}
+
+header{flex-wrap:wrap}
+#tabs{display:flex;gap:4px;background:#e6ece7;border-radius:11px;padding:4px}
+#tabs a{border:0;font-size:15px;font-weight:600;line-height:1.6;padding:7px 15px;border-radius:8px}
+#tabs a[aria-current=page]{background:var(--ink);color:white}
+#tabs a:not([aria-current=page]):hover{background:white}
+[hidden]{display:none!important}
+#rhythm{display:grid;grid-template-columns:minmax(288px,.72fr) 1.28fr}
+#rhythm .story{display:grid;gap:16px;align-content:start}
+#rhythm label{display:grid;gap:5px;font-size:14px;font-weight:600}
+#rhythm select{width:100%;min-width:0;border:1px solid #a8c4ba;background:white;padding:9px 10px;font-size:15px;border-radius:8px;height:46px}
+#rhythm .story small{font-weight:400;color:var(--muted);font-size:14px}
+#rhythm h2{font-size:22px}
+#readout{padding:24px clamp(18px,3vw,38px) 14px;min-width:0}
+#sample{font-size:14px;color:var(--muted);margin:6px 0 14px}
+.track{display:grid;gap:10px;grid-template-columns:110px auto;align-items:start;border-top:1px solid var(--line);padding:17px 0}
+.track strong{font-size:15px;color:var(--sea);font-weight:600}
+.track p{font-size:15px;margin-top:5px}
+.track h3{font-size:18px}
+#explain{margin-top:15px;border:1px solid var(--line);background:#fdfdfa;padding:14px 20px;border-radius:12px;font-size:14px;color:var(--muted)}
+#explain summary{cursor:pointer;color:var(--sea);font-weight:600}
+#explain p{margin:10px 0 4px}
+@media(max-width:780px){#rhythm{grid-template-columns:1fr}#rhythm .story{border-bottom:1px solid var(--line);border-right:0}#rhythm label{min-width:0}#rhythm select{font-size:14px}.track{grid-template-columns:1fr;gap:3px;padding:12px 0}.track p{margin-top:3px}#readout{padding:16px}#rhythm .story{gap:10px}#tabs a{font-size:14px;padding:6px 10px}}
+@media(max-width:520px){#tabs{width:100%}#tabs a{flex:1;text-align:center}.meta{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><div class="brand"><span class="waves" aria-hidden="true"><b></b><b></b><b></b><b></b></span>鲸鲸原版 · 陪伴对话推演</div><nav id="tabs" aria-label="选择推演方式"><a id="tabStory" href="#stories">对话片段</a><a id="tabRun" href="#rhythm">节奏试算</a></nav></header>
+<div id="stories">
+<div class="hero"><h1>说完这一句，明天会怎样？</h1><p>换一种回答或情境，看看鲸鲸当下怎么回，以后怎么做。</p></div>
+<div class="layout">
+<aside><label for="pick" class="eyebrow">相处片段</label><nav id="menu" aria-label="切换片段"></nav><select id="pick"></select></aside>
+<main id="main">
+<div class="top"><h2 id="title"></h2><div id="time"></div></div>
+<div class="panes">
+<section class="story" aria-label="先前的对话">
+<p id="intro"></p>
+<div class="msg"><span class="name">鲸鲸</span><p class="bubble" id="one"></p></div>
+<div class="msg you"><span class="name">你</span><p class="bubble" id="two"></p></div>
+<div class="msg"><span class="name">鲸鲸</span><p class="bubble" id="three"></p></div>
+</section>
+<section class="branch" aria-labelledby="question">
+<h3 id="question"></h3><div id="opts" role="group" aria-labelledby="question"></div>
+<div class="result" role="status" aria-atomic="true">
+<p class="label" id="speaker"></p>
+<p id="reply"></p>
+<h3 id="result-title"></h3>
+<p id="later"></p><p id="why"></p>
+</div>
+</section>
+</div>
+<div class="pager"><button id="prev">← 上一段</button><span id="count"></span><button id="next">下一段 →</button></div>
+</main>
+</div>
+</div>
+<section id="simulation" hidden>
+<div class="hero"><h1>没人回，明天还来吗？</h1><p>换一组相处经历，比较普通闲聊、已约好的早安和准时提醒。</p></div>
+<main id="rhythm">
+<div class="story">
+<h2>试一试</h2>
+<label>以往的聊天节奏<select id="history"><option value="0">刚认识 · 没有足够记录</option><option value="1">常来聊天 · 通常几小时就来一次</option><option value="2">慢慢聊 · 通常隔两三天才来</option></select></label>
+<label>连续没回的普通开场<select id="silence"><option value="0">0 次</option><option value="1" selected>1 次</option><option value="2">2 次</option><option value="3">3 次或更多</option></select></label>
+<label>距上次普通开场或对话结束<select id="elapsed"><option value="24">1 天</option><option value="48" selected>2 天</option><option value="96">4 天</option><option value="192">8 天</option><option value="336">14 天</option></select></label>
+<label>这次遇到的情况<select id="condition">
+<option value="normal">平常的一天</option>
+<option value="due">正好到了约定的早安时段</option>
+<option value="last">只剩一次额度，稍后约好了问候</option>
+<option value="busy">刚刚聊过</option>
+<option value="return">对方主动回来聊了</option>
+<option value="pending">上一条还在等回复</option>
+<option value="unknown">上一条的发送结果不明</option>
+<option value="thin">这次没有合适的话题</option>
+<option value="cancel">对方只取消了早安</option>
+<option value="off">已关闭主动搭话</option>
+</select></label>
+<small>假设双方约好了早安，另设了一条准时提醒。早安一直没收到回复，普通闲聊单独计数。</small>
+</div>
+<div id="readout" role="status" aria-atomic="true">
+<h2 id="estimate"></h2>
+<p id="sample"></p>
+<section class="track"><strong>普通闲聊</strong><div><h3 id="chatState"></h3><p id="chatWhy"></p></div></section>
+<section class="track"><strong>已约好的早安</strong><div><h3 id="habitState"></h3><p id="habitWhy"></p></div></section>
+<section class="track"><strong>准时提醒</strong><div><h3 id="remState"></h3><p>由原提醒系统按已设的时间和规则处理。闲聊降频和主动搭话开关都不改动提醒。</p></div></section>
+<section class="track"><strong>选题与时机</strong><div><h3 id="webState"></h3><p id="reunion"></p></div></section>
+</div>
+</main>
+<details id="explain"><summary>这些结果怎么算出来的？</summary>
+<p>这是原版规划中的算法试算，全部使用虚构的历史。常来聊天和慢慢聊各有八条有效样本，开聊间隔中位数分别是 6 小时和 60 小时。将本人样本与四份 24 小时的初值加权，得出 12 小时和 48 小时的参考节奏。回复等待时间用同样方法估计，用第 75 百分位给慢回的人留出时间。</p>
+<p>每个已发出的普通开场等完回复窗口才记一次。一次未回，参考节奏乘二。两次未回，乘四。三次及以上暂时等用户主动回来。这里的倍数是可校准的试算参数。早安和提醒永远不参与这个计数。</p>
+<p>各项输入是独立的假设。选择已确认未回时，表示相应等待期已经结束。选择还在等回复或发送结果不明时，最新一条尚未计入。除明确指定的情况外，假设账号、时段、发送间隔均允许，有明确兴趣和可用的搜索预算。评估机会不保证实际发送。</p>
+</details>
+</section>
+<footer><span>每段可独立体验。所有对话均为示例，不联网、不发送微信，也不保存你的选择。</span><a href="整体升级计划.md">阅读完整计划 ↗</a></footer>
+<noscript>请在浏览器中启用本地脚本查看交互示例，或打开完整计划。</noscript>
+</div>
+<script>
+const scenes=[
+ {
+  "title": "一声早安",
+  "time": "周二 · 09:16",
+  "intro": "鲸鲸今天偶然来问早。你们又聊了两句，她顺口提出一个小约定。",
+  "one": "早呀，昨晚睡得怎么样？",
+  "two": "还行，刚把自己从被窝里拔出来。",
+  "three": "那我以后工作日早上都来跟你说声早安，好不好？",
+  "question": "你会怎么回答？",
+  "items": [
+   [
+    "好呀，九点以后吧",
+    "好，那我九点以后再来，周末留给你睡懒觉。",
+    "工作日 · 九点以后",
+    "下一个工作日的早晨，时段允许、你们也没刚聊过，她才来问早。约定只保留一份。",
+    "你明确接受了这次邀请，也补充了条件。"
+   ],
+   [
+    "明天可以，就一次",
+    "好，就明天。",
+    "只约了明天",
+    "明天早上合适时问候一次。后天起没有固定早安。",
+    "同意一次不代表同意每天。"
+   ],
+   [
+    "哈哈，再说吧",
+    "好，随缘睡醒，随缘碰头。",
+    "没有建立约定",
+    "不安排固定问候，也不在第二天追着确认。以后可以在自然聊天中再提。",
+    "模糊回答不能开通每日联系。"
+   ],
+   [
+    "没有回复",
+    "暂时安静。",
+    "没有建立约定",
+    "收起这次邀请，等你回来聊。哪怕过会儿你对别的话题说“好”，也不会触发它。",
+    "沉默不表示同意。",
+    true
+   ]
+  ]
+ },
+ {
+  "title": "约好之后又改口",
+  "time": "几天后 · 晚上",
+  "intro": "你们已经约好工作日九点以后问早。最近你也在和鲸鲸分享星空照片。",
+  "one": "你这张拍到山顶的雪了！",
+  "two": "对，我明天还要早起去拍一次。",
+  "three": "那你今晚得早点睡了。",
+  "question": "这时候你补了一句",
+  "items": [
+   [
+    "明天早安先别发",
+    "行，明天早上我不吵你。",
+    "跳过一次",
+    "明天不发，之后符合原条件的工作日照旧。不会攒到中午补一句。",
+    "你限定了日期，原约定仍然有效。"
+   ],
+   [
+    "以后改十点吧",
+    "好，工作日十点以后见。",
+    "修改同一条约定",
+    "旧时间失效，不会九点问一遍、十点再问一遍。",
+    "保留没被修改的工作日条件。"
+   ],
+   [
+    "以后早安就算啦",
+    "好呀，早安这事就到这儿。",
+    "早安已停止",
+    "立即取消还没发出的早安。不会换成“醒了吗”继续发。合适的星空照片仍然可以分享。",
+    "停掉一项习惯，其他偏好不受影响。"
+   ],
+   [
+    "以后都别主动找我了",
+    "好，我等你想聊的时候来。",
+    "主动联系已停止",
+    "问候、关心、分享和久别重联都停下来。你主动来聊，她照常回应。另行设置的明确提醒仍按原规则处理。",
+    "这次说的是所有主动联系。"
+   ],
+   [
+    "每天看早安，但我可能不回",
+    "好呀，你看到了就好。",
+    "继续履行约定",
+    "照旧在合适的工作日早上问候。即使连续一周没回早安，也不会因此停发或来问你为什么没回。",
+    "已接受的约定不累积普通闲聊的未回次数。"
+   ]
+  ]
+ },
+ {
+  "title": "今天想怎么被陪",
+  "time": "周三 · 晚上",
+  "intro": "你已经告诉鲸鲸明天下午有考试。今晚你心里有些乱。",
+  "one": "书都摊了一桌子了？",
+  "two": "嗯，越看越心慌，总觉得还漏了什么。",
+  "three": "那种明明看了很多，合上书又不踏实的感觉，好累。",
+  "question": "你现在更需要什么？",
+  "items": [
+   [
+    "让我说说就行",
+    "嗯，我听着。你慢慢说。",
+    "先听你说",
+    "今晚不塞复习计划。明天若没有新的情况，可以轻轻关心一次，避免给你贴上“容易焦虑”的标签。",
+    "你表达的是此刻的需要，可以随时改变。"
+   ],
+   [
+    "帮我想想怎么安排",
+    "还有多久准备睡？咱们挑最不踏实的两块，别从第一页重看了。",
+    "一起想办法",
+    "跟着你的实际时间讨论安排。不会擅自设起床提醒。",
+    "现在你主动要建议，先前的倾听方式也可以变。"
+   ],
+   [
+    "我已经好多了",
+    "那就好，今晚总算能松口气了。",
+    "担心的事已缓和",
+    "明天不再追着问昨晚的情绪。考试本身如果还没聊完，仍可适时接续。",
+    "情绪已经缓和，考试仍是独立的安排。"
+   ],
+   [
+    "这事以后别提了",
+    "好，咱们换个话题。",
+    "暂停相关关心",
+    "不再主动提这次考试和相关担心。你以后自己想聊了，她可以顺着聊。",
+    "边界覆盖同一件事，不能换个说法绕回来。"
+   ]
+  ]
+ },
+ {
+  "title": "考试结束以后",
+  "time": "周四 · 下午",
+  "intro": "设想这次考试原定下午四点结束。鲸鲸记得这件事，今天还没问过结果。",
+  "one": "明天考到几点呀？",
+  "two": "下午四点。听说最后一题很难。",
+  "three": "等你出来，咱俩再来看看这道题有多离谱。",
+  "question": "今天后来发生了什么？",
+  "items": [
+   [
+    "四点半了，还没聊过",
+    "出来啦？那道传说中的最后一题，真有那么夸张吗？",
+    "一次自然跟进",
+    "如果没回，不继续追问分数。等你接话，她能接上昨天的玩笑。",
+    "有时间依据，给你留了缓冲，也没有新的相反信息。"
+   ],
+   [
+    "下午三点，还在考试",
+    "先不发。",
+    "等待考试结束",
+    "哪怕今天还有很多次主动搭话额度，这时也先让你安心考试。",
+    "有空余次数不代表现在适合打扰。",
+    true
+   ],
+   [
+    "你先发来“考完了，挺顺的”",
+    "那太好了！昨晚那一桌子书没白摊。",
+    "在普通聊天里接住",
+    "直接聊你的结果，这次跟进已经完成。定时评估时不再发一遍。",
+    "对话解决了同一件事，新消息优先。"
+   ],
+   [
+    "考试改到下周了",
+    "那今天先缓口气吧。",
+    "原时间作废",
+    "旧候选立即取消。还不清楚下周具体哪天，就等有把握再问。",
+    "不猜日期，不照原计划问考得如何。"
+   ],
+   [
+    "你说“下午两点准时提醒我带证件”",
+    "交给提醒系统处理。",
+    "明确的提醒独立执行",
+    "创建成功才确认。主动聊天降频不影响这条提醒，考完是否自然关心再看最新情况。",
+    "准时提醒与自然关心有各自的判断依据。",
+    true
+   ]
+  ]
+ },
+ {
+  "title": "懂你的兴趣",
+  "time": "周五 · 傍晚",
+  "intro": "鲸鲸曾和你看过两张星空照。她在聊天里慢慢弄清楚，你到底喜欢的是什么。",
+  "one": "一张全是星星，另一张底下能看见山。",
+  "two": "我更喜欢第二张。",
+  "three": "是下面那道山脊让你觉得不一样吗？",
+  "question": "你的回答会怎样影响下次分享？",
+  "items": [
+   [
+    "对，带地景的我最喜欢",
+    "我也觉得，有座山在下面，才看得出天有多大。",
+    "原图或出处链接，加一句话",
+    "下次允许分享时，有合适的真实原图她可能会说“快看山尖上这点雪，刚好接住银河了。”你问出处，她能接着答。",
+    "记住具体的视觉偏好。只在合适的主动评估时少量搜索。"
+   ],
+   [
+    "我朋友喜欢，我替他挑的",
+    "原来是给他挑的，那张确实挺适合当壁纸。",
+    "不记成你的兴趣",
+    "以后不会仅凭这次对话就给你发星空资讯。",
+    "分清是谁喜欢，也分清代办和个人兴趣。"
+   ],
+   [
+    "我喜欢看，但别推给我",
+    "明白，你想看的时候咱们再聊。",
+    "可以聊，别主动发",
+    "保留你的审美偏好。你自己带照片来时可以讨论，鲸鲸不为此主动搜索或投递。",
+    "喜欢某样东西和想收到分享是两件事。"
+   ],
+   [
+    "其实现在更喜欢街拍",
+    "那你更喜欢热闹的街口，还是夜里空荡荡的小店？",
+    "更新兴趣",
+    "先撤掉还没发的星空候选，以后对街拍多留意一点。",
+    "新说法优先，旧偏好不会被永久固定。"
+   ]
+  ]
+ },
+ {
+  "title": "她也有自己的想法",
+  "time": "周末 · 闲下来时",
+  "intro": "你和鲸鲸对一张照片的构图意见不同。上次话题被打断了。",
+  "one": "我想留住左边那扇窗。",
+  "two": "我觉得裁掉干净一点。",
+  "three": "也有道理，我得再想想。",
+  "question": "后来她为什么想来找你？",
+  "items": [
+   [
+    "她想明白原因了",
+    "我知道为什么舍不得那扇窗了。留着它，才像是有人正坐在屋里看这场雨。",
+    "接着聊她自己的观点",
+    "如果你还是喜欢裁掉的版本，她可以保留不同看法，也能认真听你的理由。",
+    "源于一起看过的照片，观点属于鲸鲸，没给你编经历。"
+   ],
+   [
+    "她只是想聊两句",
+    "突然想玩个游戏，咱俩给今天这天气各起一个电影名？",
+    "一次轻松开场",
+    "近期互动自然、没有未回消息和静默限制时，偶尔可以没有正事。",
+    "聊天可以出于兴致，不需要每次都搬出记忆。"
+   ],
+   [
+    "她没有可靠的素材",
+    "这一轮没有发消息。",
+    "放下这个想法",
+    "不假装又看到了那张图，也不编一段“今天出门碰到的事”。",
+    "允许普通问候，不用它填满每一次空缺。",
+    true
+   ]
+  ]
+ },
+ {
+  "title": "遇到好看的东西",
+  "time": "另一个傍晚",
+  "intro": "鲸鲸喜欢照片里冷暖交错的光。她想分享刚看到的一张街景，与你的长期兴趣不必完全重合。",
+  "one": "我好像总会先看见照片里亮着的窗户。",
+  "two": "你还真喜欢暖色。",
+  "three": "对，尤其外面刚好是蓝调的时候。",
+  "question": "画面来自哪里？",
+  "items": [
+   [
+    "能分享的公开原图",
+    "这边一整条街都是蓝的，就它一家亮着橘色的灯。",
+    "原图配一句她的感受",
+    "发图和配文算一次主动联系。记录实际发出的内容，你可以接着问她喜欢哪里。",
+    "她确实看过画面，来源允许分享，接收者也允许收图。"
+   ],
+   [
+    "看过图，只有可靠原链接",
+    "你看最后那张，街角那盏灯一下把整张图点亮了。",
+    "保留完整出处链接",
+    "发送原始链接和一句短话。没有可用原图时，不冒充发出了图片。",
+    "短句可以精简，链接不能截断。"
+   ],
+   [
+    "别人的私人朋友圈",
+    "不转发这张照片。",
+    "保护原来的分享范围",
+    "不会把别人的生活照、名字和评论搬到私聊，也不会顺手点赞、评论。",
+    "看得到和适合分享有不同的边界。",
+    true
+   ],
+   [
+    "原图发出，配文结果不明",
+    "不再补发整组。",
+    "只记录已确认的部分",
+    "保守占用一次名额，启动器显示结果待核实。下次不能假定你已看过那句配文。",
+    "不确定是否已发时先避免重复打扰。",
+    true
+   ]
+  ]
+ },
+ {
+  "title": "好久没说话了",
+  "time": "又过了一阵子",
+  "intro": "你们聊过给雨天起电影名。现在很久没说话，鲸鲸想起了你们那个没取完的名字。",
+  "one": "雨天得有个像电影的名字。",
+  "two": "先欠着，想好再说。",
+  "three": "好，我也想一个。",
+  "question": "这段安静是怎么开始的？",
+  "items": [
+   [
+    "聊得很开心，自然停下",
+    "上回那个雨天电影名，我想叫《晾不干的星期三》。",
+    "轻轻重开一次",
+    "拿共同的玩笑开场。你没回就先放下，等你有空再说。",
+    "有共享话题，关系自然停顿，近期没有被忽略的开场。"
+   ],
+   [
+    "上两次闲聊都没回",
+    "今天先不打扰。",
+    "拉长闲聊间隔，早安照旧",
+    "上两次普通开场都没回，等到更合适的时候再考虑新话题。已经答应的早安照常发，哪怕你从来不回早安。",
+    "晨间约定独立执行。准时提醒交给提醒系统。",
+    true
+   ],
+   [
+    "你说过别主动联系",
+    "没有主动消息。",
+    "停止仍然有效",
+    "相隔再久也不会自动解开。你主动问起上次的电影名，鲸鲸仍会认真回答。",
+    "久别重联不能越过明确边界。",
+    true
+   ],
+   [
+    "你刚发来一句“在吗”",
+    "在呀，怎么啦？",
+    "先回应眼前的你",
+    "撤掉准备中的主动开场，听听你现在想说什么。",
+    "普通聊天优先，不能让旧话题打断新来信。"
+   ]
+  ]
+ }
+];
+const byId=id=>document.getElementById(id);
+const set=(id,s)=>{byId(id).textContent=s};
+const ix=n=>String(n+1).padStart(2,'0');
+const selections=scenes.map(()=>0);
+let current=0;
+function pressed(group,index){
+  [...byId(group).children].forEach((el,i)=>el.setAttribute('aria-pressed',String(i===index)));
+}
+function choose(i){
+  selections[current]=i;
+  const row=scenes[current].items[i];
+  pressed('opts',i);
+  set('speaker',row[5]?'这一次的处理':'鲸鲸可能会说');
+  set('reply',row[1]);
+  set('result-title',row[2]);
+  set('later',row[3]);
+  set('why',row[4]);
+}
+function show(i,move=false){
+  current=(i+scenes.length)%scenes.length;
+  const scene=scenes[current];
+  for (const key of ['title','time','intro','one','two','three','question']) set(key,scene[key]);
+  byId('pick').value=String(current);
+  pressed('menu',current);
+  byId('opts').replaceChildren();
+  scene.items.forEach((row,index)=>{
+    const button=document.createElement('button');
+    const dot=document.createElement('span');
+    dot.className='dot';
+    dot.setAttribute('aria-hidden','true');
+    button.append(dot,document.createTextNode(row[0]));
+    button.onclick=()=>choose(index);
+    byId('opts').append(button);
+  });
+  choose(selections[current]);
+  set('count',ix(current)+' / '+String(scenes.length).padStart(2,'0'));
+  set('prev',current===0?'← 最后一段':'← 上一段');
+  set('next',current===scenes.length-1?'回到开头 ↑':'下一段 →');
+  if(move&&byId('main').getBoundingClientRect().top<0) byId('main').scrollIntoView({block:'start'});
+}
+scenes.forEach((scene,i)=>{
+  const b=document.createElement('button');
+  const n=document.createElement('span');
+  n.className='n';
+  n.textContent=ix(i);
+  b.append(n,document.createTextNode(scene.title));
+  b.onclick=()=>show(i);
+  byId('menu').append(b);
+  byId('pick').add(new Option(ix(i)+'　'+scene.title,String(i)));
+});
+byId('pick').onchange=e=>show(Number(e.target.value));
+byId('next').onclick=()=>show(current+1,true);
+byId('prev').onclick=()=>show(current-1,true);
+show(0);
+function tendency(values,prior,p){
+  const samples=values.slice(-12).filter(v=>Number.isFinite(v)&&v>0).sort((a,b)=>a-b);
+  const n=samples.length;
+  if(!n)return prior;
+  const middle=p===0.5?(samples[Math.floor((n-1)/2)]+samples[Math.floor(n/2)])/2:samples[Math.ceil(n*p)-1];
+  return (4*prior+n*middle)/(4+n);
+}
+function rhythm(history){
+  const gap=tendency(history.gaps,24,0.5);
+  const wait=Math.max(1,tendency(history.delays,6,0.75));
+  return {gap,wait,invite:Math.min(48,2*wait),reconnect:Math.max(3*gap,2*wait)};
+}
+function decide(input){
+  const {gap,wait,invite,reconnect}=rhythm(input);
+  const reserved=input.agreed&&input.habitDue&&!input.doneToday;
+  const eligible=input.enabled&&input.safe&&!input.busy&&input.left>0;
+  const habit=!input.agreed?'noHabit':input.doneToday?'done':!input.enabled||!input.safe?'blocked':!input.habitDue?'later':!eligible?'blocked':'honor';
+  const reminder=input.reminderDue?'reminder':'noReminder';
+  const n=input.replied?0:input.unanswered;
+  const minWait=Math.max(input.minGap, Math.max(gap,wait)*Math.pow(2,n));
+  const ordinary=!eligible?'blocked':reserved?'priority':input.uncertain?'unknown':input.pending?'pending':
+    n>=3?'rest':input.replied?'fresh':input.left<=input.reservedLater?'reserved':
+    input.elapsed<minWait?'slow':!input.worthwhile||n>=2&&!input.strong||n>=1&&input.generic?'quiet':'review';
+  const search=ordinary==='review'&&n===0&&input.maySearch&&input.interest&&input.quota>0&&
+     !input.hasLocal&&input.sinceSearch>=gap*Math.pow(2,Math.min(input.misses,3));
+  const rejoin=ordinary==='review'&&!input.rejoined&&n===0&&input.elapsed>=reconnect;
+  return {gap,wait,invite,reconnect,habit,reminder,ordinary,search,n,minWait,rejoin};
+}
+const histories=[
+ {gaps:[],delays:[]},
+ {gaps:[4,5,6,5,6,6,8,10],delays:[0.5,1,1,2,1,1.5,2.5,4]},
+ {gaps:[36,48,54,60,60,72,80,96],delays:[4,10,12,18,20,24,34,38]}
+];
+function scenario(profile,n,elapsed,condition){
+  return {...histories[profile], enabled:condition!=='off',safe:true,busy:condition==='busy',left:condition==='last'?1:4,
+    agreed:condition!=='cancel',habitDue:condition==='due',doneToday:false,reminderDue:true,unanswered:n,
+    replied:condition==='return',pending:condition==='pending',uncertain:condition==='unknown',minGap:1.5,elapsed,
+    worthwhile:condition!=='thin',strong:true,generic:false,rejoined:false,reservedLater:condition==='last'?1:0,maySearch:true,interest:true,
+    quota:2,hasLocal:false,sinceSearch:240,misses:0};
+}
+function fmt(hours){
+  if(hours>=24&&hours%24===0)return hours/24+' 天';
+  const minutes=Math.round(hours*60);
+  return Math.floor(minutes/60)+' 小时'+(minutes%60?' '+minutes%60+' 分钟':'');
+}
+function calculate(){
+  const profile=Number(byId('history').value);
+  const event=byId('condition').value;
+  const input=scenario(profile,Number(byId('silence').value),Number(byId('elapsed').value),event);
+  const r=decide(input);
+  set('estimate','平常约每 '+fmt(r.gap)+' 聊一次');
+  set('sample','回复至少等 '+fmt(r.wait)+' · '+(profile?'根据 8 组虚构记录估计':'使用初始值，随互动更新')+' · 已计未回 '+r.n+' 次');
+  const messages={
+   blocked:['现在不主动开场',event==='off'?'主动搭话已关闭，等用户再次开启。':'刚刚聊过，先让这段对话自然结束。'],
+   priority:['让这一次问候先来','现在是约好的早安时间，不把其他闲聊夹带进去。'],
+   unknown:['先核实上次是否发出','不当成用户没回，也不把那一条再发一次。'],
+   pending:['先给对方一点时间','上一条尚未等满回复窗口，不能因为每分钟检查一次就反复累计未回。'],
+   rest:['等对方主动回来','几次开场都没有回应，暂停闲聊和重联。相隔再久也不会用另一个话题追问。'],
+   fresh:['先接住这次来信','对方主动回来聊天了。普通未回次数归零，先听对方要说什么，不立刻插入另一条开场。'],
+   reserved:['把最后一次留给约定','今天只剩一次额度，优先给已经答应的问候。'],
+   slow:['至少再等 '+fmt(Math.max(0,r.minWait-input.elapsed)),'本次至少间隔 '+fmt(r.minWait)+'，已经过去 '+fmt(input.elapsed)+'。之后还得看时段、额度和有没有值得聊的事。'],
+   quiet:['这一轮就不发了','这次没有合适的内容。不拿固定问候填满剩余次数。'],
+   review:['现在可以评估话题','最早间隔 '+fmt(r.minWait)+' 已经过了。'+(r.n?'只考虑已有的具体话题，越久没回越要克制。':'有合适的事再开口。')+'实际发出前再次检查。']
+  };
+  const states={
+   noHabit:['已经取消早安','只停止早安，其他允许的联系不受影响。'],
+   honor:['今天依然按约问早','到约定时段且条件允许，就发送这次问候。一直没回早安，也不影响下一次。'],
+   later:['继续按约问早','不会因为没有回复而减少或停止。'+(event==='busy'||event==='return'?'刚聊过先不另发，今天若已道早安就算完成。':'下一次按约定条件执行。')],
+   blocked:['本次暂停，约定保留','遵守总开关和可用时段。不会为错过的早安补发。'],
+   done:['今天已经问过了','明天照旧。']
+  };
+
+  const chat=messages[r.ordinary],habit=states[r.habit];
+  set('chatState',chat[0]);set('chatWhy',chat[1]);set('habitState',habit[0]);set('habitWhy',habit[1]);
+  set('remState',r.reminder==='reminder'?'继续由提醒系统处理':'本次没有提醒');
+  set('webState',r.search?'有需要才少量检索':'不为这次闲聊联网');
+  set('reunion',r.n?'没有回应的开场不能换成久别重联再试。':r.rejoin?'如果上次自然聊完，可以考虑用一个共同的话题重开一次。':'自然停顿约 '+fmt(r.reconnect)+' 后才考虑重联。习惯邀请只在话题没变且不超过 '+fmt(r.invite)+' 时接受简短答复。');
+}
+function switchPage(){
+  const sim=location.hash==='#rhythm';
+  byId('simulation').hidden=!sim;
+  byId('stories').hidden=sim;
+  for(const [id,on] of [['tabStory',!sim],['tabRun',sim]])byId(id).setAttribute('aria-current',on?'page':'false');
+  if(sim)calculate();
+  window.scrollTo(0,0);
+}
+for(const id of ['history','silence','elapsed','condition'])byId(id).addEventListener('change',calculate);
+window.addEventListener('hashchange',switchPage);
+switchPage();
+</script>
+</body>
+</html>
