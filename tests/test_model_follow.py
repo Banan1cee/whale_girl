@@ -81,7 +81,7 @@ class FollowTests(unittest.TestCase):
         tree = ast.parse((ROOT / 'bridge/receiver_mixin.py').read_text(encoding='utf-8-sig'))
         method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'transcribe_voice')
         sample = self.root / 'sample.silk'
-        sample.write_bytes(b'fixture-not-user-audio')
+        sample.write_bytes(b'\x02#!SILK_V3fixture-not-user-audio')
         media = SimpleNamespace(download_voice=Mock(return_value=str(sample)))
         current = dict(VOICE_ENABLED=True, VOICE_API_KEY='unit-first', VOICE_MODEL='',
                        VOICE_PROVIDER='deepseek', VOICE_BASE_URL='https://api.deepseek.com/v1/tools/asr',
@@ -93,16 +93,19 @@ class FollowTests(unittest.TestCase):
         exec(compile(ast.Module(body=[method], type_ignores=[]), 'fixture_receiver', 'exec'), scope)
         runtime = SimpleNamespace(_get_media=lambda: media)
         codec = SimpleNamespace(decode=lambda src, dst, rate: dst.write(bytes(32000)))
-        with patch.dict(sys.modules, {'pysilk': codec}):
+        with patch.dict(sys.modules, {'pysilk': codec}), patch.object(sys, 'path', [str(ROOT / 'bridge'), *sys.path]):
             self.assertEqual(scope['transcribe_voice'](runtime, {'username': 'fixture-chat', 'local_id': 1}), '你好')
             self.assertEqual(g.asr_transcribe.call_args.args[1], 'unit-first')
             current['VOICE_API_KEY'] = 'unit-second'
             self.assertEqual(scope['transcribe_voice'](runtime, {'username': 'fixture-chat', 'local_id': 2}), '你好')
             self.assertEqual(g.asr_transcribe.call_args.args[1], 'unit-second')
             self.assertFalse(sample.with_suffix('.wav').exists())
+            sample.write_bytes(b'unknown-audio')
+            self.assertEqual(scope['transcribe_voice'](runtime, {'username': 'fixture-chat', 'local_id': 3}), '')
+            self.assertEqual(g.asr_transcribe.call_count, 2)
             current['VOICE_ENABLED'] = False
             self.assertEqual(scope['transcribe_voice'](runtime, {}), '')
-            self.assertEqual(media.download_voice.call_count, 2)
+            self.assertEqual(media.download_voice.call_count, 3)
 
 
 class DecoderBuildTests(unittest.TestCase):

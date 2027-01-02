@@ -169,6 +169,8 @@ $ffmpegArtifactHash = Assert-FFmpegBinary $ffmpegArtifact ([string]$ffmpegLock.v
 # 在复制或命中缓存之前校验真实转码，避免坏产物覆盖可用的运行环境。
 & python -B (Join-Path $root 'scripts\ffmpeg\verify_runtime.py') --exe $ffmpegArtifact
 if ($LASTEXITCODE -ne 0) { Fail 'FFmpeg 组件、依赖或 wxgf 转码验证未通过（构建机需要 Pillow）' }
+$opusHash = Get-Sha256 (Join-Path $runtime 'opus\whale_opus.dll')
+$null = Get-Sha256 (Join-Path $runtime 'opus\COPYING')
 $vendorHash = (Get-FileHash $vendorManifest -Algorithm SHA256).Hash.ToLower()
 $nodeVersion = 'v24.24.0'
 $cv2Compat = Join-Path $root 'bridge\compat\cv2'
@@ -185,7 +187,7 @@ $cv2Hash = [BitConverter]::ToString($cv2Sha.ComputeHash(
 )).Replace('-', '').ToLowerInvariant()
 $cv2Sha.Dispose()
 $pruneHash = Get-Sha256 (Join-Path $root 'scripts\prune-runtime.js')
-$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|cv2=$cv2Hash|node=$nodeVersion|ffmpeg=$($ffmpegLock.version):$ffmpegArtifactHash|prune=$pruneHash|schema=7"
+$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|cv2=$cv2Hash|opus=$opusHash|node=$nodeVersion|ffmpeg=$($ffmpegLock.version):$ffmpegArtifactHash|prune=$pruneHash|schema=7"
 $checkCode = "import cv2, pyautogui, numpy as np, wechatauto, psutil, win32com, comtypes, uiautomation, pysilk; import winrt.windows.media.ocr, winrt.windows.graphics.imaging, winrt.windows.storage.streams, winrt.windows.devices.enumeration, winrt.windows.media.devices, winrt.windows.foundation, winrt.windows.foundation.collections, winrt.windows.media.playback; gray = cv2.cvtColor(np.zeros((12, 12, 3), np.uint8), cv2.COLOR_RGB2GRAY); assert cv2.matchTemplate(gray, cv2.resize(gray, (5, 5)), cv2.TM_CCOEFF_NORMED).shape == (8, 8); print('imports ok, wechatauto ' + str(getattr(wechatauto, '__version__', '')))"
 $marker = Join-Path $runtime '.built'
 $cachedFfmpegOk = (Test-Path -LiteralPath $ffmpegDest -PathType Leaf) -and
@@ -463,6 +465,7 @@ $manifest = [ordered]@{
     sha256       = $installedFfmpegHash
     path         = 'runtime/ffmpeg/bin/ffmpeg.exe'
   }
+  opus     = [ordered]@{ version = '1.6.1'; sha256 = $opusHash; path = 'runtime/opus/whale_opus.dll' }
   packages = $packagesObj
   compat   = [ordered]@{ cv2 = $cv2Hash }
   pruning  = [ordered]@{ profile = 1; scriptSha256 = $pruneHash }

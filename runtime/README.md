@@ -4,6 +4,7 @@
 
 - `node.exe`：Node.js 24.24.0，许可见 `NODE-LICENSE.txt`。
 - `python/`：CPython 3.12.10 embeddable 与桥接依赖，许可见 `python/LICENSE.txt` 和各包的 `dist-info`。
+- `opus/whale_opus.dll`：libopus 1.6.1，仅保留微信语音解码需要的入口，许可见 `opus/COPYING`。
 - `ffmpeg/bin/ffmpeg.exe`：FFmpeg 9.1，仅用于微信图片转换；构建信息见 `ffmpeg/build-info.json`，来源和许可见 `docs/NOTICE.md` 及 `docs/licenses/FFmpeg-LGPL-2.1.txt`。
 - `manifest.json`、`runtime-id.txt`：组件版本、指纹及精简升级包匹配标识。
 - `files.sha256.json`：所有随仓库分发文件的 SHA-256，用于发现缺文件和意外修改。

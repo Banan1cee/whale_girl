@@ -732,15 +732,14 @@ class ReceiverMixin:
                 from media_status import diagnostic
                 G.log('语音未取到：' + diagnostic(self._get_media(), 'voice', user, lid, shard))
                 return ''
+            from voice_decode import VoiceDecodeError, decode_voice
             try:
-                import pysilk
-            except Exception:
-                G.log('缺少 pysilk，装一下：pip install silk-python')
+                with open(path, 'rb') as f:
+                    raw = decode_voice(f, G.VOICE_SAMPLE_RATE, voice['VOICE_MAX_SECONDS'])
+            except VoiceDecodeError as exc:
+                msg['_media_fail'] = str(exc)
+                G.log_throttled('voice-decode:' + str(exc), '语音解码失败 reason=' + str(exc))
                 return ''
-            pcm = io.BytesIO()
-            with open(path, 'rb') as f:
-                pysilk.decode(f, pcm, G.VOICE_SAMPLE_RATE)
-            raw = pcm.getvalue()
             seconds = len(raw) / float(G.VOICE_SAMPLE_RATE * 2)
             if seconds < 0.3:
                 G.log('语音太短（%.1fs），跳过' % seconds)
@@ -748,27 +747,22 @@ class ReceiverMixin:
             if seconds > voice['VOICE_MAX_SECONDS']:
                 G.log('语音太长（%.0fs > %.0fs），跳过' % (seconds, voice['VOICE_MAX_SECONDS']))
                 return ''
-            wav_path = G.os.path.splitext(path)[0] + '.wav'
-            try:
-                with wave.open(wav_path, 'wb') as w:
-                    w.setnchannels(1)
-                    w.setsampwidth(2)
-                    w.setframerate(G.VOICE_SAMPLE_RATE)
-                    w.writeframes(raw)
-                with open(wav_path, 'rb') as f:
-                    text = G.asr_transcribe(f.read(), voice['VOICE_API_KEY'], voice['VOICE_MODEL'], voice['VOICE_BASE_URL'], voice['VOICE_TIMEOUT'], voice.get('VOICE_PROVIDER', G.VOICE_PROVIDER))
-            finally:
-                try:
-                    G.os.remove(wav_path)
-                except Exception:
-                    pass
+            wav = io.BytesIO()
+            with wave.open(wav, 'wb') as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(G.VOICE_SAMPLE_RATE)
+                w.writeframes(raw)
+            text = G.asr_transcribe(wav.getvalue(), voice['VOICE_API_KEY'], voice['VOICE_MODEL'],
+                                    voice['VOICE_BASE_URL'], voice['VOICE_TIMEOUT'],
+                                    voice.get('VOICE_PROVIDER', G.VOICE_PROVIDER))
             text = G.clean_transcript(text)
-            G.log('语音识别（%.1fs）：%s' % (seconds, G.safe_text(text) if text else '（空）'))
+            G.log('语音识别（%.1fs）：%d 字' % (seconds, len(text or '')))
             return text
         except Exception as e:
             if isinstance(msg, dict):
                 msg['_media_fail'] = type(e).__name__
-            G.log_throttled('voice-fail:' + type(e).__name__, '语音识别失败：', repr(e))
+            G.log_throttled('voice-fail:' + type(e).__name__, '语音识别失败 type=' + type(e).__name__)
             return ''
 
     def _report_delivery(self, delivery_id, headers, reason='rate_limited'):

@@ -61,6 +61,12 @@
 
 如果你再分发本项目，请同时保留上述第三方组件的许可证和版权声明。
 
+### libopus 1.6.1
+
+Windows 的微信语音接收使用 [Xiph.Org 的 libopus](https://opus-codec.org/downloads/)。[许可与专利声明](../runtime/opus/COPYING)随解码库分发。构建脚本仅将断言中的源文件路径替换为组件名，保留检查与行号。
+
+源码为 [opus-1.6.1.tar.gz](https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz)，SHA-256 为 `6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1`。在 VS 2022 x64 开发者 PowerShell 中使用 CMake、Ninja 和 MSVC，运行 `./scripts/build-opus.ps1 -Archive <压缩包路径> -Output <新目录>`。将生成的 DLL 和 COPYING 一起放入 `runtime/opus/`，核对运行库清单并运行 `node scripts/runtime-integrity.js --write`。
+
 ### FFmpeg 9.1
 
 - 官方源码：<https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>

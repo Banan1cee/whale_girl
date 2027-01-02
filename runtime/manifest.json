@@ -17,6 +17,11 @@
     "sha256": "78e3d828674012c84478cf8955183c1821a2b9fcbb3326c097488cc13e56ff24",
     "path": "runtime/ffmpeg/bin/ffmpeg.exe"
   },
+  "opus": {
+    "version": "1.6.1",
+    "sha256": "85235831d858634cbfdc5e243e72b4ad6be8af11e520cd88747a5124c731d5e7",
+    "path": "runtime/opus/whale_opus.dll"
+  },
   "packages": {
     "certifi": "2026.11.20",
     "cffi": "2.1.1",

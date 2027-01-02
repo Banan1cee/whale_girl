@@ -30,6 +30,10 @@ function runtimeId(root, actual) {
   for (const [component, rel] of [['node', 'node.exe'], ['python', 'python/python.exe'], ['ffmpeg', 'ffmpeg/bin/ffmpeg.exe']]) {
     if (manifest[component]?.sha256 !== actual[rel]) throw new Error(`运行库版本清单不匹配：${component}`);
   }
+  if (manifest.opus && (!actual['opus/COPYING'] || !actual['opus/whale_opus.dll']
+      || manifest.opus.sha256 !== actual['opus/whale_opus.dll'])) {
+    throw new Error('Opus 解码器或许可缺失，或版本清单不匹配');
+  }
   // 同版本的桥接依赖也会变。标识覆盖实际文件，排除自身、文档和每次重建都会变的统计值。
   const { builtAt, sizes, ...components } = manifest;
   const files = Object.keys(actual).sort()

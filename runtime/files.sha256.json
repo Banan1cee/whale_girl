@@ -1,9 +1,11 @@
 {
   "ffmpeg/bin/ffmpeg.exe": "78e3d828674012c84478cf8955183c1821a2b9fcbb3326c097488cc13e56ff24",
   "ffmpeg/build-info.json": "b49a019a32173849e1d3713cd750ca8fce8bc55f0c0a84bb014d1100b0ddc8cf",
-  "manifest.json": "7fcb404a2cf540ca0e2f20d580a65bb066bc433cce2ad0354b26aef6b8b37f56",
+  "manifest.json": "dd2a4090e65f1c7c2c462b4afb60bca87d30b9d5511dae6524ee9ca9e769e0b2",
   "NODE-LICENSE.txt": "64baf6633cdbe45fcb8c0cabcb9c278b325b1ff1f828b51481d4e4e2b4c8c7c6",
   "node.exe": "48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e",
+  "opus/COPYING": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+  "opus/whale_opus.dll": "85235831d858634cbfdc5e243e72b4ad6be8af11e520cd88747a5124c731d5e7",
   "python/_asyncio.pyd": "c77de90cad749087a0c5dc5e19d78d24f6ef44e7e5ac19b8420cfc0cea62395d",
   "python/_bz2.pyd": "65f610646d10d5babea080e060d244b546ec52c54012e5e937dc72dcc2e2e7bc",
   "python/_ctypes.pyd": "0e56107a891100535f2da79d85a5ae65ff1227b4765bd108f8593ac1a1110d81",
@@ -1647,6 +1649,6 @@
   "python/vcruntime140_1.dll": "6a99bc0128e0c7d6cbbf615fcc26909565e17d4ca3451b97f8987f9c6acbc6c8",
   "python/vcruntime140.dll": "052ad6a20d375957e82aa6a3c441ea548d89be0981516ca7eb306e063d5027f4",
   "python/winsound.pyd": "100e8d676777603c7258daf9b2f23ef001f09f1596d8708de359326fff72bddd",
-  "README.md": "6af23a5655fb11afecb9cb2871423c6c91bce5cb1650d4a68a24c8dccd227325",
-  "runtime-id.txt": "9d886cca31e74df90f1a149774315c7a8063f16f2488b2527127e6066c4753de"
+  "README.md": "88cde98c58fa3e167ecab0f74bfa7722fd04e697b2352c5e8fb56bfa002ad4e6",
+  "runtime-id.txt": "b27cfa7e028ca6b1ae5705e2a8664afcdb30372f52dec8fb60aa892e3b15d5cc"
 }
