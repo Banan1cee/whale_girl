@@ -89,20 +89,11 @@ function popupSummary(changelog, version) {
   return lines.join('\n');
 }
 
-const MODULE_LABEL = /^- 【([^】\r\n]+)】(?=\S)/;
-
-function groupedFixes(bullets) {
-  const modules = new Map();
-  for (const bullet of bullets) {
-    const label = bullet.match(MODULE_LABEL);
-    const name = label?.[1] || '其他';
-    if (!modules.has(name)) modules.set(name, []);
-    modules.get(name).push(label ? '- ' + bullet.slice(label[0].length) : bullet);
-  }
-  return [...modules].map(([name, items]) => '#### ' + name + '\n\n' + items.join('\n')).join('\n\n');
+function installGuidance({ buildSlim = true } = {}) {
+  return buildSlim ? INSTALL_GUIDANCE : FULL_GUIDANCE;
 }
 
-function releaseNotes(changelog, version, { buildSlim = true } = {}) {
+function releaseNotes(changelog, version, plan) {
   const list = entries(changelog);
   const start = find(list, version);
   const current = list[start];
@@ -128,14 +119,22 @@ function releaseNotes(changelog, version, { buildSlim = true } = {}) {
   }
   const output = [];
   for (const [name, bullets] of groups) {
-    if (!bullets.size) continue;
-    const items = [...bullets];
-    const grouped = name === '修复' && items.every(line => line.startsWith('- ')) && items.some(line => MODULE_LABEL.test(line));
-    // 引用块与列表之间需要空行，防止升级提醒吞掉后面的功能条目。
-    if (/^>/m.test(items[0]) && items.length > 1 && !items[0].startsWith('- ')) items[0] += '\n';
-    output.push('### ' + name + '\n\n' + (grouped ? groupedFixes(items) : items.join('\n')));
+    if (bullets.size) output.push('### ' + name + '\n\n' + [...bullets].join('\n'));
   }
-  return [...output, ...other, buildSlim ? INSTALL_GUIDANCE : FULL_GUIDANCE].join('\n\n');
+  return [...output, ...other, installGuidance(plan)].join('\n\n');
+}
+
+function githubBody(id, details, plan) {
+  const tag = 'windows-v' + id;
+  const header = releaseBanner(tag)?.markdown || '';
+  const file = path.join(__dirname, 'release-copy', tag + '.md');
+  if (!fs.existsSync(file)) return header + details;
+  // 短文仅用于发布页，安装说明始终按本次实际生成的附件决定。
+  const copy = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').trim();
+  if (!copy || /^### (安装说明|更新弹窗|开发记录)/m.test(copy)) {
+    throw new Error('请核对发布页文案 ' + tag);
+  }
+  return header + copy + '\n\n' + installGuidance(plan);
 }
 
 function checkRelease(changelog, current, published) {
@@ -174,8 +173,8 @@ if (require.main === module) {
       const id = (version || '').replace(/^v/, '');
       const packages = options.indexOf('--packages');
       const plan = notesPlan(id, packages >= 0 ? options[packages + 1] : null);
-      const banner = options.includes('--github') && releaseBanner('windows-v' + id);
-      process.stdout.write((banner?.markdown || '') + releaseNotes(changelog, id, plan) + '\n');
+      const details = releaseNotes(changelog, id, plan);
+      process.stdout.write((options.includes('--github') ? githubBody(id, details, plan) : details) + '\n');
     }
   }
   catch (err) { console.error(err.message); process.exitCode = 1; }

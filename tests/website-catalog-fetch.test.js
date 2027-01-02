@@ -34,13 +34,14 @@ test('Windows 只发完整包时官网仍同步校验过的运行库标识', asy
   mockFetch(t, { v5: [] });
   const original = global.fetch;
   const runtimeId = 'b'.repeat(64);
-  const bytes = Buffer.from(JSON.stringify({ runtime_id: runtimeId }));
+  const bytes = Buffer.from(JSON.stringify({ runtime_id: runtimeId, release_details: '启动器完整说明' }));
   const digest = 'sha256:' + require('node:crypto').createHash('sha256').update(bytes).digest('hex');
   global.fetch = async url => {
     if (String(url).endsWith('/release-manifest.json')) return new Response(bytes);
     const response = await original(url);
     if (String(url).includes('/releases?')) {
       const [release] = await response.json();
+      release.body = '发布页短文';
       for (const asset of release.assets) asset.digest = digest;
     }
     return response;
@@ -51,8 +52,11 @@ test('Windows 只发完整包时官网仍同步校验过的运行库标识', asy
   buildSite({ root: path.resolve(__dirname, '..'), output, data });
   const windows = JSON.parse(fs.readFileSync(path.join(output, 'updates/windows.json'), 'utf8'));
   assert.equal(windows.runtime_id, runtimeId);
+  assert.equal(windows.release_details, '启动器完整说明');
   assert.deepEqual(Object.keys(windows.packages), ['full']);
   const page = fs.readFileSync(path.join(output, 'downloads/windows-v4.2.2/index.html'), 'utf8');
+  assert.match(page, /发布页短文/);
+  assert.doesNotMatch(page, /启动器完整说明/);
   assert.match(page, /完整包 · 首次安装、覆盖升级或修复运行环境/);
   assert.doesNotMatch(page, /-slim\.exe/);
 });

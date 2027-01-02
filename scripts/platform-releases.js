@@ -70,9 +70,11 @@ function platformFeeds(releases, { desktop = false } = {}) {
     }
     const images = platform === 'docker' && imageReferences(version, item.images);
     const runtime = platform === 'windows' && /^[a-f0-9]{64}$/.test(item.runtime_id);
+    const details = platform === 'windows' && typeof item.manifestDetails === 'string'
+      ? item.manifestDetails : releaseContent(item).body;
     feeds[platform] = { platform, latest: version, tag: item.tag_name, files, packages,
       ...(images ? { images } : {}), ...(runtime ? { runtime_id: item.runtime_id } : {}),
-      release_notes: String(item.name || item.tag_name), release_details: releaseContent(item).body.slice(0, 32000) };
+      release_notes: String(item.name || item.tag_name), release_details: details.slice(0, 32000) };
   }
   return feeds;
 }

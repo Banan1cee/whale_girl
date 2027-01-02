@@ -116,6 +116,10 @@ for (const target of ['4.8.0', '4.10.0']) test(target + ' 实际运行标签步�
   const read = file => fs.readFileSync(path.join(root, 'artifacts/setup', file), 'utf8');
   const run = title => step(title).split('        run: |\n')[1].replace(/^          /gm, '');
   write('package.json', JSON.stringify({ version: target }));
+  if (target === '4.10.0') {
+    fs.mkdirSync(path.join(root, 'scripts/release-copy'));
+    write('scripts/release-copy/windows-v4.10.0.md', '### 改进\n\n- 发布页短文。');
+  }
   write('scripts/release-update-policy.json', '{}');
   write('docs/CHANGELOG.md', '## ' + target + '\n\n### 更新弹窗留言\n\n新年好！\n\n### 改进\n\n- 更新运行库。');
   write('artifacts/setup/whale-girl-' + target + '-setup.exe', 'full');
@@ -150,7 +154,10 @@ for (const target of ['4.8.0', '4.10.0']) test(target + ' 实际运行标签步�
     const body = read('release-body.md');
     if (target === '4.10.0') {
       assert.ok(body.startsWith('[![鲸鲸新版本 4.10]'));
-      assert.ok(body.endsWith('\n\n' + candidate.release_details));
+      assert.match(body, /发布页短文/);
+      assert.doesNotMatch(body, /更新运行库。/);
+      assert.match(candidate.release_details, /更新运行库。/);
+      assert.equal(body.slice(body.indexOf('### 安装说明')), candidate.release_details.slice(candidate.release_details.indexOf('### 安装说明')));
     } else assert.equal(body, candidate.release_details);
     assert.equal(candidate.release_details.includes('-slim'), buildSlim);
     // 正式发布回写后，重新预览该版仍要反映已发布的附件。

@@ -100,8 +100,13 @@ async function fetchData(token = process.env.GH_TOKEN) {
       throw new Error(name + ' 校验失败');
     }
     const metadata = JSON.parse(bytes.toString('utf8'));
-    if (feed.platform === 'windows') item.runtime_id = metadata.runtime_id;
-    else item.images = metadata.images;
+    if (feed.platform === 'windows') {
+      item.runtime_id = metadata.runtime_id;
+      // GitHub 正文可单独精简，更新源优先保留已校验清单中的完整说明。
+      if (typeof metadata.release_details === 'string' && metadata.release_details.trim()) {
+        item.manifestDetails = metadata.release_details;
+      }
+    } else item.images = metadata.images;
   }
   const latest = releases.find(item => item.tag_name === windows.tag);
   if (!latest) throw new Error('缺少可下载的 Windows 正式版');
