@@ -100,7 +100,11 @@ async function main() {
     buildSite({ root, output, data });
     const read = file => fs.readFileSync(path.join(output, file), 'utf8');
     const home = read('index.html');
-    assert.match(home, /名单暂未同步/);
+    const initialSupport = read('support/index.html');
+    const giving = initialSupport.match(/<section class="support-hero">([\s\S]*?)<\/section>/)?.[1] || '';
+    assert.ok(!giving.includes('whale.svg'), '打赏区域移除鲸鱼插画');
+    assert.match(giving, /giving-actions[\s\S]*通过爱发电支持团队[\s\S]*查看打赏公示/);
+    assert.ok(initialSupport.includes('名单暂未同步') && !home.includes('名单暂未同步'), '快照缺失只在支持页提示');
     assert.ok(home.includes('id="letter-title">鲸鲸回家了</h2>'));
     assert.ok(home.includes('谢谢你们这段时间的不离不弃。'));
     assert.ok(home.includes('href="https://github.com/Banan1cee/whale_girl">前往已恢复的主仓库'));
@@ -108,16 +112,21 @@ async function main() {
     buildSite({ root, output, data: { ...data, supporters: { ...synced.snapshot, syncedAt: previous.syncedAt } } });
     const updatedHome = read('index.html');
     const updatedLedger = read('support/transparency/index.html');
-    assert.match(updatedLedger, /id="public-supporters"/);
-    assert.match(updatedLedger, /2 位公开支持者/);
-    assert.match(updatedLedger, /<li>公开榜单的匿名显示名<\/li><li>&lt;公开昵称&gt;<\/li>/);
-    assert.match(updatedLedger, /datetime="2026-11-12T20:00:00\.000Z"/);
+    const supportPage = read('support/index.html');
+    assert.match(supportPage, /class="support-hero"[\s\S]*id="public-supporters"[\s\S]*参与社区/);
+    assert.match(supportPage, /2 位公开支持者/);
+    assert.match(supportPage, /<ol [^>]*从早到晚[^>]*><li>公开榜单的匿名显示名<\/li><li>&lt;公开昵称&gt;<\/li><\/ol>/);
+    assert.match(supportPage, /datetime="2026-11-12T20:00:00\.000Z">[^<]*04:00<\/time>（北京时间）/);
+    assert.match(supportPage, /https:\/\/ifdian\.net\/a\/Banan1ce\?tab=sponsor/);
+    assert.doesNotMatch(supportPage, /不公开的字段|不公开的头像字段/);
+    for (const page of [updatedHome, updatedLedger]) {
+      assert.ok(!/support-pages|公开榜单的匿名显示名|&lt;公开昵称&gt;|最近同步于/.test(page), '首页和公示页不再重复名单');
+    }
+    assert.match(updatedLedger, /href="\.\.\/#public-supporters"/);
     assert.doesNotMatch(updatedLedger, /暂未公布|<table|filter-status/);
-    assert.match(updatedHome, /<ol [^>]*从早到晚[^>]*><li>公开榜单的匿名显示名<\/li><li>&lt;公开昵称&gt;<\/li><\/ol>/);
-    assert.match(updatedHome, /<li>&lt;公开昵称&gt;<\/li>/);
-    assert.match(updatedHome, /datetime="2026-11-12T20:00:00\.000Z">[^<]*04:00<\/time>（北京时间）/);
     assert.deepEqual(JSON.parse(read('supporters.json')), { syncedAt: previous.syncedAt, names: [older.name, recent.name] });
-    assert.doesNotMatch(updatedHome, /不公开的字段|不公开的头像字段/);
+    buildSite({ root, output, data: { ...data, supporters: { names: [], syncedAt: previous.syncedAt } } });
+    assert.match(read('support/index.html'), /当前没有公开的支持者名单/);
     buildSite({ root, output, data });
     assert.equal(fs.existsSync(path.join(output, 'supporters.json')), false, '输出复用时移除旧快照');
     const latestPage = read('downloads/windows-v4.3.0/index.html');
@@ -182,8 +191,6 @@ async function main() {
     assert.doesNotMatch(team, /已关闭 Issue|已合并 PR/);
     assert.match(team, /反馈微信消息无法发送/);
     assert.match(team, /语音发送支持 DeepSeek TTS/);
-    assert.match(updatedHome, /transparency\/#public-supporters/);
-    assert.match(read('support/index.html'), /support-hero[\s\S]*通过爱发电支持团队[\s\S]*查看打赏公示/);
     assert.ok(home.includes('class="repo-star" href="https://github.com/Banan1cee/whale_girl"'));
     assert.ok(!home.includes('class="star-count"'), '没有 Star 数据时仍保留仓库入口');
     assert.ok(home.includes('--seaside-preview:url(data:image/jpeg;base64,'));
@@ -238,6 +245,8 @@ async function main() {
           assert.match(header, /id="theme-toggle"[\s\S]*class="repo-star" href="https:\/\/github\.com\/Banan1cee\/whale_girl"[^>]*>[^<]*GitHub[\s\S]*?<\/a>\s*<a class="button small"[^>]*>免费下载/);
           assert.equal((header.match(/aria-current="page"/g) || []).length, 1);
           assert.match(footer, /class="footer-links"[\s\S]*打赏致谢[\s\S]*打赏公示[\s\S]*隐私说明[\s\S]*开源许可/);
+          const thanksLink = footer.match(/href="([^"]+)#public-supporters">打赏致谢/);
+          assert.ok(thanksLink && path.resolve(path.dirname(file), thanksLink[1]) === path.resolve(output, 'support'), file);
           assert.doesNotMatch(footer, /class="text-link"|>GitHub/);
           for (const match of html.matchAll(/(?:href|src)="([^"#]+)"/g)) {
             const url = match[1].split('#')[0];
@@ -294,7 +303,8 @@ async function main() {
       { id: 'tip-example-b', date: '2026-10-12', amountMinor: 20, currency: 'CNY', consent: true, name: '<示意昵称>', message: '<script>不可执行</script>' },
     ] } });
     const populatedTips = read('support/transparency/index.html');
-    assert.match(populatedTips, /id="public-supporters"/);
+    assert.match(populatedTips, /href="\.\.\/#public-supporters"/);
+    assert.doesNotMatch(populatedTips, /公开榜单的匿名显示名|&lt;公开昵称&gt;/);
     assert.match(populatedTips, /<table class="tips-table">/);
     assert.match(populatedTips, /<strong>2 笔<\/strong>/);
     assert.doesNotMatch(populatedTips, /逐笔打赏明细待核对后公布/);

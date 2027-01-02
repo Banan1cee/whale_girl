@@ -631,36 +631,38 @@ function validateTips(tips) {
   return tips;
 }
 
-function supportPage(support) {
+function supportPage(support, supporters) {
   const channels = support.channels.filter(channel => channel.enabled);
   const channelCards = channels.map(channel => `<article class="giving-option" data-channel="${e(channel.id)}">
     ${channels.length > 1 ? `<h2>${e(channel.name)}</h2><p>${e(channel.description)}</p>` : ''}
     ${channel.type === 'link' ? link(channel.url, channel.button, 'button') : `<details class="qr-details"><summary class="button secondary">${e(channel.button)} <span aria-hidden="true">＋</span></summary><div class="qr-content"><img src="../${e(channel.image)}" alt="${e(channel.name)}收款二维码" width="240" height="240" loading="lazy">${channel.url ? link(channel.url, '打开支持页面') : ''}</div></details>`}${channel.instructions ? `<p class="channel-instructions">${e(channel.instructions)}</p>` : ''}</article>`).join('');
+  const thanks = supporters?.names.length
+    ? `感谢这 ${supporters.names.length} 位公开支持者，也谢谢选择匿名的你。`
+    : '感谢每一位在爱发电支持鲸鲸的朋友，也谢谢选择匿名的你。';
   return `<section class="support-hero"><div><p class="giving-label">支持我们</p>
-    <h1>${e(support.title)}</h1><p>${e(support.lead)}</p>
-    ${channelCards || '<p>暂未开放打赏渠道。</p>'}
-    <a class="text-link" href="./transparency/">查看打赏公示 ↗</a>
-    <a class="text-link" href="./transparency/#public-supporters">支持者名单 →</a></div>
-    <img src="../whale.svg" alt="" width="640" height="420"></section>
-    <p class="giving-note">自愿打赏，请量力而行。请在对应平台核对收款信息，官网不保存支付凭据，也不会自动确认到账。</p>`
+    <h1>${e(support.title)}</h1><p>${e(support.lead)}</p></div>
+    <div class="giving-actions">
+      ${channelCards || '<p>暂未开放打赏渠道。</p>'}
+      <a class="text-link" href="./transparency/">查看打赏公示 <span aria-hidden="true">→</span></a>
+    </div></section>
+    <p class="giving-note">自愿打赏，请量力而行。请在对应平台核对收款信息，官网不保存支付凭据，也不会自动确认到账。</p>
+    <section class="supporters" id="public-supporters" aria-labelledby="public-supporters-title">
+      <div class="supporters-heading"><div><h2 id="public-supporters-title">爱发电支持者</h2><p>${thanks}</p></div>
+        ${link('https://ifdian.net/a/Banan1ce?tab=sponsor', '爱发电公开榜单', 'text-link')}
+      </div>
+      ${supporterList(supporters)}
+    </section>`
     + `<section class="page-section"><div class="section-heading"><div><p class="eyebrow">参与社区</p><h2>一起完善鲸鲸</h2></div><p>你的时间、经验与创意，同样珍贵。</p></div><div class="contribution-grid">${support.contributions.map((item, index) => `<article class="contribution-card"><span class="contribution-number">0${index + 1}</span><h3>${e(item.title)}</h3><p>${e(item.description)}</p>${item.url.startsWith('https:') ? link(item.url, item.button) : `<a class="text-link" href="../${e(item.url)}">${e(item.button)} <span aria-hidden="true">↗</span></a>`}</article>`).join('')}</div></section>`
     + `<section class="page-section faq-layout"><div><p class="eyebrow">打赏须知</p><h2>关于这份支持</h2><p>${e(support.message)}</p></div><div class="prose">${support.faq.map(item => `<details><summary>${e(item.question)}<span aria-hidden="true">＋</span></summary><p>${e(item.answer)}</p></details>`).join('')}</div></section>`;
 }
 
-function tipsPage(tips, support, supporters) {
-  const publicCount = supporters?.names.length
-    ? `<p>${supporters.names.length} 位公开支持者</p>`
-    : '';
+function tipsPage(tips, support) {
   const header = '<a class="back-link" href="../">← 支持我们</a>'
-    + '<h1 class="page-title">打赏公示</h1>'
-    + '<section class="supporters" id="public-supporters" aria-labelledby="public-supporters-title">'
-    + '<div class="supporters-heading"><div><h2 id="public-supporters-title">爱发电公开支持者</h2>'
-    + publicCount + '</div>'
-    + link('https://ifdian.net/a/Banan1ce?tab=sponsor', '爱发电公开榜单', 'text-link')
-    + '</div>' + supporterList(supporters) + '</section>';
+    + '<div class="section-heading"><h1 class="page-title">打赏公示</h1>'
+    + '<a class="text-link" id="public-supporters" href="../#public-supporters">查看爱发电支持者名单 →</a></div>';
 
   if (!tips.entries.length) {
-    return header + '<p class="empty-state">逐笔打赏明细待核对后公布。</p>';
+    return header + '<div class="empty-state"><strong>逐笔打赏明细待核对后公布。</strong><p>只有在本人同意后，才会在明细中展示昵称与留言。</p></div>';
   }
 
   const rows = [...tips.entries].sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
@@ -747,8 +749,6 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   };
   fill('stars', Number.isSafeInteger(data.stars) && data.stars >= 0 ? `<span class="star-count">${data.stars}</span>` : '');
   fill('team', teamCards(team, './', true));
-  fill('supporters', supporterList(supporters) + (supporters?.names.length
-    ? '<div class="support-pages"><a href="./support/transparency/#public-supporters">查看全部支持者 →</a><div hidden><button aria-label="上一页">←</button><span aria-live="polite"></span><button aria-label="下一页">→</button></div></div>' : ''));
   fill('plugins', plugins.length ? pluginCards(plugins.slice(0, 3), './plugins/') : '<p>社区创作正在生长，欢迎提交你的插件。</p>');
   fill('thanks', `<p class="thanks-line wrap">${e(team.thanks)}</p>`);
   fill('overview', `<div class="overview-grid"><a href="./downloads/"><span>最新正式版</span><strong>${e(data.latest.tag_name)}</strong><span>下载与完整更新 ↗</span></a><a href="./plugins/"><span>社区插件</span><strong>${plugins.length}<em> 个</em></strong><span>发现新的可能 ↗</span></a><a href="./team/"><span>一起创造</span><strong>${team.members.length}<em> 位成员</em></strong><span>认识开发团队 ↗</span></a><a href="./support/"><span>持续的创作</span><strong>与你一起</strong><span>支持团队 ↗</span></a></div>`);
@@ -778,8 +778,8 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   }
   write('plugins/', '插件市场', '浏览鲸鲸社区插件，了解来源、权限与兼容范围。', pluginsPage(plugins, data), 'plugins/');
   for (const item of plugins) write(`plugins/${item.Id}/`, item.Name, item.Description, pluginDetail(item, data), 'plugins/');
-  write('support/', '支持团队创作', support.lead, supportPage(support), 'support/');
-  write('support/transparency/', '打赏公示', '查看鲸鲸的爱发电公开支持者与已核对的打赏记录。', tipsPage(tips, support, supporters), 'support/');
+  write('support/', '支持团队创作', support.lead, supportPage(support, supporters), 'support/');
+  write('support/transparency/', '打赏公示', '查看鲸鲸团队已核对的打赏记录。', tipsPage(tips, support), 'support/');
   write('team/', '团队成员与致谢', '认识鲸鲸的开发团队与社区贡献者。', teamPage(team), 'team/');
   const routes = ['', 'downloads/', 'guide/', 'plugins/', 'support/', 'support/transparency/', 'team/', ...guide.documents.map(doc => 'guide/' + doc.file), ...releases.map(item => `downloads/${releaseSlug(item.tag_name)}/`), ...plugins.map(item => `plugins/${item.Id}/`)];
   fs.writeFileSync(path.join(target, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${routes.map(route => `<url><loc>${e(ORIGIN + route)}</loc></url>`).join('')}</urlset>\n`);

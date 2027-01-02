@@ -177,7 +177,8 @@ async function verify({ directory, browser, screenshots }) {
       for (const route of routes) {
         await visit(route);
         await settle();
-        const measured = await evaluate(`({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,main:!!document.querySelector('main h1'),broken:[...document.images].filter(i=>i.complete&&!i.naturalWidth).map(i=>i.getAttribute('src'))})`);
+        // 短页没有垂直滚动条时，clientWidth 仍可能包含预留的滚动条槽。
+        const measured = await evaluate(`({width:Math.min(document.documentElement.offsetWidth,document.documentElement.clientWidth),scroll:document.documentElement.scrollWidth,main:!!document.querySelector('main h1'),broken:[...document.images].filter(i=>i.complete&&!i.naturalWidth).map(i=>i.getAttribute('src'))})`);
         assert.ok(measured.main, `${route}: 缺少主标题`);
         assert.equal(measured.scroll, measured.width, `${route} 在 ${width}px 出现整页横向溢出`);
         assert.deepEqual(measured.broken, [], `${route}: 图片加载失败`);
@@ -264,17 +265,12 @@ async function verify({ directory, browser, screenshots }) {
             assert.equal(await evaluate("getComputedStyle(document.querySelector('.highlight-panel')).opacity"), '1', '回滚前保留已展示的正式版卡片');
             await evaluate("scrollTo({top:0,behavior:'instant'})");
           }
-          if (route === '/' && await evaluate("!!document.querySelector('.support-pages button')?.offsetWidth")) {
-            const turnPage = async selector => {
-              await evaluate("document.querySelector('.support-pages button:" + selector + "').click()");
-              await settle(); await settle();
-              return evaluate("document.querySelector('#supporters ol').offsetHeight");
-            };
-            const last = await turnPage('first-child');
-            const first = await turnPage('last-child');
-            assert.equal(last, first, '末页不足两行也保留两行的翻页空间');
+          if (route === '/' || route === '/support/transparency/') {
+            assert.ok(await evaluate("!document.querySelector('.supporters ol, .support-pages')"), '首页和公示页不重复展示名单');
           }
           if (route === '/support/') {
+            assert.ok(await evaluate(`document.querySelector('.support-hero .giving-actions').offsetWidth > 0 && !document.querySelector('.support-hero img[src$="whale.svg"]')`), '打赏区保留渠道入口并移除装饰插画');
+            assert.ok(await evaluate("document.querySelector('#public-supporters').offsetHeight > 0"), '爱发电名单在支持页展示');
             await evaluate("document.querySelector('.faq-layout summary').click()"); await frames(3);
             await evaluate("(()=>{const s=document.querySelector('.faq-layout summary');s.click();s.click()})()");
             await settle();
@@ -410,6 +406,8 @@ async function verify({ directory, browser, screenshots }) {
     assert.ok(await evaluate("document.querySelector('.guide-links a[href=\"#install\"]').offsetWidth > 0"), '无脚本仍能使用教程目录');
     await visit('/guide/knowledge.html', false);
     assert.ok(await evaluate("document.querySelector('[data-doc=knowledge] h2').offsetWidth > 0"), '无脚本直达参考文档仍有正文');
+    await visit('/support/#public-supporters', false);
+    assert.ok(await evaluate("document.querySelector('#public-supporters ol, #public-supporters .supporters-note').offsetHeight > 0"), '无脚本仍能查看支持者名单或同步说明');
     await visit('/plugins/', false);
     assert.ok(await evaluate('document.querySelectorAll(".plugin-card").length > 0'), '无脚本仍有真实插件内容');
     assert.deepEqual(missing, [], '所有已访问页面的站内资源可加载');

@@ -3,10 +3,14 @@
 // 子页面不加载首页叙事脚本，导航与主题在同一个入口维护。
 (() => {
   const root = document.documentElement;
-  // 旧市场页的制作教程书签继续指向原来的内容。
-  const authorGuide = document.querySelector('.catalog-guides #author-skill');
-  if (location.hash === '#author-skill' && authorGuide) {
-    location.replace(authorGuide.href);
+  // 内容移到新栏目后，旧书签直接落到对应章节，避免后退时再次跳转。
+  const movedLink = document.querySelector('.catalog-guides #author-skill, .page-transparency a#public-supporters');
+  if (movedLink && location.hash === '#' + movedLink.id) {
+    location.replace(movedLink.href);
+    return;
+  }
+  if (location.hash === '#supporters' && document.querySelector('.home-support')) {
+    location.replace('./support/#public-supporters');
     return;
   }
   const themeButton = document.querySelector('#theme-toggle');
