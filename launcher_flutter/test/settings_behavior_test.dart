@@ -106,6 +106,7 @@ class _Settings {
             'providers': {
               'deepseek': {
                 'label': 'DeepSeek 官方',
+                'group': '国内模型',
                 'baseUrl': 'https://api.deepseek.com',
                 'model': 'deepseek-flash',
                 'models': ['deepseek-flash'],
@@ -364,6 +365,7 @@ void main() {
     final provider = find.byType(LauncherCombo).first;
     final dropdown = tester.widget<LauncherCombo>(provider);
     expect(dropdown.items.first, 'deepseek');
+    expect(dropdown.itemLabels['deepseek'], '【国内模型】DeepSeek 官方（deepseek）');
     expect(dropdown.items, isNot(contains('tju')));
     expect(dropdown.itemLabels.values, contains('Text（text）'));
     await tester.tap(provider);

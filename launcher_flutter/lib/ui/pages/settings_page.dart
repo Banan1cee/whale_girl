@@ -273,23 +273,11 @@ class _SettingsPageState extends State<SettingsPage> {
       _settings = settingsResult;
 
       final providers = settingsResult['providers'];
-      const providerOrder = <String>[
-        'deepseek',
-        'zhipu',
-        'siliconflow',
-        'qwen',
-        'doubao',
-        'ollama',
-        'custom',
-        'opencode'
-      ];
       _providers = providers is Map
-          ? <String>[
-              ...providerOrder.where((key) => providers.containsKey(key)),
-              ...providers.keys.map((key) => '$key').where(
-                    (key) => !providerOrder.contains(key) && key != 'tju',
-                  ),
-            ]
+          ? providers.keys
+              .map((key) => '$key')
+              .where((key) => key != 'tju')
+              .toList()
           : <String>[];
 
       final savedProvider = _read('provider');
@@ -1100,6 +1088,14 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  String _providerLabel(String key) {
+    final info = (_settings['providers'] as Map?)?[key] as Map?;
+    final group = info?['group'];
+    final prefix = group == null ? '' : '【$group】';
+    final label = info?['label'] ?? key;
+    return '$prefix$label（$key）';
+  }
+
   List<Widget> _chatFields() {
     final providerItems = <String>{
       ..._providers,
@@ -1133,8 +1129,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     saveBeforeChange: true,
                     itemLabels: {
                       for (final key in providerItems)
-                        key:
-                            '${((_settings['providers'] as Map?)?[key] as Map?)?['label'] ?? key}（$key）',
+                        key: _providerLabel(key),
                     },
                     onChanged: (value) {
                       if (value == null) return;
