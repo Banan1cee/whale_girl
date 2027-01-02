@@ -14,67 +14,43 @@ def prepare(root):
     access = package / 'accessibility.py'
     if not driver.is_file() or not access.is_file():
         raise RuntimeError('portable wechatauto sources are missing')
+    # 上游已提供静态搜索入口和当前进程的精确模块匹配，只校验，不在暂存目录重写。
     text = driver.read_text(encoding='utf-8')
-    # Previous local patch added a second decorator, confusing the wrapper.
-    while '    @staticmethod\n    @staticmethod\n' in text:
-        text = text.replace('    @staticmethod\n    @staticmethod\n', '    @staticmethod\n')
-    text = text.replace('    def _search_button(self, win):', '    def _search_button(win):')
-    if '    @staticmethod\n    def _search_button(win):' not in text:
-        raise RuntimeError('unknown _search_button layout; do not guess a runtime patch')
     ast.parse(text)
-    driver.write_text(text, encoding='utf-8', newline='\n')
+    search = '    @staticmethod\n    def _search_button(win):'
+    if text.count(search) != 1 or '    @staticmethod\n' + search in text:
+        raise RuntimeError('unknown _search_button layout; do not guess a runtime patch')
 
     text = access.read_text(encoding='utf-8')
-    # Do not select a different process (possibly another account), nor scan/write
-    # a vaguely named DLL. A missing exact module is NOT proof of compatibility.
-    start = text.find('    @classmethod\n    def _find_main_weixin_pid(')
-    if start >= 0:
-        end = text.index('    @staticmethod\n    def _process_modules(', start)
-        text = text[:start] + text[end:]
-    start = text.index('    @classmethod\n    def _weixin_dll_module(')
-    end = text.index('    @staticmethod\n    def _pe_sections(', start)
-    text = text[:start] + '''    @classmethod
-    def _weixin_dll_module(cls, pid: int):
-        for base, size, name, path in cls._process_modules(pid) or ():
-            if str(name or '').lower() == 'weixin.dll':
-                return base, size, path
-        return None
-
-''' + text[end:]
-    old = '''        if not mod:
-            # 窗口属于辅助进程时，换成真正的主进程再试一次（否则永远热激活不了）
-            alt = cls._find_main_weixin_pid(exclude=pid)
-            if alt:
-                pid = alt
-                mod = cls._weixin_dll_module(pid)
-'''
-    text = text.replace(old, '')
-    if '_find_main_weixin_pid' in text:
-        raise RuntimeError('unknown cross-process fallback remains')
-    # Preserve the existing 10-minute warning throttle; it is not a recovery claim.
     ast.parse(text)
-    access.write_text(text, encoding='utf-8', newline='\n')
+    if ('_find_main_weixin_pid' in text
+            or 'for base, size, name, path in cls._process_modules(pid) or ():\n'
+               '            if name.lower() == "weixin.dll":' not in text):
+        raise RuntimeError('unknown Weixin.dll lookup; check process and module selection')
 
     database = package / 'db.py'
-    if database.is_file():
-        text = database.read_text(encoding='utf-8')
-        # 上游 bug：密钥失败提示先把 PID 收进 blocked，后面却按 (pid, ok, err) 三元组解包。
-        # 只要有一个 Weixin.exe 打不开（提权/另一个账号/受保护进程），可读的提示就变成
-        # 「TypeError: cannot unpack non-iterable int object」，直接把桥接搞崩。
-        text = text.replace('blocked = [p for p, ok, err in perms if not ok]',
-                            'blocked = [(p, err) for p, ok, err in perms if not ok]')
-        text = text.replace('for p, _, _ in blocked', 'for p, _ in blocked')
-        text = text.replace('for _, _, e in blocked', 'for _, e in blocked')
-        if 'blocked = [(p, err) for p, ok, err in perms if not ok]' not in text:
-            raise RuntimeError('unknown key-failure hint layout; do not guess a runtime patch')
-        if 'for p, _, _ in blocked' in text or 'for _, _, e in blocked' in text:
-            raise RuntimeError('key-failure hint still unpacks bare PIDs')
+    if not database.is_file():
+        return []
+    # 上游提示把 PID 当作三元组解包。只在三处旧写法都匹配时修复，避免覆盖新实现。
+    text = database.read_bytes().decode('utf-8')
+    replacements = (
+        ('blocked = [p for p, ok, err in perms if not ok]',
+         'blocked = [(p, err) for p, ok, err in perms if not ok]'),
+        ('for p, _, _ in blocked', 'for p, _ in blocked'),
+        ('for _, _, e in blocked', 'for _, e in blocked'),
+    )
+    if all(text.count(new) == 1 and old not in text for old, new in replacements):
         ast.parse(text)
-        database.write_text(text, encoding='utf-8', newline='\n')
-        return [driver, access, database]
-    return [driver, access]
+        return []
+    if not all(text.count(old) == 1 and new not in text for old, new in replacements):
+        raise RuntimeError('unknown key-failure hint layout; do not guess a runtime patch')
+    for old, new in replacements:
+        text = text.replace(old, new)
+    ast.parse(text)
+    database.write_bytes(text.encode('utf-8'))
+    return [database]
 
 
 if __name__ == '__main__':
     for file in prepare(sys.argv[1]):
-        print('verified runtime source:', file.name)
+        print('patched staged runtime source:', file.name)
