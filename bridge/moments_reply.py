@@ -16,19 +16,19 @@ def _snapshot(feed, signature):
     post = box(cells[index])
     if post[0] >= post[2] or post[1] >= post[3]:
         raise Unavailable()
-    area = None
+    area = sibling = None
     if index + 1 < len(cells):
         sibling = cells[index + 1]
         if sibling.ClassName != 'mmui::TimelineCommentCell':
             raise Unavailable()
         area = box(sibling)
-    return post, area
+    return post, area, sibling
 
 
 def find_comment(feed, signature, scroll):
     for attempt in range(5):
         left, top, right, bottom = box(feed)
-        post, area = _snapshot(feed, signature)
+        post, area, _ = _snapshot(feed, signature)
         if area:
             x, y, r, b = area
             if not (left <= x < r <= right and post[1] < y < b and b-y <= bottom-top):
@@ -46,38 +46,176 @@ def _compact(value):
     return ''.join((value or '').split()).replace('：', ':')
 
 
+class EmptyText(Unavailable):
+    pass
+
+
+class ChangedTarget(Unavailable):
+    pass
+
+
+def _range_point(control, name, text):
+    # 部分微信只暴露「评论区」空壳。只查询本控件的 TextPattern，不递归遍历窗口。
+    if not text or not hasattr(control, 'GetPattern'):
+        return None
+    try:
+        from uiautomation import PatternId
+        pattern = control.GetPattern(PatternId.TextPattern)
+        if not pattern:
+            return None
+        doc = pattern.DocumentRange
+        value = doc.GetText(4097)
+    except Exception:
+        return None
+    if len(value) > 4096:
+        raise Unavailable()
+    expected = _compact(name) + ':' + _compact(text)
+    matches = [line for line in value.splitlines() if _compact(line) == expected]
+    if not matches:
+        # 已有可读的评论文本却和目标冲突时，不能让一次误识别推翻控件给出的正文。
+        if any(':' in _compact(line) for line in value.splitlines()):
+            raise Unavailable()
+        return None
+    line = one(matches)
+    if value.count(line) != 1:
+        raise Unavailable()
+    # 同名或正文中含昵称时，必须先限定整行，再在行内从右找正文。
+    content = line[line.replace('：', ':').index(':')+1:].strip()
+    match = doc.FindText(line, False, False)
+    if not content or not match:
+        raise Unavailable()
+    body = match.FindText(content, True, False)
+    if not body:
+        raise Unavailable()
+    rect = one(body.GetBoundingRectangles())
+    x, y, r, b = box(control)
+    if not (x <= rect.left < rect.right <= r and y <= rect.top < rect.bottom <= b):
+        raise Unavailable()
+    return (rect.left + rect.right)//2, (rect.top + rect.bottom)//2
+
+
+def _samples(image):
+    from PIL import ImageOps, ImageChops, Image
+    yield image, 1, 0, 0
+    width, height = image.size
+    if height > 160:
+        return
+    if width*2 + 48 <= 4096:
+        yield ImageOps.expand(image.resize((width*2, height*2)), 24, fill=image.getpixel((0, 0))), 2, -24, -24
+    # 只放大整条很宽的截图会保留大片空白。按占比最高的底色裁掉空边，深浅主题均转成白底深字。
+    gray = image.convert('L')
+    histogram = gray.histogram()
+    bg = max(range(256), key=histogram.__getitem__)
+    ink = ImageChops.difference(gray, Image.new('L', image.size, bg))
+    region = ink.point(lambda p: 255 if p > 25 else 0).getbbox()
+    if region:
+        x, y, r, b = region
+        crop = ImageOps.invert(ImageOps.autocontrast(ink.crop(region)))
+        for scale in (2, 3):
+            if (r-x)*scale + 48 > 4096:
+                break
+            resized = crop.resize(((r-x)*scale, (b-y)*scale))
+            yield ImageOps.expand(resized, 24, fill=255), scale, x*scale-24, y*scale-24
+
+
+def _ink_center(image, word):
+    # Windows OCR 有时会把行框整体下移。取末词框内有对比度的像素，避免点到冒号或下一行。
+    from PIL import Image, ImageChops
+    _, x, y, w, h = word
+    gray = image.convert('L')
+    tile = gray.crop((x, y, x+w, y+h))
+    ink = ImageChops.difference(tile, Image.new('L', tile.size, gray.getpixel((0, 0))))
+    region = ink.point(lambda p: 255 if p > 20 else 0).getbbox()
+    if region:
+        left, top, right, bottom = region
+        return x+(left+right)//2, y+(top+bottom)//2
+    return None
+
+
+def _matched_points(rows, author, expected, image):
+    for line, x, y, w, h, *last in rows:
+        normalized = _compact(line)
+        who, sep, body = normalized.partition(':')
+        if not sep and expected and normalized == author + expected:
+            who, body = author, expected
+        if who != author:
+            continue
+        if body and (not expected or body == expected):
+            if last and last[0][0] <= len(body):
+                yield _ink_center(image, last[0])
+            else:
+                offset = int(w * (1 - len(body) / (2 * len(normalized))))
+                yield x + offset, y + h//2
+        elif not body and expected:
+            # WinRT 有时把作者和数字拆成两块。只认紧邻、同一行且中间没有其他字的正文。
+            adjacent = [row for row in rows
+                        if 0 <= row[1]-x-w <= 1.5*max(h, row[4])
+                        and min(row[2]+row[4], y+h)-max(row[2], y) >= .7*min(h, row[4])]
+            if len(adjacent) == 1 and _compact(adjacent[0][0]) == expected:
+                _, left, top, width, height, *_ = adjacent[0]
+                yield left + width//2, top + height//2
+
+
 def recognize_point(image, name, text):
-    from PIL import ImageOps
     author, expected = _compact(name), _compact(text)
     if not author or ':' in author:
         raise Unavailable()
     deadline = time.monotonic() + 55
-    # 过矮的单行数字容易整行漏识别。放大后必须映射回原图，不能拿增强图坐标点击。
-    for scale in (1, 2, 3):
-        pad = 0 if scale == 1 else 24
-        width, height = image.size
-        if scale > 1 and (height > 120 or max(width, height) * scale + 2*pad > 4096):
-            break
-        sample = image
-        if pad:
-            sample = ImageOps.expand(image.resize((width*scale, height*scale)), pad, fill=image.getpixel((0, 0)))
+    seen = False
+    for sample, scale, dx, dy in _samples(image):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        rows = MomentsOCR.recognize(sample, timeout=remaining)
-        hits = []
-        for line, x, y, w, h in rows:
-            who, _, body = _compact(line).partition(':')
-            if who == author and body and (not expected or body == expected):
-                # 点正文中部，避开可点击的昵称。只接受原图范围内的唯一结果。
-                offset = int(w * (1 - len(body) / (2 * (len(who)+1+len(body)))))
-                hits.append(((x + offset - pad)//scale, (y + h//2 - pad)//scale))
+        rows = MomentsOCR.recognize(sample, timeout=remaining, last_word=True)
+        seen = seen or bool(rows)
+        hits = list(_matched_points(rows, author, expected, sample))
         if hits:
-            x, y = one(hits)
-            if not (0 <= x < width and 0 <= y < height):
+            hit = one(hits)
+            if hit is None:
+                continue
+            x, y = hit
+            point = (x + dx)//scale, (y + dy)//scale
+            if not (0 <= point[0] < image.width and 0 <= point[1] < image.height):
                 raise Unavailable()
-            return x, y
+            return point
+    if not seen:
+        raise EmptyText()
     raise Unavailable()
+
+
+def locate_point(control, pid, name, text, grab, verify):
+    """在同一个已绑定评论区内取点。文字范围和截图都以屏幕物理像素为准。"""
+    if not _compact(name) or ':' in _compact(name):
+        raise Unavailable()
+    area = box(control)
+    x, y, r, b = area
+
+    def current_image():
+        verify()
+        if (getattr(control, 'ProcessId', pid) != pid or box(control) != area
+                or getattr(control, 'IsOffscreen', False)):
+            raise ChangedTarget()
+        image = grab()
+        if image.size != (r-x, b-y):
+            raise ChangedTarget()
+        return image
+
+    # 列表刚完成滚动时，控件树可能先于画面更新。纯色帧只重抓一次。
+    for delay in (.12, .3):
+        time.sleep(delay)
+        image = current_image()
+        lo, hi = image.convert('L').getextrema()
+        if hi-lo > 12:
+            break
+    else:
+        raise EmptyText()
+    point = _range_point(control, name, text)
+    if point is None:
+        dx, dy = recognize_point(image, name, text)
+        point = x+dx, y+dy
+    if current_image().tobytes() != image.tobytes():
+        raise ChangedTarget()
+    return point
 
 
 def _dialogs(gui):
@@ -139,16 +277,20 @@ def send_reply(moment, item, reply_to, content, target_text):
         area = find_comment(feed, signature, scroll)
         left, top, right, bottom = area
         reason = 'window_unavailable'
-        if _dialogs(gui) or not _on_target(gui, ((left+right)//2, (top+bottom)//2)):
-            raise Unavailable()
-        image = ImageGrab.grab(bbox=area, all_screens=True)
+
+        def verify():
+            if (allowed() is not True or _snapshot(feed, signature)[1] != area or _dialogs(gui)
+                    or not _on_target(gui, ((left+right)//2, (top+bottom)//2))):
+                raise ChangedTarget()
+
+        _, current, control = _snapshot(feed, signature)
+        if current != area:
+            raise ChangedTarget()
         reason = 'comment_not_matched'
-        x, y = recognize_point(image, reply_to, target_text)
-        point = (left+x, top+y)
+        point = locate_point(control, gui.pid, reply_to, target_text,
+                             lambda: ImageGrab.grab(bbox=area, all_screens=True), verify)
         reason = 'target_mismatch'
-        if (allowed() is not True or _snapshot(feed, signature)[1] != area or _dialogs(gui)
-                or ImageGrab.grab(bbox=area, all_screens=True).tobytes() != image.tobytes()
-                or not _on_target(gui, point)):
+        if not _on_target(gui, point):
             raise Unavailable()
         reason = 'click_failed'
         pyautogui.click(*point)
@@ -181,6 +323,10 @@ def send_reply(moment, item, reply_to, content, target_text):
         sent = True
         pyautogui.click(*point)
         return True
+    except EmptyText:
+        return 'reply_not_sent:ocr_empty'
+    except ChangedTarget:
+        return 'reply_not_sent:target_mismatch'
     except MomentsOCRError:
         return 'reply_not_sent:ocr_failed'
     except Exception:

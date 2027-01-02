@@ -197,7 +197,7 @@ def collect_own_comments(db, query, factory=None):
 
 
 REPLY_FAILURES = frozenset({
-    'cell_not_found', 'comment_not_matched', 'ocr_failed',
+    'cell_not_found', 'comment_not_matched', 'ocr_failed', 'ocr_empty',
     'window_unavailable', 'permission_denied', 'type_failed', 'click_failed', 'target_mismatch',
 })
 
@@ -242,13 +242,32 @@ def reply_to_comment(moment, query, log=None, *, background=None):
     # OCR 会折叠空白，也可能漏掉行尾。连同昵称相同且正文包含目标的长评论一起排除。
     def compact(value):
         return ''.join(str(value or '').split()).replace('：', ':')
-    same_name_text = [c for c in comments if compact(c.get('nickname')) == compact(target.get('nickname'))
-                      and compact(target.get('content')) in compact(c.get('content'))]
-    if not compact(target.get('content')) or str(target.get('username') or '') == wxid:
+    # 微信会把子回复画成「甲回复乙：内容」。只认同一动态下可验证的上级，不猜被回复人。
+    by_id = {}
+    for comment in comments:
+        by_id.setdefault(str(comment.get('comment_id') or ''), []).append(comment)
+
+    def label(comment):
+        name = compact(comment.get('nickname'))
+        ref = str(comment.get('ref_comment_id') or '')
+        if ref in ('', '0'):
+            return name
+        parents = by_id.get(ref, [])
+        if len(parents) != 1 or parents[0] is comment or not parents[0].get('nickname'):
+            return ''
+        return name + '回复' + compact(parents[0]['nickname'])
+
+    author, original = label(target), compact(target.get('content'))
+    if not author or not original or str(target.get('username') or '') == wxid:
         return fail('target_mismatch')
-    # UIA 回复 API 以昵称和原文定位评论。相同昵称+原文无法唯一落到 comment_id。
-    if len(same_name_text) != 1:
-        return fail('target_ambiguous')
+    # OCR 可能吞掉冒号。即使作者和正文的分界不同，只要连写后可解释成另一条就拒绝。
+    for other in comments:
+        if other is target:
+            continue
+        body = compact(other.get('content'))
+        if ((compact(other.get('nickname')) == compact(target['nickname']) and original in body)
+                or label(other) + body == author + original):
+            return fail('target_ambiguous')
     # 自动模式不在同一动态下替同一作者的多条评论自行选择回复对象。
     if query.get('auto') is True and len(same_author) != 1:
         return fail('target_ambiguous')
@@ -284,12 +303,12 @@ def reply_to_comment(moment, query, log=None, *, background=None):
                 return fail('permission_denied')
             if background is not None:
                 outcome = background.interact(moment, 'reply', post['nickname'], keyword, content,
-                                              target['nickname'], target.get('content') or '')
+                                              author, target.get('content') or '')
                 # 后台按钮已点击但窗口未关闭时也可能已发出，仍应查库，不能自动重发。
                 if outcome is not True and outcome != 'interaction_failed':
                     return fail(outcome)
             else:
-                response = moment.ReplyComment(item, reply_to=target['nickname'], content=content,
+                response = moment.ReplyComment(item, reply_to=author, content=content,
                                                target_text=target.get('content') or '')
                 # 只认桥接在点击发送前返回的固定原因。其他失败也可能已发送，继续查库确认。
                 reason = response.get('message', '') if isinstance(response, dict) else ''

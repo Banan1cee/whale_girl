@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bridge'))
 from moments_background import Unavailable
@@ -24,6 +24,7 @@ class ReplyTests(unittest.TestCase):
         self.area = cell('评论区', 250, 298, 'Comment')
         self.feed.GetChildren = Mock(return_value=[self.post, self.area])
         self.image = Image.new('RGB', (300, 48), 'white')
+        self.image.paste('black', (20, 15, 170, 33))
         self.row = ('小明：123', 20, 15, 150, 18)
 
     def test_rebind_after_scroll(self):
@@ -59,6 +60,94 @@ class ReplyTests(unittest.TestCase):
                      [('小明：1234', 2, 2, 40, 20)], []):
             with patch('moments_ocr.MomentsOCR.recognize', return_value=rows), self.assertRaises(Unavailable):
                 recognize_point(self.image, '小明', '123')
+
+    def test_short_text_uses_visible_uia_range_even_when_ocr_cannot_read(self):
+        from moments_reply import locate_point
+        self.area.ProcessId = 7
+        body = Mock()
+        body.GetBoundingRectangles.return_value = [NS(left=90, right=120, top=260, bottom=280)]
+        line = Mock()
+        line.FindText.return_value = body
+        doc = Mock()
+        doc.GetText.return_value = '小明：123\n小红：其他'
+        doc.FindText.return_value = line
+        self.area.GetPattern = Mock(return_value=NS(DocumentRange=doc))
+        with patch.dict(sys.modules, uiautomation=NS(PatternId=NS(TextPattern=10014))), \
+                patch('moments_ocr.MomentsOCR.recognize') as ocr, patch('time.sleep'):
+            self.assertEqual(locate_point(self.area, 7, '小明', '123', lambda: self.image, Mock()), (105, 270))
+            line.FindText.assert_called_with('123', True, False)
+            for duplicate, beyond in ((True, False), (False, True)):
+                doc.GetText.return_value = '小明：123\n小明：123' if duplicate else '小明：123'
+                if beyond:
+                    body.GetBoundingRectangles.return_value = [NS(left=90, right=120, top=250, bottom=301)]
+                with self.assertRaises(Unavailable):
+                    locate_point(self.area, 7, '小明', '123', lambda: self.image, Mock())
+            doc.GetText.return_value = '小名：123'
+            with self.assertRaises(Unavailable):
+                locate_point(self.area, 7, '小明', '123', lambda: self.image, Mock())
+            ocr.assert_not_called()
+
+    def test_only_exact_text_can_replace_an_ocr_missing_colon(self):
+        for line, name in [('小明123', '小明'), ('小明 回复 小红：123', '小明回复小红')]:
+            with patch('moments_ocr.MomentsOCR.recognize', return_value=[(line, 20, 15, 160, 18)]):
+                x, y = recognize_point(self.image, name, '123')
+                self.assertGreater(x, 90)
+                self.assertEqual(y, 24)
+        for line in ('小明回复小红：123', '小明124', '小明1234', '小名123'):
+            with patch('moments_ocr.MomentsOCR.recognize', return_value=[(line, 20, 15, 160, 18)]), \
+                    self.assertRaises(Unavailable):
+                recognize_point(self.image, '小明', '123')
+
+    def test_117px_split_fragments_must_share_a_line_and_have_no_competing_target(self):
+        image = Image.new('RGB', (884, 117))
+        rows = [('昨天', 20, 5, 45, 18), ('小明：', 30, 40, 54, 18), ('123', 87, 41, 33, 18)]
+        with patch('moments_ocr.MomentsOCR.recognize', return_value=rows):
+            self.assertEqual(recognize_point(image, '小明', '123'), (103, 50))
+        for invalid in (rows + [self.row], rows[:2] + [('123', 87, 63, 33, 18)],
+                        rows[:2] + [('123', 500, 41, 33, 18)]):
+            with patch('moments_ocr.MomentsOCR.recognize', return_value=invalid), self.assertRaises(Unavailable):
+                recognize_point(image, '小明', '123')
+
+    def test_single_digit_uses_its_own_ink_instead_of_average_character_width(self):
+        image = Image.new('RGB', (884, 48), 'white')
+        image.paste('black', (175, 15, 180, 24))
+        rows = [('小明同学呀：1', 78, 14, 102, 16, (1, 175, 15, 5, 12))]
+        with patch('moments_ocr.MomentsOCR.recognize', return_value=rows):
+            self.assertEqual(recognize_point(image, '小明同学呀', '1'), (177, 19))
+
+    def test_ocr_can_split_off_a_digit_and_lose_the_colon(self):
+        rows = [('张小三', 78, 14, 45, 14), ('7', 138, 15, 8, 11)]
+        with patch('moments_ocr.MomentsOCR.recognize', return_value=rows):
+            self.assertEqual(recognize_point(self.image, '张小三', '7'), (142, 20))
+        with patch('moments_ocr.MomentsOCR.recognize', return_value=rows+[('别的字', 124, 14, 12, 14)]), \
+                self.assertRaises(Unavailable):
+            recognize_point(self.image, '张小三', '7')
+
+    def test_cropped_dark_strip_maps_back_to_body_after_two_misses(self):
+        image = Image.new('RGB', (884, 48), '#252525')
+        image.paste('white', (73, 10, 155, 30))
+        def ocr(frame, **_):
+            if frame.width >= 884:
+                return []
+            self.assertEqual(frame.getpixel((0, 0)), 255)
+            x, y, r, b = ImageOps.invert(frame).getbbox()
+            return [('小明：123', x, y, r-x, b-y)]
+        with patch('moments_ocr.MomentsOCR.recognize', side_effect=ocr) as recognize:
+            x, y = recognize_point(image, '小明', '123')
+            self.assertTrue(128 < x < 155 and 10 <= y < 30)
+            self.assertEqual(recognize.call_count, 3)
+
+    def test_blank_frame_is_reacquired_once_then_stops_before_ocr(self):
+        from moments_reply import locate_point
+        blank = Image.new('RGB', self.image.size)
+        with patch('time.sleep'), patch('moments_ocr.MomentsOCR.recognize', return_value=[self.row]) as ocr:
+            with self.assertRaises(Unavailable):
+                locate_point(self.area, 7, '小明', '123', lambda: blank, Mock())
+            ocr.assert_not_called()
+            grab = Mock(side_effect=[blank, self.image, self.image])
+            point = locate_point(self.area, 7, '小明', '123', grab, Mock())
+            self.assertEqual(point[1], 274)
+            self.assertEqual(grab.call_count, 3)
 
     def test_ocr_wait_cannot_authorize_a_stale_click(self):
         for reason in ('revoked', 'moved', 'pixels'):

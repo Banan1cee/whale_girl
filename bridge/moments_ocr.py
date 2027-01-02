@@ -12,7 +12,7 @@ class MomentsOCRError(RuntimeError):
 
 class MomentsOCR:
     @staticmethod
-    def recognize(image, *, timeout=30):
+    def recognize(image, *, timeout=30, last_word=False):
         from wechatauto.param import WxParam
         if not getattr(WxParam, 'ENABLE_OCR', True):
             return []
@@ -38,7 +38,14 @@ class MomentsOCR:
                 if not (isinstance(row['text'], str) and 0 <= x < x+w <= image.width
                         and 0 <= y < y+h <= image.height):
                     raise ValueError
-                lines.append((row['text'], x, y, w, h))
+                line = (row['text'], x, y, w, h)
+                if last_word and 'last' in row:
+                    n, left, top, width, height = map(int, row['last'])
+                    if not (0 < n <= len(row['text']) and x <= left < left+width <= x+w
+                            and y <= top < top+height <= y+h):
+                        raise ValueError
+                    line += ((n, left, top, width, height),)
+                lines.append(line)
             return lines
         except Exception:
             raise MomentsOCRError('Moments OCR failed') from None

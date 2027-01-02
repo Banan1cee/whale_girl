@@ -16,6 +16,30 @@ import json
 import sys
 
 
+def _line_boxes(source):
+    lines = []
+    for line in source:
+        text = ''.join(line.text.split())
+        # WinRT IVectorView 不接受负下标，先转成普通列表再读末词。
+        words = list(line.words)
+        if not text or not words:
+            continue
+        boxes = [w.bounding_rect for w in words]
+        x = min(r.x for r in boxes)
+        y = min(r.y for r in boxes)
+        right = max(r.x + r.width for r in boxes)
+        bottom = max(r.y + r.height for r in boxes)
+        row = {'text': text, 'x': int(x), 'y': int(y),
+               'w': int(right - x), 'h': int(bottom - y)}
+        # 末词可以是一位窄数字。只传字数与字框，不重复传正文。
+        word, rect = words[-1], boxes[-1]
+        last = ''.join(word.text.split())
+        if last and text.endswith(last):
+            row['last'] = [len(last), int(rect.x), int(rect.y), int(rect.width), int(rect.height)]
+        lines.append(row)
+    return lines
+
+
 async def _run(png):
     from winrt.windows.media.ocr import OcrEngine
     from winrt.windows.graphics.imaging import BitmapDecoder
@@ -38,19 +62,7 @@ async def _run(png):
             if engine is None:
                 raise RuntimeError('OCR language unavailable')
             result = await engine.recognize_async(bitmap)
-            lines = []
-            for line in result.lines:
-                text = ''.join(line.text.split())
-                if not text or not line.words:
-                    continue
-                boxes = [w.bounding_rect for w in line.words]
-                x = min(r.x for r in boxes)
-                y = min(r.y for r in boxes)
-                right = max(r.x + r.width for r in boxes)
-                bottom = max(r.y + r.height for r in boxes)
-                lines.append({'text': text, 'x': int(x), 'y': int(y),
-                              'w': int(right - x), 'h': int(bottom - y)})
-            return lines
+            return _line_boxes(result.lines)
         finally:
             bitmap.close()
     finally:

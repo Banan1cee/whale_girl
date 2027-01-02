@@ -104,6 +104,29 @@ class MomentsTest(unittest.TestCase):
                     self.assertEqual(result['error'], 'cell_not_found')
                     self.assertEqual(store.get_moment.call_count, 1)
 
+    def test_nested_reply_checks_parent_and_rejects_same_rendered_text(self):
+        target = dict(comment_id='2', ref_comment_id='1', username='peer', nickname='小明', content='123')
+        parent = dict(comment_id='1', username='self', nickname='小红', content='hello')
+        for others, expected in [([], 'target_mismatch'), ([parent], 'comment_not_matched'),
+                                 ([parent, dict(comment_id='3', nickname='小明回复小红', content='123')], 'target_ambiguous'),
+                                 ([parent, dict(comment_id='4', nickname='小明回复小红1', content='23')], 'target_ambiguous')]:
+            post = dict(tid=123, username='self', nickname='Me', text='post', comments=[target]+others)
+            store = Mock()
+            store.get_moment.return_value = post
+            store.get_moments.return_value = [post]
+            moment = SimpleNamespace(_wx=SimpleNamespace(_db=SimpleNamespace(wxid='self')))
+            bg = Mock()
+            bg.interact.return_value = 'comment_not_matched'
+            query = dict(postId='123', commentId='2', authorId='peer', text='123',
+                         content='answer', _permission_allowed=lambda: True)
+            with patch.dict(sys.modules, wechatauto=SimpleNamespace(MomentDB=lambda db: store)):
+                result = reply_to_comment(moment, query, background=bg)
+                self.assertEqual(result.get('error'), expected)
+                if expected == 'comment_not_matched':
+                    self.assertEqual(bg.interact.call_args.args[-2:], ('小明回复小红', '123'))
+                else:
+                    bg.interact.assert_not_called()
+
     def test_comment_reply_permission_is_rechecked_immediately_before_callback(self):
         http = Mock()
         interact = Mock(return_value={'status': 'sent'})

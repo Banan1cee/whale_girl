@@ -337,18 +337,30 @@ class Background:
         if prior:
             raise Unavailable()
         if action == 'reply':
-            from moments_reply import recognize_point
+            from moments_reply import ChangedTarget, EmptyText, locate_point
+            from moments_ocr import MomentsOCRError
             x, y, r, b = box(area)
             ox, oy = self.rect[:2]
-            crop = capture(self.hwnd).crop((x-ox,y-oy,r-ox,b-oy))
+
+            def verify():
+                self.verify_target()
+                if self.owned():
+                    raise ChangedTarget()
+
+            def grab():
+                return capture(self.hwnd).crop((x-ox, y-oy, r-ox, b-oy))
+
             try:
-                dx, dy = recognize_point(crop, reply_to, text)
+                point = locate_point(area, self.pid, reply_to, text, grab, verify)
+            except EmptyText:
+                return 'ocr_empty'
+            except MomentsOCRError:
+                return 'ocr_failed'
+            except ChangedTarget:
+                return 'target_mismatch'
             except Unavailable:
                 return 'comment_not_matched'
-            self.verify_target()
-            if capture(self.hwnd).crop((x-ox,y-oy,r-ox,b-oy)).tobytes() != crop.tobytes():
-                return 'target_mismatch'
-            self.click((x+dx,y+dy))
+            self.click(point)
         else:
             buttons = self.more(moment, area)
             name = {'like': '赞', 'unlike': '取消', 'comment': '评论'}[action]

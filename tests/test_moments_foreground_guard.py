@@ -56,6 +56,11 @@ class MomentsForegroundGuardTest(unittest.TestCase):
             runtime.new_window_driver.assert_not_called()
             config.BACKGROUND_SEND = False
             self.assertEqual(interact('comments_reply', {'_permission_allowed': lambda: False}), 'permission_denied')
+            config.log.assert_called_with('朋友圈互动未执行 reason=permission_denied')
+            runtime.foreground_is_fullscreen = lambda: True
+            self.assertEqual(interact('comments_reply', query), 'fullscreen_blocked')
+            config.log.assert_called_with('朋友圈互动未执行 reason=fullscreen_blocked')
+            runtime.foreground_is_fullscreen = lambda: False
             runtime.new_window_driver.assert_not_called()
             self.assertIs(interact('comments_reply', query), foreground.return_value)
             runtime.new_window_driver.assert_called_once()
