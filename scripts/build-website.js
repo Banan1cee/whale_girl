@@ -96,7 +96,7 @@ function layout(route, title, description, content, current) {
   const depth = route.split('/').filter(Boolean).length;
   const prefix = depth ? '../'.repeat(depth) : './';
   const page = route.startsWith('downloads/') && depth > 1 ? 'release' : route.startsWith('plugins/') && depth > 1 ? 'plugin' : depth > 1 ? 'transparency' : route.split('/')[0];
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#ffffff"><meta name="description" content="${e(description)}"><title>${e(title)} — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}${route}"><link rel="icon" href="${prefix}images/launcher-icon.png" type="image/png"><script src="${prefix}theme.js"></script><link rel="stylesheet" href="${prefix}style.css"><link rel="stylesheet" href="${prefix}pages.css"><link rel="stylesheet" href="${prefix}polish.css"><script src="${prefix}site-motion.js" defer></script><script src="${prefix}site.js" defer></script></head><body class="content-page page-${page}" data-page="${page}">${ambient()}${header(prefix, current)}<main id="main" class="wrap page-main">${pageBrand(prefix, page)}${content}</main>${footer(prefix)}</body></html>\n`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#ffffff"><meta name="description" content="${e(description)}"><title>${e(title)} — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}${route}"><link rel="icon" href="${prefix}images/launcher-icon.png" type="image/png"><script src="${prefix}theme.js"></script><link rel="stylesheet" href="${prefix}style.css"><link rel="stylesheet" href="${prefix}pages.css"><link rel="stylesheet" href="${prefix}polish.css"><script src="${prefix}site-motion.js" defer></script><script src="${prefix}site.js" defer></script>${page === 'guide' ? '<link rel="stylesheet" href="../guide.css"><script src="../guide.js" defer></script>' : ''}</head><body class="content-page page-${page}" data-page="${page}">${ambient()}${header(prefix, current)}<main id="main" class="wrap page-main">${pageBrand(prefix, page)}${content}</main>${footer(prefix)}</body></html>\n`;
 }
 
 function pageBrand() {
@@ -113,20 +113,19 @@ function intro(category, title, description) {
 }
 
 function guidePage() {
-  return '<h1 class="page-title">使用教程</h1>' + `
-  <article class="guide-content prose">
-    <nav class="info-panel" aria-label="本页教程目录">
-      <h2>本页目录</h2>
-      <div class="inline-links"><a href="#install">下载与安装</a><a href="#model">配置模型</a><a href="#wechat-bridge">接入微信</a><a href="#first-reply">测试第一条回复</a><a href="#workbench-43">4.3 功能设置</a><a href="#troubleshooting">常见问题</a><a href="#phone-control">手机远程控制</a><a href="#plugins">安装插件</a><a href="#data">备份与隐私</a><a href="#recovery">升级与恢复</a></div>
-    </nav>
-
+  const article = `
+    <h1 class="page-title">使用教程</h1>
+    <p class="guide-lead">第一次使用？按前四节完成安装和配置，让鲸鲸在微信里回复第一条消息。已经装好后，可以直接查找需要的设置。</p>
     <section class="page-section" aria-labelledby="install">
       <h2 id="install">下载与安装</h2>
-      <p>准备一台 Windows 10 或 11 电脑、已登录的微信 4.x 桌面版，以及一个可用的模型 API Key。第一次建议用微信小号和测试群。</p>
+      <aside class="guide-note"><strong>开始前准备好</strong>
+        <ul><li>Windows 10 或 11 电脑，已登录微信 4.x 桌面版</li><li>模型服务商提供的 API Key</li></ul>
+        <p>第一次建议用微信小号和测试群。</p>
+      </aside>
       <ol class="steps">
-        <li>打开<a href="../downloads/">下载中心</a>，选择最新正式发行，在发行文件里下载以 <code>-setup.exe</code> 结尾的 Windows 安装包。</li>
-        <li>运行安装包。安装路径建议使用英文，例如 <code>D:\\whale-girl</code>。安装包自带运行环境。</li>
-        <li>从桌面打开「鲸鲸」。已有旧版的用户可先阅读<a href="#data">备份与更新说明</a>。</li>
+        <li><strong>下载安装包。</strong>打开<a href="../downloads/">下载中心</a>，在最新正式版的发行文件里选择以 <code>-setup.exe</code> 结尾的 Windows 安装包。</li>
+        <li><strong>运行安装包。</strong>安装路径建议使用英文，例如 <code>D:\\whale-girl</code>。安装包自带运行环境。</li>
+        <li><strong>从桌面打开「鲸鲸」。</strong>已有旧版的用户可先阅读<a href="#data">备份与更新说明</a>。</li>
       </ol>
     </section>
 
@@ -158,7 +157,7 @@ function guidePage() {
     </section>
 
     <section class="page-section" aria-labelledby="workbench-43">
-      <h2 id="workbench-43">4.3 功能设置</h2>
+      <h2 id="workbench-43">工作台功能设置</h2>
       <p>下面按 4.3 的工作台布局说明。正式下载以<a href="../downloads/">下载中心</a>为准。较早版本的同类入口可能在同一页的其他位置。</p>
 
       <h3 id="wechat-options">微信桥接与群聊</h3>
@@ -226,7 +225,7 @@ function guidePage() {
     <section class="page-section" aria-labelledby="plugins">
       <h2 id="plugins">安装插件</h2>
       <p>在<a href="../plugins/">插件市场</a>查看插件用途、权限和最低客户端版本。然后在鲸鲸启动器的「插件市场」安装，也可以下载 ZIP 后选择「从本地安装」。根据插件卡片提示启用并配置。</p>
-      <p>4 级 Node 插件以当前系统用户权限运行，不是沙箱，启用前必须单独确认「授予完整系统权限」。授权前核对作者和用途。</p>
+      <p class="guide-note">4 级 Node 插件以当前系统用户权限运行，不是沙箱，启用前必须单独确认「授予完整系统权限」。授权前核对作者和用途。</p>
     </section>
 
     <section class="page-section" aria-labelledby="data">
@@ -235,7 +234,8 @@ function guidePage() {
       <p>记忆保存在本机。调用配置好的云模型时，模型请求会发往对应服务商。详见<a href="${APP}/blob/main/docs/PRIVACY.md">鲸鲸隐私政策</a>。</p>
     </section>
     <section class="page-section" aria-labelledby="recovery">
-      <h2 id="recovery">从 4.2.1 升级到 4.3：更新与恢复</h2>
+      <h2 id="recovery">升级与恢复</h2>
+      <h3 id="wpf-upgrade">从 4.2.1 升级到 4.3</h3>
       <p>以下是 Windows WPF 启动器从 4.2.1 升到 4.3 的历史流程。直接使用 Flutter 启动器请参见<a href="#flutter-legacy-plugins">旧插件升级</a>。请先核对下载中心的正式发布版本；开发中的版本不等于已发布版本。</p>
       <ol>
         <li><strong>更新前备份。</strong>退出鲸鲸及桥接，复制完整安装目录，并保留这份升级前的完整备份。不要只备份启动器 EXE，也不要让两个版本同时使用同一份数据。</li>
@@ -251,7 +251,7 @@ function guidePage() {
         <li>核对可保留和需重填的设置，选择「备份并全部升级」。启动器逐项校验备份、安装停用的新版，并在列表中汇总结果。备份在插件所在数据目录的 <code>backups/plugin-pre-protocol/</code> 内。请在新版插件设置中重新配置密钥并确认权限。</li>
         <li>旧包无法识别、没有兼容新版或下载失败时，原件会保留。升级中断后，重新打开市场并刷新以恢复或确认结果。</li>
       </ol>
-      <h3>更新失败或需要手工恢复旧版</h3>
+      <h3 id="restore">更新失败或需要手工恢复旧版</h3>
       <ol>
         <li>完全退出启动器、内核与桥接，把当前完整目录另存，保留升级后新增的数据与错误提示。</li>
         <li>优先恢复升级前复制的整个安装目录；也可从<a href="../downloads/">官网下载历史安装包</a>安装到单独目录，再恢复与该版本配套的升级前完整数据和配置。</li>
@@ -259,7 +259,27 @@ function guidePage() {
       </ol>
       <p>只有记忆 ZIP 时，请先解压到独立临时目录核对内容；它不能还原完整安装环境。没有升级前完整备份时，保留当前数据并联系项目维护者，根据提示排查，避免反复覆盖。启动器不再提供历史版本入口，恢复说明和历史下载统一在官网维护。</p>
     </section>
-  </article>`;
+  `;
+  // 目录直接取正文标题，保留已有深链接，新增小节时无需另写一份导航。
+  const groups = { install: '快速上手', 'workbench-43': '日常使用', troubleshooting: '排障与扩展', data: '数据与版本' };
+  const labels = { 'flutter-legacy-plugins': 'Flutter 旧插件升级', restore: '手工恢复旧版' };
+  let toc = '';
+  const content = article.replace(/<h([23]) id="([a-z0-9-]+)">([^<]+)<\/h\1>/g, (heading, level, id, title) => {
+    if (groups[id]) toc += `<strong>${groups[id]}</strong>`;
+    toc += `<a class="level-${level}" href="#${id}">${labels[id] || title}</a>`;
+    return `<h${level} id="${id}" tabindex="-1">${title}<a href="#${id}" aria-label="定位到${title}">#</a></h${level}>`;
+  });
+  return `<div class="guide-layout">
+    <nav class="guide-nav" aria-label="教程目录">
+      <button type="button" hidden aria-controls="guide-index" aria-expanded="false">教程目录<span></span></button>
+      <div id="guide-index">
+        <input type="search" hidden aria-label="搜索教程" placeholder="搜索教程内容">
+        <div class="guide-links">${toc}</div>
+        <p hidden role="status">没有匹配的章节，请换个关键词。</p>
+      </div>
+    </nav>
+    <article class="guide-content prose">${content}</article>
+  </div>`;
 }
 
 function searchFilters(label, placeholder, selects = '') {

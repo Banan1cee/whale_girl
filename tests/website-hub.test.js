@@ -142,6 +142,12 @@ async function main() {
     assert.match(read('plugins/text-counter/index.html'), /&lt;测试插件&gt;/);
     assert.doesNotMatch(read('support/transparency/index.html'), /<table|filter-status/);
     assert.doesNotMatch(read('support/transparency/index.html'), /累计打赏[^<]*0/);
+    const guide = read('guide/index.html');
+    const toc = guide.match(/<nav class="guide-nav"[\s\S]*?<\/nav>/)?.[0] || '';
+    const headings = [...guide.matchAll(/<h[23] id="([\w-]+)"/g)].map(m => m[1]);
+    assert.ok(headings.includes('install') && headings.includes('recovery') && headings.includes('voice-send'));
+    assert.deepEqual([...toc.matchAll(/href="#([^"]+)"/g)].map(m => m[1]), headings);
+    assert.match(toc, /type="search"/);
     const team = read('team/index.html');
     const activity = JSON.parse(read('content/contributors.json'));
     for (const person of activity) {
