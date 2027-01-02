@@ -127,7 +127,8 @@ async function main() {
     assert.ok(home.includes('href="./downloads/#android"'));
     assert.ok(!archive.includes('href="./v4.3.0/"'), '同版兼容下载不重复占用历史列表');
     assert.ok(archive.includes('href="./windows-v4.3.0/"'));
-    assert.ok(archive.includes('id="android"'));
+    assert.ok(archive.includes('<details id="android" class="android-download"><summary>'));
+    assert.ok(archive.includes('下载 APK</span></summary>'));
     assert.ok(archive.includes('仍在测试阶段，尚非正式版'));
     assert.ok(archive.includes('同时长按音量＋和音量－约 3 秒'));
     for (const suffix of ['.apk', '-arm64-v8a.apk']) {

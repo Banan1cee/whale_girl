@@ -95,3 +95,15 @@
   });
   applyFilters();
 })();
+
+const androidDownload = document.querySelector('details#android');
+if (androidDownload) {
+  function openAndroidDownload() {
+    // 用同一入口同步展开动画、隐藏状态和读屏提示。
+    if (location.hash === '#android' && !androidDownload.open) {
+      androidDownload.querySelector('summary').click();
+    }
+  }
+  openAndroidDownload();
+  window.addEventListener('hashchange', openAndroidDownload);
+}
