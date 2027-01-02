@@ -231,11 +231,15 @@
 
   window.WhaleSiteMotion = { get paused() { return paused; }, get themeReady() { return themeReady; }, transitionList, animate, disclose, menu, dialog, theme };
   update();
-  const items = [...document.querySelectorAll('.page-brand-line, .page-intro, .highlight-panel, .install-brief, .archive-row, .plugin-card, .person-card, .credit-card, .support-story, .support-channel, .contribution-card, .stats-grid>div, .table-scroll, .metadata-panel, .release-downloads, .faq-layout')];
+  const items = [...document.querySelectorAll('.page-brand-line, .highlight-panel, .install-brief, .archive-row, .plugin-card, .person-card, .credit-card, .support-story, .support-channel, .contribution-card, .stats-grid>div, .table-scroll, .metadata-panel, .release-downloads, .faq-layout')];
   if ('IntersectionObserver' in window) {
     root.classList.add('site-motion-ready');
     const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) show(entry.target, entry.isIntersecting);
+      for (const entry of entries) {
+        show(entry.target, entry.isIntersecting);
+        // 插件卡只在首次进入视口时淡入，避免回滚时文字消失。筛选退场由 transitionList 负责。
+        if (entry.isIntersecting && entry.target.matches('.plugin-card')) observer.unobserve(entry.target);
+      }
     }, { threshold: 0, rootMargin: '-20px 0px -20px 0px' });
     items.forEach((item, index) => {
       item.classList.add('motion-item'); item.dataset.motionState = 'outside';

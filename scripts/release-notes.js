@@ -4,12 +4,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { compareVersions } = require('./version-policy');
 const { publishedVersion, readWindowsPackagePlan } = require('./windows-packages');
+const { releaseBanner } = require('./platform-releases');
 
 const RELEASED = '> 已发布（GitHub Releases）';
 const PENDING = '> 未发布';
 const CATEGORIES = ['新增', '改进', '修复', '其他'];
 const INSTALL_GUIDANCE = '### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。';
-const FULL_GUIDANCE = '### 安装说明\n\n本版仅提供 Windows 完整安装包（`-setup.exe`）。升级时请选择原目录覆盖安装，一并更新内置运行环境。';
+const FULL_GUIDANCE = '### 安装说明\n\n在启动器中点「立即更新」，启动器会自动下载并校验 Windows 完整安装包，一并更新内置运行环境。\n\n首次安装或手动更新时，请下载完整安装包（`-setup.exe`）。手动更新请选择原目录覆盖安装。';
 const bundled = (version) => '> 未单独发布，随 ' + version + ' 发布';
 
 // 保留原文位置，以便只替换状态行。非版本二级标题也要截断正文。
@@ -88,7 +89,11 @@ function popupSummary(changelog, version) {
   return lines.join('\n');
 }
 
-function releaseNotes(changelog, version, { buildSlim = true } = {}) {
+function installGuidance({ buildSlim = true } = {}) {
+  return buildSlim ? INSTALL_GUIDANCE : FULL_GUIDANCE;
+}
+
+function releaseNotes(changelog, version, plan) {
   const list = entries(changelog);
   const start = find(list, version);
   const current = list[start];
@@ -116,7 +121,20 @@ function releaseNotes(changelog, version, { buildSlim = true } = {}) {
   for (const [name, bullets] of groups) {
     if (bullets.size) output.push('### ' + name + '\n\n' + [...bullets].join('\n'));
   }
-  return [...output, ...other, buildSlim ? INSTALL_GUIDANCE : FULL_GUIDANCE].join('\n\n');
+  return [...output, ...other, installGuidance(plan)].join('\n\n');
+}
+
+function githubBody(id, details, plan) {
+  const tag = 'windows-v' + id;
+  const header = releaseBanner(tag)?.markdown || '';
+  const file = path.join(__dirname, 'release-copy', tag + '.md');
+  if (!fs.existsSync(file)) return header + details;
+  // 短文仅用于发布页，安装说明始终按本次实际生成的附件决定。
+  const copy = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').trim();
+  if (!copy || /^### (安装说明|更新弹窗|开发记录)/m.test(copy)) {
+    throw new Error('请核对发布页文案 ' + tag);
+  }
+  return header + copy + '\n\n' + installGuidance(plan);
 }
 
 function checkRelease(changelog, current, published) {
@@ -141,7 +159,7 @@ function notesPlan(version, packagesFile) {
 
 if (require.main === module) {
   try {
-    const [, , version, option] = process.argv;
+    const [, , version, ...options] = process.argv;
     const file = path.join(__dirname, '..', 'docs', 'CHANGELOG.md');
     const changelog = fs.readFileSync(file, 'utf8');
     if (version === '--sync-status') {
@@ -149,11 +167,14 @@ if (require.main === module) {
       const updated = syncStatus(changelog, published);
       if (updated !== changelog) fs.writeFileSync(file, updated, 'utf8');
       console.log('已核对 Windows 正式版 ' + published + ' 的发布状态');
-    } else if (option === '--summary') {
+    } else if (options.includes('--summary')) {
       process.stdout.write(popupSummary(changelog, version || '') + '\n');
     } else {
-      const plan = notesPlan((version || '').replace(/^v/, ''), option === '--packages' ? process.argv[4] : null);
-      process.stdout.write(releaseNotes(changelog, version || '', plan) + '\n');
+      const id = (version || '').replace(/^v/, '');
+      const packages = options.indexOf('--packages');
+      const plan = notesPlan(id, packages >= 0 ? options[packages + 1] : null);
+      const details = releaseNotes(changelog, id, plan);
+      process.stdout.write((options.includes('--github') ? githubBody(id, details, plan) : details) + '\n');
     }
   }
   catch (err) { console.error(err.message); process.exitCode = 1; }

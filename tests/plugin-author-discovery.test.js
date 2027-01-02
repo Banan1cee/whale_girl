@@ -16,6 +16,7 @@ async function main() {
   buildSite({ root, output, data: { latest, releases: [latest], sourceCommit: 'a'.repeat(40), fetchedAt: '2026-11-30T00:00:00Z', plugins: [] } });
   const html = fs.readFileSync(path.join(output, 'plugins/index.html'), 'utf8');
   assert.ok(html.includes(skillUrl));
+  assert.match(html, /<details id="author-skill" class="author-entry"><summary>用 AI 制作插件 · 查看安装命令<\/summary>/);
   assert.ok(html.indexOf('id="author-skill"') < html.indexOf('class="catalog-layout"'), '创作入口不能埋在目录底部');
   const command = 'npx skills add Muzi0336/WG-plugins --skill whale-plugin-author --agent codex --global';
   assert.match(html, /id="author-skill-command"/);

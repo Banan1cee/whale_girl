@@ -977,8 +977,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw '本版本的弹窗留言或摘要格式错误，停止准备发布资产' }
           $releaseDetails = (node scripts/release-notes.js $env:version --packages artifacts/setup/packages.json) -join "`n"
           if ($LASTEXITCODE -ne 0) { throw '本版本缺少详细更新说明，停止准备发布资产' }
+          $releaseBody = (node scripts/release-notes.js $env:version --github --packages artifacts/setup/packages.json) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw '生成 GitHub 发布正文失败，停止准备发布资产' }
           $bodyPath = 'artifacts/setup/release-body.md'
-          $releaseDetails | Set-Content -LiteralPath $bodyPath -Encoding utf8NoBOM -NoNewline
+          $releaseBody | Set-Content -LiteralPath $bodyPath -Encoding utf8NoBOM -NoNewline
           $manifest | Add-Member -NotePropertyName release_notes -NotePropertyValue $popupSummary -Force
           $manifest | Add-Member -NotePropertyName release_details -NotePropertyValue $releaseDetails -Force
           $manifest | ConvertTo-Json -Depth 20 | Set-Content -Path $manifestPath -Encoding utf8NoBOM
