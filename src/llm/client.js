@@ -513,7 +513,10 @@ class DeepSeekClient {
   }
 
   usesResponses() {
-    return this.provider === 'openai-codex' || this.provider === 'meta';
+    return this.provider === 'openai-codex' || this.provider === 'meta'
+      || (this.provider === 'xai' && /^grok-[45]/i.test(this.model))
+      || (['opencode', 'opencode-zen'].includes(this.provider) && /^(gpt-|grok-|muse-|subq-)/.test(this.model))
+      || (this.provider === 'openai' && /^gpt-6[.-]/i.test(this.model));
   }
 
   _decodeResponse(raw) {

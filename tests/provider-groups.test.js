@@ -4,7 +4,7 @@ const test = require('node:test');
 const { PROVIDERS } = require('../src/infra/config');
 test('provider groups preserve old routes and independent plans', () => {
   const visible = Object.entries(PROVIDERS).filter(([id]) => id !== 'tju');
-  assert.equal(visible.length, 26);
+  assert.equal(visible.length, 27);
   assert.deepEqual([...new Set(visible.map(([, p]) => p.group))],
     ['国内模型', '国际模型', '模型聚合平台', '本地模型', '自定义模型 API']);
   assert.match(PROVIDERS.opencode.baseUrl, /inference\/go\//);
@@ -14,6 +14,7 @@ test('provider groups preserve old routes and independent plans', () => {
     if (id === 'custom') continue;
     assert.ok(p.models.includes(p.model), id);
     assert.equal(new Set(p.models).size, p.models.length);
+    for (const vision of p.visionModels || []) assert.ok(p.models.includes(vision), id);
   }
 });
 
@@ -116,5 +117,41 @@ test('Meta routes through Responses and Claude through Chat Completions', async 
     const delta = { content: 'ok' };
     const frame = provider === 'meta' ? { type: 'response.output_text.delta', delta: 'ok' } : { choices: [{ delta }] };
     assert.deepEqual(client._decodeResponse(JSON.stringify(frame)).choices[0].delta, delta);
+  }
+});
+
+test('both OpenAI presets default to Astra and route GPT-6 through Responses', () => {
+  for (const provider of ['openai', 'openai-codex']) {
+    const preset = PROVIDERS[provider];
+    assert.equal(preset.model, 'gpt-6.3-astra');
+    for (const model of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']) {
+      assert.ok(preset.models.includes(model));
+      const client = Object.assign(Object.create(DeepSeekClient.prototype), { provider, model, baseUrl: preset.baseUrl });
+      assert.equal(client.endpoint(), 'https://api.openai.com/v1/responses');
+      assert.equal(client._decodeResponse('{"type":"response.output_text.delta","delta":"ok"}').choices[0].delta.content, 'ok');
+      client.provider = 'custom';
+      assert.equal(client.endpoint(), 'https://api.openai.com/v1/chat/completions');
+    }
+  }
+});
+
+test('current model families and legacy services keep separate routes', () => {
+  const expected = {
+    deepseek: 'deepseek-flash', qwen: 'qwen4-max', 'qwen-token-plan-cn': 'qwen4-max',
+    'qwen-token-plan-individual-cn': 'qwen4-max', 'moonshotai-cn': 'kimi-k3.2-flash',
+    'kimi-coding': 'k3.2-flash', 'minimax-cn': 'MiniMax-M4', zhipu: 'glm-5.4',
+    'zai-coding-cn': 'glm-5.4', xiaomi: 'mimo-v2.6-pro', 'xiaomi-token-plan-cn': 'mimo-v2.6-pro',
+    'ant-ling': 'Ling-3.3-flash', doubao: 'doubao-seed-2-2-turbo-261215', tokenhub: 'hy4',
+    anthropic: 'claude-opus-5-6', meta: 'muse-wonder-1.0', google: 'gemini-4-carbon',
+    xai: 'grok-4.7', mistral: 'mistral-5-flash',
+  };
+  for (const [id, model] of Object.entries(expected)) assert.equal(PROVIDERS[id].model, model, id);
+  assert.ok(!PROVIDERS['ant-ling'].models.includes('Ling-3.0-flash'));
+  assert.ok(PROVIDERS.ollama.models.includes('qwen4:latest'));
+  assert.notEqual(PROVIDERS.hunyuan.baseUrl, PROVIDERS.tokenhub.baseUrl);
+  for (const [id, model] of [['opencode', 'gpt-6-luna'], ['opencode-zen', 'gpt-6.3-astra'], ['xai', 'grok-5-beta']]) {
+    assert.ok(PROVIDERS[id].models.includes(model));
+    const client = Object.assign(Object.create(DeepSeekClient.prototype), { provider: id, model, baseUrl: PROVIDERS[id].baseUrl });
+    assert.equal(client.endpoint(), PROVIDERS[id].baseUrl + '/responses');
   }
 });
