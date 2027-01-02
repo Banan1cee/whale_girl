@@ -12,7 +12,8 @@ except ImportError:
 
 
 def _text_only(hwnd, outcome):
-    if not getattr(G, 'BACKGROUND_SEND', False) or not G.BG_SEND.get('enabled', True):
+    if (not getattr(G, 'BACKGROUND_SEND', False) or not G.BG_SEND.get('enabled', True)
+            or G.BG_SEND.get('fallback', True)):
         return False
     import bg_media
     from uia_tree import WHOLE_TEXT_VERSIONS
@@ -20,7 +21,7 @@ def _text_only(hwnd, outcome):
     if version not in WHOLE_TEXT_VERSIONS:
         return False
     label = '.'.join(map(str, version))
-    reason = f'微信 {label} 后台仅发送文字，未启动录音。如需发送语音或翻唱，请切换到「仅前台」。'
+    reason = f'微信 {label} 严格后台仅发送文字，未启动录音。如需发送语音或翻唱，请切换到「自动」或「仅前台」。'
     if outcome is not None:
         outcome.update(Status='failed', Error=reason)
     G.log(reason)
@@ -32,9 +33,14 @@ def _background_target(hwnd, keys, *, strict=False):
         return None
     import bg_media
     bg = bg_media.bg
+    from uia_tree import WHOLE_TEXT_VERSIONS
+    version = bg._running_wechat_version(hwnd) or ()
+    # 录音面板可能使微信置前。自动模式直接沿用前台会话校验，避免先尝试后台录音。
+    if version in WHOLE_TEXT_VERSIONS:
+        return None if G.BG_SEND.get('fallback', True) else ''
     if bg.user32.GetForegroundWindow() == hwnd:
         return None if G.BG_SEND.get('fallback', True) and not strict else ''
-    if (bg._running_wechat_version(hwnd) or ()) < (4, 2):
+    if version < (4, 2):
         return None if G.BG_SEND.get('fallback', True) else ''
     with bg_media.session(hwnd, G.BG_SEND.get('unhide', True)) as sender:
         info = bg_media.navigate(sender, keys)
