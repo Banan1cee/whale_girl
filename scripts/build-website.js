@@ -5,7 +5,7 @@ const path = require('node:path');
 const { pluginTopics } = require('./website-guide/catalogue');
 const { pagesForGuide } = require('./website-guide');
 const { render, releaseVersion } = require('./render-website-releases');
-const { releaseContent } = require('./platform-releases');
+const { packageNames, releaseContent } = require('./platform-releases');
 const { describeError } = require('../src/infra/errors');
 const { validateSupport } = require('./website-support');
 const { communityOnly } = require('./website-contributors');
@@ -374,10 +374,45 @@ function androidDownload() {
     '<p>两个包任选其一。机型不确定时选通用版。</p></div></div></details>'].join('');
 }
 
+function releaseFiles(item) {
+  const assets = (item.assets || []).filter(asset => {
+    try {
+      const url = new URL(asset.browser_download_url);
+      return url.protocol === 'https:' && url.origin === 'https://github.com' && !url.username && !url.password
+        && url.pathname.startsWith(`${APP_PATH}/releases/download/${encodeURIComponent(item.tag_name)}/`)
+        && (asset.state == null || asset.state === 'uploaded') && Number.isSafeInteger(asset.size) && asset.size >= 0;
+    } catch { return false; }
+  });
+  const version = releaseVersion(item.tag_name);
+  const { full } = packageNames('windows', version);
+  const expected = `${APP}/releases/download/${item.tag_name}/${full}`;
+  const installer = assets.find(file => file.size > 0 && file.name === full && file.browser_download_url === expected);
+  return { assets, installer };
+}
+
 function downloads(releases, latest) {
+  const { installer } = releaseFiles(latest);
+  const details = `./${releaseSlug(latest.tag_name)}/`;
+  const title = releaseTitle(latest).split(/[｜|]/);
+  const actions = installer
+    ? `<a class="button" href="${e(installer.browser_download_url)}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>下载 Windows 安装包 · ${size(installer.size)}</a>
+        <a class="text-link" href="${details}">更新说明与校验 <span aria-hidden="true">→</span></a>`
+    : `<a class="button" href="${details}">查看下载与更新说明 <span aria-hidden="true">→</span></a>`;
   const years = [...new Set(releases.map(item => date(item.published_at).slice(0, 4)))].sort().reverse();
   return '<h1 class="page-title">下载中心</h1>'
-    + `<div class="download-overview"><section class="highlight-panel"><div><span class="tag"><span class="live-dot"></span>Windows 正式版</span><h2>${e(releaseTitle(latest))}</h2><p>发布于 ${date(latest.published_at)} · Windows · ${latest.assets?.length || 0} 个发行文件</p><a class="button" href="./${releaseSlug(latest.tag_name)}/">查看下载与更新说明 <span aria-hidden="true">↗</span></a></div><span class="release-mark" aria-hidden="true">${e(releaseVersion(latest.tag_name))}</span></section><aside class="install-brief info-panel"><p class="eyebrow">FIRST HELLO</p><h2>首次安装</h2><ol><li>下载对应版本的安装文件</li><li>准备微信账号与模型 API Key</li><li>在桌面启动器中配置并启动</li></ol><a class="text-link" href="../guide/#install">阅读安装教程 <span aria-hidden="true">↗</span></a></aside></div>`
+    + `<div class="download-overview">
+      <section class="highlight-panel"><div>
+        <div class="release-meta"><span class="tag"><span class="live-dot"></span>Windows 正式版</span>
+          <time datetime="${date(latest.published_at)}">${date(latest.published_at)} 发布</time></div>
+        <h2>${e(title[0].trim())}</h2>
+        ${title.length > 1 ? `<p>${e(title.slice(1).join('｜').trim())}</p>` : ''}
+        <div class="release-actions">${actions}</div>
+      </div></section>
+      <aside class="install-brief info-panel"><h2>首次安装</h2>
+        <ol><li>下载 Windows 完整安装包</li><li>准备微信账号和模型 API Key</li><li>打开鲸鲸，按教程配置并启动</li></ol>
+        <a class="text-link" href="../guide/#install">阅读安装教程 <span aria-hidden="true">→</span></a>
+      </aside>
+    </div>`
     + androidDownload()
     + `<section class="page-section" aria-labelledby="history-heading"><div class="section-heading"><div><p class="eyebrow">RELEASE ARCHIVE</p><h2 id="history-heading">下载历史</h2></div>${link(`${APP}/releases`, 'GitHub 发行记录')}</div>`
     + searchFilters('搜索版本', '版本号或更新标题', selectFilter('发布年份', 'year', years.map(year => [year, year])) + selectFilter('发行类型', 'kind', [['stable', '正式版'], ['preview', '预览版']]))
@@ -398,15 +433,7 @@ function releasePage(item, latest) {
   const slug = releaseSlug(item.tag_name);
   const { banner, body } = releaseContent(item);
   const renderedNotes = notes(body);
-  const assets = (item.assets || []).filter(asset => {
-    try {
-      const url = new URL(asset.browser_download_url);
-      return url.protocol === 'https:' && url.origin === 'https://github.com' && !url.username && !url.password
-        && url.pathname.startsWith(`${APP_PATH}/releases/download/${encodeURIComponent(item.tag_name)}/`)
-        && Number.isSafeInteger(asset.size) && asset.size >= 0;
-    } catch { return false; }
-  });
-  const installer = assets.find(file => /^whale-girl-.*-setup\.exe$/i.test(file.name) && !/-slim[.-]/i.test(file.name));
+  const { assets, installer } = releaseFiles(item);
   const other = assets.filter(file => file !== installer);
   const hash = file => /^sha256:[a-f0-9]{64}$/i.test(file.digest || '')
     ? `<p class="hash">SHA-256 <code>${e(file.digest.slice(7))}</code></p>` : '';

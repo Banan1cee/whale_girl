@@ -316,6 +316,11 @@ async function main() {
         browser_download_url: 'https://github.com/Banan1cee/whale_girl/releases/download/' + tag + '/' + name })),
     });
     buildSite({ root, output, data: { ...data, latest: gift, releases: [gift, old] } });
+    const featured = read('downloads/index.html').split('<details id="android"')[0].split('<div class="download-overview">')[1];
+    assert.ok(featured.includes('href="' + gift.assets[2].browser_download_url + '"'), 'Windows 正式版首屏直接下载完整安装包');
+    assert.ok(featured.includes('下载 Windows 安装包') && featured.includes('1.0 KiB'));
+    assert.ok(featured.includes('href="./windows-v4.10.0/"') && featured.includes('更新说明与校验'));
+    assert.ok(!featured.includes('SHA256SUMS.txt') && !featured.includes('release-manifest.json'));
     const page = read('downloads/windows-v4.10.0/index.html');
     assert.ok(!page.includes('<blockquote></blockquote>'));
     assert.ok(page.indexOf('下载 Windows 安装包') >= 0 && page.indexOf('下载 Windows 安装包') < page.indexOf('本页目录'));
@@ -326,6 +331,14 @@ async function main() {
     assert.match(read('index.html'), /<small>支持切换主题。<\/small>/);
     assert.doesNotMatch(read('downloads/v3.60/index.html'), /release-banner/);
     assert.equal(JSON.parse(read('updates/windows.json')).release_details, details);
+
+    const wrong = { ...gift, assets: [
+      ...gift.assets.slice(0, 2), { ...gift.assets[2], browser_download_url: gift.assets[0].browser_download_url },
+    ] };
+    buildSite({ root, output, data: { ...data, latest: wrong, releases: [wrong, old] } });
+    const fallback = read('downloads/index.html').split('<details id="android"')[0];
+    assert.ok(fallback.includes('href="./windows-v4.10.0/"') && !fallback.includes('下载 Windows 安装包'));
+    assert.ok(!read('downloads/windows-v4.10.0/index.html').includes('下载 Windows 安装包'));
   } finally {
     fs.rmSync(output, { recursive: true, force: true });
   }

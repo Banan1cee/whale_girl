@@ -181,6 +181,10 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 网站不收集访客数据；仅在浏览器 localStorage 保存主题和动态效果偏好。筛选和排序在浏览器本地进行，字体、图片与头像随官网托管。跳转 GitHub、各支持渠道等外站后适用对应网站的隐私规则；站内公开打赏数据经人工筛选和同意核对。
 
+## 下载中心
+
+Windows 正式版首屏和详情页共用发行文件筛选。版本、完整包文件名和对应 GitHub Release 下载地址一致，文件大小大于零才显示直接下载按钮。跳过未完成上传的附件。安装包不可用时提供版本详情入口。校验值、清单和其他附件在详情中查看。
+
 ## 安卓公开测试入口
 
 下载中心默认折叠 Android 测试版。首页链接带有 `#android` 定位，进入后会自动展开。测试 APK 独立发布到 Banan1cee/whale_girl_android，桌面正式版本和更新源保持独立。安卓发版后先核对两个 APK 均可公开下载，再同步上面的 Android 文档、`scripts/build-website.js` 中的 `androidVersion` 和 `tests/website-hub.test.js` 等链接断言。

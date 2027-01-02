@@ -51,7 +51,6 @@
 .channel-instructions,.support-assurance p,.plugin-meta,.person-role,.credit-card p,.ledger-footer p{opacity:1}
 .nav-links,.filter-bar label,.filter-status,.plugin-meta,.person-role,.plugin-id,.plugin-api,.archive-row time,.archive-description>span,.channel-instructions,.support-assurance p,.release-row time{font-size:13px}
 .tag{font-size:12px}.plugin-card .tag{font-size:11px}.note-toc a{font-size:13px}.release-head>span,.download-meta,.download-notes,.card-footnote{font-size:12px}
-.release-mark{color:var(--accent)}
 
 
 /* 每个页面的主内容区都有同一个鲸鲸身份，不新增第二套 Logo。 */
