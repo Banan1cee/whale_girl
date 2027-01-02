@@ -100,7 +100,12 @@ async function main() {
     buildSite({ root, output, data });
     const read = file => fs.readFileSync(path.join(output, file), 'utf8');
     const home = read('index.html');
-    assert.match(home, /名单暂未同步/);
+    const initialSupport = read('support/index.html');
+    const giving = initialSupport.match(/<section class="support-hero">([\s\S]*?)<\/section>/)?.[1] || '';
+    assert.ok(!giving.includes('whale.svg'), '打赏区域移除鲸鱼插画');
+    assert.ok(giving.includes('谢谢你，让创作继续。') && giving.includes('这份支持，是对团队投入时间、精力与创意的鼓励。'), '支持页在首屏保留原来的介绍');
+    assert.match(giving, /giving-actions[\s\S]*在爱发电支持鲸鲸团队[\s\S]*通过爱发电支持团队[\s\S]*href="#public-supporters">查看打赏公示/);
+    assert.ok(initialSupport.includes('名单暂未同步') && !home.includes('名单暂未同步'), '快照缺失只在支持页提示');
     assert.ok(home.includes('id="letter-title">鲸鲸回家了</h2>'));
     assert.ok(home.includes('谢谢你们这段时间的不离不弃。'));
     assert.ok(home.includes('href="https://github.com/Banan1cee/whale_girl">前往已恢复的主仓库'));
@@ -108,16 +113,30 @@ async function main() {
     buildSite({ root, output, data: { ...data, supporters: { ...synced.snapshot, syncedAt: previous.syncedAt } } });
     const updatedHome = read('index.html');
     const updatedLedger = read('support/transparency/index.html');
-    assert.match(updatedLedger, /id="public-supporters"/);
-    assert.match(updatedLedger, /2 位公开支持者/);
-    assert.match(updatedLedger, /<li>公开榜单的匿名显示名<\/li><li>&lt;公开昵称&gt;<\/li>/);
-    assert.match(updatedLedger, /datetime="2026-11-12T20:00:00\.000Z"/);
-    assert.doesNotMatch(updatedLedger, /暂未公布|<table|filter-status/);
-    assert.match(updatedHome, /<ol [^>]*从早到晚[^>]*><li>公开榜单的匿名显示名<\/li><li>&lt;公开昵称&gt;<\/li><\/ol>/);
-    assert.match(updatedHome, /<li>&lt;公开昵称&gt;<\/li>/);
-    assert.match(updatedHome, /datetime="2026-11-12T20:00:00\.000Z">[^<]*04:00<\/time>（北京时间）/);
+    const supportPage = read('support/index.html');
+    assert.match(supportPage, /class="support-hero"[\s\S]*id="public-supporters"[\s\S]*爱发电支持者与打赏公示[\s\S]*逐笔打赏明细待核对后公布[\s\S]*参与社区/);
+    assert.match(supportPage, /谢谢你们，陪鲸鲸一起长大。感谢每一位在爱发电支持鲸鲸的朋友，也谢谢选择匿名的你。/);
+    assert.doesNotMatch(supportPage, /class="supporter-more"|href="[^"]*transparency\//);
+    assert.match(supportPage, /2 位公开支持者/);
+    assert.match(supportPage, /<ol [^>]*从早到晚[^>]*><li>公开榜单的匿名显示名<\/li><li>&lt;公开昵称&gt;<\/li><\/ol>/);
+    assert.match(supportPage, /datetime="2026-11-12T20:00:00\.000Z">[^<]*04:00<\/time>（北京时间）/);
+    assert.match(supportPage, /https:\/\/ifdian\.net\/a\/Banan1ce\?tab=sponsor/);
+    assert.doesNotMatch(supportPage, /不公开的字段|不公开的头像字段/);
+    for (const page of [updatedHome, updatedLedger]) {
+      assert.ok(!/support-pages|公开榜单的匿名显示名|&lt;公开昵称&gt;|最近同步于/.test(page), '首页和公示页不再重复名单');
+    }
+    assert.match(updatedLedger, /http-equiv="refresh" content="0;url=\.\.\/#public-supporters"/);
+    assert.doesNotMatch(read('sitemap.xml'), /support\/transparency/);
+    assert.doesNotMatch(supportPage, /暂未公布|<table|filter-status/);
     assert.deepEqual(JSON.parse(read('supporters.json')), { syncedAt: previous.syncedAt, names: [older.name, recent.name] });
-    assert.doesNotMatch(updatedHome, /不公开的字段|不公开的头像字段/);
+    const names = Array.from({ length: 25 }, (_, i) => '昵称' + i);
+    buildSite({ root, output, data: { ...data, supporters: { names, syncedAt: previous.syncedAt } } });
+    const unified = read('support/index.html').match(/<section [^>]*id="public-supporters"[\s\S]*?<\/section>/)?.[0] || '';
+    assert.match(unified, /<details class="supporter-more"><summary>[\s\S]*查看全部[\s\S]*收起[\s\S]*<ol start="3"/);
+    assert.deepEqual([...unified.matchAll(/<li>(昵称\d+)<\/li>/g)].map(match => match[1]), names, '预览和剩余名单按原顺序完整展示，不重复');
+    assert.ok(!read('index.html').includes('昵称0'), '不在首页放名单');
+    buildSite({ root, output, data: { ...data, supporters: { names: [], syncedAt: previous.syncedAt } } });
+    assert.match(read('support/index.html'), /当前没有公开的支持者名单/);
     buildSite({ root, output, data });
     assert.equal(fs.existsSync(path.join(output, 'supporters.json')), false, '输出复用时移除旧快照');
     const latestPage = read('downloads/windows-v4.3.0/index.html');
@@ -127,7 +146,8 @@ async function main() {
     assert.ok(home.includes('href="./downloads/#android"'));
     assert.ok(!archive.includes('href="./v4.3.0/"'), '同版兼容下载不重复占用历史列表');
     assert.ok(archive.includes('href="./windows-v4.3.0/"'));
-    assert.ok(archive.includes('id="android"'));
+    assert.ok(archive.includes('<details id="android" class="android-download"><summary>'));
+    assert.ok(archive.includes('下载 APK</span></summary>'));
     assert.ok(archive.includes('仍在测试阶段，尚非正式版'));
     assert.ok(archive.includes('同时长按音量＋和音量－约 3 秒'));
     for (const suffix of ['.apk', '-arm64-v8a.apk']) {
@@ -144,14 +164,33 @@ async function main() {
     assert.doesNotMatch(oldPage, /releases\/latest|<script>alert/);
     assert.match(oldPage, /&lt;script&gt;/, '发行说明按文本安全展示');
     assert.match(read('plugins/text-counter/index.html'), /&lt;测试插件&gt;/);
-    assert.doesNotMatch(read('support/transparency/index.html'), /<table|filter-status/);
-    assert.doesNotMatch(read('support/transparency/index.html'), /累计打赏[^<]*0/);
+    assert.doesNotMatch(read('support/index.html'), /<table|filter-status/);
+    assert.doesNotMatch(read('support/index.html'), /累计打赏[^<]*0/);
     const guide = read('guide/index.html');
+    const market = read('plugins/index.html');
+    const sidebar = market.match(/<aside class="catalog-sidebar">[\s\S]*?<\/aside>/)?.[0] || '';
+    for (const page of [home, guide, market, read('plugins/text-counter/index.html')]) {
+      assert.ok(page.indexOf('<style>@view-transition') >= 0 && page.indexOf('<style>@view-transition') < page.indexOf('<script'), '首个脚本前启用跨文档过渡');
+      assert.ok(page.includes('>教程文档</a>'));
+      assert.ok(!page.includes('>使用教程</a>'));
+    }
+    assert.ok(guide.includes('<h1 id="install" tabindex="-1">下载与安装</h1>'));
+    for (const id of ['plugins', 'plugin-permissions', 'plugin-verification', 'author-skill', 'plugin-submit']) {
+      assert.ok(sidebar.includes('href="../guide/#' + id + '"'), id);
+      assert.ok(guide.includes('id="' + id + '"') && guide.includes('href="#' + id + '"'), id);
+    }
+    assert.doesNotMatch(market, /先看清，再安装|你的创意，也可以在这里|模拟测试和数字签名/);
+    assert.match(guide, /模拟测试和数字签名/);
+    assert.match(guide, /Get-FileHash -Algorithm SHA256/);
+    assert.ok(guide.includes('/tree/' + data.sourceCommit));
     const toc = guide.match(/<nav class="guide-nav"[\s\S]*?<\/nav>/)?.[0] || '';
-    const headings = [...guide.matchAll(/<h[23] id="([\w-]+)"/g)].map(m => m[1]);
-    assert.ok(headings.includes('install') && headings.includes('recovery') && headings.includes('voice-send'));
-    assert.deepEqual([...toc.matchAll(/href="#([^"]+)"/g)].map(m => m[1]), headings);
-    assert.match(toc, /type="search"/);
+    const pages = [...toc.matchAll(/data-key="([\w-]+)"/g)].map(m => m[1]);
+    for (const id of ['market-rules', 'plugin-risk', 'knowledge', 'themes', 'privacy', 'plans', 'audits', 'third-party', 'recovery']) {
+      assert.ok(pages.includes(id), id);
+    }
+    assert.ok(guide.includes('id="voice-send"'));
+    for (const id of pages) assert.ok(guide.includes('data-doc="' + id + '"') || read('guide/' + id + '.html').includes('data-doc="' + id + '"'));
+    assert.match(guide, /type="search"/);
     const team = read('team/index.html');
     const activity = JSON.parse(read('content/contributors.json'));
     for (const person of activity) {
@@ -159,8 +198,9 @@ async function main() {
       assert.equal(team.split(profile).length, 2, `${person.login} 的主页只展示一次`);
     }
     assert.doesNotMatch(team.slice(team.indexOf('致谢与贡献者')).split('<ul class="contributor-list">')[0], /whale_girl|仓库/);
-    assert.match(team, /已关闭 Issue/);
-    assert.match(team, /已合并 PR/);
+    assert.doesNotMatch(team, /已关闭 Issue|已合并 PR/);
+    assert.match(team, /反馈微信消息无法发送/);
+    assert.match(team, /语音发送支持 DeepSeek TTS/);
     assert.ok(home.includes('class="repo-star" href="https://github.com/Banan1cee/whale_girl"'));
     assert.ok(!home.includes('class="star-count"'), '没有 Star 数据时仍保留仓库入口');
     assert.ok(home.includes('--seaside-preview:url(data:image/jpeg;base64,'));
@@ -208,8 +248,21 @@ async function main() {
         if (entry.isDirectory()) checkLinks(file);
         else if (file.endsWith('.html')) {
           const html = fs.readFileSync(file, 'utf8');
+          if (file === path.join(output, 'support/transparency/index.html')) {
+            assert.match(html, /href="\.\.\/#public-supporters"/, '旧公示地址保留手动入口');
+            assert.doesNotMatch(html, /<table|<ol|<script/);
+            continue;
+          }
           assert.ok(!/page-intro|给鲸鲸，更多可能/.test(html), file);
           assert.match(html, /<h1[ >]/);
+          const header = html.match(/<header\b[\s\S]*?<\/header>/)?.[0] || '';
+          const footer = html.match(/<footer class="footer wrap">[\s\S]*?<\/footer>/)?.[0] || '';
+          assert.match(header, /id="theme-toggle"[\s\S]*class="repo-star" href="https:\/\/github\.com\/Banan1cee\/whale_girl"[^>]*>[^<]*GitHub[\s\S]*?<\/a>\s*<a class="button small"[^>]*>免费下载/);
+          assert.equal((header.match(/aria-current="page"/g) || []).length, 1);
+          assert.match(footer, /class="footer-links"[\s\S]*支持者与打赏公示[\s\S]*隐私说明[\s\S]*开源许可/);
+          const thanksLink = footer.match(/href="([^"]+)#public-supporters">支持者与打赏公示/);
+          assert.ok(thanksLink && path.resolve(path.dirname(file), thanksLink[1]) === path.resolve(output, 'support'), file);
+          assert.doesNotMatch(footer, /class="text-link"|>GitHub/);
           for (const match of html.matchAll(/(?:href|src)="([^"#]+)"/g)) {
             const url = match[1].split('#')[0];
             if (/^(?:https?:|mailto:)/.test(url)) continue;
@@ -229,8 +282,29 @@ async function main() {
     const scriptPlugin = { ...data.plugins[0], Id: 'script-tool', Name: '脚本工具', Api: 5, Level: 4,
       Kind: 'plugin', MinAppVersion: '4.3.1', SourceIndex: 'index-v5.json', Calls: [], DataAccess: [],
       Download: 'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/script-tool-1.0.0.zip' };
-    buildSite({ root, output, data: { ...data, plugins: [...data.plugins, scriptPlugin] } });
+    const persona = { ...data.plugins[0], Id: 'writer', Kind: 'persona', Name: '作者人设', Api: 1,
+      SourceIndex: 'index-personas.json', Level: undefined,
+      Download: 'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/writer-1.0.0.zip' };
+    buildSite({ root, output, data: { ...data, plugins: [...data.plugins, persona, {
+      ...scriptPlugin, Calls: ['message.send@1', '<调用>'], DataAccess: ['model.prompt'], License: 'MIT',
+    }] } });
     const scriptPage = read('plugins/script-tool/index.html');
+    const preset = read('plugins/writer/index.html');
+    for (const page of [preset, scriptPage, read('plugins/text-counter/index.html')]) {
+      assert.doesNotMatch(page, /metadata-panel|detail-grid|<aside/);
+      assert.ok(page.includes('<dl class="plugin-facts">') && page.includes('../../guide/#plugins'));
+      assert.ok(page.includes('/' + data.sourceCommit + '/packages/'), '下载锁定到目录快照');
+      assert.ok(page.includes('/tree/' + data.sourceCommit + '/plugins/') && page.includes('检测记录') && page.includes('反馈问题'));
+      assert.ok(page.includes('SHA-256') && page.includes('b'.repeat(64)) && page.includes('../../guide/#plugin-verification'));
+    }
+    assert.ok(scriptPage.includes('>MIT<') && scriptPage.includes('model.prompt') && scriptPage.includes('message.send@1'));
+    assert.ok(scriptPage.includes('发送消息') && scriptPage.includes('模型提示词'));
+    assert.ok(scriptPage.indexOf('发送消息') < scriptPage.indexOf('<summary>查看清单标识</summary>'));
+    assert.ok(scriptPage.includes('&lt;调用&gt;') && !scriptPage.includes('<调用>'));
+    assert.ok(scriptPage.includes('下载插件 ZIP') && scriptPage.indexOf('4 级插件拥有完整系统权限') < scriptPage.indexOf('下载插件 ZIP'));
+    assert.ok(scriptPage.includes('../../guide/#plugin-permissions') && scriptPage.includes('/index-v5.json'));
+    assert.ok(preset.includes('下载人设 ZIP') && preset.includes('预览') && preset.includes('/index-personas.json'));
+    assert.doesNotMatch(preset, /- 级|授权等级|权限与数据|宿主调用|完整系统权限/);
     assert.match(scriptPage, /4 级插件拥有完整系统权限/);
     assert.match(scriptPage, /等级/);
     assert.match(scriptPage, /功能尚未正式发布/);
@@ -243,8 +317,9 @@ async function main() {
       { id: 'tip-example-a', date: '2026-11-12', amountMinor: 10, currency: 'CNY', consent: false },
       { id: 'tip-example-b', date: '2026-10-12', amountMinor: 20, currency: 'CNY', consent: true, name: '<示意昵称>', message: '<script>不可执行</script>' },
     ] } });
-    const populatedTips = read('support/transparency/index.html');
-    assert.match(populatedTips, /id="public-supporters"/);
+    const populatedTips = read('support/index.html');
+    assert.match(populatedTips, /id="public-supporters"[\s\S]*公开榜单的匿名显示名[\s\S]*&lt;公开昵称&gt;[\s\S]*已核对的打赏明细/);
+    assert.doesNotMatch(read('support/transparency/index.html'), /<table|公开榜单的匿名显示名/);
     assert.match(populatedTips, /<table class="tips-table">/);
     assert.match(populatedTips, /<strong>2 笔<\/strong>/);
     assert.doesNotMatch(populatedTips, /逐笔打赏明细待核对后公布/);
@@ -259,19 +334,36 @@ async function main() {
 
     const tag = 'windows-v4.10.0';
     const intro = releaseBanner(tag).markdown;
-    const details = '### 新增\n\n- 支持切换主题。\n- ![外链](https://example.com/image.png)';
+    const details = '### 新增\n\n- 支持切换主题。\n- ![外链](https://example.com/image.png)\n\n> 提醒\n>\n> 说明';
     const gift = release(tag, {
       body: (intro + details).replaceAll('\n', '\r\n'),
-      assets: ['whale-girl-4.10.0-setup.exe', 'SHA256SUMS.txt', 'release-manifest.json'].map(name => ({ name })),
+      assets: ['SHA256SUMS.txt', 'release-manifest.json', 'whale-girl-4.10.0-setup.exe'].map(name => ({ name, size: 1024,
+        browser_download_url: 'https://github.com/Banan1cee/whale_girl/releases/download/' + tag + '/' + name })),
     });
     buildSite({ root, output, data: { ...data, latest: gift, releases: [gift, old] } });
+    const featured = read('downloads/index.html').split('<details id="android"')[0].split('<div class="download-overview">')[1];
+    assert.ok(featured.includes('href="' + gift.assets[2].browser_download_url + '"'), 'Windows 正式版首屏直接下载完整安装包');
+    assert.ok(featured.includes('下载 Windows 安装包') && featured.includes('1.0 KiB'));
+    assert.ok(featured.includes('href="./windows-v4.10.0/"') && featured.includes('更新说明与校验'));
+    assert.ok(!featured.includes('SHA256SUMS.txt') && !featured.includes('release-manifest.json'));
     const page = read('downloads/windows-v4.10.0/index.html');
+    assert.ok(!page.includes('<blockquote></blockquote>'));
+    assert.ok(page.indexOf('下载 Windows 安装包') >= 0 && page.indexOf('下载 Windows 安装包') < page.indexOf('本页目录'));
+    assert.ok(page.indexOf('本页目录') < page.indexOf('SHA256SUMS.txt'));
     assert.match(page, /<a href="\.\.\/\.\.\/" aria-label="鲸鲸官网"><img class="release-banner" src="\.\.\/\.\.\/images\/release-4\.10\.webp" alt="鲸鲸新版本 4\.10"[^>]*>.*全部发行版本/s);
     assert.ok(fs.existsSync(path.join(output, 'images/release-4.10.webp')));
     assert.doesNotMatch(page, /raw\.githubusercontent\.com|src="https:\/\/example\.com/);
     assert.match(read('index.html'), /<small>支持切换主题。<\/small>/);
     assert.doesNotMatch(read('downloads/v3.60/index.html'), /release-banner/);
     assert.equal(JSON.parse(read('updates/windows.json')).release_details, details);
+
+    const wrong = { ...gift, assets: [
+      ...gift.assets.slice(0, 2), { ...gift.assets[2], browser_download_url: gift.assets[0].browser_download_url },
+    ] };
+    buildSite({ root, output, data: { ...data, latest: wrong, releases: [wrong, old] } });
+    const fallback = read('downloads/index.html').split('<details id="android"')[0];
+    assert.ok(fallback.includes('href="./windows-v4.10.0/"') && !fallback.includes('下载 Windows 安装包'));
+    assert.ok(!read('downloads/windows-v4.10.0/index.html').includes('下载 Windows 安装包'));
   } finally {
     fs.rmSync(output, { recursive: true, force: true });
   }

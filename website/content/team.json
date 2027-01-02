@@ -33,8 +33,29 @@
     }
   ],
   "contributors": [
-    { "login": "lx-1203", "contribution": "代码贡献" },
-    { "login": "Xiaokun2233", "contribution": "群聊连续消息合并，先攒后回（PR #157）" }
+    {"login": "0720xxz", "contribution": "修复查询微信进程时桥接启动卡死的问题"},
+    {"login": "a424647754-lang", "contribution": "反馈微信消息无法发送"},
+    {"login": "a7f71026", "contribution": "建议放宽 API 密钥长度限制"},
+    {"login": "Aurora-Suifen", "contribution": "提出添加知识库的需求"},
+    {"login": "bingzi123234", "contribution": "投稿「群聊吃瓜总结机」插件"},
+    {"login": "CastoriaDai", "contribution": "反馈 Windows 安全中心的木马警报"},
+    {"login": "chaoyi001", "contribution": "反馈无法在微信中聊天"},
+    {"login": "Jackson202011", "contribution": "语音发送支持 DeepSeek TTS"},
+    {"login": "jayjay9191", "contribution": "修复流式回复中文字和用量重复的问题"},
+    {"login": "jie584", "contribution": "反馈语音合成后微信未开始录音"},
+    {"login": "linjiaspace", "contribution": "反馈桥接恢复、消息回执和配置热重载等问题"},
+    {"login": "lx-1203", "contribution": "修复微信桥接崩溃和启动器后台状态异常"},
+    {"login": "lxykind001-rgb", "contribution": "反馈微信最小化时误判窗口已就绪"},
+    {"login": "qiufengwentian", "contribution": "建议支持隐藏到系统托盘"},
+    {"login": "qiyuan6", "contribution": "建议接入本地语音合成服务"},
+    {"login": "sapuyou45-bit", "contribution": "改进同名微信窗口匹配、发送确认和消息解压"},
+    {"login": "shouch111", "contribution": "反馈模型未启用工具调用导致搜索失效"},
+    {"login": "whalegirl12", "contribution": "改进微信桥接重连和手机远程控制"},
+    {"login": "while-xiaohan", "contribution": "修复天气查询的城市识别，补充私聊时间信息"},
+    {"login": "wxjjlyc", "contribution": "反馈群聊中含机器人昵称的消息识别异常"},
+    {"login": "Xiaokun2233", "contribution": "支持群聊连续消息合并回复和微信拍一拍"},
+    {"login": "yitanfengyu", "contribution": "反馈 Windows 10 下启动器启动即崩溃"},
+    {"login": "zhaochangx", "contribution": "反馈微信 4.1.15.56 窗口识别失败"}
   ],
   "thanks": "感谢每一位为鲸鲸贡献代码、提交问题、分享建议、参与测试和完善文档的朋友。"
 }
