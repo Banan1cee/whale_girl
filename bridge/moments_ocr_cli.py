@@ -6,7 +6,7 @@
 调 winrt 的 OcrEngine 会一直卡到超时；新开一个干净的解释器只做截图 + OCR，
 几秒就能出结果。
 
-用法：python moments_ocr_cli.py left top right bottom
+用法：传入 --png 从标准输入读图，或传入 left top right bottom 截取发送按钮。
 输出：一行 JSON 数组：[{"text":"发送","x":..,"y":..,"w":..,"h":..}, ...]
 坐标是相对截图左上角的像素。
 """
@@ -16,18 +16,16 @@ import json
 import sys
 
 
-async def _run(image):
+async def _run(png):
     from winrt.windows.media.ocr import OcrEngine
     from winrt.windows.graphics.imaging import BitmapDecoder
     from winrt.windows.storage.streams import DataWriter, InMemoryRandomAccessStream
 
-    png = io.BytesIO()
-    image.save(png, format='PNG')
     stream = InMemoryRandomAccessStream()
     try:
         writer = DataWriter(stream)
         try:
-            writer.write_bytes(png.getvalue())
+            writer.write_bytes(png)
             await writer.store_async()
             writer.detach_stream()
         finally:
@@ -38,7 +36,7 @@ async def _run(image):
         try:
             engine = OcrEngine.try_create_from_user_profile_languages()
             if engine is None:
-                return []
+                raise RuntimeError('OCR language unavailable')
             result = await engine.recognize_async(bitmap)
             lines = []
             for line in result.lines:
@@ -60,14 +58,18 @@ async def _run(image):
 
 
 def main():
-    if len(sys.argv) < 5:
-        print('[]')
+    if sys.argv[1:] == ['--png']:
+        png = sys.stdin.buffer.read()
+    elif len(sys.argv) == 5:
+        from PIL import ImageGrab
+        box = tuple(int(float(v)) for v in sys.argv[1:])
+        buf = io.BytesIO()
+        ImageGrab.grab(bbox=box).save(buf, format='PNG')
+        png = buf.getvalue()
+    else:
         return 1
-    left, top, right, bottom = [int(float(v)) for v in sys.argv[1:5]]
-    from PIL import ImageGrab
-    image = ImageGrab.grab(bbox=(left, top, right, bottom))
-    lines = asyncio.run(asyncio.wait_for(_run(image), timeout=25))
-    print(json.dumps(lines, ensure_ascii=False))
+    lines = asyncio.run(asyncio.wait_for(_run(png), timeout=20))
+    print(json.dumps(lines))
     return 0
 
 
