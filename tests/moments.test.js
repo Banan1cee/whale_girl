@@ -181,3 +181,27 @@ test('朋友圈 HTTP 全链路：请求、鉴权领取、回传与读取', async
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 80 });
   }
 });
+
+test('评论回复执行单独计时，权限复核不续期，超时后拒收迟到结果', () => {
+  let now = 1000;
+  const service = new MomentsService({ now: () => now });
+  const start = (action) => {
+    const job = service.start({ action, query: {}, commentAllowed: () => true }, 'a');
+    service.claim('a', 'a');
+    now += 60000;
+    service.begin(job.id, 'a', 'a');
+    return { id: job.id, account: 'a', status: 'sent' };
+  };
+  const reply = start('comments_reply');
+  now += 131000;
+  assert.equal(service.complete(reply).status, 'done');
+  const late = start('comments_reply');
+  now += 89000;
+  assert.equal(service.begin(late.id, 'a', 'a').allowed, true);
+  now += 91001;
+  assert.equal(service.result(late.id).status, 'unconfirmed');
+  assert.throws(() => service.complete(late), { statusCode: 409 });
+  const read = start('comments_read');
+  now += 90001;
+  assert.equal(service.result(read.id).status, 'failed');
+});

@@ -10,6 +10,8 @@ const JOB_TTL_MS = 5 * 60000;
 // 从「桥接领取任务」开始计时，而不是从点击按钮开始；否则桥接还没启动、
 // 或排队稍久，读缓存明明只要几百毫秒也会被误判超时。
 const READ_TIMEOUT_MS = 90000;
+// 评论回复需要滚动、识别和确认。复核权限不会延长执行时间，过期结果仍按原规则拒收。
+const REPLY_TIMEOUT_MS = 180000;
 // 只留最近一次读取结果，不累积历史朋友圈，减少第三方隐私长期落盘。
 const LATEST_FILE = 'latest.json';
 const STATE_FILE = 'state.json';
@@ -526,13 +528,14 @@ class MomentsService {
       && (!this.pluginTaskAllowed(job) || (job.autoCommentAllowed && !job.autoCommentAllowed()))) {
       this.cancelUnauthorized(job);
     }
-    const started = job.startedAt || job.at;
+    const started = job.status === 'queued' ? job.at : job.startedAt;
+    const executionLimit = ['comments_reply', 'reply'].includes(job.action) ? REPLY_TIMEOUT_MS : READ_TIMEOUT_MS;
     if (['queued', 'reading'].includes(job.status) && this.now() - started > READ_TIMEOUT_MS) {
       job.status = 'failed';
       job.error = job.action
         ? '互动未在时限内完成，请在微信中确认当前状态，不要重复操作'
         : '朋友圈读取超时，请确认桥接正在运行、微信已登录';
-    } else if (job.status === 'executing' && this.now() - started > READ_TIMEOUT_MS) {
+    } else if (job.status === 'executing' && this.now() - started > executionLimit) {
       job.status = 'unconfirmed';
       job.error = '互动已经开始但未收到结果，请在微信中确认；不要重复操作。';
     }
@@ -668,7 +671,7 @@ class MomentsService {
     }
     const allowed = Boolean(authorized && accountCurrent && claimed && claimed === job.account
       && ['reading', 'executing'].includes(job.status));
-    if (allowed && job.action && job.status === 'reading') {
+    if (allowed && job.action && job.action !== 'comments_read' && job.status === 'reading') {
       job.status = 'executing';
       job.startedAt = this.now();
       this.logger?.debug?.(`[moments] begin id=${job.id} action=${job.action}`);
