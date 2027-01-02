@@ -2893,6 +2893,47 @@
       "integer": true
     },
     {
+      "path": "memory.crossChatShare",
+      "feature": "settings.advanced.runtime",
+      "kind": "bool",
+      "label": "跨会话共享记忆",
+      "unit": "",
+      "direct": false,
+      "hint": "默认关闭。名单内的私聊和群聊能互相引用所选记忆。移除或关闭会停止后续共享，不会撤回已经生成的回复。"
+    },
+    {
+      "path": "memory.shareChats",
+      "feature": "settings.advanced.runtime",
+      "kind": "multiline",
+      "label": "共享记忆会话白名单",
+      "unit": "",
+      "direct": false,
+      "hint": "一行一个完整会话 key（如 wechat:u:wxid_xxx 或 wechat:g:xxx@chatroom）。必须双方都在名单里才能互读；留空 = 不共享。"
+    },
+    {
+      "path": "memory.shareKinds",
+      "feature": "settings.advanced.runtime",
+      "kind": "multiselect",
+      "label": "允许共享的记忆类别",
+      "unit": "",
+      "direct": false,
+      "hint": "默认只选称呼。事实和事件需另选。系统会过滤已识别的敏感内容，但可能漏判。请只添加允许互相公开信息的会话。",
+      "options": [
+        {
+          "label": "称呼/社交",
+          "value": "social"
+        },
+        {
+          "label": "事实与偏好",
+          "value": "fact"
+        },
+        {
+          "label": "事件",
+          "value": "event"
+        }
+      ]
+    },
+    {
       "path": "env.timezone",
       "feature": "settings.advanced.runtime",
       "kind": "text",
