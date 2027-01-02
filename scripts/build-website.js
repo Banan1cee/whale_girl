@@ -272,8 +272,14 @@ function memberAvatar(member, prefix) {
   return `<picture><source type="image/webp" srcset="data:image/webp;base64,${member.avatarWebp}">${png}</picture>`;
 }
 
+function contributionText(person) {
+  if (!person) return '';
+  return [person.pullRequests && `${person.pullRequests} 个已合并 PR`,
+    person.issues && `${person.issues} 个已关闭 Issue`].filter(Boolean).join(' · ');
+}
+
 function teamCards(team, prefix, preview = false) {
-  return `<div class="team-grid">${team.members.map(member => `<article class="person-card"><div class="person-heading">${memberAvatar(member, prefix)}<div><h${preview ? '3' : '2'}>${e(member.name || member.login)}</h${preview ? '3' : '2'}><p class="person-role">${e(member.role)}</p></div></div>${preview ? '' : `<blockquote>${e(member.message)}</blockquote>`}${link(`https://github.com/${member.login}`, member.name ? '@' + member.login : 'GitHub')}</article>`).join('')}</div>`;
+  return `<div class="team-grid">${team.members.map(member => `<article class="person-card"><div class="person-heading">${memberAvatar(member, prefix)}<div><h${preview ? '3' : '2'}>${e(member.name || member.login)}</h${preview ? '3' : '2'}><p class="person-role">${e(member.role)}</p></div></div>${preview ? '' : `<blockquote>${e(member.message)}</blockquote>${member.activity ? `<small>${e(contributionText(member.activity))}</small>` : ''}`}${link(`https://github.com/${member.login}`, member.name ? '@' + member.login : 'GitHub')}</article>`).join('')}</div>`;
 }
 
 // Android has an independent prerelease channel. Keep it out of desktop update feeds.
@@ -518,8 +524,18 @@ function tipsPage(tips, support, supporters) {
 }
 
 function teamPage(team) {
-  return `<section aria-labelledby="team-heading"><h1 class="page-title" id="team-heading">团队成员</h1>${teamCards(team, '../')}</section>`
-    + `<section class="page-section" aria-labelledby="thanks-heading"><p class="eyebrow">WITH THANKS</p><h2 id="thanks-heading">致谢与贡献者</h2><div class="credits-grid">${team.contributors.map(member => `<article class="credit-card"><img class="person-avatar" src="../images/team/${e(member.login)}.png" alt="" width="64" height="64" loading="lazy"><h3>${e(member.login)}</h3><p>${e(member.contribution)}</p>${link(`https://github.com/${member.login}`, 'GitHub')}</article>`).join('')}<article class="credit-card"><h3>上善无形</h3><p>图标原创角色作者，本项目图标为二创作品。</p>${link(`${APP}/blob/main/docs/NOTICE.md`, '素材署名与使用说明')}</article><article class="credit-card"><h3>上游开源项目</h3><p>感谢 wechatauto-replica、wxauto 及项目使用的开源工具。</p>${link(`${APP}#acknowledgements`, '查看完整致谢')}</article></div><p class="thanks-line">${e(team.thanks)}</p></section>`;
+  const members = new Set(team.members.map(member => member.login.toLowerCase()));
+  const rows = team.activity.filter(person => !members.has(person.login.toLowerCase())).map(person => {
+    const credit = team.contributors.find(item => item.login === person.login);
+    const note = credit ? `<small>${e(credit.contribution)}</small>` : '';
+    return `<li>${link('https://github.com/' + person.login, person.login)}<span>${e(contributionText(person))}</span>${note}</li>`;
+  });
+  return `<section aria-labelledby="team-heading"><h1 class="page-title" id="team-heading">团队成员</h1>${teamCards(team, '../')}</section>
+    <section class="page-section" aria-labelledby="thanks-heading">
+      <h2 id="thanks-heading">致谢与贡献者</h2>
+      <p>感谢在 ${link(APP, 'Banan1cee/whale_girl')} 和 ${link('https://github.com/whalegirl12/whale_girl', 'whalegirl12/whale_girl')} 提交 PR 和反馈问题的朋友。共 ${team.activity.length} 个账号，含上方标有贡献记录的团队成员。</p>
+      <ul class="contributor-list">${rows.join('')}</ul>
+      <div class="credits-grid"><article class="credit-card"><h3>上善无形</h3><p>图标原创角色作者，本项目图标为二创作品。</p>${link(`${APP}/blob/main/docs/NOTICE.md`, '素材署名与使用说明')}</article><article class="credit-card"><h3>上游开源项目</h3><p>感谢 wechatauto-replica、wxauto 及项目使用的开源工具。</p>${link(`${APP}#acknowledgements`, '查看完整致谢')}</article></div><p class="thanks-line">${e(team.thanks)}</p></section>`;
 }
 
 function supporterList(snapshot) {
@@ -560,7 +576,9 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   const tips = { ...rawTips, entries: rawTips.entries.map(item => ({ ...item, channel: item.channel || support.defaultChannel })) };
   if (tips.entries.some(item => !support.channels.some(channel => channel.id === item.channel))) throw new Error('公示记录使用了未登记的支持渠道');
   const team = JSON.parse(fs.readFileSync(path.join(site, 'content/team.json'), 'utf8'));
+  team.activity = JSON.parse(fs.readFileSync(path.join(site, 'content/contributors.json'), 'utf8'));
   for (const member of team.members) {
+    member.activity = team.activity.find(person => person.login.toLowerCase() === member.login.toLowerCase());
     if (!/^[a-z0-9-]+$/i.test(member.login)) throw new Error('官网成员账号无效');
     const avatar = member.avatar || member.login;
     if (typeof avatar !== 'string' || !/^[a-z0-9-]+$/i.test(avatar)) throw new Error('官网成员头像无效');

@@ -56,6 +56,21 @@ async function main() {
   assert.deepEqual(await syncSupporters(async () => { throw new Error('模拟服务不可用'); }),
     { source: 'unavailable', snapshot: null });
 
+  const { contributors } = require('../scripts/website-contributors');
+  const record = (number, login, type = 'User') => ({ number, author: { login, __typename: type } });
+  const page = (nodes, totalCount, hasNextPage = false) => ({
+    data: { repository: { records: { nodes, totalCount, pageInfo: { hasNextPage } } } },
+  });
+  const people = contributors((owner, kind, state) => {
+    assert.equal(state, kind === 'pullRequests' ? 'MERGED' : 'CLOSED');
+    return owner === 'Banan1cee'
+      ? [page([record(1, 'Alice')], 3, true), page([record(2, 'bot', 'Bot'), { number: 3, author: null }], 3)]
+      : [page([record(1, 'alice')], 1)];
+  });
+  assert.deepEqual(people, [{ login: 'Alice', pullRequests: 2, issues: 2 }]);
+  assert.throws(() => contributors(() => [page([], 1)]), /不完整/);
+  assert.throws(() => contributors(() => [page([record(1, 'a'), record(1, 'a')], 2)]), /编号异常/);
+
   const pages = [];
   const collected = await collectPages(async page => {
     pages.push(page);
@@ -128,6 +143,14 @@ async function main() {
     assert.doesNotMatch(read('support/transparency/index.html'), /<table|filter-status/);
     assert.doesNotMatch(read('support/transparency/index.html'), /累计打赏[^<]*0/);
     const team = read('team/index.html');
+    const activity = JSON.parse(read('content/contributors.json'));
+    for (const person of activity) {
+      const profile = `href="https://github.com/${person.login}"`;
+      assert.equal(team.split(profile).length, 2, `${person.login} 的主页只展示一次`);
+    }
+    assert.match(team, /whalegirl12\/whale_girl/);
+    assert.match(team, /已关闭 Issue/);
+    assert.match(team, /已合并 PR/);
     assert.ok(home.includes('class="repo-star" href="https://github.com/Banan1cee/whale_girl"'));
     assert.ok(!home.includes('class="star-count"'), '没有 Star 数据时仍保留仓库入口');
     assert.ok(home.includes('--seaside-preview:url(data:image/jpeg;base64,'));
