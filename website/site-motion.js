@@ -235,7 +235,11 @@
   if ('IntersectionObserver' in window) {
     root.classList.add('site-motion-ready');
     const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) show(entry.target, entry.isIntersecting);
+      for (const entry of entries) {
+        show(entry.target, entry.isIntersecting);
+        // 插件卡只在首次进入视口时淡入，避免回滚时文字消失。筛选退场由 transitionList 负责。
+        if (entry.isIntersecting && entry.target.matches('.plugin-card')) observer.unobserve(entry.target);
+      }
     }, { threshold: 0, rootMargin: '-20px 0px -20px 0px' });
     items.forEach((item, index) => {
       item.classList.add('motion-item'); item.dataset.motionState = 'outside';

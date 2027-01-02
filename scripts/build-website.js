@@ -107,6 +107,11 @@ function ambient() {
   return '<div class="site-ambient" aria-hidden="true"><div class="ambient-glow"></div><svg viewBox="0 0 1400 700" preserveAspectRatio="none"><path class="current current-one" d="M-100 430C200 80 650 850 1500 150"/><path class="current current-two" d="M-100 500C350 150 800 780 1500 240"/><path class="current current-three" d="M-100 550C500 250 900 730 1500 340"/></svg><i class="ambient-dot dot-a"></i><i class="ambient-dot dot-b"></i><i class="ambient-dot dot-c"></i></div>';
 }
 
+// 详情页保留名称和说明，类别仅供辅助技术辨识。
+function intro(category, title, description) {
+  return `<h1 class="page-title">${title}</h1><p class="detail-description"><span class="visually-hidden">${e(category)} · </span>${description}</p>`;
+}
+
 function guidePage() {
   return '<h1 class="page-title">使用教程</h1>' + `
   <article class="guide-content prose">
@@ -332,7 +337,7 @@ function releasePage(item, latest) {
     } catch { return false; }
   });
   return `<a class="back-link" href="../">← 全部发行版本</a>`
-    + `<h1 class="page-title">${e(releaseTitle(item))}</h1><p class="detail-description"><time datetime="${date(item.published_at)}">${date(item.published_at)}</time> · ${item.prerelease ? '预览版' : '正式版'}</p>`
+    + intro(item.prerelease ? 'PREVIEW RELEASE' : 'WHALE GIRL / RELEASE', e(releaseTitle(item)), `<time datetime="${date(item.published_at)}">${date(item.published_at)}</time> · ${item.prerelease ? '预览版' : '正式版'}`)
     + (item.prerelease ? '<div class="notice">这是预览版本，可能存在不稳定行为。安装前请备份配置与数据。</div>' : item.tag_name !== latest.tag_name ? '<div class="notice">这是历史版本，可能缺少后续修复。恢复旧版前请阅读<a href="../../guide/#recovery">升级与恢复步骤</a>，并使用配套的升级前完整备份。</div>' : '')
     + `<div class="release-layout"><section class="release-notes"><p class="eyebrow">WHAT CHANGED</p><h2>完整更新说明</h2>${renderedNotes.html}</section>
       <aside class="release-downloads info-panel"><p class="eyebrow">OFFICIAL RELEASE FILES</p><h2>下载 ${e(slug)}</h2><p>选择这个版本的官方发行文件。Windows 安装包通常以 <code>-setup.exe</code> 结尾。</p>
@@ -401,7 +406,8 @@ function pluginCards(plugins, prefix = './') {
 
 function pluginAuthorEntry() {
   const command = 'npx skills add Muzi0336/WG-plugins --skill whale-plugin-author --agent codex --global';
-  return `<section id="author-skill" class="page-section author-skill" aria-labelledby="author-skill-title">
+  return `<details id="author-skill" class="author-entry"><summary>用 AI 制作插件 · 查看安装命令</summary>
+  <section class="page-section author-skill" aria-labelledby="author-skill-title">
     <div><h2 id="author-skill-title">让 AI 帮你制作插件。</h2><p>给编码 AI 安装官方 whale-plugin-author，从模板开始，完成插件构建、测试与打包。</p>
     <p>Skill 安装到编码 AI，不是安装到鲸鲸的插件；不会自动启用插件或发送消息。</p>
     <div class="inline-links">${link('https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author', '查看官方 Skill')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '阅读作者入门')}</div></div>
@@ -410,7 +416,7 @@ function pluginAuthorEntry() {
     <button type="button" class="button secondary" data-copy-prompt="author-skill-command" hidden>复制安装命令</button>
     <p>需要 Node.js 22.20.0+ 和 Git；已有同名 Skill 请先备份。</p>
     <p class="copy-status" data-copy-status role="status" aria-live="polite"></p></div>
-  </section><script src="../author-skill.js" defer></script>`;
+  </section></details><script src="../author-skill.js" defer></script>`;
 }
 
 function pluginsPage(plugins, data) {
@@ -436,7 +442,7 @@ function pluginDetail(item, data) {
     ['许可证', item.License || '目录未声明'],
   ];
   return '<a class="back-link" href="../">← 浏览全部插件</a>'
-    + `<h1 class="page-title">${e(item.Name)}</h1><p class="detail-description">${e(item.Description)}</p>`
+    + intro(kinds[kind], e(item.Name), e(item.Description))
     + (kind === 'plugin' && item.Level === 4 ? `<div class="notice"><strong>4 级插件拥有完整系统权限。</strong>只启用信任的作者；停用或卸载不能撤销已经完成的操作。${atLeastVersion(data.latest.tag_name, item.MinAppVersion) ? '' : '所需客户端功能尚未正式发布，当前仅供开发测试；以 GitHub Releases 实际版本为准。'}</div>` : '')
     + `<div class="detail-grid"><div>
       <section class="info-panel"><h2>安装与使用</h2><ol class="steps">

@@ -4,7 +4,7 @@
 
 ## AI 插件创作入口
 
-插件市场列表前展示官方 `whale-plugin-author`、安装与制作提示词和作者入门链接。正式源为 `Muzi0336/WG-plugins` 仓库的 `scripts/skills/whale-plugin-author`，[作者 Skill](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/SKILL.md)覆盖功能插件、Schema 1 主题与表情资源包（具体以安装后的 `SKILL.md` 版本为准）；官网不复制维护 skill，不在浏览器执行下载安装。入口文案与安装命令以 `scripts/build-website.js` 的 `pluginAuthorEntry()` 为准，作者入门链接指向仓库 `docs/插件作者入门.md`。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
+插件市场列表前可展开「用 AI 制作插件」，查看官方 `whale-plugin-author` 安装命令和作者入门链接。正式源为 `Muzi0336/WG-plugins` 仓库的 `scripts/skills/whale-plugin-author`，[作者 Skill](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/SKILL.md)覆盖功能插件、Schema 1 主题与表情资源包（具体以安装后的 `SKILL.md` 版本为准）；官网不复制维护 skill，不在浏览器执行下载安装。入口文案与安装命令以 `scripts/build-website.js` 的 `pluginAuthorEntry()` 为准，作者入门链接指向仓库 `docs/插件作者入门.md`。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
 
 ## 修改指南
 
