@@ -1,4 +1,4 @@
-"""Verify upstream 1.3.0.14 matches a moment by all supplied filters."""
+"""Verify the vendored upstream matches a moment by all supplied filters."""
 import ast
 import textwrap
 import unittest

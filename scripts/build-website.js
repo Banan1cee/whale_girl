@@ -311,6 +311,9 @@ function downloads(releases, latest) {
 function packageHint(name) {
   if (!/\.(exe|tar\.gz|dmg|apk)$/.test(name)) return '';
   const slim = /-slim\./.test(name);
+  if (name.startsWith('whale-girl-') && name.endsWith('.exe')) {
+    return slim ? '精简包 · 仅供启动器复用已有运行环境' : '完整包 · 首次安装、覆盖升级或修复运行环境';
+  }
   if (name.startsWith('whale-docker-')) return slim ? '精简包 · 更新现有容器' : '完整包 · 首次在线部署';
   return slim ? '精简包 · 复用已有运行环境' : '完整包 · 首次安装或修复运行环境';
 }

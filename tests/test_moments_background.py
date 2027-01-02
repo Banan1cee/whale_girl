@@ -190,9 +190,30 @@ class BackgroundTests(unittest.TestCase):
         self.assertEqual(win.ShowWindow.call_args_list, [
             unittest.mock.call(11, 4), unittest.mock.call(11, 0)])
 
+    def test_background_timeline_reuses_locator_only_inside_the_bound_root(self):
+        s = self.session
+        feed = NS(ProcessId=s.pid, IsOffscreen=False)
+        locate = Mock(return_value=feed)
+        s.button = Mock()
+        with patch.dict(sys.modules, {'wechatauto.uia_driver': NS(_find_timeline=locate)}):
+            self.assertIs(s.timeline(), feed)
+            locate.assert_called_once_with(s.root)
+            feed.ProcessId = 45
+            with self.assertRaises(bg.Unavailable):
+                s.timeline()
+            feed.ProcessId = s.pid
+            def revoke(root):
+                s.allowed = lambda: False
+                return feed
+            locate.side_effect = revoke
+            with self.assertRaises(bg.Unavailable):
+                s.timeline()
+        s.button.assert_not_called()
+        s.root.ListControl.assert_not_called()
+
     def test_timeline_fails_fast_when_navigation_bar_is_missing(self):
         s = self.session
-        s.root.ListControl.return_value.Exists.return_value = False
+        self.enterContext(patch.dict(sys.modules, {'wechatauto.uia_driver': NS(_find_timeline=lambda root: None)}))
         s.root.ToolBarControl.return_value.Exists.return_value = False
         s.button = Mock()
         with self.assertRaises(bg.Unavailable):
@@ -202,7 +223,7 @@ class BackgroundTests(unittest.TestCase):
 
     def test_timeline_fails_fast_when_discover_button_is_missing(self):
         s = self.session
-        s.root.ListControl.return_value.Exists.return_value = False
+        self.enterContext(patch.dict(sys.modules, {'wechatauto.uia_driver': NS(_find_timeline=lambda root: None)}))
         nav = s.root.ToolBarControl.return_value
         nav.Exists.return_value = True
         nav.ButtonControl.return_value.Exists.return_value = False

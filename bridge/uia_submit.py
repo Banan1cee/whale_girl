@@ -1,5 +1,6 @@
 """UIA、重建驱动与群聊共用同一条受控输入路径。"""
 from copy import copy
+from types import SimpleNamespace
 
 from keyboard_guard import KeyboardGuard, KeyboardStopped
 from send_input import control_value, is_blank, matches_text
@@ -70,29 +71,48 @@ class Composer:
             rows = [r for r in read_popup(popup) if r[0].strip() == member]
             return rows if len(rows) == 1 else []
 
+        def type_at(value):
+            # 上游在聚焦之后还会读取草稿。返回时焦点或权限可能已经改变。
+            if value != '@':
+                raise KeyboardStopped('keyboard_composer_unverified')
+            self.guard.check_permission()
+            self._check()
+            gui._input.type_unicode(value)
+
         def choose(x, y):
+            self.guard.check_permission()
             self._check('@')
             click(x, y)
 
-        def append(body):
-            prefix = control_value(self.guard.edit(self.chat))
+        def append(body, *, clear):
+            if clear or body != text:
+                return False
+            _, prefix = self.guard.read_composer(self.chat)
             if isinstance(prefix, str):
                 for ending in ('\r\n', '\n', '\r', '\u2029', '\u2028'):
                     if prefix.endswith(ending):
                         prefix = prefix[:-len(ending)]
                         break
-            if (not isinstance(prefix, str) or prefix.rstrip(' \u2005\xa0') != '@' + member
-                    or body != text):
+            if not isinstance(prefix, str) or prefix.rstrip(' \u2005\xa0') != '@' + member:
                 return False
             return self._paste(body, prefix)
 
+        # 1.3.0.17 会先尝试面板直发，选人还允许子串匹配。只给本次调用提供
+        # 只读控件，保留上游对草稿、@ 标记和追加正文的检查。输入仍由同一把锁保护。
+        uia = self.guard.uia
+        reader = SimpleNamespace(_win=uia._win, window_kind=uia.window_kind,
+                                 _chat_input=lambda: self.guard.edit(self.chat),
+                                 _read_edit_value=control_value)
+        attempt._get_uia = lambda: reader
+        attempt._input = copy(gui._input)
+        attempt._input.type_unicode = type_at
         attempt.ensure_visible = lambda: bool(self.guard.edit(self.chat))
         attempt.focus_input = self._focus
         attempt.ocr = unique_member
         attempt.wx_click = choose
         attempt.input_text = append
         attempt.click_send = self._enter
-        # 已经核实目标会话，传 who 会让上游重新搜索。verify=False 的返回值不证明按过回车。
+        # 已经核实目标会话，传 who 会让上游重新搜索。仅承认本次受控回车。
         ok = attempt.at_member(member, text, who=None, verify=False)
         return bool(ok) and self.entered
 

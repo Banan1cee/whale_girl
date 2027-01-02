@@ -149,13 +149,16 @@ class KeyboardGuard:
         except Exception as exc:
             logging.getLogger(__name__).warning('还原剪贴板失败 type=%s', type(exc).__name__)
 
+    def check_permission(self):
+        # 插件可能在读取控件、粘贴或节流期间被撤权。网络复核必须早于最后一次焦点检查。
+        if self.operation.effect_started and self.operation.cancelled and self.operation.cancelled():
+            raise KeyboardStopped('send_permission_revoked')
+
     def tap(self, vk, verify=None, *, paste=None, ctrl=False):
         import ctypes
         import win32con
         user32 = ctypes.windll.user32
-        # 插件可能在粘贴、节流期间被撤权。网络复核必须早于焦点检查和按下修饰键。
-        if self.operation.effect_started and self.operation.cancelled and self.operation.cancelled():
-            raise KeyboardStopped('send_permission_revoked')
+        self.check_permission()
         if paste is not None:
             with self._clipboard() as clip:
                 if clip.GetClipboardData(clip.CF_UNICODETEXT) != paste:
