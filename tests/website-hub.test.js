@@ -155,7 +155,7 @@ async function main() {
       assert.ok(page.includes('>教程文档</a>'));
       assert.ok(!page.includes('>使用教程</a>'));
     }
-    assert.match(guide, /<h1 class="page-title">教程文档<\/h1>/);
+    assert.ok(guide.includes('<h1 id="install" tabindex="-1">下载与安装</h1>'));
     for (const id of ['plugins', 'plugin-permissions', 'plugin-verification', 'author-skill', 'plugin-submit']) {
       assert.ok(sidebar.includes('href="../guide/#' + id + '"'), id);
       assert.ok(guide.includes('id="' + id + '"') && guide.includes('href="#' + id + '"'), id);
@@ -164,17 +164,14 @@ async function main() {
     assert.match(guide, /模拟测试和数字签名/);
     assert.match(guide, /Get-FileHash -Algorithm SHA256/);
     assert.ok(guide.includes('/tree/' + data.sourceCommit));
-    assert.ok(guide.includes('插件市场规范.md') && guide.includes('插件免责声明.md'));
-    assert.ok(guide.includes('knowledge-base.md') && guide.includes('主题.md') && guide.includes('PRIVACY.md'));
-    for (const archive of ['5.0更新', 'audit', 'licenses']) assert.ok(guide.includes('/tree/main/docs/' + archive), archive);
-    for (const [, name] of guide.matchAll(/href="https:\/\/github\.com\/Banan1cee\/whale_girl\/blob\/main\/docs\/([^"]+)"/g)) {
-      assert.ok(fs.existsSync(path.join(root, 'docs', name)), name);
-    }
     const toc = guide.match(/<nav class="guide-nav"[\s\S]*?<\/nav>/)?.[0] || '';
-    const headings = [...guide.matchAll(/<h[23] id="([\w-]+)"/g)].map(m => m[1]);
-    assert.ok(headings.includes('install') && headings.includes('recovery') && headings.includes('voice-send'));
-    assert.deepEqual([...toc.matchAll(/href="#([^"]+)"/g)].map(m => m[1]), headings);
-    assert.match(toc, /type="search"/);
+    const pages = [...toc.matchAll(/data-key="([\w-]+)"/g)].map(m => m[1]);
+    for (const id of ['market-rules', 'plugin-risk', 'knowledge', 'themes', 'privacy', 'plans', 'audits', 'third-party', 'recovery']) {
+      assert.ok(pages.includes(id), id);
+    }
+    assert.ok(guide.includes('id="voice-send"'));
+    for (const id of pages) assert.ok(guide.includes('data-doc="' + id + '"') || read('guide/' + id + '.html').includes('data-doc="' + id + '"'));
+    assert.match(guide, /type="search"/);
     const team = read('team/index.html');
     const activity = JSON.parse(read('content/contributors.json'));
     for (const person of activity) {

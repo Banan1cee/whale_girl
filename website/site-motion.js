@@ -166,22 +166,25 @@
     };
     animate(body, [{ height: `${height}px`, opacity }, { height: `${open ? body.getBoundingClientRect().height : 0}px`, opacity: open ? 1 : 0 }], { duration: open ? 320 : 260, fill: 'forwards' }, 'disclosure', finish);
   }
-  for (const details of document.querySelectorAll('details')) {
-    const summary = details.querySelector('summary');
-    if (!summary) continue;
-    const body = document.createElement('div'); body.className = 'disclosure-body';
-    for (const child of [...details.childNodes]) if (child !== summary) body.append(child);
-    details.append(body); body.hidden = !details.open; body.inert = !details.open;
-    disclosures.set(details, { open: details.open, revision: 0 });
-    details.dataset.disclosureState = details.open ? 'open' : 'closed';
-    summary.setAttribute('aria-expanded', String(details.open));
-    summary.addEventListener('click', event => { event.preventDefault(); disclose(details, !disclosures.get(details).open); });
-    summary.addEventListener('keydown', event => {
-      if (!['Enter', ' '].includes(event.key)) return;
-      event.preventDefault();
-      if (!event.repeat) disclose(details, !disclosures.get(details).open);
-    });
+  function prepareDisclosures(root) {
+    for (const details of root.querySelectorAll('details:not([data-disclosure-state])')) {
+      const summary = details.querySelector('summary');
+      if (!summary) continue;
+      const body = document.createElement('div'); body.className = 'disclosure-body';
+      for (const child of [...details.childNodes]) if (child !== summary) body.append(child);
+      details.append(body); body.hidden = !details.open; body.inert = !details.open;
+      disclosures.set(details, { open: details.open, revision: 0 });
+      details.dataset.disclosureState = details.open ? 'open' : 'closed';
+      summary.setAttribute('aria-expanded', String(details.open));
+      summary.addEventListener('click', event => { event.preventDefault(); disclose(details, !disclosures.get(details).open); });
+      summary.addEventListener('keydown', event => {
+        if (!['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        if (!event.repeat) disclose(details, !disclosures.get(details).open);
+      });
+    }
   }
+  prepareDisclosures(document);
 
   function menu(panel, open) {
     if (!matchMedia('(max-width: 900px)').matches) { cancel(panel, 'menu'); panel.classList.remove('open'); panel.inert = false; panel.dataset.panelState = 'desktop'; return; }
@@ -201,13 +204,14 @@
     animate(panel, [from, { opacity: open ? 1 : 0, translate: open ? '0px 0px' : '0px -6px' }], { duration: open ? 260 : 210, fill: 'forwards' }, 'menu', finish);
   }
   function dialog(panel, open) {
-    const from = panel.open ? { opacity: getComputedStyle(panel).opacity, translate: getComputedStyle(panel).translate } : { opacity: 0, translate: '0px 10px' };
+    const slide = panel.hasAttribute('data-slide-in');
+    const from = panel.open ? { opacity: getComputedStyle(panel).opacity, translate: getComputedStyle(panel).translate } : { opacity: 0, translate: slide ? '-32px 0px' : '0px 10px' };
     cancel(panel, 'dialog');
     const state = { open }; dialogs.set(panel, state);
     if (!panel.open && !open) return;
     if (open && !panel.open) panel.showModal();
     panel.dataset.dialogState = open ? 'opening' : 'closing';
-    animate(panel, [from, { opacity: open ? 1 : 0, translate: open ? '0px 0px' : '0px 5px' }], { duration: open ? 280 : 220, fill: 'forwards' }, 'dialog', () => {
+    animate(panel, [from, { opacity: open ? 1 : 0, translate: open ? '0px 0px' : slide ? '-22px 0px' : '0px 5px' }], { duration: open ? 280 : 220, fill: 'forwards' }, 'dialog', () => {
       if (dialogs.get(panel) !== state) return;
       if (!open) panel.close(); panel.dataset.dialogState = open ? 'open' : 'closed'; cancel(panel, 'dialog');
     });
@@ -227,7 +231,7 @@
       .then(() => { if (themeTransition === transition) themeTransition = null; });
   }
 
-  window.WhaleSiteMotion = { get paused() { return paused; }, get themeReady() { return themeReady; }, transitionList, animate, disclose, menu, dialog, theme };
+  window.WhaleSiteMotion = { get paused() { return paused; }, get themeReady() { return themeReady; }, transitionList, animate, disclose, prepareDisclosures, menu, dialog, theme };
   update();
   // 卡片只在首次接近视口时入场。回滚、滚动边缘抖动以及键盘聚焦都不会重新隐藏正文。
   if ('IntersectionObserver' in window) {

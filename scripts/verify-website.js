@@ -117,23 +117,63 @@ async function verify({ directory, browser, screenshots }) {
           assert.deepEqual(result.failures, [], `教程 ${theme} 存在低对比度文字`);
         }
       }
-      const guide = await evaluate(`(() => {
-        const nav = document.querySelector('.guide-nav');
-        const toggle = nav.querySelector('button');
-        const compact = toggle.offsetWidth > 0;
+      const guide = await evaluate(`(async () => {
+        const button = document.querySelector('.guide-open');
+        const compact = button.offsetWidth > 0;
         const article = document.querySelector('.guide-content');
-        const top = article.getBoundingClientRect().top;
-        if (compact) toggle.click();
-        const shift = article.getBoundingClientRect().top - top;
-        const input = nav.querySelector('input');
-        input.value = 'Tailscale';
-        input.dispatchEvent(new Event('input'));
-        const links = [...nav.querySelectorAll('a')].filter(a => a.offsetWidth);
-        links[0]?.click();
-        return { compact, shift, links: links.map(a => a.hash), expanded: toggle.getAttribute('aria-expanded'),
+        const before = article.getBoundingClientRect().top;
+        if (compact) button.click();
+        const shift = article.getBoundingClientRect().top - before;
+        const drawer = document.querySelector('#guide-drawer');
+        if (compact) drawer.querySelector('button').click();
+        document.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true}));
+        const search = document.querySelector('#guide-search-dialog input');
+        search.value = 'Tailscale';
+        search.dispatchEvent(new Event('input'));
+        const until = async condition => {
+          const end = performance.now() + 5000;
+          while (!condition()) {
+            if (performance.now() > end) throw new Error('等待文档内容超时：' + location.href);
+            await new Promise(resolve => requestAnimationFrame(resolve));
+          }
+        };
+        await until(() => document.querySelector('.guide-results a'));
+        search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+        const match = document.querySelector('[data-doc]').dataset.doc;
+        document.querySelector('[data-tab="features"]').click();
+        if (compact) button.click();
+        document.querySelector('.guide-links [data-key="knowledge"]').click();
+        await until(() => document.querySelector('[data-doc="knowledge"]') && !drawer.open);
+        const sameView = article === document.querySelector('.guide-content') && !drawer.open &&
+          document.querySelectorAll('.guide-content article').length === 1 &&
+          !!document.querySelector('#guide-sections a') &&
+          document.querySelector('.guide-nav a[aria-current]').dataset.key === 'knowledge';
+        await until(() => !document.querySelector('dialog[open]'));
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.testCopy = text; } } });
+        document.querySelector('[data-format="markdown"]').click();
+        await until(() => window.testCopy?.startsWith('# 知识库') && window.testCopy.includes('## 在哪里管理'));
+        document.querySelector('[data-format="link"]').click();
+        await until(() => window.testCopy === location.href);
+        const slash = String.fromCharCode(92);
+        const table = document.createElement('table');
+        table.insertRow().insertCell().textContent = '示例';
+        table.insertRow().insertCell().textContent = 'D:' + slash + 'a|b';
+        article.querySelector('[data-doc]').append(table);
+        document.querySelector('[data-format="markdown"]').click();
+        await until(() => window.testCopy.includes('D:' + slash + slash + 'a' + slash + '|b'));
+        table.remove();
+        delete navigator.clipboard;
+        scrollTo({ top: 300, behavior: 'instant' });
+        history.back();
+        await until(() => document.querySelector('[data-doc="workbench-43"]'));
+        history.forward();
+        await until(() => document.querySelector('[data-doc="knowledge"]') && Math.abs(scrollY - 300) < 2);
+        const manual = document.querySelector('.guide-nav a[data-key="install"]');
+        if (!manual.href.endsWith('/guide/#install')) throw new Error('其他文章的链接随当前文章发生了改变');
+        return { compact, shift, match, sameView,
           overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth };
       })()`);
-      assert.deepEqual(guide, { compact: width <= 850, shift: 0, links: ['#phone-control'], expanded: 'false', overflow: false });
+      assert.deepEqual(guide, { compact: width <= 900, shift: 0, match: 'phone-control', sameView: true, overflow: false });
       for (const route of routes) {
         await visit(route);
         await settle();
@@ -307,18 +347,19 @@ async function verify({ directory, browser, screenshots }) {
           await evaluate('document.fonts.ready');
           await frames(2);
           const target = await evaluate(`(() => {
-            const heading = document.querySelector('.guide-content :target');
+            const heading = document.querySelector('[data-doc="author-skill"] h1');
             const top = heading?.getBoundingClientRect().top;
-            return { id: heading?.id, visible: top >= document.querySelector('.header').offsetHeight && top <= 180,
-              current: document.querySelector('.guide-nav a[aria-current]')?.hash };
+            return { id: heading?.id, visible: top >= document.querySelector('.guide-toolbar').getBoundingClientRect().bottom - 1 && top < 330,
+              current: document.querySelector('.guide-nav a[aria-current]')?.dataset.key };
           })()`);
-          assert.deepEqual(target, { id: 'author-skill', visible: true, current: '#author-skill' }, '从市场直达教程小节，首屏定位且目录同步');
+          assert.deepEqual(target, { id: 'author-skill', visible: true, current: 'author-skill' }, '从市场直达教程小节，首屏定位且目录同步');
         }
         if (route === '/plugins/' && width === 1440) {
-          await evaluate("document.querySelector('.guide-links a[href=\"#developer-docs\"]').click()");
+          await evaluate("document.querySelector('.guide-links a[data-key=\"install\"]').click()");
+          await evaluate("document.querySelector('#guide-sections a[href$=\"#install-windows\"]').click()");
           await evaluate("scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})");
           await frames(3);
-          assert.equal(await evaluate("document.querySelector('.guide-links a[aria-current]').hash"), '#developer-docs',
+          assert.equal(await evaluate("document.querySelector('#guide-sections a[aria-current]').hash"), '#install-windows',
             '页尾目录应高亮选中的可见小节');
         }
         console.log(`PASS ${width}px ${route}`);
@@ -367,6 +408,8 @@ async function verify({ directory, browser, screenshots }) {
     await cdp('Emulation.setScriptExecutionDisabled', { value: true });
     await visit('/guide/', false);
     assert.ok(await evaluate("document.querySelector('.guide-links a[href=\"#install\"]').offsetWidth > 0"), '无脚本仍能使用教程目录');
+    await visit('/guide/knowledge.html', false);
+    assert.ok(await evaluate("document.querySelector('[data-doc=knowledge] h2').offsetWidth > 0"), '无脚本直达参考文档仍有正文');
     await visit('/plugins/', false);
     assert.ok(await evaluate('document.querySelectorAll(".plugin-card").length > 0'), '无脚本仍有真实插件内容');
     assert.deepEqual(missing, [], '所有已访问页面的站内资源可加载');

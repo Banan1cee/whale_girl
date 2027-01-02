@@ -2,6 +2,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { pluginTopics } = require('./website-guide/catalogue');
+const { pagesForGuide } = require('./website-guide');
 const { render, releaseVersion } = require('./render-website-releases');
 const { releaseContent } = require('./platform-releases');
 const { describeError } = require('../src/infra/errors');
@@ -95,11 +97,11 @@ function siteFrame(home) {
 }
 
 function layout(route, title, description, content, current, frame) {
-  const depth = route.split('/').filter(Boolean).length;
+  const depth = route.split('/').length - 1;
   const prefix = depth ? '../'.repeat(depth) : './';
   const { header, footer } = frame(prefix, current);
-  const page = route.startsWith('downloads/') && depth > 1 ? 'release' : route.startsWith('plugins/') && depth > 1 ? 'plugin' : depth > 1 ? 'transparency' : route.split('/')[0];
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#ffffff"><meta name="description" content="${e(description)}"><title>${e(title)} — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}${route}"><link rel="icon" href="${prefix}images/launcher-icon.png" type="image/png"><style>@view-transition { navigation:auto; }</style><script src="${prefix}theme.js"></script><link rel="stylesheet" href="${prefix}style.css"><link rel="stylesheet" href="${prefix}pages.css"><link rel="stylesheet" href="${prefix}polish.css"><script src="${prefix}site-motion.js" defer></script><script src="${prefix}site.js" defer></script>${page === 'guide' ? '<link rel="stylesheet" href="../guide.css"><script src="../guide.js" defer></script><script src="../author-skill.js" defer></script>' : ''}</head><body id="top" class="content-page page-${page}" data-page="${page}">${ambient()}${header}<main id="main" class="wrap page-main">${pageBrand(prefix, page)}${content}</main>${footer}</body></html>\n`;
+  const page = route.startsWith('guide/') ? 'guide' : route.startsWith('downloads/') && depth > 1 ? 'release' : route.startsWith('plugins/') && depth > 1 ? 'plugin' : depth > 1 ? 'transparency' : route.split('/')[0];
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#ffffff"><meta name="description" content="${e(description)}"><title>${e(title)} — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}${route}"><link rel="icon" href="${prefix}images/launcher-icon.png" type="image/png"><style>@view-transition { navigation:auto; }</style><script src="${prefix}theme.js"></script><link rel="stylesheet" href="${prefix}style.css"><link rel="stylesheet" href="${prefix}pages.css"><link rel="stylesheet" href="${prefix}polish.css"><script src="${prefix}site-motion.js" defer></script><script src="${prefix}site.js" defer></script>${page === 'guide' ? '<link rel="stylesheet" href="../guide.css"><script src="../author-skill.js" defer></script><script src="../guide.js" defer></script><script src="../guide-copy.js" defer></script>' : ''}</head><body id="top" class="content-page page-${page}" data-page="${page}">${ambient()}${header}<main id="main" class="wrap page-main">${pageBrand(prefix, page)}${content}</main>${footer}</body></html>\n`;
 }
 
 function pageBrand() {
@@ -115,14 +117,6 @@ function intro(category, title, description) {
   return `<h1 class="page-title">${title}</h1><p class="detail-description"><span class="visually-hidden">${e(category)} · </span>${description}</p>`;
 }
 
-const pluginTopics = [
-  ['plugins', '安装与启用'],
-  ['plugin-permissions', '权限与数据'],
-  ['plugin-verification', '来源与校验'],
-  ['author-skill', '用 AI 制作插件'],
-  ['plugin-submit', '分享与投稿'],
-];
-
 function pluginGuide(data) {
   const command = 'npx skills add Muzi0336/WG-plugins --skill whale-plugin-author --agent codex --global';
   return `<section class="page-section" aria-labelledby="plugins">
@@ -134,7 +128,7 @@ function pluginGuide(data) {
       <li>安装只保存文件。在「已安装」中打开插件，点「启用」并逐项确认授权，再进入「设置」配置。人设包可先预览，再确认应用。</li>
     </ol>
     <p>更新后需要重新启用并确认权限。停用即撤销授权，已经发出的消息等外部操作无法撤回。旧协议插件请先看<a href="#flutter-legacy-plugins">批量升级步骤</a>。</p>
-    <p>插件未声明最高版本时，在同一契约代次内跟随最新客户端。超出清单声明的版本或代次范围，插件不会加载或运行。<a href="${APP}/blob/main/docs/插件下载指南.md">完整安装指南 ↗</a></p>
+    <p>插件未声明最高版本时，在同一契约代次内跟随最新客户端。超出清单声明的版本或代次范围，插件不会加载或运行。<a href="#plugin-install">完整安装指南</a></p>
 
     <h3 id="plugin-permissions">权限等级与数据访问</h3>
     <p>功能插件使用 <code>whale-plugin/1</code> 清单。1–3 级在独立子进程中运行受限 Wasm，通过 <code>whale_plugin</code>（兼容别名 <code>whale</code>）的字节接口读写 JSON，没有文件、网络、进程或宿主调用权限。</p>
@@ -149,7 +143,7 @@ function pluginGuide(data) {
     <p>启动器会核对市场目录、下载地址、安装包摘要和包内清单。官方徽标还会匹配随启动器发布的审核摘要。某个版本是否启用了数字签名，以启动器实际提示为准。</p>
     <p>手动核对 ZIP 时，在下载目录打开 PowerShell，把命令里的文件名换成实际文件名后运行 <code>Get-FileHash -Algorithm SHA256 -LiteralPath '插件文件名.zip'</code>。将输出的 Hash 与详情页的 SHA-256 逐位对照，忽略字母大小写。若不一致，请停止安装。</p>
     <p>请查看对应版本的源码和检测报告。摘要校验、模拟测试和数字签名能帮助核对文件或检查流程，不能保证插件无害，也不能证明作者的真实身份。</p>
-    <div class="guide-resources">${link(`${MARKET}/tree/${data.sourceCommit}`, '本次目录快照')}${link(`${MARKET}/actions`, '检测记录')}${link(`${APP}/blob/main/docs/插件免责声明.md`, '第三方插件风险说明')}</div>
+    <div class="guide-resources">${link(`${MARKET}/tree/${data.sourceCommit}`, '本次目录快照')}${link(`${MARKET}/actions`, '检测记录')}<a href="#plugin-risk">第三方插件风险说明</a></div>
     <p>目录同步时间：${date(data.fetchedAt)}（北京时间）</p>
 
     <h3 id="author-skill">用 AI 制作插件</h3>
@@ -160,58 +154,31 @@ function pluginGuide(data) {
       <button type="button" class="button secondary" data-copy-prompt="author-skill-command" hidden>复制安装命令</button>
       <p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
     </div>
-    <div class="guide-resources">${link(`${MARKET}/tree/main/scripts/skills/whale-plugin-author`, '查看官方 Skill')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '插件作者入门与协议速查')}</div>
+    <div class="guide-resources">${link(`${MARKET}/tree/main/scripts/skills/whale-plugin-author`, '查看官方 Skill')}<a href="#plugin-author">插件作者入门与协议速查</a></div>
 
     <h3 id="plugin-submit">分享人设与投稿插件</h3>
     <p>分享人设 ZIP 无需 GitHub 账号。想让作品出现在公开市场，请先阅读市场规范，再按投稿指南向市场仓库提交。没有账号也可以请协作者代交。</p>
-    <div class="guide-resources">${link(`${APP}/blob/main/docs/插件市场规范.md`, '插件市场规范')}${link(`${MARKET}/blob/main/README.md`, '投稿指南')}${link(`${MARKET}/pulls`, '查看投稿记录')}${link(MARKET, '市场仓库')}</div>
+    <div class="guide-resources"><a href="#market-rules">投稿指南与市场规范</a>${link(`${MARKET}/pulls`, '查看投稿记录')}${link(MARKET, '市场仓库')}</div>
   </section>`;
 }
 
-function documentIndex() {
-  // 只列维护者确认过的资料，避免把开发计划当成已发布功能的操作说明。
-  const sections = [
-    ['setup-docs', '安装与部署', ['DOWNLOAD|下载与校验', '设置说明', '接入微信', 'linux-deployment|Linux 部署', 'docker/windows-online|Docker（Windows）']],
-    ['daily-docs', '聊天与日常使用', ['微信消息后台发送', '群聊主动搭话', '朋友圈实现|朋友圈', '日记功能', '记忆系统', 'knowledge-base|知识库', '搜索模块', 'Agent工具链', '公告与通知', '功能日志']],
-    ['extension-docs', '插件与个性化', ['插件下载指南', '插件作者入门', '插件市场规范', '插件安全检测', '插件免责声明', '只读Agent插件工具', '人设打包与分享', '表情包制作与分享', '主题', '主题功能区']],
-    ['release-docs', '版本与隐私', ['CHANGELOG|Windows 更新记录', 'linux/CHANGELOG|Linux 更新记录', 'docker/CHANGELOG|Docker 更新记录', 'PRIVACY|隐私政策', 'NOTICE|素材署名与许可', 'BUGS|问题修复记录']],
-    ['developer-docs', '开发与维护', ['架构总览', 'GATEWAY|网关协议', '能力契约规范', '统一调度规范', '桥接接口回归复盘', 'linux-wcdb-layout|Linux 数据布局调查', '打包与签名', 'CODE_SIGNING_POLICY|代码签名策略', '强制更新与熔断']],
-    ['language-docs', '其他语言', ['README.zh-TW|繁體中文', 'README.en|English', 'README.ja|日本語', 'README.ko|한국어']],
-  ];
-  const resources = {
-    'setup-docs': link(androidDocs + 'TESTING.md', '安卓安装教程') + link(androidDocs + 'COMPATIBILITY.md', '安卓设备兼容')
-      + link(`${APP}/blob/main/tools/remote-console/README.md`, '手机远程控制'),
-    'release-docs': link(`${APP}/tree/main/docs/licenses`, '第三方许可证'),
-    'developer-docs': link(`${APP}/blob/main/CONTRIBUTING.md`, '贡献指南') + link(`${APP}/tree/main/docs/audit`, '审查记录')
-      + link(`${APP}/tree/main/docs/5.0更新`, '5.0 开发计划（规划中）'),
-  };
-  return `<section class="page-section" aria-labelledby="documents">
-    <h2 id="documents">文档索引</h2>
-    <p>按主题查阅 GitHub 上的完整文档。也可以打开<a href="${APP}/tree/main/docs">全部文档目录 ↗</a>。</p>
-    ${sections.map(([id, title, files]) => `<h3 id="${id}">${title}</h3>
-      <div class="guide-resources">${files.map(entry => {
-        const [file, label = file] = entry.split('|');
-        return link(`${APP}/blob/main/docs/${file}.md`, label);
-      }).join('')}${resources[id] || ''}</div>`).join('')}
-  </section>`;
-}
-
-function guidePage(data) {
-  const article = `
-    <h1 class="page-title">教程文档</h1>
-    <p class="guide-lead">第一次使用？按前四节完成安装和配置，让鲸鲸在微信里回复第一条消息。已经装好后，可以直接查找需要的设置。</p>
-    <div class="guide-jumps"><a href="#plugins">插件安装</a><a href="#author-skill">用 AI 制作插件</a><a href="#documents">文档索引</a></div>
+function tutorials(data) {
+  return `
     <section class="page-section" aria-labelledby="install">
       <h2 id="install">下载与安装</h2>
-      <aside class="guide-note"><strong>开始前准备好</strong>
+      <p>用 Windows 版鲸鲸完成第一次安装。首次测试建议使用备用微信账号和一个测试群。</p>
+      <h2 id="install-prepare" tabindex="-1">开始前准备</h2>
+      <aside class="guide-note">
         <ul><li>Windows 10 或 11 电脑，已登录微信 4.x 桌面版</li><li>模型服务商提供的 API Key</li></ul>
-        <p>第一次建议用微信小号和测试群。</p>
       </aside>
+      <h2 id="install-windows" tabindex="-1">安装 Windows 版</h2>
       <ol class="steps">
-        <li><strong>下载安装包。</strong>打开<a href="../downloads/">下载中心</a>，在最新正式版的发行文件里选择以 <code>-setup.exe</code> 结尾的 Windows 安装包。</li>
+        <li><strong>下载安装包。</strong>在<a href="../downloads/">下载中心</a>选择 Windows 正式版，下载文件名以 <code>-setup.exe</code> 结尾的完整安装包。</li>
         <li><strong>运行安装包。</strong>安装路径建议使用英文，例如 <code>D:\\whale-girl</code>。安装包自带运行环境。</li>
         <li><strong>从桌面打开「鲸鲸」。</strong>已有旧版的用户可先阅读<a href="#data">备份与更新说明</a>。</li>
       </ol>
+      <h2 id="install-next" tabindex="-1">安装完成后</h2>
+      <p>打开启动器，依次<a href="#model">配置模型</a>、<a href="#wechat-bridge">接入微信</a>，再<a href="#first-reply">测试第一条回复</a>。使用安卓手机请查看<a href="#android-install">安卓测试版教程</a>。</p>
     </section>
 
     <section class="page-section" aria-labelledby="model">
@@ -304,7 +271,7 @@ function guidePage(data) {
         <li>在手机浏览器打开复制的地址，输入配对 Key。能看到「主机」状态，就完成配对。配对 Key 只在自己的设备上使用。</li>
       </ol>
       <details><summary>手机打不开地址，或电脑显示离线</summary><p>检查手机的 Tailscale 已连接，并确认电脑在线且第 2 步窗口仍开着。遇到 DNS 错误时核对手机的 Tailscale DNS 设置。电脑睡眠或断网会让控制台离线，锁屏也会影响依赖截图的功能。</p></details>
-      <p><a href="${APP}/blob/main/tools/remote-console/README.md">查看手机控制的完整排障说明</a></p>
+      <p><a href="#remote-console">查看手机控制的完整排障说明</a></p>
     </section>
 
     ${pluginGuide(data)}
@@ -312,7 +279,7 @@ function guidePage(data) {
     <section class="page-section" aria-labelledby="data">
       <h2 id="data">备份、更新与隐私</h2>
       <p>更新前请退出启动器、内核和桥接，复制完整安装目录到另一处。至少保存完整 <code>data/</code>（包含记忆、<code>data/config.json</code>、<code>data/plugins/</code>）以及旧版根目录的 <code>config.json</code>（若存在）。常规更新可在启动器里点「检查更新」。备份可能包含聊天、记忆、配置和密钥，请仅保存在自己的设备上。</p>
-      <p>记忆保存在本机。调用配置好的云模型时，模型请求会发往对应服务商。详见<a href="${APP}/blob/main/docs/PRIVACY.md">鲸鲸隐私政策</a>。</p>
+      <p>记忆保存在本机。调用配置好的云模型时，模型请求会发往对应服务商。详见<a href="#privacy">鲸鲸隐私政策</a>。</p>
     </section>
     <section class="page-section" aria-labelledby="recovery">
       <h2 id="recovery">升级与恢复</h2>
@@ -340,28 +307,7 @@ function guidePage(data) {
       </ol>
       <p>只有记忆 ZIP 时，请先解压到独立临时目录核对内容；它不能还原完整安装环境。没有升级前完整备份时，保留当前数据并联系项目维护者，根据提示排查，避免反复覆盖。启动器不再提供历史版本入口，恢复说明和历史下载统一在官网维护。</p>
     </section>
-    ${documentIndex()}
   `;
-  // 目录直接取正文标题，保留已有深链接，新增小节时无需另写一份导航。
-  const groups = { install: '快速上手', 'workbench-43': '日常使用', troubleshooting: '排障与远程控制', plugins: '插件与人设', data: '数据与版本', documents: '参考资料' };
-  const labels = { ...Object.fromEntries(pluginTopics), 'flutter-legacy-plugins': 'Flutter 旧插件升级', restore: '手工恢复旧版' };
-  let toc = '';
-  const content = article.replace(/<h([23]) id="([a-z0-9-]+)">([^<]+)<\/h\1>/g, (heading, level, id, title) => {
-    if (groups[id]) toc += `<strong>${groups[id]}</strong>`;
-    toc += `<a class="level-${level}" href="#${id}">${labels[id] || title}</a>`;
-    return `<h${level} id="${id}" tabindex="-1">${title}<a href="#${id}" aria-label="定位到${title}">#</a></h${level}>`;
-  });
-  return `<div class="guide-layout">
-    <nav class="guide-nav" aria-label="教程目录">
-      <button type="button" hidden aria-controls="guide-index" aria-expanded="false">教程目录<span></span></button>
-      <div id="guide-index">
-        <input type="search" hidden aria-label="搜索教程" placeholder="搜索教程内容">
-        <div class="guide-links">${toc}</div>
-        <p hidden role="status">没有匹配的章节，请换个关键词。</p>
-      </div>
-    </nav>
-    <article class="guide-content prose">${content}</article>
-  </div>`;
 }
 
 function searchFilters(label, placeholder, selects = '') {
@@ -410,7 +356,6 @@ function teamCards(team, prefix, preview = false) {
 // Android has an independent prerelease channel. Keep it out of desktop update feeds.
 const androidRepo = 'https://github.com/Banan1cee/whale_girl_android';
 const androidVersion = '0.8.1';
-const androidDocs = `${androidRepo}/blob/v${androidVersion}/docs/`;
 
 function androidDownload() {
   const repo = androidRepo;
@@ -421,8 +366,8 @@ function androidDownload() {
     '<span class="android-action">下载 APK</span></summary><div class="android-body"><div>',
     '<p><strong>目前仍在测试阶段，尚非正式版。</strong>请保持竖屏、亮屏解锁。建议先用备用机测试一个私聊。启用自动回复会真实发送消息，并可能产生模型费用。</p>',
     '<p>已设置 TalkBack 快捷方式时，同时长按音量＋和音量－约 3 秒即可启停。不同机型的设置可能不同。</p>',
-    '<div class="android-help"><a class="text-link" href="' + androidDocs + 'TESTING.md">安装教程 ↗</a>',
-    '<a class="text-link" href="' + androidDocs + 'COMPATIBILITY.md">设备兼容 ↗</a>',
+    '<div class="android-help"><a class="text-link" href="../guide/android-install.html">安装教程</a>',
+    '<a class="text-link" href="../guide/android-compat.html">设备兼容</a>',
     '<a class="text-link" href="' + repo + '/releases/tag/v' + version + '">版本说明和校验值 ↗</a></div></div>',
     '<div class="android-files"><a class="button" href="' + files + '/WhaleGirl-' + version + '.apk">下载通用版 APK</a>',
     '<a class="button secondary" href="' + files + '/WhaleGirl-' + version + '-arm64-v8a.apk">下载 ARM64 版 APK</a>',
@@ -479,7 +424,7 @@ function releasePage(item, latest) {
       ${renderedNotes.headings.length ? `<nav class="note-toc" aria-label="更新说明目录"><h3>本页目录</h3>${renderedNotes.headings.map(heading => `<a href="#${heading.id}">${e(heading.title)}</a>`).join('')}</nav>` : ''}
       ${installer ? `<details class="release-files"><summary>其他文件与校验信息</summary>${hash(installer)}${files}</details>`
     : files || '<p>此版本未附带可下载文件，请查看原始发行页。</p>'}
-      <div class="stack-links">${link(`${APP}/releases/tag/${encodeURIComponent(slug)}`, '原始发行页')}${link(`${APP}/blob/main/docs/DOWNLOAD.md`, '下载与校验指南')}</div></aside></div>`;
+      <div class="stack-links">${link(`${APP}/releases/tag/${encodeURIComponent(slug)}`, '原始发行页')}<a class="text-link" href="../../guide/download-check.html">下载与校验指南</a></div></aside></div>`;
 }
 
 function pluginKind(item) { return item.Kind === 'persona' ? 'persona' : 'plugin'; }
@@ -549,7 +494,7 @@ function pluginsPage(plugins, data) {
         <nav class="catalog-guides" aria-label="插件教程文档">
           <h2>教程文档</h2>
           ${pluginTopics.map(([id, label]) => `<a${id === 'author-skill' ? ' id="author-skill"' : ''} href="../guide/#${id}">${label}</a>`).join('')}
-          <a href="../guide/#documents">全部文档索引</a>
+          <a href="../guide/">全部教程文档</a>
         </nav>
         <div class="sidebar-note">收录不等于安全保证。${link(`${MARKET}/tree/${data.sourceCommit}`, '目录快照 · ' + date(data.fetchedAt))}</div>
       </aside><section class="catalog-content" aria-label="插件目录">`
@@ -715,7 +660,7 @@ function teamPage(team) {
       <h2 id="thanks-heading">致谢与贡献者</h2>
       <p>感谢以下 ${rows.length} 位社区贡献者</p>
       <ul class="contributor-list">${rows.join('')}</ul>
-      <div class="credits-grid"><article class="credit-card"><h3>上善无形</h3><p>图标原创角色作者，本项目图标为二创作品。</p>${link(`${APP}/blob/main/docs/NOTICE.md`, '素材署名与使用说明')}</article><article class="credit-card"><h3>上游开源项目</h3><p>感谢 wechatauto-replica、wxauto 及项目使用的开源工具。</p>${link(`${APP}#acknowledgements`, '查看完整致谢')}</article></div><p class="thanks-line">${e(team.thanks)}</p></section>`;
+      <div class="credits-grid"><article class="credit-card"><h3>上善无形</h3><p>图标原创角色作者，本项目图标为二创作品。</p><a class="text-link" href="../guide/credits.html">素材署名与使用说明</a></article><article class="credit-card"><h3>上游开源项目</h3><p>感谢 wechatauto-replica、wxauto 及项目使用的开源工具。</p>${link(`${APP}#acknowledgements`, '查看完整致谢')}</article></div><p class="thanks-line">${e(team.thanks)}</p></section>`;
 }
 
 function supporterList(snapshot) {
@@ -798,13 +743,18 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   else fs.rmSync(path.join(target, SNAPSHOT_FILE), { force: true });
   write('downloads/', '下载中心与历史版本', '鲸鲸 Windows 正式版、安卓测试版与历史安装文件。', downloads(releases, data.latest), 'downloads/');
   for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, Object.values(feeds).some(feed => feed.tag === item.tag_name) ? item : data.latest), 'downloads/');
-  write('guide/', '教程文档', '安装鲸鲸、配置模型、接入微信、测试第一条回复并设置手机远程控制，查阅插件、权限、投稿与开发文档。', guidePage(data), 'guide/');
+  const guide = pagesForGuide({ root, output: target, androidVersion, tutorial: tutorials(data) });
+  write('guide/', '教程文档', '安装鲸鲸、配置模型、接入微信、测试第一条回复，查阅插件、权限、投稿与开发文档。', guide.home, 'guide/');
+  for (const doc of guide.documents) {
+    const route = 'guide/' + doc.file;
+    fs.writeFileSync(path.join(target, route), layout(route, doc.title + ' · 教程文档', doc.title, doc.content, 'guide/', frame));
+  }
   write('plugins/', '插件市场', '浏览鲸鲸社区插件，了解来源、权限与兼容范围。', pluginsPage(plugins, data), 'plugins/');
   for (const item of plugins) write(`plugins/${item.Id}/`, item.Name, item.Description, pluginDetail(item, data), 'plugins/');
   write('support/', '支持团队创作', support.lead, supportPage(support), 'support/');
   write('support/transparency/', '打赏公示', '查看鲸鲸的爱发电公开支持者与已核对的打赏记录。', tipsPage(tips, support, supporters), 'support/');
   write('team/', '团队成员与致谢', '认识鲸鲸的开发团队与社区贡献者。', teamPage(team), 'team/');
-  const routes = ['', 'downloads/', 'guide/', 'plugins/', 'support/', 'support/transparency/', 'team/', ...releases.map(item => `downloads/${releaseSlug(item.tag_name)}/`), ...plugins.map(item => `plugins/${item.Id}/`)];
+  const routes = ['', 'downloads/', 'guide/', 'plugins/', 'support/', 'support/transparency/', 'team/', ...guide.documents.map(doc => 'guide/' + doc.file), ...releases.map(item => `downloads/${releaseSlug(item.tag_name)}/`), ...plugins.map(item => `plugins/${item.Id}/`)];
   fs.writeFileSync(path.join(target, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${routes.map(route => `<url><loc>${e(ORIGIN + route)}</loc></url>`).join('')}</urlset>\n`);
   fs.writeFileSync(path.join(target, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${ORIGIN}sitemap.xml\n`);
   return { releases: releases.length, plugins: plugins.length, pages: routes.length };

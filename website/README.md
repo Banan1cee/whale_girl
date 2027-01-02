@@ -4,7 +4,7 @@
 
 ## AI 插件创作入口
 
-从插件市场左侧「教程文档 → 用 AI 制作插件」进入教程正文，查看官方 `whale-plugin-author` 安装命令和作者入门链接。正式源为 `Muzi0336/WG-plugins` 仓库的 `scripts/skills/whale-plugin-author`，[作者 Skill](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/SKILL.md)覆盖功能插件、Schema 1 主题与表情资源包（具体以安装后的 `SKILL.md` 版本为准）；官网不复制维护 skill，不在浏览器执行下载安装。入口文案与安装命令以 `scripts/build-website.js` 的 `pluginGuide(data)` 为准，作者入门链接指向仓库 `docs/插件作者入门.md`。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
+从插件市场左侧「教程文档 → 用 AI 制作插件」进入教程正文，查看官方 `whale-plugin-author` 安装命令和作者入门链接。正式源为 `Muzi0336/WG-plugins` 仓库的 `scripts/skills/whale-plugin-author`，[作者 Skill](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/SKILL.md)覆盖功能插件、Schema 1 主题与表情资源包（具体以安装后的 `SKILL.md` 版本为准）；官网不复制维护 skill，不在浏览器执行下载安装。入口文案与安装命令以 `scripts/build-website.js` 的 `pluginGuide(data)` 为准，作者入门链接打开站内正文，来源为 `docs/插件作者入门.md`。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
 
 ## 修改指南
 
@@ -17,7 +17,7 @@
 - `index.html`：首页宣传、更新报告弹窗、最近版本、团队与市场预览。全站共用这里的页头和页脚，生成内页时自动调整相对路径与当前栏目。GitHub 与免费下载始终并排，窄屏省略 Star 数量。
 - `pages.css`：所有信息页的桌面优先网格、平板／手机折叠与组件响应状态。
 - `polish.css`：全站暗色对比度、信息页共享品牌标识与状态动效令牌；见下方主题和动效规范。
-- `guide.css`、`guide.js` 仅用于「教程文档」。插件市场的教程入口与左侧目录共用 `pluginTopics`，文档索引由 `documentIndex()` 分类列出。目录从 `scripts/build-website.js` 的二、三级标题生成，保留标题 ID 以兼容已有链接。搜索在浏览器内完成，无 JavaScript 仍可使用目录与正文。
+- `guide.css`、`guide.js` 和 `guide-copy.js` 仅用于「教程文档」，负责阅读布局、切换文章、全文搜索和复制当前文章或链接。
 - `site.js`：所有页面共用的主题和导航；筛选、目录排序与列表重排渐进增强，无 JavaScript 时信息与链接仍可阅读。
 - `site-motion.js`：所有页面共用的卡片入场、菜单、按压反馈、筛选重排、主题切换和折叠动效，支持系统减少动态效果。
 - `content/support.json`：支持页文案、链接／二维码渠道、排序、启停、常见问题与非资金贡献方式。新增渠道只改配置和上传图片，不改页面生成脚本。
@@ -42,6 +42,15 @@
 - 官网抓取范围与审核说明：当前静态插件市场只读取 `index-v5.json` 中的功能插件与 `index-personas.json` 中的人设预设，尚未展示主题或表情资源包目录；`scripts/build-website.js` 的功能插件只接受 `Api: 5`、`Level: 1–4`，人设只接受 `Api: 1`，并拒绝 `Hooks`、`Permissions` 等旧接口字段。页面说明数字签名、摘要校验与模拟测试不构成无毒或实名保证，签名是否对某版本启用及具体检测结果以启动器提示、插件详情与市场 Actions 为准。
 - GitHub Pages 使用 `.github/workflows/pages.yml` 自动生成与部署。保留正式发行事件触发、每日刷新和手动触发；插件市场更新最迟在下一次官网刷新同步。首页和打赏公示页共用爱发电公开榜单的昵称和同步时间，请求失败时沿用上次成功发布的快照。打赏公示页有经人工核对的逐笔记录时才显示金额、统计和筛选表格。直接打开源码 `index.html` 不等于完整生成后的官网。
 - Pages 上传与部署使用包含 run ID 和 attempt 的同一产物名；`scripts/wait-pages-artifact.js` 在上传后最多查询 12 次，确认元数据可见且没有重名后才部署，避免重跑污染。查询失败、过期、重名或等待超时均终止，不删除其他运行的产物。
+
+### 教程文档
+
+- 顶部选择分类，左侧选择文章，右侧「本页目录」定位当前文章的二、三级标题。手机使用侧边抽屉和折叠的本页目录。`Ctrl+K` 或 `⌘K` 打开全文搜索，方向键选择，回车打开，`Esc` 关闭。
+- `scripts/website-guide/catalogue.js` 维护分类、文章短名和来源，插件市场侧栏共用其中的插件入门条目。新增文章时选用稳定的短名，保留已公开的短名和小节 ID。快速开始和插件入门由 `scripts/build-website.js` 提供，其他项目文章取自目录中列出的本仓库文档。
+- `scripts/website-guide/index.js` 和 `markdown.js` 生成 `guide/index.html`、各篇 `guide/<短名>.html`、本地插图和 `guide/search.json`。文档 HTML 仅支持实际使用的少量格式，其他内容转义。站内教程互链使用相对地址，源码、下载、反馈和第三方服务保留原用途。
+- 开启脚本后仅替换正文和相应目录，按需读取同源静态页，并保留浏览历史和位置。第一次使用搜索时才取全文索引，输入的关键词在本地匹配。索引不可用时仍能搜标题。复制 Markdown 取当前文章的可读内容，保留代码、表格和链接。无脚本时直接访问静态页和锚点。
+- Android 文档来自 [鲸鲸 Android v0.8.1](https://github.com/Banan1cee/whale_girl_android/tree/464751c50edd4c1c2882cf2057eced2aa984be3e)，遵循上游 AGPL-3.0-only 和 `NOTICE.md`。`scripts/website-guide/android-0.8.1/` 保存该版本根目录的 `README.md`、`CONTRIBUTING.md` 和 `docs/` 下的八篇公开文档。更新时同步替换该目录、版本和来源记录，保留上游署名，核对 Android 安装页和兼容表。
+- 执行 `node tests/website-guide.test.js` 检查目录、互链、锚点、搜索与 Markdown，使用下方浏览器验收脚本检查站内切换、手机菜单、搜索、返回与无脚本访问。
 
 ### 本地预览
 
@@ -166,7 +175,7 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 白底配色参考 [Colorhero 的 Warm Neutral Light](https://colorhero.io/blog/modern-ui-color-schemes-users-love) 和 [Recolor 的 Sea glass 系列](https://recolor.page/palettes/teals/)，按鲸鱼主题调整为：白色 `#FFFFFF`、墨青 `#183332`、深青按钮 `#175C56`、海盐表面 `#F3F7F6`，辅以浅绿 `#EEF5F1` 与暖白 `#F6F4EF`。网页文字与按钮对比需按实际 token 检查，参考网站的结论不代替本项目验证。
 
-首屏直接显示。下方卡片首次接近视口时轻微上移并淡入，回滚时保持可读。首页支持者名单逐页淡入淡出，公示页展示完整名单。手机教程目录在正文上方展开，关闭时正文位置保持不变。
+首屏直接显示。下方卡片首次接近视口时轻微上移并淡入，回滚时保持可读。首页支持者名单逐页淡入淡出，公示页展示完整名单。手机文档目录从左侧打开，关闭时正文位置保持不变。
 
 ### 隐私
 
@@ -174,4 +183,4 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 ## 安卓公开测试入口
 
-下载中心默认折叠 Android 测试版。首页链接带有 `#android` 定位，进入后会自动展开。测试 APK 独立发布到 Banan1cee/whale_girl_android，桌面正式版本和更新源保持独立。安卓发版后先核对两个 APK 均可公开下载，再更新 scripts/build-website.js 中的 androidDownload 版本和 tests/website-hub.test.js 的链接断言。
+下载中心默认折叠 Android 测试版。首页链接带有 `#android` 定位，进入后会自动展开。测试 APK 独立发布到 Banan1cee/whale_girl_android，桌面正式版本和更新源保持独立。安卓发版后先核对两个 APK 均可公开下载，再同步上面的 Android 文档、`scripts/build-website.js` 中的 `androidVersion` 和 `tests/website-hub.test.js` 等链接断言。

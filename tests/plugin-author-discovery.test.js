@@ -26,7 +26,7 @@ async function verifySite(output) {
   const sidebar = market.match(/<aside class="catalog-sidebar">[\s\S]*?<\/aside>/)?.[0] || '';
   const html = fs.readFileSync(path.join(output, 'guide/index.html'), 'utf8');
   assert.ok(html.includes(skillUrl));
-  assert.match(html, /<h3 id="author-skill" tabindex="-1">用 AI 制作插件/);
+  assert.match(html, /<h1 id="author-skill" tabindex="-1">用 AI 制作插件/);
   assert.match(sidebar, /href="\.\.\/guide\/#author-skill"/);
   assert.doesNotMatch(market, /author-skill-command|author-skill\.js|先看清，再安装|HOW IT WORKS/);
   const command = 'npx skills add Muzi0336/WG-plugins --skill whale-plugin-author --agent codex --global';
