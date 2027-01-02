@@ -185,6 +185,18 @@ jobs:
         shell: pwsh
         run: node scripts/release-check.js
 
+      - name: 按上一 Windows 正式版的运行库决定是否构建精简包
+        shell: pwsh
+        run: |
+          $json = node scripts/windows-packages.js
+          if ($LASTEXITCODE) { throw '无法确定 Windows 安装包类型' }
+          $plan = $json | ConvertFrom-Json
+          $kind = if ($plan.buildSlim) { '完整包和精简包' } else { '仅完整包' }
+          "BUILD_SLIM=$($plan.buildSlim.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
+          "RUNTIME_ID=$($plan.runtimeId)" >> $env:GITHUB_ENV
+          Write-Output "$kind，$($plan.reason)"
+          "Windows 安装包：$kind，$($plan.reason)。" >> $env:GITHUB_STEP_SUMMARY
+
       # release-resources 需要运行库构建指纹；运行库现在随仓库提交，按清单重建这个仅用于校验的标记。
       - name: 生成运行库校验标记
         shell: pwsh
@@ -363,8 +375,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Output '::error title=安装包编译失败::ISCC 退出码非 0，看上面的编译日志'; exit 1 }
           $setup = Get-Item "artifacts/setup/whale-girl-$env:version-setup.exe" -ErrorAction Stop
           if ($setup.Length -gt 90MB) { throw "签名前完整包超过 90 MiB，实际 $($setup.Length) 字节" }
-          & $env:ISCC "installer\whale.iss" @isccArgs '--define=Slim=1'
-          if ($LASTEXITCODE -ne 0) { throw '精简包编译失败' }
+          if ($env:BUILD_SLIM -eq 'true') {
+            & $env:ISCC "installer\whale.iss" @isccArgs '--define=Slim=1'
+            if ($LASTEXITCODE -ne 0) { throw '精简包编译失败' }
+          }
           Get-ChildItem artifacts/setup | Select-Object Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } } | Format-Table -AutoSize
 
       # ---------- 签名（第 2 轮：安装包）----------
@@ -416,7 +430,7 @@ jobs:
 
       - name: 上传未签名精简包（SignPath 取件用）
         id: upload-unsigned-slim
-        if: github.event_name != 'pull_request' && env.SIGNING_MODE == 'signpath'
+        if: github.event_name != 'pull_request' && env.SIGNING_MODE == 'signpath' && env.BUILD_SLIM == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: unsigned-slim
@@ -427,7 +441,7 @@ jobs:
 
       - name: 签精简包（SignPath）
         id: signpath-slim
-        if: github.event_name != 'pull_request' && env.SIGNING_MODE == 'signpath'
+        if: github.event_name != 'pull_request' && env.SIGNING_MODE == 'signpath' && env.BUILD_SLIM == 'true'
         uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -443,7 +457,7 @@ jobs:
             version: ${{ toJSON(env.version) }}
 
       - name: 换上签好名的精简包
-        if: github.event_name != 'pull_request' && env.SIGNING_MODE == 'signpath'
+        if: github.event_name != 'pull_request' && env.SIGNING_MODE == 'signpath' && env.BUILD_SLIM == 'true'
         shell: pwsh
         run: |
           $signed = @(Get-ChildItem signed/slim -Recurse -Filter '*.exe' -File)
@@ -466,7 +480,10 @@ jobs:
           WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
           WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
         run: |
-          $installers = @(Get-ChildItem artifacts/setup/*.exe)
+          $installers = @(Get-Item "artifacts/setup/whale-girl-$env:version-setup.exe")
+          if ($env:BUILD_SLIM -eq 'true') {
+            $installers += Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe"
+          }
           foreach ($exe in $installers) {
             pwsh -NoProfile -File scripts/sign-windows.ps1 -Path $exe.FullName
             if ($LASTEXITCODE -ne 0) { throw '签名失败' }
@@ -548,6 +565,7 @@ jobs:
             'runtime\python\python.exe',
             'runtime\python\python312.zip',
             'runtime\manifest.json',
+            'runtime\runtime-id.txt',
             'runtime\ffmpeg\bin\ffmpeg.exe',
             'VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe',
             'VB-CABLE虚拟声卡\readme.txt',
@@ -734,10 +752,23 @@ jobs:
           }
           $configHash = (Get-FileHash "$dir\config.json" -Algorithm SHA256).Hash
 
-          Write-Output '覆盖烟测：第 2 步，不卸载，直接再跑同一个安装包'
+          # 新装目录里的环境已经是最新版。先模拟旧环境，避免漏装运行库时仍误判升级成功。
+          $runtimeFiles = @('runtime-id.txt', 'manifest.json', 'node.exe', 'python\python.exe',
+            'python\python312.zip', 'python\Lib\site-packages\wechatauto\__init__.py', 'ffmpeg\bin\ffmpeg.exe')
+          foreach ($file in $runtimeFiles) {
+            Set-Content -LiteralPath "$dir\runtime\$file" -Value 'old runtime' -Encoding ascii
+          }
+          Write-Output '覆盖烟测：第 2 步，完整包必须更新运行库'
           Invoke-Setup '覆盖安装' (Join-Path $env:RUNNER_TEMP 'whale-full-reinstall.log')
-          $setup = (Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe").FullName
-          Invoke-Setup '精简覆盖安装' (Join-Path $env:RUNNER_TEMP 'whale-upgrade-reinstall.log')
+          foreach ($file in $runtimeFiles) {
+            if ((Get-FileHash -LiteralPath "$dir\runtime\$file").Hash -ne (Get-FileHash -LiteralPath "runtime\$file").Hash) {
+              throw "完整包未更新运行库文件：$file"
+            }
+          }
+          if ($env:BUILD_SLIM -eq 'true') {
+            $setup = (Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe").FullName
+            Invoke-Setup '精简覆盖安装' (Join-Path $env:RUNNER_TEMP 'whale-upgrade-reinstall.log')
+          }
 
           Write-Output '覆盖烟测：第 3 步，断言'
           . ./scripts/vb-cable-package.ps1
@@ -815,13 +846,15 @@ jobs:
           if ($setup.Length -gt 90MB) { throw "Windows 完整包超过 90 MiB，实际 $($setup.Length) 字节" }
           $mb = [math]::Round($setup.Length / 1MB, 1)
           $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash
-          $slim = Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe"
-          if ($env:SIGNING_MODE -and (Get-AuthenticodeSignature $slim.FullName).Status -ne 'Valid') { throw '精简包签名无效' }
+          if ($env:BUILD_SLIM -eq 'true') {
+            $slim = Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe"
+            if ($env:SIGNING_MODE -and (Get-AuthenticodeSignature $slim.FullName).Status -ne 'Valid') { throw '精简包签名无效' }
+          }
           $history = Join-Path $env:RUNNER_TEMP 'history.json'
           gh api --paginate --slurp repos/Banan1cee/whale_girl/releases?per_page=100 | Set-Content $history -Encoding utf8NoBOM
           if ($LASTEXITCODE) { Set-Content $history '[]' }
           node scripts/package-report.js windows artifacts/setup $history
-          if ($LASTEXITCODE) { throw '双包校验失败' }
+          if ($LASTEXITCODE) { throw '安装包校验失败' }
 
           $sig = Get-AuthenticodeSignature $setup.FullName
           $launcherSig = Get-AuthenticodeSignature '.\WhaleLauncher.exe'
@@ -919,13 +952,16 @@ jobs:
 
           # 客户端的四个源里有一个读 Release 资产；不发这份清单，用户装完也永远看不到「有新版本」。
           # manifest_version 必须递增：多源并存时客户端取序号最大的那一份。
-          $manifestPath = 'artifacts/setup/release-manifest.json'
+          $manifestPath = Join-Path $PWD 'artifacts/setup/release-manifest.json'
           # 只生成候选资产，不提前修改公开清单；显式发布策略由同一个生成器应用。
           ./scripts/make-manifest.ps1 -Version $env:version -OutFile $manifestPath -TemplateFile 'release-manifest.json'
           $manifest = Get-Content $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
           $manifest | Add-Member -NotePropertyName platform -NotePropertyValue windows -Force
-          $manifest | Add-Member -NotePropertyName runtime_id -NotePropertyValue (Get-Content runtime/runtime-id.txt -Raw).Trim() -Force
+          $manifest | Add-Member -NotePropertyName runtime_id -NotePropertyValue $env:RUNTIME_ID -Force
           $packages = (Get-Content artifacts/setup/packages.json -Raw | ConvertFrom-Json).windows
+          if (!$packages.full -or ($null -ne $packages.slim) -ne ($env:BUILD_SLIM -eq 'true')) {
+            throw '发布清单与计划构建的 Windows 安装包不一致'
+          }
           $manifest | Add-Member -NotePropertyName tag -NotePropertyValue $env:TAG -Force
           $manifest | Add-Member -NotePropertyName packages -NotePropertyValue $packages -Force
           $manifest.latest = $env:version
@@ -939,7 +975,7 @@ jobs:
           $manifest.message = "鲸鲸 $env:version 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。"
           $popupSummary = (node scripts/release-notes.js $env:version --summary) -join "`n"
           if ($LASTEXITCODE -ne 0) { throw '本版本的弹窗留言或摘要格式错误，停止准备发布资产' }
-          $releaseDetails = (node scripts/release-notes.js $env:version) -join "`n"
+          $releaseDetails = (node scripts/release-notes.js $env:version --packages artifacts/setup/packages.json) -join "`n"
           if ($LASTEXITCODE -ne 0) { throw '本版本缺少详细更新说明，停止准备发布资产' }
           $bodyPath = 'artifacts/setup/release-body.md'
           $releaseDetails | Set-Content -LiteralPath $bodyPath -Encoding utf8NoBOM -NoNewline
@@ -948,7 +984,9 @@ jobs:
           $manifest | ConvertTo-Json -Depth 20 | Set-Content -Path $manifestPath -Encoding utf8NoBOM
           Get-Content $manifestPath
 
-          foreach ($file in @($setup, $sums, $manifestPath, $bodyPath, (Join-Path 'artifacts/setup' $packages.slim.name))) {
+          $assets = @($setup, $sums, $manifestPath, $bodyPath)
+          if ($env:BUILD_SLIM -eq 'true') { $assets += "artifacts/setup/whale-girl-$env:version-slim.exe" }
+          foreach ($file in $assets) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Release 资产缺失：$file" }
           }
 
