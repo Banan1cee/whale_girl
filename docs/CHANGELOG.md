@@ -1,5 +1,11 @@
 # 更新记录
 
+## 4.11.0
+
+### 新增
+
+- 模型服务商按国内、国际、聚合平台、本地和自定义分类，补充腾讯混元、Kimi、千问套餐、OpenCode Zen 等入口。原 OpenCode Go 配置继续有效。OpenAI Codex 使用平台 API Key，不支持订阅登录。
+
 ## 4.10.0
 > 已发布（GitHub Releases）
 

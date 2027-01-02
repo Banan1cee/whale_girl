@@ -36,6 +36,7 @@ function getSettings(runtime) {
   for (const [key, p] of Object.entries(PROVIDERS)) {
     providers[key] = {
       label: p.label,
+      group: p.group,
       baseUrl: p.baseUrl,
       model: p.model,
       needsKey: p.needsKey,

@@ -18,7 +18,7 @@ const { parseBoolean } = require('./configValues');
  * 模型服务预设。needsKey 表示必须填 API Key；本地地址（localhost/内网）会自动免 Key。
  * 新增服务只要往这里加一项。
  */
-const PROVIDERS = {
+const PROVIDERS = require('./providerGroups').groupedProviders({
   deepseek: {
     label: 'DeepSeek 官方（V4.1 Flash / V4 Pro）',
     baseUrl: 'https://api.deepseek.com',
@@ -132,7 +132,7 @@ const PROVIDERS = {
     // 代理的是各家原厂模型：DeepSeek flash / GLM-5.3-Flash / Kimi K3 系列 / Qwen max、plus 官方都支持图片输入
     visionModels: ['deepseek-v4.1-flash', 'glm-5.3-flash', 'kimi-k3.1-pro', 'kimi-k3', 'qwen3.8-max', 'qwen3.7-plus'],
   },
-};
+});
 
 const DEFAULT_CONFIG = {
   provider: 'deepseek',

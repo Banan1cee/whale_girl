@@ -1,5 +1,7 @@
 'use strict';
 
+const { responsesBody, chatResult } = require('./responses');
+
 /**
  * DeepSeek 客户端（兼容 OpenAI 的 /chat/completions 协议）。
  * 只用 Node 内置模块，支持流式与非流式，失败时抛带「鲸鱼娘口吻」提示的 LlmError。
@@ -510,8 +512,14 @@ class DeepSeekClient {
     return null;
   }
 
+  _decodeResponse(raw) {
+    const json = JSON.parse(raw);
+    return this.provider === 'openai-codex' ? chatResult(json) : json;
+  }
+
   endpoint() {
     const base = String(this.baseUrl || '').trim().replace(/\/+$/, '');
+    if (this.provider === 'openai-codex') return base.endsWith('/responses') ? base : base + '/responses';
     if (/\/chat\/completions$/.test(base)) return base;
     return base + '/chat/completions';
   }
@@ -689,7 +697,7 @@ class DeepSeekClient {
     } catch {
       throw new LlmError(FRIENDLY.default, { code: 'bad_url', detail: 'invalid baseUrl: ' + this.baseUrl });
     }
-    const body = JSON.stringify(payload);
+    const body = JSON.stringify(this.provider === 'openai-codex' ? responsesBody(payload) : payload);
     const headers = {
       'Content-Type': 'application/json',
       'Content-Length': Buffer.byteLength(body),
@@ -835,7 +843,7 @@ class DeepSeekClient {
       throw new LlmError(friendlyForStatus(status, detail), { code: 'http_' + status, status, detail });
     }
     let json;
-    try { json = JSON.parse(raw); } catch {
+    try { json = this._decodeResponse(raw); } catch {
       throw new LlmError(FRIENDLY.empty, { code: 'bad_json', detail: 'malformed agent response JSON' });
     }
     this._recordUsage(json, 'chat', requestId);
@@ -908,7 +916,7 @@ class DeepSeekClient {
         const raw = await this._readAll(res, { signal });
         let json;
         try {
-          json = JSON.parse(raw);
+          json = this._decodeResponse(raw);
         } catch {
           throw new LlmError(FRIENDLY.empty, { code: 'bad_json', detail: 'invalid json: ' + textMeta(raw) });
         }
@@ -1088,7 +1096,7 @@ class DeepSeekClient {
         const { res } = await this._open(payload, { stream: false, signal: controller.signal });
         if (res.statusCode !== 200) throw await this._errorFrom(res, { signal: controller.signal });
         const raw = await this._readAll(res, { signal: controller.signal });
-        const json = JSON.parse(raw);
+        const json = this._decodeResponse(raw);
         const n = Number(json && json.usage && json.usage.prompt_tokens);
         return Number.isFinite(n) && n > 0 ? n : null;
       } finally {
@@ -1146,7 +1154,7 @@ class DeepSeekClient {
           }
           let json;
           try {
-            json = JSON.parse(data);
+            json = this._decodeResponse(data);
           } catch {
             continue;
           }
