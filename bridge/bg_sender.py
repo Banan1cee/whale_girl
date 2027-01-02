@@ -968,10 +968,10 @@ def _clear_own_text(hwnd, key, expected, guard, stopped):
                 current = _ensure_tree(hwnd, unhide=False, wake=False, want_edit=True, need_value=True)
                 if _wrong_root(current, hwnd):
                     return False
-            if _composer_key(hwnd, current) != key or current['value'] != expected:
+            if _composer_key(hwnd, current) != key or not matches_text(current['value'], expected):
                 return False
             legacy = current['edit'].GetLegacyIAccessiblePattern()
-            if legacy.Value != expected or stopped():
+            if not matches_text(legacy.Value, expected) or stopped():
                 return False
         legacy.SetValue('')
         for _ in range(5):
@@ -980,7 +980,7 @@ def _clear_own_text(hwnd, key, expected, guard, stopped):
                 return False
             if _is_blank(current['value']) and _is_blank(current['edit'].GetLegacyIAccessiblePattern().Value):
                 return True
-            if current['value'] != expected:
+            if not matches_text(current['value'], expected):
                 break
             time.sleep(.05)
     except Exception:
@@ -2195,8 +2195,13 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                         or not xy or ((use_value or require_button) and button is None)
                         or (button is not None and not button.IsEnabled)):
                     return abort()
-            if draft_key and (_composer_key(hwnd, info) != draft_key or info.get('value') != text):
-                return abort()
+            if draft_key:
+                if _composer_key(hwnd, info) != draft_key:
+                    log("后台通道：提交前输入控件实例已变化")
+                    return abort()
+                if not matches_text(info.get('value'), expected):
+                    log("后台通道：提交前原文已变化")
+                    return abort()
             if button is not None:
                 if not prefer_click:
                     try:
