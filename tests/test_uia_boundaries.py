@@ -26,12 +26,13 @@ class UiaBoundaryTests(unittest.TestCase):
                        EnumWindows=lambda cb, arg: cb(123, arg))
         self.title, self.pid = 'Weixin', 11
         self.process = Obj(GetWindowThreadProcessId=lambda h: (1, self.pid))
-        self.root = Obj(NativeWindowHandle=123, ClassName='mmui::MainWindow')
+        self.root = Obj(NativeWindowHandle=123, ClassName='mmui::MainWindow', ProcessId=self.pid)
         self.auto = Mock()
         self.auto.ControlFromHandle.return_value = self.root
         self.enterContext(patch.dict(sys.modules, {
             'wechatauto': package, 'wechatauto.logger': Obj(wxlog=logging.getLogger('fixture')),
-            'wechatauto.param': Obj(WxParam=Obj(ENABLE_HOT_ACTIVATE=False)),
+            'wechatauto.param': Obj(WxParam=Obj(ENABLE_HOT_ACTIVATE=False, BACKGROUND_SEND=False)),
+            'wechatauto._uia_send': Obj(send=Mock(return_value=None)),
             'wechatauto.guia': Obj(WeChatGUI=type('GUI', (), {})),
             'win32gui': self.win, 'win32process': self.process, 'win32api': Mock(),
             'win32con': Mock(), 'uiautomation': self.auto, 'uiautomation.uiautomation': None,
@@ -66,6 +67,29 @@ class UiaBoundaryTests(unittest.TestCase):
                 self.assertEqual(driver.send_text('fixture'), expected)
                 self.assertEqual(driver._paste_into.call_count, int(expected))
                 self.assertEqual(driver._chat_input.return_value.SendKeys.call_count, int(expected))
+
+    def test_explicit_root_from_different_uia_process_is_rejected(self):
+        self.install()
+        self.root.ProcessId = self.pid + 1
+        driver = self.driver(hwnd=123)
+        self.assertFalse(driver.ensure_window(wake=False))
+        self.activate.assert_not_called()
+
+    def test_separate_windows_use_upstream_identity_without_main_window_navigation(self):
+        self.install()
+        self.root.Name = 'fixture-room'
+        self.root.AutomationId = 'ChatSingleWindowfixture@chatroom'
+        for kind in ('mmui::ChatSingleWindow', 'mmui::SearchMsgUniqueChatWindow'):
+            with self.subTest(kind=kind), patch.object(uia_navigation, 'search', return_value=False) as search:
+                self.root.ClassName = kind
+                driver = self.driver(hwnd=123)
+                driver.ensure_chat_page = Mock(return_value=True)
+                self.assertFalse(driver.open_chat('other'))
+                self.assertEqual(driver.open_chat(['fixture@chatroom', 'fixture-room']),
+                                 kind == 'mmui::ChatSingleWindow')
+                self.assertEqual(driver.open_chat('fixture@chatroom'), kind == 'mmui::ChatSingleWindow')
+                driver.ensure_chat_page.assert_not_called()
+                search.assert_not_called()
 
     def test_pid_is_checked_again_after_anchoring_qt_window(self):
         self.install()

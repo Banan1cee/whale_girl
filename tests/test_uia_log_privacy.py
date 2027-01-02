@@ -34,10 +34,11 @@ class UIALogPrivacyTests(unittest.TestCase):
         self.logger.addHandler(logging.StreamHandler(self.output))
         self.file_handler = Mock()
         self.wxlog = Obj(logger=self.logger, file_handler=self.file_handler, warning=self.logger.warning)
-        self.params = Obj(ENABLE_FILE_LOGGER=True, SEND_CONTENT_RATIO=0.95)
+        self.params = Obj(ENABLE_FILE_LOGGER=True, SEND_CONTENT_RATIO=0.95, BACKGROUND_SEND=False)
         self.enterContext(patch.dict(sys.modules, {
             'wechatauto': Obj(WeChatDB=lambda: Obj(get_sessions=lambda **kw: [])),
             'wechatauto.logger': Obj(wxlog=self.wxlog),
+            'wechatauto._uia_send': Obj(send=Mock(return_value=None)),
             'wechatauto.param': Obj(WxParam=self.params),
         }))
 
@@ -50,9 +51,14 @@ class UIALogPrivacyTests(unittest.TestCase):
         host.log_warn.assert_not_called()
         self.assertFalse(self.params.ENABLE_FILE_LOGGER)
         self.file_handler.close.assert_called_once()
-        scope = dict(Optional=Optional, WxParam=self.params, rhythm=Mock(), wxlog=self.wxlog)
+        scope = dict(__package__='wechatauto', Optional=Optional, WxParam=self.params,
+                     rhythm=Mock(), wxlog=self.wxlog)
         driver = Mock()
         driver._get_uia.return_value = driver
+        driver._strict_readback_enabled.return_value = False
+        driver._strict_readback_requested.return_value = False
+        driver._paste_check_from.return_value = Obj(ok=False, reason='mismatch', want_len=7,
+                                                     got_len=len(SECRET), score=0.15, got=SECRET)
         driver._paste_landed.return_value = (False, SECRET, 0.15)
         for path, name in [('uia_driver.py', 'send_text'), ('guia.py', '_pending_text_ok')]:
             node = next(n for n in ast.walk(source('vendor/wechatauto/' + path))

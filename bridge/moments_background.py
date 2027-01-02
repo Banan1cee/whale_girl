@@ -193,24 +193,45 @@ class Background:
         self.click(((x+r)//2, (y+b)//2), window, unchanged)
 
     def timeline(self):
-        feed = self.root.ListControl(ClassName='mmui::TimeLineListView', searchDepth=15)
-        if not feed.Exists(.15):
-            nav = self.root.ToolBarControl(ClassName='mmui::MainTabBar', searchDepth=5)
-            if not nav.Exists(.15):
-                raise Unavailable()
-            discover = nav.ButtonControl(Name='发现', ClassName='mmui::XTabBarItem')
-            if not discover.Exists(.15):
-                raise Unavailable()
-            self.button(discover)
-            if not feed.Exists(.5):
-                page = self.root.GroupControl(ClassName='mmui::ExtensionDiscoverContentView')
-                if not page.Exists(.15):
-                    raise Unavailable()
-                moments = page.ButtonControl(Name='朋友圈', ClassName='mmui::ExtensionDiscoverContentCell')
-                if not moments.Exists(.15):
-                    raise Unavailable()
-                self.button(moments)
-        if not feed.Exists(1) or feed.ProcessId != self.pid or feed.IsOffscreen:
+        from wechatauto.uia_driver import _find_timeline
+
+        def locate(wait=0):
+            # 后台只能在已经核实的主窗内导航，不能切换到上游支持的独立窗口。
+            deadline = time.monotonic() + wait
+            while True:
+                self.check()
+                feed = _find_timeline(self.root)
+                self.check()
+                if feed is not None:
+                    if feed.ProcessId != self.pid or feed.IsOffscreen:
+                        raise Unavailable()
+                    return feed
+                if time.monotonic() >= deadline:
+                    return None
+                time.sleep(.05)
+
+        feed = locate()
+        if feed is not None:
+            return feed
+        nav = self.root.ToolBarControl(ClassName='mmui::MainTabBar', searchDepth=5)
+        if not nav.Exists(.15):
+            raise Unavailable()
+        discover = nav.ButtonControl(Name='发现', ClassName='mmui::XTabBarItem')
+        if not discover.Exists(.15):
+            raise Unavailable()
+        self.button(discover)
+        feed = locate(.5)
+        if feed is not None:
+            return feed
+        page = self.root.GroupControl(ClassName='mmui::ExtensionDiscoverContentView')
+        if not page.Exists(.15):
+            raise Unavailable()
+        moments = page.ButtonControl(Name='朋友圈', ClassName='mmui::ExtensionDiscoverContentCell')
+        if not moments.Exists(.15):
+            raise Unavailable()
+        self.button(moments)
+        feed = locate(1)
+        if feed is None:
             raise Unavailable()
         return feed
 

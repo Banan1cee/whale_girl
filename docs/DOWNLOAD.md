@@ -9,8 +9,10 @@
 | 文件 | 说明 |
 | --- | --- |
 | `whale-girl-<版本>-setup.exe` | Windows 安装包；当前源码的打包流程内置 Node、CPython 3.12 与 Flutter 运行库，无需另装运行环境 |
-| `whale-girl-<版本>-slim.exe` | Windows 精简升级包。复用原安装目录的 Node 和 Python，保留新版启动器及配套 Flutter 文件。首次安装、切换目录或修复运行库请用完整包 |
+| `whale-girl-<版本>-slim.exe` | Windows 精简升级包。仅在运行库与上一正式版一致时提供，供启动器检查更新时选用。手动安装请用完整包 |
 | `SHA256SUMS.txt` | 安装包的 SHA-256 校验值 |
+
+如果该版只提供 `-setup.exe`，请直接用它覆盖安装到原目录。完整包会一并更新 Node、Python、桥接依赖和 FFmpeg。跨版本升级时，即使新版有精简包，启动器也会根据本机运行库决定能否复用。
 
 ## 本地源码与覆盖安装
 

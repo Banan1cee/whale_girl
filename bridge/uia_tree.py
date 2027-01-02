@@ -111,6 +111,20 @@ def descendants(root, *, deadline, max_nodes=1200, max_depth=CHAT_DEPTH, strict=
     yield from entries
 
 
+def render_chat_input(root):
+    # 上游已检查普通 UIA 树，只有两个面板且子窗仍归当前账号时才接受渲染树。
+    deadline = time.monotonic() + 1.0
+    try:
+        # 主树还有子控件或读取中断时，不能用另一个视图绕过上游的唯一性判断。
+        panes = [node for _, node in _walk(root, deadline=deadline, max_nodes=2, max_depth=1, strict=True)]
+        entries = render_children(root, panes, deadline=deadline, strict=True)
+        edits = [node for _, node in entries if is_chat_input(node) and not node.IsOffscreen
+                 and 'leave_message_view' not in node.AutomationId.split('.')]
+        return edits[0] if len(edits) == 1 and time.monotonic() < deadline else None
+    except Exception:
+        return None
+
+
 def control_id_matches(control, identifier):
     return control_id(control) == identifier
 

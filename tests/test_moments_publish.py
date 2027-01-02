@@ -65,7 +65,8 @@ class PublishFlowTest(unittest.TestCase):
         from moments_publish import publish
         runtime = SimpleNamespace(ACCOUNT={'hwnd': 100, 'verified': True},
                                   force_foreground=Mock(return_value=True))
-        moment = SimpleNamespace(_wx=SimpleNamespace(SwitchToMoments=Mock(return_value=False)))
+        moment = SimpleNamespace(_wx=SimpleNamespace(SwitchToMoments=Mock(return_value=False)),
+                                 _find_sns_window=Mock(return_value=None))
         modules = {
             'sticker_transport': SimpleNamespace(validate_path=Mock()),
             'moments': SimpleNamespace(collect=Mock()),
@@ -77,6 +78,7 @@ class PublishFlowTest(unittest.TestCase):
             self.assertEqual(publish(runtime, moment, {'text': '这是一条有效的朋友圈文案'}, lambda: True),
                              ('failed', 'timeline_not_recognized'))
             moment._wx.SwitchToMoments.assert_called_once()
+            moment._find_sns_window.assert_called_once()
             moment._wx.SwitchToMoments.reset_mock()
             runtime.ACCOUNT['pid'] = 999
             self.assertEqual(publish(runtime, moment, {'text': '这是一条有效的朋友圈文案'}, lambda: True),
@@ -87,6 +89,57 @@ class PublishFlowTest(unittest.TestCase):
                              ('failed', 'account_not_verified'))
             moment._wx.SwitchToMoments.assert_not_called()
 
+
+    def test_separate_window_must_pass_upstream_timeline_and_owner_checks(self):
+        from moments_publish import publish
+        runtime = SimpleNamespace(ACCOUNT={'hwnd': 100, 'pid': 42}, gui=Mock(), force_foreground=Mock())
+        moment = SimpleNamespace(_wx=Mock(), _find_sns_window=Mock())
+        window = SimpleNamespace(NativeWindowHandle=200, ProcessId=42)
+        window.GetTopLevelControl = lambda: window
+        auto = SimpleNamespace(ControlFromHandle=Mock(return_value=window))
+        modules = {
+            'sticker_transport': SimpleNamespace(validate_path=Mock()),
+            'moments': SimpleNamespace(collect=Mock()),
+            'moments_window': SimpleNamespace(activate_for_publish=Mock(return_value=True)),
+            'win32gui': SimpleNamespace(IsWindow=lambda _: True, GetForegroundWindow=lambda: 200,
+                                       GetClassName=lambda _: 'mmui::SNSWindow'),
+            'win32process': SimpleNamespace(GetWindowThreadProcessId=lambda hwnd: (1, 42)),
+            'uiautomation': auto,
+        }
+        with patch.dict(sys.modules, modules), patch('moments_publish.WeChatPostScreen') as screen, \
+                patch('moments_publish.publish_flow', return_value=('submitted', '')) as flow:
+            def post():
+                return publish(runtime, moment, {'text': '这是一条有效的朋友圈文案'}, lambda: True)
+
+            moment._find_sns_window.return_value = None
+            self.assertEqual(post(), ('failed', 'timeline_not_recognized'))
+            moment._find_sns_window.assert_called_once()
+            auto.ControlFromHandle.assert_not_called()
+            moment._find_sns_window.return_value = window
+            for pid, handle in [(99, 200), (42, 201)]:
+                window.ProcessId, window.NativeWindowHandle = pid, handle
+                self.assertEqual(post(), ('failed', 'timeline_not_recognized'))
+            screen.assert_not_called()
+            window.NativeWindowHandle = 200
+            self.assertEqual(post(), ('submitted', ''))
+            flow.assert_called_once()
+
+
+    def test_camera_uses_header_above_upstream_sns_list_and_rejects_other_process(self):
+        screen = WeChatPostScreen.__new__(WeChatPostScreen)
+        screen.pid, screen.gui = 42, Mock()
+        screen.gui._input._user32.GetDpiForWindow.return_value = 96
+        header = SimpleNamespace(ClassName='mmui::SNSContentView', ProcessId=42,
+                                 BoundingRectangle=SimpleNamespace(left=0, top=0, right=720, bottom=580))
+        screen.timeline = SimpleNamespace(
+            ProcessId=42, ClassName='mmui::XTableView', AutomationId='MainView.sns_list',
+            GetParentControl=lambda: header, GetTopLevelControl=lambda: SimpleNamespace(NativeWindowHandle=100))
+        screen.camera_uia = Mock(return_value=(30, 40))
+        view = frame()
+        self.assertEqual(screen.camera(view), (30, 40))
+        header.ProcessId = 99
+        self.assertIsNone(screen.camera(view))
+        screen.camera_uia.assert_called_once_with(view, header)
 
     def test_image_flow_checks_selection_preview_text_then_publish_and_chat(self):
         screen = self.screen([frame(), frame('选择图片或视频'), frame(hwnd=200, cls='#32770'),

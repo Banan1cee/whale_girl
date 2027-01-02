@@ -2,24 +2,15 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { compareVersions, parseVersion } = require('./version-policy');
+const { compareVersions } = require('./version-policy');
+const { publishedVersion, readWindowsPackagePlan } = require('./windows-packages');
 
 const RELEASED = '> 已发布（GitHub Releases）';
 const PENDING = '> 未发布';
 const CATEGORIES = ['新增', '改进', '修复', '其他'];
 const INSTALL_GUIDANCE = '### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。';
+const FULL_GUIDANCE = '### 安装说明\n\n本版仅提供 Windows 完整安装包（`-setup.exe`）。升级时请选择原目录覆盖安装，一并更新内置运行环境。';
 const bundled = (version) => '> 未单独发布，随 ' + version + ' 发布';
-
-function publishedVersion(manifest) {
-  // 旧启动器的 latest 可能被固定，和 Flutter 使用同一个正式版本字段。
-  const version = parseVersion(manifest.brand_latest ?? manifest.latest).version;
-  if ((manifest.target != null && manifest.target !== version)
-      || (manifest.channel != null && manifest.channel !== 'stable')
-      || (manifest.tag != null && manifest.tag !== 'windows-v' + version)) {
-    throw new Error('请核对 Windows 正式清单的版本、目标、标签和渠道');
-  }
-  return version;
-}
 
 // 保留原文位置，以便只替换状态行。非版本二级标题也要截断正文。
 function entries(text) {
@@ -97,7 +88,7 @@ function popupSummary(changelog, version) {
   return lines.join('\n');
 }
 
-function releaseNotes(changelog, version) {
+function releaseNotes(changelog, version, { buildSlim = true } = {}) {
   const list = entries(changelog);
   const start = find(list, version);
   const current = list[start];
@@ -125,7 +116,7 @@ function releaseNotes(changelog, version) {
   for (const [name, bullets] of groups) {
     if (bullets.size) output.push('### ' + name + '\n\n' + [...bullets].join('\n'));
   }
-  return [...output, ...other, INSTALL_GUIDANCE].join('\n\n');
+  return [...output, ...other, buildSlim ? INSTALL_GUIDANCE : FULL_GUIDANCE].join('\n\n');
 }
 
 function checkRelease(changelog, current, published) {
@@ -134,6 +125,18 @@ function checkRelease(changelog, current, published) {
   }
   popupSummary(changelog, current);
   releaseNotes(changelog, current);
+}
+
+function notesPlan(version, packagesFile) {
+  // 标签构建使用签名后实际生成的附件。回写正式清单后，不能再用同版本相互比较。
+  if (packagesFile) {
+    const packages = JSON.parse(fs.readFileSync(packagesFile, 'utf8')).windows;
+    if (!packages?.full) throw new Error('Windows 发布附件缺少完整安装包');
+    return { buildSlim: Boolean(packages.slim) };
+  }
+  const published = require('../release-manifest.json');
+  if (version === publishedVersion(published)) return { buildSlim: Boolean(published.packages?.slim) };
+  if (version === require('../package.json').version) return readWindowsPackagePlan();
 }
 
 if (require.main === module) {
@@ -146,9 +149,11 @@ if (require.main === module) {
       const updated = syncStatus(changelog, published);
       if (updated !== changelog) fs.writeFileSync(file, updated, 'utf8');
       console.log('已核对 Windows 正式版 ' + published + ' 的发布状态');
+    } else if (option === '--summary') {
+      process.stdout.write(popupSummary(changelog, version || '') + '\n');
     } else {
-      const format = option === '--summary' ? popupSummary : releaseNotes;
-      process.stdout.write(format(changelog, version || '') + '\n');
+      const plan = notesPlan((version || '').replace(/^v/, ''), option === '--packages' ? process.argv[4] : null);
+      process.stdout.write(releaseNotes(changelog, version || '', plan) + '\n');
     }
   }
   catch (err) { console.error(err.message); process.exitCode = 1; }
