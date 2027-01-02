@@ -171,6 +171,7 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
                 G.agent_diagnostics.Flow(G.log).record('wechat', 'startup', 'failed', 'WECHAT_SELECTED_ACCOUNT_NOT_FOUND')
                 G.log('✗ 找不到微信账号 %s。' % G.safe_id(self.acct))
                 G.log('  这台机器上现有账号：%s' % ('、'.join(G.safe_id(x) for x in self.acct_dirs) or '（一个都没有）'))
+                G.log('  如有旧目录或自定义保存位置，请将 wechat.dbDir 指向正在使用的 xwechat_files 目录。')
                 G.log('  去启动器「微信桥接」页点一下账号卡，或把 config.json 的')
                 G.log('  wechat.account 改成上面某个名字（目录名 / wxid / 昵称都行，留空=自动选）。')
                 G.log('  这里直接停下，不会偷偷换成别的号。')
