@@ -28,7 +28,7 @@ const chatAgentTools = require('./chatAgentTools');
 const { runAgentLoop } = require('./agentLoop');
 const { createChatAgentClient } = require('./chatAgentClient');
 const agentDecisions = new WeakSet();
-const { LlmError } = require('../llm/client');
+const { LlmError, hasToolMarkup } = require('../llm/client');
 const { describeError } = require('../infra/errors');
 const { tagId, tagName, textMeta, urlHost } = require('../infra/privacy');
 const { saveSettings } = require('../infra/config');
@@ -719,8 +719,14 @@ class Bot {
       }, decision.key);
       const result = await this.capabilities.invoke('chat.before_send@1', input,
         { key: decision.key, signal, chatId: String(decision.msg?.chatId || '').slice(0, 120) });
+      const next = typeof result?.text === 'string' ? this.sanitizePluginReplyText(result.text) : text;
+      // 命令和直接表情请求也经过这个插件入口。异常改写连同其语音动作一起放弃。
+      if (hasToolMarkup(next)) {
+        this.logger?.warn('[chat.before_send] stage=tool_markup_blocked');
+        return text;
+      }
       if (result?.voice && decision.msg?.platform === 'wechat') decision.voice = structuredClone(result.voice);
-      return typeof result?.text === 'string' ? this.sanitizePluginReplyText(result.text) : text;
+      return next;
     } catch (err) {
       if (signal?.aborted) throw err;
       this.logger?.warn('[chat.before_send] 发送前改写失败，保留原文本：' + describeError(err));
@@ -1399,6 +1405,7 @@ class Bot {
   _finishTakeoverReplyCore(rawMsg, output = {}, { signal } = {}) {
     if (signal?.aborted) return { cancelled: true, action: 'ignore', reason: 'cancelled' };
     let text = this.sanitizePluginReplyText(output?.reply == null ? '' : output.reply);
+    if (hasToolMarkup(text)) return { action: 'ignore', reason: 'tool_markup_blocked' };
     if (!text) return { action: 'ignore', reason: 'empty_reply' };
     const msg = this.normalize(rawMsg);
     const decision = { key: this.sessionKey(msg), msg, action: 'reply', reason: 'plugin' };
@@ -1716,6 +1723,14 @@ class Bot {
    */
   async finishReply(decision, text, { signal } = {}) {
     if (signal?.aborted) return { cancelled: true, text: '', bubbles: [] };
+    // 流式片段在这里已经拼齐。先挡住整段协议，防止参数里的拍一拍、表情或静默标记生效。
+    const blocked = value => {
+      this.logger?.warn(/DSML/i.test(value) ? '[reply] stage=dsml_leak' : '[reply] stage=tool_markup_blocked');
+      return this.finishFailure(decision, new LlmError(undefined, {
+        code: 'agent_invalid_response', detail: 'unexpected tool markup',
+      }));
+    };
+    if (hasToolMarkup(text)) return blocked(text);
     const hostText = this.captureHostReplyActions(decision, String(text == null ? '' : text).trim());
     let clean;
     try {
@@ -1727,8 +1742,10 @@ class Bot {
       return this.finishFailure(decision, err);
     }
     if (signal?.aborted) return { cancelled: true, text: '', bubbles: [] };
+    if (hasToolMarkup(clean)) return blocked(clean);
     clean = await this.applyBeforeSend(decision, clean, { signal });
     if (signal?.aborted) return { cancelled: true, text: '', bubbles: [] };
+    if (hasToolMarkup(clean)) return blocked(clean);
     const bubbles = this.finalize(decision, clean, { hostActions: decision[HOST_MODEL_ACTIONS] });
     // 拍一拍没有正文也算有效结果：交回 pat/patId，让网关去执行那一下。
     const pat = decision.pat ? { pat: true, ...(decision.patId ? { patId: decision.patId } : {}) } : {};

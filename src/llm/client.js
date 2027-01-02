@@ -31,6 +31,14 @@ const FRIENDLY = {
   default: '呜…深海线路打结了，等会儿再来找人家嘛 (｡•́︿•̀｡)',
 };
 
+// 只辨认泄漏的协议前缀，不能从残片中抽取并执行工具，也不能只删标签留下私密参数。
+function hasToolMarkup(text) {
+  const raw = String(text ?? '');
+  return /<\s*\/?\s*[｜|]+\s*(?:DSML\s*[｜|]+|tool▁(?:calls?|outputs?)▁(?:begin|end)\s*[｜|]+)/i.test(raw)
+    || /<\s*\/?\s*(?:[｜|]+[^｜|\s<>]{1,24}[｜|]+|DSML)\s*(?:function_calls?|tool_calls?|calls|invoke|parameter)\b/i.test(raw)
+    || /<\s*\/?\s*(?:tool_calls?|function_calls?)(?:\s|>)/i.test(raw);
+}
+
 class LlmError extends Error {
   constructor(userMessage, { code = 'unknown', status = 0, retryable = false, detail = '' } = {}) {
     super(require('../infra/redact').redactSecrets(detail || userMessage));
@@ -984,7 +992,17 @@ class DeepSeekClient {
         }
         const truncated = choice.finish_reason === 'length';
         // 控制消息可能整段没有自然语言标点，不能让正文重试覆盖已生成的请求。
-        const degenerate = !isControlResponse?.(text, choice.finish_reason) && looksDegenerate(text);
+        const control = isControlResponse?.(text, choice.finish_reason);
+        if (!control && purpose === 'chat' && hasToolMarkup(text)) {
+          // 只给尚未调用工具的普通聊天一次保守重试。不能重新运行 Agent 或重放已有调用。
+          if (!safe && !isControlResponse && !serverToolCalls.length && !choice.message?.tool_calls?.length && attempt < 4) {
+            safeRetry = true;
+            this.logger?.warn('聊天输出含工具标记，使用保守参数重试一次');
+            continue;
+          }
+          throw new LlmError(FRIENDLY.default, { code: 'agent_invalid_response', detail: 'unexpected tool markup' });
+        }
+        const degenerate = !control && looksDegenerate(text);
         if ((degenerate || truncated) && !safe) {
           sawDegenerate = true;
           this.logger &&
@@ -1221,6 +1239,7 @@ module.exports = {
   LlmError,
   FRIENDLY,
   parseSseLines,
+  hasToolMarkup,
   friendlyForStatus,
   looksDegenerate,
   cutToSentence,

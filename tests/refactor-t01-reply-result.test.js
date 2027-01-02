@@ -140,6 +140,23 @@ for (const [name, control] of [
   });
 }
 
+test('跨流式分片的双竖线工具标记不进入气泡、历史或动作', async t => {
+  const chunks = ['你好[[pat]]<｜｜D', 'SML｜｜invoke name="hidden-argument">', '[[sticker:开心]]'];
+  const f = fixture(t, { chunks, raw: chunks.join('') });
+  const { res, running } = await f.sse();
+  await within(running, 8000, 'sse');
+  const events = res.events();
+  const done = events.find(e => e.type === 'done');
+  const plain = await f.nonstream();
+  const rows = f.store.messages('web:u:fixture-sse:private', 100).filter(m => m.role === 'assistant');
+  assert.equal(done.error, true);
+  assert.equal(done.text, plain.reply);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].text, done.text);
+  assert.ok(!plain.pat && !plain.stickerCategory && !done.pat && !done.stickerCategory);
+  assert.doesNotMatch(JSON.stringify([events, plain, rows]), /DSML|hidden-argument|你好|\[\[pat/);
+});
+
 test('real upstream stream stays active while early meta precedes delayed final text', async t => {
   let release; let entered;
   const barrier = new Promise(resolve => { release = resolve; });

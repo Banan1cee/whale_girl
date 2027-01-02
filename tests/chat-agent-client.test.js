@@ -133,3 +133,76 @@ test('incomplete, malformed, unknown and unapproved DSML never execute or leak c
     });
   });
 });
+
+test('普通聊天混入工具标记最多重试一次，不把异常正文送出', async () => {
+  for (const marker of [
+    '< | DSML | calls>', '</｜DSML｜invoke>', '<｜DSML｜parame', '<｜tool▁calls▁begin｜>',
+    '<｜｜DSML｜｜ calls>', '<||DSML||invoke name="private">', '</｜｜DSML｜｜ parameter>',
+    '<｜tools｜invoke name="private">', '<DSML function_calls>', '<tool_call>',
+  ]) {
+    const { client, requests } = makeClient(['前文' + marker + 'private-argument', '正常回复。']);
+    assert.equal(await client.complete({ purpose: 'chat', turns: [] }), '正常回复。');
+    assert.equal(requests.length, 2);
+    assert.doesNotMatch(JSON.stringify(requests[1].payload), /private-argument/);
+  }
+  const { client, requests } = makeClient([weatherRequest, weatherRequest]);
+  await assert.rejects(client.complete({ purpose: 'chat', turns: [] }),
+    error => error.code === 'agent_invalid_response' && !error.retryable && !error.detail.includes('杭州'));
+  assert.equal(requests.length, 2);
+});
+
+test('工具已执行或正在解析控制信封时不重放请求', async () => {
+  for (const mark of ['server_tool_calls', 'tool_calls', 'control']) {
+    const { client, requests } = makeClient(['<｜｜DSML｜｜invoke name="private">', '不能重放']);
+    const decode = client._decodeResponse.bind(client);
+    client._decodeResponse = raw => {
+      const json = decode(raw);
+      if (mark !== 'control') json.choices[0].message[mark] = [{ name: 'lookup' }];
+      return json;
+    };
+    const options = mark === 'control' ? { isControlResponse: () => false } : {};
+    await assert.rejects(client.complete({ purpose: 'chat', turns: [], ...options }),
+      error => error.code === 'agent_invalid_response' && !error.retryable);
+    assert.equal(requests.length, 1);
+  }
+});
+
+test('普通文字、竖线和技术术语不触发拦截', async () => {
+  const text = 'a < b，x | y，DSML 是什么？例子 <|token|> 和 <parameter>。';
+  const { client } = makeClient([text]);
+  assert.equal(await client.complete({ purpose: 'chat', turns: [] }), text);
+});
+
+test('流式拼接和发送前插件里的工具标记不能触发动作或进入正常落库', async () => {
+  const { Bot } = require('../src/pipeline/bot');
+  for (const stage of ['model', 'plugin']) {
+    const leak = ['[[pat]]你好<｜DS', 'ML｜invoke name="private-argument">'].join('');
+    const bot = Object.create(Bot.prototype);
+    let captures = 0;
+    bot.captureHostReplyActions = (_, text) => { captures++; return text; };
+    bot.transformPluginReply = async (_, text) => text;
+    bot.applyBeforeSend = async () => leak;
+    bot.finalize = (_, text, options) => {
+      assert.equal(options.error, true);
+      assert.doesNotMatch(text, /DSML|private-argument|pat/);
+      return [text];
+    };
+    const out = await bot.finishReply({}, stage === 'model' ? leak : '正常回复');
+    assert.equal(out.error, true);
+    assert.equal(captures, stage === 'model' ? 0 : 1);
+    assert.doesNotMatch(JSON.stringify(out), /private-argument/);
+  }
+});
+
+test('发送前插件回传工具参数时沿用原文本，不采纳同一响应的语音动作', async () => {
+  const { Bot } = require('../src/pipeline/bot');
+  const bot = Object.create(Bot.prototype);
+  bot.capabilities = {
+    hasProviders: () => true,
+    invoke: async () => ({ text: '<｜｜DSML｜｜invoke name="secret">', voice: { path: 'ignored' } }),
+  };
+  bot.withTurnContext = bot.providerMessage = value => value;
+  const decision = { msg: { platform: 'wechat' } };
+  assert.equal(await bot.applyBeforeSend(decision, '正常回复'), '正常回复');
+  assert.equal(decision.voice, undefined);
+});
