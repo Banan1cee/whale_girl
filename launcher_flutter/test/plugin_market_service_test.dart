@@ -123,6 +123,36 @@ void main() {
     expect((await service.listInstalled()).single.enabled, isTrue);
   });
 
+  test('first install reconciles files committed after the ZIP notification',
+      () async {
+    await service.watchInstallations();
+    final bundle = service.validatePackage(_pluginZip());
+    final id = bundle.manifest.id;
+    final root = service.pluginsRoot;
+    final dir = await Directory('$root/$id').create();
+    final changes = <PluginInstallationChange>[];
+    final sub = service.installationChanges.listen(changes.add);
+    addTearDown(sub.cancel);
+    await File('$root/$id.zip').writeAsBytes(bundle.archiveBytes);
+    // Let the initial debounced read see the incomplete installation.
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(changes, isEmpty);
+    for (final entry in {
+      'plugin.json': bundle.manifestBytes,
+      bundle.manifest.entry: bundle.entryBytes,
+      ...bundle.files,
+    }.entries) {
+      final file = File('${dir.path}/${entry.key}');
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(entry.value);
+    }
+    for (var i = 0; i < 150 && changes.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(changes.single.item?.id, id);
+    expect(changes.single.kind, PluginChangeKind.installed);
+  });
+
   test(
       'directory notifications reconcile a second installer without duplicate events',
       () async {
