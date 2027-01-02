@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,6 +53,7 @@ class DesktopDiagnosticsTest(unittest.TestCase):
             app.get_process_id.side_effect = (42, 55)
             self.assertEqual(cli._inspect_window(42), 'pid_changed')
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 进程锁和 shell 启动脚本')
     def test_reset_requires_confirmation_idle_supervisor_and_isolated_data(self):
         current = self.data / 'settings.json'
         current.write_text('{"model":"old"}')

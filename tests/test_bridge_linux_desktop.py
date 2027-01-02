@@ -92,6 +92,7 @@ class DesktopStartupTest(unittest.TestCase):
         self.assertEqual(runtime.stat().st_mode & 0o777, 0o755)
         self.assertEqual(list(runtime.iterdir()), [])
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 本地 IPC 路径和权限')
     def test_offline_save_reuses_the_profile_validation_and_data_lock(self):
         initial = self.config.read_bytes()
         self.assertEqual(
@@ -129,6 +130,7 @@ class DesktopStartupTest(unittest.TestCase):
         for key in ['display', 'dbus', 'runtime', 'wechat', 'pactl', 'ffprobe']:
             self.assertFalse(checks[key], key)
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 本地 IPC 路径和权限')
     def test_stopped_kernel_can_load_the_local_sticker_library(self):
         runtime = load_supervisor(ROOT)
         result = runtime.dispatch('config-read', {'path': '/api/stickers/status'})
@@ -139,6 +141,7 @@ class DesktopStartupTest(unittest.TestCase):
         self.assertNotIn('status', comments)
         self.assertFalse(runtime._components)
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 本地 IPC 路径和权限')
     def test_start_waits_for_the_kernel_and_bridge_not_only_the_socket(self):
         kernel = {'pid': 12, 'running': True, 'state': 'running'}
         bridge = {'pid': 13, 'running': True, 'state': 'waiting-client'}

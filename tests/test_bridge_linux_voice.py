@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -50,6 +51,7 @@ class VoiceTests(unittest.TestCase):
         value.update(Enabled=True, Probability=100, Instructions="fixture")
         return voice_host.run(dict(action="save", settings=value, key="fixture-voice-value"))["settings"]
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 安全文件读写依赖 O_NOFOLLOW')
     def test_desktop_providers_share_windows_defaults_and_no_key_is_returned(self):
         result = voice_host.run(dict(action="load"))
         self.assertEqual([item["Id"] for item in result["providers"]], list(voice_media.PROVIDERS))
@@ -104,6 +106,7 @@ class VoiceTests(unittest.TestCase):
         self.assertFalse(Path(play.call_args.args[0][1]).exists())
         self.assertFalse(voice_tests._directory().exists())
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 安全文件读写依赖 O_NOFOLLOW')
     def test_invalid_settings_cannot_replace_working_key_or_settings(self):
         original = self._enabled()
         for changes in (
@@ -117,6 +120,7 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(voice_settings.load_settings(), original)
         self.assertEqual(voice_settings.load_key(original["Provider"]), "fixture-voice-value")
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 安全文件读写依赖 O_NOFOLLOW')
     def test_provider_actions_use_selected_key_without_returning_it(self):
         name = self._enabled()["Provider"]
         with (
@@ -130,6 +134,7 @@ class VoiceTests(unittest.TestCase):
                 self.assertEqual(choices["choices"], [{"id": "fixture"}])
                 catalog.assert_called_with(name, "fixture-voice-value", action == "voices", "sample", "test")
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 安全文件读写依赖 O_NOFOLLOW')
     def test_policy_and_explicit_text_opt_out(self):
         plan = VoiceDelivery(None, mock.Mock(), lambda: True, mock.Mock(), "owner")
         self.assertIsNone(plan.choose("发语音", False, {}))
@@ -147,6 +152,7 @@ class VoiceTests(unittest.TestCase):
         voice_settings.save_settings({**voice_settings.load_settings(), "Groups": False})
         self.assertIsNone(plan.choose("发语音", True, {}))
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 安全文件读写依赖 O_NOFOLLOW')
     def test_voice_ack_requires_same_target_self_and_voice_after_durable_reservation(self):
         self._enabled()
         for row, expected in (
@@ -206,6 +212,7 @@ class VoiceTests(unittest.TestCase):
                     "confirmed" if expected == "blocked" else None,
                 )
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 安全文件读写依赖 O_NOFOLLOW')
     def test_fallback_only_before_record_and_permission_revoked_before_navigation(self):
         self._enabled()
         voice = VoiceDelivery(None, mock.Mock(), lambda: True, mock.Mock(return_value=[]), "owner")
@@ -229,6 +236,7 @@ class VoiceTests(unittest.TestCase):
         ):
             self.assertEqual(voice.deliver(self.chat, "test", plan), "uncertain")
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 安全文件读写依赖 O_NOFOLLOW')
     def test_test_request_requires_live_bridge_and_permission(self):
         self._enabled()
         with self.assertRaisesRegex(ValueError, "请先启动微信"):
@@ -255,6 +263,7 @@ class VoiceTests(unittest.TestCase):
             voice_tests.submit()
         self.assertFalse(voice_tests._directory().exists())
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux 安全文件读写依赖 O_NOFOLLOW')
     def test_bridge_test_target_is_fixed_and_cancel_and_stale_are_never_replayed(self):
         provider = self._enabled()["Provider"]
         folder = voice_tests._directory()
