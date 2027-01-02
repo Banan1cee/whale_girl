@@ -3,9 +3,11 @@
 // 只复制安装命令；网页不执行命令，也不安装或授权插件。
 function initPromptCopy(document, navigator) {
   for (const button of document.querySelectorAll('[data-copy-prompt]')) {
+    if (button.dataset.copyReady) continue;
     const prompt = document.getElementById(button.dataset.copyPrompt);
     const status = button.closest('.author-skill-start').querySelector('[data-copy-status]');
     if (!prompt || !status) continue;
+    button.dataset.copyReady = 'true';
     button.hidden = false;
     button.addEventListener('click', async () => {
       button.disabled = true;

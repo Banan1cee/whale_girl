@@ -55,6 +55,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
 
 # Application build; see runner/CMakeLists.txt.
+include(webview.cmake)
 add_subdirectory("runner")
 
 # Run the Flutter tool portions of the build. This must not be removed.
@@ -72,7 +73,14 @@ set_target_properties(${BINARY_NAME}
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
-include(flutter/generated_plugins.cmake)
+include("${PLUGIN_RULES}")
+
+# 新版 Ayatana 将 tray_manager 使用的旧接口标为过时。保留警告，不放宽其它目标。
+target_compile_options(tray_manager_plugin PRIVATE -Wno-error=deprecated-declarations)
+if(TARGET flutter_inappwebview_linux_plugin AND NOT WHALE_HAS_THEME_COLOR)
+  target_compile_options(flutter_inappwebview_linux_plugin PRIVATE
+    -include "${CMAKE_CURRENT_SOURCE_DIR}/webview_compat.h")
+endif()
 
 
 # === Installation ===
@@ -99,6 +107,11 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
+
+if(TARGET whale_theme_webkit)
+  install(TARGETS whale_theme_webkit LIBRARY DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()
 
 foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
   install(FILES "${bundled_library}"

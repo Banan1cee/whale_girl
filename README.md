@@ -248,7 +248,7 @@ whale-girl/
 
 <img align="right" src="docs/images/readme/coding.webp" width="118" alt="鲸鲸戴着圆眼镜敲代码">
 
-开发、测试、打包和发版步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。内核使用 CommonJS，运行时没有 npm 依赖；Node.js 需要 22 或更新版本（发布使用 24.24.0），接微信另需 Python 3.12，Flutter 启动器需要 Flutter SDK。
+开发、测试、打包和发版步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。内核使用 CommonJS，运行时没有 npm 依赖；Node.js 需要 24.24.0 或更新版本，接微信另需 Python 3.12，Flutter 启动器需要 Flutter SDK。
 
 ```powershell
 npm test                                # Node 全量测试（node --test）

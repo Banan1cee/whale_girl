@@ -665,6 +665,38 @@ class AtspiWechat:
         return "cleared"
 
     @automatic_ui_write
+    def pat_contact(self, target: str, *, can_submit) -> bool:
+        # 只接受会话内属于对方头像的明确 AT-SPI 动作，绝不猜测头像位置或模拟双击。
+        if not target.strip() or not can_submit():
+            raise AtspiBridgeError('pat_not_allowed', '当前不能拍一拍')
+
+        def candidate():
+            nodes = self.nodes(target)
+            if not _clear(nodes.input_node) or nodes.message_list is None:
+                raise AtspiBridgeError('pat_not_ready', '请先确认会话和草稿状态')
+            options = []
+            for ref in _walk(nodes.message_list):
+                if ref.role not in {'image', 'icon', 'push button'} or ref.name.strip() not in {
+                    target, f'{target}的头像', f'{target} 头像',
+                }:
+                    continue
+                if not _inside(_bounds(ref.node), nodes.frame_bounds):
+                    continue
+                for index, name in enumerate(_action_names(ref.node)):
+                    if name.casefold() in {'拍一拍', 'pat', 'nudge'}:
+                        options.append((ref, index))
+            if len(options) != 1:
+                raise AtspiBridgeError('pat_action_unavailable', '未找到唯一且可确认的拍一拍动作')
+            ref, index = options[0]
+            return (nodes.application.get_process_id(), ref.path, index), ref.node
+
+        expected, _ = candidate()
+        fresh, node = candidate()
+        if fresh != expected or not can_submit():
+            raise AtspiBridgeError('pat_target_changed', '目标已经变化，取消拍一拍')
+        return _action(node).do_action(fresh[2]) is True
+
+    @automatic_ui_write
     def send_text(
         self,
         text: str,

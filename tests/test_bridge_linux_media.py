@@ -1,4 +1,5 @@
 import shutil
+import subprocess
 import tempfile
 import unittest
 import wave
@@ -12,6 +13,23 @@ from bridge_linux.runtime_control import ControlLease, ControlError
 
 class LinuxMediaTests(unittest.TestCase):
     def test_voice_playback_failure_cancels_recorder_and_restores_source(self):
+        self._record_failure(OSError('playback failed'), [True] * 8, OSError)
+
+    def test_recording_is_cancelled_when_stream_changes_during_playback(self):
+        player = mock.Mock()
+        player.wait.side_effect = [subprocess.TimeoutExpired('playback', .25), None]
+        player.returncode = 0
+        player.poll.return_value = None
+        self._record_failure(player, [True, True, False, True], MediaError)
+        player.terminate.assert_called_once()
+
+    def test_busy_audio_fails_before_changing_default_or_clicking(self):
+        self._record_failure(None, [], MediaError, busy=True)
+
+    def test_user_selected_new_microphone_is_not_overwritten_on_failure(self):
+        self._record_failure(OSError('playback failed'), [True] * 8, OSError, override=True)
+
+    def _record_failure(self, player, checks, error, *, busy=False, override=False):
         client = mock.Mock()
         client.control = None
         nodes = mock.Mock()
@@ -20,7 +38,12 @@ class LinuxMediaTests(unittest.TestCase):
         calls = []
         def run(argv, **kwargs):
             calls.append(argv)
-            return mock.Mock(returncode=0, stdout='old-source\n' if argv[1]=='get-default-source' else '42\n')
+            if argv[1] == 'get-default-source':
+                switched = next((a[2] for a in calls if a[1] == 'set-default-source'), None)
+                return mock.Mock(returncode=0, stdout=('new-source' if override and switched else switched or 'old-source') + '\n')
+            if argv[-1] == 'source-outputs':
+                return mock.Mock(returncode=0, stdout='[{"source":1}]' if busy else '[]')
+            return mock.Mock(returncode=0, stdout='42\n')
         with mock.patch('bridge_linux.media.validate_media_file'), \
              mock.patch.object(sender, '_require', side_effect=lambda value:value), \
              mock.patch.object(sender, '_duration', return_value=1), \
@@ -31,14 +54,19 @@ class LinuxMediaTests(unittest.TestCase):
              mock.patch('bridge_linux.media.map_atspi_bounds', return_value=(1,2,30,20)), \
              mock.patch('bridge_linux.media.time.sleep'), \
              mock.patch.object(sender, '_recorder', return_value=(nodes.application,(0,0,800,600),{'cancel':mock.Mock()})), \
-             mock.patch.object(sender, '_capture_ready', return_value=True), \
+             mock.patch.object(sender, '_capture_ready', side_effect=checks), \
              mock.patch('bridge_linux.media._mouse_click', return_value=True) as click, \
              mock.patch('bridge_linux.media.subprocess.run', side_effect=run), \
-             mock.patch('bridge_linux.media.subprocess.Popen', side_effect=OSError('playback failed')):
-            with self.assertRaises(OSError):
+             mock.patch('bridge_linux.media.subprocess.Popen', side_effect=[player]) as popen:
+            with self.assertRaises(error):
                 sender.send('/fixture.wav', 'Target')
-        self.assertEqual(click.call_count,2)
-        self.assertIn(['pactl', 'set-default-source', 'old-source'], calls)
+            if busy:
+                click.assert_not_called()
+                popen.assert_not_called()
+                self.assertFalse(any(a[1] == 'set-default-source' for a in calls))
+                return
+        self.assertEqual(click.call_count, 2)
+        self.assertEqual(['pactl', 'set-default-source', 'old-source'] in calls, not override)
         self.assertIn(['pactl', 'unload-module', '42'], calls)
 
     def test_voice_duration_reads_local_wav_with_system_ffprobe(self):

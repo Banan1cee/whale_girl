@@ -172,8 +172,8 @@ test('安装包只在第二位版本号增加（新增功能）时构建', () =>
 });
 
 test('旧版引用回复配置在启动和热更新后不再改变发送路径', () => {
-  const bundled = path.join(root, 'runtime/python/python.exe');
-  const python = process.env.WHALE_TEST_PYTHON || (fs.existsSync(bundled) ? bundled : 'python');
+  const python = require('./helpers/test-python').selectTestPython();
+  assert.ok(python, '请提供可用的 Python 3');
   const behavior = spawnSync(python, ['-B', path.join(root, 'tests/test_refactor_t13_runtime.py'),
     'DefaultSafetyTests.test_removed_quote_setting_is_ignored_at_startup_and_reload',
     'DefaultSafetyTests.test_account_guard_still_blocks_plain_text_send'], {

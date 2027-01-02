@@ -15,7 +15,6 @@ if ! command -v selkies >/dev/null 2>&1; then
   exit 1
 fi
 
-install -d -m 0755 /etc/whale-girl
 install -d -m 0755 "$INSTALL_ROOT/installer/linux/selkies"
 SOURCE_START="$SOURCE_ROOT/installer/linux/selkies/start.sh"
 INSTALLED_START="$INSTALL_ROOT/installer/linux/selkies/start.sh"

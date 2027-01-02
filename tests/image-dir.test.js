@@ -50,11 +50,9 @@ test('桥接 _get_media() 会装上兜底，并打印「已就位」日志', () 
   assert.match(bridge, /图片目录兜底没装上/, '装不上也要记日志，但不能影响默认路径');
 });
 
-test('兜底逻辑自检能跑通（需要包内 Python；没有就跳过）', () => {
-  const py = path.join(root, 'runtime', 'python', 'python.exe');
-  if (!fs.existsSync(py)) {
-    return; // 没有包内 Python（纯源码环境），跳过
-  }
+test('兜底逻辑自检能跑通', t => {
+  const py = require('./helpers/test-python').selectTestPython();
+  if (!py) return t.skip('本机未提供 Python');
   const out = execFileSync(py, ['-u', path.join(root, 'bridge', 'compat', 'media_fallback.py'), '--selftest'], {
     encoding: 'utf8',
     timeout: 60000,

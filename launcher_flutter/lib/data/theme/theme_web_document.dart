@@ -19,7 +19,7 @@ class ThemeWebDocument {
   Uri get url => origin.entry;
   bool isEntry(Uri? uri) => origin.isEntry(uri);
 
-  (String, Uint8List)? _lookup(Uri uri) {
+  (String, Uint8List)? lookupResource(Uri uri) {
     if (isEntry(uri)) {
       final html = theme.documents[entry];
       return html == null ? null : ('text/html', html);
@@ -32,7 +32,7 @@ class ThemeWebDocument {
   }
 
   Future<WebResourceResponse> respond(Uri uri) async {
-    final resource = _lookup(uri);
+    final resource = lookupResource(uri);
     if (resource == null) {
       return WebResourceResponse(
           data: Uint8List(0),
@@ -57,7 +57,7 @@ class ThemeWebDocument {
   }
 
   CustomSchemeResponse respondCustom(Uri uri) {
-    final resource = _lookup(uri);
+    final resource = lookupResource(uri);
     // 即使未声明也要结束 WebKit 的请求，避免某些平台一直等待回调。
     if (resource == null) {
       return CustomSchemeResponse(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import '../../data/api/launcher_api.dart';
 import '../../data/launcher_log.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
+import '../../ui/widgets/linux_send_recovery.dart';
 
 class BridgePage extends StatefulWidget {
   const BridgePage({super.key, required this.controller});
@@ -26,6 +28,7 @@ class _BridgePageState extends State<BridgePage> {
   final Set<String> _selectedContacts = <String>{};
   String _sendMethod = '自动：后台优先，失败回前台';
   bool _guard = false;
+  bool _linuxSend = false, _savingLinuxSend = false;
   String _imageMode = '本地清晰取图（默认）';
   bool _switchingAccount = false;
   String _boundAccount = '';
@@ -64,6 +67,9 @@ class _BridgePageState extends State<BridgePage> {
   String? _accountError;
 
   LauncherAppController get c => widget.controller;
+  bool get _linuxDesktop => c.platform.isLinux && !c.platform.isWindows;
+  String? get _sendOverride =>
+      c.platform.environment['WHALE_LINUX_BRIDGE_SEND'];
 
   Map<String, TextEditingController> get _draftFields => {
         'replyChance': _replyChance,
@@ -176,6 +182,9 @@ class _BridgePageState extends State<BridgePage> {
       setState(() {
         _restoringDraft = true;
         _guard = wx['accountGuard'] == true;
+        _linuxSend = _sendOverride == null
+            ? wx['linuxSendEnabled'] == true
+            : _sendOverride == '1';
         _boundAccount = '${wx['account'] ?? ''}';
         _snap = (config['features'] as Map?)?['pat'] == true;
         _imageMode = wx['imageFetchMode'] == 'window' ? '窗口截图' : '本地清晰取图（默认）';
@@ -208,8 +217,35 @@ class _BridgePageState extends State<BridgePage> {
     _backChance: numberRule('回拍概率', 0, 100, integer: false),
     _patCooldown: numberRule('拍一拍间隔', 0, 3600),
     _patMax: numberRule('每小时次数', 0, 200),
-    _charGap: numberRule('打字间隔', 20, 80),
+    if (!_linuxDesktop) _charGap: numberRule('打字间隔', 20, 80),
   };
+
+  Future<void> _changeLinuxSend(bool next) async {
+    if (_sendOverride != null ||
+        !_configLoaded ||
+        _savingLinuxSend ||
+        next == _linuxSend) {
+      return;
+    }
+    if (next) {
+      final confirmed = await showAppDialog(context,
+          title: '允许 Linux 自动发送',
+          body: '启用后，桥接可按发言范围和已启用功能操作当前微信并发送回复，可能包含等待中的任务。请先确认账号和黑白名单。',
+          confirm: '确认允许发送',
+          cancel: '取消',
+          danger: true);
+      if (!confirmed || !mounted) return;
+    }
+    // 发送许可单独保存，不能因其它字段校验失败而无法关闭，或由延迟保存重新打开。
+    setState(() => _savingLinuxSend = true);
+    try {
+      final saved = await c.savePatch({'wechat.linuxSendEnabled': next},
+          done: next ? '已允许 Linux 自动发送' : '已关闭 Linux 自动发送');
+      if (mounted && saved) setState(() => _linuxSend = next);
+    } finally {
+      if (mounted) setState(() => _savingLinuxSend = false);
+    }
+  }
 
   Future<void> _saveCompatibility() async {
     if (!_configLoaded) throw StateError('请先读取桥接设置');
@@ -233,14 +269,16 @@ class _BridgePageState extends State<BridgePage> {
 
     final ok = await c.savePatch({
       'wechat.accountGuard': _guard,
-      'wechat.imageFetchMode': _imageMode == '窗口截图' ? 'window' : 'clear',
+      if (!_linuxDesktop)
+        'wechat.imageFetchMode': _imageMode == '窗口截图' ? 'window' : 'clear',
       'features.pat': _snap,
       'pat.replyChance': chance(_replyChance, '回话概率'),
       'pat.backChance': chance(_backChance, '回拍概率'),
       'pat.cooldownSec': integer(_patCooldown, '拍一拍间隔', 0, 3600),
       'pat.maxPerHour': integer(_patMax, '每小时次数', 0, 200),
-      'wechat.bgSend.charMode': _charMode,
-      'wechat.bgSend.charGapMs': integer(_charGap, '打字间隔', 20, 80),
+      if (!_linuxDesktop) 'wechat.bgSend.charMode': _charMode,
+      if (!_linuxDesktop)
+        'wechat.bgSend.charGapMs': integer(_charGap, '打字间隔', 20, 80),
       'wechat.bgSend.unhideWindow': _unhide,
       'wechat.bgSend.verify': _verify,
       'wechat.bgSend.stripUnencodable': _strip,
@@ -489,6 +527,26 @@ class _BridgePageState extends State<BridgePage> {
     }
   }
 
+  Future<void> _openBridgeLog() async {
+    final path = c.platform.bridgeLogPath;
+    if (_linuxDesktop && !await File(path).exists()) {
+      if (!mounted) return;
+      await showAppDialog(context,
+          title: '还没有桥接日志', body: '启动桥接后可在诊断页查看日志文件位置。', confirm: '知道了');
+      return;
+    }
+    try {
+      await c.platform.openPath(path);
+    } on ProcessException {
+      if (!_linuxDesktop) rethrow;
+      if (!mounted) return;
+      await showAppDialog(context,
+          title: '无法打开桥接日志',
+          body: '请安装 xdg-utils，或在诊断页复制日志路径后使用文本编辑器打开。',
+          confirm: '知道了');
+    }
+  }
+
   List<String> get _filteredLogs => c.logs
       .where((line) =>
           (!_onlyErrors || isLauncherLogError(line)) &&
@@ -501,12 +559,16 @@ class _BridgePageState extends State<BridgePage> {
   Widget build(BuildContext context) {
     final scope = ThemeFeatureScope.of(context);
     final section = scope?.section;
+    final linux = _linuxDesktop;
+    final canRestart =
+        !c.isBusy && !_switchLocked && (!linux || c.snapshot.nodeReady);
+    final canBind =
+        _configLoaded && !_scanningAccounts && !_switchLocked && !c.isBusy;
     scope?.bind({
-      'restart': ThemeFeatureAction(
-          '重启微信桥接', c.isBusy || _switchLocked ? null : c.restartBridge),
+      'restart':
+          ThemeFeatureAction('重启微信桥接', canRestart ? c.restartBridge : null),
       'data': ThemeFeatureAction('打开桥接数据目录', c.openDataDirectory),
-      'logFile': ThemeFeatureAction(
-          '打开日志文件', () => c.platform.openPath(c.platform.logPath)),
+      'logFile': ThemeFeatureAction('打开日志文件', _openBridgeLog),
       'switchAccount': ThemeFeatureAction.choose('切换微信账号', () sync* {
         for (final item in _accounts.where(_canSwitch)) {
           final (:id, :identifier) = _identity(item);
@@ -526,11 +588,7 @@ class _BridgePageState extends State<BridgePage> {
               ? null
               : _refreshAccounts),
       'contacts': ThemeFeatureAction('设置发言范围', _openContacts),
-      'bind': ThemeFeatureAction(
-          '手动绑定账号',
-          !_configLoaded || _scanningAccounts || _switchLocked || c.isBusy
-              ? null
-              : _bindManually),
+      'bind': ThemeFeatureAction('手动绑定账号', canBind ? _bindManually : null),
     });
     if (scope != null && scope.document) {
       scope.project(loading: _loadingAccounts || _scanningAccounts, summary: {
@@ -540,6 +598,7 @@ class _BridgePageState extends State<BridgePage> {
         'logs': c.logs.length,
         'paused': c.logPaused,
         'configured': _configLoaded,
+        if (linux) 'linuxSendEnabled': _linuxSend,
         'unhide': _unhide,
         'verify': _verify,
         'strip': _strip
@@ -558,7 +617,9 @@ class _BridgePageState extends State<BridgePage> {
               children: <Widget>[
                 PageHeader(
                   title: '微信 · 桥接',
-                  subtitle: '点击账号卡片切换微信，也可在下方手动绑定账号。',
+                  subtitle: linux
+                      ? 'Linux 桥接通过 AT-SPI 操作微信窗口，请保持桌面会话可用。'
+                      : '点击账号卡片切换微信，也可在下方手动绑定账号。',
                   actions: <Widget>[
                     if (section == null)
                       LauncherButton('发言范围·黑白名单', onPressed: _openContacts),
@@ -570,8 +631,7 @@ class _BridgePageState extends State<BridgePage> {
                             ? null
                             : _refreshAccounts),
                     LauncherButton('↻ 重启桥接',
-                        onPressed:
-                            c.isBusy || _switchLocked ? null : c.restartBridge),
+                        onPressed: canRestart ? c.restartBridge : null),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -589,6 +649,27 @@ class _BridgePageState extends State<BridgePage> {
                               onPressed: _openContacts),
                         ]),
                   ),
+                if (linux && (section == null || section == 'delivery')) ...[
+                  LauncherCheckbox(
+                      value: _linuxSend,
+                      label: '允许 Linux 自动发送',
+                      autoSave: false,
+                      enabled: _configLoaded &&
+                          !_savingLinuxSend &&
+                          _sendOverride == null,
+                      onChanged: _changeLinuxSend),
+                  if (_sendOverride != null)
+                    const Small(
+                        '当前由环境变量 WHALE_LINUX_BRIDGE_SEND 指定。取消该变量并重启桌面后台后，可用此开关设置。'),
+                  const SizedBox(height: 6),
+                  Small(c.linuxBridgeHint ??
+                      (c.snapshot.bridgeOnline
+                          ? '微信桥接已连接'
+                          : '请启动内核并登录 Linux 微信，等待桥接连接。')),
+                  if (_linuxSend && !_savingLinuxSend && !_switchLocked)
+                    LinuxSendRecovery(controller: c),
+                  const SizedBox(height: 10),
+                ],
                 if (section == null || section == 'delivery') ...<Widget>[
                   Wrap(
                       spacing: 8,
@@ -610,8 +691,12 @@ class _BridgePageState extends State<BridgePage> {
                             )),
                       ]),
                   const SizedBox(height: 7),
-                  const Small(
-                      '图片、语音和表情包在微信 4.2+ 可尝试后台发送；不支持或失败时按前台兜底设置处理。朋友圈后台操作失败时不会切到前台重试。'),
+                  if (linux)
+                    const Small(
+                        '自动优先用 AT-SPI 按钮动作，缺少动作时才尝试前台点击。后台严格模式不回退到鼠标点击。发送结果不明确时不会自动重发。')
+                  else
+                    const Small(
+                        '图片、语音和表情包在微信 4.2+ 可尝试后台发送；不支持或失败时按前台兜底设置处理。朋友圈后台操作失败时不会切到前台重试。'),
                 ],
                 if (section == null || section == 'accounts') ...<Widget>[
                   const SizedBox(height: 12),
@@ -631,7 +716,8 @@ class _BridgePageState extends State<BridgePage> {
                         LauncherButton('重试', onPressed: _refreshAccounts),
                       ]),
                     )
-                  else if (_accounts.isEmpty)
+                  else if (_accounts.isEmpty &&
+                      (!linux || c.snapshot.bridgeOnline))
                     const Small('没有读到微信账号。确认微信已登录并启动桥接。'),
                   if (_accounts.isNotEmpty)
                     ListenableBuilder(
@@ -667,8 +753,12 @@ class _BridgePageState extends State<BridgePage> {
                   LauncherCard(
                       padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
                       child: LauncherExpander(
-                        initiallyExpanded: section != null,
-                        title: section == 'delivery' ? '发送兼容' : '账号与图片兼容',
+                        initiallyExpanded: linux || section != null,
+                        title: section == 'delivery'
+                            ? '发送兼容'
+                            : linux
+                                ? '账号与发送兼容'
+                                : '账号与图片兼容',
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
@@ -681,24 +771,25 @@ class _BridgePageState extends State<BridgePage> {
                                       onChanged: (v) => _changeCompatibility(
                                           () => _guard = v)),
                                   LauncherButton('手动绑定账号',
-                                      onPressed: !_configLoaded ||
-                                              _scanningAccounts ||
-                                              _switchLocked ||
-                                              c.isBusy
-                                          ? null
-                                          : _bindManually),
+                                      onPressed:
+                                          canBind ? _bindManually : null),
                                   if (_boundAccount.isNotEmpty)
                                     Small(_boundAccount),
                                 ]),
                                 const SizedBox(height: 10),
-                                SizedBox(
-                                    width: 280,
-                                    child: LauncherCombo(
-                                        value: _imageMode,
-                                        items: const ['本地清晰取图（默认）', '窗口截图'],
-                                        onChanged: (v) => _changeCompatibility(
-                                            () =>
-                                                _imageMode = v ?? _imageMode))),
+                                if (linux)
+                                  const Small(
+                                      '双开守卫要求在发现多个账号时先手动绑定。关闭后仍需核对当前账号、进程和会话。')
+                                else
+                                  SizedBox(
+                                      width: 280,
+                                      child: LauncherCombo(
+                                          value: _imageMode,
+                                          items: const ['本地清晰取图（默认）', '窗口截图'],
+                                          onChanged: (v) =>
+                                              _changeCompatibility(() =>
+                                                  _imageMode =
+                                                      v ?? _imageMode))),
                                 const SizedBox(height: 10),
                                 LauncherCheckbox(
                                     value: _snap,
@@ -726,39 +817,43 @@ class _BridgePageState extends State<BridgePage> {
                                   section == 'delivery') ...<Widget>[
                                 const SizedBox(height: 12),
                                 LauncherExpander(
-                                    initiallyExpanded: section != null,
+                                    initiallyExpanded: linux || section != null,
                                     title: '后台发送兼容',
                                     child: Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Wrap(
-                                            spacing: 12,
-                                            runSpacing: 8,
-                                            children: [
-                                              SizedBox(
-                                                  width: 180,
-                                                  child: LauncherCombo(
-                                                      value: _charMode,
-                                                      items: const [
-                                                        'auto',
-                                                        'gbk',
-                                                        'utf16'
-                                                      ],
-                                                      onChanged: (v) =>
-                                                          _changeCompatibility(
-                                                              () => _charMode =
-                                                                  v ??
-                                                                      'auto'))),
-                                              SizedBox(
-                                                  width: 150,
-                                                  child: LauncherField(
-                                                      label: '打字间隔（20–80 ms）',
-                                                      controller: _charGap,
-                                                      keyboardType:
-                                                          TextInputType
-                                                              .number)),
-                                            ]),
+                                        if (linux)
+                                          const Small(
+                                              '关闭回读后仅做一次必要的送达核对。拍一拍仅用于能确认对方头像和拍一拍动作的私聊。')
+                                        else
+                                          Wrap(
+                                              spacing: 12,
+                                              runSpacing: 8,
+                                              children: [
+                                                SizedBox(
+                                                    width: 180,
+                                                    child: LauncherCombo(
+                                                        value: _charMode,
+                                                        items: const [
+                                                          'auto',
+                                                          'gbk',
+                                                          'utf16'
+                                                        ],
+                                                        onChanged: (v) =>
+                                                            _changeCompatibility(
+                                                                () => _charMode =
+                                                                    v ??
+                                                                        'auto'))),
+                                                SizedBox(
+                                                    width: 150,
+                                                    child: LauncherField(
+                                                        label: '打字间隔（20–80 ms）',
+                                                        controller: _charGap,
+                                                        keyboardType:
+                                                            TextInputType
+                                                                .number)),
+                                              ]),
                                         const SizedBox(height: 8),
                                         LauncherCheckbox(
                                             value: _unhide,
@@ -878,8 +973,7 @@ class _BridgePageState extends State<BridgePage> {
                                     Small(
                                         '共 ${logs.length} 行 · 缓冲 1/3000 · 内核${c.snapshot.nodeUp ? '运行中' : '未启动'} · 错误 ${logs.where(isLauncherLogError).length} 条'),
                                     LauncherButton('打开日志文件',
-                                        onPressed: () => c.platform
-                                            .openPath(c.platform.logPath)),
+                                        onPressed: _openBridgeLog),
                                   ]),
                             ]),
                       )),

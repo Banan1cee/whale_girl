@@ -36,10 +36,15 @@ test('platform payload plans include runtime dependencies and exclude other syst
     for (const file of ['server.js', 'src/app.js', 'bridge_linux/cli.py', 'linux/bin/whale-linux',
       'linux/scripts/plugin-manager.js', 'scripts/check-platform-update.js', 'scripts/migrate-memory.js',
       'tools/remote-console/linux-adapter.js', 'installer/linux/selkies/start.sh',
-      'installer/linux/selkies/install.sh', 'config/plugin-contract.json']) {
+      'installer/linux/selkies/install.sh', 'installer/linux/verify-runtime.py', 'config/plugin-contract.json']) {
       assert.ok(payload.has(file), `${profile} missing ${file}`);
     }
     assert.ok(payload.has('bridge/ffmpeg_runtime.py'));
+    for (const file of ['bridge/voice_media.py', 'bridge/voice_policy.py', 'bridge_linux/voice_delivery.py',
+      'bridge_linux/voice_tests.py', 'bridge_linux/voice_host.py', 'bridge_linux/voice_settings.py',
+      'launcher_flutter/scripts/linux-reset.cjs', 'launcher_flutter/scripts/diagnostic-report.cjs']) {
+      assert.equal(payload.has(file), profile === 'linux-desktop', profile + ' ' + file);
+    }
     for (const removed of ['assets/slang.txt', 'assets/abbrev.txt']) {
       assert.ok(!payload.has(removed), profile + ' still bundles ' + removed);
       assert.ok(!fs.existsSync(path.join(root, removed)), removed);

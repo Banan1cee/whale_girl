@@ -12,9 +12,9 @@ const FEATURE_STATUSES = new Set([
 ]);
 
 function readCertification(root) {
-  const file = path.join(root, 'linux', 'bridge-certification.json');
   let raw;
   try {
+    const file = path.join(root, 'linux', 'bridge-certification.json');
     raw = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
   } catch (error) {
     if (error && error.code === 'ENOENT') {
@@ -80,9 +80,9 @@ function readLegacyFeatureParity(root) {
 }
 
 function readFeatureParity(root) {
-  const file = path.join(root, 'linux', 'feature-parity.json');
   let raw;
   try {
+    const file = path.join(root, 'linux', 'feature-parity.json');
     raw = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
   } catch (error) {
     if (error && error.code === 'ENOENT') {

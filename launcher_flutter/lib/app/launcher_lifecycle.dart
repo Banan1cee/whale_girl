@@ -46,6 +46,8 @@ LauncherRuntimeSnapshot _withoutHeartbeat(LauncherRuntimeSnapshot state) =>
 
 // 控制请求已由 LinuxRuntimeClient 鉴权。返回数据顶层 pid 是 Supervisor，
 // 顶层 ok 还取决于登录等其他组件，核对启停只能看 components 和操作后的状态。
+typedef LinuxRecoveryTarget = ({int kernelPid, int bridgePid, int epoch});
+
 class _LinuxComponents {
   _LinuxComponents(this.response);
 
@@ -63,12 +65,60 @@ class _LinuxComponents {
     return component?['running'] == true && pid is int && pid > 0 ? pid : null;
   }
 
+  Map<String, dynamic> get _control =>
+      response['control'] is Map<String, dynamic>
+          ? response['control'] as Map<String, dynamic>
+          : const {};
+
+  LinuxRecoveryTarget? get recoveryTarget {
+    final kernel = runningPid('kernel'), bridge = runningPid('bridge');
+    final epoch = _control['epoch'];
+    if (kernel == null ||
+        bridge == null ||
+        epoch is! int ||
+        epoch < 0 ||
+        _component('bridge')?['state'] != 'running' ||
+        _control['owner'] != '' ||
+        _control['recoveryRequired'] != true ||
+        _control['autoAllowed'] != false ||
+        _control['sendEnabled'] != true) {
+      return null;
+    }
+    return (kernelPid: kernel, bridgePid: bridge, epoch: epoch);
+  }
+
+  String? get controlHint {
+    if ((_control['owner'] ?? '') != '') return '微信正在由人工接管，自动操作已暂停。';
+    if (recoveryTarget != null) {
+      return '自动操作已暂停，请在微信桥接中检查并恢复。';
+    }
+    if (_control['autoAllowed'] == true &&
+        _control['sendEnabled'] == true &&
+        _control['recoveryRequired'] == false &&
+        _component('bridge')?['state'] == 'running') {
+      return '微信桥接已连接，自动发送已授权。';
+    }
+    return null;
+  }
+
+  String? get bridgeHint {
+    if (runningPid('bridge') == null) return null;
+    return switch (_component('bridge')?['state']) {
+      'waiting-client' => '请安装 Linux 微信并登录',
+      'waiting-login' => '请打开 Linux 微信并登录',
+      'initializing' => '正在连接微信',
+      _ => null,
+    };
+  }
+
   bool get stopped => ['kernel', 'bridge'].every((name) {
         final component = _component(name);
         return component?['running'] == false && component?['pid'] == 0;
       });
 
   bool matchesKernel(LauncherRuntimeSnapshot state) =>
-      state.nodeUp && state.nodeReady && state.kernelPid > 0 &&
+      state.nodeUp &&
+      state.nodeReady &&
+      state.kernelPid > 0 &&
       state.kernelPid == runningPid('kernel');
 }

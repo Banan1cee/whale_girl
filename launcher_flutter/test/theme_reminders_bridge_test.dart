@@ -31,6 +31,7 @@ void main() {
     final writes = <Map<String, dynamic>>[];
     var confirmations = 0;
     final api = LauncherApi(
+      localIpcResolver: () async => null,
       localRead: (path) async => path == '/api/reminders'
           ? {'ok': true, 'items': [
               {'id': 'r1', 'wxid': 'peer', 'text': '开会', 'dueAt': 123, 'status': 'pending'},
@@ -122,7 +123,9 @@ void main() {
     var confirmations = 0;
     final controller = LauncherAppController(
         platform: LauncherPlatform(directory.path),
-        api: LauncherApi(localWrite: (path, body) async => {'ok': true}));
+        api: LauncherApi(
+            localIpcResolver: () async => null,
+            localWrite: (path, body) async => {'ok': true}));
     final bridge = ThemeBridge(controller,
         initializationPackage: themeWith(const ['reminders.write']),
         isActive: () => true,
@@ -161,7 +164,12 @@ void main() {
     var active = true;
     final controller = LauncherAppController(
         platform: LauncherPlatform(directory.path),
-        api: LauncherApi(localWrite: (_, __) async { writes++; return {'ok': false}; }));
+        api: LauncherApi(
+            localIpcResolver: () async => null,
+            localWrite: (_, __) async {
+              writes++;
+              return {'ok': false};
+            }));
     final bridge = ThemeBridge(controller,
         initializationPackage: themeWith(const ['reminders.write']),
         isActive: () => active, openNative: (_) {},
@@ -195,7 +203,9 @@ void main() {
     var successfulResponse = false;
     final controller = LauncherAppController(
         platform: LauncherPlatform(directory.path),
-        api: LauncherApi(localWrite: (_, __) async => successfulResponse
+        api: LauncherApi(
+            localIpcResolver: () async => null,
+            localWrite: (_, __) async => successfulResponse
             ? {'ok': true, 'item': {'id': 'r1', 'dueAt': double.infinity, 'status': 'pending'}}
             : {'ok': false, 'error': 'private backend detail'}));
     final bridge = ThemeBridge(controller,

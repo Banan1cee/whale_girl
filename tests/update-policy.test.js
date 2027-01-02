@@ -23,7 +23,7 @@ function edit(file, args) {
 function generate(file, version, template) {
   const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', generator, '-Version', version, '-OutFile', file];
   if (template) args.push('-TemplateFile', template);
-  return spawnSync('powershell.exe', args, { encoding: 'utf8', timeout: 30000 });
+  return spawnSync(process.platform === 'win32' ? 'powershell.exe' : 'pwsh', args, { encoding: 'utf8', timeout: 30000 });
 }
 
 test('策略工具写入精确名单，不需要旧 force=true，序号递增', t => {

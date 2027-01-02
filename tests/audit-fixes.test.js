@@ -55,7 +55,7 @@ test('语音：Key 查找链包含 config.deepseek.apiKey，并且 reload 会刷
   assert.match(bridgeSrc, /VOICE_MAX_SECONDS = float\(vo\.get\(["']maxSeconds["']\)\)/, '热更新要刷新时长上限');
 });
 
-test('数据库目录：直填账号目录、拍平布局、L: 盘都能认出来', () => {
+test('数据库目录：直填账号目录、拍平布局、L: 盘都能认出来', t => {
   const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'whale-db-'));
   const account = path.join(tmp, 'xwechat_files', 'wxid_demo123');
   fs.mkdirSync(path.join(account, 'db_storage'), { recursive: true });
@@ -77,12 +77,11 @@ test('数据库目录：直填账号目录、拍平布局、L: 盘都能认出�
     `  "notdb": b.looks_like_db_root(${JSON.stringify(empty)}),`,
     `}))`,
   ].join('\n');
-  // 开源包不带 runtime，用系统 python 也能跑；两边都没有就跳过（断言结构已在上面覆盖）
-  const bundledPy = path.join(ROOT, 'runtime', 'python', 'python.exe');
-  const py = fs.existsSync(bundledPy) ? bundledPy : 'python';
+  const py = require('./helpers/test-python').selectTestPython();
+  if (!py) return t.skip('本机未提供 Python');
   let out;
   try {
-    out = execFileSync(py, ['-c', code], { encoding: 'utf8' });
+    out = execFileSync(py, ['-B', '-c', code], { encoding: 'utf8' });
   } catch (err) {
     if (err && (err.code === 'ENOENT' || err.code === 'EPERM')) return; // 没有 python / 环境不允许起子进程，跳过
     // CI 上的系统 python 没装 requests（桥接 import 就挂）→ 这类环境跳过，

@@ -147,6 +147,38 @@ void main() {
     }
   });
 
+  for (final failure in const {
+    '0': 'WebKit',
+    'missing-sandbox': 'xdg-dbus-proxy',
+  }.entries) {
+    test('Linux 缺少 ${failure.value} 时保留原生界面', () async {
+      final app = LauncherAppController(
+        platform: LauncherPlatform(root.path,
+            hostPlatform: LinuxHostPlatform(),
+            environment: {
+              'WHALE_DATA_HOME': '${root.path}/data',
+              'WHALE_LINUX_WEBVIEW': failure.key,
+            }),
+      );
+      addTearDown(app.dispose);
+      for (final kind in ['full', 'partial', 'wallpaper']) {
+        final theme =
+            market.validatePackage(_zip(kind: kind, engine: 'html')).theme!;
+        expect(
+          () => app.validateThemeCompatibility(theme),
+          throwsA(isA<LauncherThemeException>()
+              .having((e) => e.toString(), '原因', contains(failure.value))),
+        );
+        await LauncherThemeStore(app.platform.dataDirectory)
+            .save(theme, pluginId: theme.id);
+        await app.restoreThemeSelection();
+        expect(app.themeRecovery, isTrue);
+        expect(app.activeTheme, isNull);
+      }
+      expect(app.pendingTheme, isNull);
+    });
+  }
+
   for (final platform in [LinuxHostPlatform(), MacOSHostPlatform()]) {
     test(
         '${platform.runtimeType} accepts HTML and declines explicit WebView2 before switching',

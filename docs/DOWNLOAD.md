@@ -46,4 +46,4 @@ Get-FileHash .\whale-girl-<版本>-setup.exe -Algorithm SHA256   # 将 <版本> 
 ## 其它安装方式
 
 想自己跑源码（macOS / Linux / 想改代码）见 [CONTRIBUTING.md](../CONTRIBUTING.md)，
-需要 Node.js 22+（推荐 24.24.0）；接微信还需要 Python 3.12。
+需要 Node.js 24.24.0+；接微信还需要 Python 3.12。
