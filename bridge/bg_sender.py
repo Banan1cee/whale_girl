@@ -510,11 +510,12 @@ def _ensure_tree(hwnd, log=None, unhide=True, want_edit=False, wake=True, need_v
     if not spi_ok:
         log("后台通道：SPI_SETSCREENREADER 未生效（%s），继续尝试 gate 热激活"
             % (_ScreenReader._last_error or "未知原因"))
-    time.sleep(TIMING["spiSettle"])        # 文档 §4.1：实测 1~1.5 秒（可用 bgSend.timing 覆盖）
-    info = read_ui(hwnd)
-    if _tree_ok(info, want_edit):
-        log("后台通道：控件树已物化（SPI），%d 个节点" % len(info["nodes"]))
-        return info
+    else:
+        time.sleep(TIMING["spiSettle"])        # 文档 §4.1：实测 1~1.5 秒（可用 bgSend.timing 覆盖）
+        info = read_ui(hwnd)
+        if _tree_ok(info, want_edit):
+            log("后台通道：控件树已物化（SPI），%d 个节点" % len(info["nodes"]))
+            return info
 
     if _gate_pulse(hwnd):
         # 写完之后 Qt 需要一点时间重建控件树；最多等 3 秒
@@ -955,8 +956,18 @@ def _clear_own_text(hwnd, key, expected, guard, stopped):
     try:
         if not key or not expected or stopped() or (guard and not guard()):
             return False
+        recovered = False
         for _ in range(2):
             current = read_ui(hwnd)
+            if _wrong_root(current, hwnd):
+                return False
+            if (not recovered and not current.get("chat")
+                    and (current.get("value") is None or len(current.get("nodes", ())) < MIN_NODES)
+                    and not stopped() and (not guard or guard())):
+                recovered = True
+                current = _ensure_tree(hwnd, unhide=False, wake=False, want_edit=True, need_value=True)
+                if _wrong_root(current, hwnd):
+                    return False
             if _composer_key(hwnd, current) != key or not matches_text(current['value'], expected):
                 return False
             legacy = current['edit'].GetLegacyIAccessiblePattern()
@@ -2112,7 +2123,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                     should_stop=lambda: stopped() or not operation.can_continue())
                 if stopped() or not operation.can_continue():
                     return abort()
-                if chat and not _chat_is_target(info.get("chat"), chat)[0]:
+                if chat and info.get("chat") and not _chat_is_target(info.get("chat"), chat)[0]:
                     sender.end_input()
                     return False, "chat_mismatch"
                 if matches_text(info.get("value"), expected):
@@ -2165,7 +2176,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if stopped() or not operation.can_continue():
                     return abort()
                 info = read_ui(hwnd)
-                if chat and not _chat_is_target(info.get("chat"), chat)[0]:
+                if chat and info.get("chat") and not _chat_is_target(info.get("chat"), chat)[0]:
                     sender.end_input()
                     return False, "chat_mismatch"
                 if (_wrong_root(info, hwnd) or not _target_composer(info, chat)
