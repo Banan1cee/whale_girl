@@ -4,7 +4,7 @@
 (() => {
   const root = document.documentElement;
   // 内容移到新栏目后，旧书签直接落到对应章节，避免后退时再次跳转。
-  const movedLink = document.querySelector('.catalog-guides #author-skill, .page-transparency a#public-supporters');
+  const movedLink = document.querySelector('.catalog-guides #author-skill');
   if (movedLink && location.hash === '#' + movedLink.id) {
     location.replace(movedLink.href);
     return;
@@ -58,6 +58,25 @@
   matchMedia('(min-width: 901px)').addEventListener('change', closeMenu);
   const year = document.querySelector('#year');
   if (year) year.textContent = new Date().getFullYear();
+
+  const more = document.querySelector('.supporter-more');
+  if (more) {
+    const preview = document.querySelector('.supporter-preview');
+    const rest = more.querySelector('ol');
+    const names = [...preview.children, ...rest.children];
+    const fitRows = () => {
+      // 从网格实际列数计算两行的容量，换屏后仍沿用原排序和展开状态。
+      const columns = getComputedStyle(preview).gridTemplateColumns.split(' ').length;
+      const count = Math.min(names.length, columns * 2);
+      if (preview.childElementCount === count) return;
+      preview.replaceChildren(...names.slice(0, count));
+      rest.replaceChildren(...names.slice(count));
+      rest.start = count + 1;
+      more.hidden = count === names.length;
+    };
+    fitRows();
+    new ResizeObserver(fitRows).observe(preview);
+  }
 
   const filters = document.querySelector('[data-filters]');
   if (!filters) return;

@@ -100,7 +100,7 @@ function layout(route, title, description, content, current, frame) {
   const depth = route.split('/').length - 1;
   const prefix = depth ? '../'.repeat(depth) : './';
   const { header, footer } = frame(prefix, current);
-  const page = route.startsWith('guide/') ? 'guide' : route.startsWith('downloads/') && depth > 1 ? 'release' : route.startsWith('plugins/') && depth > 1 ? 'plugin' : depth > 1 ? 'transparency' : route.split('/')[0];
+  const page = route.startsWith('guide/') ? 'guide' : route.startsWith('downloads/') && depth > 1 ? 'release' : route.startsWith('plugins/') && depth > 1 ? 'plugin' : route.split('/')[0];
   return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#ffffff"><meta name="description" content="${e(description)}"><title>${e(title)} — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}${route}"><link rel="icon" href="${prefix}images/launcher-icon.png" type="image/png"><style>@view-transition { navigation:auto; }</style><script src="${prefix}theme.js"></script><link rel="stylesheet" href="${prefix}style.css"><link rel="stylesheet" href="${prefix}pages.css"><link rel="stylesheet" href="${prefix}polish.css"><script src="${prefix}site-motion.js" defer></script><script src="${prefix}site.js" defer></script>${page === 'guide' ? '<link rel="stylesheet" href="../guide.css"><script src="../author-skill.js" defer></script><script src="../guide.js" defer></script><script src="../guide-copy.js" defer></script>' : ''}</head><body id="top" class="content-page page-${page}" data-page="${page}">${ambient()}${header}<main id="main" class="wrap page-main">${pageBrand(prefix, page)}${content}</main>${footer}</body></html>\n`;
 }
 
@@ -631,39 +631,32 @@ function validateTips(tips) {
   return tips;
 }
 
-function supportPage(support, supporters) {
+function supportPage(support, supporters, tips) {
   const channels = support.channels.filter(channel => channel.enabled);
   const channelCards = channels.map(channel => `<article class="giving-option" data-channel="${e(channel.id)}">
-    ${channels.length > 1 ? `<h2>${e(channel.name)}</h2><p>${e(channel.description)}</p>` : ''}
+    ${channels.length > 1 ? `<h3>${e(channel.name)}</h3>` : ''}<p>${e(channel.description)}</p>
     ${channel.type === 'link' ? link(channel.url, channel.button, 'button') : `<details class="qr-details"><summary class="button secondary">${e(channel.button)} <span aria-hidden="true">＋</span></summary><div class="qr-content"><img src="../${e(channel.image)}" alt="${e(channel.name)}收款二维码" width="240" height="240" loading="lazy">${channel.url ? link(channel.url, '打开支持页面') : ''}</div></details>`}${channel.instructions ? `<p class="channel-instructions">${e(channel.instructions)}</p>` : ''}</article>`).join('');
-  const thanks = supporters?.names.length
-    ? `感谢这 ${supporters.names.length} 位公开支持者，也谢谢选择匿名的你。`
-    : '感谢每一位在爱发电支持鲸鲸的朋友，也谢谢选择匿名的你。';
-  return `<section class="support-hero"><div><p class="giving-label">支持我们</p>
-    <h1>${e(support.title)}</h1><p>${e(support.lead)}</p></div>
-    <div class="giving-actions">
-      ${channelCards || '<p>暂未开放打赏渠道。</p>'}
-      <a class="text-link" href="./transparency/">查看打赏公示 <span aria-hidden="true">→</span></a>
+  return `<section class="support-hero"><div class="giving-copy"><p class="giving-label">支持我们</p>
+    <h1>${e(support.title)}</h1><p>${e(support.lead)}</p><p>${e(support.message)}</p></div>
+    <div class="giving-actions"><h2>用你喜欢的方式。</h2>
+      ${channelCards || '<p>暂未开放打赏渠道。反馈、测试和创作，也是一种支持。</p>'}
+      <a class="text-link" href="#public-supporters">查看打赏公示 <span aria-hidden="true">↓</span></a>
     </div></section>
-    <p class="giving-note">自愿打赏，请量力而行。请在对应平台核对收款信息，官网不保存支付凭据，也不会自动确认到账。</p>
+    <p class="giving-note">官网不保存支付凭据，不会自动确认到账。请核对对应渠道的收款信息。</p>
     <section class="supporters" id="public-supporters" aria-labelledby="public-supporters-title">
-      <div class="supporters-heading"><div><h2 id="public-supporters-title">爱发电支持者</h2><p>${thanks}</p></div>
+      <div class="supporters-heading"><div><h2 id="public-supporters-title">爱发电支持者与打赏公示</h2>
+        <p>谢谢你们，陪鲸鲸一起长大。感谢每一位在爱发电支持鲸鲸的朋友，也谢谢选择匿名的你。</p></div>
         ${link('https://ifdian.net/a/Banan1ce?tab=sponsor', '爱发电公开榜单', 'text-link')}
       </div>
       ${supporterList(supporters)}
+      ${tipRecords(tips, support)}
     </section>`
-    + `<section class="page-section"><div class="section-heading"><div><p class="eyebrow">参与社区</p><h2>一起完善鲸鲸</h2></div><p>你的时间、经验与创意，同样珍贵。</p></div><div class="contribution-grid">${support.contributions.map((item, index) => `<article class="contribution-card"><span class="contribution-number">0${index + 1}</span><h3>${e(item.title)}</h3><p>${e(item.description)}</p>${item.url.startsWith('https:') ? link(item.url, item.button) : `<a class="text-link" href="../${e(item.url)}">${e(item.button)} <span aria-hidden="true">↗</span></a>`}</article>`).join('')}</div></section>`
-    + `<section class="page-section faq-layout"><div><p class="eyebrow">打赏须知</p><h2>关于这份支持</h2><p>${e(support.message)}</p></div><div class="prose">${support.faq.map(item => `<details><summary>${e(item.question)}<span aria-hidden="true">＋</span></summary><p>${e(item.answer)}</p></details>`).join('')}</div></section>`;
+    + `<section class="page-section"><div class="section-heading"><div><p class="eyebrow">参与社区</p><h2>支持，不止一种方式。</h2></div><p>你的时间、经验与创意，同样珍贵。</p></div><div class="contribution-grid">${support.contributions.map((item, index) => `<article class="contribution-card"><span class="contribution-number">0${index + 1}</span><h3>${e(item.title)}</h3><p>${e(item.description)}</p>${item.url.startsWith('https:') ? link(item.url, item.button) : `<a class="text-link" href="../${e(item.url)}">${e(item.button)} <span aria-hidden="true">↗</span></a>`}</article>`).join('')}</div></section>`
+    + `<section class="page-section faq-layout"><div><p class="eyebrow">打赏须知</p><h2>关于这份支持</h2><p>量力而行，心意就很好。</p></div><div class="prose">${support.faq.map(item => `<details><summary>${e(item.question)}<span aria-hidden="true">＋</span></summary><p>${e(item.answer)}</p></details>`).join('')}</div></section>`;
 }
 
-function tipsPage(tips, support) {
-  const header = '<a class="back-link" href="../">← 支持我们</a>'
-    + '<div class="section-heading"><h1 class="page-title">打赏公示</h1>'
-    + '<a class="text-link" id="public-supporters" href="../#public-supporters">查看爱发电支持者名单 →</a></div>';
-
-  if (!tips.entries.length) {
-    return header + '<div class="empty-state"><strong>逐笔打赏明细待核对后公布。</strong><p>只有在本人同意后，才会在明细中展示昵称与留言。</p></div>';
-  }
+function tipRecords(tips, support) {
+  if (!tips.entries.length) return '<p class="supporters-note">逐笔打赏明细待核对后公布。</p>';
 
   const rows = [...tips.entries].sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
   const years = [...new Set(rows.map(item => item.date.slice(0, 4)))];
@@ -671,12 +664,11 @@ function tipsPage(tips, support) {
   const total = rows.reduce((sum, item) => sum + item.amountMinor, 0);
   const money = value => new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(value / 100);
   const publishedRows = rows.map(item => `<tr data-filter-item data-year="${item.date.slice(0, 4)}" data-month="${item.date.slice(5, 7)}" data-channel="${e(item.channel)}" data-search="${e((item.name || '匿名支持者') + ' ' + (item.message || ''))}" data-amount="${item.amountMinor}"><td><time datetime="${item.date}">${item.date}</time></td><td>${e(item.name || '匿名支持者')}</td><td>${e(support.channels.find(channel => channel.id === item.channel).name)}</td><td class="number-cell">${money(item.amountMinor)}</td><td>${e(item.message || '—')}</td></tr>`).join('');
-  return header
-    + '<h2 class="section-title">已核对的打赏明细</h2>'
+  return '<h3 class="section-title">已核对的打赏明细</h3>'
     + `<div class="stats-grid"><div><span>已公示金额</span><strong>${money(total)}</strong></div><div><span>已公示记录</span><strong>${rows.length} 笔</strong></div><div><span>明细更新日期</span><strong>${e(tips.updatedAt)}</strong></div></div>`
     + searchFilters('查找支持者', '公开昵称或留言', selectFilter('年份', 'year', years.map(year => [year, year])) + selectFilter('月份', 'month', months) + selectFilter('渠道', 'channel', support.channels.map(channel => [channel.id, channel.name])))
     + `<p>当前筛选合计 <strong id="filtered-amount">${money(total)}</strong></p>`
-    + `<div class="table-scroll" role="region" aria-label="打赏记录表，可横向滚动" tabindex="0"><table class="tips-table"><caption>团队创作打赏记录（人民币）</caption><thead><tr><th scope="col">日期</th><th scope="col">支持者</th><th scope="col">渠道</th><th scope="col" class="number-cell">打赏金额</th><th scope="col">留言</th></tr></thead><tbody>${publishedRows}</tbody></table></div><p id="filter-empty" class="empty-state" hidden>没有找到符合条件的打赏记录。</p><section class="ledger-footer"><div><h2>公示与隐私</h2><p>逐笔记录中的昵称和留言仅经同意后公开。需要更正或匿名时，请联系团队。</p></div><div><p>公示金额按各渠道的打赏记录统计，未扣除手续费。</p>${link(support.contactUrl, '联系团队')}</div></section>`;
+    + `<div class="table-scroll" role="region" aria-label="打赏记录表，可横向滚动" tabindex="0"><table class="tips-table"><caption>团队创作打赏记录（人民币）</caption><thead><tr><th scope="col">日期</th><th scope="col">支持者</th><th scope="col">渠道</th><th scope="col" class="number-cell">打赏金额</th><th scope="col">留言</th></tr></thead><tbody>${publishedRows}</tbody></table></div><p id="filter-empty" class="empty-state" hidden>没有找到符合条件的打赏记录。</p><section class="ledger-footer"><div><h3>公示与隐私</h3><p>逐笔记录中的昵称和留言仅经同意后公开。需要更正或匿名时，请联系团队。</p></div><div><p>公示金额按各渠道的打赏记录统计，未扣除手续费。</p>${link(support.contactUrl, '联系团队')}</div></section>`;
 }
 
 function teamPage(team) {
@@ -698,10 +690,18 @@ function supporterList(snapshot) {
   const time = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
   }).format(new Date(syncedAt));
-  const list = names.length
-    ? `<ol aria-label="爱发电支持者，按最近一次发电从早到晚排列">${names.map(name => `<li>${e(name)}</li>`).join('')}</ol>`
+  // 静态页面按最窄的一列预留两行，脚本就绪后再按实际列数补齐。
+  const items = names.map(name => `<li>${e(name)}</li>`);
+  const preview = names.length
+    ? `<ol class="supporter-preview" aria-label="爱发电支持者，按最近一次发电从早到晚排列">${items.slice(0, 2).join('')}</ol>`
     : '<p class="supporters-note">当前没有公开的支持者名单。</p>';
-  return list + `<p class="supporters-note">最近同步于 <time datetime="${e(syncedAt)}">${e(time)}</time>（北京时间）</p>`;
+  const remaining = names.length > 2
+    ? `<details class="supporter-more"><summary><span class="more-label">查看全部名单</span><span class="less-label">收起名单</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="m3 6 5 5 5-5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/></svg></summary><ol start="3" aria-label="其余爱发电支持者">${items.slice(2).join('')}</ol></details>`
+    : '';
+  const directory = names.length
+    ? `<div class="supporter-directory"><p>${names.length} 位公开支持者</p>${preview}${remaining}</div>`
+    : preview;
+  return directory + `<p class="supporters-note">最近同步于 <time datetime="${e(syncedAt)}">${e(time)}</time>（北京时间）</p>`;
 }
 
 function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: suppliedTips, support: suppliedSupport }) {
@@ -778,10 +778,17 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   }
   write('plugins/', '插件市场', '浏览鲸鲸社区插件，了解来源、权限与兼容范围。', pluginsPage(plugins, data), 'plugins/');
   for (const item of plugins) write(`plugins/${item.Id}/`, item.Name, item.Description, pluginDetail(item, data), 'plugins/');
-  write('support/', '支持团队创作', support.lead, supportPage(support, supporters), 'support/');
-  write('support/transparency/', '打赏公示', '查看鲸鲸团队已核对的打赏记录。', tipsPage(tips, support), 'support/');
+  write('support/', '支持团队创作', support.lead, supportPage(support, supporters, tips), 'support/');
+  // 旧公示地址只负责兼容已分享的链接，名单与明细共用支持页。
+  const legacyLedger = path.join(target, 'support/transparency');
+  fs.mkdirSync(legacyLedger, { recursive: true });
+  fs.writeFileSync(path.join(legacyLedger, 'index.html'), `<!doctype html><html lang="zh-CN"><head>
+    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>打赏公示 — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}support/">
+    <meta http-equiv="refresh" content="0;url=../#public-supporters"></head>
+    <body><a href="../#public-supporters">查看爱发电支持者与打赏公示</a></body></html>`);
   write('team/', '团队成员与致谢', '认识鲸鲸的开发团队与社区贡献者。', teamPage(team), 'team/');
-  const routes = ['', 'downloads/', 'guide/', 'plugins/', 'support/', 'support/transparency/', 'team/', ...guide.documents.map(doc => 'guide/' + doc.file), ...releases.map(item => `downloads/${releaseSlug(item.tag_name)}/`), ...plugins.map(item => `plugins/${item.Id}/`)];
+  const routes = ['', 'downloads/', 'guide/', 'plugins/', 'support/', 'team/', ...guide.documents.map(doc => 'guide/' + doc.file), ...releases.map(item => `downloads/${releaseSlug(item.tag_name)}/`), ...plugins.map(item => `plugins/${item.Id}/`)];
   fs.writeFileSync(path.join(target, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${routes.map(route => `<url><loc>${e(ORIGIN + route)}</loc></url>`).join('')}</urlset>\n`);
   fs.writeFileSync(path.join(target, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${ORIGIN}sitemap.xml\n`);
   return { releases: releases.length, plugins: plugins.length, pages: routes.length };

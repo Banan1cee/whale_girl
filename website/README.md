@@ -32,7 +32,7 @@
 - `fonts/`：本地 Noto Sans SC（思源黑体体系）400 / 500 / 600 字重及 OFL 许可。字体按当前页面文案和 ASCII 字符子集化；新增中文文案时需重新生成子集，否则新增字会使用系统后备字体。
 
 - `scripts/fetch-website-data.js` 完整分页读取 GitHub Releases，并固定插件市场仓库 `Muzi0336/WG-plugins` 的 `main` 一个 commit，读取 `index-v5.json`（功能插件，条目为 `manifest` + `package` 嵌套结构）与 `index-personas.json`（人设预设）。仅当 `index-v5.json` 返回 404（市场尚未发布该目录）时允许以空功能插件目录继续发布人设；`index-v5.json` 的其他请求失败、格式损坏或 `manifest`/`package` 不完整都会终止部署，不把失败当作空市场发布。
-- `scripts/build-website.js` 生成 `downloads/`、每版详情、`plugins/`（功能插件与人设预设目录）、每插件详情、`support/`、`support/transparency/` 与 `team/`，同时生成 sitemap 和 robots。首页版本区沿用 `scripts/render-website-releases.js`。
+- `scripts/build-website.js` 生成 `downloads/`、每版详情、`plugins/`（功能插件与人设预设目录）、每插件详情、`support/` 与 `team/`，同时生成 sitemap 和 robots。首页版本区沿用 `scripts/render-website-releases.js`。
 - 下载历史只包含真实 Release，草稿不可见，预览版明确标注。旧版页面不能链接 `releases/latest`；只展示该版实际存在的资产、大小与 GitHub 提供的 SHA-256（如有）。目录条目中的 ZIP 下载地址固定到本次目录快照 commit。
 - 插件市场以当前 Flutter 启动器的统一协议为准，规则见仓库 `docs/插件市场规范.md`、`docs/插件作者入门.md`、`docs/主题.md` 与 `docs/表情包制作与分享.md`。功能插件使用 `whale-plugin/1` 清单，分为 1–4 级：1–3 级在独立子进程中运行受限 Wasm，只能通过 `whale_plugin`（兼容别名 `whale`）的字节接口读写 JSON，没有文件、网络、进程或宿主调用权限；2 级可用于只读 Agent 工具；3 级声明聊天类扩展点或申请读取聊天内容时需单独确认聊天数据访问；4 级 Node 以当前系统用户权限运行，可读写文件、访问网络或启动进程，不是沙箱，清单中的 `calls` 与 `dataAccess` 只约束经宿主 SDK 发起的调用及宿主提供的数据。
 - 授权与开关：功能插件、人设包和主题共用「插件、人设与主题」总开关（默认关闭）；表情资源包使用独立的「表情包」总开关。安装只保存文件，不等于授权或启用；启用前需开启对应总开关并按等级逐项确认权限，4 级必须确认「授予完整系统权限」。更新同一插件通常保留设置与数据目录，但需要重新启用并重新确认权限；停用即撤销授权，已产生的外部操作不会因此撤回。
@@ -40,7 +40,7 @@
 - 兼容范围：清单 `minAppVersion` 声明最低客户端；未写 `maxAppVersion` 表示在同一契约代次内跟随最新客户端；需要限制时用 `maxAppVersion` 或 `appCompatibility` 按 `appEpoch` 分段（当前 4.x 宿主为契约代次 1），超出清单版本或代次范围后不会被加载或运行。目录条目带 `MaxAppVersion` 时官网卡片和详情页展示兼容区间。清单声明 `AppCompatibility` 时，详情页还会列出各契约代次的范围。功能插件要求的最低版本高于最新正式版时，会在下载前提示仅供开发测试。
 - 详情页的作者、兼容范围、权限和许可随正文滚动。人设包提供预览提示，功能插件先展示中文权限说明，展开后可核对清单原名。未知接口直接显示标识。4 级完整系统权限在下载前提示。下载、源码和目录原文使用同一市场快照，版本记录、检测与反馈指向市场仓库。
 - 官网抓取范围与审核说明：当前静态插件市场只读取 `index-v5.json` 中的功能插件与 `index-personas.json` 中的人设预设，尚未展示主题或表情资源包目录；`scripts/build-website.js` 的功能插件只接受 `Api: 5`、`Level: 1–4`，人设只接受 `Api: 1`，并拒绝 `Hooks`、`Permissions` 等旧接口字段。页面说明数字签名、摘要校验与模拟测试不构成无毒或实名保证，签名是否对某版本启用及具体检测结果以启动器提示、插件详情与市场 Actions 为准。
-- GitHub Pages 使用 `.github/workflows/pages.yml` 自动生成与部署。保留正式发行事件触发、每日刷新和手动触发；插件市场更新最迟在下一次官网刷新同步。「支持我们」页展示爱发电公开榜单的昵称和同步时间，请求失败时沿用上次成功发布的快照。打赏公示页有经人工核对的逐笔记录时才显示金额、统计和筛选表格。直接打开源码 `index.html` 不等于完整生成后的官网。
+- GitHub Pages 使用 `.github/workflows/pages.yml` 自动生成与部署。保留正式发行事件触发、每日刷新和手动触发；插件市场更新最迟在下一次官网刷新同步。首页不展示爱发电昵称。「支持我们」页的「爱发电支持者与打赏公示」默认展示至多两行公开昵称，点击「查看全部名单」原地展开。禁用脚本时默认展示前两位，仍可展开。同步失败时沿用上次成功发布的快照。仅在有经人工核对的逐笔记录时，才在同一区域显示金额、统计和筛选表格。直接打开源码 `index.html` 不等于完整生成后的官网。
 - Pages 上传与部署使用包含 run ID 和 attempt 的同一产物名；`scripts/wait-pages-artifact.js` 在上传后最多查询 12 次，确认元数据可见且没有重名后才部署，避免重跑污染。查询失败、过期、重名或等待超时均终止，不删除其他运行的产物。
 
 ### 教程文档
@@ -175,7 +175,7 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 白底配色参考 [Colorhero 的 Warm Neutral Light](https://colorhero.io/blog/modern-ui-color-schemes-users-love) 和 [Recolor 的 Sea glass 系列](https://recolor.page/palettes/teals/)，按鲸鱼主题调整为：白色 `#FFFFFF`、墨青 `#183332`、深青按钮 `#175C56`、海盐表面 `#F3F7F6`，辅以浅绿 `#EEF5F1` 与暖白 `#F6F4EF`。网页文字与按钮对比需按实际 token 检查，参考网站的结论不代替本项目验证。
 
-首屏直接显示。下方卡片首次接近视口时轻微上移并淡入，回滚时保持可读。页脚「打赏致谢」直达 `support/#public-supporters`。旧版首页和公示页的名单书签也会定位到这里。手机文档目录从左侧打开，关闭时正文位置保持不变。
+首屏直接显示。下方卡片首次接近视口时轻微上移并淡入，回滚时保持可读。页脚「支持者与打赏公示」直达 `support/#public-supporters`。旧版首页和公示页的名单书签也会定位到这里。手机文档目录从左侧打开，关闭时正文位置保持不变。
 
 ### 隐私
 

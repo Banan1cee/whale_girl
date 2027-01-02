@@ -100,7 +100,7 @@ async function verify({ directory, browser, screenshots }) {
       await cdp('Page.navigate', { url: origin + route }); await loaded;
       if (scripting) await evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))');
     }
-    const routes = ['/', '/downloads/', '/downloads/v3.60/', '/plugins/', '/plugins/followup-window/', '/support/', '/support/transparency/', '/team/'];
+    const routes = ['/', '/downloads/', '/downloads/v3.60/', '/plugins/', '/plugins/followup-window/', '/support/', '/team/'];
     fs.mkdirSync(screenshots, { recursive: true });
     const frames = count => evaluate(`new Promise(resolve=>{let left=${count};function tick(){if(--left<=0)resolve();else requestAnimationFrame(tick)}requestAnimationFrame(tick)})`);
     const settle = () => evaluate('Promise.all(document.getAnimations().filter(a=>a.playState!=="paused"&&a.effect.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})))');
@@ -183,6 +183,27 @@ async function verify({ directory, browser, screenshots }) {
         assert.equal(measured.scroll, measured.width, `${route} 在 ${width}px 出现整页横向溢出`);
         assert.deepEqual(measured.broken, [], `${route}: 图片加载失败`);
         assert.ok(await evaluate("!!document.querySelector('.brand img')?.naturalWidth"), `${route} 页头有真实鲸鲸标识`);
+        if (route === '/support/') {
+          const list = await evaluate(`(() => {
+            const preview = document.querySelector('.supporter-preview');
+            if (!preview) return null;
+            const names = [...document.querySelectorAll('#public-supporters li')];
+            const columns = getComputedStyle(preview).gridTemplateColumns.split(' ').length;
+            return { total: names.length, capacity: 2 * columns, visible: names.filter(n => n.offsetHeight).length,
+              more: !!document.querySelector('.supporter-more summary')?.offsetHeight };
+          })()`);
+          if (list) {
+            assert.equal(list.visible, Math.min(list.total, list.capacity), '支持页首次展示最多两行昵称');
+            assert.equal(list.more, list.total > list.capacity, '只有名单超出两行才显示展开入口');
+            if (list.more) {
+              const click = () => evaluate("document.querySelector('.supporter-more summary').click()");
+              await click(); await frames(2); await click(); await click(); await settle();
+              assert.equal(await evaluate("[...document.querySelectorAll('#public-supporters li')].filter(n=>n.offsetHeight).length"), list.total, '快速开合后展示完整名单');
+              await click(); await settle();
+              assert.equal(await evaluate("document.querySelector('.supporter-more').open"), false, '名单可原地收起');
+            }
+          }
+        }
         const alignment = await evaluate(`(() => {
           const bounds = selector => document.querySelector(selector).getBoundingClientRect();
           const repo = bounds('.nav-actions .repo-star');
@@ -193,12 +214,12 @@ async function verify({ directory, browser, screenshots }) {
             adjacent: repo.width > 0 && download.width > 0 && repo.right < download.left
               && Math.abs(repo.top - download.top) < 1 && Math.abs(repo.height - download.height) < 1,
             clear: !menu.width || menu.right <= bounds('.nav-actions').left,
-            aligned: links.length === 4 && links.every(rect => rect.width && Math.abs(rect.top - links[0].top) < 1),
+            aligned: links.length === 3 && links.every(rect => rect.width && Math.abs(rect.top - links[0].top) < 1),
           };
         })()`);
         assert.deepEqual(alignment, { adjacent: true, clear: true, aligned: true }, `${route} 在 ${width}px 的页头和页脚对齐`);
         if (width === 1440) {
-          const density = await evaluate(`({cards:[...document.querySelectorAll('.plugin-card,.archive-row,.person-card,.support-channel')].filter(e=>{const r=e.getBoundingClientRect();return r.top>=76&&r.bottom<=innerHeight}).length,columns:getComputedStyle(document.querySelector('.plugin-grid,.team-grid,.support-layout,.release-layout')||document.querySelector('main')).gridTemplateColumns})`);
+          const density = await evaluate(`({cards:[...document.querySelectorAll('.plugin-card,.archive-row,.person-card,.giving-option')].filter(e=>{const r=e.getBoundingClientRect();return r.top>=76&&r.bottom<=innerHeight}).length,columns:getComputedStyle(document.querySelector('.plugin-grid,.team-grid,.support-hero,.release-layout')||document.querySelector('main')).gridTemplateColumns})`);
           if (route === '/plugins/' && density.cards < 3) {
             const debug = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
             fs.writeFileSync(path.join(screenshots, 'density-debug.png'), Buffer.from(debug.data, 'base64'));
@@ -265,8 +286,8 @@ async function verify({ directory, browser, screenshots }) {
             assert.equal(await evaluate("getComputedStyle(document.querySelector('.highlight-panel')).opacity"), '1', '回滚前保留已展示的正式版卡片');
             await evaluate("scrollTo({top:0,behavior:'instant'})");
           }
-          if (route === '/' || route === '/support/transparency/') {
-            assert.ok(await evaluate("!document.querySelector('.supporters ol, .support-pages')"), '首页和公示页不重复展示名单');
+          if (route === '/') {
+            assert.ok(await evaluate("!document.querySelector('.supporters ol, .support-pages')"), '首页不再展示名单');
           }
           if (route === '/support/') {
             assert.ok(await evaluate(`document.querySelector('.support-hero .giving-actions').offsetWidth > 0 && !document.querySelector('.support-hero img[src$="whale.svg"]')`), '打赏区保留渠道入口并移除装饰插画');
