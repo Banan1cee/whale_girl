@@ -85,10 +85,10 @@ async function fetchData(token = process.env.GH_TOKEN) {
   }));
   const feeds = require('./platform-releases').platformFeeds(releases);
   const windows = feeds.windows;
-  // 只读取入选标签的附加数据，旧版没有双包数据时沿用原附件。
+  // Windows 更换运行库时只有完整包，仍需保留正式清单里的新标识。
   for (const feed of [windows, feeds.docker]) {
     const item = releases.find(r => r.tag_name === feed.tag);
-    if (!item || !feed.packages.slim) continue;
+    if (!item || !(feed.platform === 'windows' ? feed.packages.full : feed.packages.slim)) continue;
     const name = feed.platform === 'windows' ? 'release-manifest.json' : 'docker-images.json';
     const asset = item.assets.find(a => a.name === name);
     if (!asset || asset.size > 524288) continue;
