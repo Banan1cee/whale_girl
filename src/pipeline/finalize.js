@@ -1,5 +1,16 @@
 'use strict';
 
+const { FRIENDLY } = require('../llm/client');
+
+// 模型把内部 DSML 工具调用标记当正文吐出来时（完整、截断、前面带普通文字都算），
+// 不能落库也不能拆成气泡发出去。竖线可能是全角或半角，截图里的形态两侧还带空格。
+// 必须同时出现「<」「竖线」「DSML」「竖线」才算标记，普通的 <、| 或提到 DSML 的句子不受影响。
+const DSML_MARKUP = /<\s*\/?\s*[｜|]\s*DSML\s*[｜|]/i;
+
+function containsDsmlMarkup(text) {
+  return DSML_MARKUP.test(String(text == null ? '' : text));
+}
+
 function splitActionControlMarks(input, { stripSilenceMark, stripStickerMarks, stripPatMark }) {
   let text = String(input == null ? '' : input);
   const silence = stripSilenceMark(text);
@@ -22,12 +33,21 @@ function stripActionControlMarks(input, strips) {
 function createFinalizer({ persona, stripInternalTimestamps, stripSilenceMark, stripStickerMarks, stripPatMark, isFeatureOn, describeError }) {
   const strips = { stripSilenceMark, stripStickerMarks, stripPatMark };
   function finalize(decision, text, { error = false, hostActions = null } = {}) {
+    let failed = error;
     if (!decision?.key) return [];
     decision.finalText = '';
+    // 在解析动作标记、落库、截断和拆分气泡之前检查原文，命中就整条换成失败提示，
+    // 泄漏内容里的表情、拍一拍或静默标记也不会触发动作。
+    const dsmlLeaked = containsDsmlMarkup(text);
+    if (dsmlLeaked) {
+      this.logger?.warn?.('[finalize] stage=dsml_leak 拦截内部工具调用标记，改发失败提示');
+      text = FRIENDLY.default;
+      failed = true;
+    }
     // 插件可以修改正文，但只有宿主原始回复的标记能触发动作。
     const parsed = splitActionControlMarks(stripInternalTimestamps(text), strips);
     text = parsed.text;
-    const { silenceMinutes, stickerCategory, pat: patRequested } = hostActions || parsed;
+    const { silenceMinutes, stickerCategory, pat: patRequested } = dsmlLeaked ? {} : (hostActions || parsed);
     if (silenceMinutes) this.applyModelSilence(decision, silenceMinutes);
     if (stickerCategory) decision.stickerCategory = stickerCategory;
     // 开关语义走 features.isOn：默认值、字符串 "false"、缺字段都由登记表统一裁决。
@@ -66,9 +86,9 @@ function createFinalizer({ persona, stripInternalTimestamps, stripSilenceMark, s
         replyToUserId: msg.senderId,
         text: storeText,
         ts: this.now().getTime(),
-        error,
+        failed,
       });
-      if (!error && saved?.seq && decision.nativeLinkCalls) {
+      if (!failed && saved?.seq && decision.nativeLinkCalls) {
         const token = Symbol();
         saved[this.nativeLinkTag] = token;
         this.nativeLinkHistory.delete(decision.key);
@@ -78,7 +98,7 @@ function createFinalizer({ persona, stripInternalTimestamps, stripSilenceMark, s
     } catch (err) {
       this.logger && this.logger.error('写入回复失败（照常发送）：' + describeError(err));
     }
-    if (!error && decision.generatedTitle) {
+    if (!failed && decision.generatedTitle) {
       try { this.store.setGeneratedTitle?.(decision.key, decision.generatedTitle); }
       catch (err) { this.logger?.warn('保存会话标题失败：' + describeError(err)); }
     }
