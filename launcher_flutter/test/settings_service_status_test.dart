@@ -80,4 +80,26 @@ void main() {
         }),
         '接口调用成功');
   });
+
+  test('failed test result returns readable reason and troubleshooting hint', () {
+    final failed = <String, dynamic>{
+      'ok': false,
+      'error': '401 Unauthorized',
+    };
+    expect(isServiceTestOk(failed), isFalse);
+    expect(formatServiceTestStatus(failed), '401 Unauthorized');
+    final feedback = formatServiceTestFeedback(failed);
+    expect(feedback, contains('401 Unauthorized'));
+    expect(feedback, contains('排查建议'));
+    final errText = formatServiceTestError(StateError('timeout'));
+    expect(errText, contains('timeout'));
+    expect(errText, contains('排查建议'));
+    expect(isServiceTestOk(<String, dynamic>{'ok': true}), isTrue);
+    expect(
+        formatServiceTestFeedback(<String, dynamic>{
+          'ok': true,
+          'probe': <String, dynamic>{'ok': true, 'sample': '你好'},
+        }),
+        '接口调用成功 你好');
+  });
 }

@@ -34,12 +34,34 @@ String formatServiceTestStatus(Map<String, dynamic> result) {
   final message = pick('message');
   final sample = pick('sample');
   final probeText = probe is String ? probe.trim() : '';
+  final ok = result['ok'] == true ||
+      (result['ok'] == null &&
+          (nested['ok'] == true || message.isNotEmpty || probeText.isNotEmpty));
+  final error = pick('error');
+  final fallback = ok ? '接口调用成功' : (error.isNotEmpty ? error : '接口测试未通过');
   final base = message.isNotEmpty
       ? message
       : probeText.isNotEmpty
           ? probeText
-          : '接口调用成功';
+          : fallback;
   return sample.isEmpty ? base : '$base $sample';
+}
+
+bool isServiceTestOk(Map<String, dynamic> result) {
+  if (result.containsKey('ok')) return result['ok'] == true;
+  final probe = result['probe'];
+  if (probe is Map && probe.containsKey('ok')) return probe['ok'] == true;
+  return true;
+}
+
+String formatServiceTestFeedback(Map<String, dynamic> result) {
+  final summary = formatServiceTestStatus(result);
+  if (isServiceTestOk(result)) return summary;
+  return '$summary\n排查建议：请核对 API Key、模型名称、接口地址与网络或代理设置后重试。';
+}
+
+String formatServiceTestError(Object error) {
+  return '测试失败：$error\n排查建议：请核对 API Key、模型名称、接口地址、服务余额与网络或代理设置后重试。';
 }
 
 class SettingsPage extends StatefulWidget {
@@ -96,6 +118,10 @@ class _SettingsPageState extends State<SettingsPage> {
   int _advancedTab = -1;
   bool _loading = true;
   bool _busy = false;
+  bool _testingService = false;
+  int? _testResultTab;
+  bool? _testResultOk;
+  String _testResultText = '';
   bool _thinking = false;
   bool _memoryBusy = false;
   String _memoryStatus = '';
@@ -711,6 +737,10 @@ class _SettingsPageState extends State<SettingsPage> {
       if (mounted) {
         setState(() {
           _busy = true;
+          _testingService = true;
+          _testResultTab = tab;
+          _testResultOk = null;
+          _testResultText = '正在测试连接…';
           _status = '正在测试接口…';
         });
       }
@@ -723,12 +753,30 @@ class _SettingsPageState extends State<SettingsPage> {
             .testService('deepseek', {'provider': 'deepseek'}),
       };
       if (mounted) {
-        setState(() => _status = formatServiceTestStatus(result));
+        final ok = isServiceTestOk(result);
+        setState(() {
+          _testResultTab = tab;
+          _testResultOk = ok;
+          _testResultText = formatServiceTestFeedback(result);
+          _status = formatServiceTestStatus(result);
+        });
       }
     } catch (error) {
-      if (mounted) setState(() => _status = '测试失败：$error');
+      if (mounted) {
+        setState(() {
+          _testResultTab = tab;
+          _testResultOk = false;
+          _testResultText = formatServiceTestError(error);
+          _status = '测试失败：$error';
+        });
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _testingService = false;
+          _busy = false;
+        });
+      }
     }
   }
 
@@ -1067,13 +1115,15 @@ class _SettingsPageState extends State<SettingsPage> {
                       .contains('test') !=
                   true)
                 LauncherButton(
-                  _tab == 1
-                      ? '测试视觉'
-                      : _tab == 2
-                          ? '测试语音'
-                          : _tab == 3
-                              ? '测试搜索'
-                              : '测试连接',
+                  _testingService
+                      ? '测试中…'
+                      : _tab == 1
+                          ? '测试视觉'
+                          : _tab == 2
+                              ? '测试语音'
+                              : _tab == 3
+                                  ? '测试搜索'
+                                  : '测试连接',
                   icon: Icons.network_check,
                   onPressed: _busy
                       ? null
@@ -1083,6 +1133,59 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
             ],
           ),
+          if (_testResultText.isNotEmpty && _testResultTab == _tab) ...<Widget>[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: colors.fieldBg,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _testResultOk == null
+                      ? colors.line
+                      : _testResultOk!
+                          ? colors.ok
+                          : colors.bad,
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  if (_testResultOk == null)
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colors.accent,
+                      ),
+                    )
+                  else
+                    Icon(
+                      _testResultOk!
+                          ? Icons.check_circle_outline
+                          : Icons.error_outline,
+                      size: 16,
+                      color: _testResultOk! ? colors.ok : colors.bad,
+                    ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SelectableText(
+                      _testResultText,
+                      style: TextStyle(
+                        fontSize: LauncherTokens.body,
+                        color: _testResultOk == null
+                            ? colors.text2
+                            : _testResultOk!
+                                ? colors.ok
+                                : colors.bad,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
