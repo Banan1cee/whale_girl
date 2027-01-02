@@ -1035,6 +1035,49 @@ class InputChannelTests(unittest.TestCase):
         # Win32 SET 的布尔值在 uiParam。只广播本次变化，不写用户配置。
         self.assertEqual(calls, [(0x0047, 1, True, 0x02), (0x0046, 0, False, 0)])
 
+    def test_inline_face_trailing_newline_passes_draft_key_and_clears(self):
+        text = '你好[捂脸]'
+        rendered = '你好\ufffc\n'
+        state = {'value': rendered, 'set_values': []}
+
+        class FakeLegacy:
+            @property
+            def Value(self):
+                return state['value']
+
+            def SetValue(self, v):
+                state['set_values'].append(v)
+                state['value'] = v
+
+        class FakeEdit:
+            Name = '输入'
+
+            def GetRuntimeId(self):
+                return (1, 2, 3)
+
+            def GetLegacyIAccessiblePattern(self):
+                return FakeLegacy()
+
+        class FakeRoot:
+            NativeWindowHandle = 4242
+            ProcessId = 999
+
+        typed = dict(ctrl=FakeRoot(), edit=FakeEdit(), chat='测试群',
+                     value=rendered, send_xy=(10, 10), send_button=None, nodes=[1] * 160)
+        empty = dict(typed, value='\n')
+        key = bg._composer_key(4242, typed)
+        with patch.object(bg, 'read_ui', side_effect=[typed, typed, empty]), \
+                patch.object(bg.time, 'sleep', return_value=None):
+            self.assertTrue(bg._clear_own_text(4242, key, text, None, lambda: False))
+        self.assertEqual(state['set_values'], [''])
+        edited = dict(typed, value='你好\ufffc多出来的字\n')
+        state['value'] = edited['value']
+        state['set_values'].clear()
+        with patch.object(bg, 'read_ui', return_value=edited), \
+                patch.object(bg.time, 'sleep', return_value=None):
+            self.assertFalse(bg._clear_own_text(4242, key, text, None, lambda: False))
+        self.assertEqual(state['set_values'], [])
+
 
 if __name__ == '__main__':
     unittest.main()
