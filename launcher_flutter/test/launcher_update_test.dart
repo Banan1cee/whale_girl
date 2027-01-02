@@ -9,6 +9,8 @@ import 'package:whale_launcher/data/api/launcher_update.dart';
 import 'package:whale_launcher/data/api/launcher_update_policy.dart';
 import 'package:whale_launcher/data/api/remote_feed.dart';
 
+import 'support/windows_update_http.dart';
+
 void main() {
   late Directory downloads;
   setUp(() async {
@@ -68,7 +70,7 @@ void main() {
 
   const release = LauncherUpdate('4.4.1', 1, '摘要');
   const name = 'whale-girl-4.4.1-setup.exe';
-  final bytes = utf8.encode('fake installer');
+  final bytes = utf8.encode('fake installer' * 32);
   final hash = sha256.convert(bytes).toString();
 
   test('Windows hotfix uses the restored repository for checksum and setup',
@@ -95,14 +97,14 @@ void main() {
       requests.add(req.url.toString());
       return req.url.path.endsWith('SHA256SUMS.txt')
           ? http.Response('$hash  $file', 200)
-          : http.Response.bytes(bytes, 200);
+          : rangeResponse(req, bytes);
     });
     final setup = await WindowsUpdate(update, client, downloads: downloads)
         .download((_) {});
-    expect(requests, [
-      '$base/download/$tag/SHA256SUMS.txt',
-      '$base/download/$tag/$file',
-    ]);
+    expect(requests.first, '$base/download/$tag/SHA256SUMS.txt');
+    expect(
+        requests.skip(1), everyElement(endsWith('$base/download/$tag/$file')));
+    expect(requests, hasLength(1 + downloadHosts.length + 32));
     expect(await setup.file.readAsBytes(), bytes);
   });
 
@@ -170,7 +172,7 @@ void main() {
       'python/python312.zip',
       'python/Lib/site-packages/wechatauto/__init__.py'
     ]) {
-      await write(path, 'fake installer');
+      await write(path, 'fake installer' * 32);
     }
     const slim = 'whale-girl-4.4.1-slim.exe';
     final update = LauncherUpdate('4.4.1', 1, '', '', 0, hash);
@@ -180,7 +182,7 @@ void main() {
       final client = MockClient((req) async => req.url.path.endsWith('.txt')
           ? http.Response(
               includeSlim ? '$hash  $name\n$hash  $slim' : '$hash  $name', 200)
-          : http.Response.bytes(bytes, 200));
+          : rangeResponse(req, bytes));
       final installer = await WindowsUpdate(
               size == null
                   ? update
@@ -212,26 +214,30 @@ void main() {
       if (request.url.host == 'github.com') {
         return http.Response('corrupt', 200);
       }
-      return http.Response.bytes(bytes, 200);
+      return rangeResponse(request, bytes);
     });
     final setup = await WindowsUpdate(release, client, downloads: downloads)
         .download((_) {});
     expect(await setup.file.readAsBytes(), bytes);
   });
 
-  test('download reports bytes without content length', () async {
+  test('未声明 Content-Length 时按分片总长报告进度', () async {
     final messages = <String>[];
-    final client = MockClient.streaming((request, body) async =>
-        http.StreamedResponse(
-            Stream.value(request.url.path.endsWith('.txt')
-                ? utf8.encode('$hash  $name')
-                : bytes),
-            200));
+    final client = MockClient.streaming((request, body) async {
+      if (request.url.path.endsWith('.txt')) {
+        return http.StreamedResponse(
+            Stream.value(utf8.encode('$hash  $name')), 200);
+      }
+      final part = rangeResponse(request, bytes);
+      return http.StreamedResponse(Stream.value(part.bodyBytes), 206,
+          headers: {'content-range': part.headers['content-range']!});
+    });
     addTearDown(client.close);
     await WindowsUpdate(release, client, downloads: downloads)
         .download(messages.add);
-    expect(messages, contains('正在连接官方下载源…'));
-    expect(messages.any((m) => m.contains('MB（总大小未知）')), isTrue);
+    expect(messages.any((m) => m.contains('自动测速')), isTrue);
+    expect(messages.any((m) => m.contains('100%') && m.contains('32 路并发')),
+        isTrue);
   });
 
   test('mismatched, conflicting and missing checksums fail closed', () async {

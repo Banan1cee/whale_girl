@@ -11,6 +11,8 @@ import 'package:whale_launcher/data/api/launcher_update.dart';
 import 'package:whale_launcher/data/api/windows_installer.dart';
 import 'package:whale_launcher/data/api/windows_update.dart';
 
+import 'support/windows_update_http.dart';
+
 void main() {
   late Directory downloads;
   setUp(() async {
@@ -20,8 +22,8 @@ void main() {
 
   const full = 'whale-girl-4.6.3.1-setup.exe';
   const slim = 'whale-girl-4.6.3.1-slim.exe';
-  final data = utf8.encode('full installer');
-  final small = utf8.encode('slim installer');
+  final data = utf8.encode('full installer' * 32);
+  final small = utf8.encode('slim installer' * 16);
   final hash = sha256.convert(data).toString();
   final slimHash = sha256.convert(small).toString();
   final sums = '$hash  $full\n$slimHash  $slim';
@@ -98,7 +100,7 @@ void main() {
     final client = MockClient((r) async {
       if (r.url.path.endsWith('.txt')) return http.Response(sums, 200);
       expect(r.url.path, endsWith(full));
-      return http.Response.bytes(data, 200);
+      return rangeResponse(r, data);
     });
     await checkFull(WindowsUpdate(update, client, downloads: downloads)
         .download((_) {}, root: dir.path));
@@ -109,7 +111,7 @@ void main() {
     final client = MockClient((r) async {
       if (r.url.path.endsWith('.txt')) return http.Response(sums, 200);
       requests++;
-      return http.Response.bytes(data, 200);
+      return rangeResponse(r, data);
     });
     final first = await WindowsUpdate(update, client, downloads: downloads)
         .download((_) {});
@@ -117,7 +119,7 @@ void main() {
         .download((_) {});
     expect(first.file.parent.path, downloads.path);
     expect(second.file.path, first.file.path);
-    expect(requests, 1);
+    expect(requests, downloadHosts.length + 32);
   });
 
   test('下载目录同名文件校验失败时保留原件，旧清单也能复用新文件', () async {
@@ -126,13 +128,10 @@ void main() {
     var requests = 0;
     final client = MockClient((r) async {
       if (r.url.path.endsWith('.txt')) return http.Response(sums, 200);
-      expect(r.url.host, 'ghproxy.net');
-      expect(r.headers['range'], isNull);
       requests++;
-      return http.Response.bytes(data, 200);
+      return rangeResponse(r, data);
     });
-    final first = await WindowsUpdate(update, client,
-            downloads: downloads, source: UpdateSource.net, accelerate: false)
+    final first = await WindowsUpdate(update, client, downloads: downloads)
         .download((_) {});
     expect(first.file.path, isNot(other.path));
     expect(await other.readAsBytes(), List.filled(data.length, 1));
@@ -141,7 +140,7 @@ void main() {
             downloads: downloads)
         .download((_) {});
     expect(legacy.file.path, first.file.path);
-    expect(requests, 1);
+    expect(requests, downloadHosts.length + 32);
     expect(downloads.listSync(), hasLength(2));
   });
 
@@ -157,64 +156,58 @@ void main() {
         throwsFormatException);
   });
 
-  for (final mode in ['bad range', 'cancel', 'disabled', 'ignore', 'legacy']) {
-    test('手动指定镜像，分片与单连接不混写：$mode', () async {
-      final bytes = Uint8List(8 * 1024 * 1024 + 1)..last = 23;
+  for (final mode in ['small', 'legacy', 'ignore', 'invalid', 'cancel']) {
+    test('每次测速且固定 32 路，从不退回单连接：$mode', () async {
+      final bytes = Uint8List(1024 * 1024 + 7)..last = 23;
       final digest = sha256.convert(bytes).toString();
       final release = LauncherUpdate(
           '4.6.3.1', 1, '', '', 28, hash, 'windows', full, {
         if (mode != 'legacy') 'full': ReleasePackage(full, bytes.length, digest)
       });
-      var segments = 0, singles = 0, probes = 0;
+      final probes = <String>{};
+      final segments = <String>{};
       var cancelled = false;
       final client = MockClient((r) async {
         if (r.url.path.endsWith('.txt')) {
           expect(r.url.host, 'github.com');
           return http.Response('$digest  $full', 200);
         }
-        expect(r.url.host, 'gh-proxy.com');
-        final range = r.headers['range'];
-        if (range == null) {
-          singles++;
-          return http.Response.bytes(bytes, 200);
-        }
-        final parts = range.substring(6).split('-').map(int.parse).toList();
-        final start = parts.first, end = parts.last;
-        if (end == 262143) {
-          probes++;
+        expect(r.headers['range'], isNotNull, reason: '禁止单连接整包下载');
+        if (isProbe(r)) {
+          probes.add(r.url.host);
           if (mode == 'ignore') return http.Response.bytes(bytes, 200);
+          if (r.url.host != 'gh-proxy.com') return http.Response('', 503);
         } else {
-          segments++;
+          expect(r.url.host, 'gh-proxy.com');
+          segments.add(r.headers['range']!);
           if (mode == 'cancel') cancelled = true;
-          if (mode == 'bad range' && end == bytes.length - 1) {
+          if (mode == 'invalid') {
             return http.Response.bytes([0], 206,
                 headers: {'content-range': 'bytes 0-0/1'});
           }
         }
-        return http.Response.bytes(
-            Uint8List.sublistView(bytes, start, end + 1), 206,
-            headers: {'content-range': 'bytes $start-$end/${bytes.length}'});
+        return rangeResponse(r, bytes);
       });
+      final events = <String>[];
       final result = WindowsUpdate(release, client,
-              downloads: downloads,
-              source: UpdateSource.proxy,
-              cancelled: () => cancelled,
-              accelerate: mode != 'disabled')
-          .download((_) {});
-      if (mode == 'cancel') {
+          downloads: downloads,
+          cancelled: () => cancelled).download(events.add);
+      if (['cancel', 'invalid', 'ignore'].contains(mode)) {
         await expectLater(
             result,
-            throwsA(isA<FormatException>()
-                .having((e) => e.message, 'message', contains('取消'))));
+            throwsA(isA<FormatException>().having((e) => e.message, 'reason',
+                contains(mode == 'cancel' ? '取消' : '分片'))));
         expect(downloads.listSync(), isEmpty);
       } else {
         final file = (await result).file;
         expect((await sha256.bind(file.openRead()).first).toString(), digest);
         expect(downloads.listSync(), hasLength(1));
+        expect(events.any((m) => m.contains('32 路并发')), isTrue);
       }
-      expect(probes, mode == 'disabled' ? 0 : 1);
-      expect(segments > 0, ['cancel', 'bad range', 'legacy'].contains(mode));
-      expect(singles, mode == 'cancel' || mode == 'legacy' ? 0 : 1);
+      expect(probes, downloadHosts);
+      if (mode != 'cancel') {
+        expect(segments, hasLength(mode == 'ignore' ? 0 : 32));
+      }
     });
   }
 
@@ -335,12 +328,12 @@ void main() {
       final client = MockClient((request) async {
         if (request.url.path.endsWith('.txt')) return http.Response(sums, 200);
         final filename = request.url.pathSegments.last;
-        requested.add(filename);
-        return http.Response.bytes(filename == slim ? small : data, 200);
+        if (!isProbe(request)) requested.add(filename);
+        return rangeResponse(request, filename == slim ? small : data);
       });
       final file = await WindowsUpdate(update, client, downloads: downloads)
           .download((_) {}, root: dir.path);
-      expect(requested, [reuse ? slim : full]);
+      expect(requested, List.filled(32, reuse ? slim : full));
       expect(await file.file.readAsBytes(), reuse ? small : data);
     });
   }
@@ -355,7 +348,7 @@ void main() {
       if (request.url.path.endsWith('.txt')) return http.Response(sums, 200);
       if (request.url.path.endsWith(slim)) return http.Response('', 503);
       expect(request.url.path, endsWith(full));
-      return http.Response.bytes(data, 200);
+      return rangeResponse(request, data);
     });
     var switched = 0;
     await checkFull(WindowsUpdate(legacy, client, downloads: downloads)
@@ -375,53 +368,61 @@ void main() {
       attempts.add(r.url.host);
       if (r.url.path.endsWith(slim)) return http.Response('', 503);
       expect(r.url.path, endsWith(full));
-      expect(r.headers['range'], isNull);
-      return http.Response.bytes(data, 200);
+      expect(r.headers['range'], isNotNull);
+      return rangeResponse(r, data);
     });
     final events = <String>[];
     await checkFull(WindowsUpdate(update, client, downloads: downloads)
         .download(events.add, root: dir.path));
-    expect(attempts.length, inInclusiveRange(3, 7));
+    expect(attempts.length, downloadHosts.length * 2 + 32);
     expect(events.any((event) => event.contains('完整包')), isTrue);
   });
 
-  for (final mode in ['resume', 'ignore range', 'bad range']) {
-    test('interrupted transfer: $mode', () async {
-      var n = 0;
+  for (final mode in ['resume', 'ignore range', 'bad range', 'truncated']) {
+    test('分片中断只补当前缺口，源异常时用下一个源重新并发：$mode', () async {
+      final parts = <String, List<String>>{};
+      final end = data.length ~/ 32 - 1;
       final client = MockClient.streaming((r, body) async {
         if (r.url.path.endsWith('.txt')) {
           return http.StreamedResponse(Stream.value(utf8.encode(sums)), 200);
         }
-        n++;
-        if (n == 1) {
-          Stream<List<int>> interrupted() async* {
-            yield data.sublist(0, 5);
-            throw const SocketException('connection reset');
-          }
+        final reply = rangeResponse(r, data);
+        final headers = {'content-range': reply.headers['content-range']!};
+        if (!isProbe(r)) {
+          final range = r.headers['range']!;
+          (parts[r.url.host] ??= []).add(range);
+          if (r.url.host == parts.keys.first) {
+            if (range == 'bytes=0-$end') {
+              Stream<List<int>> interrupted() async* {
+                yield data.sublist(0, 5);
+                if (mode != 'truncated') {
+                  throw const SocketException('connection reset');
+                }
+              }
 
-          return http.StreamedResponse(interrupted(), 200,
-              contentLength: data.length);
-        }
-        if (n == 2) {
-          expect(r.headers['range'], 'bytes=5-');
-          if (mode != 'ignore range') {
-            final start = mode == 'resume' ? 5 : 4;
-            return http.StreamedResponse(Stream.value(data.sublist(start)), 206,
-                headers: {
-                  'content-range':
-                      'bytes $start-${data.length - 1}/${data.length}'
-                },
-                contentLength: data.length - start);
+              return http.StreamedResponse(interrupted(), 206,
+                  headers: headers);
+            }
+            if (range == 'bytes=5-$end') {
+              if (mode == 'ignore range') {
+                return http.StreamedResponse(Stream.value(data), 200);
+              }
+              if (mode == 'bad range') {
+                headers['content-range'] = 'bytes 4-$end/${data.length}';
+              }
+            }
           }
-        } else {
-          expect(r.headers['range'], isNull);
         }
-        return http.StreamedResponse(Stream.value(data), 200,
-            contentLength: data.length);
+        return http.StreamedResponse(Stream.value(reply.bodyBytes), 206,
+            headers: headers);
       });
       await checkFull(
           WindowsUpdate(update, client, downloads: downloads).download((_) {}));
-      expect(n, mode == 'bad range' ? 3 : 2);
+      expect(parts.values.first, contains('bytes=5-$end'));
+      expect(parts.values.first, hasLength(33));
+      final switched = mode == 'ignore range' || mode == 'bad range';
+      expect(parts, hasLength(switched ? 2 : 1));
+      if (switched) expect(parts.values.last, hasLength(32));
     });
   }
 
@@ -450,7 +451,7 @@ void main() {
         WindowsUpdate(update, client, downloads: downloads).download((_) {}),
         throwsA(isA<FormatException>().having((e) => e.message, 'reason',
             allOf(contains('文件'), isNot(contains('private'))))));
-    expect(attempts, 1);
+    expect(attempts, downloadHosts.length);
   });
 
   test('cancel during a failed slim request stops retries and fallback',
@@ -473,7 +474,7 @@ void main() {
                     fail('cancelled download must not switch packages')),
         throwsA(isA<FormatException>()
             .having((e) => e.message, 'reason', contains('取消'))));
-    expect(calls, 1);
+    expect(calls, inInclusiveRange(1, downloadHosts.length));
   });
 
   test(
@@ -506,7 +507,7 @@ void main() {
         expect(r.url.host, 'github.com');
         return http.Response(sums, 200);
       }
-      return http.Response.bytes(List.filled(data.length, 0), 200);
+      return rangeResponse(r, List.filled(data.length, 0));
     });
     await expectLater(
         WindowsUpdate(update, client, downloads: downloads).download((_) {}),
@@ -514,41 +515,46 @@ void main() {
             .having((e) => e.message, 'reason', contains('SHA-256'))));
   });
 
-  test('a truncated chunked response resumes with the next source', () async {
+  test('测速响应被截断或忽略 Range 时淘汰该源，不用单连接补整包', () async {
     var calls = 0;
     final client = MockClient.streaming((r, body) async {
       if (r.url.path.endsWith('.txt')) {
         return http.StreamedResponse(Stream.value(utf8.encode(sums)), 200);
       }
-      calls++;
-      if (calls == 1) {
-        return http.StreamedResponse(Stream.value(data.sublist(0, 2)), 200);
+      final reply = rangeResponse(r, data);
+      if (isProbe(r)) {
+        if (r.url.host == 'github.com') {
+          return http.StreamedResponse(Stream.value(data.sublist(0, 2)), 206,
+              headers: {'content-range': reply.headers['content-range']!});
+        }
+        if (r.url.host == 'gh-proxy.com') throw TimeoutException('offline');
+        if (r.url.host == 'ghfast.top') {
+          return http.StreamedResponse(Stream.value(data), 200);
+        }
+      } else {
+        expect(r.url.host, 'ghproxy.net');
+        calls++;
       }
-      expect(r.headers['range'], 'bytes=2-');
-      if (calls == 2) throw TimeoutException('offline');
-      expect(r.url.host, isNot('github.com'));
-      return http.StreamedResponse(Stream.value(data.sublist(2)), 206,
-          headers: {
-            'content-range': 'bytes 2-${data.length - 1}/${data.length}'
-          });
+      return http.StreamedResponse(Stream.value(reply.bodyBytes), 206,
+          headers: {'content-range': reply.headers['content-range']!});
     });
     await checkFull(
         WindowsUpdate(update, client, downloads: downloads).download((_) {}));
-    expect(calls, 3);
+    expect(calls, 32);
   });
 
   test('a transient checksum error retries the pinned Windows release',
       () async {
     var reads = 0;
     final client = MockClient((r) async {
-      expect(r.url.host, 'github.com');
       expect(r.url.path, contains('/download/windows-v4.6.3.1/'));
       if (r.url.path.endsWith('.txt')) {
+        expect(r.url.host, 'github.com');
         reads++;
         if (reads == 1) return http.Response('', 503);
         return http.Response(sums, 200);
       }
-      return http.Response.bytes(data, 200);
+      return rangeResponse(r, data);
     });
     await checkFull(
         WindowsUpdate(update, client, downloads: downloads).download((_) {}));

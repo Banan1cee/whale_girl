@@ -9,6 +9,7 @@ import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_update.dart';
 import '../../data/api/launcher_update_policy.dart';
 import '../../data/api/windows_update.dart';
+import '../../data/theme/launcher_theme_package.dart' show contrastRatio;
 import '../../platform/launcher_window.dart';
 import '../tokens/launcher_tokens.dart';
 import 'launcher_links.dart';
@@ -72,10 +73,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
   bool _expanded = false;
   bool _busy = false;
   bool _installing = false;
-  bool _accelerate = true;
-  UpdateSource _source = UpdateSource.automatic;
   String? _fullReason;
-  final _saved = <bool, File>{};
+  File? _saved;
   http.Client? _client;
 
   @override
@@ -93,7 +92,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
   bool _slim = false;
   bool _checking = true;
-  bool _downloadFailed = false;
 
   @override
   void initState() {
@@ -139,92 +137,17 @@ class _UpdateDialogState extends State<UpdateDialog> {
         final pkg = update.packages[slim ? 'slim' : 'full'];
         if (pkg == null) continue;
         final saved = await WindowsUpdate.cached(dir, pkg);
-        if (saved != null) _saved[slim] = saved;
-      }
-      if (!_saved.containsKey(_slim) && _saved.containsKey(false)) {
-        _slim = false;
+        if (saved != null) {
+          _saved = saved;
+          _slim = slim;
+          break;
+        }
       }
     } catch (_) {
       // 清单错误由弹窗统一展示。目录暂时不可用时，点击更新会重试定位并提示原因。
     } finally {
       if (mounted) setState(() => _checking = false);
     }
-  }
-
-  Widget _windowsOptions(LauncherUpdate update) {
-    final saved = _saved[_slim];
-    Widget package(bool slim) {
-      final pkg = update.packages[slim ? 'slim' : 'full'];
-      final label = slim ? '精简包' : '完整包';
-      final size = pkg == null
-          ? ''
-          : ' · ${(pkg.bytes / 1048576).toStringAsFixed(1)} MiB';
-      final disabled = slim && _fullReason != null;
-      return Opacity(
-        opacity: disabled ? .5 : 1,
-        child: LauncherChip(
-          label: '$label$size',
-          selected: _slim == slim,
-          icon: _slim == slim ? Icons.check : null,
-          onTap: disabled || _busy
-              ? null
-              : () => setState(() {
-                    _slim = slim;
-                    _downloadFailed = false;
-                    _message = '';
-                  }),
-        ),
-      );
-    }
-
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const SizedBox(height: 12),
-      Wrap(spacing: 8, runSpacing: 6, children: [
-        if (_fullReason == null || update.packages.containsKey('slim'))
-          package(true),
-        package(false),
-      ]),
-      const SizedBox(height: 6),
-      Small(_fullReason != null
-          ? '$_fullReason，需使用完整包。'
-          : _slim
-              ? '复用本机运行库。精简包下载失败时会自动尝试完整包。'
-              : '完整包会同时更新运行库。'),
-      const SizedBox(height: 10),
-      if (saved == null)
-        Wrap(
-            spacing: 12,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const Small('下载源'),
-              LauncherCombo(
-                value: _source.name,
-                items: [for (final item in UpdateSource.values) item.name],
-                itemLabels: {
-                  for (final item in UpdateSource.values) item.name: item.label
-                },
-                width: 158,
-                autoSave: false,
-                enabled: !_busy,
-                onChanged: (value) {
-                  if (value != null) {
-                    setState(() => _source = UpdateSource.values.byName(value));
-                  }
-                },
-              ),
-              LauncherCheckbox(
-                  value: _accelerate,
-                  label: '多线程加速（最多 32 路）',
-                  enabled: !_busy,
-                  autoSave: false,
-                  onChanged: (value) => setState(() => _accelerate = value)),
-            ])
-      else
-        Small('已下载 ${saved.uri.pathSegments.last}，安装前将再次校验。'),
-      const SizedBox(height: 8),
-      const Small('安装包保留在系统“下载”文件夹。鲸鲸退出后，请确认 Windows 管理员授权，安装成功后自动打开。'),
-    ]);
   }
 
   Future<void> _exitApp() async {
@@ -242,11 +165,14 @@ class _UpdateDialogState extends State<UpdateDialog> {
     await closeLauncherWindow(widget.controller.platform);
   }
 
-  Future<void> _apply(LauncherUpdate release) async {
+  Future<void> _apply(LauncherUpdate release, {bool full = false}) async {
     if (_busy) return;
     setState(() {
       _busy = true;
-      _downloadFailed = false;
+      if (full) {
+        _slim = false;
+        _saved = null;
+      }
       _message = '正在校验更新信息…';
     });
     final client = widget.createClient();
@@ -259,8 +185,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
         release,
         client,
         downloads: dir,
-        source: _source,
-        accelerate: _accelerate,
         log: (message) => widget.controller.appendUiLog('W', '更新 · $message'),
         cancelled: cancelled,
       ).download(
@@ -276,7 +200,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
           });
       if (cancelled()) return;
       setState(() {
-        _saved[_slim] = setup.file;
+        _saved = setup.file;
         _installing = true;
         _message = '下载校验完成，正在保存设置…';
       });
@@ -298,12 +222,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
       });
     } on FormatException catch (error) {
       if (!cancelled()) {
-        _downloadFailed = !_installing;
         _message = error.message;
       }
     } catch (error) {
       if (!cancelled()) {
-        _downloadFailed = !_installing;
         widget.controller.appendUiLog(
             'W', '更新 · ${_installing ? "安装" : "下载"}失败（${error.runtimeType}）');
         _message = _installing ? '未能完成安装，请打开下载目录手动安装。' : '更新失败，请重试或打开发布页手动下载。';
@@ -318,6 +240,43 @@ class _UpdateDialogState extends State<UpdateDialog> {
         });
       }
     }
+  }
+
+  Widget _windowsSummary(
+      BuildContext context, LauncherUpdate update, ReleasePackage? selected) {
+    final colors = LauncherTheme.of(context).colors;
+    final full = update.packages['full'];
+    final saved = _saved;
+    final style = Theme.of(context)
+        .textTheme
+        .bodyMedium!
+        .copyWith(color: colors.muted, height: 1.6);
+    String size(ReleasePackage package) =>
+        '${(package.bytes / 1048576).toStringAsFixed(1)} MiB';
+    final fallback = full == null ? '完整包' : '完整包（${size(full)}）';
+    final reason = _fullReason;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            H2(_slim ? '精简包' : '完整包', role: 'value'),
+            if (selected != null) Label(size(selected), color: colors.text2),
+          ]),
+      const SizedBox(height: 6),
+      if (reason != null) Text('$reason。', style: style),
+      if (saved != null)
+        Text('系统“下载”文件夹中已有 ${saved.uri.pathSegments.last}，安装前会再次校验。',
+            style: style)
+      else ...[
+        if (_slim)
+          Text('复用本机运行库。下载失败时，自动改用$fallback。', style: style)
+        else if (reason == null)
+          Text('同时更新鲸鲸和本机运行库。', style: style),
+        if (!_busy) Text('安装包保留在系统“下载”文件夹。更新完成后，鲸鲸会自动重启。', style: style),
+      ],
+    ]);
   }
 
   String _title(LauncherUpdatePolicy policy, LauncherUpdate? release) {
@@ -338,15 +297,62 @@ class _UpdateDialogState extends State<UpdateDialog> {
         final blocking = policy == LauncherUpdatePolicy.force ||
             policy == LauncherUpdatePolicy.kill;
         final warning = decision?.warning ?? '';
-        final colors = LauncherTheme.of(context).colors;
+        final theme = LauncherTheme.of(context);
+        final colors = theme.colors;
+        final surface = theme.tokens.dialogSurface ?? colors.popupBg;
+        Color ink(Color color) {
+          if (contrastRatio(color, surface) >= 4.5) return color;
+          final toned = Color.lerp(color, colors.text, .2)!;
+          return contrastRatio(toned, surface) >= 4.5 ? toned : colors.text;
+        }
+
         final current = widget.controller.version;
+        final windowsUpdate = Platform.isWindows && release != null;
+        final windowsTitle = windowsUpdate && !blocking;
+        final title = _title(policy, release);
+        final secondary =
+            windowsUpdate ? LauncherButtonKind.top : LauncherButtonKind.ghost;
         final selected = release?.packages[_slim ? 'slim' : 'full'];
         return PopScope(
           canPop: !_busy && !blocking,
           child: LauncherDialog(
             danger: policy == LauncherUpdatePolicy.kill,
-            title: H2(_title(policy, release)),
+            title: windowsTitle
+                ? Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 16,
+                    runSpacing: 6,
+                    children: [
+                        Text(title,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleLarge
+                                ?.copyWith(color: colors.text)),
+                        Text('当前版本 $current',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(color: colors.muted)),
+                      ])
+                : H2(title),
             actions: [
+              if (_message.isNotEmpty)
+                SizedBox(
+                    width: double.infinity,
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Small(_message,
+                              color: _busy ? colors.text2 : ink(colors.bad)),
+                          if (_busy) ...[
+                            const SizedBox(height: 8),
+                            LinearProgressIndicator(value: _downloadProgress),
+                            const SizedBox(height: 8),
+                            const Small('退出后请确认 Windows 管理员授权，安装完成后鲸鲸会自动打开。'),
+                          ],
+                        ])),
               if (_busy && !_installing)
                 LauncherButton('取消下载', onPressed: () {
                   _client?.close();
@@ -366,11 +372,12 @@ class _UpdateDialogState extends State<UpdateDialog> {
                       danger: policy == LauncherUpdatePolicy.kill,
                       onPressed: _exitApp)
                 else
-                  LauncherButton('关闭', onPressed: () => Navigator.pop(context)),
+                  LauncherButton('关闭',
+                      kind: secondary, onPressed: () => Navigator.pop(context)),
                 LauncherButton('打开发布页',
                     kind: blocking && !Platform.isWindows
                         ? LauncherButtonKind.primary
-                        : LauncherButtonKind.ghost,
+                        : secondary,
                     onPressed: () => openLauncherLink(context,
                         release?.releasePage ?? LauncherUpdate.releases)),
                 if (release != null &&
@@ -383,21 +390,16 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           selected == null
                               ? release.downloadUrl
                               : '${LauncherUpdate.releases}/download/${release.platform}-v${release.version}/${selected.name}')),
-                if (_downloadFailed && release != null && Platform.isWindows)
-                  LauncherButton('浏览器下载完整包',
-                      onPressed: () =>
-                          openLauncherLink(context, release.downloadUrl)),
-                if (release != null &&
-                    _slim &&
-                    !_checking &&
-                    !Platform.isWindows)
+                if (release != null && _slim && !_checking)
                   LauncherButton('下载完整包',
-                      onPressed: () =>
-                          openLauncherLink(context, release.downloadUrl)),
-                if (release != null && Platform.isWindows)
-                  LauncherButton('打开下载目录', onPressed: _openDownloads),
+                      onPressed: () => Platform.isWindows
+                          ? _apply(release, full: true)
+                          : openLauncherLink(context, release.downloadUrl)),
+                if (_saved != null && Platform.isWindows)
+                  LauncherButton('打开下载目录',
+                      kind: secondary, onPressed: _openDownloads),
                 if (release != null && Platform.isWindows && !_checking)
-                  LauncherButton(_saved.containsKey(_slim) ? '继续安装' : '立即更新',
+                  LauncherButton(_saved != null ? '继续安装' : '立即更新',
                       kind: LauncherButtonKind.primary,
                       onPressed: () => _apply(release)),
               ],
@@ -413,7 +415,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
                   else if (release == null)
                     Small('当前版本 $current，暂无可用更新。')
                   else ...[
-                    Small('当前版本 $current'),
+                    if (!windowsTitle) Small('当前版本 $current'),
                     if (policy == LauncherUpdatePolicy.kill) ...[
                       const SizedBox(height: 8),
                       SelectableText(
@@ -451,32 +453,38 @@ class _UpdateDialogState extends State<UpdateDialog> {
                                 height: 1.5)),
                       ),
                     ],
-                    const SizedBox(height: 12),
-                    if (_checking)
-                      const Small('正在检查运行环境…')
-                    else if (Platform.isWindows)
-                      _windowsOptions(release)
-                    else if (selected != null) ...[
-                      Small(
-                          '更新方式  ${_slim ? "精简升级" : "完整包"}    下载大小  ${(selected.bytes / 1048576).toStringAsFixed(1)} MiB'),
-                      if (Platform.isLinux)
-                        Small(_slim ? '可以复用已有运行环境' : '使用完整包更新运行环境'),
+                    if (!windowsTitle || warning.isNotEmpty)
+                      const SizedBox(height: 12),
+                    if (release.notes.isNotEmpty)
+                      LauncherMarkdown(data: release.notes),
+                    if (!Platform.isWindows) ...[
+                      if (_checking)
+                        const Small('正在检查运行环境…')
+                      else if (selected != null) ...[
+                        Small(
+                            '更新方式  ${_slim ? "精简升级" : "完整包"}    下载大小  ${(selected.bytes / 1048576).toStringAsFixed(1)} MiB'),
+                        if (Platform.isLinux)
+                          Small(_slim ? '可以复用已有运行环境' : '使用完整包更新运行环境'),
+                      ],
                     ],
-                    if (_message.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Small(_message),
-                    ],
-                    if (_busy) ...[
-                      const SizedBox(height: 6),
-                      LinearProgressIndicator(value: _downloadProgress),
-                    ],
-                    const SizedBox(height: 12),
-                    LauncherMarkdown(data: release.notes),
                     if (release.details.isNotEmpty) ...[
                       LauncherButton(_expanded ? '收起详情' : '详细更新',
+                          kind: secondary,
+                          foregroundColor:
+                              windowsUpdate ? ink(colors.accent) : null,
+                          padding: windowsUpdate ? EdgeInsets.zero : null,
                           onPressed: () =>
                               setState(() => _expanded = !_expanded)),
                       if (_expanded) LauncherMarkdown(data: release.details),
+                    ],
+                    if (Platform.isWindows) ...[
+                      if (release.notes.isNotEmpty ||
+                          release.details.isNotEmpty)
+                        const SizedBox(height: 18),
+                      if (_checking)
+                        const Small('正在检查运行环境…')
+                      else
+                        _windowsSummary(context, release, selected),
                     ],
                   ],
                 ]),

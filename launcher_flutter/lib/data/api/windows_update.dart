@@ -11,27 +11,10 @@ import 'windows_installer.dart';
 
 part 'windows_transfer.dart';
 
-enum UpdateSource {
-  automatic('自动测速', ''),
-  github('GitHub', ''),
-  proxy('gh-proxy.com', 'https://gh-proxy.com/'),
-  net('ghproxy.net', 'https://ghproxy.net/'),
-  fast('ghfast.top', 'https://ghfast.top/');
-
-  const UpdateSource(this.label, this.prefix);
-  final String label, prefix;
-}
-
 class WindowsUpdate {
   WindowsUpdate(this.release, this.client,
-      {required this.downloads,
-      this.log,
-      this.cancelled,
-      this.source = UpdateSource.automatic,
-      this.accelerate = true});
+      {required this.downloads, this.log, this.cancelled});
   final Directory downloads;
-  final UpdateSource source;
-  final bool accelerate;
   final void Function(String)? log;
   final bool Function()? cancelled;
   final LauncherUpdate release;
@@ -65,9 +48,7 @@ class WindowsUpdate {
     final request = http.AbortableRequest('GET', Uri.parse(url),
         abortTrigger: abort.future);
     request.headers['Accept-Encoding'] = 'identity';
-    if (offset > 0 || end != null) {
-      request.headers['Range'] = 'bytes=$offset-${end ?? ""}';
-    }
+    if (end != null) request.headers['Range'] = 'bytes=$offset-$end';
     final response = await client.send(request).timeout(
       timeout,
       onTimeout: () {
@@ -75,9 +56,9 @@ class WindowsUpdate {
         throw TimeoutException('连接超时');
       },
     );
-    if (response.statusCode != 200 &&
-        !((offset > 0 || end != null) && response.statusCode == 206)) {
+    if (response.statusCode != (end == null ? 200 : 206)) {
       await response.stream.listen(null).cancel();
+      if (response.statusCode == 200) throw const HttpException('不支持分片');
       throw HttpException('HTTP ${response.statusCode}');
     }
     return response;
@@ -87,7 +68,9 @@ class WindowsUpdate {
   static String _reason(Exception error) {
     if (error is TimeoutException) return '下载超时';
     if (error is HttpException &&
-        RegExp(r'^HTTP \d{3}$').hasMatch(error.message)) {
+        (RegExp(r'^HTTP \d{3}$').hasMatch(error.message) ||
+            const {'不支持分片', '分片范围不匹配', '分片过长', '分片不完整'}
+                .contains(error.message))) {
       return error.message;
     }
     if (error is HandshakeException) return '安全连接失败';
