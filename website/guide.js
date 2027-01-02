@@ -14,6 +14,7 @@
     return { link, heading, parts, text };
   });
   const groups = [...nav.querySelectorAll('strong')];
+  const panel = nav.querySelector('#guide-index');
   function filter() {
     const query = search.value.trim().toLowerCase();
     for (const { link, text } of topics) link.hidden = !text.includes(query);
@@ -23,10 +24,11 @@
       group.hidden = !node?.matches('a');
     }
     nav.querySelector('[role="status"]').hidden = topics.some(item => !item.link.hidden);
-    nav.scrollTop = 0;
+    (mobile.matches ? panel : nav).scrollTop = 0;
   }
   function expand(open) {
     toggle.setAttribute('aria-expanded', String(open));
+    panel.inert = mobile.matches && !open;
     if (!open) {
       search.value = '';
       filter();
@@ -34,6 +36,7 @@
   }
   toggle.hidden = search.hidden = false;
   nav.classList.add('enhanced');
+  expand(false);
   toggle.addEventListener('click', () => expand(toggle.getAttribute('aria-expanded') !== 'true'));
   mobile.addEventListener('change', () => expand(false));
   search.addEventListener('input', filter);
@@ -72,7 +75,10 @@
     if (mobile.matches || search.value || nav.contains(document.activeElement)) return;
     const box = active.link.getBoundingClientRect();
     const bounds = nav.getBoundingClientRect();
-    if (box.top < bounds.top + search.offsetHeight || box.bottom > bounds.bottom) nav.scrollTop += box.top - bounds.top - bounds.height / 2;
+    if (box.top < bounds.top + search.offsetHeight || box.bottom > bounds.bottom) {
+      nav.scrollTo({ top: nav.scrollTop + box.top - bounds.top - bounds.height / 2,
+        behavior: window.WhaleSiteMotion?.paused ? 'instant' : 'smooth' });
+    }
   }
   addEventListener('scroll', locate, { passive: true });
   addEventListener('resize', locate);

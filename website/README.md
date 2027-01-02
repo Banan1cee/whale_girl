@@ -19,15 +19,14 @@
 - `polish.css`：全站暗色对比度、信息页共享品牌标识与状态动效令牌；见下方主题和动效规范。
 - `guide.css`、`guide.js` 仅用于使用教程。目录从 `scripts/build-website.js` 的二、三级标题生成，保留标题 ID 以兼容已有链接。搜索在浏览器内完成，无 JavaScript 仍可使用目录与正文。
 - `site.js`：所有页面共用的主题和导航；筛选、目录排序与列表重排渐进增强，无 JavaScript 时信息与链接仍可阅读。
-- `site-motion.js`：所有页面共用的海流背景、入场／离场、可打断的状态过渡、指针／按压反馈、筛选重排、站内导航、主题切换、展开／收起、暂停与系统减少动态效果；首页叙事同步公共开关。
+- `site-motion.js`：所有页面共用的卡片入场、菜单、按压反馈、筛选重排、主题切换和折叠动效，支持系统减少动态效果。
 - `content/support.json`：支持页文案、链接／二维码渠道、排序、启停、常见问题与非资金贡献方式。新增渠道只改配置和上传图片，不改页面生成脚本。
 - `content/contributors.json` 保存两个仓库中已合并 PR 和已关闭 Issue 的作者快照。Pages 构建时用已认证的 GitHub CLI 运行 `node scripts/website-contributors.js`，分页核对总数后按账号汇总，失败时使用随源码提供的快照。同步和渲染时均排除团队成员当前账号和 aliases 中的历史账号，致谢仅显示社区人数、公开用户名和贡献简述。简述按公开 PR 和 Issue 核对后维护在 team.json 的 contributors 中，新增账号暂用贡献数量，避免自动转载未经核对的标题。
 - `content/team.json`：首页和团队页按 members 的加入顺序展示，name 用于保留署名，login 对应当前 GitHub 账号。没有寄语时可列出代表性 PR。
 - `content/tips.json`：人工核对后的公开打赏记录，禁止放入支付原始导出或未经同意的昵称与留言。
 - `style.css`：响应式布局、明暗主题 token、动效；支持系统减少动态效果设置。
 - `theme.js`：首屏主题初始化；优先本地选择，否则跟随系统。
-- `app.js`：仅首页使用的报告弹窗、进入视口与叙事动效。
-- `motion.js`：连续滚动叙事的进度计算与可逆过渡。
+- `app.js`：仅首页使用的更新报告弹窗与支持者名单翻页。
 - `whale.svg`：首页原创矢量鲸鱼视觉。
 - `images/`：网页用图片副本，原图保留在仓库原位置，不要反向覆盖原图。
 - `fonts/`：本地 Noto Sans SC（思源黑体体系）400 / 500 / 600 字重及 OFL 许可。字体按当前页面文案和 ASCII 字符子集化；新增中文文案时需重新生成子集，否则新增字会使用系统后备字体。
@@ -110,8 +109,8 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 - `polish.css` 的暗色表面、正文字色、次要文字、强调色和主要按钮文字作为同一组 token 维护。改色时逐页检查真实组合，不能只检查裸色值；表面背景、半透明蒙层和卡片底色都会改变最终对比度。暗／亮主题的普通文字和占位文字验收均至少 4.5:1。
 - 可点击元素用 `:hover` / `:focus-visible`、短暂 `:active` 和经过、按下、选中三种不同状态传达反馈。装饰或纯展示卡片不改手型，不做假按钮；表格行高亮但不逐格运动。
-- `site-motion.js` 使用共享的动画状态控制器；同一元素同一效果的新状态从当前帧反向或继续，不叠加互相覆盖的 transform。共享流程覆盖状态入／离场、菜单、`details` 展开收起、列表 FLIP、主题揭示、导航退出、按压释放。
-- 浏览器返回会取消残留的离场覆盖。系统减少动态效果或全站暂停时立即落在明确的开／关状态，不把内容留在半展开、透明或缩放状态。
+- `site-motion.js` 使用共享的动画状态控制器；同一元素同一效果的新状态从当前帧反向或继续，不叠加互相覆盖的 transform。共享流程覆盖状态入／离场、菜单、`details` 展开收起、列表重排、按压释放。
+- 浏览器支持 View Transitions 时，站内换页和明暗主题切换使用交叉淡化。站内链接保留浏览器默认导航，不在新页面加载前隐藏当前正文。系统减少动态效果或全站暂停时立即落在明确的开／关状态，不把内容留在半展开、透明或缩放状态。
 - 新增品牌标识使用现有启动器图标副本，不另画 Logo、不生成新角色，也不以动画替代真实内容。
 - 入／离场和组件状态节奏参考 Claude 官网，使用本项目原生状态控制实现，不复制其品牌素材、插画或打包代码。
 
@@ -166,9 +165,7 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 白底配色参考 [Colorhero 的 Warm Neutral Light](https://colorhero.io/blog/modern-ui-color-schemes-users-love) 和 [Recolor 的 Sea glass 系列](https://recolor.page/palettes/teals/)，按鲸鱼主题调整为：白色 `#FFFFFF`、墨青 `#183332`、深青按钮 `#175C56`、海盐表面 `#F3F7F6`，辅以浅绿 `#EEF5F1` 与暖白 `#F6F4EF`。网页文字与按钮对比需按实际 token 检查，参考网站的结论不代替本项目验证。
 
-首屏分层入场、鲸鱼浮游、流动光轨、卡片滚动入场和桌面指针倾斜使用 CSS 与原生 JS。系统开启减少动态效果时自动使用静态模式。手机使用单列内容与折叠菜单，桌面使用双列布局，指针动效仅启用于精细指针设备。
-
-连续滚动叙事参考 [Apple AirPods Pro 官网](https://www.apple.com/airpods-pro/) 和 [Awwwards 对 Apple 团队的设计访谈](https://www.awwwards.com/airpods-pro-wins-site-of-the-month-january.html)：使用驻留视觉、按滚动进度推进的三段故事、可逆过渡与共享背景来连接章节。`motion.js` 按位置求值，前后滚动都可重放；各章节也保留持续的微动效。短屏与横屏自动切回自然排版。未使用苹果图片、视频或源代码。角色表情、对话气泡、记忆节点按阶段切换；网络线条、光轨和微浮动保持持续运动。首页与角色段落共用 `.journey` 背景，`entrance` 进度控制前景交接。
+首屏直接显示。下方卡片首次接近视口时轻微上移并淡入，回滚时保持可读。首页支持者名单逐页淡入淡出，公示页展示完整名单。手机教程目录在正文上方展开，关闭时正文位置保持不变。
 
 ### 隐私
 
@@ -176,4 +173,4 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 ## 安卓公开测试入口
 
-首页链接指向下载中心的 Android 区块。测试 APK 独立发布到 Banan1cee/whale_girl_android，桌面正式版本和更新源保持独立。安卓发版后先核对两个 APK 均可公开下载，再更新 scripts/build-website.js 中的 androidDownload 版本和 tests/website-hub.test.js 的链接断言。
+下载中心默认折叠 Android 测试版。首页链接带有 `#android` 定位，进入后会自动展开。测试 APK 独立发布到 Banan1cee/whale_girl_android，桌面正式版本和更新源保持独立。安卓发版后先核对两个 APK 均可公开下载，再更新 scripts/build-website.js 中的 androidDownload 版本和 tests/website-hub.test.js 的链接断言。

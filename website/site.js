@@ -59,7 +59,7 @@
   const status = document.querySelector('#filter-status');
   const empty = document.querySelector('#filter-empty');
   const amount = document.querySelector('#filtered-amount');
-  function applyFilters() {
+  function applyFilters(transition = true) {
     const query = (search?.value || '').normalize('NFKC').toLocaleLowerCase().trim();
     const mutate = () => {
       let count = 0;
@@ -83,17 +83,17 @@
       if (empty) empty.hidden = count !== 0 || items.length === 0;
       if (amount) amount.textContent = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(total / 100);
     };
-    if (list && window.WhaleSiteMotion) window.WhaleSiteMotion.transitionList(list, mutate);
+    if (transition && list && window.WhaleSiteMotion) window.WhaleSiteMotion.transitionList(list, mutate);
     else mutate();
   }
   filters.hidden = false;
-  filters.addEventListener('input', applyFilters);
-  filters.addEventListener('change', applyFilters);
+  search?.addEventListener('input', () => applyFilters());
+  for (const select of filters.querySelectorAll('select')) select.addEventListener('change', () => applyFilters());
   for (const button of document.querySelectorAll('[data-kind-choice]')) button.addEventListener('click', () => {
     const select = selects.find(item => item.dataset.key === 'kind');
     if (select) { select.value = button.dataset.kindChoice; applyFilters(); }
   });
-  applyFilters();
+  applyFilters(false);
 })();
 
 const androidDownload = document.querySelector('details#android');

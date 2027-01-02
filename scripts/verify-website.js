@@ -121,16 +121,19 @@ async function verify({ directory, browser, screenshots }) {
         const nav = document.querySelector('.guide-nav');
         const toggle = nav.querySelector('button');
         const compact = toggle.offsetWidth > 0;
+        const article = document.querySelector('.guide-content');
+        const top = article.getBoundingClientRect().top;
         if (compact) toggle.click();
+        const shift = article.getBoundingClientRect().top - top;
         const input = nav.querySelector('input');
         input.value = 'Tailscale';
         input.dispatchEvent(new Event('input'));
         const links = [...nav.querySelectorAll('a')].filter(a => a.offsetWidth);
         links[0]?.click();
-        return { compact, links: links.map(a => a.hash), expanded: toggle.getAttribute('aria-expanded'),
+        return { compact, shift, links: links.map(a => a.hash), expanded: toggle.getAttribute('aria-expanded'),
           overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth };
       })()`);
-      assert.deepEqual(guide, { compact: width <= 850, links: ['#phone-control'], expanded: 'false', overflow: false });
+      assert.deepEqual(guide, { compact: width <= 850, shift: 0, links: ['#phone-control'], expanded: 'false', overflow: false });
       for (const route of routes) {
         await visit(route);
         await settle();
@@ -200,6 +203,24 @@ async function verify({ directory, browser, screenshots }) {
         assert.notEqual(before, after, '主题按钮生效');
         await settle();
         if (width === 1440) {
+          if (route === '/downloads/') {
+            assert.ok(await evaluate("getComputedStyle(document.querySelector('.highlight-panel .button')).transitionProperty.includes('transform')"),
+              '下载按钮悬停位移有过渡');
+            await evaluate("scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})");
+            await frames(4); await settle();
+            assert.equal(await evaluate("getComputedStyle(document.querySelector('.highlight-panel')).opacity"), '1', '回滚前保留已展示的正式版卡片');
+            await evaluate("scrollTo({top:0,behavior:'instant'})");
+          }
+          if (route === '/' && await evaluate("!!document.querySelector('.support-pages button')?.offsetWidth")) {
+            const turnPage = async selector => {
+              await evaluate("document.querySelector('.support-pages button:" + selector + "').click()");
+              await settle(); await settle();
+              return evaluate("document.querySelector('#supporters ol').offsetHeight");
+            };
+            const last = await turnPage('first-child');
+            const first = await turnPage('last-child');
+            assert.equal(last, first, '末页不足两行也保留两行的翻页空间');
+          }
           if (route === '/support/') {
             await evaluate("document.querySelector('.faq-layout summary').click()"); await frames(3);
             await evaluate("(()=>{const s=document.querySelector('.faq-layout summary');s.click();s.click()})()");
@@ -212,6 +233,8 @@ async function verify({ directory, browser, screenshots }) {
           }
           if (route === '/plugins/') {
             await evaluate("document.querySelector('[data-kind-choice=\"persona\"]').click()");
+            const moving = await evaluate("document.querySelector('.plugin-grid').getAnimations({subtree:true}).filter(a=>a.effect.getTiming().delay>0).every(a=>['backwards','both'].includes(a.effect.getTiming().fill))");
+            assert.ok(moving, '筛选位移不能在延迟期间闪现终点');
             assert.ok(await evaluate("document.querySelector('.motion-ghost-layer')?.children.length>0"), '筛选旧内容有独立退场，不直接跳没');
             await evaluate("(()=>{document.querySelector('[data-kind-choice=\"plugin\"]').click();document.querySelector('[data-kind-choice=\"\"]').click()})()"); await settle();
             assert.equal(await evaluate("[...document.querySelectorAll('[data-filter-item]')].filter(e=>!e.hidden).length"), await evaluate("document.querySelectorAll('[data-filter-item]').length"), '快速切换后最终筛选正确');
@@ -294,7 +317,7 @@ async function verify({ directory, browser, screenshots }) {
     const clicked = pageEvent('Page.loadEventFired', '站内导航');
     await evaluate("[...document.querySelectorAll('.nav-links a')].find(a=>new URL(a.href).pathname==='/team/').click()");
     await clicked;
-    assert.equal(await evaluate('location.pathname'), '/team/', '离场动画后完成真实导航');
+    assert.equal(await evaluate('location.pathname'), '/team/', '站内链接完成真实导航');
     const back = pageEvent('Page.frameNavigated', '浏览器返回');
     await evaluate('history.back()');
     await back;

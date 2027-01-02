@@ -10,7 +10,7 @@
   let paused = media.matches || preference === 'paused';
   const active = new Set();
   const jobs = new WeakMap();
-  const presence = new WeakMap();
+  let observer;
   const disclosures = new WeakMap();
   const menus = new WeakMap();
   const dialogs = new WeakMap();
@@ -25,7 +25,8 @@
   function animate(element, frames, options = {}, key = 'feedback', complete) {
     cancel(element, key);
     if (paused || !element.animate) { complete?.(); return null; }
-    const animation = element.animate(frames, { easing: 'cubic-bezier(.16,1,.3,1)', ...options });
+    // 延迟期间也保持起始帧，避免新内容先显示一次，再跳回起点。
+    const animation = element.animate(frames, { easing: 'cubic-bezier(.25,.65,.3,1)', fill: 'backwards', ...options });
     if (!jobs.has(element)) jobs.set(element, new Map());
     const map = jobs.get(element);
     map.set(key, animation);
@@ -69,27 +70,21 @@
     if (event.key === 'whale-motion') { preference = event.newValue || 'running'; update(); }
   });
 
-  function show(item, visible) {
-    const state = presence.get(item);
-    if (!state || state.inView === visible) return;
-    state.inView = visible;
-    if (state.locked) return;
-    if (!visible && item.contains(document.activeElement)) return;
-    const style = getComputedStyle(item);
-    const from = { opacity: style.opacity, translate: style.translate === 'none' ? '0px 0px' : style.translate };
-    if (visible && Number(style.opacity) < 0.01) from.translate = item.getBoundingClientRect().top < 0 ? '0px -8px' : '0px 12px';
+  function settleItem(item) {
+    observer?.unobserve(item);
     cancel(item, 'presence');
-    item.classList.add('is-visible');
-    item.dataset.motionState = visible ? 'entering' : 'leaving';
-    const finish = () => {
-      item.classList.toggle('is-visible', visible);
-      item.dataset.motionState = visible ? 'settled' : 'outside';
-      cancel(item, 'presence');
-    };
-    animate(item, [from, { opacity: visible ? 1 : 0, translate: visible ? '0px 0px' : '0px -7px' }], {
-      duration: visible ? 460 : 170, delay: visible && !state.seen ? state.delay : 0, fill: 'forwards',
-    }, 'presence', finish);
-    state.seen = true;
+    item.dataset.motionState = 'settled';
+  }
+
+  function enter(item) {
+    observer.unobserve(item);
+    if (paused || item.matches(':focus-within') || item.getBoundingClientRect().top < innerHeight - 48) {
+      settleItem(item);
+      return;
+    }
+    item.dataset.motionState = 'entering';
+    animate(item, [{ opacity: 0.45, translate: '0px 9px' }, { opacity: 1, translate: '0px 0px' }],
+      { duration: 360 }, 'presence', () => { item.dataset.motionState = 'settled'; });
   }
 
   let ghostLayer;
@@ -102,8 +97,13 @@
     const before = new Map(items.filter(item => !item.hidden).map(item => [item, { rect: item.getBoundingClientRect(), opacity: getComputedStyle(item).opacity }]));
     const oldHeight = container.getBoundingClientRect().height;
     clearGhosts();
-    mutate();
+    // 先记下屏幕上的位置，再取消上一次重排。测量目标位置时不能带着旧偏移。
     cancel(container, 'height');
+    for (const item of items) {
+      cancel(item, 'layout');
+      settleItem(item);
+    }
+    mutate();
     if (paused) return;
     if (container.tagName !== 'TBODY') {
       let count = 0;
@@ -115,24 +115,27 @@
         const ghost = item.cloneNode(true);
         ghost.removeAttribute('hidden'); ghost.removeAttribute('data-filter-item'); ghost.removeAttribute('id');
         for (const child of ghost.querySelectorAll('[id],[data-filter-item]')) { child.removeAttribute('id'); child.removeAttribute('data-filter-item'); }
-        ghost.classList.remove('motion-item', 'reveal'); ghost.inert = true;
+        ghost.inert = true;
         Object.assign(ghost.style, { left: `${previous.rect.left}px`, top: `${previous.rect.top}px`, width: `${previous.rect.width}px`, height: `${previous.rect.height}px`, transform: 'none' });
         ghostLayer.append(ghost);
         const animation = animate(ghost, [{ opacity: previous.opacity, translate: '0px 0px', scale: 1 }, { opacity: 0, translate: '0px -7px', scale: 0.985 }], { duration: 170 }, 'exit');
         animation?.finished.then(() => ghost.remove(), () => ghost.remove());
       }
     }
-    for (const item of items.filter(item => !item.hidden)) {
+    const inView = box => box.bottom > 0 && box.top < innerHeight;
+    const targets = items.filter(item => !item.hidden).map(item => [item, item.getBoundingClientRect()]);
+    for (const [item, rect] of targets) {
       const previous = before.get(item);
-      const rect = item.getBoundingClientRect();
-      if (previous && Math.abs(previous.rect.left - rect.left) < 0.5 && Math.abs(previous.rect.top - rect.top) < 0.5) continue;
-      const state = presence.get(item);
-      if (state) state.locked = true;
-      cancel(item, 'presence'); item.classList.add('is-visible');
+      const dx = previous ? previous.rect.left - rect.left : 0;
+      const dy = previous ? previous.rect.top - rect.top : 0;
+      if (previous && Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Number(previous.opacity) === 1) continue;
+      if (!inView(rect) && !(previous && inView(previous.rect))) continue;
+      // 搜索会让几十行外的结果排到第一行，避免它们穿过整屏。
+      const move = previous && Math.abs(dy) < innerHeight && Math.abs(dx) < innerWidth;
       animate(item, [
-        { translate: `${previous ? previous.rect.left - rect.left : 0}px ${previous ? previous.rect.top - rect.top : 10}px`, opacity: previous ? previous.opacity : 0.3 },
+        { translate: move ? `${dx}px ${dy}px` : '0px 8px', opacity: move ? previous.opacity : 0 },
         { translate: '0px 0px', opacity: 1 },
-      ], { duration: 320, delay: previous ? 0 : 60 }, 'layout', () => { if (state) state.locked = false; item.dataset.motionState = 'settled'; });
+      ], { duration: move ? 320 : 260 }, 'layout');
     }
     if (container.tagName !== 'TBODY') {
       container.style.alignContent = 'start';
@@ -145,6 +148,7 @@
     const body = details.querySelector('.disclosure-body');
     if (!body) { details.open = open; return; }
     const old = disclosures.get(details);
+    if (old?.open === open) return;
     const height = details.open && !body.hidden ? body.getBoundingClientRect().height : 0;
     const opacity = height ? getComputedStyle(body).opacity : 0;
     cancel(body, 'disclosure');
@@ -160,7 +164,7 @@
       details.dataset.disclosureState = open ? 'open' : 'closed';
       cancel(body, 'disclosure');
     };
-    animate(body, [{ height: `${height}px`, opacity }, { height: `${open ? body.scrollHeight : 0}px`, opacity: open ? 1 : 0 }], { duration: open ? 300 : 220, fill: 'forwards' }, 'disclosure', finish);
+    animate(body, [{ height: `${height}px`, opacity }, { height: `${open ? body.getBoundingClientRect().height : 0}px`, opacity: open ? 1 : 0 }], { duration: open ? 320 : 260, fill: 'forwards' }, 'disclosure', finish);
   }
   for (const details of document.querySelectorAll('details')) {
     const summary = details.querySelector('summary');
@@ -181,6 +185,7 @@
 
   function menu(panel, open) {
     if (!matchMedia('(max-width: 900px)').matches) { cancel(panel, 'menu'); panel.classList.remove('open'); panel.inert = false; panel.dataset.panelState = 'desktop'; return; }
+    if (menus.get(panel)?.open === open && panel.dataset.panelState !== 'desktop') return;
     const wasVisible = panel.getBoundingClientRect().height > 0;
     const style = getComputedStyle(panel);
     const from = { opacity: wasVisible ? style.opacity : 0, translate: wasVisible && style.translate !== 'none' ? style.translate : '0px -6px' };
@@ -193,7 +198,7 @@
       cancel(panel, 'menu');
     };
     if (!wasVisible && !open) { finish(); return; }
-    animate(panel, [from, { opacity: open ? 1 : 0, translate: open ? '0px 0px' : '0px -6px' }], { duration: open ? 240 : 170, fill: 'forwards' }, 'menu', finish);
+    animate(panel, [from, { opacity: open ? 1 : 0, translate: open ? '0px 0px' : '0px -6px' }], { duration: open ? 260 : 210, fill: 'forwards' }, 'menu', finish);
   }
   function dialog(panel, open) {
     const from = panel.open ? { opacity: getComputedStyle(panel).opacity, translate: getComputedStyle(panel).translate } : { opacity: 0, translate: '0px 10px' };
@@ -202,7 +207,7 @@
     if (!panel.open && !open) return;
     if (open && !panel.open) panel.showModal();
     panel.dataset.dialogState = open ? 'opening' : 'closing';
-    animate(panel, [from, { opacity: open ? 1 : 0, translate: open ? '0px 0px' : '0px 5px' }], { duration: open ? 250 : 180, fill: 'forwards' }, 'dialog', () => {
+    animate(panel, [from, { opacity: open ? 1 : 0, translate: open ? '0px 0px' : '0px 5px' }], { duration: open ? 280 : 220, fill: 'forwards' }, 'dialog', () => {
       if (dialogs.get(panel) !== state) return;
       if (!open) panel.close(); panel.dataset.dialogState = open ? 'open' : 'closed'; cancel(panel, 'dialog');
     });
@@ -217,44 +222,52 @@
       return;
     }
     const transition = document.startViewTransition(mutate); themeTransition = transition;
-    const reveal = transition.ready.then(() => {
-      if (themeTransition !== transition) return;
-      const rect = button.getBoundingClientRect();
-      const x = rect.left + rect.width / 2; const y = rect.top + rect.height / 2;
-      const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
-      const animation = animate(root, [{ clipPath: `circle(0px at ${x}px ${y}px)` }, { clipPath: `circle(${radius}px at ${x}px ${y}px)` }], { duration: 320, pseudoElement: '::view-transition-new(root)' }, 'theme');
-      return animation?.finished.catch(() => {});
-    }).catch(() => {});
-    themeReady = Promise.all([transition.updateCallbackDone.catch(() => {}), reveal, transition.finished.catch(() => {})]).then(() => {});
-    transition.finished.catch(() => {}).finally(() => { if (themeTransition === transition) themeTransition = null; });
+    // 快速连点会跳过上一轮快照，ready 会拒绝，即使样式更新已正常完成。
+    themeReady = Promise.allSettled([transition.ready, transition.updateCallbackDone, transition.finished])
+      .then(() => { if (themeTransition === transition) themeTransition = null; });
   }
 
   window.WhaleSiteMotion = { get paused() { return paused; }, get themeReady() { return themeReady; }, transitionList, animate, disclose, menu, dialog, theme };
   update();
-  const items = [...document.querySelectorAll('.page-brand-line, .highlight-panel, .install-brief, .archive-row, .plugin-card, .person-card, .credit-card, .support-hero, .contribution-card, .stats-grid>div, .table-scroll, .metadata-panel, .release-downloads, .faq-layout')];
+  // 卡片只在首次接近视口时入场。回滚、滚动边缘抖动以及键盘聚焦都不会重新隐藏正文。
   if ('IntersectionObserver' in window) {
-    root.classList.add('site-motion-ready');
-    const observer = new IntersectionObserver(entries => {
+    observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
-        show(entry.target, entry.isIntersecting);
-        // 插件卡只在首次进入视口时淡入，避免回滚时文字消失。筛选退场由 transitionList 负责。
-        if (entry.isIntersecting && entry.target.matches('.plugin-card')) observer.unobserve(entry.target);
+        if (entry.isIntersecting && entry.target.dataset.motionState === 'pending') enter(entry.target);
       }
-    }, { threshold: 0, rootMargin: '-20px 0px -20px 0px' });
-    items.forEach((item, index) => {
-      item.classList.add('motion-item'); item.dataset.motionState = 'outside';
-      presence.set(item, { inView: null, seen: false, delay: index % 3 * 55, locked: false }); observer.observe(item);
-    });
+    }, { rootMargin: '0px 0px 56px' });
+    const items = document.querySelectorAll('.reveal, .highlight-panel, .install-brief, .archive-row, .plugin-card, .person-card, .credit-card, .support-hero, .contribution-card, .stats-grid>div, .table-scroll, .metadata-panel, .release-downloads, .faq-layout');
+    for (const item of items) {
+      if (paused || item.getBoundingClientRect().top < innerHeight) {
+        item.dataset.motionState = 'settled';
+      } else {
+        item.dataset.motionState = 'pending';
+        observer.observe(item);
+      }
+    }
   }
-  for (const card of document.querySelectorAll('.plugin-card, .person-card, .contribution-card, .highlight-panel, .whale-signature')) card.addEventListener('pointermove', event => {
+  let pointerFrame;
+  let pointer;
+  document.addEventListener('pointermove', event => {
     if (paused || !finePointer.matches) return;
-    const rect = card.getBoundingClientRect(); card.style.setProperty('--pointer-x', `${event.clientX - rect.left}px`); card.style.setProperty('--pointer-y', `${event.clientY - rect.top}px`);
-  });
+    const card = event.target.closest('.plugin-card, .person-card, .contribution-card, .highlight-panel');
+    if (!card) return;
+    pointer = { card, x: event.clientX, y: event.clientY };
+    if (pointerFrame) return;
+    pointerFrame = requestAnimationFrame(() => {
+      pointerFrame = null;
+      const { card, x, y } = pointer;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--pointer-x', (x - rect.left) + 'px');
+      card.style.setProperty('--pointer-y', (y - rect.top) + 'px');
+    });
+  }, { passive: true });
   function press(target) {
-    const element = target.closest('button, a[href], summary');
+    const element = target.closest('button, .button, .repo-star, .back-top');
     if (!element || element.disabled || paused) return;
+    if (pressed && pressed !== element) release();
     pressed = element;
-    animate(element, [{ scale: getComputedStyle(element).scale === 'none' ? 1 : getComputedStyle(element).scale }, { scale: 0.975 }], { duration: 95, fill: 'forwards' }, 'press');
+    animate(element, [{ scale: getComputedStyle(element).scale === 'none' ? 1 : getComputedStyle(element).scale }, { scale: 0.98 }], { duration: 95, fill: 'forwards' }, 'press');
   }
   function release() {
     if (!pressed) return;
@@ -262,6 +275,7 @@
     animate(element, [{ scale: getComputedStyle(element).scale === 'none' ? 1 : getComputedStyle(element).scale }, { scale: 1 }], { duration: 200, fill: 'forwards' }, 'press', () => cancel(element, 'press'));
   }
   document.addEventListener('pointerdown', event => { if (event.button === 0) press(event.target); });
+  window.addEventListener('blur', release);
   document.addEventListener('pointerup', release); document.addEventListener('pointercancel', release);
   document.addEventListener('keydown', event => {
     if (event.key === ' ' && event.target.closest('a')) return;
@@ -269,29 +283,26 @@
   });
   document.addEventListener('keyup', event => { if (['Enter', ' '].includes(event.key)) release(); });
 
+  const header = document.querySelector('.header');
+  const ambient = document.querySelector('.site-ambient');
   let scheduled = false;
   function progress() {
     scheduled = false;
     const range = root.scrollHeight - innerHeight;
-    root.style.setProperty('--page-progress', String(range > 0 ? Math.min(1, scrollY / range) : 0));
-    root.style.setProperty('--ambient-shift', `${paused ? 0 : Math.min(80, scrollY * 0.035)}px`);
+    // 只让实际消费变量的两处重新计算样式，避免每次滚动影响整篇教程和卡片列表。
+    const offset = Math.max(0, scrollY);
+    header.style.setProperty('--page-progress', String(range > 0 ? Math.min(1, offset / range) : 0));
+    ambient?.style.setProperty('--ambient-shift', (paused ? 0 : Math.min(80, offset * 0.035)) + 'px');
   }
   function scheduleProgress() { if (!scheduled) { scheduled = true; requestAnimationFrame(progress); } }
+  if ('ResizeObserver' in window) new ResizeObserver(scheduleProgress).observe(document.body);
   addEventListener('scroll', scheduleProgress, { passive: true }); addEventListener('resize', scheduleProgress); progress();
-  let navigationAnimation;
-  let leaving = false;
-  document.addEventListener('click', event => {
-    const anchor = event.target.closest('a[href]');
-    if (!anchor || paused || leaving || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || anchor.target === '_blank' || anchor.hasAttribute('download')) return;
-    const target = new URL(anchor.href, location.href);
-    if (target.origin !== location.origin || target.pathname === location.pathname) return;
-    const main = document.querySelector('main'); if (!main?.animate) return;
-    event.preventDefault(); leaving = true;
-    navigationAnimation = animate(main, [{ opacity: getComputedStyle(main).opacity, translate: '0px 0px' }, { opacity: 0, translate: '0px -6px' }], { duration: 170, fill: 'forwards' }, 'navigation');
-    navigationAnimation.finished.catch(() => {}).finally(() => location.assign(target.href));
-  });
+  if (!('PageRevealEvent' in window) && document.referrer && new URL(document.referrer).origin === location.origin) {
+    animate(document.querySelector('main'), [{ opacity: 0.7 }, { opacity: 1 }], { duration: 220 }, 'arrival');
+  }
   addEventListener('pageshow', event => {
-    leaving = false; navigationAnimation?.cancel(); navigationAnimation = null; clearGhosts();
+    clearGhosts();
+    scheduleProgress();
     if (event.persisted) for (const animation of active) { try { animation.finish(); } catch { animation.cancel(); } }
   });
 })();
