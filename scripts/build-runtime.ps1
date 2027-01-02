@@ -196,10 +196,13 @@ if (-not $Force -and (Test-Path (Join-Path $runtime 'runtime-id.txt')) -and
     ((& (Join-Path $runtime 'node.exe') -v) -eq $nodeVersion) -and
     ((Get-Content $marker -Raw -ErrorAction SilentlyContinue).Trim() -eq $stamp)) {
   Remove-LegacyImageio
-  Info '运行环境已就绪（命中缓存），跳过构建'
-  & $pythonExe -c $checkCode 2>&1 | Select-Object -Last 2
-  if ($LASTEXITCODE -eq 0) { exit 0 }
-  Info '缓存里的依赖不完整，回退到完整构建'
+  # 构建参数相同也可能漏同步桥接文件或仍在使用旧版标识。
+  & (Join-Path $runtime 'node.exe') (Join-Path $root 'scripts\runtime-integrity.js')
+  if ($LASTEXITCODE -eq 0) {
+    & $pythonExe -c $checkCode 2>&1 | Select-Object -Last 2
+    if ($LASTEXITCODE -eq 0) { Info '运行环境已就绪（命中缓存），跳过构建'; exit 0 }
+  }
+  Info '运行库缓存校验失败，回退到完整构建'
 }
 
 # ---------------------------------------------------------------- 0. 目录
@@ -470,13 +473,6 @@ $manifest = [ordered]@{
 $manifestPath = Join-Path $runtime 'manifest.json'
 [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
 
-# 排除构建时间，只有依赖、供应商源码或运行时二进制变化才需要重新下载完整包。
-$identity = "$stamp|$($manifest.node.sha256)|$($manifest.python.sha256)|$($manifest.ffmpeg.sha256)|$($manifest.packages | ConvertTo-Json -Compress -Depth 5)"
-$sha = [Security.Cryptography.SHA256]::Create()
-$id = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity))).Replace('-', '').ToLowerInvariant()
-[IO.File]::WriteAllText((Join-Path $runtime 'runtime-id.txt'), $id, [Text.Encoding]::ASCII)
-[IO.File]::WriteAllText((Join-Path $runtime '.built'), $stamp)  # 下次命中缓存时据此跳过
-
 Write-Host "`n✓ runtime 就绪" -ForegroundColor Green
 Info "python : $(& $pythonExe -c 'import sys;print(sys.version.split()[0])')（$($manifest.sizes.pythonMB) MB）"
 Info "node   : $(& $nodeExe -v)"
@@ -484,5 +480,7 @@ Info "ffmpeg : $($manifest.ffmpeg.version)（$installedFfmpegHash）"
 Info "包数量 : $($packagesObj.Count)"
 Info "manifest: runtime\manifest.json"
 & $nodeExe (Join-Path $root 'scripts\runtime-integrity.js') --write
-if ($LASTEXITCODE -ne 0) { Fail '运行库逐文件清单生成失败' }
+if ($LASTEXITCODE -ne 0) { Fail '运行库标识或逐文件清单生成失败' }
+# 缓存标记只供构建复用，运行库标识由校验脚本按最终文件统一计算。
+[IO.File]::WriteAllText($marker, $stamp)
 Info "提醒：wheelhouse（$($manifest.sizes.wheelhouseMB) MB）只是构建缓存，打安装包时要排除。"
