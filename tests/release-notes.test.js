@@ -2,6 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { releaseNotes, popupSummary } = require('../scripts/release-notes');
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
 const installGuidance = '\n\n### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。';
 
 test('当前 Windows 发版的真实弹窗摘要和详细说明均可生成', () => {
@@ -10,6 +12,21 @@ test('当前 Windows 发版的真实弹窗摘要和详细说明均可生成', ()
   const { version } = require('../package.json');
   assert.ok(popupSummary(changelog, version));
   assert.ok(releaseNotes(changelog, version));
+});
+
+test('4.10 元旦留言只进弹窗，横幅与官网只进对应的 GitHub 发布页', () => {
+  const preview = (...args) => execFileSync(process.execPath,
+    [path.join(__dirname, '../scripts/release-notes.js'), ...args], { encoding: 'utf8' }).trimEnd();
+  const greeting = '哎嘿，元旦大礼包到了，喜欢鲸鲸给你带来的全新功能么？快来体验吧！';
+  assert.equal(preview('4.10.0', '--summary'), greeting);
+  const details = preview('4.10.0');
+  assert.ok(!details.includes(greeting));
+  assert.doesNotMatch(details, /release-4\.10\.webp|鲸鲸官网/);
+  const site = 'https://' + require('node:fs').readFileSync(path.join(__dirname, '../website/CNAME'), 'utf8').trim() + '/';
+  const image = 'https://raw.githubusercontent.com/Banan1cee/whale_girl/windows-v4.10.0/website/images/release-4.10.webp';
+  assert.equal(preview('v4.10.0', '--github'),
+    '[![鲸鲸新版本 4.10](' + image + ')](' + site + ')\n\n[鲸鲸官网](' + site + ')\n\n' + details);
+  assert.equal(preview('4.9.3', '--github'), preview('4.9.3'));
 });
 
 test('更新说明只来自指定版本，不混入未发布或其他版本', () => {

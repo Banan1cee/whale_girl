@@ -102,7 +102,7 @@ test('安装流程在编译前决定包型，精简包签名、烟测和候选�
   assert.doesNotMatch(step('准备 GitHub Release 资产'), /\$packages\.slim\.name/);
 });
 
-test('实际运行标签步骤，候选清单替换旧包且发布说明与校验值一致', (t) => {
+for (const target of ['4.8.0', '4.10.0']) test(target + ' 实际运行标签步骤，核对发布页、候选清单和校验值', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wg-release-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const dir of ['docs', 'runtime', 'scripts', 'artifacts/setup']) {
@@ -115,10 +115,10 @@ test('实际运行标签步骤，候选清单替换旧包且发布说明与校�
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
   const read = file => fs.readFileSync(path.join(root, 'artifacts/setup', file), 'utf8');
   const run = title => step(title).split('        run: |\n')[1].replace(/^          /gm, '');
-  write('package.json', JSON.stringify({ version: '4.8.0' }));
+  write('package.json', JSON.stringify({ version: target }));
   write('scripts/release-update-policy.json', '{}');
-  write('docs/CHANGELOG.md', '## 4.8.0\n\n### 改进\n\n- 更新运行库。');
-  write('artifacts/setup/whale-girl-4.8.0-setup.exe', 'full');
+  write('docs/CHANGELOG.md', '## ' + target + '\n\n### 更新弹窗留言\n\n新年好！\n\n### 改进\n\n- 更新运行库。');
+  write('artifacts/setup/whale-girl-' + target + '-setup.exe', 'full');
   write('prepare.ps1', [
     "$ErrorActionPreference = 'Stop'",
     run('按上一 Windows 正式版'),
@@ -131,10 +131,10 @@ test('实际运行标签步骤，候选清单替换旧包且发布说明与校�
     const id = buildSlim ? runtimeId : 'b'.repeat(64);
     write('release-manifest.json', JSON.stringify({ ...manifest, packages: { slim: { name: 'old.exe' } } }));
     write('runtime/runtime-id.txt', id);
-    if (buildSlim) write('artifacts/setup/whale-girl-4.8.0-slim.exe', 'slim');
+    if (buildSlim) write('artifacts/setup/whale-girl-' + target + '-slim.exe', 'slim');
     const result = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', 'prepare.ps1'], {
       cwd: root, encoding: 'utf8', timeout: 30000,
-      env: { ...process.env, version: '4.8.0', TAG: 'windows-v4.8.0', PREVIEW: 'false',
+      env: { ...process.env, version: target, TAG: 'windows-v' + target, PREVIEW: 'false',
         GITHUB_ENV: path.join(root, 'env-' + buildSlim), GITHUB_STEP_SUMMARY: path.join(root, 'summary') },
     });
     if (result.error?.code === 'ENOENT') return t.skip('实际标签步骤需要 PowerShell 7');
@@ -142,14 +142,20 @@ test('实际运行标签步骤，候选清单替换旧包且发布说明与校�
     const candidate = JSON.parse(read('release-manifest.json'));
     assert.equal(candidate.runtime_id, id);
     assert.deepEqual(candidate.packages, JSON.parse(read('packages.json')).windows);
-    assert.equal(candidate.packages.full.name, 'whale-girl-4.8.0-setup.exe');
+    assert.equal(candidate.packages.full.name, 'whale-girl-' + target + '-setup.exe');
     assert.equal(Object.hasOwn(candidate.packages, 'slim'), buildSlim);
     assert.equal(read('SHA256SUMS.txt').includes('-slim.exe'), buildSlim);
-    assert.equal(read('release-body.md'), candidate.release_details);
+    assert.equal(candidate.release_notes, '新年好！');
+    assert.ok(candidate.release_details.startsWith('### 改进'));
+    const body = read('release-body.md');
+    if (target === '4.10.0') {
+      assert.ok(body.startsWith('[![鲸鲸新版本 4.10]'));
+      assert.ok(body.endsWith('\n\n' + candidate.release_details));
+    } else assert.equal(body, candidate.release_details);
     assert.equal(candidate.release_details.includes('-slim'), buildSlim);
     // 正式发布回写后，重新预览该版仍要反映已发布的附件。
     write('release-manifest.json', JSON.stringify(candidate));
-    const preview = execFileSync(process.execPath, ['scripts/release-notes.js', '4.8.0'], { cwd: root, encoding: 'utf8' });
+    const preview = execFileSync(process.execPath, ['scripts/release-notes.js', target], { cwd: root, encoding: 'utf8' });
     assert.equal(preview.trimEnd(), candidate.release_details);
   }
 });

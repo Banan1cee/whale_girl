@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { render, releaseVersion } = require('./render-website-releases');
+const { releaseContent } = require('./platform-releases');
 const { describeError } = require('../src/infra/errors');
 const { validateSupport } = require('./website-support');
 const { COMMIT_ID } = require('./fetch-website-data');
@@ -320,7 +321,8 @@ function packageHint(name) {
 
 function releasePage(item, latest) {
   const slug = releaseSlug(item.tag_name);
-  const renderedNotes = notes(item.body);
+  const { banner, body } = releaseContent(item);
+  const renderedNotes = notes(body);
   const assets = (item.assets || []).filter(asset => {
     try {
       const url = new URL(asset.browser_download_url);
@@ -329,7 +331,8 @@ function releasePage(item, latest) {
         && Number.isSafeInteger(asset.size) && asset.size >= 0;
     } catch { return false; }
   });
-  return `<a class="back-link" href="../">← 全部发行版本</a>`
+  return (banner ? `<a href="../../" aria-label="鲸鲸官网"><img class="release-banner" src="../../${e(banner.image)}" alt="${e(banner.alt)}" width="2172" height="724"></a>` : '')
+    + `<a class="back-link" href="../">← 全部发行版本</a>`
     + intro(item.prerelease ? 'PREVIEW RELEASE' : 'WHALE GIRL / RELEASE', e(releaseTitle(item)), `<time datetime="${date(item.published_at)}">${date(item.published_at)}</time> · ${item.prerelease ? '预览版' : '正式版'}`)
     + (item.prerelease ? '<div class="notice">这是预览版本，可能存在不稳定行为。安装前请备份配置与数据。</div>' : item.tag_name !== latest.tag_name ? '<div class="notice">这是历史版本，可能缺少后续修复。恢复旧版前请阅读<a href="../../guide/#recovery">升级与恢复步骤</a>，并使用配套的升级前完整备份。</div>' : '')
     + `<div class="release-layout"><section class="release-notes"><p class="eyebrow">WHAT CHANGED</p><h2>完整更新说明</h2>${renderedNotes.html}</section>

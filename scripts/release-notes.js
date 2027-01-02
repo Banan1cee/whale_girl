@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { compareVersions } = require('./version-policy');
 const { publishedVersion, readWindowsPackagePlan } = require('./windows-packages');
+const { releaseBanner } = require('./platform-releases');
 
 const RELEASED = '> 已发布（GitHub Releases）';
 const PENDING = '> 未发布';
@@ -141,7 +142,7 @@ function notesPlan(version, packagesFile) {
 
 if (require.main === module) {
   try {
-    const [, , version, option] = process.argv;
+    const [, , version, ...options] = process.argv;
     const file = path.join(__dirname, '..', 'docs', 'CHANGELOG.md');
     const changelog = fs.readFileSync(file, 'utf8');
     if (version === '--sync-status') {
@@ -149,11 +150,14 @@ if (require.main === module) {
       const updated = syncStatus(changelog, published);
       if (updated !== changelog) fs.writeFileSync(file, updated, 'utf8');
       console.log('已核对 Windows 正式版 ' + published + ' 的发布状态');
-    } else if (option === '--summary') {
+    } else if (options.includes('--summary')) {
       process.stdout.write(popupSummary(changelog, version || '') + '\n');
     } else {
-      const plan = notesPlan((version || '').replace(/^v/, ''), option === '--packages' ? process.argv[4] : null);
-      process.stdout.write(releaseNotes(changelog, version || '', plan) + '\n');
+      const id = (version || '').replace(/^v/, '');
+      const packages = options.indexOf('--packages');
+      const plan = notesPlan(id, packages >= 0 ? options[packages + 1] : null);
+      const banner = options.includes('--github') && releaseBanner('windows-v' + id);
+      process.stdout.write((banner?.markdown || '') + releaseNotes(changelog, id, plan) + '\n');
     }
   }
   catch (err) { console.error(err.message); process.exitCode = 1; }

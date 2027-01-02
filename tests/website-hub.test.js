@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { buildSite, validateTips } = require('../scripts/build-website');
+const { releaseBanner } = require('../scripts/platform-releases');
 const { collectPages } = require('../scripts/fetch-website-data');
 const { syncSupporters } = require('../scripts/website-supporters');
 
@@ -194,6 +195,22 @@ async function main() {
     assert.throws(() => buildSite({ root, output, data: { ...data, plugins: [{ ...data.plugins[0], Id: '../escape' }] } }), /插件/);
     assert.throws(() => buildSite({ root, output, data: { ...data, plugins: [{ ...data.plugins[0], Download: 'javascript:alert(1)' }] } }), /下载/);
     assert.throws(() => buildSite({ root, output, data: { ...data, releases: [release('../escape')] } }), /版本/);
+
+    const tag = 'windows-v4.10.0';
+    const intro = releaseBanner(tag).markdown;
+    const details = '### 新增\n\n- 支持切换主题。\n- ![外链](https://example.com/image.png)';
+    const gift = release(tag, {
+      body: (intro + details).replaceAll('\n', '\r\n'),
+      assets: ['whale-girl-4.10.0-setup.exe', 'SHA256SUMS.txt', 'release-manifest.json'].map(name => ({ name })),
+    });
+    buildSite({ root, output, data: { ...data, latest: gift, releases: [gift, old] } });
+    const page = read('downloads/windows-v4.10.0/index.html');
+    assert.match(page, /<a href="\.\.\/\.\.\/" aria-label="鲸鲸官网"><img class="release-banner" src="\.\.\/\.\.\/images\/release-4\.10\.webp" alt="鲸鲸新版本 4\.10"[^>]*>.*全部发行版本/s);
+    assert.ok(fs.existsSync(path.join(output, 'images/release-4.10.webp')));
+    assert.doesNotMatch(page, /raw\.githubusercontent\.com|src="https:\/\/example\.com/);
+    assert.match(read('index.html'), /<small>支持切换主题。<\/small>/);
+    assert.doesNotMatch(read('downloads/v3.60/index.html'), /release-banner/);
+    assert.equal(JSON.parse(read('updates/windows.json')).release_details, details);
   } finally {
     fs.rmSync(output, { recursive: true, force: true });
   }
