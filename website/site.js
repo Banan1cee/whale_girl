@@ -3,6 +3,12 @@
 // 子页面不加载首页叙事脚本，导航与主题在同一个入口维护。
 (() => {
   const root = document.documentElement;
+  // 旧市场页的制作教程书签继续指向原来的内容。
+  const authorGuide = document.querySelector('.catalog-guides #author-skill');
+  if (location.hash === '#author-skill' && authorGuide) {
+    location.replace(authorGuide.href);
+    return;
+  }
   const themeButton = document.querySelector('#theme-toggle');
   const themeMedia = matchMedia('(prefers-color-scheme: light)');
   let explicitTheme = false;

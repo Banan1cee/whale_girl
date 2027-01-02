@@ -148,6 +148,27 @@ async function main() {
     assert.doesNotMatch(read('support/transparency/index.html'), /<table|filter-status/);
     assert.doesNotMatch(read('support/transparency/index.html'), /累计打赏[^<]*0/);
     const guide = read('guide/index.html');
+    const market = read('plugins/index.html');
+    const sidebar = market.match(/<aside class="catalog-sidebar">[\s\S]*?<\/aside>/)?.[0] || '';
+    for (const page of [home, guide, market, read('plugins/text-counter/index.html')]) {
+      assert.ok(page.indexOf('<style>@view-transition') >= 0 && page.indexOf('<style>@view-transition') < page.indexOf('<script'), '首个脚本前启用跨文档过渡');
+      assert.ok(page.includes('>教程文档</a>'));
+      assert.ok(!page.includes('>使用教程</a>'));
+    }
+    assert.match(guide, /<h1 class="page-title">教程文档<\/h1>/);
+    for (const id of ['plugins', 'plugin-permissions', 'plugin-verification', 'author-skill', 'plugin-submit']) {
+      assert.ok(sidebar.includes('href="../guide/#' + id + '"'), id);
+      assert.ok(guide.includes('id="' + id + '"') && guide.includes('href="#' + id + '"'), id);
+    }
+    assert.doesNotMatch(market, /先看清，再安装|你的创意，也可以在这里|模拟测试和数字签名/);
+    assert.match(guide, /模拟测试和数字签名/);
+    assert.ok(guide.includes('/tree/' + data.sourceCommit));
+    assert.ok(guide.includes('插件市场规范.md') && guide.includes('插件免责声明.md'));
+    assert.ok(guide.includes('knowledge-base.md') && guide.includes('主题.md') && guide.includes('PRIVACY.md'));
+    for (const archive of ['5.0更新', 'audit', 'licenses']) assert.ok(guide.includes('/tree/main/docs/' + archive), archive);
+    for (const [, name] of guide.matchAll(/href="https:\/\/github\.com\/Banan1cee\/whale_girl\/blob\/main\/docs\/([^"]+)"/g)) {
+      assert.ok(fs.existsSync(path.join(root, 'docs', name)), name);
+    }
     const toc = guide.match(/<nav class="guide-nav"[\s\S]*?<\/nav>/)?.[0] || '';
     const headings = [...guide.matchAll(/<h[23] id="([\w-]+)"/g)].map(m => m[1]);
     assert.ok(headings.includes('install') && headings.includes('recovery') && headings.includes('voice-send'));

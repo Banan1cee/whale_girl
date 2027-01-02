@@ -4,7 +4,7 @@
 
 ## AI 插件创作入口
 
-插件市场列表前可展开「用 AI 制作插件」，查看官方 `whale-plugin-author` 安装命令和作者入门链接。正式源为 `Muzi0336/WG-plugins` 仓库的 `scripts/skills/whale-plugin-author`，[作者 Skill](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/SKILL.md)覆盖功能插件、Schema 1 主题与表情资源包（具体以安装后的 `SKILL.md` 版本为准）；官网不复制维护 skill，不在浏览器执行下载安装。入口文案与安装命令以 `scripts/build-website.js` 的 `pluginAuthorEntry()` 为准，作者入门链接指向仓库 `docs/插件作者入门.md`。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
+从插件市场左侧「教程文档 → 用 AI 制作插件」进入教程正文，查看官方 `whale-plugin-author` 安装命令和作者入门链接。正式源为 `Muzi0336/WG-plugins` 仓库的 `scripts/skills/whale-plugin-author`，[作者 Skill](https://github.com/Muzi0336/WG-plugins/blob/main/scripts/skills/whale-plugin-author/SKILL.md)覆盖功能插件、Schema 1 主题与表情资源包（具体以安装后的 `SKILL.md` 版本为准）；官网不复制维护 skill，不在浏览器执行下载安装。入口文案与安装命令以 `scripts/build-website.js` 的 `pluginGuide(data)` 为准，作者入门链接指向仓库 `docs/插件作者入门.md`。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
 
 ## 修改指南
 
@@ -17,7 +17,7 @@
 - `index.html`：首页宣传、更新报告弹窗、最近版本、团队与市场预览。全站共用这里的页头和页脚，生成内页时自动调整相对路径与当前栏目。GitHub 与免费下载始终并排，窄屏省略 Star 数量。
 - `pages.css`：所有信息页的桌面优先网格、平板／手机折叠与组件响应状态。
 - `polish.css`：全站暗色对比度、信息页共享品牌标识与状态动效令牌；见下方主题和动效规范。
-- `guide.css`、`guide.js` 仅用于使用教程。目录从 `scripts/build-website.js` 的二、三级标题生成，保留标题 ID 以兼容已有链接。搜索在浏览器内完成，无 JavaScript 仍可使用目录与正文。
+- `guide.css`、`guide.js` 仅用于「教程文档」。插件市场的教程入口与左侧目录共用 `pluginTopics`，文档索引由 `documentIndex()` 分类列出。目录从 `scripts/build-website.js` 的二、三级标题生成，保留标题 ID 以兼容已有链接。搜索在浏览器内完成，无 JavaScript 仍可使用目录与正文。
 - `site.js`：所有页面共用的主题和导航；筛选、目录排序与列表重排渐进增强，无 JavaScript 时信息与链接仍可阅读。
 - `site-motion.js`：所有页面共用的卡片入场、菜单、按压反馈、筛选重排、主题切换和折叠动效，支持系统减少动态效果。
 - `content/support.json`：支持页文案、链接／二维码渠道、排序、启停、常见问题与非资金贡献方式。新增渠道只改配置和上传图片，不改页面生成脚本。

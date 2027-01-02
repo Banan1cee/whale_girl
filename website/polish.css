@@ -96,7 +96,6 @@ dialog::backdrop{background:#0009;backdrop-filter:blur(6px);opacity:1;transition
 @starting-style{dialog[open]::backdrop{opacity:0}}
 dialog[data-dialog-state="closing"]::backdrop{opacity:0}
 /* 新页面可绘制后才淡入，慢网时保留原页面；主题切换沿用相同的交叉淡化。 */
-@view-transition { navigation:auto; }
 ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) {
   animation-duration: .28s;
   animation-timing-function: ease-in-out;

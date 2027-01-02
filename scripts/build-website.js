@@ -99,7 +99,7 @@ function layout(route, title, description, content, current, frame) {
   const prefix = depth ? '../'.repeat(depth) : './';
   const { header, footer } = frame(prefix, current);
   const page = route.startsWith('downloads/') && depth > 1 ? 'release' : route.startsWith('plugins/') && depth > 1 ? 'plugin' : depth > 1 ? 'transparency' : route.split('/')[0];
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#ffffff"><meta name="description" content="${e(description)}"><title>${e(title)} — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}${route}"><link rel="icon" href="${prefix}images/launcher-icon.png" type="image/png"><script src="${prefix}theme.js"></script><link rel="stylesheet" href="${prefix}style.css"><link rel="stylesheet" href="${prefix}pages.css"><link rel="stylesheet" href="${prefix}polish.css"><script src="${prefix}site-motion.js" defer></script><script src="${prefix}site.js" defer></script>${page === 'guide' ? '<link rel="stylesheet" href="../guide.css"><script src="../guide.js" defer></script>' : ''}</head><body id="top" class="content-page page-${page}" data-page="${page}">${ambient()}${header}<main id="main" class="wrap page-main">${pageBrand(prefix, page)}${content}</main>${footer}</body></html>\n`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#ffffff"><meta name="description" content="${e(description)}"><title>${e(title)} — 鲸鲸 Whale Girl</title><link rel="canonical" href="${ORIGIN}${route}"><link rel="icon" href="${prefix}images/launcher-icon.png" type="image/png"><style>@view-transition { navigation:auto; }</style><script src="${prefix}theme.js"></script><link rel="stylesheet" href="${prefix}style.css"><link rel="stylesheet" href="${prefix}pages.css"><link rel="stylesheet" href="${prefix}polish.css"><script src="${prefix}site-motion.js" defer></script><script src="${prefix}site.js" defer></script>${page === 'guide' ? '<link rel="stylesheet" href="../guide.css"><script src="../guide.js" defer></script><script src="../author-skill.js" defer></script>' : ''}</head><body id="top" class="content-page page-${page}" data-page="${page}">${ambient()}${header}<main id="main" class="wrap page-main">${pageBrand(prefix, page)}${content}</main>${footer}</body></html>\n`;
 }
 
 function pageBrand() {
@@ -115,10 +115,91 @@ function intro(category, title, description) {
   return `<h1 class="page-title">${title}</h1><p class="detail-description"><span class="visually-hidden">${e(category)} · </span>${description}</p>`;
 }
 
-function guidePage() {
+const pluginTopics = [
+  ['plugins', '安装与启用'],
+  ['plugin-permissions', '权限与数据'],
+  ['plugin-verification', '来源与校验'],
+  ['author-skill', '用 AI 制作插件'],
+  ['plugin-submit', '分享与投稿'],
+];
+
+function pluginGuide(data) {
+  const command = 'npx skills add Muzi0336/WG-plugins --skill whale-plugin-author --agent codex --global';
+  return `<section class="page-section" aria-labelledby="plugins">
+    <h2 id="plugins">安装与启用插件</h2>
+    <ol>
+      <li>在<a href="../plugins/">插件市场</a>打开详情，核对作者、功能、客户端兼容范围和权限。先备份重要数据，确认来源可信。</li>
+      <li>启动鲸鲸内核，在启动器「插件市场 → 更多操作」开启「插件、人设与主题」总开关（默认关闭）。首次安装前请阅读并确认插件免责声明。</li>
+      <li>在「发现」中找到插件并安装。已有 ZIP 时，选「更多操作 → 从本地安装」，直接选择文件，无需解压。</li>
+      <li>安装只保存文件。在「已安装」中打开插件，点「启用」并逐项确认授权，再进入「设置」配置。人设包可先预览，再确认应用。</li>
+    </ol>
+    <p>更新后需要重新启用并确认权限。停用即撤销授权，已经发出的消息等外部操作无法撤回。旧协议插件请先看<a href="#flutter-legacy-plugins">批量升级步骤</a>。</p>
+    <p>插件未声明最高版本时，在同一契约代次内跟随最新客户端。超出清单声明的版本或代次范围，插件不会加载或运行。<a href="${APP}/blob/main/docs/插件下载指南.md">完整安装指南 ↗</a></p>
+
+    <h3 id="plugin-permissions">权限等级与数据访问</h3>
+    <p>功能插件使用 <code>whale-plugin/1</code> 清单。1–3 级在独立子进程中运行受限 Wasm，通过 <code>whale_plugin</code>（兼容别名 <code>whale</code>）的字节接口读写 JSON，没有文件、网络、进程或宿主调用权限。</p>
+    <ul>
+      <li><strong>1 级</strong>提供整数工具。</li>
+      <li><strong>2 级</strong>提供文本工具，可用作只读 Agent 工具。</li>
+      <li><strong>3 级</strong>可生成回复草稿。声明聊天类扩展点或申请读取聊天内容时，需要单独确认「允许访问聊天数据」。</li>
+    </ul>
+    <p class="guide-note"><strong>4 级 Node.js 插件拥有完整系统权限。</strong>它以当前系统用户权限运行，可以读写文件、访问网络或启动进程。清单中的宿主调用与数据访问只约束经宿主 SDK 发起的调用及宿主提供的数据。启用前需要勾选「我确认授予完整系统权限」。</p>
+
+    <h3 id="plugin-verification">来源、校验与检测记录</h3>
+    <p>启动器会核对市场目录、下载地址、安装包摘要和包内清单。官方徽标还会匹配随启动器发布的审核摘要。某个版本是否启用了数字签名，以启动器实际提示为准。</p>
+    <p>请查看对应版本的源码和检测报告。摘要校验、模拟测试和数字签名能帮助核对文件或检查流程，不能保证插件无害，也不能证明作者的真实身份。</p>
+    <div class="guide-resources">${link(`${MARKET}/tree/${data.sourceCommit}`, '本次目录快照')}${link(`${MARKET}/actions`, '检测记录')}${link(`${APP}/blob/main/docs/插件免责声明.md`, '第三方插件风险说明')}</div>
+    <p>目录同步时间：${date(data.fetchedAt)}（北京时间）</p>
+
+    <h3 id="author-skill">用 AI 制作插件</h3>
+    <p>给编码 AI 安装官方 <code>whale-plugin-author</code> 技能，从模板开始制作、测试和打包插件。技能安装在编码工具中，不是安装到鲸鲸，也不会自动启用插件或发送消息。</p>
+    <p>使用 Codex 时，先准备 Node.js 22.20.0+ 和 Git。已有同名 Skill 请先备份，再在终端运行下面的命令。</p>
+    <div class="author-skill-start">
+      <pre id="author-skill-command"><code>${command.split(' ').map(token => `<span>${e(token)}</span>`).join(' ')}</code></pre>
+      <button type="button" class="button secondary" data-copy-prompt="author-skill-command" hidden>复制安装命令</button>
+      <p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
+    </div>
+    <div class="guide-resources">${link(`${MARKET}/tree/main/scripts/skills/whale-plugin-author`, '查看官方 Skill')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '插件作者入门与协议速查')}</div>
+
+    <h3 id="plugin-submit">分享人设与投稿插件</h3>
+    <p>分享人设 ZIP 无需 GitHub 账号。想让作品出现在公开市场，请先阅读市场规范，再按投稿指南向市场仓库提交。没有账号也可以请协作者代交。</p>
+    <div class="guide-resources">${link(`${APP}/blob/main/docs/插件市场规范.md`, '插件市场规范')}${link(`${MARKET}/blob/main/README.md`, '投稿指南')}${link(`${MARKET}/pulls`, '查看投稿记录')}${link(MARKET, '市场仓库')}</div>
+  </section>`;
+}
+
+function documentIndex() {
+  // 只列维护者确认过的资料，避免把开发计划当成已发布功能的操作说明。
+  const sections = [
+    ['setup-docs', '安装与部署', ['DOWNLOAD|下载与校验', '设置说明', '接入微信', 'linux-deployment|Linux 部署', 'docker/windows-online|Windows 上部署 Docker']],
+    ['daily-docs', '聊天与日常使用', ['微信消息后台发送', '群聊主动搭话', '朋友圈实现|朋友圈', '日记功能', '记忆系统', 'knowledge-base|知识库', '搜索模块', 'Agent工具链', '公告与通知', '功能日志']],
+    ['extension-docs', '插件与个性化', ['插件下载指南', '插件作者入门', '插件市场规范', '插件安全检测', '插件免责声明', '只读Agent插件工具', '人设打包与分享', '表情包制作与分享', '主题', '主题功能区']],
+    ['release-docs', '版本与隐私', ['CHANGELOG|Windows 更新记录', 'linux/CHANGELOG|Linux 更新记录', 'docker/CHANGELOG|Docker 更新记录', 'PRIVACY|隐私政策', 'NOTICE|素材署名与许可', 'BUGS|问题修复记录']],
+    ['developer-docs', '开发与维护', ['架构总览', 'GATEWAY|网关协议', '能力契约规范', '统一调度规范', '桥接接口回归复盘', 'linux-wcdb-layout|Linux 数据布局调查', '打包与签名', 'CODE_SIGNING_POLICY|代码签名策略', '强制更新与熔断']],
+    ['language-docs', '其他语言', ['README.zh-TW|繁體中文', 'README.en|English', 'README.ja|日本語', 'README.ko|한국어']],
+  ];
+  const resources = {
+    'setup-docs': link(androidDocs + 'TESTING.md', '安卓安装教程') + link(androidDocs + 'COMPATIBILITY.md', '安卓设备兼容')
+      + link(`${APP}/blob/main/tools/remote-console/README.md`, '手机远程控制'),
+    'release-docs': link(`${APP}/tree/main/docs/licenses`, '第三方许可证'),
+    'developer-docs': link(`${APP}/blob/main/CONTRIBUTING.md`, '贡献指南') + link(`${APP}/tree/main/docs/audit`, '审查记录')
+      + link(`${APP}/tree/main/docs/5.0更新`, '5.0 开发计划（规划中）'),
+  };
+  return `<section class="page-section" aria-labelledby="documents">
+    <h2 id="documents">文档索引</h2>
+    <p>按主题查阅 GitHub 上的完整文档。也可以打开<a href="${APP}/tree/main/docs">全部文档目录 ↗</a>。</p>
+    ${sections.map(([id, title, files]) => `<h3 id="${id}">${title}</h3>
+      <div class="guide-resources">${files.map(entry => {
+        const [file, label = file] = entry.split('|');
+        return link(`${APP}/blob/main/docs/${file}.md`, label);
+      }).join('')}${resources[id] || ''}</div>`).join('')}
+  </section>`;
+}
+
+function guidePage(data) {
   const article = `
-    <h1 class="page-title">使用教程</h1>
+    <h1 class="page-title">教程文档</h1>
     <p class="guide-lead">第一次使用？按前四节完成安装和配置，让鲸鲸在微信里回复第一条消息。已经装好后，可以直接查找需要的设置。</p>
+    <div class="guide-jumps"><a href="#plugins">插件安装</a><a href="#author-skill">用 AI 制作插件</a><a href="#documents">文档索引</a></div>
     <section class="page-section" aria-labelledby="install">
       <h2 id="install">下载与安装</h2>
       <aside class="guide-note"><strong>开始前准备好</strong>
@@ -225,11 +306,7 @@ function guidePage() {
       <p><a href="${APP}/blob/main/tools/remote-console/README.md">查看手机控制的完整排障说明</a></p>
     </section>
 
-    <section class="page-section" aria-labelledby="plugins">
-      <h2 id="plugins">安装插件</h2>
-      <p>在<a href="../plugins/">插件市场</a>查看插件用途、权限和最低客户端版本。然后在鲸鲸启动器的「插件市场」安装，也可以下载 ZIP 后选择「从本地安装」。根据插件卡片提示启用并配置。</p>
-      <p class="guide-note">4 级 Node 插件以当前系统用户权限运行，不是沙箱，启用前必须单独确认「授予完整系统权限」。授权前核对作者和用途。</p>
-    </section>
+    ${pluginGuide(data)}
 
     <section class="page-section" aria-labelledby="data">
       <h2 id="data">备份、更新与隐私</h2>
@@ -262,10 +339,11 @@ function guidePage() {
       </ol>
       <p>只有记忆 ZIP 时，请先解压到独立临时目录核对内容；它不能还原完整安装环境。没有升级前完整备份时，保留当前数据并联系项目维护者，根据提示排查，避免反复覆盖。启动器不再提供历史版本入口，恢复说明和历史下载统一在官网维护。</p>
     </section>
+    ${documentIndex()}
   `;
   // 目录直接取正文标题，保留已有深链接，新增小节时无需另写一份导航。
-  const groups = { install: '快速上手', 'workbench-43': '日常使用', troubleshooting: '排障与扩展', data: '数据与版本' };
-  const labels = { 'flutter-legacy-plugins': 'Flutter 旧插件升级', restore: '手工恢复旧版' };
+  const groups = { install: '快速上手', 'workbench-43': '日常使用', troubleshooting: '排障与远程控制', plugins: '插件与人设', data: '数据与版本', documents: '参考资料' };
+  const labels = { ...Object.fromEntries(pluginTopics), 'flutter-legacy-plugins': 'Flutter 旧插件升级', restore: '手工恢复旧版' };
   let toc = '';
   const content = article.replace(/<h([23]) id="([a-z0-9-]+)">([^<]+)<\/h\1>/g, (heading, level, id, title) => {
     if (groups[id]) toc += `<strong>${groups[id]}</strong>`;
@@ -329,17 +407,21 @@ function teamCards(team, prefix, preview = false) {
 }
 
 // Android has an independent prerelease channel. Keep it out of desktop update feeds.
+const androidRepo = 'https://github.com/Banan1cee/whale_girl_android';
+const androidVersion = '0.8.1';
+const androidDocs = `${androidRepo}/blob/v${androidVersion}/docs/`;
+
 function androidDownload() {
-  const repo = 'https://github.com/Banan1cee/whale_girl_android';
-  const version = '0.8.1';
+  const repo = androidRepo;
+  const version = androidVersion;
   const files = repo + '/releases/download/v' + version;
   return ['<details id="android" class="android-download"><summary>',
     '<strong>Android ' + version + '</strong><span class="tag">测试版</span>',
     '<span class="android-action">下载 APK</span></summary><div class="android-body"><div>',
     '<p><strong>目前仍在测试阶段，尚非正式版。</strong>请保持竖屏、亮屏解锁。建议先用备用机测试一个私聊。启用自动回复会真实发送消息，并可能产生模型费用。</p>',
     '<p>已设置 TalkBack 快捷方式时，同时长按音量＋和音量－约 3 秒即可启停。不同机型的设置可能不同。</p>',
-    '<div class="android-help"><a class="text-link" href="' + repo + '/blob/v' + version + '/docs/TESTING.md">安装教程 ↗</a>',
-    '<a class="text-link" href="' + repo + '/blob/v' + version + '/docs/COMPATIBILITY.md">设备兼容 ↗</a>',
+    '<div class="android-help"><a class="text-link" href="' + androidDocs + 'TESTING.md">安装教程 ↗</a>',
+    '<a class="text-link" href="' + androidDocs + 'COMPATIBILITY.md">设备兼容 ↗</a>',
     '<a class="text-link" href="' + repo + '/releases/tag/v' + version + '">版本说明和校验值 ↗</a></div></div>',
     '<div class="android-files"><a class="button" href="' + files + '/WhaleGirl-' + version + '.apk">下载通用版 APK</a>',
     '<a class="button secondary" href="' + files + '/WhaleGirl-' + version + '-arm64-v8a.apk">下载 ARM64 版 APK</a>',
@@ -454,34 +536,25 @@ function validatePlugins(plugins, commit) {
 }
 
 function pluginCards(plugins, prefix = './') {
-  return `<div class="plugin-grid" data-motion-list>${plugins.map((item, index) => `<article class="plugin-card" data-filter-item data-order="${index}" data-name="${e(item.Name)}" data-author="${e(item.Author)}" data-kind="${pluginKind(item)}" data-search="${e([item.Name, item.Id, item.Author, item.Description].join(' '))}"><div class="card-top"><span class="plugin-emblem" aria-hidden="true">${pluginKind(item) === 'persona' ? 'P' : 'W'}<i></i></span><span class="tag">${kinds[pluginKind(item)]}</span><span class="plugin-api">等级 ${e(String(item.Level ?? "-"))}</span></div><h${prefix === './' ? '2' : '3'}><a href="${prefix}${item.Id}/">${e(item.Name)}</a></h${prefix === './' ? '2' : '3'}><p class="plugin-id">${e(item.Id)}</p><p class="plugin-description">${e(item.Description)}</p><dl class="plugin-meta"><div><dt>作者</dt><dd>${e(item.Author)}</dd></div><div><dt>版本</dt><dd>${e(item.Version)}</dd></div><div><dt>${item.MaxAppVersion ? '兼容客户端' : '最低客户端'}</dt><dd>${e(item.MaxAppVersion ? `${item.MinAppVersion} – ${item.MaxAppVersion}` : item.MinAppVersion)}</dd></div></dl><a class="text-link" href="${prefix}${item.Id}/">了解与下载 <span aria-hidden="true">↗</span></a></article>`).join('')}</div>`;
-}
-
-function pluginAuthorEntry() {
-  const command = 'npx skills add Muzi0336/WG-plugins --skill whale-plugin-author --agent codex --global';
-  return `<details id="author-skill" class="author-entry"><summary>用 AI 制作插件 · 查看安装命令</summary>
-  <section class="page-section author-skill" aria-labelledby="author-skill-title">
-    <div><h2 id="author-skill-title">让 AI 帮你制作插件。</h2><p>给编码 AI 安装官方 whale-plugin-author，从模板开始，完成插件构建、测试与打包。</p>
-    <p>Skill 安装到编码 AI，不是安装到鲸鲸的插件；不会自动启用插件或发送消息。</p>
-    <div class="inline-links">${link('https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author', '查看官方 Skill')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '阅读作者入门')}</div></div>
-    <div class="author-skill-start"><h3>一条命令安装到 Codex</h3>
-    <pre id="author-skill-command"><code>${command.split(' ').map(token => `<span>${e(token)}</span>`).join(' ')}</code></pre>
-    <button type="button" class="button secondary" data-copy-prompt="author-skill-command" hidden>复制安装命令</button>
-    <p>需要 Node.js 22.20.0+ 和 Git；已有同名 Skill 请先备份。</p>
-    <p class="copy-status" data-copy-status role="status" aria-live="polite"></p></div>
-  </section></details><script src="../author-skill.js" defer></script>`;
+  return `<div class="plugin-grid" data-motion-list>${plugins.map((item, index) => `<article class="plugin-card" data-filter-item data-order="${index}" data-name="${e(item.Name)}" data-author="${e(item.Author)}" data-kind="${pluginKind(item)}" data-search="${e([item.Name, item.Id, item.Author, item.Description].join(' '))}"><div class="card-top"><span class="plugin-emblem" aria-hidden="true">${pluginKind(item) === 'persona' ? 'P' : 'W'}<i></i></span><span class="tag">${kinds[pluginKind(item)]}</span>${item.Level ? `<span class="plugin-api">等级 ${e(String(item.Level))}</span>` : ''}</div><h${prefix === './' ? '2' : '3'}><a href="${prefix}${item.Id}/">${e(item.Name)}</a></h${prefix === './' ? '2' : '3'}><p class="plugin-id">${e(item.Id)}</p><p class="plugin-description">${e(item.Description)}</p><dl class="plugin-meta"><div><dt>作者</dt><dd>${e(item.Author)}</dd></div><div><dt>版本</dt><dd>${e(item.Version)}</dd></div><div><dt>${item.MaxAppVersion ? '兼容客户端' : '最低客户端'}</dt><dd>${e(item.MaxAppVersion ? `${item.MinAppVersion} – ${item.MaxAppVersion}` : item.MinAppVersion)}</dd></div></dl><a class="text-link" href="${prefix}${item.Id}/">了解与下载 <span aria-hidden="true">↗</span></a></article>`).join('')}</div>`;
 }
 
 function pluginsPage(plugins, data) {
   const categories = [['', '全部插件'], ...Object.entries(kinds)];
   return '<h1 class="page-title">插件市场</h1>'
-    + pluginAuthorEntry()
-    + `<div class="catalog-layout"><aside class="catalog-sidebar"><p class="eyebrow">EXPLORE</p><h2>插件市场 <span>${plugins.length}</span></h2><div class="category-choices">${categories.map(([key, label]) => `<button type="button" data-kind-choice="${key}" aria-pressed="${key === ''}"><span>${label}</span><span>${key ? plugins.filter(item => pluginKind(item) === key).length : plugins.length}</span></button>`).join('')}</div><div class="sidebar-note"><span class="live-dot"></span> 同一来源快照<p>版本、作者与下载包均可追溯；收录不等于安全保证。</p></div>${link(`${MARKET}/blob/main/README.md`, '提交你的插件')}</aside><section class="catalog-content" aria-label="插件目录">`
+    + `<div class="catalog-layout"><aside class="catalog-sidebar">
+        <h2>分类</h2>
+        <div class="category-choices">${categories.map(([key, label]) => `<button type="button" data-kind-choice="${key}" aria-pressed="${key === ''}"><span>${label}</span><span>${key ? plugins.filter(item => pluginKind(item) === key).length : plugins.length}</span></button>`).join('')}</div>
+        <nav class="catalog-guides" aria-label="插件教程文档">
+          <h2>教程文档</h2>
+          ${pluginTopics.map(([id, label]) => `<a${id === 'author-skill' ? ' id="author-skill"' : ''} href="../guide/#${id}">${label}</a>`).join('')}
+          <a href="../guide/#documents">全部文档索引</a>
+        </nav>
+        <div class="sidebar-note">收录不等于安全保证。${link(`${MARKET}/tree/${data.sourceCommit}`, '目录快照 · ' + date(data.fetchedAt))}</div>
+      </aside><section class="catalog-content" aria-label="插件目录">`
     + searchFilters('搜索插件', '名称、用途、作者或插件 ID', selectFilter('插件类型', 'kind', Object.entries(kinds)) + '<label>排序<select data-sort><option value="catalog">目录顺序</option><option value="name">名称 A–Z</option><option value="author">作者 A–Z</option></select></label>')
     + (plugins.length ? pluginCards(plugins) : '<p class="empty-state">暂时没有已收录插件，欢迎提交你的作品。</p>')
-    + '<p class="empty-state" id="filter-empty" hidden>没有找到符合条件的插件，试试其他关键词或类型。</p></section></div>'
-    + `<section class="page-section split-panel"><div><p class="eyebrow">HOW IT WORKS</p><h2>先看清，再安装。</h2><ol class="steps"><li>打开插件详情，核对功能、权限和所需客户端版本。</li><li>在鲸鲸桌面启动器的「插件市场」安装；也可下载 ZIP，选择「从本地安装」。</li><li>在插件卡片中启用，并在「设置」内配置和使用。安装不等于授权。</li></ol></div><div class="info-panel"><h3>你的创意，也可以在这里。</h3><p>人设 ZIP 可以直接分享，无需 GitHub 账号。公开投稿通过市场仓库提交；没有账号也可请协作者代交。</p>${link(`${MARKET}/blob/main/README.md`, '阅读投稿指南')}${link(`${MARKET}/pulls`, '前往市场仓库')}</div></section>`
-    + `<section class="page-section prose"><h2>收录不是安全保证。</h2><p>市场会尽量记录来源并检查安装包，但校验、模拟测试和数字签名都不代表无毒保证，也不是现实实名认证。安装前请核对作者、源码、权限、版本和对应版本的检测报告，备份数据并谨慎启用。</p><p>启动器会核对市场目录、下载地址、安装包摘要和包内清单，官方徽标另按随启动器发布的审核摘要匹配。数字签名功能用于继续加强来源与完整性验证，是否对某个版本启用，以启动器实际提示为准。签名、摘要和自动检查只能说明文件是否一致、流程是否跑过，不能证明插件行为无害或作者身份真实。</p><p>功能插件分为 1–4 级，清单格式为 <code>whale-plugin/1</code>。1–3 级在独立子进程中运行受限 Wasm，只能通过 <code>whale_plugin</code>（兼容别名 <code>whale</code>）的字节接口读写 JSON，没有文件、网络、进程或宿主调用权限；2 级可用于只读 Agent 工具，3 级声明聊天类扩展点或申请读取聊天内容时需单独确认聊天数据访问。4 级 Node 插件以当前系统用户权限运行，可读写文件、访问网络或启动进程，不是沙箱；清单中的宿主调用与数据访问只约束经宿主 SDK 发起的调用及宿主提供的数据。启用前需开启「插件、人设与主题」总开关（默认关闭），并按等级逐项确认权限，4 级必须确认「授予完整系统权限」；停用即撤销授权，更新后需重新启用并重新确认权限；已经产生的外部操作不会因此撤回。未写最高版本的插件在同一契约代次内跟随最新客户端；超出清单版本或代次范围后不会被加载或运行。</p><div class="inline-links">${link(`${MARKET}/tree/${data.sourceCommit}`, '查看本次目录快照')}${link(`${MARKET}/actions`, '检测记录')}${link(`${APP}/blob/main/docs/插件免责声明.md`, '第三方插件风险说明')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '插件作者入门与 whale-plugin/1 协议速查')}${link(`${APP}/blob/main/docs/插件市场规范.md`, '插件市场规范')}</div><p>目录同步时间：${date(data.fetchedAt)}</p></section>`;
+    + '<p class="empty-state" id="filter-empty" hidden>没有找到符合条件的插件，试试其他关键词或类型。</p></section></div>';
 }
 
 function pluginDetail(item, data) {
@@ -682,7 +755,7 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   else fs.rmSync(path.join(target, SNAPSHOT_FILE), { force: true });
   write('downloads/', '下载中心与历史版本', '鲸鲸 Windows 正式版、安卓测试版与历史安装文件。', downloads(releases, data.latest), 'downloads/');
   for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, Object.values(feeds).some(feed => feed.tag === item.tag_name) ? item : data.latest), 'downloads/');
-  write('guide/', '使用教程', '安装鲸鲸、配置模型、接入微信、测试第一条回复并设置手机远程控制。', guidePage(), 'guide/');
+  write('guide/', '教程文档', '安装鲸鲸、配置模型、接入微信、测试第一条回复并设置手机远程控制，查阅插件、权限、投稿与开发文档。', guidePage(data), 'guide/');
   write('plugins/', '插件市场', '浏览鲸鲸社区插件，了解来源、权限与兼容范围。', pluginsPage(plugins, data), 'plugins/');
   for (const item of plugins) write(`plugins/${item.Id}/`, item.Name, item.Description, pluginDetail(item, data), 'plugins/');
   write('support/', '支持团队创作', support.lead, supportPage(support), 'support/');

@@ -287,6 +287,20 @@ async function verify({ directory, browser, screenshots }) {
             fs.writeFileSync(path.join(folder, `${String(frame).padStart(2, '0')}.png`), Buffer.from(capture.data, 'base64'));
           }
         }
+        if (route === '/plugins/') {
+          const loaded = pageEvent('Page.loadEventFired', '/guide/#author-skill');
+          await evaluate("document.querySelector('.catalog-guides a[href$=\"#author-skill\"]').click()");
+          await loaded;
+          await evaluate('document.fonts.ready');
+          await frames(2);
+          const target = await evaluate(`(() => {
+            const heading = document.querySelector('.guide-content :target');
+            const top = heading?.getBoundingClientRect().top;
+            return { id: heading?.id, visible: top >= document.querySelector('.header').offsetHeight && top <= 180,
+              current: document.querySelector('.guide-nav a[aria-current]')?.hash };
+          })()`);
+          assert.deepEqual(target, { id: 'author-skill', visible: true, current: '#author-skill' }, '从市场直达教程小节，首屏定位且目录同步');
+        }
         console.log(`PASS ${width}px ${route}`);
       }
     }

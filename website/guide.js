@@ -77,7 +77,7 @@
     const bounds = nav.getBoundingClientRect();
     if (box.top < bounds.top + search.offsetHeight || box.bottom > bounds.bottom) {
       nav.scrollTo({ top: nav.scrollTop + box.top - bounds.top - bounds.height / 2,
-        behavior: window.WhaleSiteMotion?.paused ? 'instant' : 'smooth' });
+        behavior: document.documentElement.style.scrollBehavior === 'auto' || window.WhaleSiteMotion?.paused ? 'instant' : 'smooth' });
     }
   }
   addEventListener('scroll', locate, { passive: true });
