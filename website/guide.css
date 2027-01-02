@@ -37,7 +37,7 @@
 .guide-content ol li { padding-left:6px; margin-bottom:14px; }
 .guide-content li::marker { color:var(--accent); font-weight:600; }
 .guide-content code { background:var(--surface-raised); border-radius:4px; padding:2px 5px; font-size:.93em; }
-.guide-note { background:var(--surface); border-left:3px solid var(--accent); border-radius:0 10px 10px 0; padding:16px 22px; margin-bottom:22px; }
+.guide-note { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:16px 22px; margin-bottom:22px; }
 .guide-note ul { margin:6px 0; padding-left:20px; }
 .guide-content .guide-note p { margin:0; font-size:14px; color:var(--muted); }
 .guide-content details + p { margin-top:20px; }
