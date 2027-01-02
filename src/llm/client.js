@@ -512,14 +512,18 @@ class DeepSeekClient {
     return null;
   }
 
+  usesResponses() {
+    return this.provider === 'openai-codex' || this.provider === 'meta';
+  }
+
   _decodeResponse(raw) {
     const json = JSON.parse(raw);
-    return this.provider === 'openai-codex' ? chatResult(json) : json;
+    return this.usesResponses() ? chatResult(json) : json;
   }
 
   endpoint() {
     const base = String(this.baseUrl || '').trim().replace(/\/+$/, '');
-    if (this.provider === 'openai-codex') return base.endsWith('/responses') ? base : base + '/responses';
+    if (this.usesResponses()) return base.endsWith('/responses') ? base : base + '/responses';
     if (/\/chat\/completions$/.test(base)) return base;
     return base + '/chat/completions';
   }
@@ -697,7 +701,7 @@ class DeepSeekClient {
     } catch {
       throw new LlmError(FRIENDLY.default, { code: 'bad_url', detail: 'invalid baseUrl: ' + this.baseUrl });
     }
-    const body = JSON.stringify(this.provider === 'openai-codex' ? responsesBody(payload) : payload);
+    const body = JSON.stringify(this.usesResponses() ? responsesBody(payload) : payload);
     const headers = {
       'Content-Type': 'application/json',
       'Content-Length': Buffer.byteLength(body),

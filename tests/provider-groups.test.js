@@ -4,7 +4,7 @@ const test = require('node:test');
 const { PROVIDERS } = require('../src/infra/config');
 test('provider groups preserve old routes and independent plans', () => {
   const visible = Object.entries(PROVIDERS).filter(([id]) => id !== 'tju');
-  assert.equal(visible.length, 24);
+  assert.equal(visible.length, 26);
   assert.deepEqual([...new Set(visible.map(([, p]) => p.group))],
     ['国内模型', '国际模型', '模型聚合平台', '本地模型', '自定义模型 API']);
   assert.match(PROVIDERS.opencode.baseUrl, /inference\/go\//);
@@ -93,5 +93,28 @@ test('settings API applies each preset without carrying over the previous URL or
   } finally {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 6 });
+  }
+});
+
+test('Meta routes through Responses and Claude through Chat Completions', async () => {
+  for (const [provider, endpoint, count] of [
+    ['meta', 'https://api.meta.ai/v1/responses', 6],
+    ['anthropic', 'https://api.anthropic.com/v1/chat/completions', 18],
+  ]) {
+    const preset = PROVIDERS[provider];
+    assert.equal(preset.group, '国际模型');
+    assert.equal(preset.models.length, count);
+    const client = Object.assign(Object.create(DeepSeekClient.prototype), {
+      provider, baseUrl: preset.baseUrl,
+      _post(url, { body }) {
+        assert.equal(url.href, endpoint);
+        assert.equal(JSON.parse(body)[provider === 'meta' ? 'input' : 'messages'][0].content, 'test');
+        return { res: { statusCode: 200 } };
+      },
+    });
+    await client._open({ model: preset.model, messages: [{ role: 'user', content: 'test' }] });
+    const delta = { content: 'ok' };
+    const frame = provider === 'meta' ? { type: 'response.output_text.delta', delta: 'ok' } : { choices: [{ delta }] };
+    assert.deepEqual(client._decodeResponse(JSON.stringify(frame)).choices[0].delta, delta);
   }
 });

@@ -45,7 +45,7 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 
 - Windows 10 或 Windows 11；Linux 为 Ubuntu 24.04 x86_64 代码基线（正式支持待实机认证）
 - 已登录的兼容版微信，建议使用小号。版本选择见[接入微信](docs/接入微信.md)
-- 一个可用的大模型服务：DeepSeek、智谱 GLM、通义千问、豆包、腾讯混元、Kimi、OpenAI、硅基流动、OpenCode 等，或兼容 OpenAI 的接口
+- 一个可用的大模型服务：DeepSeek、智谱 GLM、通义千问、豆包、腾讯混元、Kimi、OpenAI、Anthropic Claude、Meta Muse、硅基流动、OpenCode 等，或兼容 OpenAI 的接口
 - 可选：Ollama 或其他本地 OpenAI 兼容服务
 - 微信与鲸鲸应使用相同权限级别运行
 - 建议安装到纯 ASCII 路径，例如 `D:\whale-girl`。路径中的中文字符可能导致微信自动化失败
