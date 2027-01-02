@@ -1035,6 +1035,107 @@ class InputChannelTests(unittest.TestCase):
         # Win32 SET 的布尔值在 uiParam。只广播本次变化，不写用户配置。
         self.assertEqual(calls, [(0x0047, 1, True, 0x02), (0x0046, 0, False, 0)])
 
+    def test_ensure_tree_skips_spi_settle_when_spi_fails(self):
+        shell = dict(nodes=[], edit=None, value=None, send_xy=None, chat='', rows=[], tabs=[])
+        healthy = dict(nodes=[1] * 160, edit=object(), value='\n', send_xy=(1, 2),
+                       chat='测试群', rows=[], tabs=[])
+        sleeps = []
+        with patch.object(bg, 'read_ui', side_effect=[shell, healthy]), \
+                patch.object(bg.user32, 'IsWindowVisible', return_value=True), \
+                patch.object(bg.user32, 'IsIconic', return_value=False), \
+                patch.object(bg._ScreenReader, 'enable', return_value=False), \
+                patch.object(bg, '_gate_pulse', return_value=True) as pulse, \
+                patch.object(bg.time, 'sleep', side_effect=sleeps.append):
+            info = bg._ensure_tree(4242, unhide=False, wake=False, want_edit=True)
+        self.assertEqual(len(info['nodes']), 160)
+        pulse.assert_called_once_with(4242)
+        self.assertNotIn(bg.TIMING['spiSettle'], sleeps)
+
+    def test_unreadable_chat_after_write_clears_own_draft_instead_of_chat_mismatch(self):
+        state = {'value': '\n', 'set_values': []}
+
+        class FakeLegacy:
+            @property
+            def Value(self):
+                return state['value']
+
+            def SetValue(self, v):
+                state['set_values'].append(v)
+                state['value'] = v
+
+        class FakeEdit:
+            Name = '输入'
+
+            def GetRuntimeId(self):
+                return (1, 2, 3)
+
+            def GetLegacyIAccessiblePattern(self):
+                return FakeLegacy()
+
+        class FakeRoot:
+            NativeWindowHandle = 4242
+            ProcessId = 999
+
+        class FakeButton:
+            IsEnabled = True
+
+            def GetInvokePattern(self):
+                raise RuntimeError('no invoke')
+
+        def make(chat, nodes, value, with_edit=True):
+            return dict(ctrl=FakeRoot(), edit=FakeEdit() if with_edit else None,
+                        chat=chat, value=value, send_xy=(10, 10) if with_edit else None,
+                        send_button=FakeButton() if with_edit else None, nodes=[1] * nodes)
+
+        ready_empty = make('测试好友', 160, '\n')
+        collapsed = make('', 0, None, with_edit=False)
+        ready_typed = make('测试好友', 160, '你好世界')
+        ready_cleared = make('测试好友', 160, '\n')
+
+        class FakeSender:
+            def __init__(self, hwnd):
+                self.hwnd = hwnd
+
+            def begin_input(self):
+                pass
+
+            def end_input(self):
+                pass
+
+            def click_screen(self, *_a, **_kw):
+                raise AssertionError('should not click send when composer collapsed')
+
+        class FakeWatch:
+            user_takeover = False
+            changed = False
+            minimize_on_exit = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                pass
+
+            def start(self):
+                pass
+
+        with patch.object(bg, '_running_wechat_version', return_value=(4, 2, 2, 16)), \
+                patch.object(bg, '_has_foreground', return_value=False), \
+                patch.object(bg, '_WriteGuard', return_value=nullcontext()), \
+                patch.object(bg, '_restore_minimized', return_value=FakeWatch()), \
+                patch.object(bg, 'WeChatSender', FakeSender), \
+                patch.object(bg, 'open_chat', return_value=True), \
+                patch.object(bg, '_click_point_on_window', return_value=True), \
+                patch.object(bg, '_read_typed_composer', return_value=({}, None, False)), \
+                patch.object(bg, 'read_ui', side_effect=[ready_empty, ready_empty, collapsed, ready_typed, ready_cleared]), \
+                patch.object(bg, '_ensure_tree', side_effect=[ready_empty, ready_typed]), \
+                patch.object(bg.user32, 'IsWindowVisible', return_value=True), \
+                patch.object(bg.user32, 'IsIconic', return_value=False), \
+                patch.object(bg.time, 'sleep', return_value=None):
+            result = bg.send('你好世界', chat='测试好友', hwnd=4242, verify=True, unhide=False)
+        self.assertEqual(result, (False, 'draft_cleared'))
+        self.assertEqual(state['set_values'], ['你好世界', ''])
+
 
 if __name__ == '__main__':
     unittest.main()
