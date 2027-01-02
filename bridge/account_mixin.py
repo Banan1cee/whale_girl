@@ -308,7 +308,10 @@ class AccountMixin:
         """
         key = (username or '', shown or '')
         if key in self.alias_cache:
-            return self.alias_cache[key]
+            cached = self.alias_cache[key]
+            if str(username or '').strip().endswith('@chatroom'):
+                return self._unique_group_aliases(str(username or '').strip(), cached)
+            return cached
         uname = str(username or '').strip()
         shown = str(shown or '').strip()
         out = []
@@ -354,7 +357,7 @@ class AccountMixin:
             if nm and nm != uname:
                 out.append(nm)
             # 有经解析的默认群标题时，不再从可能更新到一半的成员快照加另一个别名。
-            if not out or (nm and nm != uname):
+            if not out:
                 try:
                     nicks = []
                     for m in self.db.get_group_members(uname) or []:
@@ -373,7 +376,153 @@ class AccountMixin:
             out = [x for x in dict.fromkeys(out) if x and not is_raw_chat_id(x)]
         if not partial and out:
             self.alias_cache[key] = out
+        if uname.endswith('@chatroom'):
+            return self._unique_group_aliases(uname, out)
         return out
+
+    def _unique_group_aliases(self, username, aliases):
+        """群名或备注必须唯一对应这个群 ID，否则不能拿这个标题去开会话。
+
+        会话快照只有 username，没有 nick_name / remark，身份核对无法排除
+        另一个同名私聊。目标群不在可见的前 40 行时，剩下的同名行可能是别人。
+        联系人库读不到、搜索被截断、或另一个联系人/群占用了同一显示名时，
+        丢掉这个候选，让发送在输入和提交之前停下。
+        """
+        aliases = [str(a).strip() for a in (aliases or []) if str(a or '').strip()]
+        if not aliases:
+            return []
+        kept = []
+        for title in aliases:
+            if self._group_title_maps_uniquely(username, title):
+                kept.append(title)
+        return kept
+
+    def _group_title_maps_uniquely(self, username, title):
+        try:
+            from send_state import _CHAT_NAME_SPLIT_RE, _chat_identity_level
+        except ImportError:
+            from .send_state import _CHAT_NAME_SPLIT_RE, _chat_identity_level
+
+        title = str(title or '').strip()
+        username = str(username or '').strip()
+        if not title or not username:
+            return False
+
+        def displayed(remark, nick):
+            remark = str(remark or '').strip()
+            nick = str(nick or '').strip()
+            return remark or nick
+
+        def matches_title(candidates):
+            values = [str(v).strip() for v in candidates if str(v or '').strip()]
+            return bool(values) and _chat_identity_level(title, values) is not None
+
+        tokens = [p.strip() for p in _CHAT_NAME_SPLIT_RE.split(title) if p.strip()]
+        anchor = max(tokens, key=len) if len(tokens) >= 2 else ''
+
+        owners = set()
+        rows = []
+        if hasattr(self.db, '_contact_conn'):
+            try:
+                conn = self.db._contact_conn()
+            except Exception:
+                return False
+            if conn is None:
+                return False
+            try:
+                if anchor:
+                    # 窗口核对会按分隔符拆分后忽略顺序匹配；查重必须覆盖所有同集合标题。
+                    rows = conn.execute(
+                        "SELECT username, nick_name, remark FROM contact "
+                        "WHERE trim(remark)=? OR trim(nick_name)=? "
+                        "OR instr(remark, ?) > 0 OR instr(nick_name, ?) > 0",
+                        (title, title, anchor, anchor),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT username, nick_name, remark FROM contact "
+                        "WHERE trim(remark)=? OR trim(nick_name)=?",
+                        (title, title),
+                    ).fetchall()
+            except Exception:
+                return False
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        else:
+            queries = [title]
+            if anchor and anchor != title:
+                queries.append(anchor)
+            for query in queries:
+                try:
+                    found = self.db.search_contact(query)
+                except Exception:
+                    return False
+                if not isinstance(found, list) or len(found) >= 50:
+                    return False
+                rows.extend(found)
+
+        for row in rows:
+            def field(name, index, row=row):
+                if isinstance(row, dict):
+                    return row.get(name)
+                try:
+                    return row[name]
+                except Exception:
+                    try:
+                        return row[index]
+                    except Exception:
+                        return ''
+            uid = str(field('username', 0) or '').strip()
+            nick = str(field('nick_name', 1) or '').strip()
+            remark = str(field('remark', 2) or '').strip()
+            if not uid:
+                continue
+            if matches_title((displayed(remark, nick), remark, nick)):
+                owners.add(uid)
+
+        try:
+            groups = self.db.get_groups()
+        except Exception:
+            return False
+        if not isinstance(groups, list):
+            return False
+        for room in groups:
+            if not isinstance(room, dict):
+                continue
+            uid = str(room.get('username') or '').strip()
+            if not uid:
+                continue
+            name = str(room.get('name') or '').strip()
+            if name == uid or is_raw_chat_id(name):
+                name = ''
+            remark = ''
+            try:
+                remark = str(self.db.get_nickname(uid) or '').strip()
+            except Exception:
+                return False
+            if remark == uid or is_raw_chat_id(remark):
+                remark = ''
+            room_titles = [t for t in (displayed(remark, name), remark, name) if t]
+            if not room_titles:
+                # 未命名群在会话列表里显示成员名拼接；正式群名与它冲突时同样不能发。
+                nicks = []
+                for member in room.get('members') or []:
+                    if member.get('username') == self.me:
+                        continue
+                    member_name = (str(member.get('remark') or '').strip()
+                                   or str(member.get('nick_name') or '').strip())
+                    if member_name:
+                        nicks.append(member_name)
+                if nicks:
+                    room_titles.append('、'.join(nicks))
+            if matches_title(room_titles):
+                owners.add(uid)
+
+        # 联系人库缺失或未查到目标群归属时，owners 为空，必须拒绝发送。
+        return owners == {username}
 
     @staticmethod
     def _account_locked(fn):

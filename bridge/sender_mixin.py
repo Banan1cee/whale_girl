@@ -241,6 +241,9 @@ class SenderMixin:
         if composer is None:
             return False
         keys = self.aliases_for(username, who) if username else [who]
+        if username and not keys:
+            operation.record('identity_mismatch', 'no_authorized_title')
+            return False
         try:
             cur = None
             try:
