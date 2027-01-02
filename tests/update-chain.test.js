@@ -35,7 +35,8 @@ test('发版步骤会写 latest / released_at / manifest_version', () => {
 
 test('打包分别保留摘要、完整说明和更新警告', () => {
   assert.match(wf, /release_notes -NotePropertyValue \$popupSummary/);
-  assert.match(wf, /\$releaseDetails \| Set-Content -LiteralPath \$bodyPath/);
+  assert.match(wf, /\$releaseBody = \(node scripts\/release-notes\.js \$env:version --github --packages artifacts\/setup\/packages\.json\)/);
+  assert.match(wf, /\$releaseBody \| Set-Content -LiteralPath \$bodyPath/);
   assert.match(wf, /path: \|[\s\S]*artifacts\/setup\/release-body\.md/);
   assert.match(wf, /release_details -NotePropertyValue \$releaseDetails/);
   const manifest = JSON.parse(read('release-manifest.json'));

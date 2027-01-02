@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { releaseContent } = require('./platform-releases');
 
 const RELEASE_URL = 'https://github.com/Banan1cee/whale_girl/releases/tag/';
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
@@ -77,7 +78,7 @@ function details(release) {
     title: escapeHtml(shortText(title || '鲸鲸 ' + version, 80)),
     date,
     link: RELEASE_URL + encodeURIComponent(release.tag_name),
-    notes: notesFrom(release.body),
+    notes: notesFrom(releaseContent(release).body),
   };
 }
 

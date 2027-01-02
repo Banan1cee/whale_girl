@@ -3,6 +3,26 @@
 const { PLATFORMS } = require('./platform-version');
 const { compareVersions, parseVersion } = require('./version-policy');
 
+// 发布页装饰只属于对应标签，官网镜像也只接受这里指定的本地图片。
+function releaseBanner(tag) {
+  if (tag !== 'windows-v4.10.0') return null;
+  const site = 'https://wgirl.zyyc.cc/';
+  const image = 'images/release-4.10.webp';
+  const alt = '鲸鲸新版本 4.10';
+  const url = 'https://raw.githubusercontent.com/Banan1cee/whale_girl/' + tag + '/website/' + image;
+  return { image, alt, markdown: '[![' + alt + '](' + url + ')](' + site + ')\n\n[鲸鲸官网](' + site + ')\n\n' };
+}
+
+function releaseContent(item) {
+  const banner = releaseBanner(item.tag_name);
+  const body = String(item.body || '');
+  if (banner) {
+    const text = body.replace(/\r\n/g, '\n');
+    if (text.startsWith(banner.markdown)) return { banner, body: text.slice(banner.markdown.length) };
+  }
+  return { banner: null, body };
+}
+
 function packageNames(platform, version, desktop = false) {
   const full = {
     windows: 'whale-girl-' + version + '-setup.exe',
@@ -50,11 +70,13 @@ function platformFeeds(releases, { desktop = false } = {}) {
     }
     const images = platform === 'docker' && imageReferences(version, item.images);
     const runtime = platform === 'windows' && /^[a-f0-9]{64}$/.test(item.runtime_id);
+    const details = platform === 'windows' && typeof item.manifestDetails === 'string'
+      ? item.manifestDetails : releaseContent(item).body;
     feeds[platform] = { platform, latest: version, tag: item.tag_name, files, packages,
       ...(images ? { images } : {}), ...(runtime ? { runtime_id: item.runtime_id } : {}),
-      release_notes: String(item.name || item.tag_name), release_details: String(item.body || '').slice(0, 32000) };
+      release_notes: String(item.name || item.tag_name), release_details: details.slice(0, 32000) };
   }
   return feeds;
 }
 
-module.exports = { platformFeeds, packageNames, imageReferences };
+module.exports = { platformFeeds, packageNames, imageReferences, releaseBanner, releaseContent };

@@ -1726,10 +1726,10 @@ class BackgroundStickerTests(unittest.TestCase):
         self.env['force_foreground'].assert_not_called()
         return res
 
-    def test_background_blocks_stickers_before_navigation_or_clipboard(self):
-        for patch_version, fallback in ((13, False), (13, True), (16, False), (16, True)):
+    def test_strict_blocks_stickers_before_navigation_or_clipboard(self):
+        for patch_version in (13, 16):
             self.media.bg._running_wechat_version.return_value = (4, 2, 2, patch_version)
-            self.env['BG_SEND']['fallback'] = fallback
+            self.env['BG_SEND']['fallback'] = False
             outcome = self.send()
             self.assertEqual(outcome['status'], 'failed')
             self.assertIn(f'4.2.2.{patch_version}', outcome['error'])
@@ -1753,7 +1753,7 @@ class BackgroundStickerTests(unittest.TestCase):
 
     def test_text_only_mode_does_not_open_voice_or_cover_recording(self):
         self.media.bg._running_wechat_version.return_value = (4, 2, 2, 16)
-        engine = Obj(BACKGROUND_SEND=True, BG_SEND={'enabled': True, 'fallback': True},
+        engine = Obj(BACKGROUND_SEND=True, BG_SEND={'enabled': True, 'fallback': False},
                      CURRENT_CONFIG={}, DATA_DIR='fixture-data', voice_reply=Mock(), log=Mock())
         cover = Mock()
         cover.configured_root.side_effect = ValueError('missing cover directory')
@@ -1778,6 +1778,17 @@ class BackgroundStickerTests(unittest.TestCase):
         cover.plugin_wave.assert_not_called()
         engine.voice_reply.deliver.assert_not_called()
         cover.deliver.assert_not_called()
+        self.media.session.assert_not_called()
+
+        engine.BG_SEND['fallback'] = True
+        for number in (13, 16):
+            self.media.bg._running_wechat_version.return_value = (4, 2, 2, number)
+            self.assertFalse(fixture._text_only(100, {}))
+            self.assertEqual(bot._recorded_wave_hwnd('Peer', 'peer', None, {}), 100)
+            for foreground in (100, 200):
+                self.media.bg.user32.GetForegroundWindow.return_value = foreground
+                for strict in (True, False):
+                    self.assertIsNone(fixture._background_target(100, ['Peer'], strict=strict))
         self.media.session.assert_not_called()
 
     def test_background_does_not_click_a_search_popup_that_can_activate_wechat(self):
